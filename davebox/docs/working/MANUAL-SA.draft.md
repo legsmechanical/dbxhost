@@ -2700,7 +2700,7 @@ Press [Shift] + [Note/Session] from either view's overview to open it. Press [No
 |---|---|
 | Screen | The sections: number, scene, length. The header shows the page and the selected section |
 | Steps | Sections 1-16 of the page. Blue = a section, dark = empty |
-| Pads | The selected section: one lit clip per track. Dark = that track is silent |
+| Pads | The selected section: one lit clip per track. Dim = you picked an empty clip for that track. Dark = that track is silent |
 | Side buttons | The scene rows |
 | [<] [>] | Change page |
 | [Up] [Down] | Scroll the scene rows |

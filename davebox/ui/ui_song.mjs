@@ -23,7 +23,7 @@ import { Blue, White, DarkGrey, MoveLeft, MoveRight, MoveBack, MoveShift, MoveDe
 import { setLED, decodeDelta } from '/data/UserData/schwung/shared/input_filter.mjs';
 import { nowMs } from './ui_clock.mjs';
 import { showActionPopup } from './ui_persistence.mjs';
-import { forceRedraw, invalidateLEDCache, trackColor } from './ui_leds.mjs';
+import { forceRedraw, invalidateLEDCache, trackColor, trackDimColor } from './ui_leds.mjs';
 import { trackClipHasContent } from './ui_scene.mjs';
 import { drawKitHeader, drawKitHeaderParamPages, drawKitList, drawKitPrompt } from './ui_movy.mjs';
 import { drawSongConfirm } from './ui_dialogs.mjs';
@@ -203,8 +203,13 @@ export function paintSongPads() {
     for (let row = 0; row < 4; row++) {
         const r = S.sceneRow + row;
         for (let t = 0; t < 8; t++) {
-            const lit = sec && cellRow(sec, t) === r && trackClipHasContent(t, r);
-            setLED(92 - row * 8 + t, lit ? trackColor(t) : LED_OFF);
+            let color = LED_OFF;
+            if (sec && cellRow(sec, t) === r) {
+                /* a track picked onto an empty clip stays visible, dim */
+                if (trackClipHasContent(t, r)) color = trackColor(t);
+                else if (sec.cell[t] !== FOLLOW) color = trackDimColor(t);
+            }
+            setLED(92 - row * 8 + t, color);
         }
     }
 }

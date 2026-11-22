@@ -2,6 +2,7 @@
  * performed through the real dispatch; every assertion names the exact DSP key
  * or what the OLED / LEDs show. */
 import { rig, bootSong, step, assert, finish, COPY, DELETE, LEFT, RIGHT, SHIFT, JOG, JOG_TURN, BACK } from './_song_rig.mjs';
+import { TRACK_COLORS, TRACK_DIM_COLORS } from '../../ui/ui_constants.mjs';
 
 async function main() {
 const { S, song, hc, cc, note, tick, chord, frame, header, prompt, list, stepDown, stepUp, padFor, sideFor, take } = await bootSong();
@@ -58,6 +59,22 @@ step('⭐ picking the scene\'s own row goes back to following it', () => {
     held(0, () => pad(3, 0));
     assert(JSON.stringify(take()) === JSON.stringify([['song_c0_3', 'x']]), 'key');
     assert(S.song.sec[0].cell[3] === -1, 'mirror');
+});
+
+step('⭐⭐ a track picked onto an empty clip shows dim; following an empty clip stays dark', () => {
+    S.song.sel = 0; S.sceneRow = 0;
+    held(0, () => pad(5, 2));
+    assert(S.song.sec[0].cell[5] === 2 && !S.clipNonEmpty[5][2], 'setup: t5 picked onto an empty clip');
+    S.screenDirty = true; tick(2);
+    assert(rig.leds.get(padFor(5, 2)) === TRACK_DIM_COLORS[5], 'picked + empty: ' + rig.leds.get(padFor(5, 2)));
+    assert(rig.leds.get(padFor(1, 0)) === 0, 'following an empty clip: ' + rig.leds.get(padFor(1, 0)));
+    S.clipNonEmpty[5][2] = true;
+    S.screenDirty = true; tick(2);
+    assert(rig.leds.get(padFor(5, 2)) === TRACK_COLORS[5], 'picked + content: ' + rig.leds.get(padFor(5, 2)));
+    S.clipNonEmpty[5][2] = false;
+    held(0, () => pad(5, 0));
+    assert(S.song.sec[0].cell[5] === -1, 'cleanup');
+    S.song.sel = 2; take();
 });
 
 step('⭐ a hold on an empty slot past the end is a hole: a popup and no write', () => {
