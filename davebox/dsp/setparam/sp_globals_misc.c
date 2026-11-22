@@ -15,6 +15,10 @@ static int sp_globals_misc(sp_ctx_t *cx) {
     const char *key = cx->key;
     const char *val = cx->val;
 
+    /* Song mode's store (seq8_song.c). Consumes the whole prefix. */
+    if (!strncmp(key, "song_", 5) || !strncmp(key, "scene_bars_", 11))
+        return song_set_param(inst, key, val);
+
     /* pa_resolve "<target> <slot> <chain key> <kind> <min> <max> <step>" — JS
      * tells the engine where an automated chain parameter lives and how its
      * value is scaled, so the engine can write it itself (pa_emit_chain).

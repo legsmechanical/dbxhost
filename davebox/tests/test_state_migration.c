@@ -100,15 +100,15 @@ int main(void) {
 
     /* --- (c) a NEWER format: refused, never deleted, flag 2 --- */
     {
-        const char *src = "tests/fixtures/state_v38_newer.json";
-        const char *cp = "/tmp/hx_state_v38_copy.json";
-        FILE *in = fopen(src, "r"); HX_ASSERT(in, "v38 fixture missing");
+        const char *src = "tests/fixtures/state_v39_newer.json";
+        const char *cp = "/tmp/hx_state_v39_copy.json";
+        FILE *in = fopen(src, "r"); HX_ASSERT(in, "v39 fixture missing");
         char blob[256]; size_t n = fread(blob, 1, sizeof(blob), in); fclose(in);
         FILE *out = fopen(cp, "w"); HX_ASSERT(out, "scratch copy"); fwrite(blob, 1, n, out); fclose(out);
         inst->state_version_mismatch = 0;
         load_fixture(inst, cp);
         HX_ASSERT(inst->state_version_mismatch == 2,
-                  "a v38 blob must raise flag 2 (made by a newer build)");
+                  "a v39 blob must raise flag 2 (made by a newer build)");
         HX_ASSERT(hx_get_param(h, "bpm", bpmbuf, (int)sizeof(bpmbuf)) > 0
                   && atoi(bpmbuf) == 137, "a newer file's bpm must not load");
         HX_ASSERT(inst->tracks[1].clips[0].steps[0] == step0_before,
@@ -139,6 +139,6 @@ int main(void) {
               && atoi(bpmbuf) == 111, "the v37 file's bpm loaded");
 
     hx_destroy(h);
-    printf("PASS: state migration — v36/v37 load, v1 asks, v38 refused and kept\n");
+    printf("PASS: state migration — v36/v37 load, v1 asks, v39 refused and kept\n");
     return 0;
 }

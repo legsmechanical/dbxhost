@@ -54,6 +54,8 @@
 #ifndef SEQ8_STATE_V
 #define SEQ8_STATE_V 37
 #endif
+/* A project WITH A SONG is written as v38; one without stays v37, byte for byte. */
+#define SEQ8_STATE_V_SONG 38
 
 /* This build's module id — the directory name it installs under, which the
  * schwung-manager also uses to locate web_ui.html for the remote UI (see the
@@ -566,6 +568,7 @@ static const uint16_t DRUM_REPEAT_RATE_TICKS[8] = { 12, 24, 48, 96, 8, 16, 32, 6
 static const uint8_t DRUM_INQ_TICKS[9] = { 0, 6, 12, 24, 16, 48, 32, 96, 64 };
 
 #include "seq8_param_auto.h"
+#include "seq8_song.h"
 #include "seq8_remix.h"
 #include "seq8_audio.h"
 
@@ -2232,6 +2235,7 @@ typedef struct {
     uint8_t     lane_feeder_started;
     uint8_t     lane_feeder_run;
     uint8_t     lane_pump_inline;                 /* no feeder: lane_pool_pump runs before each block */
+    song_t      song;                             /* Song mode: sections, lengths, loop (seq8_song.c) */
 } seq8_instance_t;
 
 /* What the serializer should write for clip (t,c) / lane: the original while a
@@ -2795,6 +2799,11 @@ static void seq8_ilog(seq8_instance_t *inst, const char *msg) {
 static void pa_serialize(seq8_instance_t *inst, FILE *fp);
 static void pa_parse(seq8_instance_t *inst, const char *buf, size_t blen);
 static void pa_reset_all(seq8_instance_t *inst);
+/* The song is a section of the state file too (seq8_song.c). */
+static void song_serialize(const seq8_instance_t *inst, FILE *fp);
+static void song_parse(seq8_instance_t *inst, const char *buf);
+static void song_reset(seq8_instance_t *inst);
+static int  song_has_data(const seq8_instance_t *inst);
 static void pa_copy_clip(seq8_instance_t *inst, int st, int sc, int dt, int dc);
 static void pa_pin_clip_length(seq8_instance_t *inst, int track, int clip,
                                uint32_t old_start, uint32_t old_ticks);
@@ -9461,6 +9470,7 @@ static void clip_send_program(seq8_track_t *tr, const clip_t *cl) {
 #include "seq8_resample.c"
 #include "seq8_merge_audio.c"
 #include "seq8_audio_rec.c"
+#include "seq8_song.c"
 static void reset_all_loop_cycles(seq8_instance_t *inst);
 
 #include "seq8_set_param.c"
@@ -10708,6 +10718,11 @@ static int get_param(void *instance, const char *key, char *out, int out_len) {
         }
         pa_unlock(inst);
         return n;
+    }
+
+    if (!strncmp(key, "song_", 5)) {
+        int song_n = song_get_param(inst, key, out, out_len);
+        if (song_n != -2) return song_n;
     }
 
     if (!strcmp(key, "lane_rt_allocs")) {

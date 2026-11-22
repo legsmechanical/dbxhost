@@ -480,7 +480,8 @@ static void drum_lane_set_geom(clip_t *dlc, int len, int ls, int tps) {
 
 static void seq8_do_serialize(seq8_instance_t *inst, FILE *fp) {
     int t, c;
-    fprintf(fp, "{\"v\":%d,\"playing\":%d", SEQ8_STATE_V, inst->playing);
+    fprintf(fp, "{\"v\":%d,\"playing\":%d",
+            song_has_data(inst) ? SEQ8_STATE_V_SONG : SEQ8_STATE_V, inst->playing);
     for (t = 0; t < NUM_TRACKS; t++)
         fprintf(fp, ",\"t%d_ac\":%d", t, inst->tracks[t].active_clip);
     for (t = 0; t < NUM_TRACKS; t++)
@@ -945,6 +946,8 @@ static void seq8_do_serialize(seq8_instance_t *inst, FILE *fp) {
      * it reads back identically to every project written before automation
      * existed — which is why this needs no version bump and no migration. */
     pa_serialize(inst, fp);
+    /* The song: the same rule, every key absent without one. */
+    song_serialize(inst, fp);
     fprintf(fp, "}");
 }
 
@@ -1098,8 +1101,8 @@ static void seq8_load_state(seq8_instance_t *inst) {
     /* One pass, so the ~15k getter lookups below stop rescanning the file. */
     jidx_build(buf);
 
-    /* Version gate: v=36 and v=37 (SEQ8_STATE_V: Audio and Slicer tracks)
-     * load. A file from a NEWER build is refused and never deleted: the flag
+    /* Version gate: v=36, v=37 (SEQ8_STATE_V: Audio and Slicer tracks) and
+     * v=38 (the same, with a song) load. A file from a NEWER build is refused and never deleted: the flag
      * reads 2 and the UI says so (an older build would have read it wrong).
      * Clear Session sentinel (v=0) is silently wiped. Genuine old-format files
      * (0 < v < 36) defer deletion behind a JS confirm dialog — flag 1 is set
@@ -1114,16 +1117,18 @@ static void seq8_load_state(seq8_instance_t *inst) {
      * back into the cleared file. */
     {
         int sv = json_get_int(buf, "v", -1);
-        if (sv > SEQ8_STATE_V) {
+        if (sv > SEQ8_STATE_V_SONG) {
             seq8_load_buf_free(buf);
             pa_reset_all(inst);
+            song_reset(inst);
             inst->state_version_mismatch = 2;
             seq8_ilog(inst, "SEQ8 state: made by a newer dAVEBOx, not loaded");
             return;
         }
-        if (sv != 36 && sv != SEQ8_STATE_V) {
+        if (sv != 36 && sv != SEQ8_STATE_V && sv != SEQ8_STATE_V_SONG) {
             seq8_load_buf_free(buf);
             pa_reset_all(inst);
+            song_reset(inst);
             if (sv > 0 && inst->state_version_mismatch != 1) {
                 inst->state_version_mismatch = 1;
                 seq8_ilog(inst, "SEQ8 state: version mismatch, awaiting JS confirm");
@@ -1150,6 +1155,7 @@ static void seq8_load_state(seq8_instance_t *inst) {
             if (pm < 0 || pm > PAD_MODE_MAX) {
                 seq8_load_buf_free(buf);
                 pa_reset_all(inst);
+                song_reset(inst);
                 inst->state_version_mismatch = 2;
                 seq8_ilog(inst, "SEQ8 state: a track kind this build does not know, not loaded");
                 return;
@@ -1157,6 +1163,10 @@ static void seq8_load_state(seq8_instance_t *inst) {
         }
     }
     inst->state_version_mismatch = 0;
+
+    /* The song, before the clip loops. Resets first, so a file without one
+     * leaves no song behind. */
+    song_parse(inst, buf);
 
     /* AT automation: clear all lanes before the sparse parse below (frees lanes
      * to 254 and prevents append-on-reload). */

@@ -25,7 +25,7 @@
  * Extracted from ui.js (Phase 6a of the modularity refactor, increment 1).
  */
 
-import { songLeave, songEmptyMirror } from './ui_song.mjs';
+import { songPoll, songLeave, songEmptyMirror } from './ui_song.mjs';
 import { auInStale } from './ui_audio_input.mjs';
 import { restoreChordSidecar, resetChordTransient, clearHeldChords } from './ui_chord_pads.mjs';
 import { chordPadsOn, restoreCustomSidecar } from './ui_custom_chords.mjs';
@@ -436,6 +436,7 @@ export function tickPrefetch() {
     if (drain) keys.push('pa_pending', 'pa_store_full', 'pa_ring_dropped', 'pa_owner_conflict');
     if ((S.tickCount % POLL_INTERVAL) === 0) {
         for (const k of POLL_KEYS) keys.push(k);
+        if (S.songView) keys.push('song_digest');
         /* The automation warnings (ui_tick, this same poll) ride it too. */
         if (!drain && automationWantsFlags()) for (const k of AUTOMATION_FLAG_KEYS) keys.push(k);
         /* ...and, with the per-tick drain closed, whether the engine has
@@ -529,6 +530,7 @@ export function autosaveHoldFollow(playing) {
 
 export function pollDSP() {
     const pget = dget;                          /* this tick's prefetch, else a round-trip */
+    if (S.songView) songPoll(pget);
     /* bpm mirror — MIDI handlers can't get_param (silently null there), so
      * anything transport-side that needs tempo reads S.bpmMirror instead
      * (audit js-input-3: count-in cadence fell back to 120 BPM). */

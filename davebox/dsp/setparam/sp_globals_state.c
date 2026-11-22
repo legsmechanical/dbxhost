@@ -356,6 +356,7 @@ static int sp_globals_state(sp_ctx_t *cx) {
         /* Parameter automation too: only a file that PARSES replaces it (pa_parse
          * resets first), so a brand-new project played the previous one's. */
         pa_reset_all(inst);
+        song_reset(inst);       /* the same: a new project has no song */
         /* ...and every undo/redo slot: they hold the PREVIOUS project's clips,
          * so an Undo right after a switch wrote that project's notes into this
          * one (2026-10-01). */
