@@ -104,7 +104,7 @@ static void rs_fold_track(const seq8_instance_t *inst, int t, int c, uint32_t *l
     if (tr->pad_mode == PAD_MODE_DRUM) {
         if (!tr->drum_clips[c]) return;
         for (l = 0; l < DRUM_LANES; l++)
-            rs_fold(&tr->drum_clips[c]->lanes[l].clip, 0, lcm, longest, over);
+            rs_fold(&dl_r(tr->drum_clips[c], l)->clip, 0, lcm, longest, over);
     } else {
         const au_clip_t *ac = &inst->au_store[t][c];
         int loop = tr->pad_mode == PAD_MODE_AUDIO && ac->name[0];

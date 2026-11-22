@@ -378,7 +378,7 @@ int main(void) {
         hx_set_param(h, "t0_all_lanes_double_fill", "1");
         DPTS("96:5000 384:5000 480:5000", "setup: doubled");
         hx_set_param(h, "undo_restore", "1");
-        HX_ASSERT(in->tracks[0].drum_clips[0]->lanes[0].clip.length == 16, "setup: undo restored the lane to 16 steps");
+        HX_ASSERT((*dl_r(in->tracks[0].drum_clips[0], 0)).clip.length == 16, "setup: undo restored the lane to 16 steps");
         DPTS("96:5000", "⭐ undo takes the copied automation back with the notes");
         hx_set_param(h, "redo_restore", "1");
         DPTS("96:5000 384:5000 480:5000", "and redo brings it back");

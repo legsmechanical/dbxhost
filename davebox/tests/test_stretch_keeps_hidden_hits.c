@@ -20,7 +20,7 @@
  * (5) CONTROL: no hidden hits → ALL LANES ×2 doubles every lane. */
 #include "harness.h"
 
-static clip_t *lane(seq8_instance_t *inst, int l) { return &inst->tracks[0].drum_clips[0]->lanes[l].clip; }
+static clip_t *lane(seq8_instance_t *inst, int l) { return &(*hx_lane_w(inst->tracks[0].drum_clips[0], l)).clip; }
 
 static void hit(clip_t *cl, int step, int pitch) {
     clip_insert_note(cl, (uint32_t)(step * cl->ticks_per_step), 12, (uint8_t)pitch, 100);

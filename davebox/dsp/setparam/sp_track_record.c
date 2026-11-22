@@ -121,7 +121,7 @@ static int sp_track_record(sp_ctx_t *cx) {
                  * and the playhead doesn't approach the end in Bwd/PPb at
                  * all). Force fixed-mode arm when active clip is non-Fwd. */
                 uint8_t _pd = (tr->pad_mode == PAD_MODE_DRUM && tr->drum_clips[tr->active_clip])
-                    ? tr->drum_clips[tr->active_clip]->lanes[tr->active_drum_lane].clip.playback_dir
+                    ? dl_r(tr->drum_clips[tr->active_clip], tr->active_drum_lane)->clip.playback_dir
                     : tr->clips[tr->active_clip].playback_dir;
                 if (_pd != 0) {
                     tr->recording_pending_page = 1;

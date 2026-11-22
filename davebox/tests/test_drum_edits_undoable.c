@@ -29,41 +29,41 @@ int main(void) {
 
     /* R-17: Delete + step on lane 2. */
     hx_set_param(h, "t0_l2_step_5_toggle", "100");
-    HX_ASSERT(dclip(inst)->lanes[2].clip.steps[5], "control: hit placed");
+    HX_ASSERT((*dl_r(dclip(inst), 2)).clip.steps[5], "control: hit placed");
     hx_set_param(h, "t0_l2_step_5_clear", "1");
-    HX_ASSERT(!dclip(inst)->lanes[2].clip.steps[5], "control: hit cleared");
+    HX_ASSERT(!(*dl_r(dclip(inst), 2)).clip.steps[5], "control: hit cleared");
     hx_set_param(h, "undo_restore", "1");
-    check("Delete + step on a drum lane undoes", dclip(inst)->lanes[2].clip.steps[5]);
+    check("Delete + step on a drum lane undoes", (*dl_r(dclip(inst), 2)).clip.steps[5]);
 
     /* R-18: drum_clear. */
     snprintf(key, sizeof(key), "t0_c%d_drum_clear", ac);
     hx_set_param(h, key, "1");
-    HX_ASSERT(!dclip(inst)->lanes[2].clip.steps[5], "control: clip cleared");
+    HX_ASSERT(!(*dl_r(dclip(inst), 2)).clip.steps[5], "control: clip cleared");
     hx_set_param(h, "undo_restore", "1");
-    check("drum clip clear undoes", dclip(inst)->lanes[2].clip.steps[5]);
+    check("drum clip clear undoes", (*dl_r(dclip(inst), 2)).clip.steps[5]);
 
     /* R-18: drum_reset. */
     snprintf(key, sizeof(key), "t0_c%d_drum_reset", ac);
     hx_set_param(h, key, "1");
-    HX_ASSERT(!dclip(inst)->lanes[2].clip.steps[5], "control: clip reset");
+    HX_ASSERT(!(*dl_r(dclip(inst), 2)).clip.steps[5], "control: clip reset");
     hx_set_param(h, "undo_restore", "1");
-    check("drum clip reset undoes", dclip(inst)->lanes[2].clip.steps[5]);
+    check("drum clip reset undoes", (*dl_r(dclip(inst), 2)).clip.steps[5]);
 
     /* R-19: a lane's play-effects reset. */
     hx_set_param(h, "t0_l2_pfx_set", "gate_time 250");
-    int g = dclip(inst)->lanes[2].pfx_params.gate_time;
+    int g = (*dl_r(dclip(inst), 2)).pfx_params.gate_time;
     HX_ASSERT(g == 250, "control: lane gate set");
     hx_set_param(h, "t0_l2_pfx_reset", "1");
-    HX_ASSERT(dclip(inst)->lanes[2].pfx_params.gate_time != 250, "control: lane fx reset");
+    HX_ASSERT((*dl_r(dclip(inst), 2)).pfx_params.gate_time != 250, "control: lane fx reset");
     hx_set_param(h, "undo_restore", "1");
     check("a drum lane's play-effects reset undoes (_pfx_reset)",
-          dclip(inst)->lanes[2].pfx_params.gate_time == 250);
+          (*dl_r(dclip(inst), 2)).pfx_params.gate_time == 250);
 
     hx_set_param(h, "t0_l2_pfx_set", "pfx_reset 1");
-    HX_ASSERT(dclip(inst)->lanes[2].pfx_params.gate_time != 250, "control: lane fx reset (via pfx_set)");
+    HX_ASSERT((*dl_r(dclip(inst), 2)).pfx_params.gate_time != 250, "control: lane fx reset (via pfx_set)");
     hx_set_param(h, "undo_restore", "1");
     check("a drum lane's play-effects reset undoes (pfx_set pfx_reset)",
-          dclip(inst)->lanes[2].pfx_params.gate_time == 250);
+          (*dl_r(dclip(inst), 2)).pfx_params.gate_time == 250);
 
     hx_destroy(h);
     printf("PASS: drum_edits_undoable\n");

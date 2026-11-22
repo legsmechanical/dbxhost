@@ -313,7 +313,7 @@ static int pa_seq_read(const seq8_instance_t *inst, const seq8_track_t *tr, int 
     }
     if (idx == PA_SEQ_IDX_CLIP_DIR) return (int)tr->clips[clip].playback_dir;
     if (idx == PA_SEQ_IDX_LANES_DIR)
-        return tr->drum_clips[clip] ? (int)tr->drum_clips[clip]->lanes[0].clip.playback_dir : 0;
+        return tr->drum_clips[clip] ? (int)dl_r(tr->drum_clips[clip], 0)->clip.playback_dir : 0;
     switch (idx) {
     case 1:  return fx->octave_shift;
     case 2:  return fx->note_offset;
@@ -433,10 +433,14 @@ static void pa_seq_apply(seq8_instance_t *inst, int track, int idx, uint16_t val
     }
     if (idx == PA_SEQ_IDX_LANES_DIR) {
         drum_clip_t *dc = tr->drum_clips[clip];
-        if (!dc || (int)dc->lanes[0].clip.playback_dir == v) return;
+        if (!dc || (int)dl_r(dc, 0)->clip.playback_dir == v) return;
         for (int l = 0; l < DRUM_LANES; l++) {
-            dc->lanes[l].clip.playback_dir = (uint8_t)v;
-            dc->lanes[l].clip.pp_dir_state = initial_pp_dir((uint8_t)v);
+            drum_lane_t *wl;
+            if (!dl_owned(dc, l) && v == 0) continue;   /* the shared defaults: Forward */
+            wl = dl_w_pool(inst, dc, l);   /* may run on the audio thread: pool only */
+            if (!wl) continue;
+            wl->clip.playback_dir = (uint8_t)v;
+            wl->clip.pp_dir_state = initial_pp_dir((uint8_t)v);
         }
         if (live) silence_track_from_set_param(inst, tr);
         if (is_rest) { inst->state_dirty = 1; rui_mark(inst, track, clip); }
@@ -1751,7 +1755,7 @@ static void pa_drum_window(const seq8_track_t *tr, int clip,
     if (dc) {
         uint32_t best = 0;
         for (int l = 0; l < DRUM_LANES; l++) {
-            const clip_t *lc = &dc->lanes[l].clip;
+            const clip_t *lc = &dl_r(dc, l)->clip;
             uint32_t t = lc->ticks_per_step ? lc->ticks_per_step : (uint32_t)TICKS_PER_STEP;
             uint32_t w = (uint32_t)lc->length * t;
             if (w > best) { best = w; bt = t; bs = (uint32_t)lc->loop_start * t; bl = w; }
@@ -1814,7 +1818,7 @@ static int pa_active_pad_cycle(const seq8_track_t *tr, int clip,
                                uint16_t *off, uint16_t *len, uint16_t *st) {
     const drum_clip_t *dc = (clip >= 0 && clip < NUM_CLIPS) ? tr->drum_clips[clip] : NULL;
     if (!dc) return 0;
-    const clip_t *lc = &dc->lanes[tr->active_drum_lane % DRUM_LANES].clip;
+    const clip_t *lc = &dl_r(dc, tr->active_drum_lane % DRUM_LANES)->clip;
     uint32_t t = lc->ticks_per_step ? lc->ticks_per_step : (uint32_t)TICKS_PER_STEP;
     uint32_t o = (uint32_t)lc->loop_start * t, l = (uint32_t)lc->length * t;
     if (!l) return 0;

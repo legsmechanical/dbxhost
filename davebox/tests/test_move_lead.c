@@ -154,7 +154,7 @@ static int record_at(int lead_off, int drum, uint32_t at) {
     hx_set_param(h, k, drum ? "36" : "60");
     tr->recording = 0;
     hx_set_param(h, "transport", "stop");
-    clip_t *cl = drum ? &tr->drum_clips[tr->active_clip]->lanes[0].clip : &tr->clips[tr->active_clip];
+    clip_t *cl = drum ? &(*hx_lane_w(tr->drum_clips[tr->active_clip], 0)).clip : &tr->clips[tr->active_clip];
     int got = -1;
     for (int i = 0; i < cl->note_count; i++) if (cl->notes[i].active) { got = (int)cl->notes[i].tick; break; }
     hx_destroy(h);

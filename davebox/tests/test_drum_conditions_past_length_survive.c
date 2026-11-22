@@ -19,7 +19,7 @@ int main(void) {
     hx_set_param(h, "t0_l3_step_2_ratch", "3");
     hx_set_param(h, "t0_l3_step_20_iter", "51");
     hx_set_param(h, "t0_l3_clip_length", "16");
-    clip_t *l3 = &inst->tracks[0].drum_clips[ac]->lanes[3].clip;
+    clip_t *l3 = &(*hx_lane_w(inst->tracks[0].drum_clips[ac], 3)).clip;
     HX_ASSERT(l3->length == 16 && l3->step_iter[20] == 0x33, "control: lane 3 is 16 long, step 20 holds Iter");
     hx_set_param(h, "t0_l5_step_20_rand", "40");                  /* an empty lane, default length */
 
@@ -49,13 +49,13 @@ int main(void) {
     seq8_load_state(inst);
     remove(tmp);
 
-    l3 = &inst->tracks[0].drum_clips[ac]->lanes[3].clip;
+    l3 = &(*hx_lane_w(inst->tracks[0].drum_clips[ac], 3)).clip;
     HX_ASSERT(l3->length == 16, "control: lane 3 reloads 16 long");
     HX_ASSERT(l3->step_iter[20] == 0x33, "lane 3's Iter past its length survived");
     HX_ASSERT(l3->step_ratchet[2] == 3, "lane 3's ratchet inside its length survived");
-    HX_ASSERT(inst->tracks[0].drum_clips[ac]->lanes[5].clip.step_random[20] == 40,
+    HX_ASSERT((*dl_r(inst->tracks[0].drum_clips[ac], 5)).clip.step_random[20] == 40,
               "an empty lane's condition past its length survived");
-    HX_ASSERT(inst->tracks[0].drum_clips[ac]->lanes[0].clip.note_count > 0, "control: lane 0's hit reloaded");
+    HX_ASSERT((*dl_r(inst->tracks[0].drum_clips[ac], 0)).clip.note_count > 0, "control: lane 0's hit reloaded");
 
     inst->state_path[0] = '\0';
     hx_destroy(h);

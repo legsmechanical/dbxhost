@@ -26,6 +26,8 @@
 #include <dirent.h>
 #include <sys/mman.h>
 #include <sys/stat.h>
+#include <pthread.h>
+#include <stddef.h>
 
 #include "host/plugin_api_v1.h"
 #define MOVE_INFO_NO_READER
@@ -974,10 +976,35 @@ typedef struct {
 
 /* A drum clip is a container of 32 independent monophonic lanes. It appears and
  * behaves like a melodic clip for launch, cut/copy/paste, session view, and undo,
- * but has no container-wide params — everything is per-lane. */
+ * but has no container-wide params — everything is per-lane.
+ *
+ * LAZY LANES: the container is a table of lane POINTERS. A lane nobody has
+ * written points at g_drum_empty[l], a shared read-only lane holding lane l's
+ * defaults; a lane is given its own memory on its first write. Never touch
+ * lane_p directly:
+ *   dl_r(dc, l)        readers — always valid, const (a write is a build error)
+ *   dl_w(inst, dc, l)  writers — materialises the lane; NULL only on real OOM
+ *   dl_rt(dc, l)       render's runtime writes — the owned lane, or NULL
+ * Lane memory is never freed while the instance lives (the remote-UI snapshot
+ * reads lanes from a worker thread): once owned, a lane stays with its
+ * container (a clear re-initialises it in place), and every lane is freed by
+ * destroy_instance (lane_pool_shutdown walks the instance's all-list). */
 typedef struct {
-    drum_lane_t lanes[DRUM_LANES];
-} drum_clip_t;          /* DRUM_LANES × ~13.7 KB ≈ 438 KB */
+    drum_lane_t *lane_p[DRUM_LANES];   /* never NULL once made by drum_clip_new */
+    uint32_t real_mask;                /* bit l = lane l is owned (not the shared empty lane) */
+    uint16_t empty_loop_cycle;         /* Iter counter every unowned lane shares (render) */
+} drum_clip_t;
+
+/* One lane's memory, as the pool hands it out. The links live OUTSIDE the
+ * lane, so recycling never writes a byte a reader of the lane can see. */
+typedef struct lane_blk {
+    struct lane_blk *all_next;         /* every block the instance owns: freed at destroy */
+    struct lane_blk *free_next;        /* the SPI thread's free stack */
+    drum_lane_t lane;
+} lane_blk_t;
+
+#define LANE_RING          128         /* feeder -> SPI ring, power of two */
+#define LANE_SPARE_TARGET  96          /* spares the feeder keeps ready (~1.5 MB) */
 
 /* Step-data-only snapshot of one drum lane — used for live recording undo/redo.
  * No notes[] array; clip_migrate_to_notes() rebuilds it from step arrays on restore. */
@@ -2191,6 +2218,20 @@ typedef struct {
     uint8_t     au_kit_state[NUM_TRACKS], au_kit_err[NUM_TRACKS];
     float       au_kit_db[NUM_TRACKS];
     uint32_t    au_kit_seq[NUM_TRACKS];       /* the request's number, echoed (a read can overtake the write) */
+    /* LAZY DRUM LANES: the lane pool (see drum_clip_t). The feeder thread
+     * (lane_feeder_main) callocs and pre-faults lanes into the ring; the SPI
+     * thread takes them from it. The free stack and the all-list are the SPI
+     * thread's alone. */
+    lane_blk_t *lane_ring[LANE_RING];
+    uint32_t    lane_ring_head, lane_ring_tail;   /* head: feeder writes; tail: SPI thread */
+    lane_blk_t *lane_free;                        /* recycled lanes, SPI thread only (nothing recycles yet) */
+    lane_blk_t *lane_all;                         /* every lane taken from the ring or made inline */
+    uint32_t    lane_owned;                       /* lanes in lane_all (diagnostic) */
+    uint32_t    lane_rt_allocs;                   /* get_param lane_rt_allocs: dl_w found no spare and callocd inline */
+    pthread_t   lane_feeder;
+    uint8_t     lane_feeder_started;
+    uint8_t     lane_feeder_run;
+    uint8_t     lane_pump_inline;                 /* no feeder: lane_pool_pump runs before each block */
 } seq8_instance_t;
 
 /* What the serializer should write for clip (t,c) / lane: the original while a
@@ -2235,26 +2276,303 @@ static void drum_pfx_params_init(drum_pfx_params_t *p);
 static inline void rui_mark(seq8_instance_t *inst, int t, int c);
 static inline void rui_content(seq8_instance_t *inst);
 
-/* Shared per-clip lane init (fresh defaults) — used by alloc AND reset. */
+static int8_t initial_pp_dir(uint8_t dir);
+static void clip_migrate_to_notes(clip_t *cl);
+
+/* ------------------------------------------------------------------ */
+/* Lazy drum lanes                                                      */
+/* ------------------------------------------------------------------ */
+
+/* The 32 shared empty lanes: lane l's defaults (clip_init, the drum pfx
+ * defaults, midi_note = DRUM_BASE_NOTE + l). Built once, at the first
+ * create_instance, and never written again. Under SEQ8_TESTING they sit on
+ * their own pages and are mprotect()ed read-only, so a stray write through a
+ * shared lane crashes the test instead of corrupting every drum clip. */
+static drum_lane_t *g_drum_empty;
+
+static void drum_lane_defaults(drum_lane_t *dl, int l) {
+    clip_init(&dl->clip);
+    drum_pfx_params_init(&dl->pfx_params);
+    dl->midi_note = (uint8_t)(DRUM_BASE_NOTE + l);
+}
+
+static int drum_empty_init(void) {
+    int l;
+    size_t sz;
+    void *mem = NULL;
+    if (g_drum_empty) return 1;
+    sz = sizeof(drum_lane_t) * DRUM_LANES;
+#ifdef SEQ8_TESTING
+    {
+        long pg = sysconf(_SC_PAGESIZE);
+        if (pg <= 0) pg = 4096;
+        sz = (sz + (size_t)pg - 1) / (size_t)pg * (size_t)pg;
+        if (posix_memalign(&mem, (size_t)pg, sz) != 0) return 0;
+        memset(mem, 0, sz);
+    }
+#else
+    mem = calloc(1, sz);
+    if (!mem) return 0;
+#endif
+    for (l = 0; l < DRUM_LANES; l++) drum_lane_defaults(&((drum_lane_t *)mem)[l], l);
+#ifdef SEQ8_TESTING
+    mprotect(mem, sz, PROT_READ);
+#endif
+    g_drum_empty = (drum_lane_t *)mem;
+    return 1;
+}
+
+/* A fresh container: every lane the shared empty one, nothing owned. */
+static drum_clip_t *drum_clip_new(void) {
+    drum_clip_t *dc = (drum_clip_t *)calloc(1, sizeof(drum_clip_t));
+    int l;
+    if (!dc) return NULL;
+    for (l = 0; l < DRUM_LANES; l++) dc->lane_p[l] = &g_drum_empty[l];
+    return dc;
+}
+
+static inline const drum_lane_t *dl_r(const drum_clip_t *dc, int l) {
+    return __atomic_load_n(&dc->lane_p[l], __ATOMIC_ACQUIRE);
+}
+
+static inline drum_lane_t *dl_rt(drum_clip_t *dc, int l) {
+    return (dc->real_mask >> l) & 1u ? dc->lane_p[l] : NULL;
+}
+
+static inline int dl_owned(const drum_clip_t *dc, int l) {
+    return (int)((dc->real_mask >> l) & 1u);
+}
+
+static inline lane_blk_t *lane_blk_of(drum_lane_t *dl) {
+    return (lane_blk_t *)((char *)dl - offsetof(lane_blk_t, lane));
+}
+
+/* NON-RT: one pre-faulted lane block (calloc, then every page written). */
+static lane_blk_t *lane_blk_make(void) {
+    lane_blk_t *b = (lane_blk_t *)calloc(1, sizeof(lane_blk_t));
+    if (b) {
+        volatile char *p = (volatile char *)b;
+        size_t i;
+        for (i = 0; i < sizeof(lane_blk_t); i += 4096) p[i] = 0;
+        p[sizeof(lane_blk_t) - 1] = 0;
+    }
+    return b;
+}
+
+/* NON-RT, the ring's ONE producer (the feeder thread, or lane_pool_pump when
+ * there is no feeder): top the ring up to LANE_SPARE_TARGET. */
+static void lane_pool_refill(seq8_instance_t *inst) {
+    for (;;) {
+        uint32_t h = inst->lane_ring_head;
+        uint32_t t = __atomic_load_n(&inst->lane_ring_tail, __ATOMIC_ACQUIRE);
+        lane_blk_t *b;
+        if (h - t >= LANE_SPARE_TARGET) return;
+        b = lane_blk_make();
+        if (!b) return;
+        inst->lane_ring[h & (LANE_RING - 1)] = b;
+        __atomic_store_n(&inst->lane_ring_head, h + 1, __ATOMIC_RELEASE);
+    }
+}
+
+/* Offline instances and the test harness: no feeder, so the pool is topped
+ * up inline before each block (as au_offline_pump does for the loader). */
+static void lane_pool_pump(seq8_instance_t *inst) {
+    if (inst->lane_pump_inline) lane_pool_refill(inst);
+}
+
+static void au_thread_unrealtime(void);
+static void *lane_feeder_main(void *arg) {
+    seq8_instance_t *inst = (seq8_instance_t *)arg;
+    au_thread_unrealtime();            /* off the realtime class, as the loader */
+    while (__atomic_load_n(&inst->lane_feeder_run, __ATOMIC_ACQUIRE)) {
+        lane_pool_refill(inst);
+        usleep(4000);
+    }
+    return NULL;
+}
+
+#ifdef SEQ8_TESTING
+static int g_lane_test_feeder;         /* a test that wants the real feeder thread sets this */
+#endif
+
+static void lane_pool_init(seq8_instance_t *inst) {
+    inst->lane_pump_inline = inst->offline ? 1 : 0;
+#ifdef SEQ8_TESTING
+    if (!g_lane_test_feeder) inst->lane_pump_inline = 1;
+#endif
+    lane_pool_refill(inst);            /* pre-fill: create_instance is not the audio thread */
+    if (inst->lane_pump_inline) return;
+    inst->lane_feeder_run = 1;
+    if (pthread_create(&inst->lane_feeder, NULL, lane_feeder_main, inst) == 0)
+        inst->lane_feeder_started = 1;
+    else
+        inst->lane_feeder_run = 0;
+}
+
+static void lane_pool_shutdown(seq8_instance_t *inst) {
+    lane_blk_t *b, *n;
+    uint32_t k;
+    if (inst->lane_feeder_started) {
+        __atomic_store_n(&inst->lane_feeder_run, 0, __ATOMIC_RELEASE);
+        pthread_join(inst->lane_feeder, NULL);
+        inst->lane_feeder_started = 0;
+    }
+    for (k = inst->lane_ring_tail; k != inst->lane_ring_head; k++)
+        free(inst->lane_ring[k & (LANE_RING - 1)]);
+    inst->lane_ring_tail = inst->lane_ring_head;
+    for (b = inst->lane_all; b; b = n) { n = b->all_next; free(b); }
+    inst->lane_all = inst->lane_free = NULL;
+    inst->lane_owned = 0;
+}
+
+/* SPI thread: a lane block from the free stack, else the ring, else (counted
+ * in lane_rt_allocs) calloc inline. */
+static lane_blk_t *lane_take(seq8_instance_t *inst) {
+    lane_blk_t *b = inst->lane_free;
+    if (b) { inst->lane_free = b->free_next; b->free_next = NULL; return b; }
+    {
+        uint32_t t = inst->lane_ring_tail;
+        uint32_t h = __atomic_load_n(&inst->lane_ring_head, __ATOMIC_ACQUIRE);
+        if (t != h) {
+            b = inst->lane_ring[t & (LANE_RING - 1)];
+            __atomic_store_n(&inst->lane_ring_tail, t + 1, __ATOMIC_RELEASE);
+        }
+    }
+    if (!b) {
+        b = (lane_blk_t *)calloc(1, sizeof(lane_blk_t));
+        if (!b) return NULL;
+        inst->lane_rt_allocs++;
+    }
+    b->all_next = inst->lane_all;
+    inst->lane_all = b;
+    inst->lane_owned++;
+    return b;
+}
+
+/* Writers: lane l of dc, materialised on first write — defaults, then the
+ * shared Iter count, then ONE atomic pointer store, then the mask bit. */
+static drum_lane_t *dl_w(seq8_instance_t *inst, drum_clip_t *dc, int l) {
+    lane_blk_t *b;
+    drum_lane_t *dl;
+    if ((dc->real_mask >> l) & 1u) return dc->lane_p[l];
+    b = lane_take(inst);
+    if (!b) return NULL;
+    dl = &b->lane;
+    memcpy(dl, &g_drum_empty[l], sizeof *dl);
+    dl->clip.loop_cycle = dc->empty_loop_cycle;
+    __atomic_store_n(&dc->lane_p[l], dl, __ATOMIC_RELEASE);
+    dc->real_mask |= 1u << l;
+    return dl;
+}
+
+/* dl_w for the audio thread and live input: the pool only, never calloc.
+ * NULL when no spare is ready (the write is skipped, as on OOM). */
+static drum_lane_t *dl_w_pool(seq8_instance_t *inst, drum_clip_t *dc, int l) {
+    if ((dc->real_mask >> l) & 1u) return dc->lane_p[l];
+    if (!inst->lane_free
+        && inst->lane_ring_tail == __atomic_load_n(&inst->lane_ring_head, __ATOMIC_ACQUIRE))
+        return NULL;
+    return dl_w(inst, dc, l);
+}
+
+/* Shared per-clip lane init (fresh defaults) — used by alloc AND reset. An
+ * owned lane is re-initialised in place and stays owned; the unowned lanes
+ * already read as defaults, and their shared Iter count restarts. */
 static void drum_lanes_init(drum_clip_t *dc) {
     int l;
     for (l = 0; l < DRUM_LANES; l++) {
-        clip_init(&dc->lanes[l].clip);
-        drum_pfx_params_init(&dc->lanes[l].pfx_params);
-        dc->lanes[l].midi_note = (uint8_t)(DRUM_BASE_NOTE + l);
+        if (!((dc->real_mask >> l) & 1u)) continue;
+        drum_lane_defaults(dc->lane_p[l], l);
     }
+    dc->empty_loop_cycle = 0;
+}
+
+/* clip_init on every lane's CLIP (pfx_params and midi_note kept): owned lanes
+ * in place; the unowned ones already read as clip_init's, so only their
+ * shared Iter count restarts. */
+static void drum_clip_clips_init(drum_clip_t *dc) {
+    int l;
+    for (l = 0; l < DRUM_LANES; l++)
+        if ((dc->real_mask >> l) & 1u) clip_init(&dc->lane_p[l]->clip);
+    dc->empty_loop_cycle = 0;
+}
+
+/* A bake's write-back: every lane's clip AND effects to their defaults
+ * (midi_note kept), then every lane on the grid (tps, len). A lane still on
+ * the shared defaults is given memory only when that grid differs from them. */
+static void drum_clip_reset_to_grid(seq8_instance_t *inst, drum_clip_t *dc, uint16_t tps, uint16_t len) {
+    int l;
+    for (l = 0; l < DRUM_LANES; l++) {
+        drum_lane_t *ol = dl_rt(dc, l);
+        if (!ol) continue;
+        clip_init(&ol->clip);
+        drum_pfx_params_init(&ol->pfx_params);
+    }
+    dc->empty_loop_cycle = 0;                    /* clip_init's loop_cycle = 0, for the unowned */
+    for (l = 0; l < DRUM_LANES; l++) {
+        drum_lane_t *wl;
+        if (!dl_owned(dc, l) && tps == TICKS_PER_STEP && len == SEQ_STEPS_DEFAULT) continue;
+        wl = dl_w(inst, dc, l);
+        if (!wl) continue;
+        wl->clip.ticks_per_step = tps;
+        wl->clip.length = len;
+    }
+}
+
+/* Copy lane sl of src onto lane dl of dst, as every drum clip / row copy does:
+ * the step data (conditions and chop fields too), geometry, direction (its
+ * pingpong state restarts) and `active`; dst keeps its midi_note; `with_pfx`
+ * copies the lane's effects as well. An unowned source onto an unowned
+ * destination copies the defaults onto the defaults, so nothing is written.
+ * Returns the destination lane written, or NULL. */
+static drum_lane_t *drum_lane_copy_into(seq8_instance_t *inst, drum_clip_t *dst, int dl,
+                                        const drum_clip_t *src, int sl, int with_pfx) {
+    drum_lane_t *d;
+    const drum_lane_t *s;
+    clip_t *dc;
+    const clip_t *sc;
+    uint8_t keep_note;
+    if (!dl_owned(src, sl) && !dl_owned(dst, dl)) return NULL;
+    d = dl_w(inst, dst, dl);
+    if (!d) return NULL;
+    s = dl_r(src, sl);
+    dc = &d->clip; sc = &s->clip;
+    keep_note = d->midi_note;
+    memcpy(dc->steps,            sc->steps,            SEQ_STEPS);
+    memcpy(dc->step_notes,       sc->step_notes,       SEQ_STEPS * 8);
+    memcpy(dc->step_note_count,  sc->step_note_count,  SEQ_STEPS);
+    memcpy(dc->step_vel,         sc->step_vel,         SEQ_STEPS);
+    memcpy(dc->step_gate,        sc->step_gate,        SEQ_STEPS * sizeof(uint16_t));
+    memcpy(dc->note_tick_offset, sc->note_tick_offset, SEQ_STEPS * 8 * sizeof(int16_t));
+    memcpy(dc->step_iter,    sc->step_iter,    SEQ_STEPS);
+    memcpy(dc->step_random,  sc->step_random,  SEQ_STEPS);
+    memcpy(dc->step_ratchet, sc->step_ratchet, SEQ_STEPS);
+    memcpy(dc->step_xrev,    sc->step_xrev,    SEQ_STEPS);
+    memcpy(dc->step_xsemi,   sc->step_xsemi,   SEQ_STEPS);
+    memcpy(dc->step_xstart,  sc->step_xstart,  SEQ_STEPS);
+    memcpy(dc->step_xlen,    sc->step_xlen,    SEQ_STEPS);
+    dc->length         = sc->length;
+    dc->loop_start     = sc->loop_start;
+    dc->ticks_per_step = sc->ticks_per_step;
+    dc->playback_dir   = sc->playback_dir;
+    dc->playback_audio_reverse = sc->playback_audio_reverse;
+    dc->pp_dir_state   = initial_pp_dir(dc->playback_dir);
+    dc->active         = sc->active;
+    if (with_pfx) d->pfx_params = s->pfx_params;
+    d->midi_note = keep_note;
+    clip_migrate_to_notes(dc);
+    return d;
 }
 
 static void drum_clips_alloc(seq8_instance_t *inst, seq8_track_t *tr) {
     int c;
     for (c = 0; c < NUM_CLIPS; c++) {
         if (tr->drum_clips[c]) continue;
-        tr->drum_clips[c] = (drum_clip_t *)calloc(1, sizeof(drum_clip_t));
+        tr->drum_clips[c] = drum_clip_new();
         if (!tr->drum_clips[c]) {
             seq8_ilog(inst, "drum_clips_alloc: calloc failed");
             continue;
         }
-        drum_lanes_init(tr->drum_clips[c]);
     }
 }
 
@@ -2263,7 +2581,8 @@ static void drum_clips_alloc(seq8_instance_t *inst, seq8_track_t *tr) {
  * concurrently with set_param (remote_snapshot_rt_safe contract), so instance
  * memory the snapshot can reach must never be freed while the instance lives.
  * Drum-clip allocation is therefore MONOTONIC: calloc on demand, keep until
- * destroy. The host guarantees the worker is idle before destroy/unload. */
+ * destroy. The host guarantees the worker is idle before destroy/unload.
+ * The lanes themselves are freed by lane_pool_shutdown. */
 static void drum_clips_free(seq8_track_t *tr) {
     int c;
     for (c = 0; c < NUM_CLIPS; c++) {
@@ -2390,7 +2709,7 @@ static void silence_track_notes_v2(seq8_instance_t *inst, seq8_track_t *tr);
 static void post_release_all(seq8_instance_t *inst, seq8_track_t *tr);
 static void clip_pfx_params_init(clip_pfx_params_t *p);
 /* v=34 trig conditions — defined after effective_note_tick */
-static int  step_trig_pass(clip_t *cl, uint16_t sidx, uint32_t cycle, uint32_t *rng);
+static int  step_trig_pass(const clip_t *cl, uint16_t sidx, uint32_t cycle, uint32_t *rng);
 static void pfx_sync_from_clip(seq8_track_t *tr);
 static void drum_pfx_apply_params(drum_pfx_t *px, const drum_pfx_params_t *p);
 static uint32_t effective_note_tick(const note_t *n, const clip_t *cl, int quantize);
@@ -2875,28 +3194,36 @@ static void merge_place(seq8_instance_t *inst, int row) {
             if (!tr->drum_clips[row]) { inst->merge_pending_count[t] = 0; continue; }
             /* Wipe lanes for this row, then size + fill from pending pitches. */
             int l;
+            drum_clip_t *mdc = tr->drum_clips[row];
+            drum_clip_clips_init(mdc);
             for (l = 0; l < DRUM_LANES; l++) {
-                clip_init(&tr->drum_clips[row]->lanes[l].clip);
-                tr->drum_clips[row]->lanes[l].clip.length         = (uint16_t)steps;
-                tr->drum_clips[row]->lanes[l].clip.ticks_per_step = (uint16_t)inst->merge_tps;
+                drum_lane_t *ml;
+                if (!dl_owned(mdc, l) && steps == SEQ_STEPS_DEFAULT
+                    && inst->merge_tps == TICKS_PER_STEP) continue;   /* the defaults already */
+                ml = dl_w(inst, mdc, l);
+                if (!ml) continue;
+                ml->clip.length         = (uint16_t)steps;
+                ml->clip.ticks_per_step = (uint16_t)inst->merge_tps;
             }
             int pi;
             for (pi = 0; pi < inst->merge_pending_count[t]; pi++) {
                 uint8_t pitch = inst->merge_pending[t][pi].pitch;
                 for (l = 0; l < DRUM_LANES; l++) {
-                    if (tr->drum_clips[row]->lanes[l].midi_note == pitch) {
-                        clip_insert_note(
-                            &tr->drum_clips[row]->lanes[l].clip,
-                            inst->merge_pending[t][pi].tick_at_on,
-                            inst->merge_pending[t][pi].gate,
-                            pitch, inst->merge_pending[t][pi].vel);
+                    if (dl_r(mdc, l)->midi_note == pitch) {
+                        drum_lane_t *ml = dl_w(inst, mdc, l);
+                        if (ml)
+                            clip_insert_note(
+                                &ml->clip,
+                                inst->merge_pending[t][pi].tick_at_on,
+                                inst->merge_pending[t][pi].gate,
+                                pitch, inst->merge_pending[t][pi].vel);
                         break;
                     }
                 }
             }
             for (l = 0; l < DRUM_LANES; l++) {
-                clip_t *lc = &tr->drum_clips[row]->lanes[l].clip;
-                if (lc->note_count > 0) clip_build_steps_from_notes(lc);
+                drum_lane_t *ml = dl_rt(mdc, l);
+                if (ml && ml->clip.note_count > 0) clip_build_steps_from_notes(&ml->clip);
             }
         } else {
             clip_t *dc = &tr->clips[row];
@@ -2972,11 +3299,11 @@ static uint32_t capture_loop_pos(seq8_track_t *tr, uint8_t pitch) {
     if (!dc) return CAP_NO_LOOP;
     int l, any = 0;
     for (l = 0; l < DRUM_LANES; l++)
-        if (dc->lanes[l].clip.note_count) { any = 1; break; }
+        if (dl_r(dc, l)->clip.note_count) { any = 1; break; }
     if (!any) return CAP_NO_LOOP;
     for (l = 0; l < DRUM_LANES; l++)
-        if (dc->lanes[l].midi_note == pitch)
-            return playback_audible_cct(&dc->lanes[l].clip, tr->drum_current_step[l],
+        if (dl_r(dc, l)->midi_note == pitch)
+            return playback_audible_cct(&dl_r(dc, l)->clip, tr->drum_current_step[l],
                                         tr->drum_tick_in_step[l]);
     return CAP_NO_LOOP;
 }
@@ -5032,7 +5359,7 @@ static void drum_repeat_tick(seq8_instance_t *inst, seq8_track_t *tr) {
             if (vel < 1) vel = 1;
             if (vel > 127) vel = 127;
 
-            drum_lane_t *dlane = &tr->drum_clips[tr->active_clip]->lanes[lane];
+            const drum_lane_t *dlane = dl_r(tr->drum_clips[tr->active_clip], lane);
             uint8_t pitch = dlane->midi_note;
 
             /* Cancel pending note-off for this pitch if still open */
@@ -5062,7 +5389,7 @@ static void drum_repeat_tick(seq8_instance_t *inst, seq8_track_t *tr) {
              * degenerate. */
             if (tr->recording) {
                 int ac = (int)tr->active_clip;
-                clip_t *rlc = &tr->drum_clips[ac]->lanes[lane].clip;
+                const clip_t *rlc = &dl_r(tr->drum_clips[ac], lane)->clip;
                 uint16_t rs = tr->drum_current_step[lane];
                 /* The playhead runs inside the lane's loop window
                  * [loop_start, loop_start + length): test and wrap against
@@ -5091,17 +5418,21 @@ static void drum_repeat_tick(seq8_instance_t *inst, seq8_track_t *tr) {
                         can_write = (rlc->step_note_count[rs] < 8);
                     }
                     if (can_write) {
-                        int slot = (int)rlc->step_note_count[rs];
-                        rlc->step_notes[rs][slot]       = pitch;
-                        rlc->note_tick_offset[rs][slot] = off;
+                        drum_lane_t *wl = dl_w_pool(inst, tr->drum_clips[ac], lane);
+                        clip_t *wlc = wl ? &wl->clip : NULL;
+                        if (wlc) {
+                        int slot = (int)wlc->step_note_count[rs];
+                        wlc->step_notes[rs][slot]       = pitch;
+                        wlc->note_tick_offset[rs][slot] = off;
                         if (slot == 0) {
-                            rlc->step_vel[rs]  = (uint8_t)vel;
-                            rlc->step_gate[rs] = (uint16_t)GATE_TICKS;
+                            wlc->step_vel[rs]  = (uint8_t)vel;
+                            wlc->step_gate[rs] = (uint16_t)GATE_TICKS;
                         }
-                        rlc->step_note_count[rs]++;
-                        rlc->steps[rs] = 1;
-                        rlc->active   = 1;
-                        clip_migrate_to_notes(rlc);
+                        wlc->step_note_count[rs]++;
+                        wlc->steps[rs] = 1;
+                        wlc->active   = 1;
+                        clip_migrate_to_notes(wlc);
+                        }
                     }
                 }
             }
@@ -5195,7 +5526,7 @@ static void drum_repeat2_tick(seq8_instance_t *inst, seq8_track_t *tr) {
             if (vel > 127) vel = effective_vel(tr, (int)tr->drum_repeat2_vel[l]);
             if (vel < 1) vel = 1;
             if (vel > 127) vel = 127;
-            drum_lane_t *dlane = &tr->drum_clips[tr->active_clip]->lanes[l];
+            const drum_lane_t *dlane = dl_r(tr->drum_clips[tr->active_clip], l);
             uint8_t pitch = dlane->midi_note;
             { int pp;
               for (pp = 0; pp < (int)tr->play_pending_count; pp++) {
@@ -5212,7 +5543,7 @@ static void drum_repeat2_tick(seq8_instance_t *inst, seq8_track_t *tr) {
             capture_push_gated(inst, tr, pitch, (uint8_t)vel, (uint16_t)GATE_TICKS);
             if (tr->recording) {
                 int ac = (int)tr->active_clip;
-                clip_t *rlc = &tr->drum_clips[ac]->lanes[l].clip;
+                const clip_t *rlc = &dl_r(tr->drum_clips[ac], l)->clip;
                 uint16_t rs = tr->drum_current_step[l];
                 /* The playhead runs inside the lane's loop window
                  * [loop_start, loop_start + length): test and wrap against
@@ -5239,17 +5570,21 @@ static void drum_repeat2_tick(seq8_instance_t *inst, seq8_track_t *tr) {
                         can_write = (rlc->step_note_count[rs] < 8);
                     }
                     if (can_write) {
-                        int slot = (int)rlc->step_note_count[rs];
-                        rlc->step_notes[rs][slot]       = pitch;
-                        rlc->note_tick_offset[rs][slot] = off;
+                        drum_lane_t *wl = dl_w_pool(inst, tr->drum_clips[ac], l);
+                        clip_t *wlc = wl ? &wl->clip : NULL;
+                        if (wlc) {
+                        int slot = (int)wlc->step_note_count[rs];
+                        wlc->step_notes[rs][slot]       = pitch;
+                        wlc->note_tick_offset[rs][slot] = off;
                         if (slot == 0) {
-                            rlc->step_vel[rs]  = (uint8_t)vel;
-                            rlc->step_gate[rs] = (uint16_t)GATE_TICKS;
+                            wlc->step_vel[rs]  = (uint8_t)vel;
+                            wlc->step_gate[rs] = (uint16_t)GATE_TICKS;
                         }
-                        rlc->step_note_count[rs]++;
-                        rlc->steps[rs] = 1;
-                        rlc->active   = 1;
-                        clip_migrate_to_notes(rlc);
+                        wlc->step_note_count[rs]++;
+                        wlc->steps[rs] = 1;
+                        wlc->active   = 1;
+                        clip_migrate_to_notes(wlc);
+                        }
                     }
                 }
             }
@@ -5287,7 +5622,7 @@ static void live_note_on(seq8_instance_t *inst, seq8_track_t *tr,
         drum_clip_t *dc = tr->drum_clips[tr->active_clip];
         if (!dc) return;
         for (int l = 0; l < DRUM_LANES; l++) {
-            if (dc->lanes[l].midi_note == pitch) {
+            if (dl_r(dc, l)->midi_note == pitch) {
                 capture_push(inst, tr, CAP_EV_NOTE_ON, pitch, vel);
                 inst->emit_bypass_swing = 1;
                 drum_pfx_note_on(inst, tr, &tr->drum_lane_pfx[l], pitch, vel);
@@ -5368,7 +5703,7 @@ static void capture_note_only(seq8_instance_t *inst, seq8_track_t *tr,
         if (!dc) return;
         int l;
         for (l = 0; l < DRUM_LANES; l++)
-            if (dc->lanes[l].midi_note == pitch) break;
+            if (dl_r(dc, l)->midi_note == pitch) break;
         if (l == DRUM_LANES) return;
     }
     capture_push(inst, tr, is_on ? CAP_EV_NOTE_ON : CAP_EV_NOTE_OFF, pitch, is_on ? vel : 0);
@@ -6053,7 +6388,7 @@ static void pfx_sync_from_clip(seq8_track_t *tr) {
             int l;
             for (l = 0; l < DRUM_LANES; l++)
                 drum_pfx_apply_params(&tr->drum_lane_pfx[l],
-                                      &dc->lanes[l].pfx_params);
+                                      &dl_r(dc, l)->pfx_params);
         }
         return;
     }
@@ -6064,9 +6399,30 @@ static void pfx_sync_from_clip(seq8_track_t *tr) {
 /* Anchor a drum lane's playhead to where it would be if the new clip's lane
  * params had been driving it since transport start. Keeps polyrhythmic lanes
  * (length<16, non-aligned cycles) in phase across clip switches mid-playback. */
+static inline int8_t drum_lane_anchor_calc(seq8_instance_t *inst,
+                                            seq8_track_t *tr, int dl,
+                                            const clip_t *ncl);
 static inline void drum_lane_anchor_playhead(seq8_instance_t *inst,
                                              seq8_track_t *tr, int dl,
                                              clip_t *ncl) {
+    uint16_t ni;
+    ncl->pp_dir_state = drum_lane_anchor_calc(inst, tr, dl, ncl);
+    for (ni = 0; ni < ncl->note_count; ni++)
+        ncl->notes[ni].suppress_until_wrap = 0;
+}
+/* The same for lane l of a drum clip, owned or not: an unowned lane is
+ * Forward with no notes, so only the track's playhead moves. */
+static inline void drum_lane_anchor_dc(seq8_instance_t *inst, seq8_track_t *tr,
+                                       drum_clip_t *dc, int dl) {
+    drum_lane_t *w = dl_rt(dc, dl);
+    if (w) drum_lane_anchor_playhead(inst, tr, dl, &w->clip);
+    else (void)drum_lane_anchor_calc(inst, tr, dl, &dl_r(dc, dl)->clip);
+}
+/* Phase-align lane dl's playhead (track state); returns the lane's pingpong
+ * direction there, for the caller to store. */
+static inline int8_t drum_lane_anchor_calc(seq8_instance_t *inst,
+                                            seq8_track_t *tr, int dl,
+                                            const clip_t *ncl) {
     uint16_t dlls  = ncl->loop_start;
     uint16_t dllen = ncl->length > 0 ? ncl->length : 1;
     uint16_t dltps = ncl->ticks_per_step > 0 ? ncl->ticks_per_step
@@ -6117,12 +6473,9 @@ static inline void drum_lane_anchor_playhead(seq8_instance_t *inst,
             break;
         }
         tr->drum_current_step[dl] = target;
-        ncl->pp_dir_state = target_pp;
+        tr->drum_tick_in_step[dl] = elapsed % dltps;
+        return target_pp;
     }
-    tr->drum_tick_in_step[dl] = elapsed % dltps;
-    uint16_t ni;
-    for (ni = 0; ni < ncl->note_count; ni++)
-        ncl->notes[ni].suppress_until_wrap = 0;
 }
 
 /* Anchor a melodic track's playhead to where it would be if the new clip had
@@ -6530,23 +6883,26 @@ static void slot_fx_record_drum_on(seq8_instance_t *inst, seq8_track_t *tr,
     int lane;
     if (!dc) return;
     for (lane = 0; lane < DRUM_LANES; lane++)
-        if (dc->lanes[lane].midi_note == pitch) break;
+        if (dl_r(dc, lane)->midi_note == pitch) break;
     if (lane == DRUM_LANES) return;                 /* no lane plays this note */
-    clip_t *rlc = &dc->lanes[lane].clip;
-    const uint16_t r_ls = rlc->loop_start;
-    const uint16_t r_le = (uint16_t)(r_ls + rlc->length);
+    const clip_t *rrc = &dl_r(dc, lane)->clip;
+    const uint16_t r_ls = rrc->loop_start;
+    const uint16_t r_le = (uint16_t)(r_ls + rrc->length);
     uint16_t rs  = preroll ? r_ls : tr->drum_current_step[lane];
     int16_t  off = preroll ? 0 : (int16_t)tr->drum_tick_in_step[lane];
     if (rs < r_ls || rs >= r_le || rs >= SEQ_STEPS) return;
     if (!preroll && tr->drum_inp_quant == 0)
-        groove_shift_drum_pos(rlc, &rs, &off, groove_record_shift(inst, tr, groove_master_tick(inst)));
+        groove_shift_drum_pos(rrc, &rs, &off, groove_record_shift(inst, tr, groove_master_tick(inst)));
     if (off >= (int16_t)(TICKS_PER_STEP / 2)) {     /* past the middle: the next step */
         rs = (uint16_t)(rs + 1);
         if (rs >= r_le) rs = r_ls;
         off -= (int16_t)TICKS_PER_STEP;
     }
     if (tr->drum_inp_quant > 0) off = 0;            /* Input Quantize on: on the grid */
-    if (rs >= SEQ_STEPS || rlc->step_note_count[rs] != 0) return;
+    if (rs >= SEQ_STEPS || rrc->step_note_count[rs] != 0) return;
+    drum_lane_t *rwl = dl_w_pool(inst, dc, lane);
+    if (!rwl) return;                               /* no spare lane ready */
+    clip_t *rlc = &rwl->clip;
     rlc->step_notes[rs][0]       = pitch;
     rlc->note_tick_offset[rs][0] = off;
     rlc->step_vel[rs]  = vel;
@@ -6650,7 +7006,7 @@ static void post_handback(seq8_instance_t *inst, seq8_track_t *tr, uint8_t statu
         int l = -1, i;
         if (is_off && tr->post.ret_lane[d1]) l = tr->post.ret_lane[d1] - 1;   /* where it went */
         for (i = 0; l < 0 && dc && i < DRUM_LANES; i++)
-            if (dc->lanes[i].midi_note == d1) l = i;
+            if (dl_r(dc, i)->midi_note == d1) l = i;
         if (l >= 0) {
             if (is_on) { drum_pfx_note_on(inst, tr, &tr->drum_lane_pfx[l], d1, d2); tr->post.ret_lane[d1] = (uint8_t)(l + 1); }
             else       { drum_pfx_note_off_imm(inst, tr, &tr->drum_lane_pfx[l], d1); tr->post.ret_lane[d1] = 0; }
@@ -6892,10 +7248,22 @@ static void clip_import_frame(clip_t *cl, uint16_t tps, uint16_t len) {
 }
 
 /* ---- phrase preview (tN_audclip) ---------------------------------------- */
+/* The live clip (or drum lane) a preview swaps in and out — to WRITE it: a
+ * drum lane is materialised (from the pool: aud_apply runs on the render
+ * thread while playing). NULL when there is none. */
 static clip_t *aud_live(seq8_instance_t *inst, int t, int c, int lane) {
     seq8_track_t *tr = &inst->tracks[t];
+    drum_lane_t *dl;
     if (lane == 0xFF) return &tr->clips[c];
-    return tr->drum_clips[c] ? &tr->drum_clips[c]->lanes[lane].clip : NULL;
+    if (!tr->drum_clips[c]) return NULL;
+    dl = dl_w_pool(inst, tr->drum_clips[c], lane);
+    return dl ? &dl->clip : NULL;
+}
+/* ...and to read it. */
+static const clip_t *aud_live_r(seq8_instance_t *inst, int t, int c, int lane) {
+    seq8_track_t *tr = &inst->tracks[t];
+    if (lane == 0xFF) return &tr->clips[c];
+    return tr->drum_clips[c] ? &dl_r(tr->drum_clips[c], lane)->clip : NULL;
 }
 /* Put the original back AT ONCE if a preview holds anything on track t, and
  * forget the preview. The load keys call this first, so their undo snapshot is
@@ -6922,7 +7290,7 @@ static void aud_settle(seq8_instance_t *inst, seq8_track_t *tr, audclip_t *a, ui
         if (is_active && inst->playing) melodic_anchor_playhead(inst, tr, live);
         else if (is_active) { if (tr->current_step >= live->length) tr->current_step = 0; if (tr->tick_in_step >= live->ticks_per_step) tr->tick_in_step = 0; }
     } else {
-        drum_pfx_note_off_imm(inst, tr, &tr->drum_lane_pfx[lane], tr->drum_clips[a->clip]->lanes[lane].midi_note);
+        drum_pfx_note_off_imm(inst, tr, &tr->drum_lane_pfx[lane], dl_r(tr->drum_clips[a->clip], lane)->midi_note);
         if (is_active && inst->playing) drum_lane_anchor_playhead(inst, tr, lane, live);
         else if (is_active) { tr->drum_current_step[lane] = 0; tr->drum_tick_in_step[lane] = 0; }
     }
@@ -7672,6 +8040,8 @@ static void *create_instance(const char *module_dir, const char *json_defaults) 
     g_inst = inst;
     inst->offline = json_defaults && strstr(json_defaults, "\"offline\"") != NULL;
     au_init(inst);                 /* audio clips' defaults + the sample loader thread */
+    if (!drum_empty_init()) { au_shutdown(inst); free(inst); g_inst = NULL; return NULL; }
+    lane_pool_init(inst);          /* lazy drum lanes: pre-filled pool + its feeder thread */
     inst->undo_slc_t = inst->redo_slc_t = -1;
     memset(inst->amute_tgt, -1, sizeof inst->amute_tgt);   /* nothing asserted yet */
 
@@ -7857,6 +8227,7 @@ static void destroy_instance(void *instance) {
     send_panic(inst);
     g_inst = NULL;
     { int _t; for (_t = 0; _t < NUM_TRACKS; _t++) drum_clips_free(&inst->tracks[_t]); }
+    lane_pool_shutdown(inst);      /* joins the feeder; frees every drum lane */
     au_shutdown(inst);             /* joins the loader; frees every sample */
     seq8_ilog(inst, "SEQ8 instance destroyed");
     if (inst->log_fp) fclose(inst->log_fp);
@@ -8035,7 +8406,7 @@ static int drum_pad_event(seq8_instance_t *inst, seq8_track_t *tr,
     if (lane < 0 || lane >= DRUM_LANES) return 1;
     drum_clip_t *dc = tr->drum_clips[tr->active_clip];
     if (!dc) return 1;   /* an empty slot (a failed allocation) */
-    uint8_t laneNote = dc->lanes[lane].midi_note;
+    uint8_t laneNote = dl_r(dc, lane)->midi_note;
     if (laneNote == 0xFF) return 1;
 
     /* Bundle 2A recording fix: populate the on_midi_drum_press slot for
@@ -8050,7 +8421,7 @@ static int drum_pad_event(seq8_instance_t *inst, seq8_track_t *tr,
                        (int)inst->count_in_track == (int)t);
     if (is_on && (tr->recording || _is_preroll)) {
         uint16_t snap_step = _is_preroll
-            ? dc->lanes[lane].clip.loop_start
+            ? dl_r(dc, lane)->clip.loop_start
             : tr->drum_current_step[lane];
         int16_t  snap_off  = _is_preroll ? (int16_t)0
             : (int16_t)tr->drum_tick_in_step[lane];
@@ -8089,9 +8460,9 @@ static void ext_stamp_record_slot(seq8_instance_t *inst, seq8_track_t *tr,
         if (!dc) return;
         int lane = -1;
         { int l; for (l = 0; l < DRUM_LANES; l++)
-            if (dc->lanes[l].midi_note == pitch) { lane = l; break; } }
+            if (dl_r(dc, l)->midi_note == pitch) { lane = l; break; } }
         if (lane < 0) return;
-        uint16_t snap_step = is_preroll ? dc->lanes[lane].clip.loop_start
+        uint16_t snap_step = is_preroll ? dl_r(dc, lane)->clip.loop_start
                                         : tr->drum_current_step[lane];
         int16_t  snap_off  = is_preroll ? (int16_t)0
                                         : (int16_t)tr->drum_tick_in_step[lane];
@@ -8401,11 +8772,11 @@ static void on_midi(void *instance, const uint8_t *msg, int len, int source) {
             int lane = -1;
             /* NULL = an empty slot: nothing to stamp a lane into. */
             if (dc) { int l; for (l = 0; l < DRUM_LANES; l++) {
-                if (dc->lanes[l].midi_note == pitch) { lane = l; break; }
+                if (dl_r(dc, l)->midi_note == pitch) { lane = l; break; }
             }}
             if (lane >= 0) {
                 uint16_t snap_step = _is_preroll
-                    ? dc->lanes[lane].clip.loop_start
+                    ? dl_r(dc, lane)->clip.loop_start
                     : tr->drum_current_step[lane];
                 int16_t  snap_off  = _is_preroll ? (int16_t)0
                     : (int16_t)tr->drum_tick_in_step[lane];
@@ -8616,7 +8987,7 @@ static void drum_row_snap(seq8_instance_t *inst, int row,
             continue;
         }
         for (l = 0; l < DRUM_LANES; l++) {
-            const drum_lane_t *lane = &dc->lanes[l];
+            const drum_lane_t *lane = dl_r(dc, l);
             const clip_t *src = &lane->clip;
             drum_rec_snap_lane_t *d = &dst[t][l];
             memcpy(d->steps,            src->steps,            SEQ_STEPS);
@@ -8639,6 +9010,27 @@ static void drum_row_snap(seq8_instance_t *inst, int row,
     }
 }
 
+/* Does snapshot lane s hold exactly what the shared empty lane l holds, in
+ * every field a restore writes? (ticks_per_step 0 = "keep": matches.) */
+static int drum_snap_lane_is_empty(const drum_rec_snap_lane_t *s, int l) {
+    const drum_lane_t *e = &g_drum_empty[l];
+    const clip_t *c = &e->clip;
+    return !memcmp(s->steps, c->steps, SEQ_STEPS)
+        && !memcmp(s->step_notes, c->step_notes, SEQ_STEPS * 8)
+        && !memcmp(s->step_note_count, c->step_note_count, SEQ_STEPS)
+        && !memcmp(s->step_vel, c->step_vel, SEQ_STEPS)
+        && !memcmp(s->step_gate, c->step_gate, SEQ_STEPS * sizeof(uint16_t))
+        && !memcmp(s->note_tick_offset, c->note_tick_offset, SEQ_STEPS * 8 * sizeof(int16_t))
+        && !memcmp(s->step_iter, c->step_iter, SEQ_STEPS)
+        && !memcmp(s->step_random, c->step_random, SEQ_STEPS)
+        && !memcmp(s->step_ratchet, c->step_ratchet, SEQ_STEPS)
+        && s->length == c->length && s->loop_start == c->loop_start
+        && (s->ticks_per_step == 0 || s->ticks_per_step == c->ticks_per_step)
+        && s->active == c->active && s->playback_dir == c->playback_dir
+        && s->playback_audio_reverse == c->playback_audio_reverse
+        && !memcmp(&s->pfx_params, &e->pfx_params, sizeof e->pfx_params);
+}
+
 static void drum_row_restore(seq8_instance_t *inst, int row,
                              const drum_rec_snap_lane_t src[NUM_TRACKS][DRUM_LANES]) {
     int t, l;
@@ -8650,14 +9042,9 @@ static void drum_row_restore(seq8_instance_t *inst, int row,
             if (src[t][l].active) { has_data = 1; break; }
         if (!dc && !has_data) continue;
         if (!dc && has_data) {
-            dc = (drum_clip_t *)calloc(1, sizeof(drum_clip_t));
+            dc = drum_clip_new();
             if (!dc) continue;
             inst->tracks[t].drum_clips[row] = dc;
-            for (l = 0; l < DRUM_LANES; l++) {
-                clip_init(&dc->lanes[l].clip);
-                drum_pfx_params_init(&dc->lanes[l].pfx_params);
-                dc->lanes[l].midi_note = (uint8_t)(DRUM_BASE_NOTE + l);
-            }
         }
         if (dc && !has_data) {
             /* Empty snapshot: keep the clip allocated and clear its lanes —
@@ -8665,14 +9052,18 @@ static void drum_row_restore(seq8_instance_t *inst, int row,
              * paths rely on, AND because drum-clip allocation is monotonic
              * (never freed mid-life; see drum_clips_free): the remote-UI
              * snapshot may be reading this memory on a host worker thread. */
-            for (l = 0; l < DRUM_LANES; l++)
-                clip_init(&dc->lanes[l].clip);
+            drum_clip_clips_init(dc);
             continue;
         }
         for (l = 0; l < DRUM_LANES; l++) {
-            drum_lane_t *lane = &dc->lanes[l];
-            clip_t *dst = &lane->clip;
             const drum_rec_snap_lane_t *s = &src[t][l];
+            /* A lane still on the shared defaults stays there when the
+             * snapshot holds exactly those defaults (the restore would
+             * write nothing a reader can tell apart). */
+            if (!dl_owned(dc, l) && drum_snap_lane_is_empty(s, l)) continue;
+            drum_lane_t *lane = dl_w(inst, dc, l);
+            if (!lane) continue;
+            clip_t *dst = &lane->clip;
             memcpy(dst->steps,            s->steps,            SEQ_STEPS);
             memcpy(dst->step_notes,       s->step_notes,       SEQ_STEPS * 8);
             memcpy(dst->step_note_count,  s->step_note_count,  SEQ_STEPS);
@@ -8847,7 +9238,7 @@ static void undo_begin_drum_clip(seq8_instance_t *inst, int t, int c) {
     drum_clip_t *dc = inst->tracks[t].drum_clips[c];
     if (!dc) return;
     for (l = 0; l < DRUM_LANES; l++) {
-        const drum_lane_t *lane = &dc->lanes[l];
+        const drum_lane_t *lane = dl_r(dc, l);
         const clip_t *src = &lane->clip;
         drum_rec_snap_lane_t *dst = &inst->drum_undo_lanes[l];
         memcpy(dst->steps,            src->steps,            SEQ_STEPS);
@@ -9215,7 +9606,7 @@ static int pfx_get(seq8_track_t *tr, const char *key, char *out, int out_len) {
 /* Emit sparse per-step trig conditions for one clip: "s:iter:rand:ratch:nudge;"
  * for each step (within the loop length) that has any non-default value. nudge =
  * the step's primary-note within-step tick offset. Returns the new cursor. */
-static int rui_emit_steps(char *out, int n, int out_len, clip_t *cl) {
+static int rui_emit_steps(char *out, int n, int out_len, const clip_t *cl) {
     #define APP2(...) do { if (n < out_len) n += snprintf(out + n, out_len - n, __VA_ARGS__); } while (0)
     int L = cl->length; if (L > SEQ_STEPS) L = SEQ_STEPS;
     for (int s = 0; s < L; s++) {
@@ -9243,7 +9634,7 @@ static uint32_t rui_playhead_tick(seq8_instance_t *inst) {
     if (tr->pad_mode == PAD_MODE_DRUM && tr->drum_clips[tr->active_clip]) {
         int l = (inst->rui_sel_lane >= 0 && inst->rui_sel_lane < DRUM_LANES)
                 ? (int)inst->rui_sel_lane : 0;
-        clip_t *dlc = &tr->drum_clips[tr->active_clip]->lanes[l].clip;
+        const clip_t *dlc = &dl_r(tr->drum_clips[tr->active_clip], l)->clip;
         return playback_audible_cct(dlc, tr->drum_current_step[l],
                                     tr->drum_tick_in_step[l]);
     }
@@ -9264,7 +9655,7 @@ static int seq8_remote_snapshot(seq8_instance_t *inst, char *out, int out_len) {
                          ? tr->drum_clips[tr->active_clip] : NULL;
     /* grid-reference clip: drum -> active drum clip lane 0; melodic -> selected clip.
      * (Drum lane keys are active-clip-scoped, so the drum view shows the ACTIVE clip.) */
-    clip_t *gcl = dclip ? &dclip->lanes[0].clip : &tr->clips[c];
+    const clip_t *gcl = dclip ? &dl_r(dclip, 0)->clip : &tr->clips[c];
 
     int n = 0;  /* cursor; snprintf returns intended length, so guard each append */
     #define APP(...) do { if (n < out_len) n += snprintf(out + n, out_len - n, __VA_ARGS__); } while (0)
@@ -9348,7 +9739,7 @@ static int seq8_remote_snapshot(seq8_instance_t *inst, char *out, int out_len) {
      * seq_arp_* block and two 8-element arrays that the drum struct simply does not
      * have. This branch used to do
      *
-     *     pf = &dclip->lanes[inst->rui_sel_lane].pfx_params;   // drum_pfx_params_t*
+     *     pf = &dl_r(dclip, inst->rui_sel_lane)->pfx_params;   // drum_pfx_params_t*
      *
      * through a clip_pfx_params_t*, which the compiler warned about (incompatible
      * pointer types) and which read 88 bytes PAST the end of the 44-byte struct
@@ -9361,7 +9752,7 @@ static int seq8_remote_snapshot(seq8_instance_t *inst, char *out, int out_len) {
      * happens for a melodic clip with nothing selected), so drum tracks simply get
      * "". A real per-lane drum FX panel needs its OWN key with the drum field order
      * — it cannot borrow this one. */
-    clip_pfx_params_t *pf = NULL;
+    const clip_pfx_params_t *pf = NULL;
     if (!drum) pf = &gcl->pfx_params;
     if (pf) {
         APP(",\"rui_pfx\":\"%d:%d:%d:%d:%d:%d:%d:%d:%d:%d:%d:%d:%d:%d:%d:%d:%d:%d:%d:%d:%d:%d:%d:%d:%d:%d:%d:%d:%d\"",
@@ -9377,7 +9768,7 @@ static int seq8_remote_snapshot(seq8_instance_t *inst, char *out, int out_len) {
     }
     /* rui_lane = selected drum lane's "len:tps:loop_start:dir" (per-lane settings) */
     if (drum && dclip && inst->rui_sel_lane >= 0 && inst->rui_sel_lane < DRUM_LANES) {
-        clip_t *lc = &dclip->lanes[inst->rui_sel_lane].clip;
+        const clip_t *lc = &dl_r(dclip, inst->rui_sel_lane)->clip;
         APP(",\"rui_lane\":\"%d:%d:%d:%d\"",
             (int)lc->length, (int)lc->ticks_per_step, (int)lc->loop_start, (int)lc->playback_dir);
     } else {
@@ -9392,7 +9783,7 @@ static int seq8_remote_snapshot(seq8_instance_t *inst, char *out, int out_len) {
     APP("\"");
     APP(",\"rui_dsteps\":\"");
     if (drum && dclip && inst->rui_sel_lane >= 0 && inst->rui_sel_lane < DRUM_LANES)
-        n = rui_emit_steps(out, n, out_len, &dclip->lanes[inst->rui_sel_lane].clip);
+        n = rui_emit_steps(out, n, out_len, &dl_r(dclip, inst->rui_sel_lane)->clip);
     APP("\"");
 
     /* per-track index: "pm:ac:qc:pl:<16 has-bits>:route:chan:mute:solo", tracks joined by ';'
@@ -9412,7 +9803,7 @@ static int seq8_remote_snapshot(seq8_instance_t *inst, char *out, int out_len) {
                 drum_clip_t *dc = trk->drum_clips[ci];
                 if (dc) {
                     for (int l = 0; l < DRUM_LANES && !has; l++) {
-                        clip_t *lc = &dc->lanes[l].clip;
+                        const clip_t *lc = &dl_r(dc, l)->clip;
                         for (uint16_t k = 0; k < lc->note_count; k++)
                             if (lc->notes[k].active) { has = 1; break; }
                     }
@@ -9458,14 +9849,14 @@ static int seq8_remote_snapshot(seq8_instance_t *inst, char *out, int out_len) {
         /* drum: 32 lanes "note,has,mute,solo" for the active drum clip */
         APP(",\"rui_dlanes\":\"");
         for (int l = 0; l < DRUM_LANES; l++) {
-            clip_t *lc = &dclip->lanes[l].clip;
+            const clip_t *lc = &dl_r(dclip, l)->clip;
             int has = 0;
             for (uint16_t k = 0; k < lc->note_count; k++)
                 if (lc->notes[k].active) { has = 1; break; }
             int mu = (tr->drum_lane_mute >> l) & 1, so = (tr->drum_lane_solo >> l) & 1;
             /* note,has,mute,solo,length,loop_start,tps — the loop fields let the remote
              * UI draw each lane's [ls, ls+len) window for a per-lane overview. */
-            APP("%s%d,%d,%d,%d,%d,%d,%d", l ? ";" : "", (int)dclip->lanes[l].midi_note, has, mu, so,
+            APP("%s%d,%d,%d,%d,%d,%d,%d", l ? ";" : "", (int)dl_r(dclip, l)->midi_note, has, mu, so,
                 (int)lc->length, (int)lc->loop_start,
                 (int)(lc->ticks_per_step ? lc->ticks_per_step : TICKS_PER_STEP));
         }
@@ -9475,10 +9866,10 @@ static int seq8_remote_snapshot(seq8_instance_t *inst, char *out, int out_len) {
         int firstlane = 1;
         for (int l = 0; l < DRUM_LANES; l++) {
             if (n >= out_len - RUI_TAIL_RESERVE) { trunc = 1; break; }   /* keep JSON closable */
-            clip_t *lc = &dclip->lanes[l].clip;
+            const clip_t *lc = &dl_r(dclip, l)->clip;
             int wrote = 0;
             for (uint16_t k = 0; k < lc->note_count; k++) {
-                note_t *nt = &lc->notes[k];
+                const note_t *nt = &lc->notes[k];
                 if (!nt->active) continue;
                 if (n >= out_len - RUI_TAIL_RESERVE) { trunc = 1; break; }
                 if (!wrote) { APP("%s%d|%u:%d:%d", firstlane ? "" : ";", l,
@@ -9493,7 +9884,7 @@ static int seq8_remote_snapshot(seq8_instance_t *inst, char *out, int out_len) {
         /* melodic: selected clip notes */
         APP(",\"rui_notes\":\"");
         for (uint16_t k = 0; k < gcl->note_count; k++) {
-            note_t *nt = &gcl->notes[k];
+            const note_t *nt = &gcl->notes[k];
             if (!nt->active) continue;
             if (n >= out_len - RUI_TAIL_RESERVE) { trunc = 1; break; }
             APP("%u:%d:%d:%d;", (unsigned)nt->tick, (int)nt->pitch, (int)nt->vel, (int)nt->gate);
@@ -10286,6 +10677,12 @@ static int get_param(void *instance, const char *key, char *out, int out_len) {
         return n;
     }
 
+    if (!strcmp(key, "lane_rt_allocs")) {
+        /* Lazy drum lanes: how many times a writer found no spare lane (free
+         * stack and feeder ring both empty) and callocd one inline. */
+        return snprintf(out, out_len, "%u", inst ? (unsigned)inst->lane_rt_allocs : 0u);
+    }
+
     if (!strcmp(key, "state_uuid")) {
         /* The stored field, set wherever state_path is set. ⚠ Never parse the
          * uuid back out of state_path — the old strstr("/set_state/") getter
@@ -10519,7 +10916,7 @@ static int get_param(void *instance, const char *key, char *out, int out_len) {
             if (!tr->drum_clips[tr->active_clip])
                 return snprintf(out, out_len, "0");
             for (l = 0; l < DRUM_LANES; l++) {
-                clip_t *dlc = &tr->drum_clips[tr->active_clip]->lanes[l].clip;
+                const clip_t *dlc = &dl_r(tr->drum_clips[tr->active_clip], l)->clip;
                 uint16_t cs = tr->drum_current_step[l];
                 if (dlc->note_count > 0 && cs < SEQ_STEPS && dlc->steps[cs])
                     mask |= (1u << l);
@@ -10539,8 +10936,8 @@ static int get_param(void *instance, const char *key, char *out, int out_len) {
             drum_clip_t *dc = tr->drum_clips[tr->active_clip];
             int l, pos = 0;
             for (l = 0; l < DRUM_LANES; l++) {
-                int note = dc ? (int)dc->lanes[l].midi_note : (DRUM_BASE_NOTE + l);
-                int has  = (dc && dc->lanes[l].clip.note_count > 0) ? 1 : 0;
+                int note = dc ? (int)dl_r(dc, l)->midi_note : (DRUM_BASE_NOTE + l);
+                int has  = (dc && dl_r(dc, l)->clip.note_count > 0) ? 1 : 0;
                 pos += snprintf(out + pos, (size_t)(out_len - pos),
                                 l == 0 ? "%d %d" : " %d %d", note, has);
             }
@@ -10588,8 +10985,8 @@ static int get_param(void *instance, const char *key, char *out, int out_len) {
             while (*p2 >= '0' && *p2 <= '9') { lidx = lidx * 10 + (*p2 - '0'); p2++; }
             if (lidx < 0 || lidx >= DRUM_LANES) return -1;
             if (!tr->drum_clips[tr->active_clip]) return snprintf(out, out_len, "0");
-            drum_lane_t *dlane = &tr->drum_clips[tr->active_clip]->lanes[lidx];
-            clip_t      *dlc   = &dlane->clip;
+            const drum_lane_t *dlane = dl_r(tr->drum_clips[tr->active_clip], lidx);
+            const clip_t      *dlc   = &dlane->clip;
             if (!strcmp(p2, "_lane_note"))
                 return snprintf(out, out_len, "%d", (int)dlane->midi_note);
             if (!strcmp(p2, "_note_count"))
@@ -10654,7 +11051,7 @@ static int get_param(void *instance, const char *key, char *out, int out_len) {
                 return -1;
             }
             if (!strcmp(p2, "_pfx_snapshot")) {
-                drum_pfx_params_t *dp = &dlane->pfx_params;
+                const drum_pfx_params_t *dp = &dlane->pfx_params;
                 /* Slot 9 (10th value) is delay_retrig — K6 in the drum bank
                  * layout after K7=Retrg was unblocked. JS reader at
                  * refreshDrumLaneBankParams maps slot 9 → bankParams[3][6].
@@ -10812,7 +11209,7 @@ static int get_param(void *instance, const char *key, char *out, int out_len) {
                  * 2026-09-11), not the track's own clip, which drum edits
                  * never touch. */
                 if (tr->pad_mode == PAD_MODE_DRUM && tr->drum_clips[cidx]) {
-                    const clip_t *alc = &tr->drum_clips[cidx]->lanes[tr->active_drum_lane % DRUM_LANES].clip;
+                    const clip_t *alc = &dl_r(tr->drum_clips[cidx], tr->active_drum_lane % DRUM_LANES)->clip;
                     if (alc->ticks_per_step) tps = alc->ticks_per_step;
                 }
                 char mask[SEQ_STEPS + 1];
@@ -11009,14 +11406,14 @@ static int get_param(void *instance, const char *key, char *out, int out_len) {
                 int ln, n = 0;
                 for (ln = 0; ln < DRUM_LANES && n < out_len - 5; ln++)
                     n += snprintf(out + n, (size_t)(out_len - n), ln ? " %d" : "%d",
-                                  ldc ? (int)ldc->lanes[ln].midi_note : DRUM_BASE_NOTE + ln);
+                                  ldc ? (int)dl_r(ldc, ln)->midi_note : DRUM_BASE_NOTE + ln);
                 return n;
             }
             if (!strncmp(p, "_drum_has_content", 17)) {
                 int dl, any = 0;
                 if (tr->drum_clips[cidx])
                     for (dl = 0; dl < DRUM_LANES && !any; dl++)
-                        if (tr->drum_clips[cidx]->lanes[dl].clip.note_count > 0) any = 1;
+                        if (dl_r(tr->drum_clips[cidx], dl)->clip.note_count > 0) any = 1;
                 return snprintf(out, out_len, "%d", any);
             }
             if (!strncmp(p, "_tps", 4))
@@ -11152,7 +11549,7 @@ static int get_param(void *instance, const char *key, char *out, int out_len) {
                 uint64_t span64 = 0; uint32_t max_lt = 0;
                 int lane, any = 0;
                 for (lane = 0; lane < DRUM_LANES; lane++) {
-                    clip_t *lc = &tr->drum_clips[cidx]->lanes[lane].clip;
+                    const clip_t *lc = &dl_r(tr->drum_clips[cidx], lane)->clip;
                     if (lc->note_count == 0) continue;
                     uint16_t ltps = lc->ticks_per_step ? lc->ticks_per_step : (uint16_t)TICKS_PER_STEP;
                     uint32_t lt = (uint32_t)lc->length * ltps;
@@ -11174,7 +11571,7 @@ static int get_param(void *instance, const char *key, char *out, int out_len) {
 
                 int pcount = 0;
                 for (lane = 0; lane < DRUM_LANES && pcount < DRUM_BAKE_POOL; lane++) {
-                    clip_t *_lc = &tr->drum_clips[cidx]->lanes[lane].clip;
+                    const clip_t *_lc = &dl_r(tr->drum_clips[cidx], lane)->clip;
                     if (_lc->note_count == 0) continue;
                     uint16_t _ltps = _lc->ticks_per_step ? _lc->ticks_per_step : (uint16_t)TICKS_PER_STEP;
                     uint32_t _lct  = (uint32_t)_lc->length * _ltps;
@@ -11326,7 +11723,7 @@ static int get_param(void *instance, const char *key, char *out, int out_len) {
                                     ? tr->drum_clips[tr->active_clip] : NULL;
             if (dc) {
                 int l;
-                for (l = 0; l < DRUM_LANES; l++) if (dc->lanes[l].clip.loop_start) n++;
+                for (l = 0; l < DRUM_LANES; l++) if (dl_r(dc, l)->clip.loop_start) n++;
             }
             return snprintf(out, out_len, "%d", n);
         }
@@ -11412,7 +11809,7 @@ static uint32_t effective_note_tick(const note_t *n, const clip_t *cl, int quant
  *          bake loop index for bake/export render).
  *   Iter   gates the entire step on (cycle % cycle_len == cycle_idx-1).
  *   Random rolls per-note: skip if roll >= pct. */
-static int step_trig_pass(clip_t *cl, uint16_t sidx, uint32_t cycle, uint32_t *rng) {
+static int step_trig_pass(const clip_t *cl, uint16_t sidx, uint32_t cycle, uint32_t *rng) {
     /* Always advance the rng so per-note rolls don't sync */
     *rng = (*rng) * 1664525u + 1013904223u;
     uint8_t iter = cl->step_iter[sidx];
@@ -11437,9 +11834,14 @@ static void reset_all_loop_cycles(seq8_instance_t *inst) {
     for (t = 0; t < NUM_TRACKS; t++) {
         for (c = 0; c < NUM_CLIPS; c++) {
             inst->tracks[t].clips[c].loop_cycle = 0;
-            if (inst->tracks[t].drum_clips[c])
-                for (l = 0; l < DRUM_LANES; l++)
-                    inst->tracks[t].drum_clips[c]->lanes[l].clip.loop_cycle = 0;
+            if (inst->tracks[t].drum_clips[c]) {
+                drum_clip_t *rdc = inst->tracks[t].drum_clips[c];
+                for (l = 0; l < DRUM_LANES; l++) {
+                    drum_lane_t *rl = dl_rt(rdc, l);
+                    if (rl) rl->clip.loop_cycle = 0;
+                }
+                rdc->empty_loop_cycle = 0;   /* the unowned lanes' shared count */
+            }
         }
     }
 }
@@ -11646,6 +12048,7 @@ static void render_block_audio(void *instance, int16_t *out_lr, int frames) {
     if (instance) ((seq8_instance_t *)instance)->au_tick0 = (uint64_t)((seq8_instance_t *)instance)->arp_master_tick;
     if (instance) ((seq8_instance_t *)instance)->lead_rendering = 1;
     if (instance && ((seq8_instance_t *)instance)->offline) au_offline_pump((seq8_instance_t *)instance);
+    if (instance) lane_pool_pump((seq8_instance_t *)instance);   /* offline / tests only: no feeder */
     render_block(instance, out_lr, frames);
     if (instance) au_render((seq8_instance_t *)instance, frames);
     /* the input heard straight (Monitor On, no take: seq8_audio_rec.c) */

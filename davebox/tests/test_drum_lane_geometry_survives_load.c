@@ -49,7 +49,7 @@ static seq8_instance_t *reload(hx_t **hp, int n) {
 
 static clip_t *lane(seq8_instance_t *inst, int t, int c, int l) {
     HX_ASSERT(inst->tracks[t].drum_clips[c], "drum clip not allocated");
-    return &inst->tracks[t].drum_clips[c]->lanes[l].clip;
+    return &(*hx_lane_w(inst->tracks[t].drum_clips[c], l)).clip;
 }
 
 int main(void) {
@@ -67,7 +67,7 @@ int main(void) {
     clip_insert_note(lane(inst, 0, 0, 0), 0, 12, 36, 100);   /* the kick has a hit */
     /* lane 3: empty, but with its own geometry and settings */
     {
-        drum_lane_t *dl = &inst->tracks[0].drum_clips[0]->lanes[3];
+        drum_lane_t *dl = &(*hx_lane_w(inst->tracks[0].drum_clips[0], 3));
         dl->clip.length = 12; dl->clip.loop_start = 16; dl->clip.ticks_per_step = 48;
         dl->midi_note = 50;
         dl->pfx_params.delay_level = 0;                      /* init is 127 */
@@ -99,7 +99,7 @@ int main(void) {
     }
     HX_ASSERT(lane(inst, 0, 0, 0)->note_count == 1, "the kick's hit survived");
     {
-        drum_lane_t *dl = &inst->tracks[0].drum_clips[0]->lanes[3];
+        drum_lane_t *dl = &(*hx_lane_w(inst->tracks[0].drum_clips[0], 3));
         HX_ASSERT(dl->clip.length == 12 && dl->clip.loop_start == 16
                   && dl->clip.ticks_per_step == 48,
                   "an empty lane keeps its own length, loop start and step size");
@@ -107,9 +107,9 @@ int main(void) {
         HX_ASSERT(dl->pfx_params.delay_level == 0, "an empty lane keeps its play-effects");
     }
     HX_ASSERT(lane(inst, 0, 0, 4)->length == 20
-              && inst->tracks[0].drum_clips[0]->lanes[4].pfx_params.delay_level == 127,
+              && (*dl_r(inst->tracks[0].drum_clips[0], 4)).pfx_params.delay_level == 127,
               "an empty lane with only its own length keeps the init delay level (127)");
-    HX_ASSERT(inst->tracks[0].drum_clips[0]->lanes[5].pfx_params.delay_level == 127,
+    HX_ASSERT((*dl_r(inst->tracks[0].drum_clips[0], 5)).pfx_params.delay_level == 127,
               "control: an untouched empty lane still reloads at the init delay level");
     HX_ASSERT(lane(inst, 0, 1, 7)->length == SEQ_STEPS_DEFAULT,
               "control: a lane in an untouched clip is still the default length");
@@ -126,7 +126,7 @@ int main(void) {
         HX_ASSERT(inst->tracks[t].pad_mode == PAD_MODE_DRUM, "worst case: track not drum");
         for (int c = 0; c < NUM_CLIPS; c++)
             for (int l = 0; l < DRUM_LANES; l++) {
-                drum_lane_t *dl = &inst->tracks[t].drum_clips[c]->lanes[l];
+                drum_lane_t *dl = &(*hx_lane_w(inst->tracks[t].drum_clips[c], l));
                 dl->clip.length = (uint16_t)(100 + l);       /* 32 distinct lengths */
                 dl->clip.loop_start = (uint16_t)(10 + l);
                 dl->clip.ticks_per_step = 192;
@@ -144,7 +144,7 @@ int main(void) {
     HX_ASSERT(lane(inst, 7, 15, 31)->length == 131 && lane(inst, 7, 15, 31)->loop_start == 41
               && lane(inst, 7, 15, 31)->ticks_per_step == 192,
               "the worst case round-trips (last lane of the last clip)");
-    HX_ASSERT(inst->tracks[7].drum_clips[15]->lanes[31].midi_note == 91
+    HX_ASSERT((*dl_r(inst->tracks[7].drum_clips[15], 31)).midi_note == 91
               && lane(inst, 7, 15, 31)->playback_dir == 2,
               "...with its pad note and direction");
 

@@ -18,7 +18,7 @@
 
 static seq8_instance_t *I(hx_t *h) { return (seq8_instance_t *)h->inst; }
 static int lane_notes(seq8_track_t *tr, int lane) {
-    return (int)tr->drum_clips[tr->active_clip]->lanes[lane].clip.note_count;
+    return (int)(*dl_r(tr->drum_clips[tr->active_clip], lane)).clip.note_count;
 }
 
 int main(void) {
@@ -45,7 +45,7 @@ int main(void) {
     int pend = capture_pending_for_track(inst, 0);
     HX_ASSERT(pend >= 4, "Rpt1: the repeated hits are pending in Capture");
     {
-        uint8_t want = tr->drum_clips[tr->active_clip]->lanes[0].midi_note;
+        uint8_t want = (*dl_r(tr->drum_clips[tr->active_clip], 0)).midi_note;
         int i, on = 0, wrong = 0;
         for (i = 0; i < (int)inst->cap_count; i++) {
             const cap_ev_t *ev = &inst->cap_ring[(inst->cap_head + i) % CAP_MAX_EVENTS];
@@ -57,7 +57,7 @@ int main(void) {
     hx_render(h, 200);                           /* the Capture press comes late */
     hx_set_param(h, "t0_capture_commit", "0");
     {
-        clip_t *lc = &tr->drum_clips[tr->active_clip]->lanes[0].clip;
+        clip_t *lc = &(*hx_lane_w(tr->drum_clips[tr->active_clip], 0)).clip;
         int i, longest = 0, shortest = 1 << 30;
         HX_ASSERT(lc->note_count == pend, "Rpt1: Capture committed every hit into the lane");
         for (i = 0; i < lc->note_count; i++) {
@@ -88,7 +88,7 @@ int main(void) {
     HX_ASSERT(pend >= 2, "playing: the repeated hits are pending in Capture");
     hx_set_param(h, "t0_capture_commit", "0");
     {
-        clip_t *lc = &tr->drum_clips[tr->active_clip]->lanes[0].clip;
+        clip_t *lc = &(*hx_lane_w(tr->drum_clips[tr->active_clip], 0)).clip;
         int i;
         HX_ASSERT(lc->note_count >= 2, "playing: Capture committed the hits into the lane");
         for (i = 0; i < lc->note_count; i++)

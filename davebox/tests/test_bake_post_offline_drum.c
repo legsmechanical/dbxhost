@@ -30,7 +30,7 @@ int main(void) {
     const int c = tr->active_clip;
     drum_clip_t *dc = tr->drum_clips[c];
     HX_ASSERT(dc, "rig: a drum clip");
-    const uint8_t n0 = dc->lanes[0].midi_note, n2 = dc->lanes[2].midi_note;
+    const uint8_t n0 = (*dl_r(dc, 0)).midi_note, n2 = (*dl_r(dc, 2)).midi_note;
     const int up = (int)n2 - (int)n0;
     hx_stub_mfo_module(up, 0);
     hx_set_param(h, "t0_l0_note_add", "0 100 12");
@@ -42,14 +42,14 @@ int main(void) {
     const uint8_t stray_in = (uint8_t)(120 - up);
     {
         int l;
-        for (l = 0; l < DRUM_LANES; l++) HX_ASSERT(dc->lanes[l].midi_note != 120, "rig: 120 is a lane's note");
+        for (l = 0; l < DRUM_LANES; l++) HX_ASSERT((*dl_r(dc, l)).midi_note != 120, "rig: 120 is a lane's note");
     }
-    dc->lanes[1].midi_note = stray_in;
-    dc->lanes[2].pfx_params.velocity_offset = -20;           /* lane 2's own effect */
-    dc->lanes[0].pfx_params.velocity_offset = 15;            /* lane 0's: must NOT reach the module */
+    (*hx_lane_w(dc, 1)).midi_note = stray_in;
+    (*hx_lane_w(dc, 2)).pfx_params.velocity_offset = -20;           /* lane 2's own effect */
+    (*hx_lane_w(dc, 0)).pfx_params.velocity_offset = 15;            /* lane 0's: must NOT reach the module */
     hx_render(h, 2);
-    HX_ASSERT(dc->lanes[0].clip.note_count == 2 && dc->lanes[1].clip.note_count == 1, "rig: the lanes hold their hits");
-    const uint16_t len0 = dc->lanes[0].clip.length, tps = dc->lanes[0].clip.ticks_per_step;
+    HX_ASSERT((*dl_r(dc, 0)).clip.note_count == 2 && (*dl_r(dc, 1)).clip.note_count == 1, "rig: the lanes hold their hits");
+    const uint16_t len0 = (*dl_r(dc, 0)).clip.length, tps = (*dl_r(dc, 0)).clip.ticks_per_step;
 
     hx_set_param(h, "print_offline", "0 0 2 0");
     HX_ASSERT(state(h, "print_state") == 2, "the drum job did not start");
@@ -70,13 +70,13 @@ int main(void) {
     }
     hx_render(h, 1);
     HX_ASSERT(state(h, "print_state") == 3, "the drum bake did not finish");
-    HX_ASSERT(dc->lanes[0].clip.length == (uint16_t)(len0 * 2), "the lanes are not two passes long");
-    HX_ASSERT(dc->lanes[0].clip.note_count == 0, "lane 0 kept hits the module moved away");
-    HX_ASSERT(dc->lanes[2].clip.note_count == 4, "lane 0's hits did not land on lane 2 (the lane whose note they came back as), twice");
+    HX_ASSERT((*dl_r(dc, 0)).clip.length == (uint16_t)(len0 * 2), "the lanes are not two passes long");
+    HX_ASSERT((*dl_r(dc, 0)).clip.note_count == 0, "lane 0 kept hits the module moved away");
+    HX_ASSERT((*dl_r(dc, 2)).clip.note_count == 4, "lane 0's hits did not land on lane 2 (the lane whose note they came back as), twice");
     {
         int i, ok = 1;
-        for (i = 0; i < dc->lanes[2].clip.note_count; i++) {
-            const note_t *nt = &dc->lanes[2].clip.notes[i];
+        for (i = 0; i < (*dl_r(dc, 2)).clip.note_count; i++) {
+            const note_t *nt = &(*dl_r(dc, 2)).clip.notes[i];
             if (!nt->active) continue;
             if (nt->vel != 80 && nt->vel != 70) ok = 0;
         }
@@ -84,15 +84,15 @@ int main(void) {
     }
     {
         int l, total = 0;
-        for (l = 0; l < DRUM_LANES; l++) total += dc->lanes[l].clip.note_count;
+        for (l = 0; l < DRUM_LANES; l++) total += (*dl_r(dc, l)).clip.note_count;
         HX_ASSERT(total == 4, "a pitch no lane has was kept somewhere");
     }
-    HX_ASSERT(dc->lanes[2].pfx_params.velocity_offset == 0, "the lanes' effects were not reset (they would apply twice)");
-    HX_ASSERT(tps == dc->lanes[2].clip.ticks_per_step, "the lanes' resolution changed");
+    HX_ASSERT((*dl_r(dc, 2)).pfx_params.velocity_offset == 0, "the lanes' effects were not reset (they would apply twice)");
+    HX_ASSERT(tps == (*dl_r(dc, 2)).clip.ticks_per_step, "the lanes' resolution changed");
     hx_set_param(h, "print_done", "1");
     hx_set_param(h, "undo_restore", "1");
     hx_render(h, 2);
-    HX_ASSERT(dc->lanes[0].clip.note_count == 2 && dc->lanes[2].clip.note_count == 0, "the drum bake is not one undo step");
+    HX_ASSERT((*dl_r(dc, 0)).clip.note_count == 2 && (*dl_r(dc, 2)).clip.note_count == 0, "the drum bake is not one undo step");
 
     hx_destroy(h);
     printf("PASS: a drum clip bakes offline through a Post module: hits in raw, back on the lane whose note they are, that lane's effects, one undo\n");

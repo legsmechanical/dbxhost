@@ -199,7 +199,7 @@ static void case6_drum_lane(void) {
     HX_ASSERT(tr->pfx.route == ROUTE_MOVE, "c6 t0 route MOVE");
 
     int lane = 0;
-    uint8_t dn = tr->drum_clips[tr->active_clip]->lanes[lane].midi_note;
+    uint8_t dn = (*dl_r(tr->drum_clips[tr->active_clip], lane)).midi_note;
     HX_ASSERT(dn != 0xFF, "c6 lane 0 note unmapped");
     tr->recording = 1;
     tr->drum_current_step[lane]  = 3;
@@ -213,7 +213,7 @@ static void case6_drum_lane(void) {
     char dn_s[12]; snprintf(dn_s, sizeof(dn_s), EXTM "%d 110", (int)dn);
     hx_set_param(h, "t0_drum_record_note_on", dn_s);
     drum_clip_t *dc = tr->drum_clips[tr->active_clip];
-    HX_ASSERT(dc->lanes[lane].clip.step_note_count[3] > 0, "c6 drum hit not recorded at stamped step");
+    HX_ASSERT((*dl_r(dc, lane)).clip.step_note_count[3] > 0, "c6 drum hit not recorded at stamped step");
     hx_destroy(h);
     printf("PASS: extmidi case6 (drum lane press slot + record)\n");
 }
@@ -376,10 +376,10 @@ static void case11_path_b_ext_tokens(void) {
     dt->recording = 1;
     dt->drum_current_step[0] = 2;
     dt->drum_tick_in_step[0] = 0;
-    uint8_t dn = dt->drum_clips[dt->active_clip]->lanes[0].midi_note;
+    uint8_t dn = (*dl_r(dt->drum_clips[dt->active_clip], 0)).midi_note;
     char s[12]; snprintf(s, sizeof(s), "e%d 100", (int)dn);
     hx_set_param(h2, "t0_drum_record_note_on", s);
-    HX_ASSERT(dt->drum_clips[dt->active_clip]->lanes[0].clip.step_note_count[2] > 0,
+    HX_ASSERT((*dl_r(dt->drum_clips[dt->active_clip], 0)).clip.step_note_count[2] > 0,
               "c11 ext drum record must land under inbound (no-slot fallback)");
     hx_destroy(h2);
     printf("PASS: extmidi case11 (Path B ext tokens: live SCHWUNG+EXTERNAL, record melodic+drum)\n");

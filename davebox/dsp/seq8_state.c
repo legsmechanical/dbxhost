@@ -401,16 +401,16 @@ static int compute_bake_emit_positions(uint8_t pdir, uint8_t audio_reverse,
 static void drum_clip_base_geom(const drum_clip_t *dc, int *len, int *ls, int *tps) {
     int best = -1, best_n = 0, l, m;
     for (l = 0; l < DRUM_LANES; l++) {
-        const clip_t *a = &dc->lanes[l].clip;
+        const clip_t *a = &dl_r(dc, l)->clip;
         int n = 0;
         for (m = 0; m < DRUM_LANES; m++) {
-            const clip_t *b = &dc->lanes[m].clip;
+            const clip_t *b = &dl_r(dc, m)->clip;
             if (b->length == a->length && b->loop_start == a->loop_start
                 && b->ticks_per_step == a->ticks_per_step) n++;
         }
         if (n > best_n) { best_n = n; best = l; }
     }
-    const clip_t *w = &dc->lanes[best < 0 ? 0 : best].clip;
+    const clip_t *w = &dl_r(dc, best < 0 ? 0 : best)->clip;
     *len = w->length; *ls = w->loop_start; *tps = w->ticks_per_step;
 }
 
@@ -739,7 +739,7 @@ static void seq8_do_serialize(seq8_instance_t *inst, FILE *fp) {
             if (bl != SEQ_STEPS_DEFAULT || bs != 0 || bt != TICKS_PER_STEP)
                 fprintf(fp, ",\"t%dc%d_lg\":\"%d:%d:%d\"", t, c, bl, bs, bt);
             for (l = 0; l < DRUM_LANES; l++) {
-                drum_lane_t *dl = &inst->tracks[t].drum_clips[c]->lanes[l];
+                const drum_lane_t *dl = dl_r(inst->tracks[t].drum_clips[c], l);
                 const clip_t *dlc = aud_saved_clip(inst, t, c, l, &dl->clip);
                 uint16_t ni;
                 int has_active = 0;
@@ -1651,8 +1651,9 @@ static void seq8_load_state(seq8_instance_t *inst) {
                 if (lg) { int v[3] = { bl, bs, bt }; drum_parse_ints(lg, v, 3); bl = v[0]; bs = v[1]; bt = v[2]; }
             }
             for (l = 0; l < DRUM_LANES; l++) {
-                drum_lane_t *dl = &inst->tracks[t].drum_clips[c]->lanes[l];
-                clip_t *dlc = &dl->clip;
+                drum_clip_t *ldc = inst->tracks[t].drum_clips[c];
+                drum_lane_t *dl;
+                clip_t *dlc;
                 char search[48];
                 const char *lane_notes, *lane_geom;
                 kb(search, "t", t, "c", c, "l", l, "_n");
@@ -1660,10 +1661,21 @@ static void seq8_load_state(seq8_instance_t *inst) {
                 kb(search, "t", t, "c", c, "l", l, "_g");
                 lane_geom = lane_notes ? NULL : json_str_at(buf, search);
                 if (!lane_notes && !lane_geom) {
-                    /* Nothing else was saved for this lane: it is the base. */
-                    drum_lane_set_geom(dlc, bl, bs, bt);
+                    /* Nothing else was saved for this lane: it is the base.
+                     * A lane still on the shared defaults is given memory only
+                     * when the base geometry differs from them. */
+                    clip_t g = dl_r(ldc, l)->clip;
+                    drum_lane_set_geom(&g, bl, bs, bt);
+                    if (!dl_owned(ldc, l) && g.length == dl_r(ldc, l)->clip.length
+                        && g.loop_start == dl_r(ldc, l)->clip.loop_start
+                        && g.ticks_per_step == dl_r(ldc, l)->clip.ticks_per_step) continue;
+                    dl = dl_w(inst, ldc, l);
+                    if (dl) drum_lane_set_geom(&dl->clip, bl, bs, bt);
                     continue;
                 }
+                dl = dl_w(inst, ldc, l);
+                if (!dl) continue;              /* out of memory: as drum_clips_alloc */
+                dlc = &dl->clip;
                 /* An empty lane (`_g`) carries len:ls:tps:mn:pd:par in one key;
                  * a lane with notes, its sparse per-field keys as always. */
                 int gv[6] = { bl, bs, bt, DRUM_BASE_NOTE + l, 0, 0 };
@@ -1916,9 +1928,11 @@ static void seq8_load_state(seq8_instance_t *inst) {
         for (c = 0; c < NUM_CLIPS; c++) {
             int l;
             if (!inst->tracks[t].drum_clips[c]) continue;  /* empty slot — nullable */
-            for (l = 0; l < DRUM_LANES; l++)
-                clip_build_steps_from_notes(
-                    &inst->tracks[t].drum_clips[c]->lanes[l].clip);
+            for (l = 0; l < DRUM_LANES; l++) {
+                /* an unowned lane has no notes and already reads as built */
+                drum_lane_t *bdl = dl_rt(inst->tracks[t].drum_clips[c], l);
+                if (bdl) clip_build_steps_from_notes(&bdl->clip);
+            }
         }
     }
     /* Sync each track's tr->pfx params from its active clip's pfx_params */

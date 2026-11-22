@@ -50,7 +50,7 @@ static int ok_count = 0;
 static clip_t *mclip(hx_t *h) { return &((seq8_instance_t *)h->inst)->tracks[1].clips[0]; }
 static clip_t *lane(hx_t *h, int l) {
     seq8_track_t *tr = &((seq8_instance_t *)h->inst)->tracks[0];
-    return &tr->drum_clips[tr->active_clip]->lanes[l].clip;
+    return &(*hx_lane_w(tr->drum_clips[tr->active_clip], l)).clip;
 }
 
 static void toggle(hx_t *h, int step) {

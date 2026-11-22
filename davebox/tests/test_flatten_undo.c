@@ -22,7 +22,7 @@ static int notes(seq8_instance_t *inst, int t, int c) {
 static int lane_notes(seq8_instance_t *inst, int t, int c, int l) {
     drum_clip_t *dc = inst->tracks[t].drum_clips[c];
     if (!dc) return -1;
-    clip_t *cl = &dc->lanes[l].clip;
+    clip_t *cl = &(*hx_lane_w(dc, l)).clip;
     int n = 0;
     for (int i = 0; i < (int)cl->note_count; i++) n += cl->notes[i].active;
     return n;
@@ -70,10 +70,10 @@ int main(void) {
     seq8_track_t *dr = &inst->tracks[3];
     hx_set_param(h, "t3_convert_to_drum", "1");
     HX_ASSERT(dr->pad_mode == PAD_MODE_DRUM && dr->drum_clips[0], "t3 is not a drum track");
-    clip_insert_note(&dr->drum_clips[0]->lanes[0].clip, 0, 12, DRUM_BASE_NOTE, 100);
-    clip_insert_note(&dr->drum_clips[0]->lanes[5].clip, 24, 12, DRUM_BASE_NOTE + 5, 90);
-    clip_insert_note(&dr->drum_clips[2]->lanes[5].clip, 48, 12, DRUM_BASE_NOTE + 5, 90);
-    dr->drum_clips[2]->lanes[5].midi_note = 50;
+    clip_insert_note(&(*hx_lane_w(dr->drum_clips[0], 0)).clip, 0, 12, DRUM_BASE_NOTE, 100);
+    clip_insert_note(&(*hx_lane_w(dr->drum_clips[0], 5)).clip, 24, 12, DRUM_BASE_NOTE + 5, 90);
+    clip_insert_note(&(*hx_lane_w(dr->drum_clips[2], 5)).clip, 48, 12, DRUM_BASE_NOTE + 5, 90);
+    (*hx_lane_w(dr->drum_clips[2], 5)).midi_note = 50;
     dr->drum_lane_mute = 1u << 5;
     dr->drum_repeat_gate[5] = 0x0F;
     drum_clip_t *was0 = dr->drum_clips[0];
@@ -84,7 +84,7 @@ int main(void) {
     HX_ASSERT(dr->pad_mode == PAD_MODE_DRUM, "⭐ Undo did not make the track a drum track again");
     HX_ASSERT(lane_notes(inst, 3, 0, 0) == 1 && lane_notes(inst, 3, 0, 5) == 1 && lane_notes(inst, 3, 2, 5) == 1,
               "⭐ Undo did not bring every drum clip's lanes back");
-    HX_ASSERT(dr->drum_clips[2]->lanes[5].midi_note == 50, "a lane lost its note");
+    HX_ASSERT((*dl_r(dr->drum_clips[2], 5)).midi_note == 50, "a lane lost its note");
     HX_ASSERT(dr->drum_lane_mute == (1u << 5) && dr->drum_repeat_gate[5] == 0x0F,
               "⭐ Undo did not bring the lane mutes / repeat groove back");
     HX_ASSERT(dr->drum_clips[0] == was0, "the drum clips came back as copies");

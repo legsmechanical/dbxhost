@@ -138,50 +138,20 @@ static int sp_globals_edit(sp_ctx_t *cx) {
                             clip must never go NULL (crash invariant; mirrors
                             row_cut's empty-source handling). */
                 if (ddst) {
-                    for (l = 0; l < DRUM_LANES; l++) {
-                        pfx_note_off_imm(inst, &inst->tracks[t], ddst->lanes[l].midi_note);
-                        clip_init(&ddst->lanes[l].clip);
-                    }
+                    for (l = 0; l < DRUM_LANES; l++)
+                        pfx_note_off_imm(inst, &inst->tracks[t], dl_r(ddst, l)->midi_note);
+                    drum_clip_clips_init(ddst);
                 }
                 continue;
             }
             if (!ddst) { /* allocate dst */
-                ddst = (drum_clip_t *)calloc(1, sizeof(drum_clip_t));
+                ddst = drum_clip_new();
                 if (!ddst) continue;
                 inst->tracks[t].drum_clips[dstRow] = ddst;
-                for (l = 0; l < DRUM_LANES; l++) {
-                    clip_init(&ddst->lanes[l].clip);
-                    drum_pfx_params_init(&ddst->lanes[l].pfx_params);
-                    ddst->lanes[l].midi_note = (uint8_t)(DRUM_BASE_NOTE + l);
-                }
+                drum_lanes_init(ddst);   /* every lane to its defaults */
             }
-            for (l = 0; l < DRUM_LANES; l++) {
-                uint8_t dst_midi_note = ddst->lanes[l].midi_note;
-                clip_t *sc = &dsrc->lanes[l].clip;
-                clip_t *dc = &ddst->lanes[l].clip;
-                memcpy(dc->steps,            sc->steps,            SEQ_STEPS);
-                memcpy(dc->step_notes,       sc->step_notes,       SEQ_STEPS * 8);
-                memcpy(dc->step_note_count,  sc->step_note_count,  SEQ_STEPS);
-                memcpy(dc->step_vel,         sc->step_vel,         SEQ_STEPS);
-                memcpy(dc->step_gate,        sc->step_gate,        SEQ_STEPS * sizeof(uint16_t));
-                memcpy(dc->note_tick_offset, sc->note_tick_offset, SEQ_STEPS * 8 * sizeof(int16_t));
-                memcpy(dc->step_iter,    sc->step_iter,    SEQ_STEPS);
-                memcpy(dc->step_random,  sc->step_random,  SEQ_STEPS);
-                memcpy(dc->step_ratchet, sc->step_ratchet, SEQ_STEPS);
-                memcpy(dc->step_xrev, sc->step_xrev, SEQ_STEPS);
-                memcpy(dc->step_xsemi, sc->step_xsemi, SEQ_STEPS);
-                memcpy(dc->step_xstart, sc->step_xstart, SEQ_STEPS);
-                memcpy(dc->step_xlen, sc->step_xlen, SEQ_STEPS);
-                dc->length         = sc->length;
-                dc->loop_start     = sc->loop_start;
-                dc->ticks_per_step = sc->ticks_per_step;
-                dc->playback_dir   = sc->playback_dir;
-                dc->playback_audio_reverse = sc->playback_audio_reverse;
-                dc->pp_dir_state   = initial_pp_dir(dc->playback_dir);
-                dc->active         = sc->active;
-                ddst->lanes[l].midi_note = dst_midi_note;
-                clip_migrate_to_notes(dc);
-            }
+            for (l = 0; l < DRUM_LANES; l++)
+                drum_lane_copy_into(inst, ddst, l, dsrc, l, 0);
         }
         rui_touch(inst);   /* row copy spans all tracks — full re-sync */
         inst->state_dirty = 1;
@@ -312,53 +282,22 @@ static int sp_globals_edit(sp_ctx_t *cx) {
             if (!dsrc && !ddst) continue;
             if (!dsrc) {
                 /* Nothing to copy; re-init dst lanes (still drum mode) */
-                for (l = 0; l < DRUM_LANES; l++) {
-                    pfx_note_off_imm(inst, tr, ddst->lanes[l].midi_note);
-                    clip_init(&ddst->lanes[l].clip);
-                }
+                for (l = 0; l < DRUM_LANES; l++)
+                    pfx_note_off_imm(inst, tr, dl_r(ddst, l)->midi_note);
+                drum_clip_clips_init(ddst);
                 continue;
             }
             if (!ddst) {
-                ddst = (drum_clip_t *)calloc(1, sizeof(drum_clip_t));
+                ddst = drum_clip_new();
                 if (!ddst) continue;
                 tr->drum_clips[dstRow] = ddst;
-                for (l = 0; l < DRUM_LANES; l++) {
-                    clip_init(&ddst->lanes[l].clip);
-                    drum_pfx_params_init(&ddst->lanes[l].pfx_params);
-                    ddst->lanes[l].midi_note = (uint8_t)(DRUM_BASE_NOTE + l);
-                }
+                drum_lanes_init(ddst);   /* every lane to its defaults */
             }
             for (l = 0; l < DRUM_LANES; l++) {
-                uint8_t dst_midi_note = ddst->lanes[l].midi_note;
-                uint8_t src_midi_note = dsrc->lanes[l].midi_note;
-                clip_t *sc = &dsrc->lanes[l].clip;
-                clip_t *dc = &ddst->lanes[l].clip;
-                memcpy(dc->steps,            sc->steps,            SEQ_STEPS);
-                memcpy(dc->step_notes,       sc->step_notes,       SEQ_STEPS * 8);
-                memcpy(dc->step_note_count,  sc->step_note_count,  SEQ_STEPS);
-                memcpy(dc->step_vel,         sc->step_vel,         SEQ_STEPS);
-                memcpy(dc->step_gate,        sc->step_gate,        SEQ_STEPS * sizeof(uint16_t));
-                memcpy(dc->note_tick_offset, sc->note_tick_offset, SEQ_STEPS * 8 * sizeof(int16_t));
-                memcpy(dc->step_iter,    sc->step_iter,    SEQ_STEPS);
-                memcpy(dc->step_random,  sc->step_random,  SEQ_STEPS);
-                memcpy(dc->step_ratchet, sc->step_ratchet, SEQ_STEPS);
-                memcpy(dc->step_xrev, sc->step_xrev, SEQ_STEPS);
-                memcpy(dc->step_xsemi, sc->step_xsemi, SEQ_STEPS);
-                memcpy(dc->step_xstart, sc->step_xstart, SEQ_STEPS);
-                memcpy(dc->step_xlen, sc->step_xlen, SEQ_STEPS);
-                dc->length         = sc->length;
-                dc->loop_start     = sc->loop_start;
-                dc->ticks_per_step = sc->ticks_per_step;
-                dc->active         = sc->active;
-                dc->playback_dir   = sc->playback_dir;
-                dc->playback_audio_reverse = sc->playback_audio_reverse;
-                dc->pp_dir_state   = initial_pp_dir(dc->playback_dir);
-                ddst->lanes[l].midi_note = dst_midi_note;
-                clip_migrate_to_notes(dc);
-                pfx_note_off_imm(inst, tr, src_midi_note);
-                clip_init(sc);
-                dsrc->lanes[l].midi_note = src_midi_note;
+                drum_lane_copy_into(inst, ddst, l, dsrc, l, 0);
+                pfx_note_off_imm(inst, tr, dl_r(dsrc, l)->midi_note);
             }
+            drum_clip_clips_init(dsrc);   /* the source's clips cleared, effects and pitch kept */
         }
         rui_touch(inst);   /* row cut spans all tracks (copy + clear) — full re-sync */
         inst->state_dirty = 1;
@@ -386,34 +325,8 @@ static int sp_globals_edit(sp_ctx_t *cx) {
             int l;
             undo_begin_drum_clip(inst, dstT, dstC);
             clip_copy_program(&inst->tracks[dstT].clips[dstC], &inst->tracks[srcT].clips[srcC]);
-            for (l = 0; l < DRUM_LANES; l++) {
-                uint8_t dst_midi_note = dst->lanes[l].midi_note;
-                clip_t *sc = &src->lanes[l].clip;
-                clip_t *dc = &dst->lanes[l].clip;
-                memcpy(dc->steps,            sc->steps,            SEQ_STEPS);
-                memcpy(dc->step_notes,       sc->step_notes,       SEQ_STEPS * 8);
-                memcpy(dc->step_note_count,  sc->step_note_count,  SEQ_STEPS);
-                memcpy(dc->step_vel,         sc->step_vel,         SEQ_STEPS);
-                memcpy(dc->step_gate,        sc->step_gate,        SEQ_STEPS * sizeof(uint16_t));
-                memcpy(dc->note_tick_offset, sc->note_tick_offset, SEQ_STEPS * 8 * sizeof(int16_t));
-                memcpy(dc->step_iter,    sc->step_iter,    SEQ_STEPS);
-                memcpy(dc->step_random,  sc->step_random,  SEQ_STEPS);
-                memcpy(dc->step_ratchet, sc->step_ratchet, SEQ_STEPS);
-                memcpy(dc->step_xrev, sc->step_xrev, SEQ_STEPS);
-                memcpy(dc->step_xsemi, sc->step_xsemi, SEQ_STEPS);
-                memcpy(dc->step_xstart, sc->step_xstart, SEQ_STEPS);
-                memcpy(dc->step_xlen, sc->step_xlen, SEQ_STEPS);
-                dc->length        = sc->length;
-                dc->loop_start    = sc->loop_start;
-                dc->ticks_per_step = sc->ticks_per_step;
-                dc->playback_dir  = sc->playback_dir;
-                dc->playback_audio_reverse = sc->playback_audio_reverse;
-                dc->pp_dir_state  = initial_pp_dir(dc->playback_dir);
-                dc->active        = sc->active;
-                dst->lanes[l].pfx_params = src->lanes[l].pfx_params;
-                dst->lanes[l].midi_note = dst_midi_note;
-                clip_migrate_to_notes(dc);
-            }
+            for (l = 0; l < DRUM_LANES; l++)
+                drum_lane_copy_into(inst, dst, l, src, l, 1);
             /* The clip's automation goes with it, each lane with its cycle,
              * replacing whatever the destination had (it used to keep its OLD
              * lanes under the new notes). The pads' aftertouch too. A lane on
@@ -455,38 +368,11 @@ static int sp_globals_edit(sp_ctx_t *cx) {
             { clip_t *_sc = &inst->tracks[srcT].clips[srcC];   /* a cut moves it */
               _sc->program = _sc->bank_msb = _sc->bank_lsb = -1; }
             for (l = 0; l < DRUM_LANES; l++) {
-                uint8_t dst_midi_note = dst->lanes[l].midi_note;
-                uint8_t src_midi_note = src->lanes[l].midi_note;
-                clip_t *sc = &src->lanes[l].clip;
-                clip_t *dc = &dst->lanes[l].clip;
-                memcpy(dc->steps,            sc->steps,            SEQ_STEPS);
-                memcpy(dc->step_notes,       sc->step_notes,       SEQ_STEPS * 8);
-                memcpy(dc->step_note_count,  sc->step_note_count,  SEQ_STEPS);
-                memcpy(dc->step_vel,         sc->step_vel,         SEQ_STEPS);
-                memcpy(dc->step_gate,        sc->step_gate,        SEQ_STEPS * sizeof(uint16_t));
-                memcpy(dc->note_tick_offset, sc->note_tick_offset, SEQ_STEPS * 8 * sizeof(int16_t));
-                memcpy(dc->step_iter,    sc->step_iter,    SEQ_STEPS);
-                memcpy(dc->step_random,  sc->step_random,  SEQ_STEPS);
-                memcpy(dc->step_ratchet, sc->step_ratchet, SEQ_STEPS);
-                memcpy(dc->step_xrev, sc->step_xrev, SEQ_STEPS);
-                memcpy(dc->step_xsemi, sc->step_xsemi, SEQ_STEPS);
-                memcpy(dc->step_xstart, sc->step_xstart, SEQ_STEPS);
-                memcpy(dc->step_xlen, sc->step_xlen, SEQ_STEPS);
-                dc->length        = sc->length;
-                dc->loop_start    = sc->loop_start;
-                dc->ticks_per_step = sc->ticks_per_step;
-                dc->playback_dir  = sc->playback_dir;
-                dc->playback_audio_reverse = sc->playback_audio_reverse;
-                dc->pp_dir_state  = initial_pp_dir(dc->playback_dir);
-                dc->active        = sc->active;
-                dst->lanes[l].pfx_params = src->lanes[l].pfx_params;
-                dst->lanes[l].midi_note = dst_midi_note;
-                clip_migrate_to_notes(dc);
-                pfx_note_off_imm(inst, srcTr, src_midi_note);
-                clip_init(sc);
-                drum_pfx_params_init(&src->lanes[l].pfx_params);
-                src->lanes[l].midi_note = src_midi_note;
+                drum_lane_copy_into(inst, dst, l, src, l, 1);
+                pfx_note_off_imm(inst, srcTr, dl_r(src, l)->midi_note);
             }
+            /* the source: every lane's clip and effects cleared, pitch kept */
+            drum_clip_reset_to_grid(inst, src, TICKS_PER_STEP, SEQ_STEPS_DEFAULT);
             /* The automation MOVES with the notes: onto the destination, off the
              * emptied source (it used to stay there, playing on no notes). */
             dstTr->clip_at_auto[dstC] = srcTr->clip_at_auto[srcC];
@@ -552,12 +438,9 @@ static int sp_globals_edit(sp_ctx_t *cx) {
             drum_clip_t *dc = tr->drum_clips[rowIdx];
             int l;
             if (!dc) continue;
-            for (l = 0; l < DRUM_LANES; l++) {
-                uint8_t midi_note = dc->lanes[l].midi_note;
-                pfx_note_off_imm(inst, tr, midi_note);
-                clip_init(&dc->lanes[l].clip);
-                dc->lanes[l].midi_note = midi_note;
-            }
+            for (l = 0; l < DRUM_LANES; l++)
+                pfx_note_off_imm(inst, tr, dl_r(dc, l)->midi_note);
+            drum_clip_clips_init(dc);   /* clips cleared; effects and pitch kept */
         }
         /* Clears rowIdx across ALL NUM_TRACKS tracks unconditionally --
          * spans every track, so a full re-sync is simplest/correct here. */
@@ -573,19 +456,14 @@ static int sp_globals_edit(sp_ctx_t *cx) {
             int t = (int)inst->drum_undo_track, c = (int)inst->drum_undo_clip;
             drum_clip_t *dc = inst->tracks[t].drum_clips[c];
             if (!dc) {
-                dc = (drum_clip_t *)calloc(1, sizeof(drum_clip_t));
+                dc = drum_clip_new();
                 if (!dc) return 1;
                 inst->tracks[t].drum_clips[c] = dc;
-                int _li;
-                for (_li = 0; _li < DRUM_LANES; _li++) {
-                    clip_init(&dc->lanes[_li].clip);
-                    drum_pfx_params_init(&dc->lanes[_li].pfx_params);
-                    dc->lanes[_li].midi_note = (uint8_t)(DRUM_BASE_NOTE + _li);
-                }
+                drum_lanes_init(dc);   /* every lane to its defaults */
             }
             /* Capture redo */
             for (i = 0; i < DRUM_LANES; i++) {
-                const drum_lane_t *lane = &dc->lanes[i];
+                const drum_lane_t *lane = dl_r(dc, i);
                 const clip_t *src = &lane->clip;
                 drum_rec_snap_lane_t *dst = &inst->drum_redo_lanes[i];
                 memcpy(dst->steps,            src->steps,            SEQ_STEPS);
@@ -612,9 +490,13 @@ static int sp_globals_edit(sp_ctx_t *cx) {
             inst->drum_redo_valid = 1;
             /* Restore */
             for (i = 0; i < DRUM_LANES; i++) {
-                drum_lane_t *lane = &dc->lanes[i];
-                clip_t *dst = &lane->clip;
                 const drum_rec_snap_lane_t *src = &inst->drum_undo_lanes[i];
+                /* a lane on the shared defaults stays there when the
+                 * snapshot holds exactly those defaults */
+                if (!dl_owned(dc, i) && drum_snap_lane_is_empty(src, i)) continue;
+                drum_lane_t *lane = dl_w(inst, dc, i);
+                if (!lane) continue;
+                clip_t *dst = &lane->clip;
                 memcpy(dst->steps,            src->steps,            SEQ_STEPS);
                 memcpy(dst->step_notes,       src->step_notes,       SEQ_STEPS * 8);
                 memcpy(dst->step_note_count,  src->step_note_count,  SEQ_STEPS);
@@ -729,19 +611,14 @@ static int sp_globals_edit(sp_ctx_t *cx) {
             int t = (int)inst->drum_redo_track, c = (int)inst->drum_redo_clip;
             drum_clip_t *dc = inst->tracks[t].drum_clips[c];
             if (!dc) {
-                dc = (drum_clip_t *)calloc(1, sizeof(drum_clip_t));
+                dc = drum_clip_new();
                 if (!dc) return 1;
                 inst->tracks[t].drum_clips[c] = dc;
-                int _li;
-                for (_li = 0; _li < DRUM_LANES; _li++) {
-                    clip_init(&dc->lanes[_li].clip);
-                    drum_pfx_params_init(&dc->lanes[_li].pfx_params);
-                    dc->lanes[_li].midi_note = (uint8_t)(DRUM_BASE_NOTE + _li);
-                }
+                drum_lanes_init(dc);   /* every lane to its defaults */
             }
             /* Capture new undo */
             for (i = 0; i < DRUM_LANES; i++) {
-                const drum_lane_t *lane = &dc->lanes[i];
+                const drum_lane_t *lane = dl_r(dc, i);
                 const clip_t *src = &lane->clip;
                 drum_rec_snap_lane_t *dst = &inst->drum_undo_lanes[i];
                 memcpy(dst->steps,            src->steps,            SEQ_STEPS);
@@ -768,9 +645,13 @@ static int sp_globals_edit(sp_ctx_t *cx) {
             inst->drum_undo_valid = 1;
             /* Restore redo */
             for (i = 0; i < DRUM_LANES; i++) {
-                drum_lane_t *lane = &dc->lanes[i];
-                clip_t *dst = &lane->clip;
                 const drum_rec_snap_lane_t *src = &inst->drum_redo_lanes[i];
+                /* a lane on the shared defaults stays there when the
+                 * snapshot holds exactly those defaults */
+                if (!dl_owned(dc, i) && drum_snap_lane_is_empty(src, i)) continue;
+                drum_lane_t *lane = dl_w(inst, dc, i);
+                if (!lane) continue;
+                clip_t *dst = &lane->clip;
                 memcpy(dst->steps,            src->steps,            SEQ_STEPS);
                 memcpy(dst->step_notes,       src->step_notes,       SEQ_STEPS * 8);
                 memcpy(dst->step_note_count,  src->step_note_count,  SEQ_STEPS);

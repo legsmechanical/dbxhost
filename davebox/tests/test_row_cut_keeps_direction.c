@@ -20,7 +20,7 @@ int main(void) {
     hx_set_param(h, "t1_c2_step_0_toggle", "60 100");
     I->tracks[1].clips[2].playback_dir = 1;
     I->tracks[1].clips[2].playback_audio_reverse = 1;
-    clip_t *lane = &I->tracks[0].drum_clips[2]->lanes[3].clip;
+    clip_t *lane = &(*hx_lane_w(I->tracks[0].drum_clips[2], 3)).clip;
     lane->playback_dir = 2;
     lane->playback_audio_reverse = 1;
     HX_ASSERT(I->tracks[1].clips[5].playback_dir == 0, "control: the destination starts forward");
@@ -31,7 +31,7 @@ int main(void) {
     HX_ASSERT(I->tracks[1].clips[5].playback_dir == 1, "melodic clip lost its direction");
     HX_ASSERT(I->tracks[1].clips[5].playback_audio_reverse == 1, "melodic clip lost its reverse style");
     HX_ASSERT(I->tracks[1].clips[5].pp_dir_state == initial_pp_dir(1), "melodic ping-pong state not re-seeded");
-    clip_t *dl = &I->tracks[0].drum_clips[5]->lanes[3].clip;
+    clip_t *dl = &(*hx_lane_w(I->tracks[0].drum_clips[5], 3)).clip;
     HX_ASSERT(dl->playback_dir == 2, "drum lane lost its direction");
     HX_ASSERT(dl->playback_audio_reverse == 1, "drum lane lost its reverse style");
     /* ...and the source row is back to defaults. */

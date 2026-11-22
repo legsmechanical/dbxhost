@@ -358,9 +358,10 @@ static void ext_transport_start(seq8_instance_t *inst) {
         if (_tr->drum_clips[_tr->active_clip]) {
             int _dl;
             for (_dl = 0; _dl < DRUM_LANES; _dl++) {
-                clip_t *_dlc = &_tr->drum_clips[_tr->active_clip]->lanes[_dl].clip;
+                const clip_t *_dlc = &dl_r(_tr->drum_clips[_tr->active_clip], _dl)->clip;
+                drum_lane_t *_dlw = dl_rt(_tr->drum_clips[_tr->active_clip], _dl);
                 _tr->drum_current_step[_dl] = initial_clip_step(_dlc->loop_start, _dlc->length, _dlc->playback_dir);
-                _dlc->pp_dir_state = initial_pp_dir(_dlc->playback_dir);
+                if (_dlw) _dlw->clip.pp_dir_state = initial_pp_dir(_dlc->playback_dir);   /* unowned: already +1 */
             }
         }
         memset(_tr->drum_tick_in_step, 0, sizeof(_tr->drum_tick_in_step));
@@ -621,7 +622,7 @@ static int capture_session_empty(seq8_instance_t *inst) {
         for (c = 0; c < NUM_CLIPS; c++) {
             if (!tr->drum_clips[c]) continue;
             for (l = 0; l < DRUM_LANES; l++)
-                if (tr->drum_clips[c]->lanes[l].clip.note_count > 0) return 0;
+                if (dl_r(tr->drum_clips[c], l)->clip.note_count > 0) return 0;
         }
     }
     return 1;
@@ -698,9 +699,12 @@ static int capture_write_take(seq8_instance_t *inst, int tidx, int clip,
         mcl->ticks_per_step = tps;
     } else if (tr->drum_clips[clip]) {
         int l;
+        drum_clip_clips_init(tr->drum_clips[clip]);
         for (l = 0; l < DRUM_LANES; l++) {
-            clip_init(&tr->drum_clips[clip]->lanes[l].clip);
-            tr->drum_clips[clip]->lanes[l].clip.ticks_per_step = tps;
+            drum_lane_t *wl;
+            if (!dl_owned(tr->drum_clips[clip], l) && tps == TICKS_PER_STEP) continue;
+            wl = dl_w(inst, tr->drum_clips[clip], l);
+            if (wl) wl->clip.ticks_per_step = tps;
         }
     }
 
@@ -726,9 +730,10 @@ static int capture_write_take(seq8_instance_t *inst, int tidx, int clip,
             } else if (tr->drum_clips[clip]) {
                 int l;
                 for (l = 0; l < DRUM_LANES; l++) {
-                    drum_lane_t *ln = &tr->drum_clips[clip]->lanes[l];
-                    if (ln->midi_note != ev->a) continue;
-                    clip_insert_note(&ln->clip, ct, (uint16_t)gate, ev->a, ev->b);
+                    drum_lane_t *ln;
+                    if (dl_r(tr->drum_clips[clip], l)->midi_note != ev->a) continue;
+                    ln = dl_w(inst, tr->drum_clips[clip], l);
+                    if (ln) clip_insert_note(&ln->clip, ct, (uint16_t)gate, ev->a, ev->b);
                     wrote = 1;
                     break;
                 }
@@ -752,16 +757,20 @@ static int capture_write_take(seq8_instance_t *inst, int tidx, int clip,
         mcl->length = (uint16_t)len_steps;
     } else if (tr->drum_clips[clip]) {
         int l;
-        for (l = 0; l < DRUM_LANES; l++)
-            tr->drum_clips[clip]->lanes[l].clip.length = (uint16_t)len_steps;
+        for (l = 0; l < DRUM_LANES; l++) {
+            drum_lane_t *wl;
+            if (!dl_owned(tr->drum_clips[clip], l) && len_steps == SEQ_STEPS_DEFAULT) continue;
+            wl = dl_w(inst, tr->drum_clips[clip], l);
+            if (wl) wl->clip.length = (uint16_t)len_steps;
+        }
     }
 
     if (!is_drum && mcl->note_count > 0) clip_build_steps_from_notes(mcl);
     if (is_drum && tr->drum_clips[clip]) {
         int l;
         for (l = 0; l < DRUM_LANES; l++) {
-            clip_t *lc = &tr->drum_clips[clip]->lanes[l].clip;
-            if (lc->note_count > 0) clip_build_steps_from_notes(lc);
+            drum_lane_t *bl = dl_rt(tr->drum_clips[clip], l);
+            if (bl && bl->clip.note_count > 0) clip_build_steps_from_notes(&bl->clip);
         }
     }
     if (!warp) capture_apply_bpm(inst, bpm);   /* warp keeps the session tempo */
@@ -866,7 +875,7 @@ static int capture_commit_take(seq8_instance_t *inst, int tidx, int clip) {
             mcl_empty = 1;
             if (tr->drum_clips[clip]) { int l;
                 for (l = 0; l < DRUM_LANES; l++)
-                    if (tr->drum_clips[clip]->lanes[l].clip.note_count > 0) { mcl_empty = 0; break; }
+                    if (dl_r(tr->drum_clips[clip], l)->clip.note_count > 0) { mcl_empty = 0; break; }
             }
         }
         /* First event's absolute tick + its clip-tick (where the phrase begins
@@ -911,8 +920,9 @@ static int capture_commit_take(seq8_instance_t *inst, int tidx, int clip) {
                 } else if (tr->drum_clips[clip]) {
                     int l;
                     for (l = 0; l < DRUM_LANES; l++) {
-                        drum_lane_t *ln = &tr->drum_clips[clip]->lanes[l];
-                        if (ln->midi_note != ev->a) continue;
+                        if (dl_r(tr->drum_clips[clip], l)->midi_note != ev->a) continue;
+                        drum_lane_t *ln = dl_w(inst, tr->drum_clips[clip], l);
+                        if (!ln) break;
                         uint16_t ltps = ln->clip.ticks_per_step
                                       ? ln->clip.ticks_per_step : TICKS_PER_STEP;
                         uint32_t lws  = (uint32_t)ln->clip.loop_start * ltps;
@@ -940,8 +950,12 @@ static int capture_commit_take(seq8_instance_t *inst, int tidx, int clip) {
                 mcl->length = (uint16_t)len_steps;
             } else if (tr->drum_clips[clip]) {
                 int l;
-                for (l = 0; l < DRUM_LANES; l++)
-                    tr->drum_clips[clip]->lanes[l].clip.length = (uint16_t)len_steps;
+                for (l = 0; l < DRUM_LANES; l++) {
+                    drum_lane_t *lw;
+                    if (!dl_owned(tr->drum_clips[clip], l) && len_steps == SEQ_STEPS_DEFAULT) continue;
+                    lw = dl_w(inst, tr->drum_clips[clip], l);
+                    if (lw) lw->clip.length = (uint16_t)len_steps;
+                }
             }
             /* ...and starts on the next bar, through the same bar-boundary
              * launch Shift+scene uses (seq8_render.c page stop), so the take
@@ -962,8 +976,8 @@ static int capture_commit_take(seq8_instance_t *inst, int tidx, int clip) {
         if (is_drum && tr->drum_clips[clip]) {
             int l;
             for (l = 0; l < DRUM_LANES; l++) {
-                clip_t *lc = &tr->drum_clips[clip]->lanes[l].clip;
-                if (lc->note_count > 0) clip_build_steps_from_notes(lc);
+                drum_lane_t *bl = dl_rt(tr->drum_clips[clip], l);
+                if (bl && bl->clip.note_count > 0) clip_build_steps_from_notes(&bl->clip);
             }
         }
         inst->cap_commit_seq++;
@@ -1203,9 +1217,9 @@ static void launch_clip_track(seq8_instance_t *inst, int tidx, int new_cidx) {
         if (tr->pad_mode == PAD_MODE_DRUM && tr->drum_clips[new_cidx]) {
             int dl;
             for (dl = 0; dl < DRUM_LANES; dl++) {
-                clip_t *_dnc = &tr->drum_clips[new_cidx]->lanes[dl].clip;
-                clip_clear_suppress(_dnc);
-                drum_lane_anchor_playhead(inst, tr, dl, _dnc);
+                drum_lane_t *_dnw = dl_rt(tr->drum_clips[new_cidx], dl);
+                if (_dnw) clip_clear_suppress(&_dnw->clip);   /* unowned: no notes */
+                drum_lane_anchor_dc(inst, tr, tr->drum_clips[new_cidx], dl);
             }
         }
         tr->clip_playing     = 1;

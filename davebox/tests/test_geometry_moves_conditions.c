@@ -52,7 +52,7 @@ int main(void) {
     HX_ASSERT(I->tracks[0].pad_mode == PAD_MODE_DRUM, "control: t0 drum");
     hx_set_param(h, "t0_l2_step_1_toggle", "100");
     hx_set_param(h, "t0_l2_step_1_rand", "40");
-    clip_t *lc = &I->tracks[0].drum_clips[I->tracks[0].active_clip]->lanes[2].clip;
+    clip_t *lc = &(*hx_lane_w(I->tracks[0].drum_clips[I->tracks[0].active_clip], 2)).clip;
     hx_set_param(h, "t0_l2_clock_shift", "1");
     HX_ASSERT(lc->step_note_count[2] > 0, "control: lane shift moved the hit to step 2");
     HX_ASSERT(lc->step_random[2] == 40 && lc->step_random[1] == 0, "lane Shift: Random moved with the hit");

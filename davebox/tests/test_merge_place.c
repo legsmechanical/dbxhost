@@ -31,7 +31,7 @@ int main(void) {
     hx_set_param(h, "merge_place_row", "3");
 
     HX_ASSERT(tr->drum_clips[3] != NULL, "row 3 drum clip not allocated");
-    HX_ASSERT(tr->drum_clips[3]->lanes[0].clip.note_count == 1,
+    HX_ASSERT((*dl_r(tr->drum_clips[3], 0)).clip.note_count == 1,
               "pending hit not placed in lane 0");
     HX_ASSERT(inst->merge_state == MERGE_STATE_IDLE, "merge state not reset");
     HX_ASSERT(inst->merge_pending_count[0] == 0, "pending count not cleared");

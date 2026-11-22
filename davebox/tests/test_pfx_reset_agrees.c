@@ -53,7 +53,7 @@ int main(void) {
     drum_pfx_params_t dd; drum_pfx_params_init(&dd);
     hx_set_param(h, "t0_l0_pfx_set", "delay_level 40");
     hx_set_param(h, "t0_l0_pfx_reset", "1");
-    drum_pfx_params_t *lp = &dt->drum_clips[dt->active_clip]->lanes[0].pfx_params;
+    drum_pfx_params_t *lp = &(*hx_lane_w(dt->drum_clips[dt->active_clip], 0)).pfx_params;
     EQ(lp->delay_level, dd.delay_level, "drum lane reset: Level is a new lane's");
     EQ(dt->drum_lane_pfx[0].delay_level, lp->delay_level, "drum lane reset: live = stored");
 

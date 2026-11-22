@@ -482,9 +482,10 @@ static void render_block_body(void *instance, int16_t *out_lr, int frames) {
                         if (_tr->drum_clips[_tr->active_clip]) {
                         int _li;
                         for (_li = 0; _li < DRUM_LANES; _li++) {
-                            clip_t *_dlc = &_tr->drum_clips[_tr->active_clip]->lanes[_li].clip;
+                            const clip_t *_dlc = &dl_r(_tr->drum_clips[_tr->active_clip], _li)->clip;
+                            drum_lane_t *_dlc_w = dl_rt(_tr->drum_clips[_tr->active_clip], _li);
                             _tr->drum_current_step[_li] = initial_clip_step(_dlc->loop_start, _dlc->length, _dlc->playback_dir);
-                            _dlc->pp_dir_state = initial_pp_dir(_dlc->playback_dir);
+                            if (_dlc_w) _dlc_w->clip.pp_dir_state = initial_pp_dir(_dlc->playback_dir);   /* unowned: already +1 */
                             _tr->drum_tick_in_step[_li] = 0;
                         }
                         }
@@ -581,9 +582,10 @@ static void render_block_body(void *instance, int16_t *out_lr, int frames) {
                     if (_tr->drum_clips[_tr->active_clip]) {
                         int _dl;
                         for (_dl = 0; _dl < DRUM_LANES; _dl++) {
-                            clip_t *_dlc = &_tr->drum_clips[_tr->active_clip]->lanes[_dl].clip;
+                            const clip_t *_dlc = &dl_r(_tr->drum_clips[_tr->active_clip], _dl)->clip;
+                            drum_lane_t *_dlc_w = dl_rt(_tr->drum_clips[_tr->active_clip], _dl);
                             _tr->drum_current_step[_dl] = initial_clip_step(_dlc->loop_start, _dlc->length, _dlc->playback_dir);
-                            _dlc->pp_dir_state = initial_pp_dir(_dlc->playback_dir);
+                            if (_dlc_w) _dlc_w->clip.pp_dir_state = initial_pp_dir(_dlc->playback_dir);   /* unowned: already +1 */
                         }
                     }
                     memset(_tr->drum_tick_in_step, 0, sizeof(_tr->drum_tick_in_step));
@@ -739,7 +741,8 @@ static void render_block_body(void *instance, int16_t *out_lr, int frames) {
                 if (tr->pad_mode == PAD_MODE_DRUM && tr->drum_clips[tr->active_clip]) {
                     int _dl;
                     for (_dl = 0; _dl < DRUM_LANES; _dl++) {
-                        clip_t *_dlc = &tr->drum_clips[tr->active_clip]->lanes[_dl].clip;
+                        const clip_t *_dlc = &dl_r(tr->drum_clips[tr->active_clip], _dl)->clip;
+                        drum_lane_t *_dlc_w = dl_rt(tr->drum_clips[tr->active_clip], _dl);
                         uint16_t _dle = (uint16_t)(_dlc->loop_start + _dlc->length);
                         if (tr->drum_current_step[_dl] < _dlc->loop_start
                                 || tr->drum_current_step[_dl] >= _dle) {
@@ -753,7 +756,7 @@ static void render_block_body(void *instance, int16_t *out_lr, int frames) {
                             seq8_ilog(inst, _msg);
 #endif
                             tr->drum_current_step[_dl] = initial_clip_step(_dlc->loop_start, _dlc->length, _dlc->playback_dir);
-                            _dlc->pp_dir_state = initial_pp_dir(_dlc->playback_dir);
+                            if (_dlc_w) _dlc_w->clip.pp_dir_state = initial_pp_dir(_dlc->playback_dir);   /* unowned: already +1 */
                         }
                     }
                 } else {
@@ -897,17 +900,18 @@ static void render_block_body(void *instance, int16_t *out_lr, int frames) {
                     if (tr->pad_mode == PAD_MODE_DRUM && tr->drum_clips[tr->active_clip]) {
                         int _dl;
                         for (_dl = 0; _dl < DRUM_LANES; _dl++) {
-                            clip_t *_nc = &tr->drum_clips[tr->active_clip]->lanes[_dl].clip;
-                            clip_clear_suppress(_nc);
+                            const clip_t *_nc = &dl_r(tr->drum_clips[tr->active_clip], _dl)->clip;
+                            drum_lane_t *_nc_w = dl_rt(tr->drum_clips[tr->active_clip], _dl);
+                            if (_nc_w) clip_clear_suppress(&_nc_w->clip);   /* unowned: no notes */
                             /* Launch 1-bar restarts EVERYTHING from its beginning,
                              * drum lanes included (Josh, 2026-09-26); every other
                              * setting keeps each lane in step with the song. */
                             if (inst->launch_quant == 5) {
                                 tr->drum_current_step[_dl] = initial_clip_step(_nc->loop_start, _nc->length, _nc->playback_dir);
-                                _nc->pp_dir_state = initial_pp_dir(_nc->playback_dir);
+                                if (_nc_w) _nc_w->clip.pp_dir_state = initial_pp_dir(_nc->playback_dir);   /* unowned: already +1 */
                                 tr->drum_tick_in_step[_dl] = 0;
                             } else {
-                                drum_lane_anchor_playhead(inst, tr, _dl, _nc);
+                                drum_lane_anchor_dc(inst, tr, tr->drum_clips[tr->active_clip], _dl);
                             }
                         }
                     } else if (tr->pad_mode != PAD_MODE_DRUM) {
@@ -945,9 +949,10 @@ static void render_block_body(void *instance, int16_t *out_lr, int frames) {
                         if (tr->pad_mode == PAD_MODE_DRUM && tr->drum_clips[tr->active_clip]) {
                             int _dl;
                             for (_dl = 0; _dl < DRUM_LANES; _dl++) {
-                                clip_t *_dlc = &tr->drum_clips[tr->active_clip]->lanes[_dl].clip;
+                                const clip_t *_dlc = &dl_r(tr->drum_clips[tr->active_clip], _dl)->clip;
+                                drum_lane_t *_dlc_w = dl_rt(tr->drum_clips[tr->active_clip], _dl);
                                 tr->drum_current_step[_dl] = initial_clip_step(_dlc->loop_start, _dlc->length, _dlc->playback_dir);
-                                _dlc->pp_dir_state = initial_pp_dir(_dlc->playback_dir);
+                                if (_dlc_w) _dlc_w->clip.pp_dir_state = initial_pp_dir(_dlc->playback_dir);   /* unowned: already +1 */
                                 tr->drum_tick_in_step[_dl] = 0;
                             }
                         } else if (tr->pad_mode != PAD_MODE_DRUM) {
@@ -977,17 +982,18 @@ static void render_block_body(void *instance, int16_t *out_lr, int frames) {
                         if (tr->pad_mode == PAD_MODE_DRUM && tr->drum_clips[tr->active_clip]) {
                             int _dl;
                             for (_dl = 0; _dl < DRUM_LANES; _dl++) {
-                                clip_t *_nc = &tr->drum_clips[tr->active_clip]->lanes[_dl].clip;
-                                clip_clear_suppress(_nc);
+                                const clip_t *_nc = &dl_r(tr->drum_clips[tr->active_clip], _dl)->clip;
+                                drum_lane_t *_nc_w = dl_rt(tr->drum_clips[tr->active_clip], _dl);
+                                if (_nc_w) clip_clear_suppress(&_nc_w->clip);   /* unowned: no notes */
                                 /* Launch 1-bar restarts EVERYTHING from its beginning,
                                  * drum lanes included (Josh, 2026-09-26); every other
                                  * setting keeps each lane in step with the song. */
                                 if (inst->launch_quant == 5) {
                                     tr->drum_current_step[_dl] = initial_clip_step(_nc->loop_start, _nc->length, _nc->playback_dir);
-                                    _nc->pp_dir_state = initial_pp_dir(_nc->playback_dir);
+                                    if (_nc_w) _nc_w->clip.pp_dir_state = initial_pp_dir(_nc->playback_dir);   /* unowned: already +1 */
                                     tr->drum_tick_in_step[_dl] = 0;
                                 } else {
-                                    drum_lane_anchor_playhead(inst, tr, _dl, _nc);
+                                    drum_lane_anchor_dc(inst, tr, tr->drum_clips[tr->active_clip], _dl);
                                 }
                             }
                         } else if (tr->pad_mode != PAD_MODE_DRUM) {
@@ -1052,7 +1058,9 @@ static void render_block_body(void *instance, int16_t *out_lr, int frames) {
                 if (tr->clip_playing && !note_mute(inst, t)) {
                     int l;
                     for (l = 0; l < DRUM_LANES; l++) {
-                        drum_lane_t *lane = &tr->drum_clips[tr->active_clip]->lanes[l];
+                        /* an unowned lane has no notes: nothing to fire */
+                        drum_lane_t *lane = dl_rt(tr->drum_clips[tr->active_clip], l);
+                        if (!lane) continue;
                         clip_t      *dlc  = &lane->clip;
                         drum_pfx_t  *dpx  = &tr->drum_lane_pfx[l];
                         if (dlc->note_count == 0) continue;
@@ -1341,9 +1349,16 @@ static void render_block_body(void *instance, int16_t *out_lr, int frames) {
             seq8_track_t *tr = &inst->tracks[t];
             if (tr->pad_mode == PAD_MODE_DRUM && tr->drum_clips[tr->active_clip]) {
                 /* Drum: advance per-lane tick counters independently. */
-                int l;
+                /* Lazy lanes: an unowned lane still advances its playhead
+                 * from the shared default geometry, but keeps no state of its
+                 * own — its pingpong direction never changes (Forward), and
+                 * its Iter count is the container's empty_loop_cycle, bumped
+                 * ONCE per tick pass however many unowned lanes wrap. */
+                drum_clip_t *adc = tr->drum_clips[tr->active_clip];
+                int l, empty_wrapped = 0;
                 for (l = 0; l < DRUM_LANES; l++) {
-                    clip_t *dlc = &tr->drum_clips[tr->active_clip]->lanes[l].clip;
+                    const clip_t *dlc = &dl_r(adc, l)->clip;
+                    drum_lane_t *dlc_w = dl_rt(adc, l);
                     tr->drum_tick_in_step[l]++;
                     if (tr->drum_tick_in_step[l] >= dlc->ticks_per_step) {
                         tr->drum_tick_in_step[l] = 0;
@@ -1354,17 +1369,23 @@ static void render_block_body(void *instance, int16_t *out_lr, int frames) {
                                               dlc->playback_dir, dlc->playback_audio_reverse,
                                               dlc->pp_dir_state,
                                               &ns2, &pp_new, &wrapped);
-                            dlc->pp_dir_state = pp_new;
-                            if (wrapped) {
-                                uint16_t ni2;
-                                for (ni2 = 0; ni2 < dlc->note_count; ni2++)
-                                    dlc->notes[ni2].suppress_until_wrap = 0;
-                                dlc->loop_cycle++;   /* v=34 Iter counter */
+                            if (dlc_w) {
+                                clip_t *wc = &dlc_w->clip;
+                                wc->pp_dir_state = pp_new;
+                                if (wrapped) {
+                                    uint16_t ni2;
+                                    for (ni2 = 0; ni2 < wc->note_count; ni2++)
+                                        wc->notes[ni2].suppress_until_wrap = 0;
+                                    wc->loop_cycle++;   /* v=34 Iter counter */
+                                }
+                            } else if (wrapped) {
+                                empty_wrapped = 1;
                             }
                             tr->drum_current_step[l] = ns2;
                         }
                     }
                 }
+                if (empty_wrapped) adc->empty_loop_cycle++;   /* v=34 Iter counter, unowned lanes */
             } else {
                 clip_t *cl = &tr->clips[tr->active_clip];
                 tr->tick_in_step++;

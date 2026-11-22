@@ -15,7 +15,7 @@
  * says CROP FIRST; tN_lanes_off_grid is the same count for JS). */
 static int drum_any_lane_off_grid(const drum_clip_t *dc) {
     int l;
-    for (l = 0; l < DRUM_LANES; l++) if (dc->lanes[l].clip.loop_start) return 1;
+    for (l = 0; l < DRUM_LANES; l++) if (dl_r(dc, l)->clip.loop_start) return 1;
     return 0;
 }
 
@@ -55,8 +55,11 @@ static int sp_track_drum2(sp_ctx_t *cx) {
         if (!dc) return 1;
         int l;
         for (l = 0; l < DRUM_LANES; l++) {
-            dc->lanes[l].pfx_params.quantize = v;
-            drum_pfx_apply_params(&tr->drum_lane_pfx[l], &dc->lanes[l].pfx_params);
+            if (dl_owned(dc, l) || dl_r(dc, l)->pfx_params.quantize != v) {
+                drum_lane_t *wl = dl_w(inst, dc, l);
+                if (wl) wl->pfx_params.quantize = v;
+            }
+            drum_pfx_apply_params(&tr->drum_lane_pfx[l], &dl_r(dc, l)->pfx_params);
         }
         inst->state_dirty = 1;
         return 1;
@@ -75,9 +78,11 @@ static int sp_track_drum2(sp_ctx_t *cx) {
         pa_link_drum_resolution(inst, tidx, (int)tr->active_clip, new_tps, lk_tps);
         int l_ar;
         for (l_ar = 0; l_ar < DRUM_LANES; l_ar++) {
-            clip_t *dlc = &dc_ar->lanes[l_ar].clip;
-            uint16_t old_tps = dlc->ticks_per_step;
+            uint16_t old_tps = dl_r(dc_ar, l_ar)->clip.ticks_per_step;
             if (new_tps == old_tps) continue;
+            drum_lane_t *wl_ar = dl_w(inst, dc_ar, l_ar);
+            if (!wl_ar) continue;
+            clip_t *dlc = &wl_ar->clip;
             { uint32_t gmax = (uint32_t)SEQ_STEPS * new_tps;
               if (gmax > 65535) gmax = 65535;
               uint16_t ni;
@@ -110,8 +115,12 @@ static int sp_track_drum2(sp_ctx_t *cx) {
         if (!dc_ad) return 1;
         int l_ad;
         for (l_ad = 0; l_ad < DRUM_LANES; l_ad++) {
-            dc_ad->lanes[l_ad].clip.playback_dir = (uint8_t)v;
-            dc_ad->lanes[l_ad].clip.pp_dir_state = initial_pp_dir((uint8_t)v);
+            drum_lane_t *wl;
+            if (!dl_owned(dc_ad, l_ad) && v == 0) continue;   /* the shared defaults: Forward */
+            wl = dl_w(inst, dc_ad, l_ad);
+            if (!wl) continue;
+            wl->clip.playback_dir = (uint8_t)v;
+            wl->clip.pp_dir_state = initial_pp_dir((uint8_t)v);
         }
         silence_track_from_set_param(inst, tr);
         rui_mark(inst, tidx, (int)tr->active_clip);
@@ -126,7 +135,10 @@ static int sp_track_drum2(sp_ctx_t *cx) {
         if (!dc_av) return 1;
         int l_av;
         for (l_av = 0; l_av < DRUM_LANES; l_av++) {
-            dc_av->lanes[l_av].clip.playback_audio_reverse = (uint8_t)v;
+            drum_lane_t *wl;
+            if (!dl_owned(dc_av, l_av) && v == 0) continue;   /* the shared defaults: Step */
+            wl = dl_w(inst, dc_av, l_av);
+            if (wl) wl->clip.playback_audio_reverse = (uint8_t)v;
         }
         /* No rui_mark: playback_audio_reverse is not emitted by the snapshot
          * (matches the single-lane _playback_audio_reverse handler, skipped in
@@ -146,7 +158,7 @@ static int sp_track_drum2(sp_ctx_t *cx) {
         int l_al;
         /* Pre-flight: check all lanes before modifying any */
         for (l_al = 0; l_al < DRUM_LANES; l_al++) {
-            int _can = clip_stretch_check(&dc_al->lanes[l_al].clip, dir);
+            int _can = clip_stretch_check(&dl_r(dc_al, l_al)->clip, dir);
             if (_can != 1) {
                 /* -2: a lane has hits past its loop end that ×2 would
                  * overwrite (CROP FIRST); -1: no room / a collision. */
@@ -165,8 +177,10 @@ static int sp_track_drum2(sp_ctx_t *cx) {
                           dir == 1 ? 2 : 1, dir == 1 ? 1 : 2);
         }
         for (l_al = 0; l_al < DRUM_LANES; l_al++) {
-            clip_t *dlc = &dc_al->lanes[l_al].clip;
-            if (clip_stretch_check(dlc, dir) != 1) continue;
+            if (clip_stretch_check(&dl_r(dc_al, l_al)->clip, dir) != 1) continue;
+            drum_lane_t *wl_al = dl_w(inst, dc_al, l_al);
+            if (!wl_al) continue;
+            clip_t *dlc = &wl_al->clip;
             clip_stretch_window(dlc, dir);
             {
                 uint16_t _le = (uint16_t)(dlc->loop_start + dlc->length);
@@ -188,7 +202,7 @@ static int sp_track_drum2(sp_ctx_t *cx) {
                 uint32_t cct = (uint32_t)tr->drum_current_step[l_al]
                                * (uint32_t)dlc->ticks_per_step
                                + tr->drum_tick_in_step[l_al];
-                int qnt = dc_al->lanes[l_al].pfx_params.quantize;
+                int qnt = dl_r(dc_al, l_al)->pfx_params.quantize;
                 uint16_t ni2;
                 for (ni2 = 0; ni2 < dlc->note_count; ni2++) {
                     note_t *n = &dlc->notes[ni2];
@@ -218,7 +232,11 @@ static int sp_track_drum2(sp_ctx_t *cx) {
         }
         int l_al;
         for (l_al = 0; l_al < DRUM_LANES; l_al++) {
-            clip_t *dlc = &dc_al->lanes[l_al].clip;
+            /* An unowned lane is an empty window: rotating it changes nothing
+             * but clock_shift_pos, which no drum lane ever reads. */
+            drum_lane_t *wl_al = dl_rt(dc_al, l_al);
+            if (!wl_al) continue;
+            clip_t *dlc = &wl_al->clip;
             if ((int)dlc->length < 2) continue;
             clip_rotate_window(dlc, dir);
             clip_migrate_to_notes(dlc);
@@ -243,7 +261,11 @@ static int sp_track_drum2(sp_ctx_t *cx) {
         }
         int l_al;
         for (l_al = 0; l_al < DRUM_LANES; l_al++) {
-            clip_t *dlc = &dc_al->lanes[l_al].clip;
+            /* An unowned lane has no notes to move and its nudge_pos (never
+             * read on a drum lane) stays 0. */
+            drum_lane_t *wl_al = dl_rt(dc_al, l_al);
+            if (!wl_al) continue;
+            clip_t *dlc = &wl_al->clip;
             if (dir == 0) { dlc->nudge_pos = 0; continue; }
             if (dir != 1 && dir != -1) continue;
             if ((int)dlc->length < 1) continue;
@@ -265,12 +287,14 @@ static int sp_track_drum2(sp_ctx_t *cx) {
         if (!dc_al || tr->recording) return 1;
         if (!page_copy_args(val, &src, &dst, &cut)) return 1;
         for (l_al = 0; l_al < DRUM_LANES; l_al++)
-            if (clip_page_copy_ok(&dc_al->lanes[l_al].clip, src, dst)) { any = 1; break; }
+            if (clip_page_copy_ok(&dl_r(dc_al, l_al)->clip, src, dst)) { any = 1; break; }
         if (!any) return 1;
         undo_begin_drum_clip(inst, tidx, (int)tr->active_clip);
         for (l_al = 0; l_al < DRUM_LANES; l_al++) {
-            clip_t *dlc = &dc_al->lanes[l_al].clip;
-            if (!clip_page_copy_ok(dlc, src, dst)) continue;
+            if (!clip_page_copy_ok(&dl_r(dc_al, l_al)->clip, src, dst)) continue;
+            drum_lane_t *wl_al = dl_w(inst, dc_al, l_al);
+            if (!wl_al) continue;
+            clip_t *dlc = &wl_al->clip;
             const uint16_t ols = dlc->loop_start, olen = dlc->length;
             clip_page_copy(dlc, src, dst, cut);
             if (dlc->loop_start != ols || dlc->length != olen) {
@@ -298,7 +322,7 @@ static int sp_track_drum2(sp_ctx_t *cx) {
         if (!dc_al) return 1;
         int l_al, any = 0;
         for (l_al = 0; l_al < DRUM_LANES; l_al++)
-            if (clip_crop_needed(&dc_al->lanes[l_al].clip)) { any = 1; break; }
+            if (clip_crop_needed(&dl_r(dc_al, l_al)->clip)) { any = 1; break; }
         if (!any) return 1;
         undo_begin_drum_clip(inst, tidx, (int)tr->active_clip);
         {
@@ -307,8 +331,10 @@ static int sp_track_drum2(sp_ctx_t *cx) {
             pa_link_crop(inst, tidx, (int)tr->active_clip, 1, lk_s, lk_l);
         }
         for (l_al = 0; l_al < DRUM_LANES; l_al++) {
-            clip_t *dlc = &dc_al->lanes[l_al].clip;
-            if (!clip_crop_needed(dlc)) continue;
+            if (!clip_crop_needed(&dl_r(dc_al, l_al)->clip)) continue;
+            drum_lane_t *wl_al = dl_w(inst, dc_al, l_al);
+            if (!wl_al) continue;
+            clip_t *dlc = &wl_al->clip;
             const uint16_t ls = dlc->loop_start;
             clip_crop_window(dlc);
             if (tr->drum_current_step[l_al] >= ls && tr->drum_current_step[l_al] < ls + dlc->length)
@@ -324,7 +350,7 @@ static int sp_track_drum2(sp_ctx_t *cx) {
                 uint32_t cct = (uint32_t)tr->drum_current_step[l_al]
                                * (uint32_t)dlc->ticks_per_step
                                + tr->drum_tick_in_step[l_al];
-                int qnt = dc_al->lanes[l_al].pfx_params.quantize;
+                int qnt = dl_r(dc_al, l_al)->pfx_params.quantize;
                 uint16_t ni2;
                 for (ni2 = 0; ni2 < dlc->note_count; ni2++) {
                     note_t *n = &dlc->notes[ni2];
@@ -358,18 +384,21 @@ static int sp_track_drum2(sp_ctx_t *cx) {
         if (!dc_al) return 1;
         int l_al;
         for (l_al = 0; l_al < DRUM_LANES; l_al++) {
-            clip_t *dlc = &dc_al->lanes[l_al].clip;
-            int max_len = SEQ_STEPS - (int)dlc->loop_start;
+            const clip_t *rlc = &dl_r(dc_al, l_al)->clip;
+            int max_len = SEQ_STEPS - (int)rlc->loop_start;
             if (max_len < 1) max_len = 1;
             int newlen = clamp_i(reqlen, 1, max_len);
-            dlc->length = (uint16_t)newlen;
-            uint16_t le = (uint16_t)(dlc->loop_start + dlc->length);
-            if (tr->drum_current_step[l_al] < dlc->loop_start
+            drum_lane_t *wl_al = (dl_owned(dc_al, l_al) || newlen != (int)rlc->length)
+                               ? dl_w(inst, dc_al, l_al) : NULL;
+            if (wl_al) wl_al->clip.length = (uint16_t)newlen;
+            rlc = &dl_r(dc_al, l_al)->clip;
+            uint16_t le = (uint16_t)(rlc->loop_start + rlc->length);
+            if (tr->drum_current_step[l_al] < rlc->loop_start
                     || tr->drum_current_step[l_al] >= le)
-                tr->drum_current_step[l_al] = dlc->loop_start;
+                tr->drum_current_step[l_al] = rlc->loop_start;
             if (inst->playing)
-                drum_lane_anchor_playhead(inst, tr, l_al, dlc);
-            clip_migrate_to_notes(dlc);
+                drum_lane_anchor_dc(inst, tr, dc_al, l_al);
+            if (wl_al) clip_migrate_to_notes(&wl_al->clip);
         }
         rui_mark(inst, tidx, (int)tr->active_clip);
         inst->state_dirty = 1;
@@ -394,16 +423,21 @@ static int sp_track_drum2(sp_ctx_t *cx) {
         if (!dc_al) return 1;
         int l_al;
         for (l_al = 0; l_al < DRUM_LANES; l_al++) {
-            clip_t *dlc = &dc_al->lanes[l_al].clip;
-            dlc->loop_start = (uint16_t)ls;
-            dlc->length     = (uint16_t)len;
-            uint16_t le = (uint16_t)(dlc->loop_start + dlc->length);
-            if (tr->drum_current_step[l_al] < dlc->loop_start
+            const clip_t *rlc = &dl_r(dc_al, l_al)->clip;
+            drum_lane_t *wl_al = (dl_owned(dc_al, l_al) || ls != (int)rlc->loop_start
+                                  || len != (int)rlc->length) ? dl_w(inst, dc_al, l_al) : NULL;
+            if (wl_al) {
+                wl_al->clip.loop_start = (uint16_t)ls;
+                wl_al->clip.length     = (uint16_t)len;
+            }
+            rlc = &dl_r(dc_al, l_al)->clip;
+            uint16_t le = (uint16_t)(rlc->loop_start + rlc->length);
+            if (tr->drum_current_step[l_al] < rlc->loop_start
                     || tr->drum_current_step[l_al] >= le)
-                tr->drum_current_step[l_al] = dlc->loop_start;
+                tr->drum_current_step[l_al] = rlc->loop_start;
             if (inst->playing)
-                drum_lane_anchor_playhead(inst, tr, l_al, dlc);
-            clip_migrate_to_notes(dlc);
+                drum_lane_anchor_dc(inst, tr, dc_al, l_al);
+            if (wl_al) clip_migrate_to_notes(&wl_al->clip);
         }
         rui_mark(inst, tidx, (int)tr->active_clip);
         inst->state_dirty = 1;
@@ -431,10 +465,12 @@ static int sp_track_drum2(sp_ctx_t *cx) {
          * content and its window could end past step 256 — and the recorder
          * and playhead then index steps[] inside that window. */
         for (l_al = 0; l_al < DRUM_LANES; l_al++) {
-            clip_t *dlc = &dc_al->lanes[l_al].clip;
-            int len = (int)dlc->length;
-            int ls  = (int)dlc->loop_start;
+            int len = (int)dl_r(dc_al, l_al)->clip.length;
+            int ls  = (int)dl_r(dc_al, l_al)->clip.loop_start;
             if (ls + len * 2 > SEQ_STEPS) continue;
+            drum_lane_t *wl_al = dl_w(inst, dc_al, l_al);   /* the length doubles */
+            if (!wl_al) continue;
+            clip_t *dlc = &wl_al->clip;
             for (i = 0; i < len; i++) {
                 int src = ls + i, dst = ls + len + i;
                 dlc->steps[dst]           = dlc->steps[src];
@@ -692,10 +728,11 @@ static int sp_track_drum2(sp_ctx_t *cx) {
                 /* Find lane by matching midi_note */
                 int lane = -1;
                 { int l; for (l = 0; l < DRUM_LANES; l++) {
-                    if (dc->lanes[l].midi_note == (uint8_t)pitch) { lane = l; break; }
+                    if (dl_r(dc, l)->midi_note == (uint8_t)pitch) { lane = l; break; }
                 }}
-                if (lane >= 0) {
-                clip_t   *dlc  = &dc->lanes[lane].clip;
+                drum_lane_t *rwl = lane >= 0 ? dl_w_pool(inst, dc, lane) : NULL;   /* live input: pool only */
+                if (rwl) {
+                clip_t   *dlc  = &rwl->clip;
                 /* PHASE-1: prefer the audio-thread press snapshot for this
                  * lane's (step, tick_in_step). Uniform rule under inbound
                  * (mirrors record_note_on):
@@ -857,10 +894,12 @@ static int sp_track_drum2(sp_ctx_t *cx) {
                 pitch2 = clamp_i(pitch2, 0, 127);
                 int lane2  = -1;
                 { int l2; for (l2 = 0; l2 < DRUM_LANES; l2++) {
-                    if (dc2->lanes[l2].midi_note == (uint8_t)pitch2) { lane2 = l2; break; }
+                    if (dl_r(dc2, l2)->midi_note == (uint8_t)pitch2) { lane2 = l2; break; }
                 }}
                 if (lane2 >= 0 && tr->drum_rec_pending_active[lane2]) {
-                    clip_t   *dlc2     = &dc2->lanes[lane2].clip;
+                    drum_lane_t *rwl2  = dl_w_pool(inst, dc2, lane2);   /* recorded at the press: owned */
+                    if (!rwl2) { tr->drum_rec_pending_active[lane2] = 0; continue; }
+                    clip_t   *dlc2     = &rwl2->clip;
                     uint16_t  step2    = tr->drum_rec_pending_step[lane2];
                     uint32_t  tps2     = TICKS_PER_STEP;
                     uint32_t  on_tick  = tr->drum_rec_pending_tick[lane2];

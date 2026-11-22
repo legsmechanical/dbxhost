@@ -18,6 +18,15 @@
  * something against its clock; test_move_lead pins the lead on top of it. */
 #define HX_NO_LEAD(h) (((seq8_instance_t *)(h)->inst)->lead_off = 1)
 
+/* Lazy drum lanes, white-box: tests READ a lane with dl_r(dc, l) (const) and
+ * WRITE one through hx_lane_w, which materialises it on the current instance
+ * exactly as an engine writer (dl_w) does. */
+static inline drum_lane_t *hx_lane_w(drum_clip_t *dc, int l) {
+    drum_lane_t *w = dl_w(g_inst, dc, l);
+    if (!w) { fprintf(stderr, "FAIL: hx_lane_w: no lane memory\n"); exit(1); }
+    return w;
+}
+
 typedef struct {
     plugin_api_v2_t *api;
     void *inst;             /* cast to the davebox instance type for white-box reads */

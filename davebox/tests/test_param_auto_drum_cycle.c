@@ -336,7 +336,7 @@ int main(void) {
          * export's first tick; its own cycle starts at 24. */
         hx_set_param(h, "t0_l3_clip_resolution", "0");
         hx_set_param(h, "t0_l3_clip_length", "40");
-        in->tracks[0].drum_clips[0]->lanes[3].clip.loop_start = 2;   /* no loop-start key: set it */
+        (*hx_lane_w(in->tracks[0].drum_clips[0], 3)).clip.loop_start = 2;   /* no loop-start key: set it */
         hx_set_param(h, "t0_active_drum_lane", "3");
         lock(h, 3, 12, 4000);
         uint32_t ws, wl, p0, mul, div;

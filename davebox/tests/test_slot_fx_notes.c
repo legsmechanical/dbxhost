@@ -187,8 +187,8 @@ int main(void) {
     hx_clear_capture(h);
     {
         drum_clip_t *dc = tr->drum_clips[tr->active_clip];
-        uint8_t p0 = dc->lanes[0].midi_note, p3 = dc->lanes[3].midi_note;
-        clip_t *l0 = &dc->lanes[0].clip, *l3 = &dc->lanes[3].clip;
+        uint8_t p0 = (*dl_r(dc, 0)).midi_note, p3 = (*dl_r(dc, 3)).midi_note;
+        clip_t *l0 = &(*hx_lane_w(dc, 0)).clip, *l3 = &(*hx_lane_w(dc, 3)).clip;
         int l, others = 0;
         fx(h, 0, 0x90, p0, 110);
         HX_ASSERT(l0->note_count == 1, "drum: the hit did not land in the lane that plays its note");
@@ -204,10 +204,10 @@ int main(void) {
         /* a pitch no lane plays */
         {
             uint8_t stray = 1;
-            for (l = 0; l < DRUM_LANES; l++) if (dc->lanes[l].midi_note == stray) stray = 2;
+            for (l = 0; l < DRUM_LANES; l++) if ((*dl_r(dc, l)).midi_note == stray) stray = 2;
             fx(h, 0, 0x90, stray, 100);
         }
-        for (l = 0; l < DRUM_LANES; l++) if (l != 0 && l != 3) others += (int)dc->lanes[l].clip.note_count;
+        for (l = 0; l < DRUM_LANES; l++) if (l != 0 && l != 3) others += (int)(*dl_r(dc, l)).clip.note_count;
         HX_ASSERT(others == 0 && l0->note_count == 2 && l3->note_count == 1, "drum: a pitch no lane plays was recorded somewhere");
     }
     HX_ASSERT(voice_out() == 0, "drum: a generated hit was sent back out");

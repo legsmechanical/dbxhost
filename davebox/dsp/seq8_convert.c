@@ -19,7 +19,7 @@ static int track_is_empty(seq8_track_t *tr) {
     for (c = 0; c < NUM_CLIPS; c++) {
         if (!tr->drum_clips[c]) continue;
         for (l = 0; l < DRUM_LANES; l++)
-            if (tr->drum_clips[c]->lanes[l].clip.note_count > 0) return 0;
+            if (dl_r(tr->drum_clips[c], l)->clip.note_count > 0) return 0;
     }
     return 1;
 }
@@ -52,11 +52,7 @@ static void convert_track_melodic_to_drum(seq8_instance_t *inst, int t) {
         drum_clip_t *dc = tr->drum_clips[c];
 
         /* Clean slate for this clip's lanes. */
-        for (l = 0; l < DRUM_LANES; l++) {
-            clip_init(&dc->lanes[l].clip);
-            drum_pfx_params_init(&dc->lanes[l].pfx_params);
-            dc->lanes[l].midi_note = (uint8_t)(DRUM_BASE_NOTE + l);
-        }
+        drum_lanes_init(dc);   /* every lane to its defaults */
 
         if (src->note_count == 0) { clip_init(src); continue; }
 
@@ -104,7 +100,8 @@ static void convert_track_melodic_to_drum(seq8_instance_t *inst, int t) {
         for (p = 0; p < 128; p++) {
             int lane = lane_of[p];
             if (lane < 0) continue;
-            drum_lane_t *dl = &dc->lanes[lane];
+            drum_lane_t *dl = dl_w(inst, dc, lane);
+            if (!dl) continue;
             dl->clip.length         = src->length;
             dl->clip.ticks_per_step = src->ticks_per_step;
             dl->clip.loop_start     = src->loop_start;
@@ -117,12 +114,15 @@ static void convert_track_melodic_to_drum(seq8_instance_t *inst, int t) {
             if (!n->active) continue;
             int lane = lane_of[n->pitch & 0x7F];
             if (lane < 0) continue;
-            clip_insert_note(&dc->lanes[lane].clip, n->tick, n->gate, n->pitch, n->vel);
+            drum_lane_t *nl = dl_w(inst, dc, lane);
+            if (nl) clip_insert_note(&nl->clip, n->tick, n->gate, n->pitch, n->vel);
         }
 
-        for (l = 0; l < DRUM_LANES; l++)
-            if (dc->lanes[l].clip.note_count > 0)
-                clip_build_steps_from_notes(&dc->lanes[l].clip);
+        for (l = 0; l < DRUM_LANES; l++) {
+            drum_lane_t *bl = dl_rt(dc, l);
+            if (bl && bl->clip.note_count > 0)
+                clip_build_steps_from_notes(&bl->clip);
+        }
 
         clip_init(src);   /* clear source (melodic serialize is not pad_mode-gated) */
     }
@@ -138,9 +138,10 @@ static void convert_track_melodic_to_drum(seq8_instance_t *inst, int t) {
     tr->current_step = 0;
     tr->tick_in_step = 0;
     for (l = 0; l < DRUM_LANES; l++) {
-        clip_t *_dlc = &tr->drum_clips[tr->active_clip]->lanes[l].clip;
+        const clip_t *_dlc = &dl_r(tr->drum_clips[tr->active_clip], l)->clip;
+        drum_lane_t *_dlw = dl_rt(tr->drum_clips[tr->active_clip], l);
         tr->drum_current_step[l] = initial_clip_step(_dlc->loop_start, _dlc->length, _dlc->playback_dir);
-        _dlc->pp_dir_state = initial_pp_dir(_dlc->playback_dir);
+        if (_dlw) _dlw->clip.pp_dir_state = initial_pp_dir(_dlc->playback_dir);   /* unowned: already +1 */
         tr->drum_tick_in_step[l] = 0;
     }
 
@@ -175,10 +176,10 @@ static void convert_track_drum_to_melodic(seq8_instance_t *inst, int t) {
         uint16_t m_tps = (uint16_t)TICKS_PER_STEP;
         uint16_t m_ls  = 0;
         for (l = 0; l < DRUM_LANES; l++) {
-            if (dc->lanes[l].clip.note_count > 0) {
-                m_len = dc->lanes[l].clip.length;
-                m_tps = dc->lanes[l].clip.ticks_per_step;
-                m_ls  = dc->lanes[l].clip.loop_start;
+            if (dl_r(dc, l)->clip.note_count > 0) {
+                m_len = dl_r(dc, l)->clip.length;
+                m_tps = dl_r(dc, l)->clip.ticks_per_step;
+                m_ls  = dl_r(dc, l)->clip.loop_start;
                 break;
             }
         }
@@ -191,9 +192,9 @@ static void convert_track_drum_to_melodic(seq8_instance_t *inst, int t) {
         /* Merge lane notes (ascending lane, stored order -> deterministic drop). */
         int full = 0;
         for (l = 0; l < DRUM_LANES && !full; l++) {
-            clip_t *lc = &dc->lanes[l].clip;
+            const clip_t *lc = &dl_r(dc, l)->clip;
             for (ni = 0; ni < (int)lc->note_count; ni++) {
-                note_t *n = &lc->notes[ni];
+                const note_t *n = &lc->notes[ni];
                 if (!n->active) continue;
                 if (clip_insert_note(dst, n->tick, n->gate, n->pitch, n->vel) < 0) {
                     seq8_ilog(inst, "convert D->M: clip full (512), notes dropped");
@@ -205,11 +206,7 @@ static void convert_track_drum_to_melodic(seq8_instance_t *inst, int t) {
         if (dst->note_count > 0) clip_build_steps_from_notes(dst);
 
         /* Clear drum lanes for a clean future re-flip. */
-        for (l = 0; l < DRUM_LANES; l++) {
-            clip_init(&dc->lanes[l].clip);
-            drum_pfx_params_init(&dc->lanes[l].pfx_params);
-            dc->lanes[l].midi_note = (uint8_t)(DRUM_BASE_NOTE + l);
-        }
+        drum_lanes_init(dc);   /* every lane to its defaults */
     }
 
     tr->pad_mode = PAD_MODE_MELODIC_SCALE;
@@ -439,7 +436,7 @@ static void flat_begin(seq8_instance_t *inst, int t) {
     inst->flat_has_drum = 0;
     if (tr->pad_mode == PAD_MODE_DRUM) {
         for (c = 0; c < NUM_CLIPS; c++) {
-            if (!inst->flat_drum[c]) inst->flat_drum[c] = (drum_clip_t *)calloc(1, sizeof(drum_clip_t));
+            if (!inst->flat_drum[c]) inst->flat_drum[c] = drum_clip_new();
             if (!inst->flat_drum[c] || !tr->drum_clips[c]) {
                 /* notes back on an Audio track would be worse than no Undo */
                 seq8_ilog(inst, "flatten undo: no drum clips - not undoable");

@@ -206,7 +206,7 @@ static int sp_globals_misc(sp_ctx_t *cx) {
         if (ptr->pad_mode == PAD_MODE_DRUM) {
             drum_clip_t *dc = ptr->drum_clips[pc];
             if (!dc) return 1;
-            len_ticks = (uint32_t)dc->lanes[0].clip.length * dc->lanes[0].clip.ticks_per_step;
+            len_ticks = (uint32_t)dl_r(dc, 0)->clip.length * dl_r(dc, 0)->clip.ticks_per_step;
         } else {
             len_ticks = (uint32_t)ptr->clips[pc].length * ptr->clips[pc].ticks_per_step;
         }

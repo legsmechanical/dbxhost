@@ -28,9 +28,9 @@ int main(void) {
     int ac = inst->tracks[0].active_clip;
     HX_ASSERT(inst->tracks[0].drum_clips[ac], "drum clip allocated");
     hx_set_param(h, "t0_l5_step_2_ratch", "2");
-    HX_ASSERT(inst->tracks[0].drum_clips[ac]->lanes[5].clip.step_ratchet[2] == 2,
+    HX_ASSERT((*dl_r(inst->tracks[0].drum_clips[ac], 5)).clip.step_ratchet[2] == 2,
               "control: lane ratchet set");
-    HX_ASSERT(inst->tracks[0].drum_clips[ac]->lanes[5].clip.note_count == 0,
+    HX_ASSERT((*dl_r(inst->tracks[0].drum_clips[ac], 5)).clip.note_count == 0,
               "control: lane 5 has no notes");
 
     static char buf[262144];
@@ -58,10 +58,10 @@ int main(void) {
     HX_ASSERT(inst->tracks[1].clips[0].step_random[6] == 40,
               "melodic random on a clip with no notes was lost on reload");
     HX_ASSERT(inst->tracks[0].drum_clips[ac], "drum clip reloaded");
-    HX_ASSERT(inst->tracks[0].drum_clips[ac]->lanes[5].clip.step_ratchet[2] == 2,
+    HX_ASSERT((*dl_r(inst->tracks[0].drum_clips[ac], 5)).clip.step_ratchet[2] == 2,
               "drum lane ratchet on a lane with no notes was lost on reload");
     /* Control: the lane with the hit still reloads its hit. */
-    HX_ASSERT(inst->tracks[0].drum_clips[ac]->lanes[0].clip.note_count > 0,
+    HX_ASSERT((*dl_r(inst->tracks[0].drum_clips[ac], 0)).clip.note_count > 0,
               "control: lane 0's hit reloaded");
 
     hx_destroy(h);

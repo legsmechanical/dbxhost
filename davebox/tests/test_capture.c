@@ -233,9 +233,9 @@ int main(void) {
     {
         int l, found = -1;
         for (l = 0; l < DRUM_LANES; l++)
-            if (inst->tracks[0].drum_clips[0]->lanes[l].midi_note == 60) { found = l; break; }
+            if ((*dl_r(inst->tracks[0].drum_clips[0], l)).midi_note == 60) { found = l; break; }
         HX_ASSERT(found >= 0, "lane for pitch 60 exists");
-        HX_ASSERT(inst->tracks[0].drum_clips[0]->lanes[found].clip.note_count == 3,
+        HX_ASSERT((*dl_r(inst->tracks[0].drum_clips[0], found)).clip.note_count == 3,
                   "3 notes in drum lane");
     }
     HX_ASSERT(inst->playing == 1, "transport started after drum commit");
@@ -326,13 +326,13 @@ int main(void) {
             HX_ASSERT(inst->tracks[0].drum_clips[0] != NULL, "drum clips allocated");
             int l, found = -1;
             for (l = 0; l < DRUM_LANES; l++)
-                if (inst->tracks[0].drum_clips[0]->lanes[l].midi_note == 60) { found = l; break; }
+                if ((*dl_r(inst->tracks[0].drum_clips[0], l)).midi_note == 60) { found = l; break; }
             HX_ASSERT(found >= 0, "lane for pitch 60");
-            HX_ASSERT(inst->tracks[0].drum_clips[0]->lanes[found].clip.note_count == 3,
+            HX_ASSERT((*dl_r(inst->tracks[0].drum_clips[0], found)).clip.note_count == 3,
                       "drum capture wrote 3 hits");
             HX_ASSERT(inst->drum_undo_valid, "drum capture took an undo snapshot");
             hx_set_param(h, "undo_restore", "1");
-            HX_ASSERT(inst->tracks[0].drum_clips[0]->lanes[found].clip.note_count == 0,
+            HX_ASSERT((*dl_r(inst->tracks[0].drum_clips[0], found)).clip.note_count == 0,
                       pass ? "Undo removed the playing drum capture"
                            : "Undo removed the stopped drum capture");
             hx_destroy(h);
@@ -469,9 +469,9 @@ int main(void) {
         HX_ASSERT(inst->tracks[0].drum_clips[0] != NULL, "drum clips allocated");
         int l, found = -1;
         for (l = 0; l < DRUM_LANES; l++)
-            if (inst->tracks[0].drum_clips[0]->lanes[l].midi_note == 60) { found = l; break; }
+            if ((*dl_r(inst->tracks[0].drum_clips[0], l)).midi_note == 60) { found = l; break; }
         HX_ASSERT(found >= 0, "lane for pitch 60");
-        clip_t *lc = &inst->tracks[0].drum_clips[0]->lanes[found].clip;
+        clip_t *lc = &(*hx_lane_w(inst->tracks[0].drum_clips[0], found)).clip;
         HX_ASSERT(lc->note_count == 1, "drum first take wrote the hit");
         int d = (int)lc->notes[0].tick - (int)phase;
         if (d < 0) d = -d;
@@ -512,11 +512,11 @@ int main(void) {
             } else {
                 int l, found = -1;
                 for (l = 0; l < DRUM_LANES; l++)
-                    if (inst->tracks[0].drum_clips[0]->lanes[l].midi_note == 60) { found = l; break; }
+                    if ((*dl_r(inst->tracks[0].drum_clips[0], l)).midi_note == 60) { found = l; break; }
                 HX_ASSERT(found >= 0, "lane for pitch 60");
-                HX_ASSERT(inst->tracks[0].drum_clips[0]->lanes[found].clip.note_count == 8,
+                HX_ASSERT((*dl_r(inst->tracks[0].drum_clips[0], found)).clip.note_count == 8,
                           "drums: 8 hits captured");
-                HX_ASSERT(inst->tracks[0].drum_clips[0]->lanes[found].clip.length == 32,
+                HX_ASSERT((*dl_r(inst->tracks[0].drum_clips[0], found)).clip.length == 32,
                           "drums: a 2-bar clip");
             }
             hx_destroy(h);

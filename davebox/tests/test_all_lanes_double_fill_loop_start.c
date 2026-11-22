@@ -20,7 +20,7 @@ int main(void) {
     hx_set_param(h, "t0_l0_step_5_toggle", "100");   /* inside the loop */
     drum_clip_t *dc = tr->drum_clips[tr->active_clip];
     HX_ASSERT(dc, "drum clip allocated");
-    clip_t *L0 = &dc->lanes[0].clip;
+    clip_t *L0 = &(*hx_lane_w(dc, 0)).clip;
 
     /* Every lane: loop start 4, length 8 (packed (4<<16)|8). */
     hx_set_param(h, "t0_all_lanes_loop_set", "262152");
@@ -32,7 +32,7 @@ int main(void) {
     HX_ASSERT(!L0->steps[0 + 8], "step 0 (before the loop) was copied to step 8 — copied from 0, not loop_start");
 
     /* A window that cannot double from its loop start is refused, not run past 256. */
-    clip_t *L1 = &dc->lanes[1].clip;
+    clip_t *L1 = &(*hx_lane_w(dc, 1)).clip;
     hx_set_param(h, "t0_all_lanes_loop_set", "13107240");   /* (200<<16)|40 */
     HX_ASSERT(L1->loop_start == 200 && L1->length == 40, "control: ls=200 len=40");
     hx_set_param(h, "t0_all_lanes_double_fill", "1");

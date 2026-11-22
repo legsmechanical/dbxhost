@@ -16,7 +16,7 @@ int main(void) {
 
     hx_set_param(h, "t0_l1_step_3_toggle", "100");
     int ac = dt->active_clip;
-    drum_lane_t *ln = &dt->drum_clips[ac]->lanes[1];
+    drum_lane_t *ln = &(*hx_lane_w(dt->drum_clips[ac], 1));
     hx_set_param(h, "t0_l1_pfx_set", "gate_time 150");
     hx_set_param(h, "t0_l1_pfx_set", "delay_level 90");
     hx_set_param(h, "t0_l1_pfx_set", "repeat_times 3");
@@ -33,7 +33,7 @@ int main(void) {
     hx_set_param(h, "t0_l2_step_3_iter", "51");
     hx_set_param(h, "t0_l2_step_3_rand", "40");
     hx_set_param(h, "t0_l2_step_3_ratch", "3");
-    clip_t *lc = &dt->drum_clips[ac]->lanes[2].clip;
+    clip_t *lc = &(*hx_lane_w(dt->drum_clips[ac], 2)).clip;
     HX_ASSERT(lc->step_iter[3] == 51, "control: lane conditions set");
     hx_set_param(h, "t0_l2_clear", "1");
     HX_ASSERT(lc->step_note_count[3] == 0, "control: lane clear removed the hit");
@@ -43,7 +43,7 @@ int main(void) {
     hx_set_param(h, "t0_l4_step_5_toggle", "100");
     hx_set_param(h, "t0_l4_step_5_rand", "30");
     hx_set_param(h, "t0_c0_drum_clear", "1");
-    HX_ASSERT(dt->drum_clips[0]->lanes[4].clip.step_random[5] == 0, "drum clip clear: conditions cleared");
+    HX_ASSERT((*dl_r(dt->drum_clips[0], 4)).clip.step_random[5] == 0, "drum clip clear: conditions cleared");
 
     /* Melodic clip clear, and clear-keep */
     clip_t *mc = &I->tracks[1].clips[0];

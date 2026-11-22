@@ -26,7 +26,7 @@ int main(void) {
 
     /* Every lane loops steps 9–16. */
     hx_set_param(h, "t0_all_lanes_loop_set", "524296");          /* (8 << 16) | 8 */
-    clip_t *l0 = &tr->drum_clips[ac]->lanes[0].clip, *l1 = &tr->drum_clips[ac]->lanes[1].clip;
+    clip_t *l0 = &(*hx_lane_w(tr->drum_clips[ac], 0)).clip, *l1 = &(*hx_lane_w(tr->drum_clips[ac], 1)).clip;
     HX_ASSERT(l0->loop_start == 8 && l0->length == 8, "rig: the loop window was not set");
 
     hx_set_param(h, "t0_launch_clip", "0");

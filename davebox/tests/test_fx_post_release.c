@@ -224,16 +224,16 @@ int main(void) {
         inst->active_track = 0;
         hx_render(h, 2);
         drum_clip_t *dc = dt->drum_clips[dt->active_clip];
-        const uint8_t n2 = dc->lanes[2].midi_note, DC = (uint8_t)(dt->channel & 0x0F);
+        const uint8_t n2 = (*dl_r(dc, 2)).midi_note, DC = (uint8_t)(dt->channel & 0x0F);
         const uint8_t on[3] = { (uint8_t)(0x90 | DC), n2, 100 }, off[3] = { (uint8_t)(0x80 | DC), n2, 0 };
         move_plugin_slot_midi_v1(h->inst, 0, on, 3);
         HX_ASSERT(dt->drum_lane_pfx[2].active_note.active, "rig: lane 2 plays the module's note");
-        dc->lanes[2].midi_note = (uint8_t)(n2 + 1);   /* the lane map moves under it */
+        (*hx_lane_w(dc, 2)).midi_note = (uint8_t)(n2 + 1);   /* the lane map moves under it */
         hx_clear_capture(h);
         move_plugin_slot_midi_v1(h->inst, 0, off, 3);
         HX_ASSERT(!dt->drum_lane_pfx[2].active_note.active, "the note-off did not find the lane its note-on played on");
         HX_ASSERT(seen(HX_MIDI_DIRECT, (uint8_t)(0x80 | DC), n2) == 1, "the lane's note was not closed at the synth");
-        dc->lanes[2].midi_note = n2;
+        (*hx_lane_w(dc, 2)).midi_note = n2;
         hx_destroy(h);
     }
 

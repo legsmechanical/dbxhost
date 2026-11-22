@@ -232,8 +232,8 @@ int main(void) {
         pa_seq_apply(I, 2, 1, 16383, -1);
         HX_ASSERT(tr->pfx.octave_shift == 0, "a drum track took a melodic bank value");
         pa_seq_apply(I, 2, PA_SEQ_IDX_LANES_DIR, 16383, -1);
-        HX_ASSERT(tr->drum_clips[tr->active_clip]->lanes[0].clip.playback_dir == 3 &&
-                  tr->drum_clips[tr->active_clip]->lanes[DRUM_LANES - 1].clip.playback_dir == 3,
+        HX_ASSERT((*dl_r(tr->drum_clips[tr->active_clip], 0)).clip.playback_dir == 3 &&
+                  (*dl_r(tr->drum_clips[tr->active_clip], DRUM_LANES - 1)).clip.playback_dir == 3,
                   "the all-lanes direction did not reach every lane");
         HX_ASSERT(pa_seq_read(I, tr, tr->active_clip, PA_SEQ_IDX_LANES_DIR) == 3, "the all-lanes direction does not read back");
         hx_destroy(h);

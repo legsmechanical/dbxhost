@@ -91,8 +91,8 @@ static void test_convert(void) {
     EXPECT(tr->drum_clips[0] != NULL,     "M->D: drum_clips[0] not allocated");
     /* distinct pitches -> ascending lanes; lane midi_note retuned to the pitch. */
     {
-        drum_lane_t *l0 = &tr->drum_clips[0]->lanes[0];
-        drum_lane_t *l1 = &tr->drum_clips[0]->lanes[1];
+        drum_lane_t *l0 = &(*hx_lane_w(tr->drum_clips[0], 0));
+        drum_lane_t *l1 = &(*hx_lane_w(tr->drum_clips[0], 1));
         EXPECT(l0->midi_note == 60, "M->D: lane 0 midi_note not retuned to 60");
         EXPECT(l0->clip.note_count == 1, "M->D: lane 0 expected 1 note");
         expect_note("M->D lane0", &l0->clip.notes[0], 0, 60, 100, 12);
@@ -109,7 +109,7 @@ static void test_convert(void) {
     /* Monotonic allocation: clips stay allocated (snapshot-safety contract),
      * but their lanes must be cleared for a clean future re-flip. */
     EXPECT(tr->drum_clips[0] != NULL, "D->M: drum_clips[0] freed (must be kept)");
-    EXPECT(tr->drum_clips[0]->lanes[1].clip.note_count == 0,
+    EXPECT((*dl_r(tr->drum_clips[0], 1)).clip.note_count == 0,
            "D->M: kept drum clip lanes not cleared");
     /* lane notes merged back into the melodic clip, pitch/tick/vel/gate intact. */
     EXPECT(tr->clips[0].note_count == 2, "D->M: expected 2 merged melodic notes");

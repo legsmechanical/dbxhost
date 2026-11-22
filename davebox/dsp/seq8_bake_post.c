@@ -251,7 +251,7 @@ static void bake_post_drum_span(const drum_clip_t *dc, int loops, uint16_t *len_
     uint32_t ref = 0;
     int l;
     for (l = 0; l < DRUM_LANES; l++) {
-        const clip_t *cl = &dc->lanes[l].clip;
+        const clip_t *cl = &dl_r(dc, l)->clip;
         if (cl->note_count > 0 && cl->ticks_per_step > 0 && cl->length > 0) {
             const uint32_t ct = (uint32_t)playback_cycle_steps(cl->playback_dir, cl->playback_audio_reverse, cl->length) * cl->ticks_per_step;
             if (ct > ref) { ref = ct; ref_tps = cl->ticks_per_step; }
@@ -277,8 +277,8 @@ static int bake_post_collect_drum(seq8_instance_t *inst, int t, int c, int loops
     bake_post_drum_span(dc, loops, &len_steps, &total, &ref_tps);
     *total_out = total;
     for (l = 0; l < DRUM_LANES; l++) {
-        drum_lane_t *dl = &dc->lanes[l];
-        clip_t *cl = &dl->clip;
+        const drum_lane_t *dl = dl_r(dc, l);
+        const clip_t *cl = &dl->clip;
         play_fx_t fx;
         uint16_t tps, length, cycle_steps;
         uint32_t clip_ticks, win_start, cycle_ticks;
@@ -373,7 +373,7 @@ static void bake_post_finish_drum(seq8_instance_t *inst, int t, int c, int loops
     memset(is_open, 0, sizeof is_open);
 
     /* pair the module's notes, and find each one's lane (the first whose note it is) */
-#define BPD_CLOSE(p, at) do {                                                                  uint32_t _on = open_at[p], _off = (at);                                                 int _l;                                                                                 is_open[p] = 0;                                                                         if (_on >= total || ng >= (int)(sizeof got / sizeof got[0])) break;                     if (_off <= _on) _off = _on + 1;                                                        for (_l = 0; _l < DRUM_LANES && dc->lanes[_l].midi_note != (p); _l++) {}                if (_l >= DRUM_LANES) break;                    /* no lane plays it: dropped */         got[ng] = (bake_post_note_t){ _on, _off, (uint8_t)(p), open_vel[p] };                  got_lane[ng] = (int8_t)_l; ng++;                                                    } while (0)
+#define BPD_CLOSE(p, at) do {                                                                  uint32_t _on = open_at[p], _off = (at);                                                 int _l;                                                                                 is_open[p] = 0;                                                                         if (_on >= total || ng >= (int)(sizeof got / sizeof got[0])) break;                     if (_off <= _on) _off = _on + 1;                                                        for (_l = 0; _l < DRUM_LANES && dl_r(dc, _l)->midi_note != (p); _l++) {}                if (_l >= DRUM_LANES) break;                    /* no lane plays it: dropped */         got[ng] = (bake_post_note_t){ _on, _off, (uint8_t)(p), open_vel[p] };                  got_lane[ng] = (int8_t)_l; ng++;                                                    } while (0)
     for (i = 0; i < n; i++) {
         const uint8_t type = (uint8_t)(out[i].status & 0xF0), p = out[i].d1;
         if (p > 127) continue;
@@ -390,7 +390,7 @@ static void bake_post_finish_drum(seq8_instance_t *inst, int t, int c, int loops
 
     /* each lane's notes through that lane's effects, into one pool */
     for (l = 0; l < DRUM_LANES; l++) {
-        drum_lane_t *dl = &dc->lanes[l];
+        const drum_lane_t *dl = dl_r(dc, l);
         play_fx_t fx;
         bake_note_t *in_buf = la, *out_buf = lb;
         int a = 0, in_n;
@@ -425,18 +425,16 @@ static void bake_post_finish_drum(seq8_instance_t *inst, int t, int c, int loops
     }
 
     /* write: every lane cleared, its effects reset (baked), the new length */
-    for (l = 0; l < DRUM_LANES; l++) {
-        drum_lane_t *dl = &dc->lanes[l];
-        clip_init(&dl->clip);
-        dl->clip.ticks_per_step = ref_tps;
-        dl->clip.length = len_steps;
-        drum_pfx_params_init(&dl->pfx_params);
-    }
+    drum_clip_reset_to_grid(inst, dc, ref_tps, len_steps);
     if (c == (int)tr->active_clip) pfx_sync_from_clip(tr);
-    for (i = 0; i < np; i++)
-        clip_insert_note(&dc->lanes[pool[i].prim].clip, pool[i].tick, pool[i].gate, pool[i].pitch, pool[i].vel);
-    for (l = 0; l < DRUM_LANES; l++)
-        if (dc->lanes[l].clip.note_count > 0) clip_build_steps_from_notes(&dc->lanes[l].clip);
+    for (i = 0; i < np; i++) {
+        drum_lane_t *wl = dl_w(inst, dc, pool[i].prim);
+        if (wl) clip_insert_note(&wl->clip, pool[i].tick, pool[i].gate, pool[i].pitch, pool[i].vel);
+    }
+    for (l = 0; l < DRUM_LANES; l++) {
+        drum_lane_t *bl = dl_rt(dc, l);
+        if (bl && bl->clip.note_count > 0) clip_build_steps_from_notes(&bl->clip);
+    }
     inst->state_dirty = 1;
 }
 

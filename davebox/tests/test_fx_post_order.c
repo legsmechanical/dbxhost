@@ -292,14 +292,14 @@ int main(void) {
         hx_render(h, 2);
         const drum_clip_t *dc = dt->drum_clips[dt->active_clip];
         HX_ASSERT(dc, "rig: a drum clip");
-        const uint8_t n0 = dc->lanes[0].midi_note, n2 = dc->lanes[2].midi_note;
+        const uint8_t n0 = (*dl_r(dc, 0)).midi_note, n2 = (*dl_r(dc, 2)).midi_note;
         const uint8_t DC = (uint8_t)(dt->channel & 0x0F);
         uint8_t stray = 0;
         {
             int p, l, used;
             for (p = 127; p > 0; p--) {
                 used = 0;
-                for (l = 0; l < DRUM_LANES; l++) if (dc->lanes[l].midi_note == p) used = 1;
+                for (l = 0; l < DRUM_LANES; l++) if ((*dl_r(dc, l)).midi_note == p) used = 1;
                 if (!used) { stray = (uint8_t)p; break; }
             }
         }

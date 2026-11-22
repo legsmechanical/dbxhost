@@ -23,7 +23,7 @@ static int drum_clip_empty(seq8_track_t *tr) {
         if (!dc) return 0;
         for (int l = 0; l < DRUM_LANES; l++)
             for (int s = 0; s < SEQ_STEPS; s++)
-                if (dc->lanes[l].clip.steps[s]) return 0;
+                if ((*dl_r(dc, l)).clip.steps[s]) return 0;
     }
     return 1;
 }

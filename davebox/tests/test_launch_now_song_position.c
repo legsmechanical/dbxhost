@@ -34,9 +34,9 @@ int main(void) {
         int c;
         for (c = 0; c < 2; c++) {
             HX_ASSERT(inst->tracks[0].drum_clips[c], "t0's drum clips are not allocated");
-            inst->tracks[0].drum_clips[c]->lanes[0].clip.length = (uint16_t)(c ? 16 : 4);
-            inst->tracks[0].drum_clips[c]->lanes[0].clip.loop_start = 0;
-            inst->tracks[0].drum_clips[c]->lanes[0].clip.ticks_per_step = 96;
+            (*hx_lane_w(inst->tracks[0].drum_clips[c], 0)).clip.length = (uint16_t)(c ? 16 : 4);
+            (*hx_lane_w(inst->tracks[0].drum_clips[c], 0)).clip.loop_start = 0;
+            (*hx_lane_w(inst->tracks[0].drum_clips[c], 0)).clip.ticks_per_step = 96;
         }
         hx_set_param(h, "t0_launch_clip", "0");
     }

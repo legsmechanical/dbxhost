@@ -874,7 +874,7 @@ static void bake_clip(seq8_instance_t *inst, int t, int c, int loops, int wrap,
 static void bake_drum_lane(seq8_instance_t *inst, int t, int c, int lane, int loops, int wrap) {
     seq8_track_t *tr = &inst->tracks[t];
     int ni;
-    if (tr->drum_clips[c]->lanes[lane].clip.note_count == 0) return;
+    if (dl_r(tr->drum_clips[c], lane)->clip.note_count == 0) return;
     if (loops < 1) loops = 1;
     if (loops > 4) loops = 4;
 
@@ -886,12 +886,13 @@ static void bake_drum_lane(seq8_instance_t *inst, int t, int c, int lane, int lo
     static bake_note_t dl_out[BAKE_BUF * 4];
 
     {
-        drum_lane_t *dl = &tr->drum_clips[c]->lanes[lane];
+        drum_lane_t *dl = dl_w(inst, tr->drum_clips[c], lane);   /* has notes: owned */
+        if (!dl) return;
         clip_t *cl = &dl->clip;
 
         play_fx_t fx;
         pfx_init_defaults(&fx);
-        { drum_pfx_params_t *_dp = &dl->pfx_params;
+        { const drum_pfx_params_t *_dp = &dl->pfx_params;
           fx.gate_time       = _dp->gate_time;
           fx.velocity_offset = _dp->velocity_offset;
           fx.quantize        = _dp->quantize;
@@ -1011,7 +1012,7 @@ static void bake_drum_lane(seq8_instance_t *inst, int t, int c, int lane, int lo
     }
     if (c == (int)tr->active_clip)
         drum_pfx_apply_params(&tr->drum_lane_pfx[lane],
-                              &tr->drum_clips[c]->lanes[lane].pfx_params);
+                              &dl_r(tr->drum_clips[c], lane)->pfx_params);
     inst->state_dirty = 1;
 }
 
@@ -1114,14 +1115,14 @@ static int render_drum_lane_nd(seq8_instance_t *inst, int t, int c, int lane,
     seq8_track_t *tr = &inst->tracks[t];
     int ni, si, ri;
     if (out_lane_ticks) *out_lane_ticks = 0;
-    drum_lane_t *dl = &tr->drum_clips[c]->lanes[lane];
-    clip_t *cl = &dl->clip;
+    const drum_lane_t *dl = dl_r(tr->drum_clips[c], lane);
+    const clip_t *cl = &dl->clip;
     if (cl->note_count == 0) return 0;
     if (loops < 1) loops = 1;
 
     play_fx_t fx;
     pfx_init_defaults(&fx);
-    { drum_pfx_params_t *_dp = &dl->pfx_params;
+    { const drum_pfx_params_t *_dp = &dl->pfx_params;
       fx.gate_time       = _dp->gate_time;
       fx.velocity_offset = _dp->velocity_offset;
       fx.quantize        = _dp->quantize;
@@ -1161,7 +1162,7 @@ static int render_drum_lane_nd(seq8_instance_t *inst, int t, int c, int lane,
         fx.note_random_walk = 0;   /* fresh walk; fx.rng persists for distinct passes */
         int a_count = 0;
         for (ni = 0; ni < cl->note_count && a_count < BAKE_BUF; ni++) {
-            note_t *nn = &cl->notes[ni];
+            const note_t *nn = &cl->notes[ni];
             if (nn->suppress_until_wrap) continue;
             if (nn->tick < win_start_tick || nn->tick >= win_start_tick + clip_ticks)
                 continue;
@@ -1236,7 +1237,7 @@ static void bake_drum_clip(seq8_instance_t *inst, int t, int c, int loops, int w
     int l, ni;
     int any = 0;
     for (l = 0; l < DRUM_LANES; l++) {
-        if (tr->drum_clips[c]->lanes[l].clip.note_count > 0) { any = 1; break; }
+        if (dl_r(tr->drum_clips[c], l)->clip.note_count > 0) { any = 1; break; }
     }
     if (!any) return;
     if (loops < 1) loops = 1;
@@ -1255,7 +1256,7 @@ static void bake_drum_clip(seq8_instance_t *inst, int t, int c, int loops, int w
     uint32_t ref_cycle_ticks = 0;
     {
         for (l = 0; l < DRUM_LANES; l++) {
-            clip_t *cl = &tr->drum_clips[c]->lanes[l].clip;
+            const clip_t *cl = &dl_r(tr->drum_clips[c], l)->clip;
             if (cl->note_count > 0 && cl->ticks_per_step > 0 && cl->length > 0) {
                 uint16_t cs = playback_cycle_steps(cl->playback_dir,
                                                     cl->playback_audio_reverse,
@@ -1282,13 +1283,13 @@ static void bake_drum_clip(seq8_instance_t *inst, int t, int c, int loops, int w
 
     /* Pass 1: bake each lane with N loops, collect into pool */
     for (l = 0; l < DRUM_LANES; l++) {
-        drum_lane_t *dl = &tr->drum_clips[c]->lanes[l];
-        clip_t *cl = &dl->clip;
+        const drum_lane_t *dl = dl_r(tr->drum_clips[c], l);
+        const clip_t *cl = &dl->clip;
         if (cl->note_count == 0) continue;
 
         play_fx_t fx;
         pfx_init_defaults(&fx);
-        { drum_pfx_params_t *_dp = &dl->pfx_params;
+        { const drum_pfx_params_t *_dp = &dl->pfx_params;
           fx.gate_time       = _dp->gate_time;
           fx.velocity_offset = _dp->velocity_offset;
           fx.quantize        = _dp->quantize;
@@ -1329,7 +1330,7 @@ static void bake_drum_clip(seq8_instance_t *inst, int t, int c, int loops, int w
             /* Window-only bake: each lane filters by its own loop_start.
              * Per source note: emit 1 or 2 directional positions in cycle. */
             for (ni = 0; ni < cl->note_count && a_count < BAKE_BUF; ni++) {
-                note_t *nn = &cl->notes[ni];
+                const note_t *nn = &cl->notes[ni];
                 if (nn->suppress_until_wrap) continue;
                 if (nn->tick < win_start_tick || nn->tick >= win_start_tick + clip_ticks)
                     continue;
@@ -1408,14 +1409,7 @@ static void bake_drum_clip(seq8_instance_t *inst, int t, int c, int loops, int w
     { char _bl[64]; snprintf(_bl, sizeof(_bl), "bake_drum_clip pool=%d", pool_count); seq8_ilog(inst, _bl); }
 
     /* Pass 2: clear all lanes, reset pfx_params, set new length, route pool notes */
-    for (l = 0; l < DRUM_LANES; l++) {
-        drum_lane_t *dl2 = &tr->drum_clips[c]->lanes[l];
-        clip_t *cl = &dl2->clip;
-        clip_init(cl);
-        cl->ticks_per_step = ref_tps;
-        cl->length = new_length;
-        drum_pfx_params_init(&dl2->pfx_params);
-    }
+    drum_clip_reset_to_grid(inst, tr->drum_clips[c], ref_tps, new_length);
     if (c == (int)tr->active_clip)
         pfx_sync_from_clip(tr);
 
@@ -1424,9 +1418,9 @@ static void bake_drum_clip(seq8_instance_t *inst, int t, int c, int loops, int w
         bake_note_t *bn = &dc_pool[pi];
         if (bn->tick < new_ticks) {
             for (l = 0; l < DRUM_LANES; l++) {
-                drum_lane_t *dl = &tr->drum_clips[c]->lanes[l];
-                if (dl->midi_note == bn->pitch) {
-                    clip_insert_note(&dl->clip, bn->tick, bn->gate, bn->pitch, bn->vel);
+                if (dl_r(tr->drum_clips[c], l)->midi_note == bn->pitch) {
+                    drum_lane_t *dl = dl_w(inst, tr->drum_clips[c], l);
+                    if (dl) clip_insert_note(&dl->clip, bn->tick, bn->gate, bn->pitch, bn->vel);
                     break;
                 }
             }
@@ -1434,9 +1428,9 @@ static void bake_drum_clip(seq8_instance_t *inst, int t, int c, int loops, int w
     }
 
     for (l = 0; l < DRUM_LANES; l++) {
-        clip_t *cl = &tr->drum_clips[c]->lanes[l].clip;
-        if (cl->note_count > 0)
-            clip_build_steps_from_notes(cl);
+        drum_lane_t *bl = dl_rt(tr->drum_clips[c], l);
+        if (bl && bl->clip.note_count > 0)
+            clip_build_steps_from_notes(&bl->clip);
     }
     inst->state_dirty = 1;
 }

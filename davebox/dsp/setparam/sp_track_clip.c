@@ -131,11 +131,17 @@ static int sp_track_clip(sp_ctx_t *cx) {
                 if (is_active) silence_track_notes_v2(inst, tr);
                 int l;
                 for (l = 0; l < DRUM_LANES; l++) {
-                    clip_t *lc = &dc->lanes[l].clip;
-                    if (flags & 1) clip_wipe_notes(lc);
-                    clip_import_frame(lc, tps, (uint16_t)len);
+                    /* An unowned lane has no notes to wipe or rescale: it needs
+                     * memory only when the new grid differs from the defaults. */
+                    drum_lane_t *wl = (dl_owned(dc, l) || tps != TICKS_PER_STEP
+                                       || len != SEQ_STEPS_DEFAULT) ? dl_w(inst, dc, l) : NULL;
+                    if (wl) {
+                        clip_t *lc = &wl->clip;
+                        if (flags & 1) clip_wipe_notes(lc);
+                        clip_import_frame(lc, tps, (uint16_t)len);
+                    }
                     if (is_active) {
-                        if (inst->playing) drum_lane_anchor_playhead(inst, tr, l, lc);
+                        if (inst->playing) drum_lane_anchor_dc(inst, tr, dc, l);
                         else { tr->drum_current_step[l] = 0; tr->drum_tick_in_step[l] = 0; }
                     }
                 }
@@ -154,17 +160,20 @@ static int sp_track_clip(sp_ctx_t *cx) {
                     }
                     if (na < 2) continue;
                     for (l = 0; l < DRUM_LANES; l++) {
-                        if (dc->lanes[l].midi_note != (uint8_t)a[1]) continue;
+                        if (dl_r(dc, l)->midi_note != (uint8_t)a[1]) continue;
                         char buf[48];
                         snprintf(buf, sizeof buf, "%ld %ld %ld", a[0], a[2], a[3]);
-                        if (lane_note_apply_op(&dc->lanes[l].clip, dc->lanes[l].midi_note, 'a', buf))
+                        drum_lane_t *wl = dl_w(inst, dc, l);
+                        if (wl && lane_note_apply_op(&wl->clip, wl->midi_note, 'a', buf))
                             touched |= (1u << l);
                         break;
                     }
                 }
                 for (l = 0; l < DRUM_LANES; l++) {
-                    clip_t *lc = &dc->lanes[l].clip;
-                    if ((touched & (1u << l)) || (flags & 1)) clip_note_finalize(inst, lc, tidx, cidx);
+                    drum_lane_t *wl = dl_rt(dc, l);
+                    if (!((touched & (1u << l)) || (flags & 1))) continue;
+                    if (wl) clip_note_finalize(inst, &wl->clip, tidx, cidx);
+                    else { rui_mark(inst, tidx, cidx); inst->state_dirty = 1; }   /* unowned: nothing to rebuild */
                 }
             } else {
                 undo_begin_single(inst, tidx, cidx);
@@ -914,7 +923,9 @@ static int sp_track_clip(sp_ctx_t *cx) {
             /* Undoable, like _clear / _hard_reset / tN_lL_clear (2026-10-04 review). */
             undo_begin_drum_clip(inst, tidx, cidx);
             for (l = 0; l < DRUM_LANES; l++) {
-                clip_t *lc = &dc->lanes[l].clip;
+                drum_lane_t *wl = dl_rt(dc, l);
+                if (!wl) continue;               /* unowned: already exactly this */
+                clip_t *lc = &wl->clip;
                 for (s = 0; s < SEQ_STEPS; s++) {
                     lc->steps[s] = 0;
                     memset(lc->step_notes[s], 0, 8);
@@ -953,8 +964,8 @@ static int sp_track_clip(sp_ctx_t *cx) {
             if (!dc) return 1;
             undo_begin_drum_clip(inst, tidx, cidx);   /* undoable, as drum_clear */
             silence_track_notes_v2(inst, tr);
+            drum_clip_clips_init(dc);
             for (l = 0; l < DRUM_LANES; l++) {
-                clip_init(&dc->lanes[l].clip);
                 tr->drum_current_step[l] = 0;
                 tr->drum_tick_in_step[l] = 0;
             }

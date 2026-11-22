@@ -29,11 +29,11 @@ static int lanes_with_notes(seq8_instance_t *inst, int c, int *pitch_ok) {
     int n = 0; *pitch_ok = 1;
     drum_clip_t *dc = inst->tracks[0].drum_clips[c];
     for (int l = 0; l < DRUM_LANES; l++) {
-        clip_t *cl = &dc->lanes[l].clip;
+        clip_t *cl = &(*hx_lane_w(dc, l)).clip;
         if (!cl->note_count) continue;
         n++;
         for (int i = 0; i < cl->note_count; i++)
-            if (cl->notes[i].pitch != dc->lanes[l].midi_note) *pitch_ok = 0;
+            if (cl->notes[i].pitch != (*dl_r(dc, l)).midi_note) *pitch_ok = 0;
     }
     return n;
 }
@@ -42,10 +42,10 @@ static void setup_drum(hx_t *h, seq8_instance_t *inst, int c) {
     hx_set_param(h, "t0_pad_mode", "1");
     for (int l = 0; l < 5; l++) {
         int lane = l * 3;
-        clip_t *cl = &inst->tracks[0].drum_clips[c]->lanes[lane].clip;
+        clip_t *cl = &(*hx_lane_w(inst->tracks[0].drum_clips[c], lane)).clip;
         for (int s = 0; s < 16; s += 4)
             clip_insert_note(cl, (uint32_t)(s * 24 + l * 24), 12,
-                             inst->tracks[0].drum_clips[c]->lanes[lane].midi_note, 100);
+                             (*dl_r(inst->tracks[0].drum_clips[c], lane)).midi_note, 100);
         clip_build_steps_from_notes(cl);
     }
 }

@@ -209,7 +209,7 @@ int main(void) {
             hx_render(h, bars(1) / 2);
             {   /* what recording over a step does to it */
                 seq8_track_t *tr = &((seq8_instance_t *)h->inst)->tracks[drum ? 0 : 1];
-                clip_t *cl = drum ? &tr->drum_clips[0]->lanes[0].clip : &tr->clips[0];
+                clip_t *cl = drum ? &(*hx_lane_w(tr->drum_clips[0], 0)).clip : &tr->clips[0];
                 int hit = 0;
                 for (int i = 0; i < cl->note_count; i++)
                     if (cl->notes[i].tick == 0) { cl->notes[i].suppress_until_wrap = 1; hit = 1; }

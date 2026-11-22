@@ -5,7 +5,7 @@
  * tr->drum_clips[tr->active_clip] with no NULL check. Drum clips are allocated
  * lazily per-clip (drum_clips_alloc), so a drum track whose active_clip points
  * at an unallocated slot has drum_clips[active_clip] == NULL. When a clip
- * launch (or drum_clip_copy) triggered the sync, &NULL->lanes[l].pfx_params
+ * launch (or drum_clip_copy) triggered the sync, &(*dl_r(NULL, l)).pfx_params
  * dereferenced NULL+offset → SIGSEGV on device (si_addr small offset).
  *
  * Driver: the stopped-transport path of tN_launch_clip
@@ -41,7 +41,7 @@ int main(void) {
     /* Launch clip 1 while transport is stopped. This routes through the
      * else-branch of tN_launch_clip, which sets active_clip=1 and calls
      * pfx_sync_from_clip(tr) — the exact call that crashed pre-fix
-     * (&drum_clips[1]->lanes[l].pfx_params dereferences NULL). */
+     * (&(*dl_r(drum_clips[1], l)).pfx_params dereferences NULL). */
     hx_set_param(h, "t1_launch_clip", "1");
 
     /* Reached only if the guard held (pre-fix: SIGSEGV above). */

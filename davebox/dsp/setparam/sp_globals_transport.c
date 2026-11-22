@@ -128,9 +128,10 @@ static int sp_globals_transport(sp_ctx_t *cx) {
                 if (_tr->drum_clips[_tr->active_clip]) {
                     int _dl;
                     for (_dl = 0; _dl < DRUM_LANES; _dl++) {
-                        clip_t *_dlc = &_tr->drum_clips[_tr->active_clip]->lanes[_dl].clip;
+                        const clip_t *_dlc = &dl_r(_tr->drum_clips[_tr->active_clip], _dl)->clip;
+                        drum_lane_t *_dlw = dl_rt(_tr->drum_clips[_tr->active_clip], _dl);
                         _tr->drum_current_step[_dl] = initial_clip_step(_dlc->loop_start, _dlc->length, _dlc->playback_dir);
-                        _dlc->pp_dir_state = initial_pp_dir(_dlc->playback_dir);
+                        if (_dlw) _dlw->clip.pp_dir_state = initial_pp_dir(_dlc->playback_dir);   /* unowned: already +1 */
                     }
                 }
                 memset(_tr->drum_tick_in_step, 0, sizeof(_tr->drum_tick_in_step));
@@ -162,10 +163,10 @@ static int sp_globals_transport(sp_ctx_t *cx) {
             if (page < 0) page = 0;
 
             seq8_track_t *atr = &inst->tracks[at];
-            clip_t *acl;
+            const clip_t *acl;
             if (atr->pad_mode == PAD_MODE_DRUM && lane >= 0 && lane < DRUM_LANES
                     && atr->drum_clips[atr->active_clip]) {
-                acl = &atr->drum_clips[atr->active_clip]->lanes[lane].clip;
+                acl = &dl_r(atr->drum_clips[atr->active_clip], lane)->clip;
             } else {
                 acl = &atr->clips[atr->active_clip];
             }
@@ -252,7 +253,8 @@ static int sp_globals_transport(sp_ctx_t *cx) {
                 if (tr->drum_clips[tr->active_clip]) {
                 int l;
                 for (l = 0; l < DRUM_LANES; l++) {
-                    clip_t *dcl = &tr->drum_clips[tr->active_clip]->lanes[l].clip;
+                    const clip_t *dcl = &dl_r(tr->drum_clips[tr->active_clip], l)->clip;
+                    drum_lane_t *dclw = dl_rt(tr->drum_clips[tr->active_clip], l);
                     uint16_t dtps = dcl->ticks_per_step ? dcl->ticks_per_step : TICKS_PER_STEP;
                     uint32_t dct  = (uint32_t)dcl->length * dtps;
                     uint32_t dto  = dct ? (uint32_t)(master_off % dct) : 0;
@@ -283,7 +285,7 @@ static int sp_globals_transport(sp_ctx_t *cx) {
                     default: target = fwd_step; break;
                     }
                     tr->drum_current_step[l] = (uint16_t)(dcl->loop_start + target);
-                    dcl->pp_dir_state = target_pp;
+                    if (dclw) dclw->clip.pp_dir_state = target_pp;   /* unowned: Forward, +1 already */
                     tr->drum_tick_in_step[l] = dto % dtps;
                 }
                 }
@@ -646,8 +648,7 @@ static int sp_globals_transport(sp_ctx_t *cx) {
                     if (tr2->pad_mode == PAD_MODE_DRUM && tr2->drum_clips[tr2->active_clip]) {
                         int _dl;
                         for (_dl = 0; _dl < DRUM_LANES; _dl++)
-                            drum_lane_anchor_playhead(inst, tr2, _dl,
-                                &tr2->drum_clips[tr2->active_clip]->lanes[_dl].clip);
+                            drum_lane_anchor_dc(inst, tr2, tr2->drum_clips[tr2->active_clip], _dl);
                     }
                     tr2->clip_playing     = 1;
                     tr2->queued_clip      = -1;

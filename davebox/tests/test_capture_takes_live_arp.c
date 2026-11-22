@@ -133,7 +133,7 @@ int main(void) {
     {
         drum_clip_t *dc = inst->tracks[0].drum_clips[inst->tracks[0].active_clip];
         HX_ASSERT(dc, "rig: the drum clip exists");
-        uint8_t n = dc->lanes[0].midi_note;
+        uint8_t n = (*dl_r(dc, 0)).midi_note;
         live_note_on(inst, &inst->tracks[0], n, 100);
         hx_render(h, 10);
         live_note_off(inst, &inst->tracks[0], n);
