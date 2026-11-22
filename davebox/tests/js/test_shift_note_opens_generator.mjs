@@ -136,23 +136,23 @@ step('setup: track view, track 1 on a Schwung chain', () => {
     if (sound.soundActive()) throw new Error('sound mode was already open before the gesture');
 });
 
-step('⭐⭐ Shift + Note/Session does NOTHING now — tap or hold, Track View or Session View', () => {
+step('⭐⭐ Shift + Note/Session opens no instrument or menu — tap or hold, either view — it is Song mode\'s now', () => {
     for (const sv of [false, true]) {
-        S.sessionView = sv;
         if (sound.soundOpen()) sound.soundExit();
         ticks(4);
         S.genReturn = null;
         for (const held of [0, 44]) {
+            S.songView = false; S.sessionView = sv; ticks(2);
             shiftNote(held);
             ticks(4);
             if (sound.soundActive())
                 throw new Error((sv ? 'Session' : 'Track') + ' View: Shift + Note/Session ' + (held ? 'hold' : 'tap') +
                                 ' opened sound mode (view ' + sound.soundPickStateForTest().view + ')');
-            if (S.sessionView !== sv) throw new Error('it switched the view');
+            if (!S.songView || !S.sessionView) throw new Error('it did not land in Song mode');
             if (S.genReturn) throw new Error('it stamped an instrument crumb');
         }
     }
-    S.sessionView = false; ticks(2);
+    S.songView = false; S.sessionView = false; ticks(2);
     /* ⚠ CONTROL: the plain button still switches the view, so "nothing
      * happened" above is the retirement and not a dead button. */
     globalThis.onMidiMessageInternal(new Uint8Array([0xB0, MoveNoteSession, 127]));

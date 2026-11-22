@@ -7,6 +7,7 @@
  * Extracted from ui.js (Phase 5b, increment 6 of the modularity refactor).
  */
 
+import { songOnPadPress, songOnPadRelease, songOnStepPress, songOnStepRelease } from './ui_song.mjs';
 import { askClearAudioClip } from './ui_audio_chooser.mjs';
 import {
     NUM_TRACKS, TRACK_PAD_BASE, DRUM_LANES, STEP_SAVE_FLASH_MS,
@@ -901,6 +902,7 @@ export function _onPadPress(status, d1, d2) {
          * selection is about to discard. To the user the presses simply do
          * nothing, which is the right outcome; this makes it true. */
         if (S.awaitingProjectSelect) return;
+        if (songOnPadPress(d1)) return;
         /* The Chord layout's explainer does NOT hold the pads: they play the
          * chords under it, so you can try the layout while reading it (Josh,
          * 2026-09-24). Only the jog click / Back belong to the explainer. */
@@ -1564,6 +1566,7 @@ export function _onStepButtons(d1, d2) {
         forceRedraw();
         return;
     }
+    if (songOnStepPress(idx)) return;
     /* AUDIO, a Loop clip: the step buttons only show where the loop is
      * (Q7, Josh 2026-10-27: "just show playback") — holding or tapping one
      * does nothing. Shift and the other modifiers keep their shortcuts. */
@@ -2040,6 +2043,8 @@ export function _onPadRelease(status, d1, d2) {
     if (S.projectPadPicker && d1 >= 68 && d1 <= 99) return;
     if (S.mergeNoticePending) return;   /* Live Merge notice is modal (Rec/Back only) */
     if (S.tapTempoOpen && d1 >= 68 && d1 <= 99) return;
+    if (songOnPadRelease(d1)) return;
+    if (d1 >= 16 && d1 <= 31 && songOnStepRelease(d1 - 16)) return;
     /* Co-run drum hold release: if the hold-threshold inject fired, send note-off
      * to close the held note in Move firmware. Always clear hold state on any
      * release of the tracked pad, even if the threshold hadn't fired yet.

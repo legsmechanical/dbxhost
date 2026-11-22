@@ -2372,8 +2372,8 @@ export function _tickImpl() {
             setButtonLED(MoveDelete,      16);
             setButtonLED(MoveUp,          16);
             setButtonLED(MoveDown,        16);
-            setButtonLED(MoveLeft,  S.sessionView ? LED_OFF : 16);
-            setButtonLED(MoveRight, S.sessionView ? LED_OFF : 16);
+            setButtonLED(MoveLeft,  S.sessionView && !S.songView ? LED_OFF : 16);
+            setButtonLED(MoveRight, S.sessionView && !S.songView ? LED_OFF : 16);
             /* The Shift hints (buttons with a Shift-modified function pulse
              * 16 while Shift is held — Note/Session, Undo, Copy, Rec, and Loop in
              * Session View / Mute in Track View) are decided INSIDE each button's

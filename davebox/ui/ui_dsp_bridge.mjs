@@ -25,6 +25,7 @@
  * Extracted from ui.js (Phase 6a of the modularity refactor, increment 1).
  */
 
+import { songLeave, songEmptyMirror } from './ui_song.mjs';
 import { auInStale } from './ui_audio_input.mjs';
 import { restoreChordSidecar, resetChordTransient, clearHeldChords } from './ui_chord_pads.mjs';
 import { chordPadsOn, restoreCustomSidecar } from './ui_custom_chords.mjs';
@@ -1744,6 +1745,10 @@ export function liveSendNote(t, type, pitch, vel, rawVel, ext) {
 
 export function restoreUiSidecar(applyDefaultsNow) {
     if (!S.currentSetUuid) return;   /* no project: nothing to read, nowhere to look */
+    /* A project opens in Session, never in the last one's song. */
+    if (S.songView) songLeave();
+    S.song = songEmptyMirror();
+    S.songPage = 0;
     const uiSp = uuidToUiStatePath(S.currentSetUuid);
     let us = null;
     /* ⚠ A sidecar that EXISTS but does not parse is DAMAGED, not new. It used

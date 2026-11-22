@@ -30,6 +30,7 @@ import { chordLayoutOn, chordPadColor } from './ui_chord_pads.mjs';
 import { pianoLayoutOn } from './ui_drummodel.mjs';
 import { customLayoutOn, customPadColor } from './ui_custom_chords.mjs';
 import { setLED, setButtonLED } from '/data/UserData/schwung/shared/input_filter.mjs';
+import { paintSongPads, songSideColor } from './ui_song.mjs';
 import { isSampledTrack, auInfo, auClipOf, auPos, auPlayheadChop, auPadToSlice, auLayoutOn, auLoopMarks, AU_LOOP_SECTIONS, auEnd, auSelSlice, auLazyOpen, auLazyState, auSliceHeard, auMarks,
          auIsSlice, auIsLoop, AU_LAZY_ARMED, AU_LAZY_RUN, AU_NOTE_BASE, auPlayRev } from './ui_audio.mjs';
 
@@ -766,6 +767,7 @@ export function updateSessionLEDs() {
     if (!S.ledInitComplete) return;
     if (paintProjectPickerLEDs()) return;
     if (S.bankMapUp) { paintBankMapPads(); return; }
+    if (S.songView) { paintSongPads(); return; }
     if (S.tapTempoOpen) {
         for (let i = 0; i < 32; i++) {
             const note  = TRACK_PAD_BASE + i;
@@ -922,7 +924,7 @@ export function updateTrackLEDs() {
     /* Step button main LEDs (notes 16-31): shift overlay in session view only.
      * Track view is handled by updateStepLEDs (early return keeps MIDI traffic low).
      * Suppressed when a compound modifier is held (Shift+Mute/Delete/Copy/Loop). */
-    if (S.sessionView && S.shiftHeld && !shiftClaimedByGesture()) {
+    if (S.sessionView && !S.songView && S.shiftHeld && !shiftClaimedByGesture()) {
         for (let i = 0; i < 16; i++) {
             let on = i === 1 || (i >= 4 && i <= 6) || i === 8; /* shared shortcuts only (Step3 is not a shortcut in either view) */
             if (i === 0) on = true; /* Step1 = project picker */
@@ -1299,7 +1301,9 @@ export function updateTrackLEDs() {
         const row      = 3 - idx;
         const sceneIdx = S.sceneRow + row;
         let color;
-        if (S.sessionView) {
+        if (S.songView) {
+            color = songSideColor(sceneIdx);
+        } else if (S.sessionView) {
             const sincePress = S.sceneBtnFlashTick[idx] >= 0 ? (S.clockMs - S.sceneBtnFlashTick[idx]) : 99999;
             color = sincePress < SCENE_BTN_FLASH_MS ? White : LED_OFF;
         } else {
@@ -1613,7 +1617,7 @@ export function forceRedraw() {
     if (S.sessionView) {
         updateSessionLEDs();
         if (S.loopHeld || S.perfViewLocked) updatePerfModeLEDs();
-        else { updateSceneMapLEDs(); for (let i = 0; i < 16; i++) setLED(16 + i, LED_OFF); }
+        else { updateSceneMapLEDs(); if (!S.songView) for (let i = 0; i < 16; i++) setLED(16 + i, LED_OFF); }
     } else {
         updateStepLEDs();
     }

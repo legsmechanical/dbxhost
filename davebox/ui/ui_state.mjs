@@ -556,6 +556,17 @@ export const S = {
     playing: false,
     activeTrack: 0,
     sessionView: false,
+    /* SONG MODE (ui_song.mjs). sessionView stays true underneath. Not saved:
+     * a project reopens in Session. */
+    songView: false,
+    song: { rev: -1, count: 0, sel: 0, loopSet: false, loopOn: false, loopA: 0, loopB: 0,
+            sec: [], sceneLen: new Array(16).fill(1) },
+    songPage: 0,
+    songHeld: null,        /* { btn, idx, target, lastSet, used } while a step is down */
+    songMenu: false,
+    songConfirm: null,     /* { kind, idx, sel, title, lines } */
+    songPadsDown: new Set(),
+    songEditMs: -1e9,
     /* Set when a project LOAD changes sessionView: that edge is not the user
      * entering Session View, so it must not release a saved LIVE ARP latch. */
     sessionViewFromLoad: false,

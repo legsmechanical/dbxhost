@@ -6,6 +6,7 @@
  * Extracted from ui.js (Phase 5 of the modularity refactor, module 5, final).
  */
 
+import { drawSongScreen, drawSongModal, songModalUp } from './ui_song.mjs';
 import { inputBankCells, drawInputMeter } from './ui_audio_input.mjs';
 import { auRecTag, auRecDrawModal, auRecBarText } from './ui_audio_rec.mjs';
 import { lowBatteryUp, lowBatteryLines } from './ui_battery.mjs';
@@ -3091,6 +3092,7 @@ function drawUIBody() {
     }
 
     clear_screen();
+    if (S.songView && songModalUp()) { hudScreen('song.dialog'); drawSongModal(); return; }
     if (S.sessionView) {
         /* Touch reveals the mix. A knob touch, a jog touch, or the timeout after
          * a turn opens the 8-track mixer page for the selected mode — the same
@@ -3138,6 +3140,7 @@ function drawUIBody() {
             }
             return;
         }
+        if (S.songView) { hudScreen('song.list'); drawSongScreen(); return; }
         /* dAVEBOx banner — the white bar carrying the wordmark while stopped.
          * While the transport runs the bar becomes a WINDOW (Josh, 2026-09-05):
          * a random collected Dave scrolls behind it, one bar down and one bar

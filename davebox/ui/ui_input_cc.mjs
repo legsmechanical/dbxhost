@@ -6,6 +6,7 @@
  * Extracted from ui.js (Phase 5b, increment 7 of the modularity refactor).
  */
 
+import { songEnter, songLeave, songOnCC } from './ui_song.mjs';
 import { inputBankKnob, inputBankReset } from './ui_audio_input.mjs';
 import { auRecPress } from './ui_audio_rec.mjs';
 import {
@@ -1523,6 +1524,7 @@ export function sessPickMacros(rest) {
  *
  * Where the map may arm: the overviews and the bank pages. */
 export function bankMapArmable() {
+    if (S.songMenu || S.songConfirm) return false;   /* the click is theirs */
     if (S.auChooser || S.auPanel) return false;      /* the Audio screens own the click */
     if (S.shiftHeld || S.deleteHeld || S.copyHeld || S.muteHeld || S.loopHeld) return false;
     if (S.knobTouched >= 0 || soundKnobTouched() || S.heldStep >= 0 || S.bankPickerSel >= 0 || S.stepIntervalMode) return false;
@@ -2361,12 +2363,17 @@ function _onCC_buttons(d1, d2) {
              * exitMoveNativeCoRun() for the JS cleanup.
              * No Menu intercept needed here. */
             if (S.shiftHeld) {
-                /* ⭑ RETIRED (Josh, 2026-10-04: "remove the shift note/session
-                 * shortcuts in both session and track view since all those are
-                 * now available through the pad map"): TRACK CONFIG, INST and
-                 * the Session FX are pads on the bank map. Shift + Note/Session
-                 * does nothing — swallowed with its release, so it cannot fall
-                 * through to the view switch either. */
+                /* SONG MODE, from either view's overview. Off an overview the
+                 * chord still does nothing; its old destinations (TRACK CONFIG,
+                 * INST, the Session FX) are pads on the bank map. Swallowed
+                 * with its release, so it cannot fall through to the view
+                 * switch. */
+                if (!noOverviewYet() && atOverview()) {
+                    if (!S.sessionView) { S.sessionView = true; _switchViewCleanup(); }
+                    songEnter();
+                    invalidateLEDCache();
+                    forceRedraw();
+                }
                 S._modalSwallowCC = MoveNoteSession;
                 return;
             }
@@ -2765,7 +2772,17 @@ function noOverviewYet() {
     return !!(S.confirmStateWipe || S.confirmExit || S.confirmTypeChange || S.confirmModuleChange || (S.projectPadPicker && S.awaitingProjectSelect));
 }
 
+/* Song mode asks the same question of the view underneath it: is anything up
+ * over it? (atOverview itself answers no in Song mode.) */
+let _askingUnderSong = false;
+export function atRestUnderSong() {
+    _askingUnderSong = true;
+    try { return atOverview(); } finally { _askingUnderSong = false; }
+}
+
 export function atOverview() {
+    /* Song mode is off the overview, so the law lands it on Session. */
+    if (S.songView && !_askingUnderSong) return false;
     if (noOverviewYet()) return false;
     /* ⚠ NOT bankCardVisible()/sessMixerVisible(): those include the KNOB-TOUCH
      * PEEK, and a peek is not a screen you are "in" — treating it as
@@ -2799,6 +2816,7 @@ export function atOverview() {
  * down, then the SESSION overview. Also run by the tick once a co-run that
  * Note/Session left has handed the screen back (pendingSessionAfterCoRun). */
 export function goToSessionOverview() {
+    songLeave();
     returnToOverview();
     if (!S.sessionView) {
         S.sessionView = true;
@@ -6060,6 +6078,7 @@ export function _onCCMsg(d1, d2) {
      * surface while it plays: Back cancels it, the rest is swallowed. */
     if (printModalCC(d1, d2)) return;
     if (resampleModalCC(d1, d2)) return;
+    if (songOnCC(d1, d2)) return;
     if (d1 === MoveBack && S.moveCoRunTrack < 0) {
         _handleBack(d2); return;
     }
