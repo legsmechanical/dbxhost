@@ -2690,6 +2690,36 @@ launched its clip in that row.
 - To clear a row's notes, hold [Delete] and press its side button.
 - To reset a row's clips, hold [Shift] and [Delete] and press its side button.
 
+## 22.4 Song Mode
+
+Song Mode arranges your scenes into a song of up to 64 sections. In this build you can build and save the arrangement; it does not play yet.
+
+Press [Shift] + [Note/Session] from either view's overview to open it. Press [Note/Session] to leave to Session View.
+
+| | In Song Mode |
+|---|---|
+| Screen | The sections: number, scene, length. The header shows the page and the selected section |
+| Steps | Sections 1-16 of the page. Blue = a section, dark = empty |
+| Pads | The selected section: one lit clip per track. Dark = that track is silent |
+| Side buttons | The scene rows |
+| [<] [>] | Change page |
+| [Up] [Down] | Scroll the scene rows |
+
+**Building the song**
+
+- Hold a step and press a side button to set that section's scene. Keep tapping side buttons to fill the following sections.
+- Hold a step and tap a pad to pick a different clip for that one track. Tap the scene's own row to go back.
+- Tap a step to select it.
+- Sections stay in a row: a new one goes in the first empty step.
+
+**Editing sections**
+
+- [Delete] + step deletes a section and closes the gap.
+- Hold [Copy], tap a section, then tap where it goes to duplicate it. [Shift] + [Copy] moves it instead. On a filled step it goes in before that section; on the first empty step it goes at the end. Nothing is ever overwritten.
+- Hold a step and press [<] or [>] to insert a copy before or after it. Still holding, press a side button to set the new section's scene.
+- At 64 sections, adding one is refused with a message.
+- [Shift] + jog click opens the Song menu. **Clear Song** removes every section after a confirm; your scenes and clips stay.
+
 ---
 
 # 23. Mute and Solo

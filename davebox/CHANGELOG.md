@@ -12,6 +12,9 @@ the section into a versioned heading at release time.
 - **Global macros**: Session View's bank map has a MACROS pad. Its eight knobs can drive
   parameters on any track, on the Master FX and on the Send FX (and a Send's Return), live and
   unrecorded; the screen names the track or bus of the parameter you touch.
+- **Song Mode (first part)**: [Shift] + [Note/Session] opens a list of up to 64 sections. Assign
+  scenes from the side buttons, pick a clip per track from the pads, and delete, copy, move and
+  insert sections. The song saves with the project; it does not play yet.
 
 ### Changed
 - **Track solo is exclusive**: soloing a track un-solos the others. **Mixer solo adds**: solo as
