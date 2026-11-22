@@ -2381,8 +2381,32 @@ static void lane_pool_pump(seq8_instance_t *inst) {
 }
 
 static void au_thread_unrealtime(void);
+/* The feeder only callocs and touches pages, so it gets a small stack. Move
+ * locks its whole address space (VmLck = VmSize, measured on the device), so a
+ * thread's default 8 MB stack is 8 MB of real memory: it cost more than lazy
+ * lanes saved on a one-drum-track project. 256 KB clears PTHREAD_STACK_MIN on
+ * every aarch64 glibc. */
+#define LANE_FEEDER_STACK  (256u * 1024u)
+#ifdef SEQ8_TESTING
+static size_t g_lane_feeder_stack_seen;   /* the stack the thread really got */
+#endif
 static void *lane_feeder_main(void *arg) {
     seq8_instance_t *inst = (seq8_instance_t *)arg;
+#ifdef SEQ8_TESTING
+#ifdef __APPLE__
+    g_lane_feeder_stack_seen = pthread_get_stacksize_np(pthread_self());
+#else
+    {
+        pthread_attr_t at;
+        size_t sz = 0;
+        if (pthread_getattr_np(pthread_self(), &at) == 0) {
+            pthread_attr_getstacksize(&at, &sz);
+            pthread_attr_destroy(&at);
+        }
+        g_lane_feeder_stack_seen = sz;
+    }
+#endif
+#endif
     au_thread_unrealtime();            /* off the realtime class, as the loader */
     while (__atomic_load_n(&inst->lane_feeder_run, __ATOMIC_ACQUIRE)) {
         lane_pool_refill(inst);
@@ -2403,10 +2427,19 @@ static void lane_pool_init(seq8_instance_t *inst) {
     lane_pool_refill(inst);            /* pre-fill: create_instance is not the audio thread */
     if (inst->lane_pump_inline) return;
     inst->lane_feeder_run = 1;
-    if (pthread_create(&inst->lane_feeder, NULL, lane_feeder_main, inst) == 0)
-        inst->lane_feeder_started = 1;
-    else
-        inst->lane_feeder_run = 0;
+    {
+        pthread_attr_t at;
+        int have_at = pthread_attr_init(&at) == 0;
+        if (have_at && pthread_attr_setstacksize(&at, LANE_FEEDER_STACK) != 0) {
+            pthread_attr_destroy(&at);
+            have_at = 0;
+        }
+        if (pthread_create(&inst->lane_feeder, have_at ? &at : NULL, lane_feeder_main, inst) == 0)
+            inst->lane_feeder_started = 1;
+        else
+            inst->lane_feeder_run = 0;
+        if (have_at) pthread_attr_destroy(&at);
+    }
 }
 
 static void lane_pool_shutdown(seq8_instance_t *inst) {

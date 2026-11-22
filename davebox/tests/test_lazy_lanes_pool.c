@@ -104,6 +104,9 @@ int main(void) {
         HX_ASSERT(ring_n(inst) == LANE_SPARE_TARGET, "the feeder refilled the drained ring by itself");
         printf("  feeder refilled %d spares in ~%d ms\n", LANE_SPARE_TARGET, waited);
     }
+    /* Move locks all its memory, so a default 8 MB thread stack is 8 MB of RAM */
+    HX_ASSERT(g_lane_feeder_stack_seen > 0 && g_lane_feeder_stack_seen <= 512u * 1024u,
+              "the feeder thread runs on a small stack");
     hx_render(h, 1);                                     /* no inline pump with a feeder */
     HX_ASSERT(rt_allocs(h) == 0, "no inline allocation");
     hx_destroy(h);                                       /* joins the feeder, frees every lane */
