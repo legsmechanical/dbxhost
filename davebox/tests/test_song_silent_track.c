@@ -43,7 +43,7 @@ int main(void) {
     /* a queued hand launch does not fire through the silence */
     song_cap_reset(h);
     song_play_from(h, 0);
-    song_run_to(h, SONG_BAR - TICKS_PER_STEP);
+    song_run_to(h, SONG_BAR - 1);          /* so it is due ON the boundary */
     t1->queued_clip = 1;
     song_run_to(h, SONG_BAR + 2);
     HX_ASSERT(t1->queued_clip == -1 && !t1->clip_playing, "a queued launch survived the silent section");
