@@ -117,13 +117,20 @@ fi
 # --- build -----------------------------------------------------------------
 if [ "$DO_BUILD" = "1" ]; then
     say ""; say "--- building host"
-    # ⚠ A COMPILE ERROR LEAVES THE PREVIOUS ARTIFACT IN PLACE, and build.sh exits 0
-    # regardless (see below) — so the existence check after this cannot tell a
-    # fresh binary from last week's. On 2026-09-02 a shadow_ui.c type error shipped
-    # the OLD shadow_ui with an md5 that "matched" the local build, because both
-    # were the stale file. Read the compiler's own words instead.
+    # ⚠ A FAILED BUILD LEAVES THE PREVIOUS ARTIFACT IN PLACE, so the existence check
+    # after this cannot tell a fresh binary from last week's. On 2026-09-02 a
+    # shadow_ui.c type error shipped the OLD shadow_ui with an md5 that "matched"
+    # the local build, because both were the stale file. So both signals count:
+    # the build's exit status (a full Docker disk prints no compiler error at all,
+    # and once deployed the old shim with a clean exit from this script) and the
+    # compiler's own words.
     build_log="$(mktemp)"
-    "$HERE/scripts/build-host.sh" 2>&1 | tee "$build_log" || true
+    build_rc=0
+    "$HERE/scripts/build-host.sh" 2>&1 | tee "$build_log" || build_rc=$?
+    if [ "$build_rc" -ne 0 ]; then
+        echo "ERROR: the host build failed (exit $build_rc, above) — nothing deployed" >&2
+        rm -f "$build_log"; exit 1
+    fi
     if grep -Eq '(^|[^[:alnum:]_])error:|undefined reference to|\*\*\* \[.*\] Error [0-9]+' "$build_log"; then
         echo "ERROR: the host build reported a compiler/linker error (above) — nothing deployed" >&2
         rm -f "$build_log"; exit 1
@@ -133,9 +140,8 @@ if [ "$DO_BUILD" = "1" ]; then
     "$HERE/scripts/build-heal.sh"
 fi
 
-# ⚠ build.sh exits 0 even when a sub-build fails (observed: the Go step died on a
-# full Docker disk and the script still reported success with no artifacts). Check
-# for the artifacts themselves, never the exit status.
+# A clean exit does not prove the payload exists (observed: the Go step died on a
+# full Docker disk with no artifacts left behind). Check the artifacts as well.
 for a in build/schwung build/schwung-shim.so build/shadow/shadow_ui build/schwung-manager build/display-server; do
     [ -f "$REPO_ROOT/$a" ] || { echo "ERROR: missing $a — build did not produce it" >&2; exit 1; }
 done
