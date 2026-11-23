@@ -18,6 +18,7 @@
 #include <string.h>
 #include <stdio.h>
 #include <unistd.h>
+#include <pthread.h>
 
 static int ok_count = 0;
 #define OK(msg) do { printf("  ok   — %s\n", msg); ok_count++; } while (0)
@@ -88,6 +89,19 @@ static int g_poke_left;
 static void hook_poke(seq8_instance_t *inst, int stage) {
     if (stage == 1 && g_poke_left > 0) { g_poke_left--; inst->metro_vol = (uint8_t)(inst->metro_vol + 1); }
 }
+/* Changed for pass 2 only, then put back: pass 2 alone holds a value the engine
+ * no longer has, and only comparing the two passes can tell. */
+static int g_flip_left;
+static void hook_flip(seq8_instance_t *inst, int stage) {
+    if (g_flip_left <= 0) return;
+    if (stage == 1) inst->metro_vol = 91;
+    if (stage == 2) { inst->metro_vol = 90; g_flip_left--; }
+}
+static void *worker_thread(void *arg) {
+    save_worker_poll((seq8_instance_t *)arg);
+    return NULL;
+}
+
 /* A render block in progress across the two passes' boundary. */
 static int g_render_left;
 static void hook_render(seq8_instance_t *inst, int stage) {
@@ -227,6 +241,42 @@ int main(void) {
         HX_ASSERT(strstr(g_ref, "\"metro_vol\":91"), "the fixture changed");
         HX_ASSERT(n == r && !memcmp(g_got, g_ref, (size_t)r), "the torn attempt was discarded");
         OK("⭐ an unannounced mutation is caught by the two passes disagreeing");
+        hx_destroy(h);
+    }
+
+    /* ⭐ The blob kept is pass 2's, so a value only pass 2 saw is the tear. */
+    {
+        hx_t *h = make();
+        seq8_instance_t *inst = (seq8_instance_t *)h->inst;
+        inst->metro_vol = 90;
+        g_flip_left = 1;
+        g_save_test_hook = hook_flip;
+        int n = fetch(h);
+        g_save_test_hook = NULL;
+        long r = ref_serialize(inst);
+        HX_ASSERT(strstr(g_ref, "\"metro_vol\":90"), "fixture: the value was put back");
+        HX_ASSERT(n == r && !memcmp(g_got, g_ref, (size_t)r), "the pass that disagreed was not kept");
+        OK("⭐ a value only the second pass saw is discarded");
+        hx_destroy(h);
+    }
+
+    /* ⭐ The SPI thread spins on pa_lock, so the worker must never need it. */
+    {
+        hx_t *h = make();
+        seq8_instance_t *inst = (seq8_instance_t *)h->inst;
+        HX_ASSERT(chunk0(h, part, sizeof(part)) > 0, "requested");
+        pa_lock(inst);
+        pthread_t th;
+        HX_ASSERT(pthread_create(&th, NULL, worker_thread, inst) == 0, "thread");
+        int done = 0;
+        for (int i = 0; i < 2000 && !done; i++) {
+            done = __atomic_load_n(&inst->save_phase, __ATOMIC_ACQUIRE) == SAVE_READY;
+            if (!done) usleep(1000);
+        }
+        HX_ASSERT(done, "the worker finished while the automation lock was held");
+        pa_unlock(inst);
+        pthread_join(th, NULL);
+        OK("⭐ the worker never takes the automation lock");
         hx_destroy(h);
     }
 
@@ -586,6 +636,7 @@ int main(void) {
             hx_destroy(h);
         }
         g_lane_test_feeder = 0;
+        HX_ASSERT(g_save_test_freed_live == 0, "the worker was stopped before anything it reads was freed");
         OK("⭐ destroying the instance with a save in flight joins the worker cleanly");
     }
 

@@ -2295,6 +2295,7 @@ enum { SAVE_CK_NONE, SAVE_CK_SERVE, SAVE_CK_PENDING };
 static int      g_save_test_async;           /* the worker is pumped by hand */
 static uint32_t g_save_test_inline;          /* inline serializations */
 static uint32_t g_save_test_attempts;        /* worker attempts started */
+static uint32_t g_save_test_freed_live;      /* destroy freed drum clips with the worker running */
 static int      g_save_test_render_dirty;    /* the next render marks the state dirty */
 static void   (*g_save_test_hook)(seq8_instance_t *inst, int stage);
 #define SAVE_TEST_HOOK(i, st) do { if (g_save_test_hook) g_save_test_hook((i), (st)); } while (0)
@@ -8432,6 +8433,9 @@ static void destroy_instance(void *instance) {
     }
     send_panic(inst);
     g_inst = NULL;
+#ifdef SEQ8_TESTING
+    if (inst->lane_feeder_started) g_save_test_freed_live++;
+#endif
     { int _t; for (_t = 0; _t < NUM_TRACKS; _t++) drum_clips_free(&inst->tracks[_t]); }
     lane_pool_shutdown(inst);      /* joins the feeder; frees every drum lane */
     au_shutdown(inst);             /* joins the loader; frees every sample */
