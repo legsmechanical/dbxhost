@@ -234,20 +234,47 @@ Paths indexing by `drum_current_step[lane]` (`drum_record_note_on`, `drum_repeat
 
 Handlers set `inst->state_dirty = 1` — **no file I/O on the audio thread.**
 
-JS `pollDSP()` pulls the blob in **chunks** every `POLL_INTERVAL` ticks — `state_chunk_0`,
-`_1`, … until an empty one — and writes the assembled string with `host_write_file` (~2 ms).
-Chunk 0 serializes via `fmemopen` into `inst->state_buf` (**1 MB**, `1u << 20`) and records
-`state_snap_len`; later chunks are served from that same snapshot, so an edit landing mid-fetch
-cannot splice two versions of a project together. JS compares the total against
-`state_snap_len` and writes **nothing** on a mismatch. ⚠ JS's chunk loop is bounded
-(`STATE_CHUNK_BOUND` = 32 × 32 KB in `ui_dsp_bridge.mjs`) — raise it with `state_buf`, or a
-project the DSP serves whole arrives short and is never written.
+JS `pollDSP()` pulls the blob in **chunks** every `POLL_INTERVAL` ticks — `state_chunk_0@<uuid>`,
+`state_chunk_1`, … — and writes the assembled string with `host_write_file`. Later chunks are served
+from one snapshot in `inst->state_buf` (**1 MB**, `1u << 20`), so an edit landing mid-fetch cannot
+splice two versions of a project together. JS compares the total against `state_snap_len` and
+writes **nothing** on a mismatch. ⚠ JS's chunk loop is bounded (`STATE_CHUNK_BOUND` = 32 × 32 KB in
+`ui_dsp_bridge.mjs`) — raise it with `state_buf`, or a project the DSP serves whole arrives short
+and is never written.
+
+⭐ **The snapshot is made OFF the SPI thread** (`seq8_state.c`, "The save worker"). Serializing in
+`get_param` cost 4 ms at 122 KB against a 2.9 ms frame. Chunk 0 now only asks, and answers
+`~pending` (`SEQ8_STATE_PENDING`) until the lane feeder thread has the blob; JS asks again next
+poll, and a save forced by the Stop or Record-off edge stays forced until it lands. No second
+buffer and no new thread: `save_phase` says who owns `state_buf`.
+
+The worker reads memory the SPI thread is changing, so:
+
+- **Memory.** Nothing it reaches is freed while the instance lives (drum clips and lanes are
+  monotonic, the rest is inline), and `destroy_instance` stops the thread FIRST. Every count and
+  index that bounds a loop is read once and clamped (`clip_saved_note_count`, `dl_saved`, the `pa_`,
+  `at`, song, groove and audio-name readers). ⚠ It must **never take `pa_lock`**: the SPI thread
+  spins on that lock, so a preempted worker holding it would stall the frame.
+- **Tears.** A result is accepted only if `save_gen` did not move (every `set_param`, `on_midi` and
+  slot hand-off, odd while running; a render that sets `state_dirty` while a save is in flight), the
+  automation seqlock did not move, no render block spanned the moment between the passes, and **two
+  full passes hashed identically**. The two passes are what catch a render-thread write nothing
+  announces. What they cannot catch is a field that changes AND changes back inside one attempt.
+- **Starvation.** After `SAVE_MAX_ATTEMPTS` the worker gives up and the next chunk 0 serializes
+  inline, as it always did: a late frame, never a lost save. Instances with no worker (offline
+  copies, and the test harness unless it asks for one) always serialize inline.
+- **Wrong project.** `save_epoch` moves with `state_path` / `state_load`, and a blob from another
+  epoch is dropped. `state_chunk_0@<uuid>` is refused unless that is the project the instance holds.
+- **Dirty.** Asking for a snapshot parks `state_dirty` at 2 (`SAVE_DIRTY_PARKED`): still dirty,
+  no edit since. Every site that marks an edit writes 1, so the last chunk clears the flag only if
+  it is still 2, and an edit made during a save stays dirty for the next one. A param that edits
+  nothing does not. `get_param state_dirty` reads 0 or 1. ⚠ So test it as zero / non-zero.
 
 **Too big to save.** A serialization that does not fit `state_buf` is refused (a prefix would load
 as a smaller project): chunk 0 returns empty, `state_dirty` stays set, and **`save_refused`** reads
 1 — a condition, cleared by the next chunk-0 serialization that fits (or a load), never by reading
 it. The refusal logs once, on the 0→1 edge. JS reads the flag in the poll's bulk read one poll after
-an empty attempt, shows PROJECT TOO BIG, and backs off: no new attempt (so no new SPI-thread
+an empty attempt, shows PROJECT TOO BIG, and backs off: no new attempt (so no new
 serialize) until there has been input since or the stop edge forces one. The deliberate refusals
 (`awaiting_select`, version mismatch) never set it. ⚠ The synchronous `save` path
 (`seq8_save_state`: Quit, Suspend, snapshot) writes straight to a file and has no such limit.
@@ -268,8 +295,9 @@ notes alone across every clip is ~62.5 KB. `state_full` survives for other calle
 ⚠ The number to remember is the **transport's**, not the buffer's. `state_buf` has never been the
 binding limit, and reading its size as the budget is how this stayed invisible.
 
-The suspend path (`set_param("save")`) calls `seq8_save_state` synchronously — the host may kill JS
-before an async write completes.
+The suspend path (`set_param("save")`) calls `seq8_save_state` synchronously on the SPI thread, as
+it always has — the host may kill JS before an async write completes. It writes through its own
+stream and never touches `state_buf`, so it cannot race the worker.
 
 **A handler that changes saved state must set `state_dirty`**, or its edit reaches disk only on
 suspend, quit or a project switch. Not audited across every handler: bpm / key / scale do; the pfx
