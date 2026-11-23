@@ -22,6 +22,8 @@ the section into a versioned heading at release time.
   one and ends at its own length. A jump, a stop or a hand launch ends it.
 
 ### Changed
+- **Saving no longer disturbs the audio**: a project is now prepared for saving in the background,
+  so a big project no longer causes a late audio frame each time it saves.
 - **Track solo is exclusive**: soloing a track un-solos the others. **Mixer solo adds**: solo as
   many mixer strips as you like.
 - **Arp gate above 100 %** now lengthens each note, on SEQ ARP and LIVE ARP; a repeated pitch hands

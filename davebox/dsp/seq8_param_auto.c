@@ -1983,10 +1983,15 @@ static void pa_serialize_locked(seq8_instance_t *inst, FILE *fp) {
     for (int i = 0; i < PA_MAX_ENTRIES; i++) {
         pa_entry_t *e = &inst->pa_entries[i];
         if (!pa_entry_live(e)) continue;
+        /* Read once and bounded: the save worker runs this without the lock. */
+        const uint16_t tg = __atomic_load_n(&e->target, __ATOMIC_RELAXED);
+        if (tg >= PA_MAX_TARGETS) continue;
+        int npts = __atomic_load_n(&e->count, __ATOMIC_RELAXED);
+        if (npts > PA_ENTRY_POINTS) npts = PA_ENTRY_POINTS;
         if (!first) fputc(',', fp);
         first = 0;
-        fprintf(fp, "{\"t\":%d,\"c\":%d,\"k\":\"%s\",\"f\":%d",
-                (int)e->track, (int)e->clip, inst->pa_targets[e->target], (int)e->flags);
+        fprintf(fp, "{\"t\":%d,\"c\":%d,\"k\":\"%.*s\",\"f\":%d",
+                (int)e->track, (int)e->clip, PA_TARGET_LEN - 1, inst->pa_targets[tg], (int)e->flags);
         if (e->loop_len)   fprintf(fp, ",\"ll\":%d", (int)e->loop_len);
         if (e->loop_off)   fprintf(fp, ",\"lo\":%d", (int)e->loop_off);
         if (e->resolution) fprintf(fp, ",\"rs\":%d", (int)e->resolution);
@@ -1994,7 +1999,7 @@ static void pa_serialize_locked(seq8_instance_t *inst, FILE *fp) {
         if (e->scale_off)  fprintf(fp, ",\"sc\":%d", pa_scale_pct(e));   /* sparse: 100 % writes nothing */
         if (e->scale_ctr1) fprintf(fp, ",\"cc\":%d", (int)e->scale_ctr1 - 1);   /* bipolar centre; absent = unipolar */
         fprintf(fp, ",\"p\":\"");
-        for (int j = 0; j < e->count; j++)
+        for (int j = 0; j < npts; j++)
             fprintf(fp, "%u:%u;", (unsigned)e->points[j].tick, (unsigned)e->points[j].val);
         fprintf(fp, "\"}");
     }
@@ -2013,7 +2018,7 @@ static void pa_serialize_locked(seq8_instance_t *inst, FILE *fp) {
         int f = 1;
         for (int t = 0; t < PA_MAX_TARGETS; t++) {
             if (!((named >> t) & 1u)) continue;
-            fprintf(fp, "%s{\"k\":\"%s\",\"v\":%d}", f ? "" : ",", inst->pa_targets[t], (int)inst->pa_knob[t]);
+            fprintf(fp, "%s{\"k\":\"%.*s\",\"v\":%d}", f ? "" : ",", PA_TARGET_LEN - 1, inst->pa_targets[t], (int)inst->pa_knob[t]);
             f = 0;
         }
         fprintf(fp, "]");

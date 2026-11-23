@@ -534,7 +534,9 @@ static void song_serialize(const seq8_instance_t *inst, FILE *fp) {
     int i, last = -1;
     if (!song_has_data(inst)) return;
     fputs(",\"sgv\":1,\"sg\":\"", fp);
-    for (i = 0; i < s->count; i++) {
+    /* Read once and bounded: the save worker runs this against a live song. */
+    const int saved_count = __atomic_load_n(&s->count, __ATOMIC_RELAXED);
+    for (i = 0; i < saved_count && i < SONG_MAX_SECTIONS; i++) {
         song_write_section(&s->sec[i], b, (int)sizeof(b));
         fprintf(fp, "%s%s", i ? ";" : "", b);
     }

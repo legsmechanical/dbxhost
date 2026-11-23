@@ -143,7 +143,7 @@ globalThis.host_module_get_param = (k) => {
      * returns before its save block and every saver here is silently inert. */
     if (k === 'state_snapshot') return new Array(64).fill('0').join(' ');
     if (k === 'state_snap_len') return String(dsp.awaiting ? 0 : BLOB.length);
-    if (k === 'state_chunk_0') return (dsp.awaiting || !dsp.dirty) ? '' : BLOB;
+    if (k.startsWith('state_chunk_0')) return (dsp.awaiting || !dsp.dirty) ? '' : BLOB;
     if (k.indexOf('state_chunk_') === 0) return '';
     if (k === 'state_full') return (dsp.awaiting || !dsp.dirty) ? '' : BLOB;
     return '';

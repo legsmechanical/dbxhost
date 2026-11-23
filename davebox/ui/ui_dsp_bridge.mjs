@@ -356,7 +356,8 @@ function localAutomationResync() {
 
 /* Pull the DSP's serialized state across as many get_param reads as it takes.
  *
- * Chunk 0 makes the snapshot and every later chunk is served from it, so the
+ * The DSP prepares one snapshot off the SPI thread (chunk 0 answers
+ * STATE_PENDING until it is ready) and every chunk is served from it, so the
  * pieces are always one consistent version of the project even if an edit
  * lands mid-fetch. An empty chunk ends the run. The DSP also reports the
  * snapshot length, and a mismatch means the blob is INCOMPLETE — better to
@@ -367,9 +368,16 @@ function localAutomationResync() {
  * Cost: one extra round-trip per 32 KB, on save only — a few milliseconds
  * occasionally, against a ceiling that silently ate projects. */
 const STATE_CHUNK_BOUND = 32;
-function fetchStateChunked() {
-    const first = host_module_get_param('state_chunk_0');
+/* Chunk 0's answer while the DSP's worker thread is still preparing the blob
+ * (SEQ8_STATE_PENDING): ask again next poll. Not a blob, and not "nothing to
+ * save". A state document starts with '{'. */
+const STATE_PENDING = '~pending';
+function fetchStateChunked(uuid) {
+    /* Naming the project makes the DSP refuse if it no longer holds the one
+     * this blob would be written to: the check and the snapshot are one step. */
+    const first = host_module_get_param('state_chunk_0@' + uuid);
     if (!first || !first.length) return '';        /* not dirty, or refused */
+    if (first === STATE_PENDING) return STATE_PENDING;
 
     /* The snapshot length drives the loop, so a project that fits in one chunk
      * costs TWO round-trips rather than three — asking for a chunk past the end
@@ -1184,8 +1192,12 @@ export function pollDSP() {
          * must not be missed. */
         const _clean = !_forced && pget('state_dirty') === '0';
         if (_dspUuid && _dspUuid === S.currentSetUuid && !_backedOff && !_clean) {
-            const _st = fetchStateChunked();
-            if (_st && _st.length > 2) {
+            const _st = fetchStateChunked(_dspUuid);
+            if (_st === STATE_PENDING) {
+                /* Being prepared. The quiet path comes back on its own; a save
+                 * forced by a stop edge has to stay forced or it is lost. */
+                S.saveNowOnce = _forced;
+            } else if (_st && _st.length > 2) {
                 writeStateBlob(_dspUuid, uuidToStatePath(_dspUuid), _st);
                 _wrote = true;
             } else {

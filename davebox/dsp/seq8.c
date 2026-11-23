@@ -1983,6 +1983,23 @@ typedef struct {
      * never by being read. JS reads it (get_param save_refused) to tell the
      * user, and to stop asking again until something has changed. */
     uint8_t  save_refused;
+    /* OFF-THREAD SAVE (seq8_state.c, "The save worker"). save_phase says who
+     * owns state_buf: the worker from REQUESTED until it publishes, the SPI
+     * thread otherwise.
+     *   save_gen         every set_param / on_midi / slot hand-off, odd while
+     *                    one runs; also moved by a render that marks the state
+     *                    dirty while a save is in flight
+     *   save_render_seq  odd while a render block runs, kept only while a save
+     *                    is in flight
+     *   save_epoch       which project the instance holds
+     * state_dirty is PARKED at SAVE_DIRTY_PARKED when a snapshot is asked for:
+     * still dirty, but no edit since. Every site that marks an edit writes 1,
+     * so the last chunk clears the flag only if it is still parked. */
+    uint8_t  save_phase;
+    uint32_t save_gen;
+    uint32_t save_render_seq;
+    uint32_t save_epoch;
+    uint32_t save_ready_len, save_ready_epoch;
 
     /* Per-parameter automation (Front 3). Resident pool — see
      * seq8_param_auto.c for the model. Serialized as a section of the one
@@ -2250,9 +2267,92 @@ typedef struct {
 static const clip_t *aud_saved_clip(const seq8_instance_t *inst, int t, int c, int lane, const clip_t *live) {
     const audclip_t *a = &inst->aud;
     int i;
-    if (a->active && a->track == t && a->clip == c)
-        for (i = 0; i < a->n; i++) if (a->lanes[i] == (uint8_t)lane) return &a->backup[i];
+    if (a->active && a->track == t && a->clip == c) {
+        /* Read once and bounded: the save worker runs this against a live store. */
+        int n = __atomic_load_n(&a->n, __ATOMIC_RELAXED);
+        if (n > AUD_MAX_LANES) n = AUD_MAX_LANES;
+        for (i = 0; i < n; i++) if (a->lanes[i] == (uint8_t)lane) return &a->backup[i];
+    }
     return live;
+}
+
+/* note_count for the serializer: one read, never past the array, because the
+ * save worker reads clips the SPI thread is rewriting. */
+static inline uint16_t clip_saved_note_count(const clip_t *cl) {
+    uint16_t n = __atomic_load_n(&cl->note_count, __ATOMIC_RELAXED);
+    return n > MAX_NOTES_PER_CLIP ? (uint16_t)MAX_NOTES_PER_CLIP : n;
+}
+
+/* ---- the off-thread save: see "The save worker" in seq8_state.c ---- */
+/* What chunk 0 answers while the worker is preparing the blob. A state
+ * document starts with '{', so this cannot be mistaken for one. */
+#define SEQ8_STATE_PENDING "~pending"
+enum { SAVE_IDLE, SAVE_REQUESTED, SAVE_WORKING, SAVE_READY, SAVE_TOOBIG, SAVE_GAVE_UP };
+enum { SAVE_CK_NONE, SAVE_CK_SERVE, SAVE_CK_PENDING };
+#define SAVE_DIRTY_PARKED 2
+
+#ifdef SEQ8_TESTING
+static int      g_save_test_async;           /* the worker is pumped by hand */
+static uint32_t g_save_test_inline;          /* inline serializations */
+static uint32_t g_save_test_attempts;        /* worker attempts started */
+static int      g_save_test_render_dirty;    /* the next render marks the state dirty */
+static void   (*g_save_test_hook)(seq8_instance_t *inst, int stage);
+#define SAVE_TEST_HOOK(i, st) do { if (g_save_test_hook) g_save_test_hook((i), (st)); } while (0)
+static inline int save_async(const seq8_instance_t *inst) {
+    return inst->lane_feeder_started || g_save_test_async;
+}
+#else
+#define SAVE_TEST_HOOK(i, st) do { } while (0)
+static inline int save_async(const seq8_instance_t *inst) { return inst->lane_feeder_started; }
+#endif
+
+static inline int save_worker_owns_buf(const seq8_instance_t *inst) {
+    const uint8_t ph = __atomic_load_n(&inst->save_phase, __ATOMIC_ACQUIRE);
+    return ph == SAVE_REQUESTED || ph == SAVE_WORKING;
+}
+
+/* A snapshot that will not be delivered: back to plain dirty. */
+static inline void save_unpark(seq8_instance_t *inst) {
+    if (inst->state_dirty == SAVE_DIRTY_PARKED) inst->state_dirty = 1;
+}
+
+/* Forget a finished result nobody collected. */
+static inline void save_drop_finished(seq8_instance_t *inst) {
+    if (!save_worker_owns_buf(inst))
+        __atomic_store_n(&inst->save_phase, SAVE_IDLE, __ATOMIC_RELEASE);
+}
+
+/* Around every entry point that edits. ACQ_REL on the way in, as pa_write_begin:
+ * the data stores that follow must not become visible before the count is odd. */
+static inline void save_mut_begin(seq8_instance_t *inst) {
+    __atomic_add_fetch(&inst->save_gen, 1, __ATOMIC_ACQ_REL);
+}
+static inline void save_mut_end(seq8_instance_t *inst) {
+    __atomic_add_fetch(&inst->save_gen, 1, __ATOMIC_RELEASE);
+}
+
+/* A render block with a save in flight. The ~200 places that set state_dirty
+ * cannot each be taught about the generation, so the flag itself is the
+ * tripwire: parked for the block, a site that marks an edit writes 1 and is
+ * seen here. With no save in flight this is one atomic load. Returns what the
+ * flag was, or -1 for "not watching". */
+static inline int save_render_begin(seq8_instance_t *inst) {
+    if (!save_worker_owns_buf(inst)) return -1;
+    __atomic_add_fetch(&inst->save_render_seq, 1, __ATOMIC_ACQ_REL);
+    const int before = inst->state_dirty;
+    if (before == 1) inst->state_dirty = SAVE_DIRTY_PARKED;
+    return before;
+}
+static inline void save_render_end(seq8_instance_t *inst, int before) {
+    int edited;
+    if (before == 1) {
+        edited = inst->state_dirty != SAVE_DIRTY_PARKED;
+        inst->state_dirty = 1;               /* an edit from before the block stays marked */
+    } else {
+        edited = inst->state_dirty != before;
+    }
+    if (edited) __atomic_add_fetch(&inst->save_gen, 2, __ATOMIC_ACQ_REL);
+    __atomic_add_fetch(&inst->save_render_seq, 1, __ATOMIC_RELEASE);
 }
 
 static const host_api_v1_t *g_host = NULL;
@@ -2339,11 +2439,20 @@ static drum_clip_t *drum_clip_new(void) {
     int l;
     if (!dc) return NULL;
     for (l = 0; l < DRUM_LANES; l++) dc->lane_p[l] = &g_drum_empty[l];
+    /* The save worker may see the pointer as soon as a caller stores it, and
+     * must then see these lanes rather than calloc zeros. */
+    __atomic_thread_fence(__ATOMIC_RELEASE);
     return dc;
 }
 
 static inline const drum_lane_t *dl_r(const drum_clip_t *dc, int l) {
     return __atomic_load_n(&dc->lane_p[l], __ATOMIC_ACQUIRE);
+}
+
+/* dl_r for the serializer: a lane to read whatever the race. */
+static inline const drum_lane_t *dl_saved(const drum_clip_t *dc, int l) {
+    const drum_lane_t *p = dl_r(dc, l);
+    return p ? p : &g_drum_empty[l];
 }
 
 static inline drum_lane_t *dl_rt(drum_clip_t *dc, int l) {
@@ -2398,6 +2507,7 @@ static void au_thread_unrealtime(void);
  * lanes saved on a one-drum-track project. 256 KB clears PTHREAD_STACK_MIN on
  * every aarch64 glibc. */
 #define LANE_FEEDER_STACK  (256u * 1024u)
+static void save_worker_poll(seq8_instance_t *inst);   /* seq8_state.c: runs on this thread */
 #ifdef SEQ8_TESTING
 static size_t g_lane_feeder_stack_seen;   /* the stack the thread really got */
 #endif
@@ -2421,6 +2531,7 @@ static void *lane_feeder_main(void *arg) {
     au_thread_unrealtime();            /* off the realtime class, as the loader */
     while (__atomic_load_n(&inst->lane_feeder_run, __ATOMIC_ACQUIRE)) {
         lane_pool_refill(inst);
+        save_worker_poll(inst);
         usleep(4000);
     }
     return NULL;
@@ -2453,14 +2564,20 @@ static void lane_pool_init(seq8_instance_t *inst) {
     }
 }
 
-static void lane_pool_shutdown(seq8_instance_t *inst) {
-    lane_blk_t *b, *n;
-    uint32_t k;
+/* Stops the feeder, and with it the save worker. Before anything it can read
+ * is freed: destroy_instance calls this first. */
+static void lane_feeder_stop(seq8_instance_t *inst) {
     if (inst->lane_feeder_started) {
         __atomic_store_n(&inst->lane_feeder_run, 0, __ATOMIC_RELEASE);
         pthread_join(inst->lane_feeder, NULL);
         inst->lane_feeder_started = 0;
     }
+}
+
+static void lane_pool_shutdown(seq8_instance_t *inst) {
+    lane_blk_t *b, *n;
+    uint32_t k;
+    lane_feeder_stop(inst);
     for (k = inst->lane_ring_tail; k != inst->lane_ring_head; k++)
         free(inst->lane_ring[k & (LANE_RING - 1)]);
     inst->lane_ring_tail = inst->lane_ring_head;
@@ -2809,6 +2926,9 @@ static void seq8_ilog(seq8_instance_t *inst, const char *msg) {
  * in seq8_param_auto.c further down (it needs the instance type, which is
  * declared above, while the serializer below needs these). */
 static void pa_serialize(seq8_instance_t *inst, FILE *fp);
+static void pa_serialize_locked(seq8_instance_t *inst, FILE *fp);
+static uint32_t pa_read_seq(const seq8_instance_t *inst);
+static uint32_t pa_read_seq_after(const seq8_instance_t *inst);
 static void pa_parse(seq8_instance_t *inst, const char *buf, size_t blen);
 static void pa_reset_all(seq8_instance_t *inst);
 /* The song is a section of the state file too (seq8_song.c). */
@@ -7107,7 +7227,7 @@ static void post_handback(seq8_instance_t *inst, seq8_track_t *tr, uint8_t statu
 
 /* The host's entry (plugin_api_v1.h, MOVE_PLUGIN_SLOT_MIDI_V1_SYMBOL): called
  * on the audio thread after render_block, once per generated message. */
-void move_plugin_slot_midi_v1(void *instance, int slot, const uint8_t *msg, int len) {
+static void slot_midi_body(void *instance, int slot, const uint8_t *msg, int len) {
     seq8_instance_t *inst = (seq8_instance_t *)instance;
     if (!inst || !msg || len < 2 || slot < 0 || slot >= SEQ8_CHAIN_SLOTS) return;
     {
@@ -8301,6 +8421,7 @@ static void *create_instance(const char *module_dir, const char *json_defaults) 
 static void destroy_instance(void *instance) {
     seq8_instance_t *inst = (seq8_instance_t *)instance;
     if (!inst) return;
+    lane_feeder_stop(inst);        /* the save worker reads what is freed below */
     if (!inst->state_version_mismatch)
         seq8_save_state(inst);
     int t;
@@ -10252,14 +10373,16 @@ static int get_param(void *instance, const char *key, char *out, int out_len) {
      * strstr and a cut blob loads as a smaller project), so instead the caller
      * asks for chunk 0, 1, 2 … until it gets an empty one, and concatenates.
      *
-     * Chunk 0 serializes ONCE into state_buf and records the length; later
-     * chunks are served from that same snapshot, so an edit arriving mid-fetch
-     * cannot splice two different versions of the project together. It marks
-     * the state clean at chunk 0 for the same reason state_full does — a
-     * concurrent edit re-dirties it and is picked up by the next save. */
+     * Chunk 0 takes ONE snapshot and later chunks are served from it, so an
+     * edit arriving mid-fetch cannot splice two versions of the project
+     * together. The snapshot is made OFF this thread (state_chunk_prepare in
+     * seq8_state.c), so chunk 0 can answer SEQ8_STATE_PENDING: ask again.
+     * `state_chunk_0@<uuid>` names the project the caller will write the blob
+     * to, and is refused if that is not the project this instance holds. */
     if (!strncmp(key, "state_chunk_", 12)) {
         int idx = 0;
-        for (const char *d = key + 12; *d >= '0' && *d <= '9'; d++) idx = idx * 10 + (*d - '0');
+        const char *d = key + 12;
+        for (; *d >= '0' && *d <= '9'; d++) idx = idx * 10 + (*d - '0');
         if (out_len > 0) out[0] = '\0';
         if (!inst) return 0;
 
@@ -10268,37 +10391,18 @@ static int get_param(void *instance, const char *key, char *out, int out_len) {
              * not overwrite the file with. */
             if (!inst->state_dirty || inst->state_version_mismatch || inst->awaiting_select) {
                 inst->state_snap_len = 0;
+                save_drop_finished(inst);
+                save_unpark(inst);
                 return 0;
             }
-            inst->state_snap_len = 0;
-            FILE *_fp = fmemopen(inst->state_buf, sizeof(inst->state_buf) - 1, "w");
-            if (!_fp) return 0;
-            seq8_do_serialize(inst, _fp);
-            long _pos = ftell(_fp);
-            fclose(_fp);
-            if (_pos < 0 || _pos >= (long)(sizeof(inst->state_buf) - 1)) {
-                /* Refuse rather than serve a prefix: a cut blob loads as a
-                 * silently smaller project. state_dirty stays set — nothing was
-                 * saved — and save_refused tells JS WHY chunk 0 came back empty,
-                 * which it otherwise cannot tell from "nothing to save".
-                 * Logged on the EDGE only: this runs on the SPI thread, and JS
-                 * may ask again before the user has shrunk anything. The size
-                 * is the LIMIT: fmemopen stops counting at its buffer, so the
-                 * real length is unknown here, only that it is larger. */
-                if (!inst->save_refused) {
-                    char _m[96];
-                    snprintf(_m, sizeof(_m),
-                             "state_chunk: serialization exceeded state_buf (over %u bytes); refusing",
-                             (unsigned)(sizeof(inst->state_buf) - 1));
-                    seq8_ilog(inst, _m);
-                }
-                inst->save_refused = 1;
-                inst->state_buf[0] = '\0';
+            if (*d == '@' && strcmp(d + 1, inst->state_uuid)) {
+                inst->state_snap_len = 0;
+                save_unpark(inst);
                 return 0;
             }
-            inst->save_refused = 0;
-            inst->state_buf[_pos] = '\0';
-            inst->state_snap_len = (uint32_t)_pos;
+            int r = state_chunk_prepare(inst);
+            if (r == SAVE_CK_PENDING) return snprintf(out, out_len, "%s", SEQ8_STATE_PENDING);
+            if (r != SAVE_CK_SERVE) return 0;
             /* NOT marked clean here: that happens when the LAST chunk is
              * served (below). Clearing at chunk 0 meant a fetch that failed
              * part-way lost the save until the next edit — the caller's retry
@@ -10313,10 +10417,11 @@ static int get_param(void *instance, const char *key, char *out, int out_len) {
         if (n > chunk) n = chunk;
         memcpy(out, inst->state_buf + off, n);
         out[n] = '\0';
-        /* The caller has now read to the end: the snapshot is delivered, so
-         * the state is clean as of chunk 0's serialization. An edit that landed
-         * mid-fetch has already re-dirtied it and rides the next save. */
-        if (off + n >= inst->state_snap_len) inst->state_dirty = 0;
+        /* The caller has now read to the end. Clean only if the flag is still
+         * parked: an edit since the snapshot was asked for wrote 1, is not (or
+         * may not be) in it, and so stays dirty and rides the next save. */
+        if (off + n >= inst->state_snap_len && inst->state_dirty == SAVE_DIRTY_PARKED)
+            inst->state_dirty = 0;
         return (int)n;
     }
 
@@ -10338,6 +10443,14 @@ static int get_param(void *instance, const char *key, char *out, int out_len) {
             out[0] = '\0';
             return 0;
         }
+        /* state_buf is the save worker's while it is preparing a blob: say
+         * nothing rather than write over it. The state stays dirty. */
+        if (save_worker_owns_buf(inst)) {
+            out[0] = '\0';
+            return 0;
+        }
+        save_drop_finished(inst);
+        inst->state_snap_len = 0;
         FILE *_fp = fmemopen(inst->state_buf, sizeof(inst->state_buf) - 1, "w");
         if (_fp) {
             seq8_do_serialize(inst, _fp);
@@ -10382,7 +10495,7 @@ static int get_param(void *instance, const char *key, char *out, int out_len) {
         return (int)_len;
     }
     if (!strcmp(key, "state_dirty"))
-        return snprintf(out, out_len, "%d", (int)inst->state_dirty);
+        return snprintf(out, out_len, "%d", inst->state_dirty ? 1 : 0);   /* parked still reads dirty */
     /* save_refused: 1 while the project is too big for state_buf (the last
      * chunk-0 attempt was refused on size). Reading it changes nothing. */
     if (!strcmp(key, "save_refused"))
@@ -12249,6 +12362,8 @@ static int groove_pass_claims(seq8_instance_t *inst, seq8_track_t *tr,
  * sequencer, so a slice hit this block starts at its frame 0, and on every one
  * of render_block's exits (stopped, count-in, ...): pads play slices stopped. */
 static void render_block_audio(void *instance, int16_t *out_lr, int frames) {
+    /* A save in flight watches this block (see save_render_begin). */
+    const int save_watch = instance ? save_render_begin((seq8_instance_t *)instance) : -1;
     if (instance) ((seq8_instance_t *)instance)->au_tick0 = (uint64_t)((seq8_instance_t *)instance)->arp_master_tick;
     if (instance) ((seq8_instance_t *)instance)->lead_rendering = 1;
     if (instance && ((seq8_instance_t *)instance)->offline) au_offline_pump((seq8_instance_t *)instance);
@@ -12265,6 +12380,33 @@ static void render_block_audio(void *instance, int16_t *out_lr, int frames) {
         }
     }
     if (instance) ((seq8_instance_t *)instance)->lead_rendering = 0;
+#ifdef SEQ8_TESTING
+    if (instance && g_save_test_render_dirty) ((seq8_instance_t *)instance)->state_dirty = 1;
+#endif
+    if (save_watch >= 0) save_render_end((seq8_instance_t *)instance, save_watch);
+}
+
+/* The entry points that edit: each moves the save generation around the whole
+ * call, so a serialization overlapping any of them is discarded. */
+static void save_api_set_param(void *instance, const char *key, const char *val) {
+    seq8_instance_t *inst = (seq8_instance_t *)instance;
+    if (inst) save_mut_begin(inst);
+    set_param(instance, key, val);
+    if (inst) save_mut_end(inst);
+}
+
+static void save_api_on_midi(void *instance, const uint8_t *msg, int len, int source) {
+    seq8_instance_t *inst = (seq8_instance_t *)instance;
+    if (inst) save_mut_begin(inst);
+    on_midi(instance, msg, len, source);
+    if (inst) save_mut_end(inst);
+}
+
+void move_plugin_slot_midi_v1(void *instance, int slot, const uint8_t *msg, int len) {
+    seq8_instance_t *inst = (seq8_instance_t *)instance;
+    if (inst) save_mut_begin(inst);
+    slot_midi_body(instance, slot, msg, len);
+    if (inst) save_mut_end(inst);
 }
 
 /* ------------------------------------------------------------------ */
@@ -12275,8 +12417,8 @@ static plugin_api_v2_t g_api = {
     .api_version      = MOVE_PLUGIN_API_VERSION_2,
     .create_instance  = create_instance,
     .destroy_instance = destroy_instance,
-    .on_midi          = on_midi,
-    .set_param        = set_param,
+    .on_midi          = save_api_on_midi,
+    .set_param        = save_api_set_param,
     .get_param        = get_param,
     .get_error        = get_error,
     .render_block     = render_block_audio,

@@ -3573,10 +3573,11 @@ static int au_clip_default(const au_clip_t *cl) {
            !cl->freerun && !cl->speed_pm;
 }
 
-static void au_put_name(FILE *fp, const char *name) {
+static void au_put_name(FILE *fp, const char *name, size_t cap) {
     const char *q;
     fputc('|', fp);
-    for (q = name; *q; q++) {
+    /* Bounded by the array: the save worker may read it mid-rewrite. */
+    for (q = name; q < name + cap && *q; q++) {
         if (*q == '"' || *q == '\\') fputc('\\', fp);
         if ((unsigned char)*q >= 0x20) fputc(*q, fp);
     }
@@ -3604,7 +3605,7 @@ static void au_save_state(void *vinst, FILE *fp) {
                 if (cl->rspan) fprintf(fp, " sp=%u", (unsigned)cl->rspan); /* Bars, ticks (likewise) */
                 if (cl->freerun) fputs(" fr=1", fp);                        /* Free (likewise) */
                 if (cl->speed_pm) fprintf(fp, " spd=%u", (unsigned)cl->speed_pm);   /* Free's Speed, per mille */
-                au_put_name(fp, cl->name);
+                au_put_name(fp, cl->name, sizeof cl->name);
                 fputc('"', fp);
             }
         } else if (pm == PAD_MODE_SLICER) {
@@ -3613,7 +3614,7 @@ static void au_save_state(void *vinst, FILE *fp) {
             fprintf(fp, ",\"t%d_slc\":\"p=%d dt=%d g=%d bpm=%u sy=%d sens=%d lay=%d n=%d rs=%u en=%u wh=%d", t,
                     cl->pitch, cl->detune, cl->gain_db, (unsigned)cl->bpm10, cl->sync, cl->sens,
                     at->layout, cl->nslices, (unsigned)cl->rstart, (unsigned)cl->rend, cl->whole ? 1 : 0);
-            au_put_name(fp, cl->name);
+            au_put_name(fp, cl->name, sizeof cl->name);
             fputc('"', fp);
             for (l = 0; l < AU_MAX_SLICES; l++) {
                 const au_slice_t *sl = &cl->sl[l];

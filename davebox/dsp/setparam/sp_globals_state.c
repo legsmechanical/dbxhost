@@ -138,6 +138,7 @@ static int sp_globals_state(sp_ctx_t *cx) {
     }
 
     if (!strcmp(key, "state_path")) {
+        __atomic_add_fetch(&inst->save_epoch, 1, __ATOMIC_ACQ_REL);   /* a blob in flight is the old project's */
         strncpy(inst->state_path, val, sizeof(inst->state_path) - 1);
         inst->state_path[sizeof(inst->state_path) - 1] = '\0';
         /* A raw path carries no set identity — clear rather than leave the
@@ -180,6 +181,7 @@ static int sp_globals_state(sp_ctx_t *cx) {
             seq8_ilog(inst, "state_load REFUSED: empty identity is not a project");
             return 1;
         }
+        __atomic_add_fetch(&inst->save_epoch, 1, __ATOMIC_ACQ_REL);   /* a blob in flight is the old project's */
         if (offline_load) {
             snprintf(inst->state_path, sizeof(inst->state_path), "%s", val);
             inst->state_uuid[0] = '\0';

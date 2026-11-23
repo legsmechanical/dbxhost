@@ -42,7 +42,7 @@ globalThis.host_module_get_param = (k) => {
     if (k === 'state_uuid') return UUID;
     if (k === 'state_snapshot') { const a = new Array(64).fill('0'); a[0] = dsp.playing; return a.join(' '); }
     if (k === 'state_snap_len') return String(BLOB.length);
-    if (k === 'state_chunk_0') return BLOB;
+    if (k.startsWith('state_chunk_0')) return BLOB;
     return '';
 };
 

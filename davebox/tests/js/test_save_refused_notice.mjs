@@ -76,7 +76,7 @@ globalThis.host_module_get_param = (k) => {
     if (k === 'save_refused') return String(dsp.refused);
     if (k === 'state_dirty') return dsp.dirty ? '1' : '0';
     if (k === 'state_snap_len') return String(dsp.snapLen);
-    if (k === 'state_chunk_0') {
+    if (k.startsWith('state_chunk_0')) {
         dsp.chunk0Reads++;
         dsp.snapLen = 0;
         if (!dsp.dirty) return '';

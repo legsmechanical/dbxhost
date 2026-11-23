@@ -401,16 +401,16 @@ static int compute_bake_emit_positions(uint8_t pdir, uint8_t audio_reverse,
 static void drum_clip_base_geom(const drum_clip_t *dc, int *len, int *ls, int *tps) {
     int best = -1, best_n = 0, l, m;
     for (l = 0; l < DRUM_LANES; l++) {
-        const clip_t *a = &dl_r(dc, l)->clip;
+        const clip_t *a = &dl_saved(dc, l)->clip;
         int n = 0;
         for (m = 0; m < DRUM_LANES; m++) {
-            const clip_t *b = &dl_r(dc, m)->clip;
+            const clip_t *b = &dl_saved(dc, m)->clip;
             if (b->length == a->length && b->loop_start == a->loop_start
                 && b->ticks_per_step == a->ticks_per_step) n++;
         }
         if (n > best_n) { best_n = n; best = l; }
     }
-    const clip_t *w = &dl_r(dc, best < 0 ? 0 : best)->clip;
+    const clip_t *w = &dl_saved(dc, best < 0 ? 0 : best)->clip;
     *len = w->length; *ls = w->loop_start; *tps = w->ticks_per_step;
 }
 
@@ -478,7 +478,11 @@ static void drum_lane_set_geom(clip_t *dlc, int len, int ls, int tps) {
     dlc->ticks_per_step = valid ? (uint16_t)tps : TICKS_PER_STEP;
 }
 
-static void seq8_do_serialize(seq8_instance_t *inst, FILE *fp) {
+/* off_thread: the save worker is calling, against live memory. Everything read
+ * that decides how far a loop runs or which element it indexes is read once and
+ * bounded, so a racing edit can waste the pass but cannot run off an array.
+ * It must not take pa_lock: the SPI thread SPINS on that lock. */
+static void seq8_serialize_body(seq8_instance_t *inst, FILE *fp, int off_thread) {
     int t, c;
     fprintf(fp, "{\"v\":%d,\"playing\":%d",
             song_has_data(inst) ? SEQ8_STATE_V_SONG : SEQ8_STATE_V, inst->playing);
@@ -668,10 +672,11 @@ static void seq8_do_serialize(seq8_instance_t *inst, FILE *fp) {
                 if (p2->rmx_bdep != 100) fprintf(fp, ",\"t%dc%d_rxbd\":%d", t, c, (int)p2->rmx_bdep);
             }
             /* note list: "tick:pitch:vel:gate;" for each active note */
-            if (cl->note_count > 0) {
+            const uint16_t saved_nc = clip_saved_note_count(cl);
+            if (saved_nc > 0) {
                 uint16_t ni;
                 int wrote = 0;
-                for (ni = 0; ni < cl->note_count; ni++) {
+                for (ni = 0; ni < saved_nc; ni++) {
                     const note_t *n = &cl->notes[ni];
                     if (!n->active) continue;
                     if (!wrote) {
@@ -734,17 +739,19 @@ static void seq8_do_serialize(seq8_instance_t *inst, FILE *fp) {
              * drum-mode track (cleared/freed at runtime). Serializing such a
              * slot must skip it — dereferencing NULL here crashed the host
              * (SIGSEGV) on the next state_full poll after a clip clear. */
-            if (!inst->tracks[t].drum_clips[c]) continue;
+            const drum_clip_t *sdc = __atomic_load_n(&inst->tracks[t].drum_clips[c], __ATOMIC_ACQUIRE);
+            if (!sdc) continue;
             int bl, bs, bt;
-            drum_clip_base_geom(inst->tracks[t].drum_clips[c], &bl, &bs, &bt);
+            drum_clip_base_geom(sdc, &bl, &bs, &bt);
             if (bl != SEQ_STEPS_DEFAULT || bs != 0 || bt != TICKS_PER_STEP)
                 fprintf(fp, ",\"t%dc%d_lg\":\"%d:%d:%d\"", t, c, bl, bs, bt);
             for (l = 0; l < DRUM_LANES; l++) {
-                const drum_lane_t *dl = dl_r(inst->tracks[t].drum_clips[c], l);
+                const drum_lane_t *dl = dl_saved(sdc, l);
                 const clip_t *dlc = aud_saved_clip(inst, t, c, l, &dl->clip);
+                const uint16_t dl_nc = clip_saved_note_count(dlc);
                 uint16_t ni;
                 int has_active = 0;
-                for (ni = 0; ni < dlc->note_count; ni++)
+                for (ni = 0; ni < dl_nc; ni++)
                     if (dlc->notes[ni].active) { has_active = 1; break; }
                 const int geom_differs = dlc->length != bl || dlc->loop_start != bs
                                       || dlc->ticks_per_step != bt;
@@ -773,7 +780,7 @@ static void seq8_do_serialize(seq8_instance_t *inst, FILE *fp) {
                 if (has_active && dlc->ticks_per_step != bt)
                     fprintf(fp, ",\"t%dc%dl%d_tps\":%d", t, c, l, (int)dlc->ticks_per_step);
                 int wrote = 0;
-                for (ni = 0; ni < dlc->note_count; ni++) {
+                for (ni = 0; ni < dl_nc; ni++) {
                     const note_t *n = &dlc->notes[ni];
                     if (!n->active) continue;
                     if (!wrote) { fprintf(fp, ",\"t%dc%dl%d_n\":\"", t, c, l); wrote = 1; }
@@ -896,9 +903,11 @@ static void seq8_do_serialize(seq8_instance_t *inst, FILE *fp) {
           for (_ca2 = 0; _ca2 < NUM_CLIPS; _ca2++) {
               const at_auto_t *_ata = &inst->tracks[_ta].clip_at_auto[_ca2];
               for (_la = 0; _la < AT_MAX_LANES; _la++) {
-                  if (_ata->pitch[_la] == AT_LANE_FREE || _ata->count[_la] == 0) continue;
+                  int _nat = __atomic_load_n(&_ata->count[_la], __ATOMIC_RELAXED);
+                  if (_nat > AT_MAX_POINTS) _nat = AT_MAX_POINTS;
+                  if (_ata->pitch[_la] == AT_LANE_FREE || _nat == 0) continue;
                   fprintf(fp, ",\"t%dc%dat%d\":\"%d|", _ta, _ca2, _la, (int)_ata->pitch[_la]);
-                  for (_ia = 0; _ia < (int)_ata->count[_la]; _ia++)
+                  for (_ia = 0; _ia < _nat; _ia++)
                       fprintf(fp, "%d:%d;",
                               (int)_ata->ticks[_la][_ia], (int)_ata->vals[_la][_ia]);
                   fputc('"', fp);
@@ -921,6 +930,9 @@ static void seq8_do_serialize(seq8_instance_t *inst, FILE *fp) {
         /* while a trial plays, the groove that was CHOSEN is the one saved */
         groove_t gsave = inst->groove_backup_valid ? inst->groove_backup : inst->groove;
         gsave.amt = inst->groove.amt;
+        /* a private copy, so these two make it safe however it was torn */
+        if (gsave.n_slots > GROOVE_MAX_SLOTS) gsave.n_slots = GROOVE_MAX_SLOTS;
+        gsave.name[sizeof(gsave.name) - 1] = '\0';
         const groove_t *g = &gsave;
         if (groove_is_swing(g) && g->amt != 0) fprintf(fp, ",\"_swa\":%d", (int)g->amt);
         if (g->kind == GROOVE_SWING_8)         fprintf(fp, ",\"_swr\":1");
@@ -945,10 +957,210 @@ static void seq8_do_serialize(seq8_instance_t *inst, FILE *fp) {
     /* Per-parameter automation. Sparse: a project with none writes no key, so
      * it reads back identically to every project written before automation
      * existed — which is why this needs no version bump and no migration. */
-    pa_serialize(inst, fp);
+    if (off_thread) pa_serialize_locked(inst, fp);
+    else            pa_serialize(inst, fp);
     /* The song: the same rule, every key absent without one. */
     song_serialize(inst, fp);
     fprintf(fp, "}");
+}
+
+static void seq8_do_serialize(seq8_instance_t *inst, FILE *fp) {
+    seq8_serialize_body(inst, fp, 0);
+}
+
+/* ------------------------------------------------------------------ */
+/* The save worker                                                      */
+/*                                                                      */
+/* Serializing on the SPI thread cost 4 ms at 122 KB against a 2.9 ms   */
+/* frame. So chunk 0 only ASKS, and the lane feeder thread does the     */
+/* work, into state_buf, while the SPI thread goes on changing what it  */
+/* is reading. Three things make that safe:                             */
+/*                                                                      */
+/* MEMORY. Nothing the serializer reaches is freed while the instance   */
+/* lives (drum clips and lanes are monotonic; notes, automation, song   */
+/* and audio settings are inline) and destroy_instance stops this       */
+/* thread first. Counts and indexes are read once and bounded.          */
+/*                                                                      */
+/* TEARS. A result is accepted only if ALL of these hold:               */
+/*   - save_gen did not move and was even: no set_param, on_midi or     */
+/*     slot hand-off overlapped the attempt, and no render marked the   */
+/*     state dirty;                                                     */
+/*   - the automation seqlock did not move;                             */
+/*   - no render block was in progress between the two passes;          */
+/*   - TWO full passes produced the same bytes. This is what catches a  */
+/*     render-thread write that announces itself nowhere: any field     */
+/*     that changed during the attempt differs between the passes,      */
+/*     unless it changed and changed back inside it.                    */
+/*                                                                      */
+/* STARVATION. After SAVE_MAX_ATTEMPTS it gives up and the next chunk 0 */
+/* serializes inline, as it always did: a late frame, never a lost save.*/
+/*                                                                      */
+/* The second pass needs no second buffer: only its hash is compared.   */
+/* ------------------------------------------------------------------ */
+/* Patient on purpose: giving up costs a late frame, so a burst of edits should
+ * have ended by the last attempt (16 x 1 ms, plus the passes). */
+#define SAVE_MAX_ATTEMPTS 16
+#define SAVE_RETRY_US     1000
+
+static uint64_t save_hash(const char *p, size_t n) {
+    uint64_t h = 0xcbf29ce484222325ull;              /* FNV-1a */
+    for (size_t i = 0; i < n; i++) { h ^= (uint8_t)p[i]; h *= 0x100000001b3ull; }
+    return h;
+}
+
+/* One pass into state_buf. Returns its length, SAVE_PASS_TOOBIG, or
+ * SAVE_PASS_FAILED. */
+#define SAVE_PASS_FAILED  (-1)
+#define SAVE_PASS_TOOBIG  (-2)
+static long save_pass(seq8_instance_t *inst, uint64_t *hash) {
+    FILE *fp = fmemopen(inst->state_buf, sizeof(inst->state_buf) - 1, "w");
+    if (!fp) return SAVE_PASS_FAILED;
+    seq8_serialize_body(inst, fp, 1);
+    long pos = ftell(fp);
+    fclose(fp);
+    if (pos < 0) return SAVE_PASS_FAILED;
+    if (pos >= (long)(sizeof(inst->state_buf) - 1)) return SAVE_PASS_TOOBIG;
+    *hash = save_hash(inst->state_buf, (size_t)pos);
+    return pos;
+}
+
+/* Runs on the feeder thread, a few hundred times a second: one atomic load
+ * unless a save was asked for. */
+static void save_worker_poll(seq8_instance_t *inst) {
+    uint8_t want = SAVE_REQUESTED;
+    if (!__atomic_compare_exchange_n(&inst->save_phase, &want, SAVE_WORKING, 0,
+                                     __ATOMIC_ACQUIRE, __ATOMIC_RELAXED)) return;
+    for (int attempt = 0; attempt < SAVE_MAX_ATTEMPTS; attempt++) {
+        if (attempt) usleep(SAVE_RETRY_US);          /* let the edit finish */
+#ifdef SEQ8_TESTING
+        __atomic_add_fetch(&g_save_test_attempts, 1, __ATOMIC_RELAXED);
+#endif
+        /* This is the lane feeder thread: a long run must not leave the live
+         * recording path without spare lanes (a write finding none is dropped). */
+        if (inst->lane_feeder_started) lane_pool_refill(inst);
+        /* destroy_instance is waiting to join this thread */
+        if (inst->lane_feeder_started && !__atomic_load_n(&inst->lane_feeder_run, __ATOMIC_ACQUIRE)) break;
+        const uint32_t g0  = __atomic_load_n(&inst->save_gen, __ATOMIC_ACQUIRE);
+        const uint32_t pa0 = pa_read_seq(inst);
+        const uint32_t ep  = __atomic_load_n(&inst->save_epoch, __ATOMIC_ACQUIRE);
+        if ((g0 & 1u) || (pa0 & 1u)) continue;       /* an edit is running now */
+
+        uint64_t h1 = 0, h2 = 0;
+        const long n1 = save_pass(inst, &h1);
+        SAVE_TEST_HOOK(inst, 1);
+        __atomic_thread_fence(__ATOMIC_ACQUIRE);
+        if (__atomic_load_n(&inst->save_gen, __ATOMIC_ACQUIRE) != g0 ||
+            pa_read_seq_after(inst) != pa0 ||
+            __atomic_load_n(&inst->save_epoch, __ATOMIC_ACQUIRE) != ep) continue;
+        if (n1 == SAVE_PASS_FAILED) break;
+        if (n1 == SAVE_PASS_TOOBIG) {
+            /* Said here, on the edge, so the SPI thread never logs for it. */
+            if (!__atomic_load_n(&inst->save_refused, __ATOMIC_RELAXED)) {
+                char m[96];
+                snprintf(m, sizeof(m),
+                         "state_chunk: serialization exceeded state_buf (over %u bytes); refusing",
+                         (unsigned)(sizeof(inst->state_buf) - 1));
+                seq8_ilog(inst, m);
+            }
+            inst->save_ready_epoch = ep;
+            __atomic_store_n(&inst->save_phase, SAVE_TOOBIG, __ATOMIC_RELEASE);
+            return;
+        }
+        /* The moment between the passes must not be inside a render block: one
+         * that wrote x before pass 1 read it and y after pass 2 read it would
+         * leave both passes agreeing on a state that never existed. */
+        if (__atomic_load_n(&inst->save_render_seq, __ATOMIC_ACQUIRE) & 1u) continue;
+
+        if (inst->lane_feeder_started) lane_pool_refill(inst);
+        const long n2 = save_pass(inst, &h2);
+        SAVE_TEST_HOOK(inst, 2);
+        __atomic_thread_fence(__ATOMIC_ACQUIRE);
+        if (n2 != n1 || h2 != h1) continue;
+        if (__atomic_load_n(&inst->save_gen, __ATOMIC_ACQUIRE) != g0 ||
+            pa_read_seq_after(inst) != pa0 ||
+            __atomic_load_n(&inst->save_epoch, __ATOMIC_ACQUIRE) != ep) continue;
+
+        inst->state_buf[n2] = '\0';
+        inst->save_ready_len   = (uint32_t)n2;
+        inst->save_ready_epoch = ep;
+        __atomic_store_n(&inst->save_phase, SAVE_READY, __ATOMIC_RELEASE);
+        return;
+    }
+    __atomic_store_n(&inst->save_phase, SAVE_GAVE_UP, __ATOMIC_RELEASE);
+}
+
+/* The inline serialization chunk 0 has always done: for an instance with no
+ * worker (offline copies), and for a worker that was starved. */
+static int state_chunk_inline(seq8_instance_t *inst) {
+#ifdef SEQ8_TESTING
+    g_save_test_inline++;
+#endif
+    inst->state_snap_len = 0;
+    FILE *_fp = fmemopen(inst->state_buf, sizeof(inst->state_buf) - 1, "w");
+    if (!_fp) return SAVE_CK_NONE;
+    seq8_do_serialize(inst, _fp);
+    long _pos = ftell(_fp);
+    fclose(_fp);
+    if (_pos < 0 || _pos >= (long)(sizeof(inst->state_buf) - 1)) {
+        /* Refuse rather than serve a prefix: a cut blob loads as a
+         * silently smaller project. state_dirty stays set — nothing was
+         * saved — and save_refused tells JS WHY chunk 0 came back empty,
+         * which it otherwise cannot tell from "nothing to save".
+         * Logged on the EDGE only: JS may ask again before the user has
+         * shrunk anything. The size is the LIMIT: fmemopen stops counting
+         * at its buffer, so the real length is unknown here, only that it
+         * is larger. */
+        if (!inst->save_refused) {
+            char _m[96];
+            snprintf(_m, sizeof(_m),
+                     "state_chunk: serialization exceeded state_buf (over %u bytes); refusing",
+                     (unsigned)(sizeof(inst->state_buf) - 1));
+            seq8_ilog(inst, _m);
+        }
+        inst->save_refused = 1;
+        inst->state_buf[0] = '\0';
+        return SAVE_CK_NONE;
+    }
+    inst->save_refused = 0;
+    inst->state_buf[_pos] = '\0';
+    inst->state_snap_len = (uint32_t)_pos;
+    if (inst->state_dirty) inst->state_dirty = SAVE_DIRTY_PARKED;   /* this thread: no edit can have landed */
+    return SAVE_CK_SERVE;
+}
+
+/* SPI thread, chunk 0, the refusals already passed. Never serializes unless
+ * there is no worker or the worker gave up. */
+static int state_chunk_prepare(seq8_instance_t *inst) {
+    if (!save_async(inst)) return state_chunk_inline(inst);
+    const uint8_t ph = __atomic_load_n(&inst->save_phase, __ATOMIC_ACQUIRE);
+    switch (ph) {
+    case SAVE_REQUESTED:
+    case SAVE_WORKING:
+        return SAVE_CK_PENDING;
+    case SAVE_GAVE_UP:
+        __atomic_store_n(&inst->save_phase, SAVE_IDLE, __ATOMIC_RELEASE);
+        return state_chunk_inline(inst);
+    case SAVE_TOOBIG:
+        __atomic_store_n(&inst->save_phase, SAVE_IDLE, __ATOMIC_RELEASE);
+        if (inst->save_ready_epoch != inst->save_epoch) break;   /* the old project's verdict */
+        inst->save_refused = 1;
+        inst->state_snap_len = 0;
+        inst->state_buf[0] = '\0';
+        save_unpark(inst);
+        return SAVE_CK_NONE;
+    case SAVE_READY:
+        __atomic_store_n(&inst->save_phase, SAVE_IDLE, __ATOMIC_RELEASE);
+        if (inst->save_ready_epoch != inst->save_epoch) break;   /* the old project's blob */
+        inst->save_refused = 0;
+        inst->state_snap_len = inst->save_ready_len;
+        return SAVE_CK_SERVE;
+    default:
+        break;
+    }
+    inst->state_snap_len = 0;                        /* state_buf is about to be the worker's */
+    if (inst->state_dirty == 1) inst->state_dirty = SAVE_DIRTY_PARKED;   /* before the worker can start */
+    __atomic_store_n(&inst->save_phase, SAVE_REQUESTED, __ATOMIC_RELEASE);
+    return SAVE_CK_PENDING;
 }
 
 static void seq8_save_state(seq8_instance_t *inst) {
