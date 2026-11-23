@@ -18,7 +18,7 @@
  * function bodies only. */
 import { S } from './ui_state.mjs';
 import { LED_OFF, MoveLoop, MoveMainButton, MoveMainKnob, MoveNoteSession } from './ui_constants.mjs';
-import { Blue, White, DarkGrey, MoveLeft, MoveRight, MoveBack, MoveShift, MoveDelete, MoveCopy }
+import { Blue, DarkBlue, White, DarkGrey, MoveLeft, MoveRight, MoveBack, MoveShift, MoveDelete, MoveCopy }
     from '/data/UserData/schwung/shared/constants.mjs';
 import { setLED, decodeDelta } from '/data/UserData/schwung/shared/input_filter.mjs';
 import { nowMs } from './ui_clock.mjs';
@@ -27,7 +27,7 @@ import { forceRedraw, invalidateLEDCache, trackColor, trackDimColor } from './ui
 import { trackClipHasContent } from './ui_scene.mjs';
 import { drawKitHeader, drawKitHeaderParamPages, drawKitList, drawKitPrompt } from './ui_movy.mjs';
 import { drawSongConfirm } from './ui_dialogs.mjs';
-import { atRestUnderSong } from './ui_input_cc.mjs';
+import { atRestUnderSong, knobPick } from './ui_input_cc.mjs';
 
 export const SONG_MAX_SECTIONS = 64;
 export const SONG_PAGE_SECTIONS = 16;
@@ -41,7 +41,7 @@ const SONG_ECHO_MS = 250;
 
 export function songEmptyMirror() {
     return { rev: -1, count: 0, sel: 0, loopSet: false, loopOn: false, loopA: 0, loopB: 0,
-             sec: [], sceneLen: new Array(16).fill(1),
+             sec: [], sceneLen: new Array(16).fill(1), sceneRaw: new Array(16).fill(0),
              /* where the song is playing (song_pos); never saved */
              run: false, cur: 0, bar: 0, bars: 0, jump: -1 };
 }
@@ -62,13 +62,15 @@ export function songPoll(get) {
     if (nowMs() - S.songEditMs < SONG_ECHO_MS) return;
     const d = get('song_digest');
     if (!d) return;
-    const bar = String(d).indexOf('|');
-    if (bar < 0) return;
-    const h = String(d).slice(0, bar).split(' ').map((x) => parseInt(x, 10));
+    const parts = String(d).split('|');
+    if (parts.length < 2) return;
+    const h = parts[0].split(' ').map((x) => parseInt(x, 10));
     if (h.length !== 7 || h.some((x) => !(x >= 0))) return;
     const m = S.song;
-    const len = String(d).slice(bar + 1).split('.').map((x) => parseInt(x, 10) | 0);
+    const len = parts[1].split('.').map((x) => parseInt(x, 10) | 0);
     if (len.length === 16 && len.some((v, i) => v !== m.sceneLen[i])) { m.sceneLen = len; S.screenDirty = true; }
+    const raw = parts.length > 2 ? parts[2].split('.').map((x) => parseInt(x, 10) | 0) : [];
+    if (raw.length === 16 && raw.some((v, i) => v !== m.sceneRaw[i])) { m.sceneRaw = raw; S.screenDirty = true; }
     if (h[0] === m.rev) return;
     const sec = [];
     for (let p = 0; p * SONG_PAGE_SECTIONS < h[1]; p++) {
@@ -142,6 +144,8 @@ export function songEnter() {
     S.songHeld = null;
     S.songMenu = false;
     S.songConfirm = null;
+    S.songLoopHold = null;
+    S.songSideHeld = null;
     S.songEditMs = -1e9;
     S.song.rev = -1;                        /* whatever the DSP holds, read it */
     songPoll((k) => host_module_get_param(k));
@@ -154,6 +158,8 @@ export function songLeave() {
     S.songHeld = null;
     S.songMenu = false;
     S.songConfirm = null;
+    S.songLoopHold = null;
+    S.songSideHeld = null;
     if (S.copySrc && S.copySrc.kind === 'song_section') S.copySrc = null;
 }
 
@@ -202,13 +208,26 @@ export function songSceneName(r) {
 
 /* ---- LEDs ---------------------------------------------------------------- */
 
-/* A step's state. Unique, outside-the-loop and "where an ended song would be"
- * join this list with their slices; the colour comes from the table. */
+/* The range the steps mark: the one being set while Loop is held, else the
+ * active loop. */
+function loopRange() {
+    const l = S.songLoopHold, m = S.song;
+    if (l && l.a >= 0) {
+        const b = l.b >= 0 ? l.b : l.a;
+        return [Math.min(l.a, b), Math.max(l.a, b)];
+    }
+    return m.loopSet && m.loopOn ? [m.loopA, m.loopB] : null;
+}
+
+/* A step's state. Unique and "where an ended song would be" join this list
+ * with their slices; the colour comes from the table. */
 export function songStepState(i) {
     if (i >= S.song.count) return 'empty';
-    return S.song.run && S.song.cur === i ? 'playing' : 'linked';
+    if (S.song.run && S.song.cur === i) return 'playing';
+    const r = loopRange();
+    return r && (i < r[0] || i > r[1]) ? 'outside' : 'linked';
 }
-export const SONG_STEP_COLORS = { empty: LED_OFF, linked: Blue, playing: White };
+export const SONG_STEP_COLORS = { empty: LED_OFF, linked: Blue, outside: DarkBlue, playing: White };
 
 export function songStepColor(i) {
     const c = S.copySrc;
@@ -275,6 +294,18 @@ export function drawSongScreen() {
                        src ? 'TAP WHERE IT GOES' : (cut ? '' : 'SHIFT TO MOVE')], null);
         return;
     }
+    if (S.songLoopHold) {
+        const l = S.songLoopHold, r = loopRange();
+        drawKitPrompt('SONG LOOP',
+                      l.a < 0 ? ['TAP FIRST SECTION', 'THEN THE LAST']
+                              : ['SECTIONS ' + (r[0] + 1) + '-' + (r[1] + 1), 'RELEASE TO SET'], null);
+        return;
+    }
+    if (S.songSideHeld) {
+        const row = S.songSideHeld.row;
+        drawKitPrompt('SCENE ' + songSceneName(row), [sceneBarsText(row), 'TURN K1 FOR BARS'], null);
+        return;
+    }
     if (h && h.target >= SONG_MAX_SECTIONS) {
         drawKitPrompt('SONG FULL', [SONG_MAX_SECTIONS + ' SECTIONS'], null);
         return;
@@ -282,7 +313,7 @@ export function drawSongScreen() {
     if (h) {
         const filled = h.target < m.count;
         drawKitPrompt('SECTION ' + (h.target + 1),
-                      filled ? ['SCENE ' + songSceneName(m.sec[h.target].scene), 'SIDE OR PAD TO SET']
+                      filled ? ['SCENE ' + songSceneName(m.sec[h.target].scene), 'K1 ' + sectionBarsText(h.target)]
                              : ['EMPTY', 'SIDE BUTTON = SCENE'],
                       [['SIDE', 'SCENE'], ['PAD', 'TRACK']]);
         return;
@@ -305,6 +336,89 @@ export function drawSongScreen() {
 }
 
 /* ---- input --------------------------------------------------------------- */
+
+const plural = (n) => n + (n === 1 ? ' BAR' : ' BARS');
+function sectionBarsText(i) {
+    const sc = S.song.sec[i];
+    return (sc.bars ? '' : 'AUTO ') + plural(songSectionBars(i));
+}
+function sceneUsed(r) { return S.song.sec.some((sc) => sc.scene === r); }
+function sceneBarsText(r) {
+    const set = S.song.sceneRaw[r];
+    if (set) return plural(set);
+    return sceneUsed(r) ? 'AUTO ' + plural(S.song.sceneLen[r] || 1) : 'AUTO';
+}
+
+const BARS_MAX = 999;
+/* AUTO is below 1 bar. Leaving it starts from the length it was giving. */
+function nextBars(set, auto, delta) {
+    if (!set) return delta < 0 && auto <= 1 ? 0 : Math.max(1, Math.min(BARS_MAX, auto + delta));
+    const v = set + delta;
+    return v < 1 ? 0 : Math.min(BARS_MAX, v);
+}
+
+/* K1 while a step or a side button is held. */
+function barsKnob(d2) {
+    const delta = knobPick(0, decodeDelta(d2), 4);
+    if (!delta) return;
+    const m = S.song, h = S.songHeld;
+    if (h) {
+        const i = h.lastSet >= 0 ? h.lastSet : h.target;
+        h.used = true;
+        if (i >= m.count) { showActionPopup('EMPTY SECTION', 'PICK A SCENE FIRST'); return; }
+        const sc = m.sec[i];
+        const v = nextBars(sc.bars, m.sceneLen[sc.scene] || 1, delta);
+        if (v !== sc.bars) { sc.bars = v; songWrite('song_b' + i, v); }
+    } else {
+        const r = S.songSideHeld.row;
+        const v = nextBars(m.sceneRaw[r], m.sceneLen[r] || 1, delta);
+        if (v !== m.sceneRaw[r]) {
+            m.sceneRaw[r] = v;
+            if (v) m.sceneLen[r] = v;
+            songWrite('scene_bars_' + r, v);
+        }
+    }
+    forceRedraw();
+}
+
+/* Hold Loop + first and last step = the range, set on release. A tap toggles,
+ * Delete + Loop clears. */
+function loopCC(d2) {
+    const m = S.song;
+    if (d2 === 127) {
+        if (!songAtRest() || S.songLoopHold) return;
+        if (S.deleteHeld) {
+            S.songLoopHold = { a: -1, b: -1, swallow: true };
+            if (m.loopSet) {
+                songWrite('song_loop_clear', '');
+                m.loopSet = m.loopOn = false; m.loopA = m.loopB = 0;
+                showActionPopup('SONG LOOP', 'CLEARED');
+            }
+        } else {
+            S.songLoopHold = { a: -1, b: -1, swallow: false };
+        }
+    } else {
+        const l = S.songLoopHold;
+        S.songLoopHold = null;
+        if (l && !l.swallow) {
+            if (l.a >= 0) {
+                const b = l.b >= 0 ? l.b : l.a, lo = Math.min(l.a, b), hi = Math.max(l.a, b);
+                songWrite('song_loop', lo + ' ' + hi);
+                if (!m.loopOn) songWrite('song_loop_on', '1');
+                m.loopSet = m.loopOn = true; m.loopA = lo; m.loopB = hi;
+                showActionPopup('SONG LOOP', 'SECTIONS ' + (lo + 1) + '-' + (hi + 1));
+            } else if (m.loopSet) {
+                m.loopOn = !m.loopOn;
+                songWrite('song_loop_on', m.loopOn ? '1' : '0');
+                showActionPopup('SONG LOOP', m.loopOn ? 'ON' : 'OFF');
+            } else {
+                showActionPopup('NO LOOP', 'HOLD LOOP + STEPS');
+            }
+        }
+    }
+    invalidateLEDCache();
+    forceRedraw();
+}
 
 function refuseFull() { showActionPopup('SONG FULL', SONG_MAX_SECTIONS + ' SECTIONS'); }
 function refuseHole() { showActionPopup('NO GAPS', 'NEXT IS SECTION ' + (S.song.count + 1)); }
@@ -407,7 +521,10 @@ export function songOnStepPress(stepIdx) {
     if (songModalUp()) return true;
     if (!songAtRest()) return false;
     const i = S.songPage * SONG_PAGE_SECTIONS + stepIdx;
-    if (S.deleteHeld) {
+    if (S.songLoopHold) {
+        const l = S.songLoopHold;
+        if (!l.swallow && i < S.song.count) { if (l.a < 0) l.a = i; else l.b = i; }
+    } else if (S.deleteHeld) {
         if (i < S.song.count) {
             if (S.song.sec[i].uniq) askDelete(i);
             else doDelete(i);
@@ -473,12 +590,23 @@ export function songOnCC(d1, d2) {
     if (!songLive()) return false;
     if (S.songConfirm) return confirmCC(d1, d2);
     if (S.songMenu) return menuCC(d1, d2);
-    /* Performance Mode is Session View's; its Loop gesture here is the song's
-     * loop, which arrives with playback. */
-    if (d1 === MoveLoop && !S.loopHeld) return true;
+    /* Performance Mode is Session View's; Loop here is the song's loop. */
+    if (d1 === MoveLoop && !S.loopHeld) { loopCC(d2); return true; }
     if (!songAtRest()) return false;
     if (d1 >= 40 && d1 <= 43) {
-        if (d2 === 127 && S.songHeld) { assignScene(S.sceneRow + (3 - (d1 - 40))); forceRedraw(); }
+        const row = S.sceneRow + (3 - (d1 - 40));
+        if (d2 === 127) {
+            if (S.songHeld) assignScene(row);
+            else S.songSideHeld = { cc: d1, row };
+            forceRedraw();
+        } else if (S.songSideHeld && S.songSideHeld.cc === d1) {
+            S.songSideHeld = null;
+            forceRedraw();
+        }
+        return true;
+    }
+    if (d1 >= 71 && d1 <= 78 && (S.songHeld || S.songSideHeld)) {
+        if (d1 === 71) barsKnob(d2);
         return true;
     }
     if (d1 === MoveLeft || d1 === MoveRight) {

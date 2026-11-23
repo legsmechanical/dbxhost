@@ -2302,6 +2302,8 @@ export function _tickImpl() {
                 let loopAnim = 0;
                 if (_shiftFlash && S.sessionView) {
                     loopColor = 16; loopAnim = LED_PULSE_4TH;      /* the Shift hint */
+                } else if (S.songView) {
+                    loopColor = S.song.loopOn ? White : 60;   /* the song's loop */
                 } else if (S.sessionView && S.perfViewLocked) {
                     loopColor = White; loopAnim = LED_PULSE_4TH;
                 } else if (S.loopLatched && !S.sessionView) {

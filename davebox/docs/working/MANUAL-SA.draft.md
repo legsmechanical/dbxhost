@@ -2718,12 +2718,25 @@ Press [Shift] + [Note/Session] from either view's overview to open it. Press [No
 - [Play] starts from the selected section. [Shift] + [Play] restarts from it while playing. [Play] in Session View or Track View still plays your clips as usual.
 - Tap a step while the song plays to jump to that section at the next bar. Holding a step to assign it still works while playing.
 - Every section starts its clips from the top, even when the next section uses the same clip. A clip longer than its section does not play its tail.
-- A section lasts its scene's length: the longest clip in the scene, rounded up to bars.
+- By default a section lasts as long as the longest clip in its scene, rounded up to bars.
 - A track on an empty clip plays nothing for that section.
 - A note longer than its section keeps ringing into the next one and ends when its own length is up, even if the track plays nothing there. If the next section plays the same note, the old one ends as the new one starts. A note under a SEQ ARP ends at the section change, because the arp restarts with the section.
 - Jumping to a section, stopping, or launching or stopping that track's clip by hand ends a note that is ringing over.
 - The song stops the transport at its end. It keeps playing if you leave Song Mode for Track View or Session View.
 - Launching or stopping a clip by hand during the song changes that track only until the next section starts.
+
+**Looping part of the song**
+
+- Hold [Loop], tap the first section and then the last, and release. One tap loops that one section. Playback then wraps from the end of the range to its start.
+- Sections outside the loop show dim blue, and [Loop] is lit while the loop is on.
+- Tap [Loop] to turn it off or on again; the range is kept.
+- [Delete] + [Loop] clears it.
+
+**Section and scene length**
+
+- Hold a step and turn the first knob to set that section's length in bars.
+- Hold a side button and turn the first knob to set that scene's length for every section using it.
+- A section's own length wins over its scene's. Turning below 1 bar returns to AUTO: the scene's length, or its longest clip.
 
 **Editing sections**
 
