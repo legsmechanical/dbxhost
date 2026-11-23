@@ -89,7 +89,7 @@ static void test_replace_and_undo(void) {
 static void test_clears_aftertouch_automation(void) {
     hx_t *h = hx_create(NULL);
     seq8_instance_t *inst = (seq8_instance_t *)h->inst;
-    at_auto_t *at = &inst->tracks[1].clip_at_auto[2];
+    at_auto_t *at = at_w(inst, &inst->tracks[1], 2);
     at->count[0] = 5; at->pitch[0] = 60;
     hx_set_param(h, "t1_c2_import", "0 1 16|a 0 60 100 24");
     HX_ASSERT(at->count[0] == 0 && at->pitch[0] == AT_LANE_FREE, "the import left the clip's aftertouch automation");

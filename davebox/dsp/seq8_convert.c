@@ -130,7 +130,7 @@ static void convert_track_melodic_to_drum(seq8_instance_t *inst, int t) {
     /* The melodic clips' AFTERTOUCH automation goes with their notes: the
      * render path evaluates clip_at_auto on drum tracks too, so it would play
      * pressure curves for notes that no longer exist. */
-    FOR_LIVE_CLIPS(inst, c) at_auto_reset(&tr->clip_at_auto[c]);
+    FOR_LIVE_CLIPS(inst, c) at_clear(tr, c);
 
     tr->pad_mode = PAD_MODE_DRUM;
 
@@ -262,7 +262,7 @@ static void convert_track_to_conduct(seq8_instance_t *inst, int t) {
      * (notes[], steps[], step_iter, step_random) is left untouched. */
     FOR_LIVE_CLIPS(inst, c) {
         clip_pfx_params_init(&tr->clips[c].pfx_params);
-        at_auto_reset(&tr->clip_at_auto[c]);
+        at_clear(tr, c);
     }
     memset(tr->at_last_sent, 0xFF, AT_MAX_LANES);
     tr->at_last_clip = 0xFF;
@@ -334,7 +334,7 @@ static void convert_track_to_sampled(seq8_instance_t *inst, int t, uint8_t pm) {
         convert_track_drum_to_melodic(inst, t);
     FOR_LIVE_CLIPS(inst, c) {
         clip_pfx_params_init(&tr->clips[c].pfx_params);
-        at_auto_reset(&tr->clip_at_auto[c]);
+        at_clear(tr, c);
     }
     convert_wipe_all_notes(inst, t);
     memset(tr->at_last_sent, 0xFF, AT_MAX_LANES);

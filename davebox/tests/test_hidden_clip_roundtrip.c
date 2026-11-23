@@ -14,7 +14,7 @@ int main(void) {
     HX_ASSERT(s8_has(inst, 2, C, 5, 64), "the clip keys reach a hidden row");
     HX_ASSERT(inst->tracks[2].clips[C].length == 32, "length");
     /* aftertouch + automation on that row, a drum clip on another track */
-    at_auto_t *a = &inst->tracks[2].clip_at_auto[C];
+    at_auto_t *a = at_w(inst, &inst->tracks[2], C);
     a->pitch[0] = 64; a->count[0] = 1; a->ticks[0][0] = 48; a->vals[0][0] = 90;
     hx_set_param(h, "t2_pa_set", "19 2:synth:p0 0 5000");
     HX_ASSERT(pa_find(inst, 2, C, pa_target_id(inst, "2:synth:p0")), "automation on a hidden row");
@@ -37,7 +37,8 @@ int main(void) {
     HX_ASSERT(in2->song.count == 3 && in2->song.sec[2].uniq == 3, "the section keeps its row");
     HX_ASSERT(s8_has(in2, 2, C, 5, 64), "the note came back");
     HX_ASSERT(in2->tracks[2].clips[C].length == 32, "the length came back");
-    HX_ASSERT(in2->tracks[2].clip_at_auto[C].count[0] == 1 && in2->tracks[2].clip_at_auto[C].vals[0][0] == 90,
+    HX_ASSERT(in2->at_owned == 1, "a load makes an aftertouch block only for the clip that has pressure");
+    HX_ASSERT(at_r(&in2->tracks[2], C)->count[0] == 1 && at_r(&in2->tracks[2], C)->vals[0][0] == 90,
               "the aftertouch came back");
     HX_ASSERT(pa_find(in2, 2, C, pa_target_id(in2, "2:synth:p0")), "the automation came back");
     HX_ASSERT(in2->tracks[5].drum_clips[C], "the drum row came back");
@@ -76,7 +77,7 @@ int main(void) {
       song_load_blob(in2, plain);
       HX_ASSERT(in2->song.count == 0, "song gone");
       HX_ASSERT(in2->tracks[2].clips[C].note_count == 0, "the old project's hidden notes survived");
-      HX_ASSERT(in2->tracks[2].clip_at_auto[C].count[0] == 0, "and its aftertouch");
+      HX_ASSERT(at_r(&in2->tracks[2], C)->count[0] == 0, "and its aftertouch");
       HX_ASSERT(in2->tracks[2].active_clip < NUM_CLIPS, "the active clip was left on a dead row"); }
 
     /* a track left on a row the song no longer owns goes back to the grid */

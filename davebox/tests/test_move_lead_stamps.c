@@ -94,7 +94,7 @@ static int aftertouch(int lead_off, int t, int poly) {
     hx_set_param(h, k, poly ? "60 100 1" : "60 100 2");
     int got = -1;
     if (poly) {
-        const at_auto_t *a = &tr->clip_at_auto[tr->active_clip];
+        const at_auto_t *a = at_r(tr, tr->active_clip);
         for (int l = 0; l < AT_MAX_LANES; l++)
             if (a->pitch[l] == 60 && a->count[l]) got = a->ticks[l][a->count[l] - 1];
     } else {

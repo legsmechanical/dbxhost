@@ -181,7 +181,7 @@ static int sp_track_clip(sp_ctx_t *cx) {
                  * its pad-pressure lanes here, its parameter automation by the
                  * `pa_clear` the UI queues right behind this key — both after
                  * the snapshot above, so one Undo brings them back. */
-                at_auto_reset(&tr->clip_at_auto[cidx]);
+                at_clear(tr, cidx);
                 memset(tr->at_last_sent, 0xFF, AT_MAX_LANES);
                 if (is_active) { silence_track_notes_v2(inst, tr); pfx_sync_from_clip(tr); }
                 if (flags & 1) clip_wipe_notes(cl);
@@ -825,7 +825,7 @@ static int sp_track_clip(sp_ctx_t *cx) {
             memset(cl->notes, 0, sizeof(cl->notes));
             cl->occ_dirty = 1;
             /* Clip clear also removes the clip's aftertouch automation. */
-            at_auto_reset(&tr->clip_at_auto[cidx]);
+            at_clear(tr, cidx);
             memset(tr->at_last_sent, 0xFF, AT_MAX_LANES);
             /* An Audio clip keeps its sample and settings: only the sequence
              * goes (Shift + Delete, `_hard_reset`, takes the sample too). */
@@ -874,7 +874,7 @@ static int sp_track_clip(sp_ctx_t *cx) {
             memset(cl->notes, 0, sizeof(cl->notes));
             cl->occ_dirty = 1;
             /* Clip clear also removes the clip's aftertouch automation. */
-            at_auto_reset(&tr->clip_at_auto[cidx]);
+            at_clear(tr, cidx);
             memset(tr->at_last_sent, 0xFF, AT_MAX_LANES);
             silence_track_notes_v2(inst, tr);
             pfx_sync_from_clip(tr);
@@ -892,7 +892,7 @@ static int sp_track_clip(sp_ctx_t *cx) {
             silence_track_notes_v2(inst, tr);
             clip_init(cl);
             if (tr->pad_mode == PAD_MODE_AUDIO) au_clip_reset(inst, tidx, cidx);   /* its sample and every setting go too */
-            at_auto_reset(&tr->clip_at_auto[cidx]);
+            at_clear(tr, cidx);
             if ((int)tr->active_clip == cidx)
                 pfx_sync_from_clip(tr);
             tr->rec_pending_count = 0;
@@ -905,7 +905,7 @@ static int sp_track_clip(sp_ctx_t *cx) {
         if (!strncmp(p, "_at_clear", 9) && p[9] == '\0') {
             /* tN_cC_at_clear — wipe this clip's pad-pressure aftertouch automation. */
             undo_begin_single(inst, tidx, cidx);
-            at_auto_reset(&tr->clip_at_auto[cidx]);
+            at_clear(tr, cidx);
             memset(tr->at_last_sent, 0xFF, AT_MAX_LANES);
             inst->state_dirty = 1;
             return 1;

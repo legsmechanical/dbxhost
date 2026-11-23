@@ -893,7 +893,7 @@ int main(void) {
 
         /* _at_clear: wipes this clip's aftertouch automation (count + lane pitch). */
         {
-            at_auto_t *at = &mt->clip_at_auto[14];
+            at_auto_t *at = at_w(inst, mt, 14);
             at->count[0] = 5; at->pitch[0] = 60;
             hx_set_param(h, "t4_c14_at_clear", "1");
             HX_ASSERT(at->count[0] == 0, "_at_clear: count zeroed");

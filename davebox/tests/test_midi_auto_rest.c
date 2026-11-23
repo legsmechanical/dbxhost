@@ -71,7 +71,7 @@ int main(void) {
     /* Recorded pad pressure (poly aftertouch on key 67) goes back to 0 on Stop. */
     {
         seq8_track_t *m = &I->tracks[1];
-        at_auto_t *a = &m->clip_at_auto[2];
+        at_auto_t *a = at_w(I, m, 2);
         a->pitch[0] = 67; a->count[0] = 2;
         a->ticks[0][0] = 0; a->vals[0][0] = 90;
         a->ticks[0][1] = 300; a->vals[0][1] = 90;

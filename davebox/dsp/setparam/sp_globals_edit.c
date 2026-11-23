@@ -70,7 +70,7 @@ static int sp_globals_edit(sp_ctx_t *cx) {
             clip_migrate_to_notes(dst);
             clip_copy_cond_fields(dst, src);
             clip_copy_program(dst, src);
-            inst->tracks[dstT].clip_at_auto[dstC] = inst->tracks[srcT].clip_at_auto[srcC];
+            at_put(inst, &inst->tracks[dstT], dstC, at_r(&inst->tracks[srcT], srcC));
             pa_copy_clip(inst, srcT, srcC, dstT, dstC);
             if (inst->tracks[srcT].pad_mode == PAD_MODE_AUDIO) au_copy_clip(inst, srcT, srcC, dstT, dstC, 0);
             if ((int)inst->tracks[dstT].active_clip == dstC)
@@ -124,7 +124,7 @@ static int sp_globals_edit(sp_ctx_t *cx) {
             clip_copy_program(dst, src);
             pa_copy_clip(inst, t, srcRow, t, dstRow);
             if (inst->tracks[t].pad_mode == PAD_MODE_AUDIO) au_copy_clip(inst, t, srcRow, t, dstRow, 0);
-            inst->tracks[t].clip_at_auto[dstRow] = inst->tracks[t].clip_at_auto[srcRow];
+            at_put(inst, &inst->tracks[t], dstRow, at_r(&inst->tracks[t], srcRow));
             if ((int)inst->tracks[t].active_clip == dstRow)
                 pfx_sync_from_clip(&inst->tracks[t]);
         }
@@ -205,11 +205,11 @@ static int sp_globals_edit(sp_ctx_t *cx) {
             clip_copy_program(dst, src);
             pa_move_clip(inst, srcT, srcC, dstT, dstC);
             if (srcTr->pad_mode == PAD_MODE_AUDIO) au_copy_clip(inst, srcT, srcC, dstT, dstC, 1);
-            dstTr->clip_at_auto[dstC] = srcTr->clip_at_auto[srcC];
+            at_put(inst, dstTr, dstC, at_r(srcTr, srcC));
             if ((int)dstTr->active_clip == dstC) pfx_sync_from_clip(dstTr);
             silence_track_notes_v2(inst, srcTr);
             clip_init(src);
-            at_auto_reset(&srcTr->clip_at_auto[srcC]);
+            at_clear(srcTr, srcC);
             if ((int)srcTr->active_clip == srcC) pfx_sync_from_clip(srcTr);
             srcTr->rec_pending_count = 0;
             srcTr->recording = 0;
@@ -263,11 +263,11 @@ static int sp_globals_edit(sp_ctx_t *cx) {
             clip_copy_program(dst, src);
             pa_move_clip(inst, t, srcRow, t, dstRow);
             if (tr->pad_mode == PAD_MODE_AUDIO) au_copy_clip(inst, t, srcRow, t, dstRow, 1);
-            tr->clip_at_auto[dstRow] = tr->clip_at_auto[srcRow];
+            at_put(inst, tr, dstRow, at_r(tr, srcRow));
             if ((int)tr->active_clip == dstRow) pfx_sync_from_clip(tr);
             silence_track_notes_v2(inst, tr);
             clip_init(src);
-            at_auto_reset(&tr->clip_at_auto[srcRow]);
+            at_clear(tr, srcRow);
             if ((int)tr->active_clip == srcRow) pfx_sync_from_clip(tr);
             tr->rec_pending_count = 0;
             tr->recording = 0;
@@ -332,7 +332,7 @@ static int sp_globals_edit(sp_ctx_t *cx) {
              * lanes under the new notes). The pads' aftertouch too. A lane on
              * another track's module parameter the destination cannot play is
              * cleared by the UI afterwards (automationCarryFilter). */
-            inst->tracks[dstT].clip_at_auto[dstC] = inst->tracks[srcT].clip_at_auto[srcC];
+            at_put(inst, &inst->tracks[dstT], dstC, at_r(&inst->tracks[srcT], srcC));
             pa_copy_clip(inst, srcT, srcC, dstT, dstC);
             if (dstC == (int)inst->tracks[dstT].active_clip)
                 pfx_sync_from_clip(&inst->tracks[dstT]);
@@ -375,8 +375,8 @@ static int sp_globals_edit(sp_ctx_t *cx) {
             drum_clip_reset_to_grid(inst, src, TICKS_PER_STEP, SEQ_STEPS_DEFAULT);
             /* The automation MOVES with the notes: onto the destination, off the
              * emptied source (it used to stay there, playing on no notes). */
-            dstTr->clip_at_auto[dstC] = srcTr->clip_at_auto[srcC];
-            at_auto_reset(&srcTr->clip_at_auto[srcC]);
+            at_put(inst, dstTr, dstC, at_r(srcTr, srcC));
+            at_clear(srcTr, srcC);
             pa_move_clip(inst, srcT, srcC, dstT, dstC);
             if (dstC == (int)dstTr->active_clip)
                 pfx_sync_from_clip(dstTr);
@@ -540,7 +540,7 @@ static int sp_globals_edit(sp_ctx_t *cx) {
             memcpy(&inst->redo_clips[i], &inst->tracks[t].clips[c], sizeof(clip_t));
             pa_undo_capture(inst, inst->redo_pa[i], &inst->redo_pa_count[i],
                             &inst->redo_pa_partial[i], t, c);
-            memcpy(&inst->redo_auto_at[i], &inst->tracks[t].clip_at_auto[c], sizeof(at_auto_t));
+            memcpy(&inst->redo_auto_at[i], at_r(&inst->tracks[t], c), sizeof(at_auto_t));
             au_undo_snap(inst, &inst->redo_au[i], &inst->redo_au_on[i], t, c);
         }
         inst->redo_slc_t = -1;
@@ -560,7 +560,7 @@ static int sp_globals_edit(sp_ctx_t *cx) {
                             (uint8_t)(inst->undo_pa_partial[i] ||
                                       pa_undo_any_partial(inst->undo_pa_partial,
                                                           (int)inst->undo_clip_count)), t, c);
-            memcpy(&inst->tracks[t].clip_at_auto[c], &inst->undo_auto_at[i], sizeof(at_auto_t));
+            at_put(inst, &inst->tracks[t], c, &inst->undo_auto_at[i]);
             au_undo_restore(inst, &inst->undo_au[i], inst->undo_au_on[i], t, c);
             if ((int)inst->tracks[t].active_clip == c)
                 memset(inst->tracks[t].at_last_sent, 0xFF, AT_MAX_LANES);
@@ -691,7 +691,7 @@ static int sp_globals_edit(sp_ctx_t *cx) {
             memcpy(&inst->undo_clips[i], &inst->tracks[t].clips[c], sizeof(clip_t));
             pa_undo_capture(inst, inst->undo_pa[i], &inst->undo_pa_count[i],
                             &inst->undo_pa_partial[i], t, c);
-            memcpy(&inst->undo_auto_at[i], &inst->tracks[t].clip_at_auto[c], sizeof(at_auto_t));
+            memcpy(&inst->undo_auto_at[i], at_r(&inst->tracks[t], c), sizeof(at_auto_t));
             au_undo_snap(inst, &inst->undo_au[i], &inst->undo_au_on[i], t, c);
         }
         inst->undo_slc_t = -1;
@@ -708,7 +708,7 @@ static int sp_globals_edit(sp_ctx_t *cx) {
                             (uint8_t)(inst->redo_pa_partial[i] ||
                                       pa_undo_any_partial(inst->redo_pa_partial,
                                                           (int)inst->redo_clip_count)), t, c);
-            memcpy(&inst->tracks[t].clip_at_auto[c], &inst->redo_auto_at[i], sizeof(at_auto_t));
+            at_put(inst, &inst->tracks[t], c, &inst->redo_auto_at[i]);
             au_undo_restore(inst, &inst->redo_au[i], inst->redo_au_on[i], t, c);
             if ((int)inst->tracks[t].active_clip == c)
                 memset(inst->tracks[t].at_last_sent, 0xFF, AT_MAX_LANES);

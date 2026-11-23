@@ -1361,7 +1361,7 @@ static void render_block_body(void *instance, int16_t *out_lr, int frames) {
                  * independent of the live AftTch toggle — recorded AT always
                  * plays). Per-lane emit-on-change; cache reset on clip change. */
                 {
-                    at_auto_t *_at = &tr->clip_at_auto[tr->active_clip];
+                    const at_auto_t *_at = at_r(tr, tr->active_clip);
                     if (tr->at_last_clip != tr->active_clip) {
                         at_auto_release(tr);   /* the old clip's pressure back to 0 */
                         tr->at_last_clip = tr->active_clip;

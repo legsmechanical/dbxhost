@@ -297,7 +297,7 @@ static int sp_globals_state(sp_ctx_t *cx) {
                  * points don't accumulate (the loader appends) across set
                  * switches. */
                 for (c2 = 0; c2 < NUM_CLIPS; c2++)
-                    at_auto_reset(&tr2->clip_at_auto[c2]);
+                    at_clear(tr2, c2);
                 memset(tr2->at_last_sent, 0xFF, AT_MAX_LANES);
                 drum_clips_reset(tr2);  /* clear-and-keep: snapshot may read concurrently */
                 drum_track_init(tr2, t2);

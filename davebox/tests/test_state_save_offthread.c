@@ -608,7 +608,7 @@ int main(void) {
         SAME_AS_FULL("a drum lane's note_count", dc->note_count = 0xFFFF, dc->note_count = MAX_NOTES_PER_CLIP);
         dc->note_count = 0;
 
-        at_auto_t *at = &inst->tracks[1].clip_at_auto[0];
+        at_auto_t *at = at_w(inst, &inst->tracks[1], 0);
         at->pitch[0] = 60;
         SAME_AS_FULL("an aftertouch lane's count", at->count[0] = 0xFFFF, at->count[0] = AT_MAX_POINTS);
         at->count[0] = 0; at->pitch[0] = AT_LANE_FREE;

@@ -910,7 +910,7 @@ static void seq8_serialize_body(seq8_instance_t *inst, FILE *fp, int off_thread)
     { int _ta, _ca2, _la, _ia;
       for (_ta = 0; _ta < NUM_TRACKS; _ta++)
           FOR_LIVE_CLIPS(inst, _ca2) {
-              const at_auto_t *_ata = &inst->tracks[_ta].clip_at_auto[_ca2];
+              const at_auto_t *_ata = at_r(&inst->tracks[_ta], _ca2);
               for (_la = 0; _la < AT_MAX_LANES; _la++) {
                   int _nat = __atomic_load_n(&_ata->count[_la], __ATOMIC_RELAXED);
                   if (_nat > AT_MAX_POINTS) _nat = AT_MAX_POINTS;
@@ -1426,7 +1426,7 @@ static void seq8_load_state(seq8_instance_t *inst) {
     { int _rt, _rc;
       for (_rt = 0; _rt < NUM_TRACKS; _rt++)
           for (_rc = 0; _rc < NUM_CLIPS; _rc++)
-              at_auto_reset(&inst->tracks[_rt].clip_at_auto[_rc]);
+              at_clear(&inst->tracks[_rt], _rc);
     }
 
     int t, c;
@@ -1756,7 +1756,7 @@ static void seq8_load_state(seq8_instance_t *inst) {
       char _ats[40];
       for (_ta = 0; _ta < NUM_TRACKS; _ta++)
           FOR_LIVE_CLIPS(inst, _ca2) {
-              at_auto_t *_ata = &inst->tracks[_ta].clip_at_auto[_ca2];
+              at_auto_t *_ata = NULL;   /* its block is made by the first lane found */
               for (_la = 0; _la < AT_MAX_LANES; _la++) {
                   kb(_ats, "t", _ta, "c", _ca2, "at", _la, NULL);
                   const char *_qp = json_str_at(buf, _ats);
@@ -1765,6 +1765,8 @@ static void seq8_load_state(seq8_instance_t *inst) {
                   while (*_qp >= '0' && *_qp <= '9') _pp = _pp * 10 + (*_qp++ - '0');
                   if (*_qp != '|') continue;
                   _qp++;
+                  if (!_ata) _ata = at_w(inst, &inst->tracks[_ta], _ca2);
+                  if (!_ata) continue;
                   _ata->pitch[_la] = (uint8_t)clamp_i(_pp, 0, 255);
                   _ata->count[_la] = 0;
                   while (*_qp && *_qp != '"' && _ata->count[_la] < AT_MAX_POINTS) {

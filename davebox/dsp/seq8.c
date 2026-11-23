@@ -611,6 +611,8 @@ static const uint8_t DRUM_INQ_TICKS[9] = { 0, 6, 12, 24, 16, 48, 32, 96, 64 };
 #define AT_MAX_POINTS  512    /* breakpoints per lane (1/32-snapped → 16 bars) */
 #define AT_LANE_FREE   254
 #define AT_LANE_CHAN   255
+#define AT_RING        16     /* power of two */
+#define AT_SPARE_TARGET 8     /* one spare per track, ready before it is needed */
 typedef struct {
     uint8_t  pitch[AT_MAX_LANES];
     uint16_t count[AT_MAX_LANES];
@@ -653,6 +655,7 @@ typedef struct {
 /* Forward decl: at_auto_reset is used in create_instance + seq8_load_state, both
  * defined above the helper bodies. */
 static void at_auto_reset(at_auto_t *a);
+static int at_auto_has_data(const at_auto_t *a);
 
 typedef struct {
     /* Live params mirrored from clip_pfx_params_t via pfx_apply_params */
@@ -1291,8 +1294,10 @@ typedef struct {
     /* Pending sync flags (runtime, not persisted): repeat waits for InQ boundary */
     uint8_t  drum_repeat_pending;
     uint32_t drum_repeat2_pending;  /* bitmask: bit l = lane l pending InQ sync */
-    /* Per-clip pad-pressure aftertouch automation (melodic clips; persisted) */
-    at_auto_t clip_at_auto[CLIP_SLOTS];
+    /* Per-clip pad-pressure aftertouch automation (melodic clips; persisted).
+     * NULL = none recorded: read through at_r(), write through at_w(). A block
+     * stays with its clip once made; the save worker may be reading it. */
+    at_auto_t *clip_at_auto[CLIP_SLOTS];
     /* Last AT value sent per lane slot during playback; 0xFF = force resend.
      * Indexed by lane slot of the currently-playing clip; reset on play + clip change. */
     uint8_t   at_last_sent[AT_MAX_LANES];
@@ -2296,6 +2301,13 @@ typedef struct {
     uint8_t     lane_feeder_started;
     uint8_t     lane_feeder_run;
     uint8_t     lane_pump_inline;                 /* no feeder: lane_pool_pump runs before each block */
+    /* Aftertouch blocks, the same arrangement as the lane pool: the feeder
+     * makes and pre-faults them, the SPI thread takes them from the ring. */
+    struct at_blk *at_ring[AT_RING];
+    uint32_t    at_ring_head, at_ring_tail;       /* head: feeder writes; tail: SPI thread */
+    struct at_blk *at_all;                        /* every block taken */
+    uint32_t    at_owned;                         /* blocks in at_all (diagnostic) */
+    uint32_t    at_rt_allocs;                     /* get_param at_rt_allocs: at_take found no spare and callocd inline */
     song_t      song;                             /* Song mode: sections, lengths, loop (seq8_song.c) */
 } seq8_instance_t;
 
@@ -2517,9 +2529,131 @@ static lane_blk_t *lane_blk_make(void) {
     return b;
 }
 
+/* ---- Aftertouch storage: a block only for a clip that has pressure ---- */
+typedef struct at_blk {
+    at_auto_t      at;          /* first: a clip's pointer is the block's */
+    struct at_blk *all_next;
+} at_blk_t;
+
+static const at_auto_t *g_at_empty;   /* every clip without a block reads this */
+
+static int at_empty_init(void) {
+    at_auto_t *a = NULL;
+    size_t sz = sizeof(at_auto_t);
+    if (g_at_empty) return 1;
+#ifdef SEQ8_TESTING
+    {   /* read-only in tests: a write through at_r() faults */
+        long pg = sysconf(_SC_PAGESIZE);
+        void *mem = NULL;
+        if (pg <= 0) pg = 4096;
+        sz = (sz + (size_t)pg - 1) / (size_t)pg * (size_t)pg;
+        if (posix_memalign(&mem, (size_t)pg, sz) != 0) return 0;
+        a = (at_auto_t *)mem;
+    }
+#else
+    a = (at_auto_t *)malloc(sz);
+    if (!a) return 0;
+#endif
+    at_auto_reset(a);
+#ifdef SEQ8_TESTING
+    mprotect(a, sz, PROT_READ);
+#endif
+    g_at_empty = a;
+    return 1;
+}
+
+/* Any thread: what clip c holds. Never NULL. */
+static inline const at_auto_t *at_r(const seq8_track_t *tr, int c) {
+    const at_auto_t *a = __atomic_load_n(&tr->clip_at_auto[c], __ATOMIC_ACQUIRE);
+    return a ? a : g_at_empty;
+}
+
+/* NON-RT: one pre-faulted, reset block. */
+static at_blk_t *at_blk_make(void) {
+    at_blk_t *b = (at_blk_t *)calloc(1, sizeof(at_blk_t));
+    if (b) at_auto_reset(&b->at);   /* writes every page */
+    return b;
+}
+
+static void at_pool_refill(seq8_instance_t *inst) {
+    for (;;) {
+        uint32_t h = inst->at_ring_head;
+        uint32_t t = __atomic_load_n(&inst->at_ring_tail, __ATOMIC_ACQUIRE);
+        at_blk_t *b;
+        if (h - t >= AT_SPARE_TARGET) return;
+        b = at_blk_make();
+        if (!b) return;
+        inst->at_ring[h & (AT_RING - 1)] = b;
+        __atomic_store_n(&inst->at_ring_head, h + 1, __ATOMIC_RELEASE);
+    }
+}
+
+static at_blk_t *at_ring_pop(seq8_instance_t *inst) {
+    uint32_t t = inst->at_ring_tail;
+    at_blk_t *b;
+    if (t == __atomic_load_n(&inst->at_ring_head, __ATOMIC_ACQUIRE)) return NULL;
+    b = inst->at_ring[t & (AT_RING - 1)];
+    __atomic_store_n(&inst->at_ring_tail, t + 1, __ATOMIC_RELEASE);
+    return b;
+}
+
+static at_auto_t *at_attach(seq8_instance_t *inst, seq8_track_t *tr, int c, at_blk_t *b) {
+    b->all_next = inst->at_all;
+    inst->at_all = b;
+    inst->at_owned++;
+    __atomic_store_n(&tr->clip_at_auto[c], &b->at, __ATOMIC_RELEASE);
+    return &b->at;
+}
+
+/* An edit or a load: clip c's own block, made inline (and counted) if no spare
+ * is ready, because dropping the user's data is worse than one late block. */
+static at_auto_t *at_w(seq8_instance_t *inst, seq8_track_t *tr, int c) {
+    at_blk_t *b;
+    if (tr->clip_at_auto[c]) return tr->clip_at_auto[c];
+    b = at_ring_pop(inst);
+    if (!b) {
+        b = at_blk_make();
+        if (!b) return NULL;
+        inst->at_rt_allocs++;
+    }
+    return at_attach(inst, tr, c, b);
+}
+
+/* Live recording: the ring only, never calloc. NULL = this point is skipped. */
+static at_auto_t *at_w_pool(seq8_instance_t *inst, seq8_track_t *tr, int c) {
+    at_blk_t *b;
+    if (tr->clip_at_auto[c]) return tr->clip_at_auto[c];
+    b = at_ring_pop(inst);
+    return b ? at_attach(inst, tr, c, b) : NULL;
+}
+
+static void at_clear(seq8_track_t *tr, int c) {
+    if (tr->clip_at_auto[c]) at_auto_reset(tr->clip_at_auto[c]);
+}
+
+/* Clip c becomes a copy of src. An empty src takes no block. */
+static void at_put(seq8_instance_t *inst, seq8_track_t *tr, int c, const at_auto_t *src) {
+    at_auto_t *d;
+    if (!at_auto_has_data(src)) { at_clear(tr, c); return; }
+    d = at_w(inst, tr, c);
+    if (d && d != src) memcpy(d, src, sizeof(at_auto_t));
+}
+
+static void at_pool_shutdown(seq8_instance_t *inst) {
+    at_blk_t *b, *n;
+    uint32_t k;
+    for (k = inst->at_ring_tail; k != inst->at_ring_head; k++)
+        free(inst->at_ring[k & (AT_RING - 1)]);
+    inst->at_ring_tail = inst->at_ring_head;
+    for (b = inst->at_all; b; b = n) { n = b->all_next; free(b); }
+    inst->at_all = NULL;
+    inst->at_owned = 0;
+}
+
 /* NON-RT, the ring's ONE producer (the feeder thread, or lane_pool_pump when
  * there is no feeder): top the ring up to LANE_SPARE_TARGET. */
 static void lane_pool_refill(seq8_instance_t *inst) {
+    at_pool_refill(inst);
     for (;;) {
         uint32_t h = inst->lane_ring_head;
         uint32_t t = __atomic_load_n(&inst->lane_ring_tail, __ATOMIC_ACQUIRE);
@@ -2616,6 +2750,7 @@ static void lane_pool_shutdown(seq8_instance_t *inst) {
     lane_blk_t *b, *n;
     uint32_t k;
     lane_feeder_stop(inst);
+    at_pool_shutdown(inst);
     for (k = inst->lane_ring_tail; k != inst->lane_ring_head; k++)
         free(inst->lane_ring[k & (LANE_RING - 1)]);
     inst->lane_ring_tail = inst->lane_ring_head;
@@ -8283,7 +8418,7 @@ static void *create_instance(const char *module_dir, const char *json_defaults) 
     g_inst = inst;
     inst->offline = json_defaults && strstr(json_defaults, "\"offline\"") != NULL;
     au_init(inst);                 /* audio clips' defaults + the sample loader thread */
-    if (!drum_empty_init()) { au_shutdown(inst); free(inst); g_inst = NULL; return NULL; }
+    if (!drum_empty_init() || !at_empty_init()) { au_shutdown(inst); free(inst); g_inst = NULL; return NULL; }
     lane_pool_init(inst);          /* lazy drum lanes: pre-filled pool + its feeder thread */
     inst->undo_slc_t = inst->redo_slc_t = -1;
     memset(inst->amute_tgt, -1, sizeof inst->amute_tgt);   /* nothing asserted yet */
@@ -8370,10 +8505,8 @@ static void *create_instance(const char *module_dir, const char *json_defaults) 
         tarp_init_defaults(&inst->tracks[t]);
         drum_repeat_init_defaults(&inst->tracks[t]);
         inst->tracks[t].drum_repeat_sync = 1;
-        /* AT automation: free all lanes (pitch=254; a zeroed pitch would alias
-         * note 0). at_last_clip=0xFF forces a playback cache reset on first tick. */
-        for (c = 0; c < CLIP_SLOTS; c++)
-            at_auto_reset(&inst->tracks[t].clip_at_auto[c]);
+        /* AT automation: no block = no lanes (at_r reads the shared blank).
+         * at_last_clip=0xFF forces a playback cache reset on first tick. */
         memset(inst->tracks[t].at_last_sent, 0xFF, AT_MAX_LANES);
         inst->tracks[t].at_last_clip = 0xFF;
         inst->tracks[t].pfx.looper_on = 1;
@@ -9215,7 +9348,7 @@ static void undo_begin_single(seq8_instance_t *inst, int t, int c) {
     memcpy(&inst->undo_clips[0], &inst->tracks[t].clips[c], sizeof(clip_t));
     pa_undo_capture(inst, inst->undo_pa[0], &inst->undo_pa_count[0],
                     &inst->undo_pa_partial[0], t, c);
-    memcpy(&inst->undo_auto_at[0], &inst->tracks[t].clip_at_auto[c], sizeof(at_auto_t));
+    memcpy(&inst->undo_auto_at[0], at_r(&inst->tracks[t], c), sizeof(at_auto_t));
     au_undo_snap(inst, &inst->undo_au[0], &inst->undo_au_on[0], t, c);
     inst->undo_valid = 1;
     inst->flat_state = 0;            /* a new step: Flatten's goes */
@@ -9342,7 +9475,7 @@ static void undo_begin_row(seq8_instance_t *inst, int row_c) {
         memcpy(&inst->undo_clips[t], &inst->tracks[t].clips[row_c], sizeof(clip_t));
         pa_undo_capture(inst, inst->undo_pa[t], &inst->undo_pa_count[t],
                         &inst->undo_pa_partial[t], t, row_c);
-        memcpy(&inst->undo_auto_at[t], &inst->tracks[t].clip_at_auto[row_c], sizeof(at_auto_t));
+        memcpy(&inst->undo_auto_at[t], at_r(&inst->tracks[t], row_c), sizeof(at_auto_t));
         au_undo_snap(inst, &inst->undo_au[t], &inst->undo_au_on[t], t, row_c);
     }
     inst->undo_valid = 1;
@@ -9364,14 +9497,14 @@ static void undo_begin_clip_pair(seq8_instance_t *inst, int srcT, int srcC, int 
     memcpy(&inst->undo_clips[0], &inst->tracks[srcT].clips[srcC], sizeof(clip_t));
     pa_undo_capture(inst, inst->undo_pa[0], &inst->undo_pa_count[0],
                     &inst->undo_pa_partial[0], srcT, srcC);
-    memcpy(&inst->undo_auto_at[0], &inst->tracks[srcT].clip_at_auto[srcC], sizeof(at_auto_t));
+    memcpy(&inst->undo_auto_at[0], at_r(&inst->tracks[srcT], srcC), sizeof(at_auto_t));
     au_undo_snap(inst, &inst->undo_au[0], &inst->undo_au_on[0], srcT, srcC);
     inst->undo_clip_tracks[1]  = (uint8_t)dstT;
     inst->undo_clip_indices[1] = (uint8_t)dstC;
     memcpy(&inst->undo_clips[1], &inst->tracks[dstT].clips[dstC], sizeof(clip_t));
     pa_undo_capture(inst, inst->undo_pa[1], &inst->undo_pa_count[1],
                     &inst->undo_pa_partial[1], dstT, dstC);
-    memcpy(&inst->undo_auto_at[1], &inst->tracks[dstT].clip_at_auto[dstC], sizeof(at_auto_t));
+    memcpy(&inst->undo_auto_at[1], at_r(&inst->tracks[dstT], dstC), sizeof(at_auto_t));
     au_undo_snap(inst, &inst->undo_au[1], &inst->undo_au_on[1], dstT, dstC);
     inst->undo_valid = 1;
     inst->flat_state = 0;            /* a new step: Flatten's goes */
@@ -9394,7 +9527,7 @@ static void undo_begin_track_clips(seq8_instance_t *inst, int t, const uint8_t *
         memcpy(&inst->undo_clips[i], &inst->tracks[t].clips[c], sizeof(clip_t));
         pa_undo_capture(inst, inst->undo_pa[i], &inst->undo_pa_count[i],
                         &inst->undo_pa_partial[i], t, c);
-        memcpy(&inst->undo_auto_at[i], &inst->tracks[t].clip_at_auto[c], sizeof(at_auto_t));
+        memcpy(&inst->undo_auto_at[i], at_r(&inst->tracks[t], c), sizeof(at_auto_t));
         au_undo_snap(inst, &inst->undo_au[i], &inst->undo_au_on[i], t, c);
     }
     inst->undo_valid = 1;
@@ -9431,14 +9564,14 @@ static void undo_begin_row_pair(seq8_instance_t *inst, int srcRow, int dstRow) {
         memcpy(&inst->undo_clips[t], &inst->tracks[t].clips[srcRow], sizeof(clip_t));
         pa_undo_capture(inst, inst->undo_pa[t], &inst->undo_pa_count[t],
                         &inst->undo_pa_partial[t], t, srcRow);
-        memcpy(&inst->undo_auto_at[t], &inst->tracks[t].clip_at_auto[srcRow], sizeof(at_auto_t));
+        memcpy(&inst->undo_auto_at[t], at_r(&inst->tracks[t], srcRow), sizeof(at_auto_t));
         au_undo_snap(inst, &inst->undo_au[t], &inst->undo_au_on[t], t, srcRow);
         inst->undo_clip_tracks[t + NUM_TRACKS]  = (uint8_t)t;
         inst->undo_clip_indices[t + NUM_TRACKS] = (uint8_t)dstRow;
         memcpy(&inst->undo_clips[t + NUM_TRACKS], &inst->tracks[t].clips[dstRow], sizeof(clip_t));
         pa_undo_capture(inst, inst->undo_pa[t + NUM_TRACKS], &inst->undo_pa_count[t + NUM_TRACKS],
                         &inst->undo_pa_partial[t + NUM_TRACKS], t, dstRow);
-        memcpy(&inst->undo_auto_at[t + NUM_TRACKS], &inst->tracks[t].clip_at_auto[dstRow], sizeof(at_auto_t));
+        memcpy(&inst->undo_auto_at[t + NUM_TRACKS], at_r(&inst->tracks[t], dstRow), sizeof(at_auto_t));
         au_undo_snap(inst, &inst->undo_au[t + NUM_TRACKS], &inst->undo_au_on[t + NUM_TRACKS], t, dstRow);
     }
     inst->undo_valid = 1;
@@ -9465,7 +9598,7 @@ static void undo_begin_scene_bake(seq8_instance_t *inst, int clip) {
             memcpy(&inst->undo_clips[mc], &inst->tracks[t].clips[clip], sizeof(clip_t));
             pa_undo_capture(inst, inst->undo_pa[mc], &inst->undo_pa_count[mc],
                             &inst->undo_pa_partial[mc], t, clip);
-            memcpy(&inst->undo_auto_at[mc], &inst->tracks[t].clip_at_auto[clip], sizeof(at_auto_t));
+            memcpy(&inst->undo_auto_at[mc], at_r(&inst->tracks[t], clip), sizeof(at_auto_t));
             au_undo_snap(inst, &inst->undo_au[mc], &inst->undo_au_on[mc], t, clip);
             mc++;
         }
@@ -9644,7 +9777,7 @@ static void pa_emit_midi(seq8_track_t *tr, int cc, uint16_t v) {
  * to 0, as pitch bend recentres). */
 static void at_auto_release(seq8_track_t *tr) {
     if (tr->at_last_clip < CLIP_SLOTS) {
-        const at_auto_t *a = &tr->clip_at_auto[tr->at_last_clip];
+        const at_auto_t *a = at_r(tr, tr->at_last_clip);
         uint8_t ch = tr->channel & 0x0F;
         for (int l = 0; l < AT_MAX_LANES; l++) {
             uint8_t k = a->pitch[l];
@@ -10933,6 +11066,14 @@ static int get_param(void *instance, const char *key, char *out, int out_len) {
         return snprintf(out, out_len, "%u", inst ? (unsigned)inst->lane_rt_allocs : 0u);
     }
 
+    if (!strcmp(key, "at_rt_allocs")) {
+        /* Aftertouch blocks an edit or a load had to calloc inline. */
+        return snprintf(out, out_len, "%u", inst ? (unsigned)inst->at_rt_allocs : 0u);
+    }
+    if (!strcmp(key, "at_owned")) {
+        return snprintf(out, out_len, "%u", inst ? (unsigned)inst->at_owned : 0u);
+    }
+
     if (!strcmp(key, "state_uuid")) {
         /* The stored field, set wherever state_path is set. ⚠ Never parse the
          * uuid back out of state_path — the old strstr("/set_state/") getter
@@ -11864,7 +12005,7 @@ static int get_param(void *instance, const char *key, char *out, int out_len) {
             if (!strcmp(p, "_at_has")) {
                 /* 1 if this clip has any recorded pad-pressure aftertouch, else 0. */
                 return snprintf(out, out_len, "%d",
-                    at_auto_has_data(&tr->clip_at_auto[cidx]) ? 1 : 0);
+                    at_auto_has_data(at_r(tr, cidx)) ? 1 : 0);
             }
             if (!strncmp(p, "_pfx_snapshot", 13)) {
                 clip_pfx_params_t *cp = &cl->pfx_params;

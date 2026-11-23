@@ -249,7 +249,7 @@ static void song_hid_rows_reset(seq8_instance_t *inst, uint64_t mask) {
         for (int t = 0; t < NUM_TRACKS; t++) {
             seq8_track_t *tr = &inst->tracks[t];
             clip_init(&tr->clips[c]);
-            at_auto_reset(&tr->clip_at_auto[c]);
+            at_clear(tr, c);
             if (tr->drum_clips[c]) drum_lanes_init(tr->drum_clips[c]);
             au_clip_reset(inst, t, c);
             if (tr->active_clip == c) tr->active_clip = 0;

@@ -21,17 +21,18 @@ int main(void) {
     HX_ASSERT(m->pad_mode != PAD_MODE_DRUM, "control: t1 is melodic");
     hx_set_param(h, "t1_c0_step_0_toggle", "60 100");
     for (int c = 0; c < 4; c += 3) {
-        m->clip_at_auto[c].pitch[0]    = 60;
-        m->clip_at_auto[c].count[0]    = 2;
-        m->clip_at_auto[c].ticks[0][1] = 48;
-        m->clip_at_auto[c].vals[0][0]  = 90;
-        m->clip_at_auto[c].vals[0][1]  = 20;
+        at_auto_t *a = at_w(I, m, c);
+        a->pitch[0]    = 60;
+        a->count[0]    = 2;
+        a->ticks[0][1] = 48;
+        a->vals[0][0]  = 90;
+        a->vals[0][1]  = 20;
     }
     hx_set_param(h, "t1_convert_to_drum", "1");
     HX_ASSERT(m->pad_mode == PAD_MODE_DRUM, "control: t1 became a drum track");
     for (int c = 0; c < 4; c += 3)
         for (int l = 0; l < AT_MAX_LANES; l++)
-            HX_ASSERT(m->clip_at_auto[c].count[l] == 0,
+            HX_ASSERT(at_r(m, c)->count[l] == 0,
                       "a melodic clip's aftertouch automation survived the conversion to drum");
 
     /* ---- drum → melodic: the repeat groove */

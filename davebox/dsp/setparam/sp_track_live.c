@@ -378,9 +378,10 @@ static int sp_track_live(sp_ctx_t *cx) {
                                     (uint32_t)_atcl->length * _atcl->ticks_per_step);
             }
             uint32_t snap = (_at_rec / 12) * 12;
-            int lane = at_auto_alloc_lane(&tr->clip_at_auto[tr->active_clip], key);
+            at_auto_t *_atw = at_w_pool(inst, tr, tr->active_clip);
+            int lane = _atw ? at_auto_alloc_lane(_atw, key) : -1;
             if (lane >= 0) {
-                at_auto_set_point(&tr->clip_at_auto[tr->active_clip], lane,
+                at_auto_set_point(_atw, lane,
                                   (uint16_t)(snap <= 65534 ? snap : 65534),
                                   (uint8_t)clamp_i(press, 0, 127));
                 inst->state_dirty = 1;
