@@ -184,7 +184,7 @@ check "a broken template: the project is born blank (the random-key seed is ther
 cp "$T/song.bak" "$TD/Song.abl"
 
 # ---- another format: that half is skipped -----------------------------------
-python3 -c "import json,sys; p=sys.argv[1]; d=json.load(open(p)); d['v']=38; json.dump(d,open(p,'w'))" "$TD/state.json"
+python3 -c "import json,sys; p=sys.argv[1]; d=json.load(open(p)); d['v']=39; json.dump(d,open(p,'w'))" "$TD/state.json"
 DBX_TEMPLATE=default DBX_STATE_PREFIX=seq8sa sh "$CMD" new-at 6 >/dev/null
 NV="$(newest "$T/seen")"
 check "a template state of a newer version is not written (the DSP would refuse it)" \
@@ -251,13 +251,19 @@ import re, sys
 sys.path.insert(0, "standalone/scripts")
 import project_template as pt
 dsp = open("davebox/dsp/seq8_state.c").read()
-assert 'fprintf(fp, "{\\"v\\":%d,\\"playing\\":%d", SEQ8_STATE_V,' in dsp
-m = re.search(r'#define SEQ8_STATE_V (\d+)', open("davebox/dsp/seq8.c").read())
+assert 'song_has_data(inst) ? SEQ8_STATE_V_SONG : SEQ8_STATE_V, inst->playing' in dsp
+core = open("davebox/dsp/seq8.c").read()
+m = re.search(r'#define SEQ8_STATE_V (\d+)', core)
 assert m and int(m.group(1)) == pt.STATE_V, (m and m.group(1), pt.STATE_V)
-gate = re.search(r'if \(sv != (\d+) && sv != SEQ8_STATE_V\)', dsp)
-assert gate and tuple(sorted({int(gate.group(1)), pt.STATE_V})) == tuple(pt.STATE_V_READS), (gate and gate.group(1), pt.STATE_V_READS)
+m = re.search(r'#define SEQ8_STATE_V_SONG (\d+)', core)
+assert m and int(m.group(1)) == pt.STATE_V_SONG, (m and m.group(1), pt.STATE_V_SONG)
+gate = re.search(r'if \(sv != (\d+) && sv != SEQ8_STATE_V && sv != SEQ8_STATE_V_SONG\)', dsp)
+assert gate and tuple(sorted({int(gate.group(1)), pt.STATE_V, pt.STATE_V_SONG})) == tuple(pt.STATE_V_READS), (gate and gate.group(1), pt.STATE_V_READS)
 ui = open("davebox/ui/ui_constants.mjs").read()
-assert re.search(r'STATE_VERSION\s*=\s*%d;' % pt.STATE_V, ui)
+assert re.search(r'STATE_VERSION\s*=\s*%d;' % pt.STATE_V_SONG, ui)
+# a project with a song makes a real template, written in the format with no song
+t = pt.filter_state({"v": pt.STATE_V_SONG, "t0_pm": 0, "song_0": "0:1:0:x", "t0c0_notes": "x"})
+assert t and t["v"] == pt.STATE_V and not any(k.startswith("song") for k in t), t
 assert 'STATE_VERSIONS_READ = [%s];' % ', '.join(map(str, pt.STATE_V_READS)) in ui
 js = open("davebox/ui/ui_persistence.mjs").read()
 m = re.search(r"return \{\s*v: (\d+), at:", js)

@@ -199,5 +199,23 @@ assert len(os.listdir(pd)) == 1
 PY
 [ -z "$(ls -A "$DBX_DIR/imports" 2>/dev/null)" ] && ok "staging cleaned up" || bad "staging left behind: $(ls "$DBX_DIR/imports")"
 
+# A project with a song (state v38) comes in.
+export PROJECTS_DIR="$T/fourth/projects"; mkdir -p "$PROJECTS_DIR"
+python3 - "$T/all.zip" "$T/song.zip" "$U2" <<'PY'
+import zipfile, sys
+src = zipfile.ZipFile(sys.argv[1]); z = zipfile.ZipFile(sys.argv[2], "w")
+for n in src.namelist():
+    b = src.read(n)
+    if n == "projects/%s/dAVEBOx/seq8sa-state.json" % sys.argv[3]: b = b'{"v":38}'
+    z.writestr(n, b)
+z.close()
+PY
+res="$(sh "$CMD" import "$T/song.zip")"
+python3 - "$res" <<'PY' && ok "a project with a song is imported" || bad "song project import: $res"
+import json, sys
+res = json.loads(sys.argv[1].strip().splitlines()[-1])
+assert len(res["imported"]) == 2 and not res["skipped"], res
+PY
+
 if [ "$fails" -ne 0 ]; then echo "FAIL: test_project_archive"; exit 1; fi
 echo "PASS: test_project_archive"

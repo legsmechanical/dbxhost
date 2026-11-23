@@ -32,8 +32,11 @@ import state_subdir as ss  # noqa: E402
 # asks to DELETE a state of another version (seq8_state.c).
 # Pinned against seq8_state.c's version and writeSidecar's `v` by the tests.
 STATE_V = 37
-# the state formats this build reads (seq8_state.c's gate): 37 added Audio + Slicer
-STATE_V_READS = (36, 37)
+# the state formats this build reads (seq8_state.c's gate): 37 added Audio +
+# Slicer, 38 is a project with a song. A template holds no song, so it is always
+# written as STATE_V.
+STATE_V_SONG = 38
+STATE_V_READS = (36, 37, STATE_V_SONG)
 SIDECAR_V = 9
 SLICER_PM = 4           # PAD_MODE_SLICER: one sample + chops for the track
 SAMPLES_LEAF = "samples"
