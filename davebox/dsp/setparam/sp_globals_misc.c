@@ -433,6 +433,8 @@ static int sp_globals_misc(sp_ctx_t *cx) {
     if (!strcmp(key, "mute_all_clear")) {
         int t;
         for (t = 0; t < NUM_TRACKS; t++) {
+            song_ms_note(inst, t, 0, 0);
+            song_ms_note(inst, t, 1, 0);
             inst->mute[t] = 0;
             inst->solo[t] = 0;
         }
@@ -475,6 +477,8 @@ static int sp_globals_misc(sp_ctx_t *cx) {
         int n = my_atoi(val), t;
         if (n < 0 || n >= 16 || !inst->snap_valid[n]) return 1;
         for (t = 0; t < NUM_TRACKS; t++) {
+            song_ms_note(inst, t, 0, inst->snap_mute[n][t]);
+            song_ms_note(inst, t, 1, inst->snap_solo[n][t]);
             inst->mute[t] = inst->snap_mute[n][t];
             inst->solo[t] = inst->snap_solo[n][t];
             inst->tracks[t].drum_lane_mute = inst->snap_drum_eff_mute[n][t];

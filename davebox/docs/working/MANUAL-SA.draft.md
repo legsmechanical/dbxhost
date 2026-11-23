@@ -2731,6 +2731,15 @@ Press [Shift] + [Note/Session] from either view's overview to open it. Press [No
 - Tap the blinking step to resume at the next bar, with every clip where it would have been had you never left. Tap any other step to rejoin the song at that section at the next bar.
 - Once the song's position passes its last section, nothing blinks and there is nothing to resume. The transport keeps playing.
 
+**Recording mutes and solos**
+
+- In Song Mode, press [Record] to record mutes and solos into the song. [Record] stays red until you press it again or stop the transport.
+- While the song plays, every mute or solo you press is stored at its step, from any view: hold [Mute] and touch a knob, [Shift] + [Mute] + touch, or recall a mute snapshot. Recording never ends the song.
+- On later passes they play back on those steps. Starting, jumping, looping or resuming lands with the mutes and solos the song has at that point.
+- Recorded mutes belong to their sections: they move when a section moves and go when it is deleted. If you shorten a section, a mute past its new end happens at the end of the section.
+- A song holds up to 512 recorded changes. Past that, the screen says so and your presses still mute, unrecorded.
+- [Delete] + [Mute] in Song Mode clears the recorded mutes and solos after a confirm. With none recorded it clears every mute and solo, as usual.
+
 **Looping part of the song**
 
 - Hold [Loop], tap the first section and then the last, and release. One tap loops that one section. Playback then wraps from the end of the range to its start.

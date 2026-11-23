@@ -25,7 +25,7 @@
  * Extracted from ui.js (Phase 6a of the modularity refactor, increment 1).
  */
 
-import { songPoll, songLeave, songEmptyMirror } from './ui_song.mjs';
+import { songPoll, songPollMs, songLeave, songEmptyMirror } from './ui_song.mjs';
 import { auInStale } from './ui_audio_input.mjs';
 import { restoreChordSidecar, resetChordTransient, clearHeldChords } from './ui_chord_pads.mjs';
 import { chordPadsOn, restoreCustomSidecar } from './ui_custom_chords.mjs';
@@ -421,7 +421,7 @@ function fetchStateChunked(uuid) {
  * same key (both "" for an empty value). */
 const POLL_KEYS = ['bpm', 'rui_rev', 'clock_follow_on', 'clock_send_on', 'clock_follow_fallback',
                    'capture_pending', 'capture_info', 'state_snapshot', 'state_uuid',
-                   'save_refused', 'state_dirty'];
+                   'save_refused', 'state_dirty', 'song_ms'];
 
 /* THE TICK'S ONE READ. Rebuilt every tick at the top of _tickImpl, before
  * anything reads: the keys the tick wants every tick (the metronome's beat
@@ -538,6 +538,7 @@ export function autosaveHoldFollow(playing) {
 
 export function pollDSP() {
     const pget = dget;                          /* this tick's prefetch, else a round-trip */
+    if (tickWants('song_ms')) songPollMs(pget('song_ms'));
     if (S.songView) songPoll(pget);
     /* bpm mirror — MIDI handlers can't get_param (silently null there), so
      * anything transport-side that needs tempo reads S.bpmMirror instead

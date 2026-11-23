@@ -25,6 +25,8 @@ the section into a versioned heading at release time.
 - **Leave the song and come back**: launching or stopping a clip by hand ends the song while the
   transport plays on. The step where the song would be blinks; tap it to resume in time at the
   next bar.
+- **Record mutes and solos into the song**: press [Record] in Song Mode and every mute or solo is
+  stored at its step and plays back on later passes. [Delete] + [Mute] clears them after a confirm.
 
 ### Changed
 - **Saving no longer disturbs the audio**: a project is now prepared for saving in the background,

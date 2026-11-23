@@ -97,6 +97,8 @@ static int sp_track_config(sp_ctx_t *cx) {
 
     /* tN_mute: set mute state; setting mute clears solo on same track */
     if (!strcmp(sub, "mute")) {
+        if (val[0] == '1') song_ms_note(inst, tidx, 1, 0);   /* muting clears its solo */
+        song_ms_note(inst, tidx, 0, val[0] == '1');
         inst->mute[tidx] = (val[0] == '1') ? 1 : 0;
         if (inst->mute[tidx]) inst->solo[tidx] = 0;
         silence_muted_tracks(inst);
@@ -111,6 +113,11 @@ static int sp_track_config(sp_ctx_t *cx) {
      * track). Mute stays functional. */
     if (!strcmp(sub, "solo")) {
         if (tr->pad_mode == PAD_MODE_CONDUCT) return 1;
+        if (val[0] == '1') {                 /* what this solo also changes */
+            for (int _o = 0; _o < NUM_TRACKS; _o++) if (_o != tidx) song_ms_note(inst, _o, 1, 0);
+            song_ms_note(inst, tidx, 0, 0);
+        }
+        song_ms_note(inst, tidx, 1, val[0] == '1');
         inst->solo[tidx] = (val[0] == '1') ? 1 : 0;
         if (inst->solo[tidx]) {
             /* Track solo is EXCLUSIVE (ruled 2026-11-21, flipped from

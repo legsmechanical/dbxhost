@@ -2241,6 +2241,9 @@ export function _tickImpl() {
                  * waits for its loop, solid while it records (as a note take). */
                 if (auRecLedState() === 'wait') setButtonLEDAnim(MoveRec, LED_OFF, Red, LED_BLINK_8TH);
                 else setButtonLED(MoveRec, Red);
+            } else if (S.song.rec) {
+                /* Recording mutes and solos into the song. */
+                setButtonLED(MoveRec, Red);
             } else if (S.stepRecActive) {
                 /* Step record: solid WHITE — red belongs to live recording, and
                  * the cursor's white blink on the step row matches it. */

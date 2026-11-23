@@ -18,7 +18,7 @@
  * function bodies only. */
 import { S } from './ui_state.mjs';
 import { LED_OFF, MoveLoop, MoveMainButton, MoveMainKnob, MoveNoteSession } from './ui_constants.mjs';
-import { Blue, DarkBlue, White, DarkGrey, MoveLeft, MoveRight, MoveBack, MoveShift, MoveDelete, MoveCopy }
+import { Blue, DarkBlue, White, DarkGrey, MoveLeft, MoveRight, MoveBack, MoveShift, MoveDelete, MoveCopy, MoveMute }
     from '/data/UserData/schwung/shared/constants.mjs';
 import { setLED, decodeDelta } from '/data/UserData/schwung/shared/input_filter.mjs';
 import { nowMs } from './ui_clock.mjs';
@@ -43,7 +43,8 @@ export function songEmptyMirror() {
     return { rev: -1, count: 0, sel: 0, loopSet: false, loopOn: false, loopA: 0, loopB: 0,
              sec: [], sceneLen: new Array(16).fill(1),
              /* where the song is playing (song_pos); never saved */
-             run: false, ended: false, resuming: false, cur: 0, bar: 0, bars: 0, jump: -1 };
+             run: false, ended: false, resuming: false, cur: 0, bar: 0, bars: 0, jump: -1,
+             msCount: 0, msFull: false, rec: false, msRev: -1 };
 }
 
 function parseSection(txt) {
@@ -88,6 +89,29 @@ export function songPoll(get) {
     if (S.songPage > songLastPage()) S.songPage = songLastPage();
     S.screenDirty = true;
     if (S.songView) forceRedraw();
+}
+
+/* Recorded mutes: read in every view, because the song plays on outside Song
+ * mode and changes what the knobs and the screen show. */
+export function songPollMs(txt) {
+    if (!txt) return;
+    const f = String(txt).split(' ').map((x) => parseInt(x, 10));
+    if (f.length !== 4 || f.some((x) => isNaN(x))) return;
+    const m = S.song, full = f[1] === 1;
+    if (full && !m.msFull) showActionPopup('MUTE RECORDING', 'FULL');
+    if (f[0] !== m.msCount || full !== m.msFull || (f[2] === 1) !== m.rec) S.screenDirty = true;
+    m.msCount = f[0]; m.msFull = full; m.rec = f[2] === 1;
+    if (f[3] === m.msRev) return;
+    const first = m.msRev < 0;
+    m.msRev = f[3];
+    if (first) return;
+    const mu = host_module_get_param('mute_state'), so = host_module_get_param('solo_state');
+    for (let t = 0; t < 8; t++) {
+        if (mu) S.trackMuted[t] = mu[t] === '1';
+        if (so) S.trackSoloed[t] = so[t] === '1';
+    }
+    invalidateLEDCache();
+    forceRedraw();
 }
 
 /* The playing position. Read before the echo guard: it is the engine's own,
@@ -557,6 +581,30 @@ export function songOnPlay() {
     return true;
 }
 
+/* Record in Song mode: mute and solo presses go into the song while it plays.
+ * Stopping turns it off. */
+export function songOnRec() {
+    if (!songLive() || songModalUp() || !songAtRest() || S.shiftHeld) return false;
+    const m = S.song;
+    m.rec = !m.rec;
+    host_module_set_param('song_rec', m.rec ? '1' : '0');
+    showActionPopup('RECORD MUTES', m.rec ? 'ON' : 'OFF');
+    forceRedraw();
+    return true;
+}
+
+/* Delete + Mute: the song's recorded mutes, after a confirm. With none it is
+ * the ordinary clear of every mute and solo. */
+export function songOnDeleteMute() {
+    if (!songLive()) return false;
+    if (songModalUp()) return true;
+    if (!S.song.msCount) return false;
+    S.songConfirm = { kind: 'ms', sel: 1, title: 'CLEAR MUTES',
+                      lines: ['Remove recorded mutes', 'and solos from the song.'] };
+    S.screenDirty = true;
+    return true;
+}
+
 /* Pads. A press with a step held sets that track's clip in the section. */
 export function songOnPadPress(d1) {
     if (d1 < 68 || d1 > 99 || !songLive()) return false;
@@ -610,7 +658,7 @@ export function songOnCC(d1, d2) {
 /* Modifiers keep their held state under a dialog (a swallowed release would
  * leave Delete stuck down), and Note/Session is the escape. */
 function passesDialog(d1) {
-    return d1 === MoveShift || d1 === MoveDelete || d1 === MoveCopy || d1 === MoveNoteSession;
+    return d1 === MoveShift || d1 === MoveDelete || d1 === MoveCopy || d1 === MoveMute || d1 === MoveNoteSession;
 }
 
 function menuCC(d1, d2) {
@@ -638,6 +686,12 @@ function confirmCC(d1, d2) {
         if (c.sel === 0) {
             if (c.kind === 'clear') doClear();
             else if (c.kind === 'delete') doDelete(c.idx);
+            else if (c.kind === 'ms') {
+                host_module_set_param('song_ms_clear', '1');
+                S.song.msCount = 0;
+                S.song.msFull = false;
+                showActionPopup('MUTE RECORDING', 'CLEARED');
+            }
         }
         invalidateLEDCache();
         forceRedraw();

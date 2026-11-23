@@ -13,6 +13,7 @@
 #define SONG_MAX_BARS       999
 #define SONG_CELL_FOLLOW    0xFF   /* a cell that plays its section's scene row */
 #define SONG_CELL_SILENT    0xFE   /* a track that plays nothing in this section */
+#define SONG_MS_MAX         512    /* recorded mute / solo events */
 
 typedef struct {
     uint8_t  scene;                /* 0..15 */
@@ -22,12 +23,23 @@ typedef struct {
     uint8_t  reps;                 /* reserved, always 1 */
 } song_section_t;
 
+/* One recorded mute or solo change, at a step of its section, so it moves with
+ * the section. bits = track << 2 | kind << 1 | value; kind 0 mute, 1 solo. */
+typedef struct {
+    uint16_t step;
+    uint8_t  sec;
+    uint8_t  bits;
+} song_ms_ev_t;
+
 typedef struct {
     /* saved */
     uint8_t        count;
     song_section_t sec[SONG_MAX_SECTIONS];
     uint16_t       scene_bars[SONG_SCENES];   /* 0 = auto */
     uint8_t        loop_set, loop_on, loop_a, loop_b;
+    uint16_t       ms_n;                      /* events, sorted by section then step */
+    uint8_t        ms_base_mute, ms_base_solo;/* the state before the first event */
+    song_ms_ev_t   ms[SONG_MS_MAX];
     /* runtime */
     uint8_t        sel;
     uint32_t       rev;                       /* bumped by every change the UI mirrors */
@@ -40,6 +52,10 @@ typedef struct {
     uint8_t        resume;                    /* SONG_ENDED: rejoin at the next bar */
     uint8_t        past;                      /* SONG_ENDED: the position ran off the end */
     uint32_t       sec_start;                 /* global_tick the playing section began on */
+    uint8_t        rec;                       /* Record on for mute / solo */
+    uint8_t        ms_full;                   /* an event did not fit */
+    uint16_t       ms_cur;                    /* the next event to play */
+    uint32_t       ms_rev;                    /* bumped when playback changes a mute or solo */
 } song_t;
 
 /* SONG_ENDED: a hand launch or stop took over. No track follows the song, but

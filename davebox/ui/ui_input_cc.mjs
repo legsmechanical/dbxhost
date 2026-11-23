@@ -6,7 +6,7 @@
  * Extracted from ui.js (Phase 5b, increment 7 of the modularity refactor).
  */
 
-import { songEnter, songLeave, songOnCC, songOnPlay } from './ui_song.mjs';
+import { songEnter, songLeave, songOnCC, songOnPlay, songOnRec, songOnDeleteMute } from './ui_song.mjs';
 import { inputBankKnob, inputBankReset } from './ui_audio_input.mjs';
 import { auRecPress } from './ui_audio_rec.mjs';
 import {
@@ -3643,6 +3643,7 @@ function _onCC_transport(d1, d2) {
      * running → CANCEL the merge (nothing is captured; back to idle). Must
      * precede the notice/stop checks below so a mid-count-in press aborts
      * rather than stops. */
+    if (d1 === MoveRec && d2 === 127 && songOnRec()) return;
     if (d1 === MoveRec && d2 === 127 && S.mergeCountingIn) {
         _cancelMergeCountIn();
         return;
@@ -3863,7 +3864,9 @@ function _onCC_transport(d1, d2) {
      * Skipped entirely during Schwung chain-edit co-run — Mute is ceded to the host as the slot-bypass
      * modifier there (see the MoveMute press tracker above). */
     if (d1 === MoveMute && d2 === 127) {
-        if (S.deleteHeld) {
+        if (S.deleteHeld && songOnDeleteMute()) {
+            S.muteUsedAsModifier = true;
+        } else if (S.deleteHeld) {
             if (!S.sessionView && S.trackPadMode[S.activeTrack] === PAD_MODE_DRUM) {
                 /* Delete+Mute in drum track view: clear all drum lane mute/solo */
                 S.drumLaneMute[S.activeTrack] = 0;

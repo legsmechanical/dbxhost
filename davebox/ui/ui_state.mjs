@@ -560,6 +560,7 @@ export const S = {
      * a project reopens in Session. */
     songView: false,
     song: { rev: -1, count: 0, sel: 0, loopSet: false, loopOn: false, loopA: 0, loopB: 0,
+            msCount: 0, msFull: false, rec: false, msRev: -1,
             sec: [], sceneLen: new Array(16).fill(1) },
     songPage: 0,
     songHeld: null,        /* { btn, idx, target, lastSet, used } while a step is down */
