@@ -187,6 +187,25 @@ int main(void) {
         hx_destroy(h);
     }
 
+    /* The new note outlasts the old one's gate. The old note's end must not
+     * touch it: closed through the new note's record, its off would be queued
+     * and the next note-on on the track (step 9) would drain it early. */
+    h = ro_new();
+    ro_note(h, 1, 0, 12, 60, 300);
+    ro_note(h, 1, 1, 0, 60, 350);
+    ro_note(h, 1, 1, 9, 67, 24);
+    song_fill(h, 2);
+    hx_set_param(h, "song_b1", "2");
+    ro_reset(h);
+    song_play_from(h, 0);
+    ro_run(h, SONG_BAR + 360);
+    ro_tick(ro_at(67, 1, 0), (int)SONG_BAR + 216, "control: the later note played");
+    ro_tick(ro_at(60, 0, 0), (int)SONG_BAR, "same pitch, longer: the old note's off");
+    ro_tick(ro_at(60, 0, 1), (int)SONG_BAR + 350, "same pitch, longer: the new note keeps its gate");
+    ro_stop(h);
+    ro_no_hang("same pitch, longer");
+    hx_destroy(h);
+
     /* A jump is not a boundary the song crossed by itself: it silences, both
      * a note still inside its section and one already carried. */
     h = ro_new(); inst = (seq8_instance_t *)h->inst;
@@ -261,6 +280,25 @@ int main(void) {
     ro_no_hang("a hand launch");
     hx_destroy(h);
 
+    /* A QUANTIZED hand launch: it lands in the render path, on its bar line. */
+    h = ro_new(); inst = (seq8_instance_t *)h->inst;
+    ro_note(h, 1, 0, 12, 60, 1000);
+    song_fill(h, 2);
+    hx_set_param(h, "song_b1", "4");
+    hx_set_param(h, "launch_quant", "5");
+    ro_reset(h);
+    song_play_from(h, 0);
+    ro_run(h, SONG_BAR + 10);
+    HX_ASSERT(inst->tracks[1].carry_count == 1, "control: the note is carried");
+    hx_set_param(h, "t1_launch_clip", "3");
+    ro_run(h, 2 * SONG_BAR - 2);
+    HX_ASSERT(ro_count(60, 0) == 0, "control: a quantized launch waits for its bar");
+    ro_run(h, 2 * SONG_BAR + 4);
+    ro_tick(ro_at(60, 0, 0), (int)(2 * SONG_BAR), "a quantized hand launch: the carried note");
+    ro_stop(h);
+    ro_no_hang("a quantized hand launch");
+    hx_destroy(h);
+
     /* ...and so does a hand stop, at the bar line it lands on. */
     h = ro_new(); inst = (seq8_instance_t *)h->inst;
     ro_note(h, 1, 0, 12, 60, 1000);
@@ -308,14 +346,16 @@ int main(void) {
         pitch = dl_r(t0->drum_clips[0], 0)->midi_note;
         t0->active_clip = 1;
         hx_set_param(h, "t0_l0_step_0_toggle", "100");
-        hx_set_param(h, "t0_l0_step_0_gate", "48");
+        hx_set_param(h, "t0_l0_step_0_gate", "350");
         t0->active_clip = 0;
         song_fill(h, 2);
         ro_reset(h);
         song_play_from(h, 0);
-        ro_run(h, SONG_BAR + 100);
+        hx_set_param(h, "song_b1", "2");
+        ro_run(h, SONG_BAR + 354);
         HX_ASSERT(ro_count(pitch, 1) == 2, "a drum lane's next hit was not struck");
         ro_tick(ro_at(pitch, 0, 0), (int)SONG_BAR, "a drum lane's new hit ends the carried one");
+        ro_tick(ro_at(pitch, 0, 1), (int)SONG_BAR + 350, "a drum lane's new hit keeps its gate");
         ro_stop(h);
         ro_no_hang("a drum lane, same lane");
     }
@@ -463,7 +503,10 @@ int main(void) {
     song_play_from(h, 0);
     ro_run(h, SONG_BAR + 10);
     HX_ASSERT(inst->tracks[1].carry_count == 1 && ro_count(60, 0) == 0, "control: carried on a Move track");
-    ro_stop(h);
+    hx_set_param(h, "transport", "stop");
+    ro_drain(song_now(h));
+    HX_ASSERT(ro_count(60, 0) == 0, "a Move note-off went out from set_param, where it frees no voice");
+    ro_flush(h);
     HX_ASSERT(ro_count(60, 0) == 1, "a stop left a Move voice holding the carried note");
     ro_kind = HX_MIDI_EXTERNAL;
     hx_destroy(h);
