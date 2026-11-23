@@ -2700,7 +2700,7 @@ Press [Shift] + [Note/Session] from either view's overview to open it. Press [No
 |---|---|
 | Screen | The sections: number, scene, length. The header shows the page and the selected section. While the song plays it shows the section and bar, and `>` marks the playing row |
 | Steps | Sections 1-16 of the page. Blue = a section, white = playing (it blinks during the bar before a change), dark = empty |
-| Pads | The selected section: one lit clip per track. Dim = you picked an empty clip for that track. Dark = that track is silent |
+| Pads | Every clip, as in Session View. Dim = has content. Bright = in the selected section. Grey = in the section but empty. Off = empty |
 | Side buttons | The scene rows |
 | [<] [>] | Change page |
 | [Up] [Down] | Scroll the scene rows |
@@ -2708,7 +2708,8 @@ Press [Shift] + [Note/Session] from either view's overview to open it. Press [No
 **Building the song**
 
 - Hold a step and press a side button to set that section's scene. Keep tapping side buttons to fill the following sections.
-- Hold a step and tap a pad to pick a different clip for that one track. Tap the scene's own row to go back.
+- Hold a step and tap a pad to pick a different clip for that one track.
+- Hold a step and tap the clip already in the section to take that track out, so it plays nothing there. Tap it again to put it back. Setting the section's scene with a side button resets every track.
 - Tap a step to select it.
 - Sections stay in a row: a new one goes in the first empty step.
 

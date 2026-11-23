@@ -9,11 +9,12 @@ tick(2);
 
 step('a song already in the DSP is read on entry', () => {
     rig.dsp.song_digest = '7 3 1 1 1 0 1|' + lens;
-    rig.dsp.song_page_0 = '0:0:0:x.x.x.x.x.x.x.x;2:8:0:x.3.x.x.x.x.x.x;1:0:0:x.x.x.x.x.x.x.x;';
+    rig.dsp.song_page_0 = '0:0:0:x.x.x.x.x.x.x.x;2:8:0:x.3.-.x.x.x.x.x;1:0:0:x.x.x.x.x.x.x.x;';
     chord();
     assert(S.song.rev === 7 && S.song.count === 3 && S.song.sel === 1, JSON.stringify(S.song));
     assert(S.song.loopSet && S.song.loopOn && S.song.loopA === 0 && S.song.loopB === 1, 'loop fields');
     assert(S.song.sec[1].cell[1] === 3 && S.song.sec[1].cell[0] === -1, 'cells ' + S.song.sec[1].cell);
+    assert(S.song.sec[1].cell[2] === -2, 'a silent cell: ' + S.song.sec[1].cell[2]);
 });
 
 step('⭐⭐ the OLED lists number, scene and length; the header says where you are', () => {

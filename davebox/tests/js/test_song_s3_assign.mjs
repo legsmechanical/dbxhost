@@ -40,11 +40,12 @@ step('⭐ a step tap selects on release; the press alone does not', () => {
     assert(S.song.sel === 2 && list().sel === 2, 'list sel');
 });
 
-step('⭐⭐ the pads show the selected section: one lit cell per track, dark where silent', () => {
+step('⭐⭐ the pads show every clip: dim with content, bright in the section, grey if empty in it', () => {
     S.sceneRow = 0; S.screenDirty = true; tick(2);
-    assert(rig.leds.get(padFor(3, 1)) === S.trackColor?.(3) || rig.leds.get(padFor(3, 1)) > 0, 't3 row B lit');
-    assert(rig.leds.get(padFor(0, 1)) === 0, 't0 on row B is empty: dark');
-    assert(rig.leds.get(padFor(3, 0)) === 0, 'another row: dark');
+    assert(rig.leds.get(padFor(3, 1)) === TRACK_COLORS[3], 'in the section, with content: ' + rig.leds.get(padFor(3, 1)));
+    assert(rig.leds.get(padFor(0, 0)) === TRACK_DIM_COLORS[0], 'content, not in the section: ' + rig.leds.get(padFor(0, 0)));
+    assert(rig.leds.get(padFor(0, 1)) === hc.DarkGrey, 'in the section, empty: ' + rig.leds.get(padFor(0, 1)));
+    assert(rig.leds.get(padFor(3, 0)) === 0, 'empty, not in the section: ' + rig.leds.get(padFor(3, 0)));
 });
 
 step('⭐⭐ hold + pad overrides one track: song_c0_3', () => {
@@ -61,19 +62,29 @@ step('⭐ picking the scene\'s own row goes back to following it', () => {
     assert(S.song.sec[0].cell[3] === -1, 'mirror');
 });
 
-step('⭐⭐ a track picked onto an empty clip shows dim; following an empty clip stays dark', () => {
-    S.song.sel = 0; S.sceneRow = 0;
-    held(0, () => pad(5, 2));
-    assert(S.song.sec[0].cell[5] === 2 && !S.clipNonEmpty[5][2], 'setup: t5 picked onto an empty clip');
+step('⭐⭐ tapping the assigned clip silences the track; tapping it again brings it back', () => {
+    S.song.sel = 0; S.sceneRow = 0; take();
     S.screenDirty = true; tick(2);
-    assert(rig.leds.get(padFor(5, 2)) === TRACK_DIM_COLORS[5], 'picked + empty: ' + rig.leds.get(padFor(5, 2)));
-    assert(rig.leds.get(padFor(1, 0)) === 0, 'following an empty clip: ' + rig.leds.get(padFor(1, 0)));
-    S.clipNonEmpty[5][2] = true;
+    assert(rig.leds.get(padFor(0, 0)) === TRACK_COLORS[0], 'control: bright in section 1');
+    held(0, () => pad(0, 0));
+    assert(JSON.stringify(take()) === JSON.stringify([['song_c0_0', '-']]), 'silence key');
+    assert(S.song.sec[0].cell[0] === -2, 'mirror: ' + S.song.sec[0].cell[0]);
     S.screenDirty = true; tick(2);
-    assert(rig.leds.get(padFor(5, 2)) === TRACK_COLORS[5], 'picked + content: ' + rig.leds.get(padFor(5, 2)));
-    S.clipNonEmpty[5][2] = false;
-    held(0, () => pad(5, 0));
-    assert(S.song.sec[0].cell[5] === -1, 'cleanup');
+    assert(rig.leds.get(padFor(0, 0)) === TRACK_DIM_COLORS[0], 'the clip goes dim: ' + rig.leds.get(padFor(0, 0)));
+    held(0, () => pad(0, 0));
+    assert(JSON.stringify(take()) === JSON.stringify([['song_c0_0', 'x']]), 'back to the scene');
+    assert(S.song.sec[0].cell[0] === -1, 'mirror back');
+    /* a picked clip: its own tap silences, and tapping it again picks it */
+    held(0, () => pad(0, 2));
+    assert(JSON.stringify(take()) === JSON.stringify([['song_c0_0', '2']]), 'pick');
+    S.screenDirty = true; tick(2);
+    assert(rig.leds.get(padFor(0, 2)) === hc.DarkGrey, 'a picked empty clip is grey');
+    held(0, () => pad(0, 2));
+    assert(JSON.stringify(take()) === JSON.stringify([['song_c0_0', '-']]), 'grey tap silences');
+    held(0, () => pad(0, 2));
+    assert(JSON.stringify(take()) === JSON.stringify([['song_c0_0', '2']]), 'picks it again');
+    held(0, () => pad(0, 0));
+    assert(JSON.stringify(take()) === JSON.stringify([['song_c0_0', 'x']]), 'the scene row follows');
     S.song.sel = 2; take();
 });
 

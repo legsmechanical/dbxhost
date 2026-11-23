@@ -247,6 +247,16 @@ static void song_enter(seq8_instance_t *inst, int i) {
             clip_clear_suppress(&tr->clips[tr->active_clip]);
             memset(tr->drum_last_rec_step, 0xFF, sizeof(tr->drum_last_rec_step));
         }
+        if (sc->cell[t] == SONG_CELL_SILENT) {
+            silence_track_notes_v2(inst, tr);
+            tr->clip_playing       = 0;
+            tr->will_relaunch      = 0;
+            tr->queued_clip        = -1;
+            tr->pending_page_stop  = 0;
+            tr->step_dispatch_mask = 0;
+            tr->next_early_mask    = 0;
+            continue;
+        }
         track_launch_at(inst, t, clip, 0);
     }
 }
@@ -435,6 +445,7 @@ static int song_set_param(seq8_instance_t *inst, const char *key, const char *va
         t = song_key_index(e + 1, 0, NULL);
         if (t < 0 || t >= SONG_TRACKS) return 1;
         if (val[0] == 'x') v = SONG_CELL_FOLLOW;
+        else if (!strcmp(val, "-")) v = SONG_CELL_SILENT;
         else { v = my_atoi(val); if (v < 0 || v >= SONG_SCENES) return 1; }
         s->sec[i].cell[t] = (uint8_t)v;
         song_commit(inst, NULL);
@@ -459,6 +470,8 @@ static int song_write_section(const song_section_t *sc, char *out, int len) {
     for (c = 0; c < SONG_TRACKS && n < len; c++) {
         if (sc->cell[c] == SONG_CELL_FOLLOW)
             n += snprintf(out + n, (size_t)(len - n), "x%s", c < SONG_TRACKS - 1 ? "." : "");
+        else if (sc->cell[c] == SONG_CELL_SILENT)
+            n += snprintf(out + n, (size_t)(len - n), "-%s", c < SONG_TRACKS - 1 ? "." : "");
         else
             n += snprintf(out + n, (size_t)(len - n), "%d%s", sc->cell[c], c < SONG_TRACKS - 1 ? "." : "");
     }
@@ -543,6 +556,7 @@ static int song_parse_section(const char **pp, song_section_t *sc) {
     sc->uniq = (uint8_t)uniq;
     for (c = 0; c < SONG_TRACKS; c++) {
         if (*p == 'x') p++;
+        else if (*p == '-') { p++; sc->cell[c] = SONG_CELL_SILENT; }
         else {
             int v = song_parse_num(&p);
             if (v < 0 || v >= SONG_SCENES) return 0;

@@ -12,12 +12,13 @@
 #define SONG_TRACKS         8
 #define SONG_MAX_BARS       999
 #define SONG_CELL_FOLLOW    0xFF   /* a cell that plays its section's scene row */
+#define SONG_CELL_SILENT    0xFE   /* a track that plays nothing in this section */
 
 typedef struct {
     uint8_t  scene;                /* 0..15 */
     uint8_t  uniq;                 /* 0 linked, else hidden row + 1 */
     uint16_t bars;                 /* 0 = the scene's length */
-    uint8_t  cell[SONG_TRACKS];    /* SONG_CELL_FOLLOW, else a clip row 0..15 */
+    uint8_t  cell[SONG_TRACKS];    /* SONG_CELL_FOLLOW, SONG_CELL_SILENT, else a clip row 0..15 */
     uint8_t  reps;                 /* reserved, always 1 */
 } song_section_t;
 

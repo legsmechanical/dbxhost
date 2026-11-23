@@ -32,6 +32,7 @@ import { atRestUnderSong } from './ui_input_cc.mjs';
 export const SONG_MAX_SECTIONS = 64;
 export const SONG_PAGE_SECTIONS = 16;
 const FOLLOW = -1;
+const SILENT = -2;
 /* How long after a local edit a digest is not believed: it may have been read
  * before the write landed, and would put the old song back for a frame. */
 const SONG_ECHO_MS = 250;
@@ -51,7 +52,7 @@ function parseSection(txt) {
     const cells = f[3].split('.');
     if (cells.length !== 8) return null;
     return { scene: parseInt(f[0], 10) | 0, bars: parseInt(f[1], 10) | 0, uniq: parseInt(f[2], 10) | 0,
-             cell: cells.map((c) => (c === 'x' ? FOLLOW : parseInt(c, 10) | 0)) };
+             cell: cells.map((c) => (c === 'x' ? FOLLOW : c === '-' ? SILENT : parseInt(c, 10) | 0)) };
 }
 
 /* One poll: `get` answers a key. A failed read keeps the mirror and retries. */
@@ -229,12 +230,12 @@ export function paintSongPads() {
     for (let row = 0; row < 4; row++) {
         const r = S.sceneRow + row;
         for (let t = 0; t < 8; t++) {
-            let color = LED_OFF;
-            if (sec && cellRow(sec, t) === r) {
-                /* a track picked onto an empty clip stays visible, dim */
-                if (trackClipHasContent(t, r)) color = trackColor(t);
-                else if (sec.cell[t] !== FOLLOW) color = trackDimColor(t);
-            }
+            /* As Session shows clips: dim = has content, bright = in this
+             * section, grey = in this section but empty. */
+            const has = trackClipHasContent(t, r);
+            const inSection = !!sec && cellRow(sec, t) === r;
+            const color = inSection ? (has ? trackColor(t) : DarkGrey)
+                                    : (has ? trackDimColor(t) : LED_OFF);
             setLED(92 - row * 8 + t, color);
         }
     }
@@ -326,9 +327,11 @@ function assignCell(t, row) {
     const i = h.lastSet >= 0 ? h.lastSet : h.target;
     h.used = true;
     if (i >= m.count) { showActionPopup('EMPTY SECTION', 'PICK A SCENE FIRST'); return; }
-    const follow = row === m.sec[i].scene;
-    songWrite('song_c' + i + '_' + t, follow ? 'x' : row);
-    m.sec[i].cell[t] = follow ? FOLLOW : row;
+    /* The clip already in the section: a tap takes the track out of it. */
+    const next = cellRow(m.sec[i], t) === row ? SILENT
+               : row === m.sec[i].scene ? FOLLOW : row;
+    songWrite('song_c' + i + '_' + t, next === SILENT ? '-' : next === FOLLOW ? 'x' : next);
+    m.sec[i].cell[t] = next;
 }
 
 function insertBeside(dir) {
