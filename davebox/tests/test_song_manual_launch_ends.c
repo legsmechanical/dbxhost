@@ -91,6 +91,34 @@ int main(void) {
     song_flush(h);
     HX_ASSERT(inst->song.run == SONG_OFF, "Stop kept the ended song");
     HX_ASSERT(!song_hung(), "a note hung");
+
+    /* the last step before a rejoin plays nothing ahead of its tick */
+    start(h);
+    hx_set_param(h, "t1_launch_clip", "3");
+    hx_set_param(h, "song_resume", "0");
+    song_run_to(h, 15 * TICKS_PER_STEP + 1);
+    HX_ASSERT(inst->song.edge, "the step before a resume is not marked");
+    song_run_to(h, SONG_BAR + 1);
+    HX_ASSERT(!inst->song.edge, "the mark outlived the bar line");
+
+    /* a hand launch takes only its own track off the song's clock */
+    start(h);
+    song_run_to(h, SONG_BAR + 2);
+    HX_ASSERT(SONG_ORIGIN_TICKS(inst, &inst->tracks[1]) == SONG_BAR, "control: the song's origin");
+    hx_set_param(h, "t1_launch_clip", "3");
+    HX_ASSERT(SONG_ORIGIN_TICKS(inst, &inst->tracks[1]) == 0, "the launched clip kept the song's origin");
+    HX_ASSERT(SONG_ORIGIN_TICKS(inst, &inst->tracks[2]) == SONG_BAR, "another track lost its origin");
+    hx_set_param(h, "transport", "stop");
+    song_flush(h);
+
+    /* a song still waiting for Move's start has no position to keep */
+    inst->clock_follow_on = 1;
+    song_play_from(h, 0);
+    HX_ASSERT(inst->song.run == SONG_RUNNING && !inst->playing, "control: waiting for Move");
+    hx_set_param(h, "launch_scene", "3");
+    HX_ASSERT(inst->song.run == SONG_OFF, "a launch while waiting left an ended song");
+    hx_set_param(h, "transport", "stop");
+    inst->clock_follow_on = 0;
     hx_destroy(h);
     printf("PASS: every hand launch or stop ends the song\n");
     return 0;

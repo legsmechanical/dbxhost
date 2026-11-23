@@ -1,9 +1,11 @@
 /* tests/js/test_song_s6_resume.mjs — an ended song in Song mode: the blinking
  * step, a tap on it, a tap on any other, through the real dispatch. */
+import { readFileSync } from 'node:fs';
 import { rig, bootSong, step, assert, finish } from './_song_rig.mjs';
 
 async function main() {
 const { S, song, hc, tick, chord, header, stepDown, stepUp, take } = await bootSong();
+const editops = await import('../../ui/ui_editops.mjs');
 const json = (x) => JSON.stringify(x);
 const cell = 'x.x.x.x.x.x.x.x';
 rig.dsp.song_digest = `5 4 0 0 0 0 0|${new Array(16).fill(2).join('.')}`;
@@ -74,6 +76,25 @@ step('⭐ stopped with a stale ended mirror: a tap does not resume', () => {
     stepTap(1);
     assert(json(take()) === json([['song_sel', '1']]), 'keys');
     pos('0 0 0 0 -1');
+});
+
+step('⭐⭐ moving to a silent track starts its empty clip without ending the song', () => {
+    S.playing = true; S.sessionView = false; S.activeTrack = 0;
+    S.trackClipPlaying[1] = false; S.trackWillRelaunch[1] = false; S.trackQueuedClip[1] = -1;
+    S.trackActiveClip[1] = 0; S.clipNonEmpty[1][0] = false;
+    rig.writes.length = 0;
+    editops._switchActiveTrack(1);
+    const keys = rig.writes.map(([k]) => k);
+    assert(keys.includes('t1_launch_keep'), 'no kept launch: ' + keys.join(' '));
+    assert(!keys.includes('t1_launch_clip'), 'a hand launch was sent');
+    S.playing = false; S.sessionView = true; S.activeTrack = 0;
+});
+
+step('⭐ the files that launch by themselves never send the hand launch key', () => {
+    for (const f of ['ui_audio_rec', 'ui_dsp_bridge', 'ui_editops']) {
+        const src = readFileSync('ui/' + f + '.mjs', 'utf8');
+        assert(!src.includes("_launch_clip'"), f + ' sends _launch_clip');
+    }
 });
 
 finish('song slice 6: ended and resume');
