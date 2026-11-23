@@ -57,8 +57,42 @@ static void song_remap_loop(song_t *s, const song_edit_t *e) {
     s->loop_b = (uint8_t)b;
 }
 
+/* The playing section and a waiting jump are indexes too. The playing section
+ * deleted: whatever took its place plays from the next bar, and if nothing did
+ * the song ends there. */
+static int song_remap_index(int i, const song_edit_t *e) {
+    switch (e->kind) {
+    case SONG_EDIT_INSERT: return i >= e->at ? i + 1 : i;
+    case SONG_EDIT_DELETE: return i > e->at ? i - 1 : i;
+    case SONG_EDIT_MOVE:
+        if (i == e->from) return e->at;
+        if (i > e->from) i--;
+        return i >= e->at ? i + 1 : i;
+    case SONG_EDIT_LENGTH: break;
+    }
+    return i;
+}
+
+static void song_remap_run(song_t *s, const song_edit_t *e) {
+    int cur = s->cur, jump = s->jump ? s->jump - 1 : -1;
+    if (s->run != SONG_RUNNING || e->kind == SONG_EDIT_LENGTH) return;
+    if (jump >= 0) {
+        if (e->kind == SONG_EDIT_DELETE && jump == e->at) jump = -1;
+        else jump = song_remap_index(jump, e);
+    }
+    if (e->kind == SONG_EDIT_DELETE && cur == e->at) {
+        if (jump < 0) jump = e->at;      /* == count: the end */
+        cur = e->at < s->count ? e->at : (s->count ? s->count - 1 : 0);
+    } else {
+        cur = song_remap_index(cur, e);
+    }
+    s->cur = (uint8_t)cur;
+    s->jump = (uint8_t)(jump + 1);
+}
+
 static void song_remap_after_edit(seq8_instance_t *inst, const song_edit_t *e) {
     song_remap_loop(&inst->song, e);
+    song_remap_run(&inst->song, e);
     /* Recorded mute/solo events and song lanes are remapped here. */
 }
 
@@ -171,6 +205,125 @@ static int song_scene_bars_effective(const seq8_instance_t *inst, int r, uint32_
     return (used >> r) & 1u ? song_scene_auto_bars(inst, r) : 1;
 }
 
+static int song_parse_num(const char **pp) {
+    const char *p = *pp;
+    int v = 0, n = 0;
+    while (*p >= '0' && *p <= '9' && n < 5) { v = v * 10 + (*p++ - '0'); n++; }
+    *pp = p;
+    return n ? v : -1;
+}
+
+/* ---- playback ---------------------------------------------------------- */
+
+/* Defined further on, in the set_param and render files. */
+static void follow_request_start(seq8_instance_t *inst, uint8_t kind);
+static void follow_request_stop(seq8_instance_t *inst);
+static void transport_restart(seq8_instance_t *inst);
+static void track_launch_at(seq8_instance_t *inst, int t, int clip, uint32_t elapsed);
+
+static int song_section_bars(const seq8_instance_t *inst, int i) {
+    const song_section_t *sc = &inst->song.sec[i];
+    if (sc->bars) return sc->bars;
+    return song_scene_bars_effective(inst, sc->scene, 1u << sc->scene);
+}
+
+/* Every track to its cell, from the top, on this tick. A cell on an empty clip
+ * still launches: it plays nothing, and a step added to it is heard. */
+static void song_enter(seq8_instance_t *inst, int i) {
+    song_t *s = &inst->song;
+    const song_section_t *sc = &s->sec[i];
+    int t;
+    s->cur = (uint8_t)i;
+    s->sec_start = inst->global_tick;
+    s->enter = 0;
+    s->edge = 0;
+    for (t = 0; t < NUM_TRACKS; t++) {
+        seq8_track_t *tr = &inst->tracks[t];
+        int clip = sc->cell[t] == SONG_CELL_FOLLOW ? sc->scene : sc->cell[t];
+        if (tr->recording) {
+            /* The take stays open; what it holds is closed on the clip it
+             * was played into. */
+            finalize_pending_notes(&tr->clips[tr->active_clip], tr);
+            clip_clear_suppress(&tr->clips[tr->active_clip]);
+            memset(tr->drum_last_rec_step, 0xFF, sizeof(tr->drum_last_rec_step));
+        }
+        track_launch_at(inst, t, clip, 0);
+    }
+}
+
+/* The end of the song stops the transport. Following Move's clock the stop has
+ * to travel through Move, so the tracks go quiet now and the transport edge
+ * arrives when Move answers. */
+static void song_end(seq8_instance_t *inst) {
+    song_t *s = &inst->song;
+    s->run = SONG_OFF;
+    s->jump = 0;
+    s->enter = 0;
+    s->edge = 0;
+    if (!inst->clock_follow_on) { ext_transport_stop(inst); return; }
+    if (inst->ext_transport_running) {
+        int t;
+        for (t = 0; t < NUM_TRACKS; t++) {
+            seq8_track_t *tr = &inst->tracks[t];
+            silence_track_notes_v2(inst, tr);
+            if (tr->clip_playing) { tr->clip_playing = 0; tr->will_relaunch = 1; }
+        }
+    }
+    follow_request_stop(inst);
+}
+
+/* Once per master step while the song runs, before the tracks play it. */
+static void song_tick(seq8_instance_t *inst) {
+    song_t *s = &inst->song;
+    const uint32_t now = inst->global_tick;
+    int next = -1;
+    if (!s->count) { song_end(inst); return; }
+    if (s->enter || now < s->sec_start) {      /* first step, or the clock went back */
+        song_enter(inst, s->cur < s->count ? s->cur : 0);
+        return;
+    }
+    if (now % 16 != 0) {
+        /* The last step before a change plays nothing ahead of its tick. */
+        if (now % 16 == 15)
+            s->edge = s->jump || now + 1 - s->sec_start >= (uint32_t)song_section_bars(inst, s->cur) * 16u;
+        return;
+    }
+    s->edge = 0;
+    if (s->jump) {
+        next = s->jump - 1;
+        s->jump = 0;
+    } else if (now - s->sec_start >= (uint32_t)song_section_bars(inst, s->cur) * 16u) {
+        next = (s->loop_set && s->loop_on && s->cur == s->loop_b) ? s->loop_a : s->cur + 1;
+    }
+    if (next < 0) return;
+    if (next >= s->count) { song_end(inst); return; }
+    song_enter(inst, next);
+}
+
+/* Play from a section. Playing already: back to bar 1 of the clock, so bars
+ * stay on the master grid. */
+static void song_play(seq8_instance_t *inst, int i) {
+    song_t *s = &inst->song;
+    if (i < 0 || i >= s->count) return;
+    s->run = SONG_RUNNING;
+    s->cur = (uint8_t)i;
+    s->jump = 0;
+    s->edge = 0;
+    s->enter = 1;
+    s->sec_start = 0;
+    /* a clip picked while stopped was for plain Play, not this section */
+    if (!inst->playing) {
+        int t;
+        for (t = 0; t < NUM_TRACKS; t++) {
+            inst->tracks[t].queued_clip = -1;
+            inst->tracks[t].pending_page_stop = 0;
+        }
+    }
+    if (inst->playing) transport_restart(inst);
+    else if (inst->clock_follow_on) follow_request_start(inst, 1);
+    else ext_transport_start(inst);
+}
+
 /* ---- verbs ------------------------------------------------------------- */
 
 /* Digits, then the end of the string or `stop`. Returns the value or -1. */
@@ -195,6 +348,43 @@ static int song_set_param(seq8_instance_t *inst, const char *key, const char *va
         return 1;
     }
     if (!strcmp(key, "song_clear")) { song_clear_all(inst); return 1; }
+    if (!strcmp(key, "song_play")) { song_play(inst, my_atoi(val)); return 1; }
+    if (!strcmp(key, "song_jump")) {
+        /* Lands on the next bar line (song_tick). The section is selected too. */
+        v = my_atoi(val);
+        if (v >= 0 && v < s->count) {
+            /* A tap that raced the song's end is a plain selection. */
+            if (s->run == SONG_RUNNING) s->jump = (uint8_t)(v + 1);
+            if (s->sel != v) { s->sel = (uint8_t)v; s->rev++; }
+        }
+        return 1;
+    }
+    if (!strcmp(key, "song_loop_clear")) {
+        if (s->loop_set) {
+            s->loop_set = s->loop_on = s->loop_a = s->loop_b = 0;
+            song_commit(inst, NULL);
+        }
+        return 1;
+    }
+    if (!strcmp(key, "song_loop_on")) {
+        v = val[0] == '1' && s->loop_set;
+        if (s->loop_on != v) { s->loop_on = (uint8_t)v; song_commit(inst, NULL); }
+        return 1;
+    }
+    if (!strcmp(key, "song_loop")) {
+        /* "a b", inclusive. The on/off state is kept. */
+        const char *p = val;
+        int a = song_parse_num(&p), b = -1;
+        while (*p == ' ') p++;
+        b = song_parse_num(&p);
+        if (a >= 0 && b >= a && b < s->count) {
+            s->loop_set = 1;
+            s->loop_a = (uint8_t)a;
+            s->loop_b = (uint8_t)b;
+            song_commit(inst, NULL);
+        }
+        return 1;
+    }
     if (!strcmp(key, "song_sel")) {
         v = my_atoi(val);
         if (v >= 0 && v < s->count && v != s->sel) { s->sel = (uint8_t)v; s->rev++; }
@@ -290,6 +480,17 @@ static int song_get_param(const seq8_instance_t *inst, const char *key, char *ou
                           song_scene_bars_effective(inst, r, used), r < SONG_SCENES - 1 ? "." : "");
         return n < out_len ? n : out_len - 1;
     }
+    if (!strcmp(key, "song_pos")) {
+        /* "run section bar bars jump": the bar counts from 0, jump is -1 for none */
+        if (s->run != SONG_RUNNING || s->cur >= s->count)
+            return snprintf(out, (size_t)out_len, "0 0 0 0 -1");
+        {
+            uint32_t el = inst->global_tick >= s->sec_start ? inst->global_tick - s->sec_start : 0;
+            int n = snprintf(out, (size_t)out_len, "1 %d %u %d %d", s->cur, (unsigned)(el / 16u),
+                             song_section_bars(inst, s->cur), s->jump ? s->jump - 1 : -1);
+            return n < out_len ? n : out_len - 1;
+        }
+    }
     if (!strncmp(key, "song_page_", 10)) {
         int p = song_key_index(key + 10, 0, NULL), n = 0, i;
         out[0] = '\0';
@@ -328,14 +529,6 @@ static void song_serialize(const seq8_instance_t *inst, FILE *fp) {
     }
     if (s->loop_set)
         fprintf(fp, ",\"sgl\":\"%d:%d:%d\"", s->loop_on, s->loop_a, s->loop_b);
-}
-
-static int song_parse_num(const char **pp) {
-    const char *p = *pp;
-    int v = 0, n = 0;
-    while (*p >= '0' && *p <= '9' && n < 5) { v = v * 10 + (*p++ - '0'); n++; }
-    *pp = p;
-    return n ? v : -1;
 }
 
 /* One "scene:bars:uniq:c0.c1…c7". Returns 0 on anything malformed. */

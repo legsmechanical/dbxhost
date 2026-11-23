@@ -30,6 +30,25 @@ typedef struct {
     /* runtime */
     uint8_t        sel;
     uint32_t       rev;                       /* bumped by every change the UI mirrors */
+    /* runtime playback: never saved, all zero with no song running */
+    uint8_t        run;                       /* SONG_OFF / SONG_RUNNING */
+    uint8_t        enter;                     /* enter `cur` on the next master step */
+    uint8_t        edge;                      /* the last step before a section change */
+    uint8_t        cur;                       /* the playing section */
+    uint8_t        jump;                      /* 0 none, else target section + 1 */
+    uint32_t       sec_start;                 /* global_tick the playing section began on */
 } song_t;
+
+enum { SONG_OFF = 0, SONG_RUNNING = 1 };
+
+/* Where the playing section began, in master ticks; 0 with no song running.
+ * Anything that reads its place in a clip off the master clock counts from
+ * here, so a section's phase depends only on the ticks since it started. */
+#define SONG_ORIGIN_TICKS(inst) \
+    ((inst)->song.run == SONG_RUNNING ? (inst)->song.sec_start * (uint32_t)TICKS_PER_STEP : 0u)
+
+/* track_launch_at: place the clip as a hand launch does (the master clock),
+ * instead of a given number of ticks into it. */
+#define TRACK_LAUNCH_HAND UINT32_MAX
 
 #endif

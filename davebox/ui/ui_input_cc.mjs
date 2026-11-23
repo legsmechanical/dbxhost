@@ -6,7 +6,7 @@
  * Extracted from ui.js (Phase 5b, increment 7 of the modularity refactor).
  */
 
-import { songEnter, songLeave, songOnCC } from './ui_song.mjs';
+import { songEnter, songLeave, songOnCC, songOnPlay } from './ui_song.mjs';
 import { inputBankKnob, inputBankReset } from './ui_audio_input.mjs';
 import { auRecPress } from './ui_audio_rec.mjs';
 import {
@@ -3596,6 +3596,8 @@ function _onCC_transport(d1, d2) {
             const _lpPage = _lpIsDr ? (S.drumStepPage[_lpAt] | 0) : (S.trackCurrentPage[_lpAt] | 0);
             const _lpLane = _lpIsDr ? (S.activeDrumLane[_lpAt] | 0) : -1;
             host_module_set_param('transport', 'restart_at:' + _lpAt + ':' + _lpPage + ':' + _lpLane);
+        } else if (songOnPlay()) {
+            /* the song's: it starts from the selected section */
         } else if (S.shiftHeld) {
             /* Restart: atomic DSP-side stop+play. Single set_param avoids
              * coalescing flakiness when stop+play land in same audio block. */

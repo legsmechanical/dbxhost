@@ -42,4 +42,70 @@ static void song_fill(hx_t *h, int n) {
         hx_set_param(h, k, v);
     }
 }
+/* ---- playback: every note-on with the master tick it played on ---------- */
+typedef struct { uint32_t tick; uint8_t note; } song_on_t;
+static song_on_t song_ons[1024];
+static int song_on_n, song_ev_seen, song_held[128];
+
+static uint32_t song_now(hx_t *h) {
+    seq8_instance_t *inst = (seq8_instance_t *)h->inst;
+    return inst->global_tick * TICKS_PER_STEP + inst->master_tick_in_step;
+}
+static void song_cap_reset(hx_t *h) {
+    hx_clear_capture(h);
+    song_on_n = song_ev_seen = 0;
+    memset(song_held, 0, sizeof song_held);
+}
+static void song_cap_drain(uint32_t tick) {
+    for (; song_ev_seen < hx_stub_event_count(); song_ev_seen++) {
+        const hx_midi_event *e = hx_stub_event(song_ev_seen);
+        uint8_t st = e->bytes[1] & 0xF0, n = e->bytes[2] & 0x7F;
+        if (e->kind == HX_PARAM_SET) continue;
+        if (st == 0x90 && e->bytes[3] > 0) {
+            if (song_on_n < 1024) { song_ons[song_on_n].tick = tick; song_ons[song_on_n].note = n; song_on_n++; }
+            song_held[n]++;
+        } else if ((st == 0x80 || st == 0x90) && song_held[n] > 0) song_held[n]--;
+    }
+}
+/* One block at a time (a tick is longer than a block at the test tempo), so
+ * the tick a note-on belongs to is the one the clock just moved past. */
+static void song_run_to(hx_t *h, uint32_t tick) {
+    seq8_instance_t *inst = (seq8_instance_t *)h->inst;
+    int guard = 400000;
+    while (inst->playing && song_now(h) < tick && guard-- > 0) {
+        hx_render(h, 1);
+        song_cap_drain(song_now(h) ? song_now(h) - 1 : 0);
+    }
+    HX_ASSERT(guard > 0, "the clock did not reach the tick");
+}
+/* A few blocks with the transport stopped: queued note-offs go out. */
+static void song_flush(hx_t *h) {
+    uint32_t t = song_now(h);
+    for (int i = 0; i < 64; i++) { hx_render(h, 1); song_cap_drain(t); }
+}
+static int song_hung(void) { int c = 0; for (int i = 0; i < 128; i++) c += song_held[i]; return c; }
+static void song_expect(const song_on_t *want, int n, const char *what) {
+    char m[256];
+    for (int i = 0; i < n && i < song_on_n; i++)
+        if (song_ons[i].tick != want[i].tick || song_ons[i].note != want[i].note) {
+            snprintf(m, sizeof m, "%s: note-on %d is %u@%u, want %u@%u", what, i,
+                     song_ons[i].note, song_ons[i].tick, want[i].note, want[i].tick);
+            HX_ASSERT(0, m);
+        }
+    snprintf(m, sizeof m, "%s: %d note-ons, want %d", what, song_on_n, n);
+    HX_ASSERT(song_on_n == n, m);
+}
+/* A note on melodic track t, clip c, at a step. */
+static void song_note(hx_t *h, int t, int c, int step, int pitch) {
+    char k[48], v[16];
+    snprintf(k, sizeof k, "t%d_c%d_step_%d_toggle", t, c, step);
+    snprintf(v, sizeof v, "%d 100", pitch);
+    hx_set_param(h, k, v);
+}
+static void song_play_from(hx_t *h, int i) {
+    char v[8];
+    snprintf(v, sizeof v, "%d", i);
+    hx_set_param(h, "song_play", v);
+}
+#define SONG_BAR (16u * TICKS_PER_STEP)
 #endif

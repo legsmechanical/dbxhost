@@ -214,6 +214,89 @@ static inline void slot_clock_f8_tick(seq8_instance_t *inst) {
     }
 }
 
+/* Switch track t to `clip` on this tick: the one launch body, for a quantized
+ * hand launch and for a song section.
+ *   TRACK_LAUNCH_HAND  the clip comes in where a launch puts it (the master
+ *                      clock; its top at Launch 1-bar or for a one-shot).
+ *   a tick count       the clip comes in that many ticks from its top, and its
+ *                      Iter count, lanes and automation restart with it: the
+ *                      song's rule, phase = f(section, ticks since its start).
+ * Audio thread. A hand launch waiting on this track is the caller's to keep. */
+static void track_launch_at(seq8_instance_t *inst, int t, int clip, uint32_t elapsed) {
+    seq8_track_t *tr = &inst->tracks[t];
+    const int song = elapsed != TRACK_LAUNCH_HAND;
+    clip_t *cl;
+    silence_track_notes_v2(inst, tr);
+    /* The OLD clip's automation lets go before the new clip
+     * takes over (Josh, 2026-09-04: "an empty clip loads with
+     * the same automation" — the parameters sat where the old
+     * clip's lanes left them). Audio thread: direct. */
+    /* ONE decision for both halves — see pa_switch_track. */
+    pa_switch_track(inst, t, (int)tr->active_clip, clip);
+    tr->active_clip  = (uint8_t)clip;
+    if (!song) tr->queued_clip = -1;
+    tr->clip_playing = 1;
+    PA_LANE_CLOCK_RESET(tr);
+    PA_LANE_ORIGIN_AT_LAUNCH(inst, tr);
+    if (song) tr->pa_origin = inst->global_tick * (uint32_t)TICKS_PER_STEP
+                              + inst->master_tick_in_step - elapsed;
+    clip_send_program(tr, &tr->clips[tr->active_clip]);
+    /* Clear any lingering recording-suppressor flags on the
+     * newly-active clip. Without this, notes recorded in a
+     * prior session that never saw a loop wrap (because the
+     * user switched clips before the cycle completed) stay
+     * suppressed and miss their first cycle on re-launch. */
+    if (tr->pad_mode == PAD_MODE_DRUM && tr->drum_clips[tr->active_clip]) {
+        drum_clip_t *dc = tr->drum_clips[tr->active_clip];
+        int _dl;
+        if (song) pfx_sync_from_clip(tr);    /* each lane's effects are the clip's */
+        for (_dl = 0; _dl < DRUM_LANES; _dl++) {
+            const clip_t *_nc = &dl_r(dc, _dl)->clip;
+            drum_lane_t *_nc_w = dl_rt(dc, _dl);
+            if (_nc_w) clip_clear_suppress(&_nc_w->clip);   /* unowned: no notes */
+            if (song) {
+                drum_lane_anchor_dc_at(tr, dc, _dl, elapsed);
+                if (_nc_w) _nc_w->clip.loop_cycle = 0;
+            /* Launch 1-bar restarts EVERYTHING from its beginning,
+             * drum lanes included (Josh, 2026-09-26); every other
+             * setting keeps each lane in step with the song. */
+            } else if (inst->launch_quant == 5) {
+                tr->drum_current_step[_dl] = initial_clip_step(_nc->loop_start, _nc->length, _nc->playback_dir);
+                if (_nc_w) _nc_w->clip.pp_dir_state = initial_pp_dir(_nc->playback_dir);   /* unowned: already +1 */
+                tr->drum_tick_in_step[_dl] = 0;
+            } else {
+                drum_lane_anchor_dc(inst, tr, dc, _dl);
+            }
+        }
+        if (song) dc->empty_loop_cycle = 0;
+    } else if (tr->pad_mode != PAD_MODE_DRUM) {
+        pfx_sync_from_clip(tr);
+        cl = &tr->clips[tr->active_clip];
+        clip_clear_suppress(cl);
+        if (song) {
+            melodic_anchor_at(tr, cl, elapsed);
+            cl->loop_cycle = 0;
+        /* a one-shot clip always plays from its top */
+        } else if (inst->launch_quant < 5 && !au_shot(inst, t, tr->active_clip)) {
+            melodic_anchor_playhead(inst, tr, cl);
+        } else {
+            tr->current_step = initial_clip_step(cl->loop_start, cl->length, cl->playback_dir);
+            cl->pp_dir_state = initial_pp_dir(cl->playback_dir);
+            tr->tick_in_step = 0;
+        }
+    }
+    if (song) {
+        /* What a wrap clears, and a groove claim made for the old pass. An
+         * Audio clip's own engine reads "just started" from these. */
+        memset(tr->live_recorded_steps, 0, 32);
+        tr->early_tok_n = 0;
+        if (tr->pad_mode == PAD_MODE_AUDIO) {
+            inst->au_trk[t].free_on = 0;
+            inst->au_trk[t].last_tick = -1;
+        }
+    }
+}
+
 /* Clock-follow housekeeping run once per block from render_block: advance the
  * staleness time base, drain the MovePlay inject toward the desired Move
  * transport, and apply the start-timeout fallback. RT-safe (no alloc / IO). */
@@ -683,6 +766,13 @@ static void render_block_body(void *instance, int16_t *out_lr, int frames) {
          * pos that looper_tick just established. */
         looper_tick(inst);
 
+        /* The song, before any track plays this step: a section change is a
+         * launch on this tick. Its end stops the transport here. */
+        if (inst->song.run == SONG_RUNNING && inst->master_tick_in_step == 0) {
+            song_tick(inst);
+            if (!inst->playing) break;
+        }
+
         /* Swing: recompute step delay at each 1/16 boundary. Even steps get a
          * sample-domain delay applied in pfx_send; odd steps get no delay. */
         if (inst->tick_delta > 0) {
@@ -879,54 +969,8 @@ static void render_block_body(void *instance, int16_t *out_lr, int frames) {
                 /* Quantized boundary: launch queued clip (only if not waiting for page stop) */
                 if (tr->queued_clip >= 0 && !tr->pending_page_stop &&
                     inst->global_tick % QUANT_STEPS[inst->launch_quant] == 0) {
-                    silence_track_notes_v2(inst, tr);
-                    /* The OLD clip's automation lets go before the new clip
-                     * takes over (Josh, 2026-09-04: "an empty clip loads with
-                     * the same automation" — the parameters sat where the old
-                     * clip's lanes left them). Audio thread: direct. */
-                    /* ONE decision for both halves — see pa_switch_track. */
-                    pa_switch_track(inst, t, (int)tr->active_clip, (int)tr->queued_clip);
-                    tr->active_clip  = (uint8_t)tr->queued_clip;
-                    tr->queued_clip  = -1;
-                    tr->clip_playing = 1;
-                    PA_LANE_CLOCK_RESET(tr);
-                    PA_LANE_ORIGIN_AT_LAUNCH(inst, tr);
-                    clip_send_program(tr, &tr->clips[tr->active_clip]);
-                    /* Clear any lingering recording-suppressor flags on the
-                     * newly-active clip. Without this, notes recorded in a
-                     * prior session that never saw a loop wrap (because the
-                     * user switched clips before the cycle completed) stay
-                     * suppressed and miss their first cycle on re-launch. */
-                    if (tr->pad_mode == PAD_MODE_DRUM && tr->drum_clips[tr->active_clip]) {
-                        int _dl;
-                        for (_dl = 0; _dl < DRUM_LANES; _dl++) {
-                            const clip_t *_nc = &dl_r(tr->drum_clips[tr->active_clip], _dl)->clip;
-                            drum_lane_t *_nc_w = dl_rt(tr->drum_clips[tr->active_clip], _dl);
-                            if (_nc_w) clip_clear_suppress(&_nc_w->clip);   /* unowned: no notes */
-                            /* Launch 1-bar restarts EVERYTHING from its beginning,
-                             * drum lanes included (Josh, 2026-09-26); every other
-                             * setting keeps each lane in step with the song. */
-                            if (inst->launch_quant == 5) {
-                                tr->drum_current_step[_dl] = initial_clip_step(_nc->loop_start, _nc->length, _nc->playback_dir);
-                                if (_nc_w) _nc_w->clip.pp_dir_state = initial_pp_dir(_nc->playback_dir);   /* unowned: already +1 */
-                                tr->drum_tick_in_step[_dl] = 0;
-                            } else {
-                                drum_lane_anchor_dc(inst, tr, tr->drum_clips[tr->active_clip], _dl);
-                            }
-                        }
-                    } else if (tr->pad_mode != PAD_MODE_DRUM) {
-                        pfx_sync_from_clip(tr);
-                        cl = &tr->clips[tr->active_clip];
-                        clip_clear_suppress(cl);
-                        /* a one-shot clip always plays from its top */
-                        if (inst->launch_quant < 5 && !au_shot(inst, t, tr->active_clip)) {
-                            melodic_anchor_playhead(inst, tr, cl);
-                        } else {
-                            tr->current_step = initial_clip_step(cl->loop_start, cl->length, cl->playback_dir);
-                            cl->pp_dir_state = initial_pp_dir(cl->playback_dir);
-                            tr->tick_in_step = 0;
-                        }
-                    }
+                    track_launch_at(inst, t, (int)tr->queued_clip, TRACK_LAUNCH_HAND);
+                    cl = &tr->clips[tr->active_clip];
                     if (tr->record_armed) {
                         memset(tr->drum_last_rec_step, 0xFF, sizeof(tr->drum_last_rec_step));
                         tr->recording    = 1;

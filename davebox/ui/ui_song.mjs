@@ -40,7 +40,9 @@ const SONG_ECHO_MS = 250;
 
 export function songEmptyMirror() {
     return { rev: -1, count: 0, sel: 0, loopSet: false, loopOn: false, loopA: 0, loopB: 0,
-             sec: [], sceneLen: new Array(16).fill(1) };
+             sec: [], sceneLen: new Array(16).fill(1),
+             /* where the song is playing (song_pos); never saved */
+             run: false, cur: 0, bar: 0, bars: 0, jump: -1 };
 }
 
 function parseSection(txt) {
@@ -55,6 +57,7 @@ function parseSection(txt) {
 /* One poll: `get` answers a key. A failed read keeps the mirror and retries. */
 export function songPoll(get) {
     if (!songLive()) return;
+    readPosition(get);
     if (nowMs() - S.songEditMs < SONG_ECHO_MS) return;
     const d = get('song_digest');
     if (!d) return;
@@ -84,6 +87,25 @@ export function songPoll(get) {
     if (S.songPage > songLastPage()) S.songPage = songLastPage();
     S.screenDirty = true;
     if (S.songView) forceRedraw();
+}
+
+/* The playing position. Read before the echo guard: it is the engine's own,
+ * and no local edit predicts it. */
+function readPosition(get) {
+    const p = get('song_pos');
+    if (!p) return;
+    const f = String(p).split(' ').map((x) => parseInt(x, 10));
+    if (f.length !== 5 || f.some((x) => isNaN(x))) return;
+    const m = S.song, run = f[0] === 1;
+    if (run === m.run && f[1] === m.cur && f[2] === m.bar && f[3] === m.bars && f[4] === m.jump) return;
+    m.run = run; m.cur = f[1]; m.bar = f[2]; m.bars = f[3]; m.jump = f[4];
+    S.screenDirty = true;
+}
+
+/* The bar before the playing section gives way: its last, or a jump waiting. */
+function songChangeComing() {
+    const m = S.song;
+    return m.run && (m.jump >= 0 || m.bar + 1 >= m.bars);
 }
 
 function songWrite(key, val) {
@@ -179,18 +201,22 @@ export function songSceneName(r) {
 
 /* ---- LEDs ---------------------------------------------------------------- */
 
-/* A step's state. Playing, unique, outside-the-loop and "where an ended song
- * would be" join this list with their slices; the colour comes from the table. */
+/* A step's state. Unique, outside-the-loop and "where an ended song would be"
+ * join this list with their slices; the colour comes from the table. */
 export function songStepState(i) {
-    return i < S.song.count ? 'linked' : 'empty';
+    if (i >= S.song.count) return 'empty';
+    return S.song.run && S.song.cur === i ? 'playing' : 'linked';
 }
-export const SONG_STEP_COLORS = { empty: LED_OFF, linked: Blue };
+export const SONG_STEP_COLORS = { empty: LED_OFF, linked: Blue, playing: White };
 
 export function songStepColor(i) {
     const c = S.copySrc;
     if (c && c.kind === 'song_section' && c.idx === i)
         return Math.floor(S.clockMs / 220) % 2 ? White : LED_OFF;
-    return SONG_STEP_COLORS[songStepState(i)];
+    const state = songStepState(i);
+    if (state === 'playing' && songChangeComing())
+        return Math.floor(S.clockMs / 220) % 2 ? White : SONG_STEP_COLORS.linked;
+    return SONG_STEP_COLORS[state];
 }
 
 export function paintSongSteps() {
@@ -263,12 +289,14 @@ export function drawSongScreen() {
     const first = S.songPage * SONG_PAGE_SECTIONS;
     const last = first + SONG_PAGE_SECTIONS - 1;
     drawKitHeaderParamPages('SECTIONS ' + (first + 1) + '-' + (last + 1),
-                            m.count ? (m.sel + 1) + '/' + m.count : 'EMPTY', true);
+                            m.run ? 'S' + (m.cur + 1) + ' B' + (m.bar + 1) + '/' + m.bars
+                                  : (m.count ? (m.sel + 1) + '/' + m.count : 'EMPTY'), true);
     const rows = [];
     for (let i = first; i <= last && i < m.count; i++) {
         const sc = m.sec[i];
         const picked = sc.cell.some((c) => c !== FOLLOW);
-        rows.push({ label: String(i + 1).padStart(2, '0') + '  ' + songSceneName(sc.scene) + (picked ? '*' : ''),
+        const mark = m.run && m.cur === i ? '>' : ' ';
+        rows.push({ label: String(i + 1).padStart(2, '0') + mark + ' ' + songSceneName(sc.scene) + (picked ? '*' : ''),
                     hdr: true, value: songSectionBars(i) + ' BAR' });
     }
     drawKitList(rows, m.sel >= first && m.sel <= last ? m.sel - first : -1, {
@@ -397,14 +425,27 @@ export function songOnStepRelease(stepIdx) {
     if (h && h.btn === stepIdx) {
         S.songHeld = null;
         if (!h.used && h.idx < S.song.count) {
+            /* Decided on release, so a hold can still assign while it plays. */
+            const jumping = S.playing && S.song.run;
             S.song.sel = h.idx;
-            songWrite('song_sel', h.idx);
+            songWrite(jumping ? 'song_jump' : 'song_sel', h.idx);
+            if (jumping) S.song.jump = h.idx;
             showSceneOf(S.song.sec[h.idx]);
         }
         forceRedraw();
         return true;
     }
     return songAtRest() || songModalUp();
+}
+
+/* Play in Song mode: from the selected section; Shift + Play restarts from it
+ * while playing. A plain press while playing is the ordinary Stop. Returns true
+ * when it was the song's. An empty song leaves Play to the transport. */
+export function songOnPlay() {
+    if (!songLive() || !S.song.count || S.recordCountingIn) return false;
+    if (S.playing && !S.shiftHeld) return false;
+    host_module_set_param('song_play', String(S.song.sel | 0));
+    return true;
 }
 
 /* Pads. A press with a step held sets that track's clip in the section. */

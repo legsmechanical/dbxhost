@@ -14,7 +14,10 @@ the section into a versioned heading at release time.
   unrecorded; the screen names the track or bus of the parameter you touch.
 - **Song Mode (first part)**: [Shift] + [Note/Session] opens a list of up to 64 sections. Assign
   scenes from the side buttons, pick a clip per track from the pads, and delete, copy, move and
-  insert sections. The song saves with the project; it does not play yet.
+  insert sections. The song saves with the project.
+- **Song playback**: [Play] in Song Mode plays from the selected section, every section starting
+  its clips from the top. Tap a step while playing to jump there at the next bar. The song stops
+  at its end and keeps playing when you leave Song Mode.
 
 ### Changed
 - **Track solo is exclusive**: soloing a track un-solos the others. **Mixer solo adds**: solo as

@@ -4218,7 +4218,7 @@ static void groove_scan_early(seq8_instance_t *inst) {
  * is waiting: a note played ahead of its tick could belong to a pass that the
  * launch then replaces. Such a track plays its early slots on time. */
 static inline int groove_track_early_n(const seq8_instance_t *inst, const seq8_track_t *tr) {
-    if (tr->queued_clip >= 0 || tr->pending_page_stop) return 0;
+    if (tr->queued_clip >= 0 || tr->pending_page_stop || inst->song.edge) return 0;
     return (int)inst->grt[tr - inst->tracks].early_n;
 }
 
@@ -6444,6 +6444,8 @@ static void pfx_sync_from_clip(seq8_track_t *tr) {
 static inline int8_t drum_lane_anchor_calc(seq8_instance_t *inst,
                                             seq8_track_t *tr, int dl,
                                             const clip_t *ncl);
+static inline int8_t drum_lane_anchor_calc_at(seq8_track_t *tr, int dl,
+                                              const clip_t *ncl, uint32_t elapsed);
 static inline void drum_lane_anchor_playhead(seq8_instance_t *inst,
                                              seq8_track_t *tr, int dl,
                                              clip_t *ncl) {
@@ -6460,17 +6462,34 @@ static inline void drum_lane_anchor_dc(seq8_instance_t *inst, seq8_track_t *tr,
     if (w) drum_lane_anchor_playhead(inst, tr, dl, &w->clip);
     else (void)drum_lane_anchor_calc(inst, tr, dl, &dl_r(dc, dl)->clip);
 }
+/* The same, `elapsed` ticks into the lane, whatever the master clock says. */
+static inline void drum_lane_anchor_dc_at(seq8_track_t *tr, drum_clip_t *dc, int dl,
+                                          uint32_t elapsed) {
+    drum_lane_t *w = dl_rt(dc, dl);
+    if (w) {
+        uint16_t ni;
+        w->clip.pp_dir_state = drum_lane_anchor_calc_at(tr, dl, &w->clip, elapsed);
+        for (ni = 0; ni < w->clip.note_count; ni++)
+            w->clip.notes[ni].suppress_until_wrap = 0;
+    } else {
+        (void)drum_lane_anchor_calc_at(tr, dl, &dl_r(dc, dl)->clip, elapsed);
+    }
+}
 /* Phase-align lane dl's playhead (track state); returns the lane's pingpong
  * direction there, for the caller to store. */
 static inline int8_t drum_lane_anchor_calc(seq8_instance_t *inst,
                                             seq8_track_t *tr, int dl,
                                             const clip_t *ncl) {
+    return drum_lane_anchor_calc_at(tr, dl, ncl,
+                                    (uint32_t)inst->global_tick * (uint32_t)TICKS_PER_STEP
+                                    + (uint32_t)inst->master_tick_in_step);
+}
+static inline int8_t drum_lane_anchor_calc_at(seq8_track_t *tr, int dl,
+                                              const clip_t *ncl, uint32_t elapsed) {
     uint16_t dlls  = ncl->loop_start;
     uint16_t dllen = ncl->length > 0 ? ncl->length : 1;
     uint16_t dltps = ncl->ticks_per_step > 0 ? ncl->ticks_per_step
                                              : (uint16_t)TICKS_PER_STEP;
-    uint32_t elapsed = (uint32_t)inst->global_tick * (uint32_t)TICKS_PER_STEP
-                       + (uint32_t)inst->master_tick_in_step;
     uint32_t steps   = elapsed / dltps;
     {
         /* Phase-align the playhead to where it would be if this lane had been
@@ -6523,14 +6542,18 @@ static inline int8_t drum_lane_anchor_calc(seq8_instance_t *inst,
 /* Anchor a melodic track's playhead to where it would be if the new clip had
  * been playing since transport start. Mirrors drum_lane_anchor_playhead but
  * for the single melodic playhead. */
+static inline void melodic_anchor_at(seq8_track_t *tr, clip_t *ncl, uint32_t elapsed);
 static inline void melodic_anchor_playhead(seq8_instance_t *inst,
                                            seq8_track_t *tr, clip_t *ncl) {
+    melodic_anchor_at(tr, ncl, (uint32_t)inst->global_tick * (uint32_t)TICKS_PER_STEP
+                               + (uint32_t)inst->master_tick_in_step);
+}
+/* The same, `elapsed` ticks into the clip, whatever the master clock says. */
+static inline void melodic_anchor_at(seq8_track_t *tr, clip_t *ncl, uint32_t elapsed) {
     uint16_t ls  = ncl->loop_start;
     uint16_t len = ncl->length > 0 ? ncl->length : 1;
     uint16_t tps = ncl->ticks_per_step > 0 ? ncl->ticks_per_step
                                             : (uint16_t)TICKS_PER_STEP;
-    uint32_t elapsed = (uint32_t)inst->global_tick * (uint32_t)TICKS_PER_STEP
-                       + (uint32_t)inst->master_tick_in_step;
     uint32_t steps   = elapsed / tps;
     uint16_t target;
     int8_t   target_pp = +1;

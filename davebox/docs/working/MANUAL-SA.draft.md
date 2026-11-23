@@ -2692,14 +2692,14 @@ launched its clip in that row.
 
 ## 22.4 Song Mode
 
-Song Mode arranges your scenes into a song of up to 64 sections. In this build you can build and save the arrangement; it does not play yet.
+Song Mode arranges your scenes into a song of up to 64 sections. Press [Play] in Song Mode to play it from the selected section.
 
 Press [Shift] + [Note/Session] from either view's overview to open it. Press [Note/Session] to leave to Session View.
 
 | | In Song Mode |
 |---|---|
-| Screen | The sections: number, scene, length. The header shows the page and the selected section |
-| Steps | Sections 1-16 of the page. Blue = a section, dark = empty |
+| Screen | The sections: number, scene, length. The header shows the page and the selected section. While the song plays it shows the section and bar, and `>` marks the playing row |
+| Steps | Sections 1-16 of the page. Blue = a section, white = playing (it blinks during the bar before a change), dark = empty |
 | Pads | The selected section: one lit clip per track. Dim = you picked an empty clip for that track. Dark = that track is silent |
 | Side buttons | The scene rows |
 | [<] [>] | Change page |
@@ -2711,6 +2711,16 @@ Press [Shift] + [Note/Session] from either view's overview to open it. Press [No
 - Hold a step and tap a pad to pick a different clip for that one track. Tap the scene's own row to go back.
 - Tap a step to select it.
 - Sections stay in a row: a new one goes in the first empty step.
+
+**Playing the song**
+
+- [Play] starts from the selected section. [Shift] + [Play] restarts from it while playing. [Play] in Session View or Track View still plays your clips as usual.
+- Tap a step while the song plays to jump to that section at the next bar. Holding a step to assign it still works while playing.
+- Every section starts its clips from the top, even when the next section uses the same clip. A clip longer than its section does not play its tail.
+- A section lasts its scene's length: the longest clip in the scene, rounded up to bars.
+- A track on an empty clip is silent for that section.
+- The song stops the transport at its end. It keeps playing if you leave Song Mode for Track View or Session View.
+- Launching or stopping a clip by hand during the song changes that track only until the next section starts.
 
 **Editing sections**
 

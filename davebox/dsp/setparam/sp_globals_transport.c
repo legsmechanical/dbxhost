@@ -15,6 +15,80 @@
  * unpacked LOCAL `val` copy only -- cx->val is never mutated, so downstream
  * handlers dispatched after this one (there are none among the globals; the
  * tN_ block follows) are unaffected. Do not write back to cx->val. */
+/* The restart body, for `transport restart` and the song. No logging: the song
+ * reaches it from a verb on the SPI thread. */
+static void transport_restart(seq8_instance_t *inst) {
+    /* Atomic stop+play: silence + finalize as in stop, then reset positions
+     * + replay as in play. Single set_param avoids coalescing flakiness. */
+    int t;
+    for (t = 0; t < NUM_TRACKS; t++) {
+        /* The one silencer Stop uses (silence_track_from_set_param):
+         * by EFFECTIVE route, and on a chain / external route the
+         * queued note-offs go out rather than being dropped. These
+         * copies tested the track's own route and zeroed the queue, so
+         * a MIDI-to follower playing into Move lost its offs, and a
+         * chain note mid-gate hung (2026-10-04 review). */
+        silence_track_from_set_param(inst, &inst->tracks[t]);
+        inst->tracks[t].clips[inst->tracks[t].active_clip].clock_shift_pos = 0;
+        inst->tracks[t].pending_page_stop = 0;
+        inst->tracks[t].record_armed      = 0;
+        if (inst->tracks[t].recording) {
+            finalize_pending_notes(&inst->tracks[t].clips[inst->tracks[t].active_clip],
+                                   &inst->tracks[t]);
+            clip_clear_suppress(&inst->tracks[t].clips[inst->tracks[t].active_clip]);
+        }
+        inst->tracks[t].recording   = 0;
+        inst->tracks[t].queued_clip = -1;
+    }
+    send_panic(inst);
+
+    inst->global_tick         = 0;
+    inst->tick_accum          = 0;
+    inst->master_tick_in_step = 0;
+    inst->arp_master_tick     = 0;
+    inst->count_in_ticks      = 0;
+    reset_all_loop_cycles(inst);
+    for (t = 0; t < NUM_TRACKS; t++) {
+        seq8_track_t *_tr = &inst->tracks[t];
+        {
+            clip_t *_mcl = &_tr->clips[_tr->active_clip];
+            _tr->current_step = initial_clip_step(_mcl->loop_start, _mcl->length, _mcl->playback_dir);
+            _mcl->pp_dir_state = initial_pp_dir(_mcl->playback_dir);
+        }
+        _tr->tick_in_step       = 0;
+        _tr->note_active        = 0;
+        post_raw_rebase(_tr, _tr->pfx.sample_counter);
+        _tr->pfx.sample_counter = 0;
+        /* Re-peg queued ROUTE_MOVE events (note-offs kept above) to
+         * fire immediately: their fire_at was pegged to the counter
+         * we just zeroed — without this they'd never fire, stranding
+         * stuck Move voices (mirrors the count-in exit re-peg). */
+        {
+            play_fx_t *_fx = &_tr->pfx;
+            int _ei;
+            for (_ei = 0; _ei < _fx->event_count; _ei++)
+                _fx->events[_ei].fire_at = 0;
+        }
+        if (_tr->drum_clips[_tr->active_clip]) {
+            int _dl;
+            for (_dl = 0; _dl < DRUM_LANES; _dl++) {
+                const clip_t *_dlc = &dl_r(_tr->drum_clips[_tr->active_clip], _dl)->clip;
+                drum_lane_t *_dlw = dl_rt(_tr->drum_clips[_tr->active_clip], _dl);
+                _tr->drum_current_step[_dl] = initial_clip_step(_dlc->loop_start, _dlc->length, _dlc->playback_dir);
+                if (_dlw) _dlw->clip.pp_dir_state = initial_pp_dir(_dlc->playback_dir);   /* unowned: already +1 */
+            }
+        }
+        memset(_tr->drum_tick_in_step, 0, sizeof(_tr->drum_tick_in_step));
+        if (_tr->will_relaunch) {
+            _tr->clip_playing      = 1;
+            _tr->will_relaunch     = 0;
+            _tr->pending_page_stop = 0;
+        }
+    }
+    inst->playing = 1;
+    PA_LANE_CLOCK_RESET_ALL(inst);
+}
+
 static int sp_globals_transport(sp_ctx_t *cx) {
     seq8_instance_t *inst = cx->inst;
     const char *key = cx->key;
@@ -56,6 +130,8 @@ static int sp_globals_transport(sp_ctx_t *cx) {
                 ext_transport_start(inst);
             }
         } else if (!strcmp(val, "stop")) {
+            /* a song waiting for Move's start has no transport to stop */
+            if (!inst->playing) inst->song.run = SONG_OFF;
             /* an offline take runs with the transport stopped: Stop cancels it */
             if (inst->resample_offline) resample_on_transport_stop(inst);
             if (inst->clock_follow_on) {
@@ -74,75 +150,7 @@ static int sp_globals_transport(sp_ctx_t *cx) {
                 else follow_request_start(inst, 1);
                 return 1;
             }
-            /* Atomic stop+play: silence + finalize as in stop, then reset positions
-             * + replay as in play. Single set_param avoids coalescing flakiness. */
-            int t;
-            for (t = 0; t < NUM_TRACKS; t++) {
-                /* The one silencer Stop uses (silence_track_from_set_param):
-                 * by EFFECTIVE route, and on a chain / external route the
-                 * queued note-offs go out rather than being dropped. These
-                 * copies tested the track's own route and zeroed the queue, so
-                 * a MIDI-to follower playing into Move lost its offs, and a
-                 * chain note mid-gate hung (2026-10-04 review). */
-                silence_track_from_set_param(inst, &inst->tracks[t]);
-                inst->tracks[t].clips[inst->tracks[t].active_clip].clock_shift_pos = 0;
-                inst->tracks[t].pending_page_stop = 0;
-                inst->tracks[t].record_armed      = 0;
-                if (inst->tracks[t].recording) {
-                    finalize_pending_notes(&inst->tracks[t].clips[inst->tracks[t].active_clip],
-                                           &inst->tracks[t]);
-                    clip_clear_suppress(&inst->tracks[t].clips[inst->tracks[t].active_clip]);
-                }
-                inst->tracks[t].recording   = 0;
-                inst->tracks[t].queued_clip = -1;
-            }
-            send_panic(inst);
-
-            inst->global_tick         = 0;
-            inst->tick_accum          = 0;
-            inst->master_tick_in_step = 0;
-            inst->arp_master_tick     = 0;
-            inst->count_in_ticks      = 0;
-            reset_all_loop_cycles(inst);
-            for (t = 0; t < NUM_TRACKS; t++) {
-                seq8_track_t *_tr = &inst->tracks[t];
-                {
-                    clip_t *_mcl = &_tr->clips[_tr->active_clip];
-                    _tr->current_step = initial_clip_step(_mcl->loop_start, _mcl->length, _mcl->playback_dir);
-                    _mcl->pp_dir_state = initial_pp_dir(_mcl->playback_dir);
-                }
-                _tr->tick_in_step       = 0;
-                _tr->note_active        = 0;
-                post_raw_rebase(_tr, _tr->pfx.sample_counter);
-                _tr->pfx.sample_counter = 0;
-                /* Re-peg queued ROUTE_MOVE events (note-offs kept above) to
-                 * fire immediately: their fire_at was pegged to the counter
-                 * we just zeroed — without this they'd never fire, stranding
-                 * stuck Move voices (mirrors the count-in exit re-peg). */
-                {
-                    play_fx_t *_fx = &_tr->pfx;
-                    int _ei;
-                    for (_ei = 0; _ei < _fx->event_count; _ei++)
-                        _fx->events[_ei].fire_at = 0;
-                }
-                if (_tr->drum_clips[_tr->active_clip]) {
-                    int _dl;
-                    for (_dl = 0; _dl < DRUM_LANES; _dl++) {
-                        const clip_t *_dlc = &dl_r(_tr->drum_clips[_tr->active_clip], _dl)->clip;
-                        drum_lane_t *_dlw = dl_rt(_tr->drum_clips[_tr->active_clip], _dl);
-                        _tr->drum_current_step[_dl] = initial_clip_step(_dlc->loop_start, _dlc->length, _dlc->playback_dir);
-                        if (_dlw) _dlw->clip.pp_dir_state = initial_pp_dir(_dlc->playback_dir);   /* unowned: already +1 */
-                    }
-                }
-                memset(_tr->drum_tick_in_step, 0, sizeof(_tr->drum_tick_in_step));
-                if (_tr->will_relaunch) {
-                    _tr->clip_playing      = 1;
-                    _tr->will_relaunch     = 0;
-                    _tr->pending_page_stop = 0;
-                }
-            }
-            inst->playing = 1;
-            PA_LANE_CLOCK_RESET_ALL(inst);
+            transport_restart(inst);
             seq8_ilog(inst, "SEQ8 transport: restart");
         } else if (!strncmp(val, "restart_at:", 11)) {
             /* Loop+Play: restart with active track's clip starting at page*16.
@@ -156,6 +164,7 @@ static int sp_globals_transport(sp_ctx_t *cx) {
                 else follow_request_start(inst, 1);
                 return 1;
             }
+            inst->song.run = SONG_OFF;    /* a place in one clip is not a place in the song */
             int at = 0, page = 0, lane = -1;
             int parsed = sscanf(val + 11, "%d:%d:%d", &at, &page, &lane);
             if (parsed < 2) { return 1; }
