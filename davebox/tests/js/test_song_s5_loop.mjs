@@ -84,6 +84,7 @@ step('⭐⭐ Delete + Loop clears, and its release does not toggle', () => {
     cc(DELETE, 127); loopDown(); loopUp(); cc(DELETE, 0);
     assert(json(take()) === json([['song_loop_clear', '']]), 'keys');
     assert(!S.song.loopSet && !S.song.loopOn, 'mirror');
+    assert((S.actionPopupLines || []).join('/') === 'SONG LOOP/CLEARED', 'the release spoke over it: ' + S.actionPopupLines);
 });
 
 step('⭐ a Loop tap with no loop writes nothing and says how', () => {
