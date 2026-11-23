@@ -55,6 +55,7 @@
 
 #include <pthread.h>
 #include <signal.h>
+#include <string.h>
 
 /* The signals the host's SignalManager owns. See the header comment: minimal
  * on purpose, and synchronous faults are deliberately absent. */
@@ -106,6 +107,46 @@ static inline int shim_pthread_create(pthread_t *thread,
     shim_unblock_host_signals(&saved);
 
     return rc;
+}
+
+/*
+ * THE DEFAULT THREAD STACK
+ * ------------------------
+ * The host locks all of its memory (mlockall), so a thread's whole stack is
+ * resident from the moment the thread exists, used or not. Left alone, every
+ * thread takes glibc's default of RLIMIT_STACK = 8 MB.
+ *
+ * This lowers that default for threads created after it runs. Called first in
+ * the shim's constructor, that is all of them. It does not touch the main
+ * thread's stack (RLIMIT_STACK is left alone) or a thread that asks for its own
+ * size. Only the host process is changed: a child that inherits LD_PRELOAD
+ * keeps its default.
+ *
+ * The size is a margin over a measurement, not a guess: a code module's frame
+ * runs on the audio thread, and the deepest stack seen across every installed
+ * instrument was under 900 KB. Lowering it needs that measurement repeated.
+ *
+ * Returns 1 if the default was changed.
+ */
+#define SHIM_THREAD_STACK_BYTES ((size_t)2 * 1024 * 1024)
+#define SHIM_HOST_PROCESS       "MoveOriginal"
+
+static inline int shim_cap_default_thread_stack(const char *process)
+{
+    if (!process || strcmp(process, SHIM_HOST_PROCESS) != 0) return 0;
+#ifdef __linux__
+    {
+        pthread_attr_t attr;
+        int ok;
+        if (pthread_attr_init(&attr) != 0) return 0;
+        ok = pthread_attr_setstacksize(&attr, SHIM_THREAD_STACK_BYTES) == 0 &&
+             pthread_setattr_default_np(&attr) == 0;
+        pthread_attr_destroy(&attr);
+        return ok;
+    }
+#else
+    return 0;   /* the call is glibc's; the device and the Linux suite have it */
+#endif
 }
 
 #endif /* SHIM_THREAD_H */

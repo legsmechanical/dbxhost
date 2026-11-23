@@ -11285,6 +11285,9 @@ static void *spi_timing_logger_thread(void *arg)
 __attribute__((constructor))
 static void shim_spi_init(void)
 {
+    /* Before anything can start a thread. See host/shim_thread.h. */
+    shim_cap_default_thread_stack(program_invocation_short_name);
+
     /* Obtain real libc ioctl for non-SPI direct calls */
     if (!real_ioctl) {
         real_ioctl = dlsym(RTLD_NEXT, "ioctl");

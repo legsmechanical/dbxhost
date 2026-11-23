@@ -31,6 +31,7 @@ the section into a versioned heading at release time.
   stored at its step and plays back on later passes. [Delete] + [Mute] clears them after a confirm.
 
 ### Changed
+- A session uses about 225 MB less memory.
 - **Saving no longer disturbs the audio**: a project is now prepared for saving in the background,
   so a big project no longer causes a late audio frame each time it saves.
 - **Track solo is exclusive**: soloing a track un-solos the others. **Mixer solo adds**: solo as
