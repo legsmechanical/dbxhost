@@ -483,8 +483,8 @@ static int song_write_section(const song_section_t *sc, char *out, int len) {
     return n;
 }
 
-/* song_digest = "rev count sel loopset loopon a b|e0.e1…e15|s0.s1…s15", e = each
- * scene's effective length in bars, s = the length set on it (0 = auto). song_page_<p> = that page's sections. Returns -2
+/* song_digest = "rev count sel loopset loopon a b|e0.e1…e15", e = each scene's
+ * effective length in bars. song_page_<p> = that page's sections. Returns -2
  * for a key that is not the song's. */
 static int song_get_param(const seq8_instance_t *inst, const char *key, char *out, int out_len) {
     const song_t *s = &inst->song;
@@ -496,10 +496,6 @@ static int song_get_param(const seq8_instance_t *inst, const char *key, char *ou
         for (r = 0; r < SONG_SCENES && n < out_len; r++)
             n += snprintf(out + n, (size_t)(out_len - n), "%d%s",
                           song_scene_bars_effective(inst, r, used), r < SONG_SCENES - 1 ? "." : "");
-        /* what was SET, 0 = auto: the UI shows AUTO from it */
-        if (n < out_len) n += snprintf(out + n, (size_t)(out_len - n), "|");
-        for (r = 0; r < SONG_SCENES && n < out_len; r++)
-            n += snprintf(out + n, (size_t)(out_len - n), "%d%s", s->scene_bars[r], r < SONG_SCENES - 1 ? "." : "");
         return n < out_len ? n : out_len - 1;
     }
     if (!strcmp(key, "song_pos")) {

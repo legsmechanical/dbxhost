@@ -41,7 +41,7 @@ const SONG_ECHO_MS = 250;
 
 export function songEmptyMirror() {
     return { rev: -1, count: 0, sel: 0, loopSet: false, loopOn: false, loopA: 0, loopB: 0,
-             sec: [], sceneLen: new Array(16).fill(1), sceneRaw: new Array(16).fill(0),
+             sec: [], sceneLen: new Array(16).fill(1),
              /* where the song is playing (song_pos); never saved */
              run: false, cur: 0, bar: 0, bars: 0, jump: -1 };
 }
@@ -62,15 +62,13 @@ export function songPoll(get) {
     if (nowMs() - S.songEditMs < SONG_ECHO_MS) return;
     const d = get('song_digest');
     if (!d) return;
-    const parts = String(d).split('|');
-    if (parts.length < 2) return;
-    const h = parts[0].split(' ').map((x) => parseInt(x, 10));
+    const bar = String(d).indexOf('|');
+    if (bar < 0) return;
+    const h = String(d).slice(0, bar).split(' ').map((x) => parseInt(x, 10));
     if (h.length !== 7 || h.some((x) => !(x >= 0))) return;
     const m = S.song;
-    const len = parts[1].split('.').map((x) => parseInt(x, 10) | 0);
+    const len = String(d).slice(bar + 1).split('.').map((x) => parseInt(x, 10) | 0);
     if (len.length === 16 && len.some((v, i) => v !== m.sceneLen[i])) { m.sceneLen = len; S.screenDirty = true; }
-    const raw = parts.length > 2 ? parts[2].split('.').map((x) => parseInt(x, 10) | 0) : [];
-    if (raw.length === 16 && raw.some((v, i) => v !== m.sceneRaw[i])) { m.sceneRaw = raw; S.screenDirty = true; }
     if (h[0] === m.rev) return;
     const sec = [];
     for (let p = 0; p * SONG_PAGE_SECTIONS < h[1]; p++) {
@@ -145,7 +143,6 @@ export function songEnter() {
     S.songMenu = false;
     S.songConfirm = null;
     S.songLoopHold = null;
-    S.songSideHeld = null;
     S.songEditMs = -1e9;
     S.song.rev = -1;                        /* whatever the DSP holds, read it */
     songPoll((k) => host_module_get_param(k));
@@ -159,7 +156,6 @@ export function songLeave() {
     S.songMenu = false;
     S.songConfirm = null;
     S.songLoopHold = null;
-    S.songSideHeld = null;
     if (S.copySrc && S.copySrc.kind === 'song_section') S.copySrc = null;
 }
 
@@ -301,11 +297,6 @@ export function drawSongScreen() {
                               : ['SECTIONS ' + (r[0] + 1) + '-' + (r[1] + 1), 'RELEASE TO SET'], null);
         return;
     }
-    if (S.songSideHeld) {
-        const row = S.songSideHeld.row;
-        drawKitPrompt('SCENE ' + songSceneName(row), [sceneBarsText(row), 'TURN K1 FOR BARS'], null);
-        return;
-    }
     if (h && h.target >= SONG_MAX_SECTIONS) {
         drawKitPrompt('SONG FULL', [SONG_MAX_SECTIONS + ' SECTIONS'], null);
         return;
@@ -342,12 +333,6 @@ function sectionBarsText(i) {
     const sc = S.song.sec[i];
     return (sc.bars ? '' : 'AUTO ') + plural(songSectionBars(i));
 }
-function sceneUsed(r) { return S.song.sec.some((sc) => sc.scene === r); }
-function sceneBarsText(r) {
-    const set = S.song.sceneRaw[r];
-    if (set) return plural(set);
-    return sceneUsed(r) ? 'AUTO ' + plural(S.song.sceneLen[r] || 1) : 'AUTO';
-}
 
 const BARS_MAX = 999;
 /* AUTO is below 1 bar. Leaving it starts from the length it was giving. */
@@ -357,27 +342,17 @@ function nextBars(set, auto, delta) {
     return v < 1 ? 0 : Math.min(BARS_MAX, v);
 }
 
-/* K1 while a step or a side button is held. */
+/* K1 while a step is held: that section's length. */
 function barsKnob(d2) {
     const delta = knobPick(0, decodeDelta(d2), 4);
     if (!delta) return;
     const m = S.song, h = S.songHeld;
-    if (h) {
-        const i = h.lastSet >= 0 ? h.lastSet : h.target;
-        h.used = true;
-        if (i >= m.count) { showActionPopup('EMPTY SECTION', 'PICK A SCENE FIRST'); return; }
-        const sc = m.sec[i];
-        const v = nextBars(sc.bars, m.sceneLen[sc.scene] || 1, delta);
-        if (v !== sc.bars) { sc.bars = v; songWrite('song_b' + i, v); }
-    } else {
-        const r = S.songSideHeld.row;
-        const v = nextBars(m.sceneRaw[r], m.sceneLen[r] || 1, delta);
-        if (v !== m.sceneRaw[r]) {
-            m.sceneRaw[r] = v;
-            if (v) m.sceneLen[r] = v;
-            songWrite('scene_bars_' + r, v);
-        }
-    }
+    const i = h.lastSet >= 0 ? h.lastSet : h.target;
+    h.used = true;
+    if (i >= m.count) { showActionPopup('EMPTY SECTION', 'PICK A SCENE FIRST'); return; }
+    const sc = m.sec[i];
+    const v = nextBars(sc.bars, m.sceneLen[sc.scene] || 1, delta);
+    if (v !== sc.bars) { sc.bars = v; songWrite('song_b' + i, v); }
     forceRedraw();
 }
 
@@ -594,18 +569,10 @@ export function songOnCC(d1, d2) {
     if (d1 === MoveLoop && !S.loopHeld) { loopCC(d2); return true; }
     if (!songAtRest()) return false;
     if (d1 >= 40 && d1 <= 43) {
-        const row = S.sceneRow + (3 - (d1 - 40));
-        if (d2 === 127) {
-            if (S.songHeld) assignScene(row);
-            else S.songSideHeld = { cc: d1, row };
-            forceRedraw();
-        } else if (S.songSideHeld && S.songSideHeld.cc === d1) {
-            S.songSideHeld = null;
-            forceRedraw();
-        }
+        if (d2 === 127 && S.songHeld) { assignScene(S.sceneRow + (3 - (d1 - 40))); forceRedraw(); }
         return true;
     }
-    if (d1 >= 71 && d1 <= 78 && (S.songHeld || S.songSideHeld)) {
+    if (d1 >= 71 && d1 <= 78 && S.songHeld) {
         if (d1 === 71) barsKnob(d2);
         return true;
     }

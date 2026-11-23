@@ -19,7 +19,7 @@ the section into a versioned heading at release time.
   its clips from the top. Tap a step while playing to jump there at the next bar. The song stops
   at its end and keeps playing when you leave Song Mode.
 - **Song loop and lengths**: hold [Loop] and tap the first and last section to loop part of the
-  song. Hold a step or a side button and turn the first knob to set a section's or scene's bars.
+  song. Hold a step and turn the first knob to set that section's length in bars.
 - **Long notes ring across song sections**: a note longer than its section plays on into the next
   one and ends at its own length. A jump, a stop or a hand launch ends it.
 

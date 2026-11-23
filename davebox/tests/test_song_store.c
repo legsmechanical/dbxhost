@@ -127,7 +127,7 @@ int main(void) {
     /* the auto length: the longest sounding clip, rounded up to bars */
     song_setp(h, "song_clear", "");
     hx_get_param(h, "song_digest", b, sizeof b);
-    HX_ASSERT(!strncmp(strchr(b, '|'), "|1.1.1.1.1.1.1.1.1.1.1.1.1.1.1.1|", 33), "an empty scene is one bar");
+    HX_ASSERT(!strcmp(strchr(b, '|'), "|1.1.1.1.1.1.1.1.1.1.1.1.1.1.1.1"), "an empty scene is one bar");
     hx_set_param(h, "t1_c2_step_0_toggle", "60 100");
     hx_set_param(h, "t1_c2_clip_length", "24");
     {
@@ -135,13 +135,13 @@ int main(void) {
         cl->length = 24;
     }
     hx_get_param(h, "song_digest", b, sizeof b);
-    HX_ASSERT(!strncmp(strchr(b, '|'), "|1.1.1.1.1.1.1.1.1.1.1.1.1.1.1.1|", 33), "a scene no section uses is not measured");
+    HX_ASSERT(!strcmp(strchr(b, '|'), "|1.1.1.1.1.1.1.1.1.1.1.1.1.1.1.1"), "a scene no section uses is not measured");
     song_setp(h, "song_s0", "2");
     hx_get_param(h, "song_digest", b, sizeof b);
-    HX_ASSERT(!strncmp(strchr(b, '|'), "|1.1.2.1.1.1.1.1.1.1.1.1.1.1.1.1|", 33), "24 steps round up to 2 bars");
+    HX_ASSERT(!strcmp(strchr(b, '|'), "|1.1.2.1.1.1.1.1.1.1.1.1.1.1.1.1"), "24 steps round up to 2 bars");
     song_setp(h, "scene_bars_2", "7");
     hx_get_param(h, "song_digest", b, sizeof b);
-    HX_ASSERT(!strncmp(strchr(b, '|'), "|1.1.7.1.1.1.1.1.1.1.1.1.1.1.1.1|", 33), "a set scene length wins");
+    HX_ASSERT(!strcmp(strchr(b, '|'), "|1.1.7.1.1.1.1.1.1.1.1.1.1.1.1.1"), "a set scene length wins");
 
     hx_destroy(h);
     printf("PASS: song store — insert / delete / move / cap, the loop moves with its sections\n");

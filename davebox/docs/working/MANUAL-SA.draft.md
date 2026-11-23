@@ -2732,11 +2732,10 @@ Press [Shift] + [Note/Session] from either view's overview to open it. Press [No
 - Tap [Loop] to turn it off or on again; the range is kept.
 - [Delete] + [Loop] clears it.
 
-**Section and scene length**
+**Section length**
 
 - Hold a step and turn the first knob to set that section's length in bars.
-- Hold a side button and turn the first knob to set that scene's length for every section using it.
-- A section's own length wins over its scene's. Turning below 1 bar returns to AUTO: the scene's length, or its longest clip.
+- Turning below 1 bar returns to AUTO: the longest clip in its scene.
 
 **Editing sections**
 

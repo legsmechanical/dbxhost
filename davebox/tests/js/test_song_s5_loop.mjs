@@ -1,4 +1,4 @@
-/* tests/js/test_song_s5_loop.mjs — the song's loop gesture and the bars knob,
+/* tests/js/test_song_s5_loop.mjs — the song's loop gesture and the section bars knob,
  * through the real dispatch. */
 import { rig, bootSong, step, assert, finish, SHIFT } from './_song_rig.mjs';
 
@@ -10,8 +10,7 @@ const { S, hc, cc, note, tick, chord, frame, prompt, stepDown, stepUp, padFor, s
 const json = (x) => JSON.stringify(x);
 const cell = 'x.x.x.x.x.x.x.x';
 const lens = [4, 2, 1].concat(new Array(13).fill(1)).join('.');
-const raw = new Array(16).fill(0).join('.');
-rig.dsp.song_digest = `5 6 0 0 0 0 0|${lens}|${raw}`;
+rig.dsp.song_digest = `5 6 0 0 0 0 0|${lens}`;
 rig.dsp.song_page_0 = [0, 1, 2, 0, 1, 2].map((s) => `${s}:0:0:${cell};`).join('');
 rig.dsp.song_pos = '0 0 0 0 -1';
 tick(2);
@@ -121,30 +120,10 @@ step('⭐ other knobs do nothing while a step is held', () => {
     assert(rig.writes.filter(([k]) => !/^song_sel/.test(k)).length === 0, json(rig.writes));
 });
 
-step('⭐⭐ held side button + K1 sets the scene\'s bars', () => {
+step('⭐ a side button + K1 with no step held sets nothing', () => {
     take();
-    cc(sideFor(1), 127); spin(K1, 1);
-    assert(json(take()) === json([['scene_bars_1', '3']]), 'scene B: 2 + 1');
-    const p = prompt();
-    assert(p && JSON.stringify(p).includes('SCENE B'), 'prompt: ' + JSON.stringify(p));
-    spin(K1, -3);
-    const w = take();
-    assert(w.length && json(w[w.length - 1]) === json(['scene_bars_1', '0']), json(w));
-    cc(sideFor(1), 0); tick();
-    assert(S.songSideHeld === null, 'released');
-});
-
-step('⭐ a side press alone changes nothing', () => {
-    take();
-    cc(sideFor(2), 127); cc(sideFor(2), 0); tick();
-    assert(take().length === 0, 'wrote');
-});
-
-step('⭐ the digest\'s set scene lengths reach the mirror', () => {
-    rig.dsp.song_digest = `9 6 0 0 0 0 0|${lens}|7.${new Array(15).fill(0).join('.')}`;
-    S.songEditMs = -1e9;
-    tick(12);
-    assert(S.song.sceneRaw[0] === 7 && S.song.sceneRaw[1] === 0, 'raw: ' + S.song.sceneRaw);
+    cc(sideFor(1), 127); spin(K1, 2); cc(sideFor(1), 0); tick();
+    assert(take().length === 0, 'wrote: ' + json(rig.writes));
 });
 
 finish('song S5 — loop gesture and bars');

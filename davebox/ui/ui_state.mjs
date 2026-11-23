@@ -560,14 +560,13 @@ export const S = {
      * a project reopens in Session. */
     songView: false,
     song: { rev: -1, count: 0, sel: 0, loopSet: false, loopOn: false, loopA: 0, loopB: 0,
-            sec: [], sceneLen: new Array(16).fill(1), sceneRaw: new Array(16).fill(0) },
+            sec: [], sceneLen: new Array(16).fill(1) },
     songPage: 0,
     songHeld: null,        /* { btn, idx, target, lastSet, used } while a step is down */
     songMenu: false,
     songConfirm: null,     /* { kind, idx, sel, title, lines } */
     songPadsDown: new Set(),
     songLoopHold: null,    /* { a, b, swallow } while Loop is down in Song mode */
-    songSideHeld: null,    /* { cc, row } while a side button is down alone */
     songEditMs: -1e9,
     /* Set when a project LOAD changes sessionView: that edge is not the user
      * entering Session View, so it must not release a saved LIVE ARP latch. */
