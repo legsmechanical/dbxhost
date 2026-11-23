@@ -395,6 +395,7 @@ static int sp_globals_misc(sp_ctx_t *cx) {
     if (!strcmp(key, "launch_scene")) {
         int cidx = clamp_i(my_atoi(val), 0, NUM_CLIPS - 1);
         int t;
+        song_end_by_hand(inst);
         if (inst->playing) {
             /* Each track switches exactly as LAUNCH_CLIP would switch it at
              * this moment (ruled 2026-11-21): the same placement, silencing
@@ -418,6 +419,7 @@ static int sp_globals_misc(sp_ctx_t *cx) {
          * bar-aligned transition handled in render_block at L7374. */
         int cidx = clamp_i(my_atoi(val), 0, NUM_CLIPS - 1);
         int t;
+        song_end_by_hand(inst);
         for (t = 0; t < NUM_TRACKS; t++) {
             if (inst->tracks[t].clip_playing)
                 inst->tracks[t].pending_page_stop = 1;

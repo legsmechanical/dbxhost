@@ -22,6 +22,9 @@ the section into a versioned heading at release time.
   song. Hold a step and turn the first knob to set that section's length in bars.
 - **Long notes ring across song sections**: a note longer than its section plays on into the next
   one and ends at its own length. A jump, a stop or a hand launch ends it.
+- **Leave the song and come back**: launching or stopping a clip by hand ends the song while the
+  transport plays on. The step where the song would be blinks; tap it to resume in time at the
+  next bar.
 
 ### Changed
 - **Saving no longer disturbs the audio**: a project is now prepared for saving in the background,

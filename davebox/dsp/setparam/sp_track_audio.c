@@ -1114,7 +1114,7 @@ static void au_render(seq8_instance_t *inst, int frames) {
                 if (lc->playback_dir != 0) {
                     uint32_t lt = (uint32_t)(lc->length ? lc->length : 1) * tps;
                     uint32_t el = (uint32_t)inst->global_tick * (uint32_t)TICKS_PER_STEP + inst->master_tick_in_step;
-                    if (el >= SONG_ORIGIN_TICKS(inst)) el -= SONG_ORIGIN_TICKS(inst);
+                    if (el >= SONG_ORIGIN_TICKS(inst, tr)) el -= SONG_ORIGIN_TICKS(inst, tr);
                     tick = (int32_t)(el % lt);
                 }
                 /* Dir is the clip's own (au_dir), on its passes: one more each

@@ -1140,6 +1140,7 @@ typedef struct {
      * play_pending, but no clip owns them any more (song_carry_*).
      * Runtime only, empty without a song. */
     struct { uint8_t pitch; uint16_t ticks_remaining; uint8_t lane_idx; } carry[SONG_CARRY_MAX];
+    uint32_t song_origin;    /* SONG_ORIGIN_TICKS. Runtime only. */
     uint8_t  carry_count;
     /* v=34 Ratchet: deferred note-on schedule for step_ratchet sub-hits 1..r-1.
      * Each tick, ticks_until_fire decrements; at 0 the sub-hit fires (note-on +

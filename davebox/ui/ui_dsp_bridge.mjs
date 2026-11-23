@@ -1012,7 +1012,7 @@ export function pollDSP() {
                     && S.trackQueuedClip[_at] === -1
                     && _focusedClipIsEmpty(_at)) {
                 const _tac = S.trackActiveClip[_at];
-                S.pendingDefaultSetParams.push({ key: 't' + _at + '_launch_clip', val: String(_tac) });
+                S.pendingDefaultSetParams.push({ key: 't' + _at + '_launch_keep', val: String(_tac) });
                 S.trackQueuedClip[_at] = _tac;
             }
         }
@@ -1024,7 +1024,7 @@ export function pollDSP() {
                     !S.trackClipPlaying[_rT] &&
                     !S.trackWillRelaunch[_rT] &&
                     S.trackQueuedClip[_rT] !== _rAc) {
-                host_module_set_param('t' + _rT + '_launch_clip', String(_rAc));
+                host_module_set_param('t' + _rT + '_launch_keep', String(_rAc));
                 S.trackQueuedClip[_rT] = _rAc;
             }
             /* Adaptive mode for count-in path: enter if clip was empty with no manual length

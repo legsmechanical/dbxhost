@@ -51,7 +51,7 @@ const ticks = (n) => { for (let i = 0; i < n; i++) { S.tickCount++; globalThis.t
 const shift = (on) => cc(49, on ? 127 : 0);
 const TOP = 43, BOTTOM = 40;
 const press = (b) => { cc(b, 127); cc(b, 0); };
-const launches = () => sets.filter(([k]) => /_launch_clip$/.test(k));
+const launches = () => sets.filter(([k]) => /_launch_(clip|keep)$/.test(k));
 ticks(3);
 
 step('CONTROL: a plain press of the TOP track button launches its clip (row sceneRow)', () => {

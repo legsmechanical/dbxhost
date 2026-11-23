@@ -1207,6 +1207,7 @@ static void launch_clip_track(seq8_instance_t *inst, int tidx, int new_cidx) {
          * launch's origin must not survive into this clip). One aligned
          * 32-bit store, read by the audio thread — no tearing. */
         tr->pa_origin        = 0;
+        tr->song_origin      = 0;
         pfx_sync_from_clip(tr);
         /* The incoming clip's program / bank, as a quantized launch sends
          * them at its boundary (ruled 2026-11-21). */

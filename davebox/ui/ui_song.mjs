@@ -43,7 +43,7 @@ export function songEmptyMirror() {
     return { rev: -1, count: 0, sel: 0, loopSet: false, loopOn: false, loopA: 0, loopB: 0,
              sec: [], sceneLen: new Array(16).fill(1),
              /* where the song is playing (song_pos); never saved */
-             run: false, cur: 0, bar: 0, bars: 0, jump: -1 };
+             run: false, ended: false, resuming: false, cur: 0, bar: 0, bars: 0, jump: -1 };
 }
 
 function parseSection(txt) {
@@ -97,9 +97,11 @@ function readPosition(get) {
     if (!p) return;
     const f = String(p).split(' ').map((x) => parseInt(x, 10));
     if (f.length !== 5 || f.some((x) => isNaN(x))) return;
-    const m = S.song, run = f[0] === 1;
-    if (run === m.run && f[1] === m.cur && f[2] === m.bar && f[3] === m.bars && f[4] === m.jump) return;
-    m.run = run; m.cur = f[1]; m.bar = f[2]; m.bars = f[3]; m.jump = f[4];
+    const m = S.song, run = f[0] === 1, ended = f[0] >= 2, resuming = f[0] === 3;
+    if (run === m.run && ended === m.ended && resuming === m.resuming && f[1] === m.cur
+        && f[2] === m.bar && f[3] === m.bars && f[4] === m.jump) return;
+    m.run = run; m.ended = ended; m.resuming = resuming;
+    m.cur = f[1]; m.bar = f[2]; m.bars = f[3]; m.jump = f[4];
     S.screenDirty = true;
 }
 
@@ -215,22 +217,27 @@ function loopRange() {
     return m.loopSet && m.loopOn ? [m.loopA, m.loopB] : null;
 }
 
-/* A step's state. Unique and "where an ended song would be" join this list
- * with their slices; the colour comes from the table. */
+/* A step's state. Unique joins this list with its slice; the colour comes from
+ * the table. */
 export function songStepState(i) {
     if (i >= S.song.count) return 'empty';
     if (S.song.run && S.song.cur === i) return 'playing';
+    if (S.song.ended && S.song.cur === i) return 'would';
     const r = loopRange();
     return r && (i < r[0] || i > r[1]) ? 'outside' : 'linked';
 }
-export const SONG_STEP_COLORS = { empty: LED_OFF, linked: Blue, outside: DarkBlue, playing: White };
+export const SONG_STEP_COLORS = { empty: LED_OFF, linked: Blue, outside: DarkBlue, playing: White, would: White };
 
 export function songStepColor(i) {
     const c = S.copySrc;
     if (c && c.kind === 'song_section' && c.idx === i)
         return Math.floor(S.clockMs / 220) % 2 ? White : LED_OFF;
     const state = songStepState(i);
-    if (state === 'playing' && songChangeComing())
+    /* Where an ended song would be: white and dark. Tapped, it waits for the
+     * bar blinking as a section about to change does. */
+    if (state === 'would' && !S.song.resuming)
+        return Math.floor(S.clockMs / 220) % 2 ? White : LED_OFF;
+    if ((state === 'playing' && songChangeComing()) || state === 'would')
         return Math.floor(S.clockMs / 220) % 2 ? White : SONG_STEP_COLORS.linked;
     return SONG_STEP_COLORS[state];
 }
@@ -313,6 +320,7 @@ export function drawSongScreen() {
     const last = first + SONG_PAGE_SECTIONS - 1;
     drawKitHeaderParamPages('SECTIONS ' + (first + 1) + '-' + (last + 1),
                             m.run ? 'S' + (m.cur + 1) + ' B' + (m.bar + 1) + '/' + m.bars
+                                  : m.ended ? (m.resuming ? 'RESUME' : 'END') + ' S' + (m.cur + 1)
                                   : (m.count ? (m.sel + 1) + '/' + m.count : 'EMPTY'), true);
     const rows = [];
     for (let i = first; i <= last && i < m.count; i++) {
@@ -521,10 +529,16 @@ export function songOnStepRelease(stepIdx) {
         S.songHeld = null;
         if (!h.used && h.idx < S.song.count) {
             /* Decided on release, so a hold can still assign while it plays. */
-            const jumping = S.playing && S.song.run;
-            S.song.sel = h.idx;
-            songWrite(jumping ? 'song_jump' : 'song_sel', h.idx);
-            if (jumping) S.song.jump = h.idx;
+            const m = S.song, live = S.playing && (m.run || m.ended);
+            m.sel = h.idx;
+            if (live && m.ended && h.idx === m.cur) {
+                songWrite('song_resume', h.idx);      /* the blinking step */
+                m.resuming = true;
+                m.jump = -1;
+            } else {
+                songWrite(live ? 'song_jump' : 'song_sel', h.idx);
+                if (live) { m.jump = h.idx; m.resuming = false; }
+            }
             showSceneOf(S.song.sec[h.idx]);
         }
         forceRedraw();

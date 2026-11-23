@@ -38,28 +38,18 @@ int main(void) {
         HX_ASSERT(pos[0] == '0', "song_pos after stop");
     }
 
-    /* a hand launch mid-section plays until the next boundary, then the song
-     * takes the track back; nothing hangs */
+    /* a hand launch takes over: the launched clip keeps playing through the
+     * boundary (test_song_manual_launch_ends has every handler) */
     song_note(h, 1, 5, 2, 75);
     song_cap_reset(h);
     song_play_from(h, 0);
     song_run_to(h, 10);
     hx_set_param(h, "t1_launch_clip", "5");
-    HX_ASSERT(inst->tracks[1].active_clip == 5 && inst->song.run == SONG_RUNNING, "hand launch");
+    HX_ASSERT(inst->tracks[1].active_clip == 5 && inst->song.run == SONG_ENDED, "hand launch");
     song_run_to(h, SONG_BAR - 1);
     HX_ASSERT(song_on_n == 2 && song_ons[1].note == 75, "the launched clip did not play");
     song_run_to(h, SONG_BAR + 1);
-    HX_ASSERT(inst->tracks[1].active_clip == 1, "the song did not take the track back");
-    /* a quantized hand launch waiting at the bar line wins that section */
-    inst->launch_quant = 5;
-    hx_set_param(h, "t1_launch_clip", "5");
-    song_run_to(h, 2 * SONG_BAR + 1);
-    HX_ASSERT(inst->tracks[1].active_clip == 5 && inst->tracks[1].queued_clip < 0, "a queued launch at a boundary");
-    inst->launch_quant = 0;
-    /* stop a track by hand: it comes back at the next boundary */
-    hx_set_param(h, "t1_deactivate", "1");
-    song_run_to(h, 3 * SONG_BAR + 1);
-    HX_ASSERT(inst->tracks[1].clip_playing, "a section brings its tracks back");
+    HX_ASSERT(inst->tracks[1].active_clip == 5, "the song took the track back from the hand");
     hx_set_param(h, "transport", "stop");
     song_flush(h);
     HX_ASSERT(!song_hung(), "a note hung after a hand launch");

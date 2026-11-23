@@ -75,7 +75,25 @@ static int song_remap_index(int i, const song_edit_t *e) {
 
 static void song_remap_run(song_t *s, const song_edit_t *e) {
     int cur = s->cur, jump = s->jump ? s->jump - 1 : -1;
-    if (s->run != SONG_RUNNING || e->kind == SONG_EDIT_LENGTH) return;
+    if (s->run == SONG_OFF || e->kind == SONG_EDIT_LENGTH) return;
+    if (s->run == SONG_ENDED) {
+        /* Nothing is playing it: the position moves with its section, and the
+         * section that takes a deleted one's place carries on from there. */
+        if (s->past) return;
+        if (jump >= 0) {
+            if (e->kind == SONG_EDIT_DELETE && jump == e->at) jump = -1;
+            else jump = song_remap_index(jump, e);
+        }
+        if (e->kind == SONG_EDIT_DELETE && cur == e->at) {
+            if (e->at >= s->count) { s->past = 1; s->resume = 0; jump = -1; }
+            else cur = e->at;
+        } else {
+            cur = song_remap_index(cur, e);
+        }
+        s->cur = (uint8_t)cur;
+        s->jump = (uint8_t)(jump + 1);
+        return;
+    }
     if (jump >= 0) {
         if (e->kind == SONG_EDIT_DELETE && jump == e->at) jump = -1;
         else jump = song_remap_index(jump, e);
@@ -231,13 +249,14 @@ static int song_section_bars(const seq8_instance_t *inst, int i) {
  * still launches: it plays nothing, and a step added to it is heard.
  * ring_over = the song got here by itself (the next section, a loop wrap): what
  * is sounding finishes its gate, also into a silent cell. Otherwise (a jump, a
- * start) it ends now. */
-static void song_enter(seq8_instance_t *inst, int i, int ring_over) {
+ * start) it ends now. el_steps = how far into the section this lands (a rejoin);
+ * the clips come in where they would be had the song never been left. */
+static void song_enter(seq8_instance_t *inst, int i, int ring_over, uint32_t el_steps) {
     song_t *s = &inst->song;
     const song_section_t *sc = &s->sec[i];
     int t;
     s->cur = (uint8_t)i;
-    s->sec_start = inst->global_tick;
+    s->sec_start = inst->global_tick - el_steps;
     s->enter = 0;
     s->edge = 0;
     for (t = 0; t < NUM_TRACKS; t++) {
@@ -261,7 +280,7 @@ static void song_enter(seq8_instance_t *inst, int i, int ring_over) {
             tr->next_early_mask    = 0;
             continue;
         }
-        track_launch_at(inst, t, clip, 0);
+        track_launch_at(inst, t, clip, el_steps * (uint32_t)TICKS_PER_STEP);
     }
 }
 
@@ -272,6 +291,8 @@ static void song_end(seq8_instance_t *inst) {
     song_t *s = &inst->song;
     s->run = SONG_OFF;
     s->jump = 0;
+    s->resume = 0;
+    s->past = 0;
     s->enter = 0;
     s->edge = 0;
     if (!inst->clock_follow_on) { ext_transport_stop(inst); return; }
@@ -286,14 +307,67 @@ static void song_end(seq8_instance_t *inst) {
     follow_request_stop(inst);
 }
 
+/* A launch or stop by hand: the song lets go and the transport plays on. Its
+ * position keeps counting, so it can be rejoined. Mute and solo never come
+ * here. A song still waiting for Move's start has no position to keep. */
+static void song_end_by_hand(seq8_instance_t *inst) {
+    song_t *s = &inst->song;
+    if (s->run == SONG_OFF) return;
+    s->jump = 0;
+    s->resume = 0;
+    s->edge = 0;
+    if (s->run == SONG_ENDED) return;
+    s->enter = 0;
+    s->past = 0;
+    s->run = inst->playing ? SONG_ENDED : SONG_OFF;
+}
+
+/* Back on the song, on this bar line. A hand launch still waiting gives way. */
+static void song_rejoin(seq8_instance_t *inst, int i, uint32_t el_steps) {
+    song_t *s = &inst->song;
+    int t;
+    for (t = 0; t < NUM_TRACKS; t++) {
+        inst->tracks[t].queued_clip = -1;
+        inst->tracks[t].pending_page_stop = 0;
+    }
+    s->run = SONG_RUNNING;
+    s->jump = 0;
+    s->resume = 0;
+    song_enter(inst, i, 0, el_steps);
+}
+
+/* The song's clock with nobody following it. Past the end it stays ended and
+ * the transport keeps running: the hand that took over is still playing. */
+static void song_tick_ended(seq8_instance_t *inst) {
+    song_t *s = &inst->song;
+    const uint32_t now = inst->global_tick;
+    if (s->past) return;
+    if (!s->count) { s->past = 1; s->resume = s->jump = 0; return; }
+    if (now < s->sec_start) { s->run = SONG_OFF; s->resume = s->jump = s->edge = 0; return; }
+    if (now % 16 != 0) {
+        if (now % 16 == 15) s->edge = s->jump || s->resume;
+        return;
+    }
+    s->edge = 0;
+    if (s->jump) { song_rejoin(inst, s->jump - 1, 0); return; }
+    if (now - s->sec_start >= (uint32_t)song_section_bars(inst, s->cur) * 16u) {
+        int next = (s->loop_set && s->loop_on && s->cur == s->loop_b) ? s->loop_a : s->cur + 1;
+        if (next >= s->count) { s->past = 1; s->resume = 0; return; }
+        s->cur = (uint8_t)next;
+        s->sec_start = now;
+    }
+    if (s->resume) song_rejoin(inst, s->cur, now - s->sec_start);
+}
+
 /* Once per master step while the song runs, before the tracks play it. */
 static void song_tick(seq8_instance_t *inst) {
     song_t *s = &inst->song;
     const uint32_t now = inst->global_tick;
     int next = -1, jumped = 0;
+    if (s->run == SONG_ENDED) { song_tick_ended(inst); return; }
     if (!s->count) { song_end(inst); return; }
     if (s->enter || now < s->sec_start) {      /* first step, or the clock went back */
-        song_enter(inst, s->cur < s->count ? s->cur : 0, 0);
+        song_enter(inst, s->cur < s->count ? s->cur : 0, 0, 0);
         return;
     }
     if (now % 16 != 0) {
@@ -312,7 +386,7 @@ static void song_tick(seq8_instance_t *inst) {
     }
     if (next < 0) return;
     if (next >= s->count) { song_end(inst); return; }
-    song_enter(inst, next, !jumped);
+    song_enter(inst, next, !jumped, 0);
 }
 
 /* Play from a section. Playing already: back to bar 1 of the clock, so bars
@@ -323,9 +397,15 @@ static void song_play(seq8_instance_t *inst, int i) {
     s->run = SONG_RUNNING;
     s->cur = (uint8_t)i;
     s->jump = 0;
+    s->resume = 0;
+    s->past = 0;
     s->edge = 0;
     s->enter = 1;
     s->sec_start = 0;
+    {
+        int t;
+        for (t = 0; t < NUM_TRACKS; t++) inst->tracks[t].song_origin = 0;
+    }
     /* a clip picked while stopped was for plain Play, not this section */
     if (!inst->playing) {
         int t;
@@ -369,9 +449,25 @@ static int song_set_param(seq8_instance_t *inst, const char *key, const char *va
         v = my_atoi(val);
         if (v >= 0 && v < s->count) {
             /* A tap that raced the song's end is a plain selection. */
-            if (s->run == SONG_RUNNING) s->jump = (uint8_t)(v + 1);
+            if (s->run == SONG_RUNNING || (s->run == SONG_ENDED && !s->past)) {
+                s->jump = (uint8_t)(v + 1);
+                s->resume = 0;
+            }
             if (s->sel != v) { s->sel = (uint8_t)v; s->rev++; }
         }
+        return 1;
+    }
+    if (!strcmp(key, "song_resume")) {
+        /* val = the step tapped. The position may have moved on since it was
+         * drawn: the tap still means "back to where the song is". Past the end
+         * it is a plain selection. */
+        v = my_atoi(val);
+        if (s->run == SONG_ENDED && !s->past) {
+            s->resume = 1;
+            s->jump = 0;
+            v = s->cur;
+        }
+        if (v >= 0 && v < s->count && s->sel != v) { s->sel = (uint8_t)v; s->rev++; }
         return 1;
     }
     if (!strcmp(key, "song_loop_clear")) {
@@ -499,12 +595,15 @@ static int song_get_param(const seq8_instance_t *inst, const char *key, char *ou
         return n < out_len ? n : out_len - 1;
     }
     if (!strcmp(key, "song_pos")) {
-        /* "run section bar bars jump": the bar counts from 0, jump is -1 for none */
-        if (s->run != SONG_RUNNING || s->cur >= s->count)
+        /* "run section bar bars jump": the bar counts from 0, jump is -1 for
+         * none. run: 0 off, 1 playing, 2 ended (the position is where it would
+         * be), 3 ended with a resume waiting for the bar. */
+        if (s->run == SONG_OFF || s->past || s->cur >= s->count)
             return snprintf(out, (size_t)out_len, "0 0 0 0 -1");
         {
             uint32_t el = inst->global_tick >= s->sec_start ? inst->global_tick - s->sec_start : 0;
-            int n = snprintf(out, (size_t)out_len, "1 %d %u %d %d", s->cur, (unsigned)(el / 16u),
+            int code = s->run == SONG_RUNNING ? 1 : s->resume ? 3 : 2;
+            int n = snprintf(out, (size_t)out_len, "%d %d %u %d %d", code, s->cur, (unsigned)(el / 16u),
                              song_section_bars(inst, s->cur), s->jump ? s->jump - 1 : -1);
             return n < out_len ? n : out_len - 1;
         }

@@ -2699,7 +2699,7 @@ Press [Shift] + [Note/Session] from either view's overview to open it. Press [No
 | | In Song Mode |
 |---|---|
 | Screen | The sections: number, scene, length. The header shows the page and the selected section. While the song plays it shows the section and bar, and `>` marks the playing row |
-| Steps | Sections 1-16 of the page. Blue = a section, white = playing (it blinks during the bar before a change), dark = empty |
+| Steps | Sections 1-16 of the page. Blue = a section, white = playing (it blinks during the bar before a change), blinking white and dark = where a song you left would be, dark = empty |
 | Pads | Every clip, as in Session View. Dim = has content. Bright = in the selected section. Grey = in the section but empty. Off = empty |
 | Side buttons | The scene rows |
 | [<] [>] | Change page |
@@ -2723,7 +2723,13 @@ Press [Shift] + [Note/Session] from either view's overview to open it. Press [No
 - A note longer than its section keeps ringing into the next one and ends when its own length is up, even if the track plays nothing there. If the next section plays the same note, the old one ends as the new one starts. A note under a SEQ ARP ends at the section change, because the arp restarts with the section.
 - Jumping to a section, stopping, or launching or stopping that track's clip by hand ends a note that is ringing over.
 - The song stops the transport at its end. It keeps playing if you leave Song Mode for Track View or Session View.
-- Launching or stopping a clip by hand during the song changes that track only until the next section starts.
+
+**Leaving the song and coming back**
+
+- Launching or stopping a clip or scene by hand ends the song. The transport and every other clip keep playing. Mute and solo do not end it.
+- The song keeps counting while you play by hand. The step where it would be now blinks white, and the header shows `END` and that section.
+- Tap the blinking step to resume at the next bar, with every clip where it would have been had you never left. Tap any other step to rejoin the song at that section at the next bar.
+- Once the song's position passes its last section, nothing blinks and there is nothing to resume. The transport keeps playing.
 
 **Looping part of the song**
 

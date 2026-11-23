@@ -261,7 +261,7 @@ export function clearClip(t, ac, keepPlaying) {
         if (S.playing && !S.trackClipPlaying[t]
                 && !S.trackWillRelaunch[t]
                 && S.trackQueuedClip[t] === -1) {
-            S.pendingDefaultSetParams.push({ key: 't' + t + '_launch_clip', val: String(ac) });
+            S.pendingDefaultSetParams.push({ key: 't' + t + '_launch_keep', val: String(ac) });
             S.trackQueuedClip[t] = ac;
         }
     }
@@ -799,7 +799,7 @@ export function _switchActiveTrack(newT) {
             && S.trackQueuedClip[S.activeTrack] === -1
             && _focusedClipIsEmpty(S.activeTrack)) {
         const _ac = S.trackActiveClip[S.activeTrack];
-        host_module_set_param('t' + S.activeTrack + '_launch_clip', String(_ac));
+        host_module_set_param('t' + S.activeTrack + '_launch_keep', String(_ac));
         S.trackQueuedClip[S.activeTrack] = _ac;
     }
 }

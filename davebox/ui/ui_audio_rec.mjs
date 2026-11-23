@@ -110,7 +110,7 @@ function armTake(t, c) {
         S.pendingDefaultSetParams.push({ key: 'record_count_in', val: String(t) });
     } else if (!S.trackClipPlaying[t] && S.trackQueuedClip[t] !== c) {
         /* the take is the clip's while it plays: start it */
-        S.pendingDefaultSetParams.push({ key: 't' + t + '_launch_clip', val: String(c) });
+        S.pendingDefaultSetParams.push({ key: 't' + t + '_launch_keep', val: String(c) });
         S.trackQueuedClip[t] = c;
     }
 }

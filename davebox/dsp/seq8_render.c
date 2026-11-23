@@ -240,6 +240,7 @@ static void track_launch_at(seq8_instance_t *inst, int t, int clip, uint32_t ela
     PA_LANE_ORIGIN_AT_LAUNCH(inst, tr);
     if (song) tr->pa_origin = inst->global_tick * (uint32_t)TICKS_PER_STEP
                               + inst->master_tick_in_step - elapsed;
+    tr->song_origin = song ? tr->pa_origin : 0;
     clip_send_program(tr, &tr->clips[tr->active_clip]);
     /* Clear any lingering recording-suppressor flags on the
      * newly-active clip. Without this, notes recorded in a
@@ -770,7 +771,7 @@ static void render_block_body(void *instance, int16_t *out_lr, int frames) {
 
         /* The song, before any track plays this step: a section change is a
          * launch on this tick. Its end stops the transport here. */
-        if (inst->song.run == SONG_RUNNING && inst->master_tick_in_step == 0) {
+        if (inst->song.run != SONG_OFF && inst->master_tick_in_step == 0) {
             song_tick(inst);
             if (!inst->playing) break;
         }
