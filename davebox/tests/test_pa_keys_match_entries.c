@@ -59,6 +59,14 @@ int main(void) {
     { int used = 0; for (int i = 0; i < PA_MAX_ENTRIES; i++) used += inst->pa_keys[i].used;
       printf("  %d entries in use at the end\n", used); }
 
+    /* a reset empties the index with the store */
+    song_save_blob(inst, song_blob);
+    pa_reset_all(inst);
+    check(inst, -2);
+    for (int i = 0; i < PA_MAX_ENTRIES; i++) HX_ASSERT(!inst->pa_keys[i].used, "a reset left a key");
+    song_load_blob(inst, song_blob);
+    check(inst, -3);
+
     /* through a save and load */
     song_save_blob(inst, song_blob);
     { int a = 0, b = 0;

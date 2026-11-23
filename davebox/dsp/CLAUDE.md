@@ -238,7 +238,7 @@ JS `pollDSP()` pulls the blob in **chunks** every `POLL_INTERVAL` ticks — `sta
 `state_chunk_1`, … — and writes the assembled string with `host_write_file`. Later chunks are served
 from one snapshot in `inst->state_buf` (**4 MB**, `SEQ8_STATE_MAX`), so an edit landing mid-fetch cannot
 splice two versions of a project together. JS compares the total against `state_snap_len` and
-writes **nothing** on a mismatch. ⚠ JS's chunk loop is bounded (`STATE_CHUNK_BOUND` = 32 × 32 KB in
+writes **nothing** on a mismatch. ⚠ JS's chunk loop is bounded (`STATE_CHUNK_BOUND` = 128 × 32 KB in
 `ui_dsp_bridge.mjs`) — raise it with `state_buf`, or a project the DSP serves whole arrives short
 and is never written.
 

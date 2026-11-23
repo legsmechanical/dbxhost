@@ -441,6 +441,26 @@ int main(void) {
         hx_destroy(h);
     }
 
+    /* Over the load index's key limit: the worker refuses it too. */
+    {
+        hx_t *h = make();
+        seq8_instance_t *inst = (seq8_instance_t *)h->inst;
+        char why[8];
+        save_key_limit = 50;
+        inst->state_dirty = 1;
+        HX_ASSERT(fetch(h) == 0, "the worker served a file the loader could not index");
+        HX_ASSERT(inst->save_refused == 1 && inst->state_dirty == 1, "refused and still dirty");
+        hx_get_param(h, "save_why", why, sizeof why);
+        HX_ASSERT(!strcmp(why, "1"), "the reason says keys");
+        save_key_limit = JIDX_MAX_KEYS;
+        hx_set_param(h, "bpm", "129");
+        HX_ASSERT(fetch(h) > 0 && inst->save_refused == 0, "it saves again once it fits");
+        hx_get_param(h, "save_why", why, sizeof why);
+        HX_ASSERT(!strcmp(why, "0"), "the reason cleared");
+        OK("the key limit holds on the off-thread save");
+        hx_destroy(h);
+    }
+
     /* Deliberate refusals, with a finished blob waiting. */
     {
         hx_t *h = make();

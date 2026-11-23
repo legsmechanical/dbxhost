@@ -79,6 +79,12 @@ int main(void) {
       HX_ASSERT(in2->tracks[2].clip_at_auto[C].count[0] == 0, "and its aftertouch");
       HX_ASSERT(in2->tracks[2].active_clip < NUM_CLIPS, "the active clip was left on a dead row"); }
 
+    /* a track left on a row the song no longer owns goes back to the grid */
+    s8_own_rows(g, 3);
+    in2->tracks[4].active_clip = C;
+    song_reset(in2);
+    HX_ASSERT(in2->tracks[4].active_clip == 0, "song_reset left a track on a dead row");
+
     hx_destroy(g);
     printf("PASS: hidden rows round-trip\n");
     return 0;
