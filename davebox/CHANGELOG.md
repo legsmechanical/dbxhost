@@ -18,6 +18,8 @@ the section into a versioned heading at release time.
 - **Song playback**: [Play] in Song Mode plays from the selected section, every section starting
   its clips from the top. Tap a step while playing to jump there at the next bar. The song stops
   at its end and keeps playing when you leave Song Mode.
+- **Long notes ring across song sections**: a note longer than its section plays on into the next
+  one and ends at its own length. A jump, a stop or a hand launch ends it.
 
 ### Changed
 - **Track solo is exclusive**: soloing a track un-solos the others. **Mixer solo adds**: solo as

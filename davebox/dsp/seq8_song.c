@@ -228,8 +228,11 @@ static int song_section_bars(const seq8_instance_t *inst, int i) {
 }
 
 /* Every track to its cell, from the top, on this tick. A cell on an empty clip
- * still launches: it plays nothing, and a step added to it is heard. */
-static void song_enter(seq8_instance_t *inst, int i) {
+ * still launches: it plays nothing, and a step added to it is heard.
+ * ring_over = the song got here by itself (the next section, a loop wrap): what
+ * is sounding finishes its gate, also into a silent cell. Otherwise (a jump, a
+ * start) it ends now. */
+static void song_enter(seq8_instance_t *inst, int i, int ring_over) {
     song_t *s = &inst->song;
     const song_section_t *sc = &s->sec[i];
     int t;
@@ -247,8 +250,9 @@ static void song_enter(seq8_instance_t *inst, int i) {
             clip_clear_suppress(&tr->clips[tr->active_clip]);
             memset(tr->drum_last_rec_step, 0xFF, sizeof(tr->drum_last_rec_step));
         }
+        song_carry_hand_off(inst, tr);
+        if (!ring_over) song_carry_silence(inst, tr);
         if (sc->cell[t] == SONG_CELL_SILENT) {
-            silence_track_notes_v2(inst, tr);
             tr->clip_playing       = 0;
             tr->will_relaunch      = 0;
             tr->queued_clip        = -1;
@@ -286,10 +290,10 @@ static void song_end(seq8_instance_t *inst) {
 static void song_tick(seq8_instance_t *inst) {
     song_t *s = &inst->song;
     const uint32_t now = inst->global_tick;
-    int next = -1;
+    int next = -1, jumped = 0;
     if (!s->count) { song_end(inst); return; }
     if (s->enter || now < s->sec_start) {      /* first step, or the clock went back */
-        song_enter(inst, s->cur < s->count ? s->cur : 0);
+        song_enter(inst, s->cur < s->count ? s->cur : 0, 0);
         return;
     }
     if (now % 16 != 0) {
@@ -302,12 +306,13 @@ static void song_tick(seq8_instance_t *inst) {
     if (s->jump) {
         next = s->jump - 1;
         s->jump = 0;
+        jumped = 1;
     } else if (now - s->sec_start >= (uint32_t)song_section_bars(inst, s->cur) * 16u) {
         next = (s->loop_set && s->loop_on && s->cur == s->loop_b) ? s->loop_a : s->cur + 1;
     }
     if (next < 0) return;
     if (next >= s->count) { song_end(inst); return; }
-    song_enter(inst, next);
+    song_enter(inst, next, !jumped);
 }
 
 /* Play from a section. Playing already: back to bar 1 of the clock, so bars

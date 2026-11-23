@@ -2720,7 +2720,8 @@ Press [Shift] + [Note/Session] from either view's overview to open it. Press [No
 - Every section starts its clips from the top, even when the next section uses the same clip. A clip longer than its section does not play its tail.
 - A section lasts its scene's length: the longest clip in the scene, rounded up to bars.
 - A track on an empty clip plays nothing for that section.
-- For now, a long note can be cut when the section changes.
+- A note longer than its section keeps ringing into the next one and ends when its own length is up, even if the track plays nothing there. If the next section plays the same note, the old one ends as the new one starts. A note under a SEQ ARP ends at the section change, because the arp restarts with the section.
+- Jumping to a section, stopping, or launching or stopping that track's clip by hand ends a note that is ringing over.
 - The song stops the transport at its end. It keeps playing if you leave Song Mode for Track View or Session View.
 - Launching or stopping a clip by hand during the song changes that track only until the next section starts.
 

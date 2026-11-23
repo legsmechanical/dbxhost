@@ -226,7 +226,7 @@ static void track_launch_at(seq8_instance_t *inst, int t, int clip, uint32_t ela
     seq8_track_t *tr = &inst->tracks[t];
     const int song = elapsed != TRACK_LAUNCH_HAND;
     clip_t *cl;
-    silence_track_notes_v2(inst, tr);
+    if (!song) silence_track_notes_v2(inst, tr);   /* the song has settled its own (song_enter) */
     /* The OLD clip's automation lets go before the new clip
      * takes over (Josh, 2026-09-04: "an empty clip loads with
      * the same automation" — the parameters sat where the old
@@ -738,6 +738,7 @@ static void render_block_body(void *instance, int16_t *out_lr, int frames) {
                       } else pp++;
                   }
                 }
+                if (tr_s->carry_count) song_carry_tick(inst, tr_s);
                 drum_repeat_tick(inst, tr_s);
                 drum_repeat2_tick(inst, tr_s);
                 tarp_tick(inst, tr_s);
@@ -751,6 +752,7 @@ static void render_block_body(void *instance, int16_t *out_lr, int frames) {
 
     seq8_clock_advance(inst);
     while (seq8_tick_due(inst)) {
+        inst->in_tick = 1;
         /* Where in this block the tick fell, so an Audio slice it plays
          * starts on its frame rather than the block's (au_slice_on). */
         inst->au_tick_off = seq8_tick_frame(inst, frames);
@@ -887,6 +889,7 @@ static void render_block_body(void *instance, int16_t *out_lr, int frames) {
                 }
                 tr->note_active = (tr->play_pending_count > 0) ? 1 : 0;
             }
+            if (tr->carry_count) song_carry_tick(inst, tr);
 
             /* v=34 Ratchet sub-hit fire: any ratchet_pending slot whose
              * ticks_until_fire reaches 0 fires its note-on now and is moved
@@ -1479,6 +1482,7 @@ static void render_block_body(void *instance, int16_t *out_lr, int frames) {
         clock_send_f8_tick(inst);  /* continuous 24-PPQN clock out while playing (free-run master) */
         slot_clock_f8_tick(inst);  /* ...and the slots' clock, only while playing */
     }
+    inst->in_tick = 0;
     inst->au_tick_off = 0;         /* a pad played between ticks starts at once */
 
 mix_click:

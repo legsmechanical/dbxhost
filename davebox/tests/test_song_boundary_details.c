@@ -9,7 +9,9 @@ int main(void) {
     seq8_track_t *t1 = &inst->tracks[1], *t0 = &inst->tracks[0];
     HX_NO_LEAD(h);
 
-    /* A note gated past the boundary leaves the track ON it. */
+    /* A note gated past the boundary moves to the track's carry list ON it.
+     * The next clip here is empty; test_song_ring_over.c has the sections that
+     * play on their first step, which is what used to cut the note. */
     song_note(h, 1, 0, 15, 60);
     HX_ASSERT(t1->clips[0].note_count == 1, "control: the note exists");
     t1->clips[0].notes[0].gate = 192;
@@ -19,9 +21,8 @@ int main(void) {
     song_run_to(h, SONG_BAR - 2);
     HX_ASSERT(song_on_n == 1 && t1->play_pending_count == 1, "control: the note is sounding before the boundary");
     song_run_to(h, SONG_BAR + 1);
-    HX_ASSERT(t1->play_pending_count == 0, "a note ran on past the boundary");
-    /* The existing silencer lets a note already gated finish its own gate:
-     * its note-off is queued for on + gate, 360 + 192 = tick 552. */
+    HX_ASSERT(t1->play_pending_count == 0 && t1->carry_count == 1, "the note was not handed to the carry list");
+    /* It finishes its own gate: 360 + 192 = tick 552. */
     song_run_to(h, 552 - 4);
     HX_ASSERT(song_hung() == 1, "control: the note still rings inside its gate");
     song_run_to(h, 552 + 4);

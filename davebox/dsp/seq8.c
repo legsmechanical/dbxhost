@@ -762,6 +762,7 @@ typedef struct {
 /* ------------------------------------------------------------------ */
 
 #define MAX_NOTES_PER_CLIP  512
+#define SONG_CARRY_MAX      32    /* as many as play_pending holds: one boundary always fits */
 
 typedef struct {
     uint32_t tick;               /* absolute clip tick 0..clip_len*TPS-1 */
@@ -1135,6 +1136,11 @@ typedef struct {
     /* Note-centric playback: per-note gate countdown (render state, not persisted) */
     struct { uint8_t pitch; uint16_t ticks_remaining; uint8_t lane_idx; uint8_t src_pitch; } play_pending[32];
     uint8_t  play_pending_count;
+    /* Song: notes still sounding from an earlier section. Same countdown as
+     * play_pending, but no clip owns them any more (song_carry_*).
+     * Runtime only, empty without a song. */
+    struct { uint8_t pitch; uint16_t ticks_remaining; uint8_t lane_idx; } carry[SONG_CARRY_MAX];
+    uint8_t  carry_count;
     /* v=34 Ratchet: deferred note-on schedule for step_ratchet sub-hits 1..r-1.
      * Each tick, ticks_until_fire decrements; at 0 the sub-hit fires (note-on +
      * push to play_pending for its own gate countdown) and the slot is dropped.
@@ -1458,6 +1464,7 @@ typedef struct {
     int      emit_bypass_swing;       /* set to 1 around live-tap emissions; pfx_send/drum_pfx_send skip swing when nonzero */
     int      pre_returning;           /* 1 while pre_handback plays a PRE effect's output: live_note_on/off must not send it back in */
     int      post_returning;          /* 1 while post_handback plays a POST module's output: it goes through the track's effects, not back into the module */
+    uint8_t  in_tick;                 /* inside render's per-tick loop: a Move note-off sent now is heard */
     int      in_queue_drain;          /* set inside pfx_q_fire/drum_pfx_q_fire so re-entered pfx_send/drum_pfx_send skip the swing block (preserving arp/looper/merge hooks but preventing re-queue) */
     lead_ev_t lead_q[LEAD_RING];      /* THE LEAD: what is held LEAD_BLOCKS (lead_hold) */
     lead_pa_t lead_pa[LEAD_PA_RING];  /* the held parameter writes' words */
@@ -2743,6 +2750,11 @@ static int  clip_insert_note(clip_t *cl, uint32_t tick, uint16_t gate, uint8_t p
 static void clip_migrate_to_notes(clip_t *cl);
 static void clip_build_steps_from_notes(clip_t *cl);
 static void silence_track_notes_v2(seq8_instance_t *inst, seq8_track_t *tr);
+static void song_carry_end_pitch(seq8_instance_t *inst, seq8_track_t *tr, uint8_t pitch);
+static void song_carry_end_lane(seq8_instance_t *inst, seq8_track_t *tr, uint8_t lane);
+static void song_carry_silence(seq8_instance_t *inst, seq8_track_t *tr);
+static void song_carry_hand_off(seq8_instance_t *inst, seq8_track_t *tr);
+static void song_carry_tick(seq8_instance_t *inst, seq8_track_t *tr);
 static void post_release_all(seq8_instance_t *inst, seq8_track_t *tr);
 static void clip_pfx_params_init(clip_pfx_params_t *p);
 /* v=34 trig conditions — defined after effective_note_tick */
@@ -3925,6 +3937,10 @@ static void send_panic_ex(seq8_instance_t *inst, int full) {
     /* What the lead holds goes first — its note-offs, never its note-ons:
      * those were due after this stop / panic in what is heard. */
     lead_drain(inst, 1, 1);
+    /* Notes carried across a song section end here, with their own offs: the
+     * sweep below never reaches a Move instrument. */
+    for (t = 0; t < NUM_TRACKS; t++)
+        if (inst->tracks[t].carry_count) song_carry_silence(inst, &inst->tracks[t]);
     /* Which chain slots have anything sounding, BEFORE the refcounts are
      * zeroed: those get the full sweep; a silent slot costs nothing. */
     for (t = 0; t < NUM_TRACKS; t++) {
@@ -4711,6 +4727,10 @@ static void pfx_note_on(seq8_instance_t *inst, seq8_track_t *tr,
      * every chop, played, sequenced or merged, enters at one level, so a DELAY
      * echo's level never follows how hard a pad was hit. */
     if (tr->pad_mode == PAD_MODE_SLICER) vel = SEQ_VEL;
+    /* The same pitch still ringing from the last song section ends here, so
+     * its later note-off cannot close this note. A module's own output coming
+     * back is not the note the list holds. */
+    if (tr->carry_count && !inst->post_returning) song_carry_end_pitch(inst, tr, orig_note);
     /* POST: the module first; what it makes comes back here (post_handback). */
     if (post_takes(inst, tr)) { post_raw_on(inst, tr, orig_note, vel); return; }
     play_fx_t   *fx  = &tr->pfx;
@@ -11928,8 +11948,86 @@ static void silence_track_notes(seq8_instance_t *inst, seq8_track_t *tr) {
     }
 }
 
-/* Cut off all sounding notes via note-centric play_pending. */
-static void silence_track_notes_v2(seq8_instance_t *inst, seq8_track_t *tr) {
+/* ---- a note held across a song section -----------------------------------
+ *
+ * A note is one note, stored in the section it started in. At a boundary the
+ * song crosses by itself the track's sounding notes move from play_pending to
+ * this list with their remaining gate, and their note-off goes out on time.
+ * pfx_note_off could not simply be called there: it queues the off for the end
+ * of the gate, and the next note-on on the track drains that queue (delay
+ * retrigger), so the note ended at the boundary whenever the next section
+ * played on its first step.
+ *
+ * Whatever silences the track (silence_track_notes_v2) silences this list. */
+
+/* End one carried note NOW. From outside the tick loop a Move voice is only
+ * released by a note-off render sends, so it goes through the queue, due at
+ * once (see silence_track_from_set_param). */
+static void song_carry_end(seq8_instance_t *inst, seq8_track_t *tr, uint8_t pitch, uint8_t lane) {
+    play_fx_t *fx = &tr->pfx;
+    pfx_active_t *an = &fx->active_notes[pitch & 0x7F];
+    if (lane != 0xFF) {
+        drum_pfx_note_off_imm(inst, tr, &tr->drum_lane_pfx[lane], pitch);
+    } else if (!inst->in_tick && !post_takes(inst, tr) && an->active
+               && fx->event_count + (int)an->gen_count * (1 + (int)an->stored_repeat_count) < MAX_PFX_EVENTS
+               && midi_dest_resolve(fx->route, fx->slot, fx->midi_to).route == ROUTE_MOVE) {
+        an->gate_override_smp = (fx->sample_counter > an->on_time ? fx->sample_counter - an->on_time : 0) + 1;
+        pfx_note_off(inst, tr, pitch);
+    } else {
+        pfx_note_off_imm(inst, tr, pitch);
+    }
+}
+
+static void song_carry_end_pitch(seq8_instance_t *inst, seq8_track_t *tr, uint8_t pitch) {
+    int c;
+    for (c = 0; c < (int)tr->carry_count; c++) {
+        if (tr->carry[c].lane_idx != 0xFF || tr->carry[c].pitch != pitch) continue;
+        tr->carry[c] = tr->carry[--tr->carry_count];
+        song_carry_end(inst, tr, pitch, 0xFF);
+        return;
+    }
+}
+
+/* A lane sounds one note at a time, so a new hit on it ends the carried one,
+ * whatever its pitch. */
+static void song_carry_end_lane(seq8_instance_t *inst, seq8_track_t *tr, uint8_t lane) {
+    int c;
+    for (c = 0; c < (int)tr->carry_count; c++) {
+        if (tr->carry[c].lane_idx != lane) continue;
+        {
+            uint8_t pitch = tr->carry[c].pitch;
+            tr->carry[c] = tr->carry[--tr->carry_count];
+            song_carry_end(inst, tr, pitch, lane);
+        }
+        return;
+    }
+}
+
+static void song_carry_silence(seq8_instance_t *inst, seq8_track_t *tr) {
+    while (tr->carry_count) {
+        uint8_t i = --tr->carry_count;
+        song_carry_end(inst, tr, tr->carry[i].pitch, tr->carry[i].lane_idx);
+    }
+}
+
+/* Once per tick, where play_pending counts down: the gate's own end. */
+static void song_carry_tick(seq8_instance_t *inst, seq8_track_t *tr) {
+    int c;
+    for (c = 0; c < (int)tr->carry_count; ) {
+        if (tr->carry[c].ticks_remaining > 0) tr->carry[c].ticks_remaining--;
+        if (tr->carry[c].ticks_remaining == 0) {
+            uint8_t pitch = tr->carry[c].pitch, lane = tr->carry[c].lane_idx;
+            tr->carry[c] = tr->carry[--tr->carry_count];
+            if (lane != 0xFF) drum_pfx_note_off(inst, tr, &tr->drum_lane_pfx[lane], pitch);
+            else              pfx_note_off(inst, tr, pitch);
+        } else {
+            c++;
+        }
+    }
+}
+
+/* Cut off what the track's clip has sounding (not what it carries). */
+static void silence_track_sounding(seq8_instance_t *inst, seq8_track_t *tr) {
     int pp;
     for (pp = 0; pp < (int)tr->play_pending_count; pp++) {
         if (tr->pad_mode == PAD_MODE_DRUM && tr->play_pending[pp].lane_idx != 0xFF)
@@ -11946,6 +12044,41 @@ static void silence_track_notes_v2(seq8_instance_t *inst, seq8_track_t *tr) {
     /* TRACK ARP: drop held buffer + silence sounding. */
     tarp_silence(inst, tr);
     /* SEQ ARP: drop held buffer + silence any sounding emitted note. */
+    arp_silence(inst, tr);
+}
+
+/* Cut off all sounding notes via note-centric play_pending. */
+static void silence_track_notes_v2(seq8_instance_t *inst, seq8_track_t *tr) {
+    if (tr->carry_count) song_carry_silence(inst, tr);
+    silence_track_sounding(inst, tr);
+}
+
+/* A boundary the song crossed by itself: the track's notes go on sounding.
+ * Under SEQ ARP they do not: the arp owns what it holds and restarts with the
+ * section, so its notes end here as they always have. A list already full ends
+ * the note that does not fit, at the boundary, with its note-off. */
+static void song_carry_hand_off(seq8_instance_t *inst, seq8_track_t *tr) {
+    int pp;
+    if (tr->pfx.arp.style != 0 && tr->pad_mode != PAD_MODE_DRUM && !pad_mode_sampled(tr->pad_mode)) {
+        silence_track_sounding(inst, tr);
+        return;
+    }
+    for (pp = 0; pp < (int)tr->play_pending_count; pp++) {
+        const uint8_t pitch = tr->play_pending[pp].pitch, lane = tr->play_pending[pp].lane_idx;
+        if (tr->carry_count < SONG_CARRY_MAX) {
+            int c = (int)tr->carry_count++;
+            tr->carry[c].pitch           = pitch;
+            tr->carry[c].ticks_remaining = tr->play_pending[pp].ticks_remaining;
+            tr->carry[c].lane_idx        = tr->pad_mode == PAD_MODE_DRUM ? lane : 0xFF;
+        } else {
+            song_carry_end(inst, tr, pitch, tr->pad_mode == PAD_MODE_DRUM ? lane : 0xFF);
+        }
+    }
+    tr->play_pending_count = 0;
+    tr->ratchet_pending_count = 0;
+    tr->note_active = 0;
+    tr->pending_note_count = 0;
+    tarp_silence(inst, tr);
     arp_silence(inst, tr);
 }
 

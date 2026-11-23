@@ -296,6 +296,9 @@ static int drum_post_off(seq8_instance_t *inst, seq8_track_t *tr, drum_pfx_t *px
 
 static void drum_pfx_note_on(seq8_instance_t *inst, seq8_track_t *tr,
                              drum_pfx_t *px, uint8_t pitch, uint8_t vel) {
+    /* The lane's note still ringing from the last song section ends here. */
+    if (tr->carry_count && !inst->post_returning)
+        song_carry_end_lane(inst, tr, (uint8_t)(px - tr->drum_lane_pfx));
     /* POST: the lane's note into the module first; what it makes comes back
      * to the lane whose note it is (post_handback). */
     if (post_takes(inst, tr)) {
