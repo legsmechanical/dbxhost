@@ -109,6 +109,15 @@ static void hook_switch(seq8_instance_t *inst, int stage) {
     }
 }
 
+/* What the worker writes for this state, as one pass. */
+static long worker_bytes(seq8_instance_t *inst, char *buf, size_t cap) {
+    FILE *f = fmemopen(buf, cap - 1, "w");
+    seq8_serialize_body(inst, f, 1);
+    long n = ftell(f);
+    fclose(f);
+    return n;
+}
+
 static uint32_t gen_of(seq8_instance_t *inst) {
     return __atomic_load_n(&inst->save_gen, __ATOMIC_ACQUIRE);
 }
@@ -491,6 +500,73 @@ int main(void) {
         HX_ASSERT(strstr(g_got, "\"bpm\":133") && g_got[got - 1] == '}', "complete");
         save_worker_poll(inst);
         OK("the synchronous save still works with a request pending");
+        hx_destroy(h);
+    }
+
+    /* ⭐ A count torn by a racing write cannot run the serializer off an array:
+     * a wild value must read exactly as the array's full length does. */
+    {
+        hx_t *h = make();
+        seq8_instance_t *inst = (seq8_instance_t *)h->inst;
+        static char torn[1u << 20], full[1u << 20];
+#define SAME_AS_FULL(what, set_torn, set_full) do { \
+            set_torn; long a_ = worker_bytes(inst, torn, sizeof(torn)); \
+            set_full; long b_ = worker_bytes(inst, full, sizeof(full)); \
+            HX_ASSERT(a_ == b_ && !memcmp(torn, full, (size_t)b_), what); \
+        } while (0)
+
+        clip_t *cl = &inst->tracks[3].clips[2];
+        for (int i = 0; i < MAX_NOTES_PER_CLIP; i++) {
+            cl->notes[i].tick = (uint32_t)i; cl->notes[i].pitch = 60;
+            cl->notes[i].vel = 100; cl->notes[i].gate = 10; cl->notes[i].active = 1;
+        }
+        SAME_AS_FULL("a clip's note_count", cl->note_count = 0xFFFF, cl->note_count = MAX_NOTES_PER_CLIP);
+        cl->note_count = 0;
+
+        hx_set_param(h, "t0_pad_mode", "1");
+        hx_set_param(h, "t0_l3_step_2_toggle", "100");
+        clip_t *dc = &inst->tracks[0].drum_clips[0]->lane_p[3]->clip;
+        for (int i = 0; i < MAX_NOTES_PER_CLIP; i++) {
+            dc->notes[i].tick = (uint32_t)i; dc->notes[i].pitch = 60;
+            dc->notes[i].vel = 100; dc->notes[i].gate = 10; dc->notes[i].active = 1;
+        }
+        SAME_AS_FULL("a drum lane's note_count", dc->note_count = 0xFFFF, dc->note_count = MAX_NOTES_PER_CLIP);
+        dc->note_count = 0;
+
+        at_auto_t *at = &inst->tracks[1].clip_at_auto[0];
+        at->pitch[0] = 60;
+        SAME_AS_FULL("an aftertouch lane's count", at->count[0] = 0xFFFF, at->count[0] = AT_MAX_POINTS);
+        at->count[0] = 0; at->pitch[0] = AT_LANE_FREE;
+
+        hx_set_param(h, "t2_pa_set", "0 0:fx1:p1 0 100");
+        pa_entry_t *pe = NULL;
+        for (int i = 0; i < PA_MAX_ENTRIES && !pe; i++)
+            if (pa_entry_live(&inst->pa_entries[i])) pe = &inst->pa_entries[i];
+        HX_ASSERT(pe, "fixture: an automation lane");
+        uint16_t pc = pe->count;
+        SAME_AS_FULL("an automation lane's count", pe->count = 0xFFFF, pe->count = PA_ENTRY_POINTS);
+        pe->count = pc;
+        {
+            uint16_t tg = pe->target;
+            pe->target = 0xFFFF;
+            long n = worker_bytes(inst, torn, sizeof(torn));
+            HX_ASSERT(n > 0 && torn[n - 1] == '}', "a wild automation target is skipped");
+            pe->target = tg;
+        }
+
+        inst->song.sec[0].scene = 1;
+        SAME_AS_FULL("the song's section count", inst->song.count = 255, inst->song.count = SONG_MAX_SECTIONS);
+        inst->song.count = 0;
+
+        inst->aud.active = 1; inst->aud.track = 4; inst->aud.clip = 1;
+        memset(inst->aud.lanes, 0x11, sizeof(inst->aud.lanes));
+        SAME_AS_FULL("the preview lane count", inst->aud.n = 255, inst->aud.n = AUD_MAX_LANES);
+        inst->aud.active = 0; inst->aud.n = 0;
+
+        inst->groove.kind = GROOVE_TABLE; inst->groove.base = 24;
+        memset(inst->groove.name, 'a', sizeof(inst->groove.name));
+        SAME_AS_FULL("the groove slot count", inst->groove.n_slots = 255, inst->groove.n_slots = GROOVE_MAX_SLOTS);
+        OK("⭐ every count the serializer loops on is bounded against a torn value");
         hx_destroy(h);
     }
 
