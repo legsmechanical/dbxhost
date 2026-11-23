@@ -12,11 +12,11 @@
  * per-clip rewrite on an empty conversion. note_count is a conservative proxy
  * (counts tombstoned slots too): only an all-zero track is treated as empty, so
  * a track with deleted-but-not-compacted notes still takes the full path. */
-static int track_is_empty(seq8_track_t *tr) {
+static int track_is_empty(seq8_instance_t *inst, seq8_track_t *tr) {
     int c, l;
-    for (c = 0; c < NUM_CLIPS; c++)
+    FOR_LIVE_CLIPS(inst, c)
         if (tr->clips[c].note_count > 0) return 0;
-    for (c = 0; c < NUM_CLIPS; c++) {
+    FOR_LIVE_CLIPS(inst, c) {
         if (!tr->drum_clips[c]) continue;
         for (l = 0; l < DRUM_LANES; l++)
             if (dl_r(tr->drum_clips[c], l)->clip.note_count > 0) return 0;
@@ -46,8 +46,8 @@ static void convert_track_melodic_to_drum(seq8_instance_t *inst, int t) {
     drum_clips_alloc(inst, tr);
 
     /* Empty track: skip the per-clip rewrite (nothing to translate or clear). */
-    if (!track_is_empty(tr))
-    for (c = 0; c < NUM_CLIPS; c++) {
+    if (!track_is_empty(inst, tr))
+    FOR_LIVE_CLIPS(inst, c) {
         clip_t *src = &tr->clips[c];
         drum_clip_t *dc = tr->drum_clips[c];
 
@@ -130,7 +130,7 @@ static void convert_track_melodic_to_drum(seq8_instance_t *inst, int t) {
     /* The melodic clips' AFTERTOUCH automation goes with their notes: the
      * render path evaluates clip_at_auto on drum tracks too, so it would play
      * pressure curves for notes that no longer exist. */
-    for (c = 0; c < NUM_CLIPS; c++) at_auto_reset(&tr->clip_at_auto[c]);
+    FOR_LIVE_CLIPS(inst, c) at_auto_reset(&tr->clip_at_auto[c]);
 
     tr->pad_mode = PAD_MODE_DRUM;
 
@@ -166,8 +166,8 @@ static void convert_track_drum_to_melodic(seq8_instance_t *inst, int t) {
     tr->recording_pending_page = 0;
 
     /* Empty track: skip the per-clip rewrite (nothing to translate or clear). */
-    if (!track_is_empty(tr))
-    for (c = 0; c < NUM_CLIPS; c++) {
+    if (!track_is_empty(inst, tr))
+    FOR_LIVE_CLIPS(inst, c) {
         drum_clip_t *dc = tr->drum_clips[c];
         clip_t *dst = &tr->clips[c];
 
@@ -260,7 +260,7 @@ static void convert_track_to_conduct(seq8_instance_t *inst, int t) {
 
     /* Clear per-clip pfx + automation to fresh-track defaults. Note/step data
      * (notes[], steps[], step_iter, step_random) is left untouched. */
-    for (c = 0; c < NUM_CLIPS; c++) {
+    FOR_LIVE_CLIPS(inst, c) {
         clip_pfx_params_init(&tr->clips[c].pfx_params);
         at_auto_reset(&tr->clip_at_auto[c]);
     }
@@ -306,7 +306,7 @@ static void convert_track_to_conduct(seq8_instance_t *inst, int t) {
 static void convert_wipe_all_notes(seq8_instance_t *inst, int t) {
     seq8_track_t *tr = &inst->tracks[t];
     int c;
-    for (c = 0; c < NUM_CLIPS; c++) {
+    FOR_LIVE_CLIPS(inst, c) {
         clip_wipe_notes(&tr->clips[c]);
         tr->clips[c].length = SEQ_STEPS_DEFAULT;
         tr->clips[c].loop_start = 0;
@@ -332,7 +332,7 @@ static void convert_track_to_sampled(seq8_instance_t *inst, int t, uint8_t pm) {
         convert_track_from_audio(inst, t);
     if (tr->pad_mode == PAD_MODE_DRUM)
         convert_track_drum_to_melodic(inst, t);
-    for (c = 0; c < NUM_CLIPS; c++) {
+    FOR_LIVE_CLIPS(inst, c) {
         clip_pfx_params_init(&tr->clips[c].pfx_params);
         at_auto_reset(&tr->clip_at_auto[c]);
     }
@@ -431,6 +431,13 @@ static void flat_begin(seq8_instance_t *inst, int t) {
     seq8_track_t *tr = &inst->tracks[t];
     int c;
     if (!inst->undo_valid) return;            /* no step was taken (undo_locked) */
+    /* The undo step holds the 16 Session rows. A track the song also owns
+     * hidden rows on would come back half converted: not undoable. */
+    if (song_hid_mask(&inst->song)) {
+        inst->undo_valid = 0;
+        inst->flat_state = 0;
+        return;
+    }
     flat_xfer(tr, &inst->flat, 0);
     flat_au_xfer(inst, t, &inst->flat, 0);
     inst->flat_has_drum = 0;

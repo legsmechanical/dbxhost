@@ -23,8 +23,10 @@
 static int ok_count = 0;
 #define OK(msg) do { printf("  ok   — %s\n", msg); ok_count++; } while (0)
 
-/* JS's bound (ui_dsp_bridge.mjs fetchStateChunked): chunk 0 + chunks 1..31. */
-#define JS_CHUNK_BOUND 32
+/* JS's bound (ui_dsp_bridge.mjs fetchStateChunked): chunk 0 + chunks 1..127. */
+#define JS_CHUNK_BOUND 128
+/* every clip a project can hold, hidden rows included */
+#define ALL_CLIPS (NUM_TRACKS * (CLIP_SLOTS - 1))
 
 static int fetch_chunked(hx_t *h, char *out, int out_len) {
     static char part[65536];
@@ -53,8 +55,14 @@ static int getp_int(hx_t *h, const char *k) {
 static void fill_notes(hx_t *h, int nclips, uint32_t tick_base) {
     seq8_instance_t *inst = (seq8_instance_t *)h->inst;
     int k = 0;
+    if (nclips > NUM_TRACKS * NUM_CLIPS) {       /* past the Session rows: the song owns them all */
+        inst->song.count = SONG_MAX_SECTIONS;
+        for (int i = 0; i < SONG_MAX_SECTIONS; i++) inst->song.sec[i].uniq = (uint8_t)(i + 1);
+    }
     for (int t = 0; t < NUM_TRACKS && k < nclips; t++)
-        for (int c = 0; c < NUM_CLIPS && k < nclips; c++, k++) {
+        for (int c = 0; c < CLIP_SLOTS && k < nclips; c++) {
+            if (c == NUM_CLIPS || (c > NUM_CLIPS && !inst->song.count)) continue;
+            k++;
             clip_t *cl = &inst->tracks[t].clips[c];
             for (int i = 0; i < MAX_NOTES_PER_CLIP; i++) {
                 note_t *n = &cl->notes[i];
@@ -73,7 +81,8 @@ static void fill_notes(hx_t *h, int nclips, uint32_t tick_base) {
 static void clear_notes(hx_t *h) {
     seq8_instance_t *inst = (seq8_instance_t *)h->inst;
     for (int t = 0; t < NUM_TRACKS; t++)
-        for (int c = 0; c < NUM_CLIPS; c++) inst->tracks[t].clips[c].note_count = 0;
+        for (int c = 0; c < CLIP_SLOTS; c++) inst->tracks[t].clips[c].note_count = 0;
+    inst->song.count = 0;
     inst->state_dirty = 1;
 }
 
@@ -98,19 +107,19 @@ static int count_in_log(FILE *fp, const char *needle) {
 }
 
 int main(void) {
-    static char asm_buf[(1u << 20) + 65536];
+    static char asm_buf[SEQ8_STATE_MAX + 65536];
     char part[65536];
 
     /* The size canary: the limit this change raised. */
-    HX_ASSERT(sizeof(((seq8_instance_t *)0)->state_buf) >= (1u << 20), "state_buf is at least 1 MB");
-    OK("state_buf is 1 MB");
+    HX_ASSERT(sizeof(((seq8_instance_t *)0)->state_buf) >= (1u << 22), "state_buf is at least 4 MB");
+    OK("state_buf is 4 MB");
 
     /* ⭐ Over the limit: refused, SAID so, and the flag is a condition. */
     {
         hx_t *h = hx_create(NULL);
         FILE *log = capture_log(h);
         seq8_instance_t *inst = (seq8_instance_t *)h->inst;
-        fill_notes(h, NUM_TRACKS * NUM_CLIPS, 4000000000u);   /* ~28 B/note x 65536 */
+        fill_notes(h, ALL_CLIPS, 4000000000u);   /* ~28 B/note x 65536 */
         HX_ASSERT(getp_int(h, "save_refused") == 0, "precondition: not refused before any attempt");
 
         int n = hx_get_param(h, "state_chunk_0", part, 32769);
@@ -139,7 +148,7 @@ int main(void) {
         OK("shrinking it below the limit saves it whole and clears save_refused");
 
         /* Too big again: the edge re-arms, so it logs again (once). */
-        fill_notes(h, NUM_TRACKS * NUM_CLIPS, 4000000000u);
+        fill_notes(h, ALL_CLIPS, 4000000000u);
         hx_get_param(h, "state_chunk_0", part, 32769);
         hx_get_param(h, "state_chunk_0", part, 32769);
         HX_ASSERT(count_in_log(log, "exceeded state_buf") == 2, "a new episode logs once more");
@@ -151,7 +160,7 @@ int main(void) {
     {
         hx_t *h = hx_create(NULL);
         seq8_instance_t *inst = (seq8_instance_t *)h->inst;
-        fill_notes(h, NUM_TRACKS * NUM_CLIPS, 4000000000u);
+        fill_notes(h, ALL_CLIPS, 4000000000u);
         inst->awaiting_select = 1;
         HX_ASSERT(hx_get_param(h, "state_chunk_0", part, 32769) == 0, "awaiting_select refuses");
         HX_ASSERT(getp_int(h, "save_refused") == 0, "…without claiming the project is too big");
@@ -185,24 +194,24 @@ int main(void) {
     /* Near the new ceiling: the JS loop bound must cover every chunk. */
     {
         hx_t *h = hx_create(NULL);
-        /* ~17 B/note x 512 x 128 clips ≈ 1.1 MB — over; shrink a clip at a
+        /* ~17 B/note x 512 x 500 clips ≈ 4.3 MB — over; shrink a clip at a
          * time (~9 KB each, inside the 32 KB window) until it fits. */
-        fill_notes(h, 128, 100000);
+        fill_notes(h, 500, 100000);
         int n = fetch_chunked(h, asm_buf, (int)sizeof(asm_buf));
         int want = getp_int(h, "state_snap_len");
         if (want == 0) {
             /* Over the limit on this fixture — shrink until it fits. */
-            int k = 127;
+            int k = 499;
             while (want == 0 && k > 0) {
                 clear_notes(h); fill_notes(h, k--, 100000);
                 n = fetch_chunked(h, asm_buf, (int)sizeof(asm_buf));
                 want = getp_int(h, "state_snap_len");
             }
         }
-        HX_ASSERT(want > 31 * 32768, "fixture needs the 32nd chunk to be a test of the bound");
-        HX_ASSERT(n == want, "the 32-chunk loop reassembles all of it");
+        HX_ASSERT(want > 127 * 32768, "fixture needs the 128th chunk to be a test of the bound");
+        HX_ASSERT(n == want, "the 128-chunk loop reassembles all of it");
         HX_ASSERT(asm_buf[n - 1] == '}', "complete");
-        OK("a project needing all 32 chunks reassembles whole within the JS bound");
+        OK("a project needing all 128 chunks reassembles whole within the JS bound");
         hx_destroy(h);
     }
 

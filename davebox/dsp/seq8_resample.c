@@ -209,7 +209,7 @@ static void rs_remember_armed(seq8_instance_t *inst) {
  * not yet resolved), or that writes anything of the slot's but its instrument
  * and effects; and every refusal of the host's (modulation, a MIDI FX, voices
  * on buses ...). A take the host then fails is recorded again in real time. */
-static char rs_off_state[1u << 20];
+static char rs_off_state[SEQ8_STATE_MAX];
 static char rs_off_setup[PA_MAX_TARGETS * 192];
 /* what the real-time take needs if the offline one fails: the command and its value */
 static char rs_off_key[32];

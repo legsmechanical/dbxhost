@@ -218,7 +218,7 @@ Automation travels with its clip through `clip_copy`/`clip_cut`/`row_copy`/`row_
 by undo. ⚠ A clip with more than `PA_UNDO_ENTRIES` (16) automated parameters cannot be captured in
 an undo slot; automation is then restored for **no** clip in that operation rather than some.
 
-**Limits** (all reported through `pa_store_full`, never silent): `PA_MAX_ENTRIES` 160 automated
+**Limits** (all reported through `pa_store_full`, never silent): `PA_MAX_ENTRIES` 640 automated
 (track, clip, target) triples · `PA_ENTRY_POINTS` 512 points per entry · `PA_MAX_TARGETS` 64
 distinct parameters project-wide.
 

@@ -44,7 +44,7 @@ static inline au_clip_t *au_slot(seq8_instance_t *inst, int t, int c) {
 /* An Audio clip set to Shot (one-shot): it plays its length once per launch,
  * from its top, then stops (Josh, 2026-11-10). Never a Slicer's. */
 static inline int au_shot(seq8_instance_t *inst, int t, int c) {
-    return inst->tracks[t].pad_mode == PAD_MODE_AUDIO && c >= 0 && c < NUM_CLIPS && inst->au_store[t][c].shot;
+    return inst->tracks[t].pad_mode == PAD_MODE_AUDIO && clip_idx_ok(c) && inst->au_store[t][c].shot;
 }
 static inline au_clip_t *au_cl(seq8_instance_t *inst, int t, int c) {
     if (inst->tracks[t].pad_mode == PAD_MODE_SLICER || c == AU_SLC) return &inst->au_store[t][AU_SLC];
@@ -61,7 +61,7 @@ typedef struct {
  * join must not wait out a whole multi-hundred-MB copy or decode. */
 static volatile int au_abort = 0;
 /* What the loader is reading now, for "Loading 42%" (review: a long file read
- * with no sign of progress): the clip (t*(NUM_CLIPS+1)+c, -1 none) and frames read of
+ * with no sign of progress): the clip (t*CLIP_SLOTS+c, -1 none) and frames read of
  * how many. One loader thread writes; get_param reads (a torn pair only
  * misreports one percentage). */
 static volatile int      au_ld_key = -1;
@@ -1230,7 +1230,7 @@ static unsigned au_stream_service(seq8_instance_t *inst) {
         }
     /* 2. every clip's pins */
     for (t = 0; t < NUM_TRACKS; t++)
-        for (c = 0; c <= AU_SLC; c++) {
+        FOR_AU_SLOTS(inst, c) {
             const au_clipw_t *cw = &inst->au_clipw[t][c];
             const void *p = __atomic_load_n(&cw->smp, __ATOMIC_ACQUIRE);
             uint32_t rs, re;
@@ -2552,7 +2552,7 @@ static void au_loader_do(au_loader_t *L, const au_req_t *q) {
         return;
     }
     au_ld_done = au_ld_total = 0;
-    au_ld_key = (int)q->track * (NUM_CLIPS + 1) + (int)q->clip;
+    au_ld_key = (int)q->track * CLIP_SLOTS + (int)q->clip;
     if (q->kind == AU_REQ_PICK) {
         err = au_import(q->path, q->dir, r.name, sizeof r.name);
     } else if (q->kind == AU_REQ_EDIT) {
@@ -2624,7 +2624,7 @@ static void au_init(seq8_instance_t *inst) {
     au_loader_t *L = (au_loader_t *)calloc(1, sizeof *L);
     au_abort = 0;
     for (t = 0; t < NUM_TRACKS; t++) {
-        for (c = 0; c <= AU_SLC; c++) au_clip_defaults(au_slot(inst, t, c));
+        for (c = 0; c < CLIP_SLOTS; c++) au_clip_defaults(&inst->au_store[t][c]);
         au_slot(inst, t, AU_SLC)->mode = AU_MODE_SLICE;
         memset(&inst->au_trk[t], 0, sizeof inst->au_trk[t]);
         inst->au_trk[t].last_tick = -1;
@@ -2890,8 +2890,8 @@ static unsigned au_bpm10_played(const au_clip_t *cl, const au_sample_t *s) {
 static const clip_t *au_lclip(const au_clip_t *cl) {
     if (!g_inst) return NULL;
     ptrdiff_t k = cl - &g_inst->au_store[0][0];
-    if (k < 0 || k >= (ptrdiff_t)NUM_TRACKS * (NUM_CLIPS + 1) || k % (NUM_CLIPS + 1) == AU_SLC) return NULL;
-    return &g_inst->tracks[k / (NUM_CLIPS + 1)].clips[k % (NUM_CLIPS + 1)];
+    if (k < 0 || k >= (ptrdiff_t)NUM_TRACKS * CLIP_SLOTS || k % CLIP_SLOTS == AU_SLC) return NULL;
+    return &g_inst->tracks[k / CLIP_SLOTS].clips[k % CLIP_SLOTS];
 }
 
 /* What of sample s the clip reads from, in frames: Start + Length at the
@@ -3593,7 +3593,7 @@ static void au_save_state(void *vinst, FILE *fp) {
             /* the INPUT bank, when it is not all defaults */
             if (ai->in_len || ai->in_ovr)
                 fprintf(fp, ",\"t%d_ain\":\"len=%d ovr=%d\"", t, ai->in_len, ai->in_ovr);
-            for (c = 0; c < NUM_CLIPS; c++) {
+            FOR_LIVE_CLIPS(inst, c) {
                 const au_clip_t *cl = au_slot(inst, t, c);
                 if (au_clip_default(cl)) continue;
                 fprintf(fp, ",\"t%dc%d_aud\":\"rs=%u p=%d dt=%d g=%d dr=%d nu=%d sh=0 sy=%d bpm=%u", t, c,
@@ -3658,7 +3658,7 @@ static void au_track_release(seq8_instance_t *inst, int t) {
     inst->au_trk[t].cond_on = 1;      /* (only a pre-RESPONDER file's 0 means anything: seq8_load_state) */
     inst->au_trk[t].in_len = inst->au_trk[t].in_ovr = 0;   /* the INPUT bank's defaults */
     if (inst->au_lazy_track == t) { inst->au_lazy_track = inst->au_lazy_clip = -1; inst->au_lazy_state = AU_LAZY_NONE; }
-    for (c = 0; c <= AU_SLC; c++) {
+    for (c = 0; c < CLIP_SLOTS; c++) {
         au_clip_t *cl = au_slot(inst, t, c);
         uint32_t gen = cl->gen;
         au_drop(inst, cl->smp);
@@ -3752,7 +3752,7 @@ static void au_load_state(void *vinst, const char *buf) {
                 ai->in_len  = (uint8_t)clamp_i((int)au_kv(kv, n, "len", 0), 0, 4);
                 ai->in_ovr  = (uint8_t)clamp_i((int)au_kv(kv, n, "ovr", 0), 0, 1);
             }
-            for (c = 0; c < NUM_CLIPS; c++) {
+            FOR_LIVE_CLIPS(inst, c) {
                 au_clip_t *cl = au_slot(inst, t, c);
                 long sy;
                 snprintf(key, sizeof key, "t%dc%d_aud", t, c);

@@ -69,7 +69,7 @@ static void xpose_commit_all_clips(seq8_instance_t *inst) {
     for (t = 0; t < NUM_TRACKS; t++) {
         seq8_track_t *tr = &inst->tracks[t];
         if (!pad_mode_pitched(tr->pad_mode)) continue;    /* drums; Audio (pitch = slice) */
-        for (c = 0; c < NUM_CLIPS; c++) {
+        FOR_LIVE_CLIPS(inst, c) {
             clip_t *cl = &tr->clips[c];
             if (cl->note_count == 0) continue;
             uint16_t ni;

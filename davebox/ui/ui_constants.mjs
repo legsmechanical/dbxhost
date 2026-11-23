@@ -52,6 +52,9 @@ export const LED_PULSE_24TH = 6, LED_PULSE_16TH = 7, LED_PULSE_8TH = 8, LED_PULS
 export const LED_BLINK_24TH = 11, LED_BLINK_16TH = 12, LED_BLINK_8TH = 13, LED_BLINK_4TH = 14, LED_BLINK_HALF = 15;
 export const NUM_TRACKS          = 8;
 export const NUM_CLIPS           = 16;
+/* Session rows + the Slicer's slot (16) + one hidden row per unique song section. */
+export const CLIP_HID0           = 17;
+export const CLIP_SLOTS          = 81;
 export const DRUM_LANES          = 32;
 /* Double-blink on the step LEDs after a slot SAVE. Shared: the save now fires
  * from the press handler (ui_input_pads) for snapshots and mute states, and

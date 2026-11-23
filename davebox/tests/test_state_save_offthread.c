@@ -413,8 +413,12 @@ int main(void) {
     {
         hx_t *h = make();
         seq8_instance_t *inst = (seq8_instance_t *)h->inst;
+        /* Past the 4 MB limit takes the hidden rows too. */
+        inst->song.count = SONG_MAX_SECTIONS;
+        for (int i = 0; i < SONG_MAX_SECTIONS; i++) inst->song.sec[i].uniq = (uint8_t)(i + 1);
         for (int t = 0; t < NUM_TRACKS; t++)
-            for (int c = 0; c < NUM_CLIPS; c++) {
+            for (int c = 0; c < CLIP_SLOTS; c++) {
+                if (c == NUM_CLIPS) continue;
                 clip_t *cl = &inst->tracks[t].clips[c];
                 cl->note_count = MAX_NOTES_PER_CLIP;
                 for (int i = 0; i < MAX_NOTES_PER_CLIP; i++) {
@@ -428,7 +432,8 @@ int main(void) {
         HX_ASSERT(inst->save_refused == 1 && inst->state_dirty == 1, "refused, sticky, still dirty");
         HX_ASSERT(inst->state_snap_len == 0, "no snapshot on offer");
         for (int t = 0; t < NUM_TRACKS; t++)
-            for (int c = 0; c < NUM_CLIPS; c++) inst->tracks[t].clips[c].note_count = 0;
+            for (int c = 0; c < CLIP_SLOTS; c++) inst->tracks[t].clips[c].note_count = 0;
+        inst->song.count = 0;
         hx_set_param(h, "bpm", "128");
         n = fetch(h);
         HX_ASSERT(n > 0 && inst->save_refused == 0, "a project that fits again saves and clears it");

@@ -31,7 +31,7 @@
  * parameter would simply be stranded wherever the playhead left it.
  */
 
-#define PA_MAX_ENTRIES     160   /* automated (track, clip, target) triples in a project */
+#define PA_MAX_ENTRIES     640   /* automated (track, clip, target) triples in a project */
 #define PA_ENTRY_POINTS    512   /* points per entry: 16 bars at 1/32, or a dense recorded sweep */
 #define PA_MAX_TARGETS      64   /* distinct parameters automated anywhere in the project */
 #define PA_TARGET_LEN       64   /* "<slot>:<comp>:<key>" — longest real target seen is 37 (a JV-880 nvram key) */
@@ -183,6 +183,9 @@ typedef struct {
     uint16_t cyc_off, cyc_len, cyc_st;
     pa_point_t points[PA_CAP_POINTS];
 } pa_cap_t;
+
+/* What a per-tick scan needs of an entry, packed (see pa_keys). */
+typedef struct { uint8_t used, track, clip; } pa_key_t;
 
 typedef struct {
     uint8_t  used;

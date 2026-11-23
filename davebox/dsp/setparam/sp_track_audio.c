@@ -195,7 +195,7 @@ static void au_apply_results(seq8_instance_t *inst) {
             else au_drop(inst, r.smp);
             continue;
         }
-        if (r.track >= NUM_TRACKS || r.clip > AU_SLC) { au_drop(inst, r.smp); continue; }
+        if (r.track >= NUM_TRACKS || r.clip >= CLIP_SLOTS) { au_drop(inst, r.smp); continue; }
         au_clip_t *cl = au_slot(inst, r.track, r.clip);
         if (r.gen != cl->gen) { au_drop(inst, r.smp); continue; }       /* superseded */
         if (r.edit && !r.smp) {
@@ -240,7 +240,7 @@ static void au_apply_results(seq8_instance_t *inst) {
                      * its positions moved the same way */
                     int t2, c2;
                     for (t2 = 0; t2 < NUM_TRACKS; t2++)
-                        for (c2 = 0; c2 <= AU_SLC; c2++) {
+                        FOR_AU_SLOTS(inst, c2) {
                             au_clip_t *o = au_slot(inst, t2, c2);
                             au_req_t q;
                             if (o == cl || o->smp != old) continue;
@@ -334,8 +334,9 @@ static void au_watch_publish(seq8_instance_t *inst) {
             __atomic_store_n(&w->smp, (const void *)s, __ATOMIC_RELEASE);
         }
     }
+    const uint64_t au_hm = song_hid_mask(&inst->song);
     for (t = 0; t < NUM_TRACKS; t++)
-        for (i = 0; i <= AU_SLC; i++) {
+        FOR_AU_SLOTS_IN(i, au_hm) {
             const au_clip_t *cl = au_slot(inst, t, i);
             au_clipw_t *w = &inst->au_clipw[t][i];
             const au_sample_t *s = (cl->smp && !cl->smp->pcm) ? cl->smp : NULL;
@@ -942,7 +943,7 @@ static void au_voice_follow(seq8_instance_t *inst, int t) {
     int i;
     for (i = 0; i < AU_VOICES; i++) {
         au_voice_t *v = &at->v[i];
-        if (!v->active || v->clip > AU_SLC) continue;
+        if (!v->active || v->clip >= CLIP_SLOTS) continue;
         const au_clip_t *cl = au_cl(inst, t, v->clip);
         au_slice_t sl;
         int g, ps, pc;
@@ -969,7 +970,7 @@ static void au_render(seq8_instance_t *inst, int frames) {
     au_apply_results(inst);
     for (t = 0; t < NUM_TRACKS; t++)
         if (pad_mode_sampled(inst->tracks[t].pad_mode))
-            for (i = 0; i <= AU_SLC; i++) au_trans_settle(au_slot(inst, t, i));
+            FOR_AU_SLOTS(inst, i) au_trans_settle(au_slot(inst, t, i));
     for (t = 0; t < NUM_TRACKS; t++) {
         seq8_track_t *tr = &inst->tracks[t];
         au_track_t *at = &inst->au_trk[t];
@@ -992,7 +993,7 @@ static void au_render(seq8_instance_t *inst, int frames) {
          * clip switch is gone (its lane gives the value back at the switch).
          * A Slicer's slot is every clip's, the playing one's included. */
         if (tr->pad_mode == PAD_MODE_AUDIO)
-            for (i = 0; i < NUM_CLIPS; i++) {
+            FOR_LIVE_CLIPS(inst, i) {
                 au_clip_t *oc = au_slot(inst, t, i);
                 if (i != tr->active_clip && (oc->ov || oc->ovs)) {
                     if (oc->ov & AU_OV_BPM) oc->tr_due = 1;
@@ -1321,7 +1322,7 @@ static int au_arg_clip(const char **pp) {
     int c = my_atoi(p);
     while (*p >= '0' && *p <= '9') p++;
     *pp = p;
-    return (c >= 0 && c <= AU_SLC) ? c : -1;
+    return (c >= 0 && c < CLIP_SLOTS) ? c : -1;
 }
 
 /* What a key about clip C edits: an Audio clip's own sample and settings, or
@@ -1371,8 +1372,8 @@ static void au_renumber_one(seq8_instance_t *inst, int t, int c, int at, int dir
 static void au_renumber_steps(seq8_instance_t *inst, int t, int c, int at, int dir) {
     if (inst->tracks[t].pad_mode == PAD_MODE_SLICER) {
         int k;
-        for (k = 0; k < NUM_CLIPS; k++) au_renumber_one(inst, t, k, at, dir);
-    } else if (c < NUM_CLIPS) au_renumber_one(inst, t, c, at, dir);
+        FOR_LIVE_CLIPS(inst, k) au_renumber_one(inst, t, k, at, dir);
+    } else if (clip_idx_ok(c)) au_renumber_one(inst, t, c, at, dir);
 }
 static void au_renumber_one(seq8_instance_t *inst, int t, int c, int at, int dir) {
     seq8_track_t *tr = &inst->tracks[t];
@@ -1401,7 +1402,7 @@ static void au_renumber_one(seq8_instance_t *inst, int t, int c, int at, int dir
 static void au_renumber_keep(seq8_instance_t *inst, int t, int lo, int hi) {
     seq8_track_t *tr = &inst->tracks[t];
     int c, i;
-    for (c = 0; c < NUM_CLIPS; c++) {
+    FOR_LIVE_CLIPS(inst, c) {
         clip_t *cl = &tr->clips[c];
         int any = 0;
         for (i = 0; i < cl->note_count; i++) {
@@ -2016,14 +2017,14 @@ static int sp_track_audio(sp_ctx_t *cx) {
 
     if (!strcmp(sub, "chop")) {
         c = au_arg_clip(&p);                       /* "C [grow]": C a sequencer clip */
-        if (c >= 0 && c < NUM_CLIPS && tr->pad_mode == PAD_MODE_SLICER)
+        if (clip_idx_ok(c) && tr->pad_mode == PAD_MODE_SLICER)
             au_chop_steps(inst, tidx, c, my_atoi(p) ? 1 : 0);
         return 1;
     }
 
     if (!strcmp(sub, "wipe")) {
         c = au_arg_clip(&p);
-        if (c < 0 || c >= NUM_CLIPS || tr->recording) return 1;
+        if (!clip_idx_ok(c) || tr->recording) return 1;
         au_wipe_steps(inst, tidx, c);
         return 1;
     }
@@ -2233,7 +2234,7 @@ static int au_get_param(seq8_instance_t *inst, const char *key, char *out, int o
     int t, c, l;
     if (key[0] != 't' || key[1] < '0' || key[1] > '7' || strncmp(key + 2, "_au_", 4)) return -1;
     t = key[1] - '0';
-    for (c = 0; c <= AU_SLC; c++) au_trans_settle(au_slot(inst, t, c));   /* a read sees the knob's last turn */
+    FOR_AU_SLOTS(inst, c) au_trans_settle(au_slot(inst, t, c));   /* a read sees the knob's last turn */
     const char *k = key + 6;
     if (!strcmp(k, "on")) return snprintf(out, out_len, "%d", pad_mode_sampled(inst->tracks[t].pad_mode));
     if (!strcmp(k, "rec")) return ar_status(inst, out, out_len);   /* the input take, whichever track */
@@ -2254,7 +2255,7 @@ static int au_get_param(seq8_instance_t *inst, const char *key, char *out, int o
     if (!strncmp(k, "progress_", 9)) {           /* progress_C: "done total" frames while the loader reads clip C, else "0 0" */
         c = atoi(k + 9);
         if (inst->tracks[t].pad_mode == PAD_MODE_SLICER) c = AU_SLC;
-        if (c >= 0 && c <= AU_SLC && au_ld_key == t * (NUM_CLIPS + 1) + c)
+        if (c >= 0 && c < CLIP_SLOTS && au_ld_key == t * CLIP_SLOTS + c)
             return snprintf(out, out_len, "%u %u", (unsigned)au_ld_done, (unsigned)au_ld_total);
         return snprintf(out, out_len, "0 0");
     }
@@ -2270,7 +2271,7 @@ static int au_get_param(seq8_instance_t *inst, const char *key, char *out, int o
          *  in ticks (0 = none). bpm10 is the sample's OWN Tempo even with Bars
          *  set; the one Bars make is the screen's to work out (auFitFpt) */
         c = my_atoi(k + 5);
-        if (c < 0 || c > AU_SLC) return -1;
+        if (c < 0 || c >= CLIP_SLOTS) return -1;
         au_clip_t *cl = au_key_cl(inst, t, c);
         if (!cl) return -1;
         const au_sample_t *s = cl->smp;
@@ -2310,7 +2311,7 @@ static int au_get_param(seq8_instance_t *inst, const char *key, char *out, int o
         const char *q = k + 3;
         c = my_atoi(q);
         q = strchr(q, '_');
-        if (!q || c < 0 || c > AU_SLC) return -1;
+        if (!q || c < 0 || c >= CLIP_SLOTS) return -1;
         l = my_atoi(q + 1);
         if (l < 0 || l >= AU_MAX_SLICES) return -1;
         const au_clip_t *cl = au_key_cl(inst, t, c);
@@ -2328,7 +2329,7 @@ static int au_get_param(seq8_instance_t *inst, const char *key, char *out, int o
     if (!strncmp(k, "all_", 4)) {                 /* ALL SLICES: "pitch gain rev atk dec play detune", "x" where slices differ */
         int f, n = 0;
         c = my_atoi(k + 4);
-        if (c < 0 || c > AU_SLC) return -1;
+        if (c < 0 || c >= CLIP_SLOTS) return -1;
         const au_clip_t *cl = au_key_cl(inst, t, c);
         if (!cl) return -1;
         int cnt = au_count(cl);
@@ -2351,7 +2352,7 @@ static int au_get_param(seq8_instance_t *inst, const char *key, char *out, int o
     if (!strncmp(k, "marks_", 6)) {               /* every slice where it lies: "a b" pairs, frames (the range's
                                                    * edge not applied: a slice outside it is drawn, dimmed) */
         c = my_atoi(k + 6);
-        if (c < 0 || c > AU_SLC) return -1;
+        if (c < 0 || c >= CLIP_SLOTS) return -1;
         const au_clip_t *cl = au_key_cl(inst, t, c);
         if (!cl) return -1;
         int n = 0, cnt = au_count(cl);
@@ -2367,7 +2368,7 @@ static int au_get_param(seq8_instance_t *inst, const char *key, char *out, int o
     if (!strncmp(k, "peaks_", 6)) {               /* 128 columns, "min max" as two hex bytes each */
         static const char hx[] = "0123456789abcdef";
         c = my_atoi(k + 6);
-        if (c < 0 || c > AU_SLC || !au_key_cl(inst, t, c)) return -1;
+        if (c < 0 || c >= CLIP_SLOTS || !au_key_cl(inst, t, c)) return -1;
         const au_sample_t *s = au_key_cl(inst, t, c)->smp;
         if (!s || out_len < AU_PEAKS * 4 + 1) { out[0] = '\0'; return 0; }
         for (l = 0; l < AU_PEAKS; l++) {
@@ -2387,7 +2388,7 @@ static int au_get_param(seq8_instance_t *inst, const char *key, char *out, int o
         const char *q = k + 5;
         long A, B;
         c = my_atoi(q);
-        if (c < 0 || c > AU_SLC || !au_key_cl(inst, t, c) || !(q = strchr(q, '_'))) return -1;
+        if (c < 0 || c >= CLIP_SLOTS || !au_key_cl(inst, t, c) || !(q = strchr(q, '_'))) return -1;
         A = strtol(q + 1, NULL, 10);
         if (!(q = strchr(q + 1, '_'))) return -1;
         B = strtol(q + 1, NULL, 10);

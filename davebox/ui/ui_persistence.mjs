@@ -4,7 +4,7 @@ import { padModeSidecar } from './ui_pad_mode.mjs';
 import * as os from 'os';
 import { S } from './ui_state.mjs';
 import { nowMs } from './ui_clock.mjs';
-import { isSoundBank, NUM_TRACKS, NUM_CLIPS, DRUM_LANES, BANKS, ACTION_POPUP_MS,
+import { isSoundBank, NUM_TRACKS, NUM_CLIPS, CLIP_SLOTS, DRUM_LANES, BANKS, ACTION_POPUP_MS,
          VOL_CARD_MS, DEFAULT_TRACK_OCTAVE } from './ui_constants.mjs';
 import { DAVEBOX_HOST_DIR } from './ui_engine.mjs';
 
@@ -408,7 +408,10 @@ export function writeSidecar() {
 export function sidecarObject() {
     const _cus = customSidecar();
     return {
-        v: 9, at: S.activeTrack, ac: S.trackActiveClip.slice(), sv: S.sessionView ? 1 : 0,
+        v: 9, at: S.activeTrack,
+        /* a hidden row is the song's: the sidecar names the row it came from */
+        ac: S.trackActiveClip.map((c, t) => c < NUM_CLIPS ? c
+            : (parseInt(host_module_get_param('song_src_' + t + '_' + c), 10) | 0)), sv: S.sessionView ? 1 : 0,
         dl: S.activeDrumLane.slice(),
         pm: S.perfModsToggled, lm: S.perfLatchMode ? 1 : 0,
         rs: S.perfRecalledSlot, us: S.perfSnapshots.slice(8),
@@ -734,8 +737,8 @@ export function doClearSession() {
         S.noteFXRandomMode[_t]         = 2;
         S.midiDlyRandomMode[_t]        = 2;
         S.lastTarpStyle[_t]            = 1;
-        S.clipAdaptiveMode[_t]         = new Array(NUM_CLIPS).fill(false);
-        S.clipLengthManuallySet[_t]    = new Array(NUM_CLIPS).fill(false);
+        S.clipAdaptiveMode[_t]         = new Array(CLIP_SLOTS).fill(false);
+        S.clipLengthManuallySet[_t]    = new Array(CLIP_SLOTS).fill(false);
         S.drumLaneLengthManuallySet[_t] = false;
     }
     S.sessionView          = false;

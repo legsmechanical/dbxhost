@@ -58,6 +58,14 @@ typedef struct {
     uint32_t       ms_rev;                    /* bumped when playback changes a mute or solo */
 } song_t;
 
+/* The hidden rows the song owns, one bit per row. */
+static inline uint64_t song_hid_mask(const song_t *s) {
+    uint64_t m = 0;
+    for (int i = 0; i < s->count; i++)
+        if (s->sec[i].uniq) m |= 1ull << (s->sec[i].uniq - 1);
+    return m;
+}
+
 /* SONG_ENDED: a hand launch or stop took over. No track follows the song, but
  * its position (cur, sec_start) keeps counting, so it can be rejoined in time. */
 enum { SONG_OFF = 0, SONG_RUNNING = 1, SONG_ENDED = 2 };

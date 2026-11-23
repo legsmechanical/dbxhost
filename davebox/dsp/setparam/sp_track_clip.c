@@ -32,10 +32,10 @@ static int sp_track_clip(sp_ctx_t *cx) {
          * (negative -> clips[] OOB); keep consuming digits so p still
          * lands on the subkey, the bound check below rejects it. */
         while (*p >= '0' && *p <= '9') {
-            if (cidx < NUM_CLIPS) cidx = cidx * 10 + (*p - '0');
+            if (cidx < CLIP_SLOTS) cidx = cidx * 10 + (*p - '0');
             p++;
         }
-        if (cidx >= NUM_CLIPS) return 1;
+        if (!clip_idx_ok(cidx)) return 1;
         clip_t *cl = &tr->clips[cidx];
 
         /* tN_cC_ruisel "[lane]": select this clip as the remote-UI snapshot

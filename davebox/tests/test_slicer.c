@@ -386,7 +386,7 @@ int main(void) {
                   "file: a chop's sound past the count was not kept (or a default one was written)");
         /* a Slicer's load shows its progress on any clip's key */
         {
-            au_ld_key = 4 * (NUM_CLIPS + 1) + AU_SLC; au_ld_done = 5; au_ld_total = 10;
+            au_ld_key = 4 * CLIP_SLOTS + AU_SLC; au_ld_done = 5; au_ld_total = 10;
             hx_get_param(h, "t4_au_progress_3", b, sizeof b);
             HX_ASSERT(!strcmp(b, "5 10"), "a Slicer's load progress does not read on its clip's key");
             hx_get_param(h, "t2_au_progress_3", b, sizeof b);

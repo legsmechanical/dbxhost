@@ -36,8 +36,9 @@
  *
  * Single-threaded by construction: seq8_load_state runs on the SPI callback
  * only, one instance at a time. */
-#define JIDX_CAP       2048   /* power of two; real files carry 324-451 keys */
-#define JIDX_MAX_KEYS  1024   /* load factor 0.5 — beyond this, fall back */
+#define JIDX_CAP       131072 /* power of two; only what a file needs is touched */
+#define JIDX_MIN_CAP   2048   /* real files without a song carry 324-451 keys */
+#define JIDX_MAX_KEYS  65536  /* load factor 0.5 — a save over this is refused */
 #define JIDX_MAX_NAME    63   /* a longer name cannot be a needle: the getters
                                * build them with snprintf into char[64]/[48] */
 
@@ -50,6 +51,7 @@ typedef struct {
 static struct {
     const char *buf;    /* the buffer this index describes; NULL = unusable */
     int         count;
+    uint32_t    mask;   /* this file's table size - 1 */
     jidx_ent_t  slot[JIDX_CAP];
 } g_jidx;
 
@@ -62,7 +64,7 @@ static uint32_t jidx_hash(const char *s, uint16_t n) {
 
 /* First writer wins, matching strstr's first-occurrence semantics. */
 static void jidx_insert(const char *name, uint16_t nlen, const char *val) {
-    uint32_t i = jidx_hash(name, nlen) & (JIDX_CAP - 1);
+    uint32_t i = jidx_hash(name, nlen) & g_jidx.mask;
     for (;;) {
         jidx_ent_t *e = &g_jidx.slot[i];
         if (!e->name) {
@@ -71,7 +73,7 @@ static void jidx_insert(const char *name, uint16_t nlen, const char *val) {
             return;
         }
         if (e->nlen == nlen && !memcmp(e->name, name, nlen)) return;  /* keep the first */
-        i = (i + 1) & (JIDX_CAP - 1);
+        i = (i + 1) & g_jidx.mask;
     }
 }
 
@@ -93,7 +95,14 @@ static void seq8_load_buf_free(char *buf) {
 static void jidx_build(const char *buf) {
     const char *p = buf;
     jidx_release();
-    memset(g_jidx.slot, 0, sizeof g_jidx.slot);
+    {   /* Sized from the file, so a plain project does not clear 3 MB here. */
+        size_t keys = 0;
+        uint32_t cap = JIDX_MIN_CAP;
+        for (const char *q = buf; *q; q++) if (q[0] == '"' && q[1] == ':') keys++;
+        while (cap < JIDX_CAP && cap < keys * 2) cap <<= 1;
+        g_jidx.mask = cap - 1;
+        memset(g_jidx.slot, 0, cap * sizeof g_jidx.slot[0]);
+    }
     while (*p) {
         if (*p != '"') { p++; continue; }
         {
@@ -121,12 +130,12 @@ static int jidx_lookup(const char *buf, const char *key, const char **out_val) {
     kl = strlen(key);
     if (kl == 0 || kl > JIDX_MAX_NAME) return 0;
     nlen = (uint16_t)kl;
-    i = jidx_hash(key, nlen) & (JIDX_CAP - 1);
+    i = jidx_hash(key, nlen) & g_jidx.mask;
     for (;;) {
         const jidx_ent_t *e = &g_jidx.slot[i];
         if (!e->name) { *out_val = NULL; return 1; }
         if (e->nlen == nlen && !memcmp(e->name, key, nlen)) { *out_val = e->val; return 1; }
-        i = (i + 1) & (JIDX_CAP - 1);
+        i = (i + 1) & g_jidx.mask;
     }
 }
 
@@ -558,7 +567,7 @@ static void seq8_serialize_body(seq8_instance_t *inst, FILE *fp, int off_thread)
         if (inst->tracks[t].transpose != 0)
             fprintf(fp, ",\"t%d_tr\":%d", t, (int)inst->tracks[t].transpose);
     for (t = 0; t < NUM_TRACKS; t++) {
-        for (c = 0; c < NUM_CLIPS; c++) {
+        FOR_LIVE_CLIPS(inst, c) {
             /* A phrase preview holding this clip saves the ORIGINAL. */
             const clip_t *cl = aud_saved_clip(inst, t, c, 0xFF, &inst->tracks[t].clips[c]);
             fprintf(fp, ",\"t%dc%d_len\":%d", t, c, (int)cl->length);
@@ -733,7 +742,7 @@ static void seq8_serialize_body(seq8_instance_t *inst, FILE *fp, int off_thread)
      * test_drum_lane_geometry_survives_load.c pins the worst case. */
     for (t = 0; t < NUM_TRACKS; t++) {
         if (inst->tracks[t].pad_mode != PAD_MODE_DRUM) continue;
-        for (c = 0; c < NUM_CLIPS; c++) {
+        FOR_LIVE_CLIPS(inst, c) {
             int l;
             /* drum_clips[c] is legitimately NULL for empty slots even on a
              * drum-mode track (cleared/freed at runtime). Serializing such a
@@ -900,7 +909,7 @@ static void seq8_serialize_body(seq8_instance_t *inst, FILE *fp, int off_thread)
      * Value = "<pitch>|<tick>:<val>;..." — pitch 0-127 poly, 255 channel-wide. */
     { int _ta, _ca2, _la, _ia;
       for (_ta = 0; _ta < NUM_TRACKS; _ta++)
-          for (_ca2 = 0; _ca2 < NUM_CLIPS; _ca2++) {
+          FOR_LIVE_CLIPS(inst, _ca2) {
               const at_auto_t *_ata = &inst->tracks[_ta].clip_at_auto[_ca2];
               for (_la = 0; _la < AT_MAX_LANES; _la++) {
                   int _nat = __atomic_load_n(&_ata->count[_la], __ATOMIC_RELAXED);
@@ -1008,6 +1017,20 @@ static uint64_t save_hash(const char *p, size_t n) {
     return h;
 }
 
+/* More keys than the loader's index holds? A file like that would still load,
+ * through a full-file search per key on the SPI thread: minutes of silence. */
+#ifdef SEQ8_TESTING
+static int save_key_limit = JIDX_MAX_KEYS;      /* a test cannot write 65k real keys */
+#else
+#define save_key_limit JIDX_MAX_KEYS
+#endif
+static int save_keys_over(const char *p) {
+    int keys = 0;
+    for (; *p; p++)
+        if (p[0] == '"' && p[1] == ':' && ++keys > save_key_limit) return 1;
+    return 0;
+}
+
 /* One pass into state_buf. Returns its length, SAVE_PASS_TOOBIG, or
  * SAVE_PASS_FAILED. */
 #define SAVE_PASS_FAILED  (-1)
@@ -1019,7 +1042,16 @@ static long save_pass(seq8_instance_t *inst, uint64_t *hash) {
     long pos = ftell(fp);
     fclose(fp);
     if (pos < 0) return SAVE_PASS_FAILED;
-    if (pos >= (long)(sizeof(inst->state_buf) - 1)) return SAVE_PASS_TOOBIG;
+    if (pos >= (long)(sizeof(inst->state_buf) - 1)) {
+        __atomic_store_n(&inst->save_over_keys, 0, __ATOMIC_RELAXED);
+        return SAVE_PASS_TOOBIG;
+    }
+    inst->state_buf[pos] = '\0';
+    if (save_keys_over(inst->state_buf)) {
+        __atomic_store_n(&inst->save_over_keys, 1, __ATOMIC_RELAXED);
+        return SAVE_PASS_TOOBIG;
+    }
+    __atomic_store_n(&inst->save_over_keys, 0, __ATOMIC_RELAXED);
     *hash = save_hash(inst->state_buf, (size_t)pos);
     return pos;
 }
@@ -1101,6 +1133,15 @@ static int state_chunk_inline(seq8_instance_t *inst) {
     seq8_do_serialize(inst, _fp);
     long _pos = ftell(_fp);
     fclose(_fp);
+    {
+        int _over = 0;
+        if (_pos > 0 && _pos < (long)(sizeof(inst->state_buf) - 1)) {
+            inst->state_buf[_pos] = '\0';
+            _over = save_keys_over(inst->state_buf);
+        }
+        inst->save_over_keys = (uint8_t)_over;
+        if (_over) _pos = (long)(sizeof(inst->state_buf) - 1);
+    }
     if (_pos < 0 || _pos >= (long)(sizeof(inst->state_buf) - 1)) {
         /* Refuse rather than serve a prefix: a cut blob loads as a
          * silently smaller project. state_dirty stays set — nothing was
@@ -1392,8 +1433,11 @@ static void seq8_load_state(seq8_instance_t *inst) {
     char key[32];
     for (t = 0; t < NUM_TRACKS; t++) {
         snprintf(key, sizeof(key), "t%d_ac", t);
-        inst->tracks[t].active_clip = (uint8_t)clamp_i(
-            json_get_int(buf, key, 0), 0, NUM_CLIPS - 1);
+        {   /* a hidden row only while the song in this file owns it */
+            const int _ac = json_get_int(buf, key, 0);
+            inst->tracks[t].active_clip = (uint8_t)(clip_row_live(_ac, song_hid_mask(&inst->song)) ? _ac
+                                                    : _ac >= NUM_CLIPS ? 0 : clamp_i(_ac, 0, NUM_CLIPS - 1));
+        }
 
         snprintf(key, sizeof(key), "t%d_wr", t);
         inst->tracks[t].will_relaunch = (uint8_t)clamp_i(
@@ -1488,7 +1532,7 @@ static void seq8_load_state(seq8_instance_t *inst) {
             if (gfx->g_amt < 0 && json_get_int(buf, key, 1) == 0) gfx->g_amt = 0;
         }
 
-        for (c = 0; c < NUM_CLIPS; c++) {
+        FOR_LIVE_CLIPS(inst, c) {
             clip_t *cl = &inst->tracks[t].clips[c];
 
             snprintf(key, sizeof(key), "t%dc%d_len", t, c);
@@ -1601,7 +1645,7 @@ static void seq8_load_state(seq8_instance_t *inst) {
          * show a clip with no sample on the grid. */
         if (inst->tracks[t].pad_mode == PAD_MODE_AUDIO && json_get_int(buf, "cndt", -1) != t) {
             int c;
-            for (c = 0; c < NUM_CLIPS; c++) clip_wipe_notes(&inst->tracks[t].clips[c]);
+            FOR_LIVE_CLIPS(inst, c) clip_wipe_notes(&inst->tracks[t].clips[c]);
         }
     }
     /* Audio and Slicer (after pad_mode): asks the loader for every sample. */
@@ -1711,7 +1755,7 @@ static void seq8_load_state(seq8_instance_t *inst) {
     { int _ta, _ca2, _la;
       char _ats[40];
       for (_ta = 0; _ta < NUM_TRACKS; _ta++)
-          for (_ca2 = 0; _ca2 < NUM_CLIPS; _ca2++) {
+          FOR_LIVE_CLIPS(inst, _ca2) {
               at_auto_t *_ata = &inst->tracks[_ta].clip_at_auto[_ca2];
               for (_la = 0; _la < AT_MAX_LANES; _la++) {
                   kb(_ats, "t", _ta, "c", _ca2, "at", _la, NULL);
@@ -1743,7 +1787,7 @@ static void seq8_load_state(seq8_instance_t *inst) {
     }
     /* Per-clip play-effect params (sparse — missing keys default to neutral) */
     for (t = 0; t < NUM_TRACKS; t++) {
-        for (c = 0; c < NUM_CLIPS; c++) {
+        FOR_LIVE_CLIPS(inst, c) {
             clip_pfx_params_t *p2 = &inst->tracks[t].clips[c].pfx_params;
             snprintf(key, sizeof(key), "t%dc%d_nfo",  t, c);
             p2->octave_shift    = clamp_i(json_get_int(buf, key,   0),    -4,  4);
@@ -1860,7 +1904,7 @@ static void seq8_load_state(seq8_instance_t *inst) {
     /* Drum lane data (v=14 only; v=13 files have no drum keys, loops are no-ops) */
     for (t = 0; t < NUM_TRACKS; t++) {
         if (inst->tracks[t].pad_mode != PAD_MODE_DRUM) continue;
-        for (c = 0; c < NUM_CLIPS; c++) {
+        FOR_LIVE_CLIPS(inst, c) {
             int l;
             if (!inst->tracks[t].drum_clips[c]) continue;  /* empty slot — nullable */
             /* The clip's base lane geometry ("len:ls:tps"); absent =
@@ -2037,7 +2081,7 @@ static void seq8_load_state(seq8_instance_t *inst) {
          * defaults: resp=1, oct=0, when=0). Validate ranges on load. */
         {
             int t = inst->conductor_track, c, ci;
-            for (c = 0; c < NUM_CLIPS; c++) {
+            FOR_LIVE_CLIPS(inst, c) {
                 clip_t *_cl = &_ctr->clips[c];
                 char k[24];
                 /* responder mask: 8 chars '0'/'1' */
@@ -2143,11 +2187,11 @@ static void seq8_load_state(seq8_instance_t *inst) {
     seq8_load_buf_free(buf);
     /* Build step arrays from loaded notes[] for display/edit compat */
     for (t = 0; t < NUM_TRACKS; t++)
-        for (c = 0; c < NUM_CLIPS; c++)
+        FOR_LIVE_CLIPS(inst, c)
             clip_build_steps_from_notes(&inst->tracks[t].clips[c]);
     for (t = 0; t < NUM_TRACKS; t++) {
         if (inst->tracks[t].pad_mode != PAD_MODE_DRUM) continue;
-        for (c = 0; c < NUM_CLIPS; c++) {
+        FOR_LIVE_CLIPS(inst, c) {
             int l;
             if (!inst->tracks[t].drum_clips[c]) continue;  /* empty slot — nullable */
             for (l = 0; l < DRUM_LANES; l++) {

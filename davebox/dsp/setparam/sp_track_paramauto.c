@@ -65,7 +65,7 @@ static int sp_track_paramauto(sp_ctx_t *cx) {
         PA_TARGET(p, tgt);
         PA_SKIP_SPACE(p); PA_UINT(p, tick);
         PA_SKIP_SPACE(p); PA_UINT(p, v);
-        if (clip < 0 || clip >= NUM_CLIPS) return 1;
+        if (!clip_idx_ok(clip)) return 1;
         int id = pa_target_id(inst, tgt);
         if (id < 0) { inst->pa_store_full = PA_FULL_TARGETS; return 1; }
         if (!pa_may_write(inst, tidx, id)) return 1;
@@ -108,7 +108,7 @@ static int sp_track_paramauto(sp_ctx_t *cx) {
         PA_SKIP_SPACE(p); PA_UINT(p, rebase);
         if (neg) v14 = -1;
         if (v14 > PA_VAL_MAX) v14 = PA_VAL_MAX;
-        if (clip < 0 || clip >= NUM_CLIPS || tps <= 0) return 1;
+        if (!clip_idx_ok(clip) || tps <= 0) return 1;
         if (fs > 0xFFFF || ts > 0xFFFF || tps > 0xFFFF) return 1;   /* step x tps must not wrap 32 bits */
         int id = pa_target_id(inst, tgt);
         if (id < 0) { inst->pa_store_full = PA_FULL_TARGETS; return 1; }
@@ -291,7 +291,7 @@ static int sp_track_paramauto(sp_ctx_t *cx) {
         PA_SKIP_SPACE(p); PA_UINT(p, clip);
         PA_TARGET(p, tgt);
         PA_SKIP_SPACE(p); PA_UINT(p, v);
-        if (clip < 0 || clip >= NUM_CLIPS) return 1;
+        if (!clip_idx_ok(clip)) return 1;
         if (v > PA_VAL_MAX) v = PA_VAL_MAX;
         int id = move ? pa_target_lookup(inst, tgt) : pa_target_id(inst, tgt);
         if (id < 0) { if (!move) inst->pa_store_full = PA_FULL_TARGETS; return 1; }
@@ -332,9 +332,9 @@ static int sp_track_paramauto(sp_ctx_t *cx) {
         int clip = 0;
         PA_SKIP_SPACE(p); PA_UINT(p, clip);
         PA_TARGET(p, tgt);
-        if (clip < 0 || clip >= NUM_CLIPS) return 1;
+        if (!clip_idx_ok(clip)) return 1;
         pa_entry_t *e = pa_find(inst, tidx, clip, pa_target_id(inst, tgt));
-        if (e) { pa_entry_retire(e); pa_mark_dirty(inst); }   /* and back to rest */
+        if (e) { pa_entry_retire(inst, e); pa_mark_dirty(inst); }   /* and back to rest */
         return 1;
     }
 
@@ -347,13 +347,13 @@ static int sp_track_paramauto(sp_ctx_t *cx) {
         int clip = 0;
         PA_SKIP_SPACE(p); PA_UINT(p, clip);
         PA_TARGET(p, tgt);
-        if (clip < 0 || clip >= NUM_CLIPS) return 1;
+        if (!clip_idx_ok(clip)) return 1;
         pa_entry_t *e = pa_find(inst, tidx, clip, pa_target_id(inst, tgt));
         if (e && pa_entry_live(e)) {
             e->count = 0;
             e->flags |= PA_FLAG_KEEP;
             e->last_sent_valid = 0;
-            __atomic_store_n(&e->release, 1, __ATOMIC_RELEASE);
+            pa_mark_release(inst, e);
             pa_mark_dirty(inst);
         }
         return 1;
@@ -368,7 +368,7 @@ static int sp_track_paramauto(sp_ctx_t *cx) {
         int clip = 0;
         PA_SKIP_SPACE(p); PA_UINT(p, clip);
         PA_TARGET(p, tgt);
-        if (clip < 0 || clip >= NUM_CLIPS || !tgt[0]) return 1;
+        if (!clip_idx_ok(clip) || !tgt[0]) return 1;
         int id = pa_target_id(inst, tgt);
         if (id < 0) { inst->pa_store_full = PA_FULL_TARGETS; return 1; }
         if (!pa_may_write(inst, tidx, id)) return 1;
@@ -392,7 +392,7 @@ static int sp_track_paramauto(sp_ctx_t *cx) {
         PA_SKIP_SPACE(p); PA_UINT(p, clip);
         PA_SKIP_SPACE(p); PA_UINT(p, from);
         PA_SKIP_SPACE(p); PA_UINT(p, to);
-        if (clip < 0 || clip >= NUM_CLIPS || to < from) return 1;
+        if (!clip_idx_ok(clip) || to < from) return 1;
         for (int i = 0; i < PA_MAX_ENTRIES; i++) {
             pa_entry_t *e = &inst->pa_entries[i];
             if (!e->used || e->track != tidx || e->clip != clip) continue;
@@ -405,7 +405,7 @@ static int sp_track_paramauto(sp_ctx_t *cx) {
             pa_sweep_redundant(e, after, stepped);
             /* Nothing left to play: back to rest. A lane that was already
              * empty (cleared and kept) is left as it is. */
-            if (had && !e->count) pa_entry_retire(e);
+            if (had && !e->count) pa_entry_retire(inst, e);
         }
         pa_mark_dirty(inst);
         return 1;
@@ -425,7 +425,7 @@ static int sp_track_paramauto(sp_ctx_t *cx) {
     if (!strcmp(sub, "pa_clear")) {
         int clip = 0;
         PA_SKIP_SPACE(p); PA_UINT(p, clip);
-        if (clip < 0 || clip >= NUM_CLIPS) return 1;
+        if (!clip_idx_ok(clip)) return 1;
         pa_clear_track_clip(inst, tidx, clip);
         pa_mark_dirty(inst);
         return 1;
@@ -438,11 +438,11 @@ static int sp_track_paramauto(sp_ctx_t *cx) {
         PA_SKIP_SPACE(p); PA_UINT(p, clip);
         PA_TARGET(p, tgt);
         PA_SKIP_SPACE(p); PA_UINT(p, on);
-        if (clip < 0 || clip >= NUM_CLIPS) return 1;
+        if (!clip_idx_ok(clip)) return 1;
         pa_entry_t *e = pa_find(inst, tidx, clip, pa_target_id(inst, tgt));
         if (e) {
             if (on) { e->flags |= PA_FLAG_ACTIVE; e->last_sent_valid = 0; }   /* playback re-asserts */
-            else    { e->flags &= (uint8_t)~PA_FLAG_ACTIVE; __atomic_store_n(&e->release, 1, __ATOMIC_RELEASE); }
+            else    { e->flags &= (uint8_t)~PA_FLAG_ACTIVE; pa_mark_release(inst, e); }
             pa_mark_dirty(inst);
         }
         return 1;
@@ -456,7 +456,7 @@ static int sp_track_paramauto(sp_ctx_t *cx) {
         PA_SKIP_SPACE(p); PA_UINT(p, clip);
         PA_TARGET(p, tgt);
         PA_SKIP_SPACE(p); PA_UINT(p, reset);
-        if (clip < 0 || clip >= NUM_CLIPS) return 1;
+        if (!clip_idx_ok(clip)) return 1;
         pa_entry_t *e = pa_find(inst, tidx, clip, pa_target_id(inst, tgt));
         if (e) {
             if (reset) e->flags |= PA_FLAG_WRAP_RESET; else e->flags &= (uint8_t)~PA_FLAG_WRAP_RESET;
@@ -472,7 +472,7 @@ static int sp_track_paramauto(sp_ctx_t *cx) {
         PA_SKIP_SPACE(p); PA_UINT(p, clip);
         PA_TARGET(p, tgt);
         PA_SKIP_SPACE(p); PA_UINT(p, linked);
-        if (clip < 0 || clip >= NUM_CLIPS) return 1;
+        if (!clip_idx_ok(clip)) return 1;
         pa_entry_t *e = pa_find(inst, tidx, clip, pa_target_id(inst, tgt));
         if (e) {
             if (linked) e->flags &= (uint8_t)~PA_FLAG_UNLINKED; else e->flags |= PA_FLAG_UNLINKED;
@@ -495,7 +495,7 @@ static int sp_track_paramauto(sp_ctx_t *cx) {
         int clip = 0;
         PA_UINT(p, clip);
         PA_TARGET(p, tgt);
-        if (clip < 0 || clip >= NUM_CLIPS) return 1;
+        if (!clip_idx_ok(clip)) return 1;
         const int id = pa_target_lookup(inst, tgt);
         if (id < 0) return 1;
         pa_entry_t *e = pa_find(inst, tidx, clip, id);
@@ -519,7 +519,7 @@ static int sp_track_paramauto(sp_ctx_t *cx) {
         PA_SKIP_SPACE(p); PA_UINT(p, res);
         PA_SKIP_SPACE(p);
         if (*p >= '0' && *p <= '9') { PA_UINT(p, st); }
-        if (clip < 0 || clip >= NUM_CLIPS) return 1;
+        if (!clip_idx_ok(clip)) return 1;
         pa_entry_t *e = pa_find(inst, tidx, clip, pa_target_id(inst, tgt));
         if (e) {
             e->resolution = (uint16_t)res;
@@ -550,7 +550,7 @@ static int sp_track_paramauto(sp_ctx_t *cx) {
         PA_SKIP_SPACE(p); PA_UINT(p, pct);
         PA_SKIP_SPACE(p);
         if (*p >= '0' && *p <= '9') { PA_UINT(p, ctr); }
-        if (clip < 0 || clip >= NUM_CLIPS) return 1;
+        if (!clip_idx_ok(clip)) return 1;
         if (pct < PA_SCALE_MIN) pct = PA_SCALE_MIN;
         if (pct > PA_SCALE_MAX) pct = PA_SCALE_MAX;
         pa_entry_t *e = pa_find(inst, tidx, clip, pa_target_id(inst, tgt));

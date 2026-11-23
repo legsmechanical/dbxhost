@@ -4,7 +4,7 @@
  * Read: S.varName   Write: S.varName = v  or  S.arr[i] = v
  */
 
-import { PAD_MODE_CONDUCT, NUM_TRACKS, BANK_STEP, DEFAULT_TRACK_OCTAVE } from './ui_constants.mjs';
+import { CLIP_SLOTS, CLIP_HID0, PAD_MODE_CONDUCT, NUM_TRACKS, BANK_STEP, DEFAULT_TRACK_OCTAVE } from './ui_constants.mjs';
 /* ui_engine.mjs imports nothing local, so this cannot cycle. */
 import { CHAIN_SLOTS } from './ui_engine.mjs';
 
@@ -106,8 +106,8 @@ export function forgetProjectJs() {
         S.drumRepeat2HeldLanes[t].clear();
         S.drumRepeat2LatchedLanes[t].clear();
         S.lastTarpStyle[t]             = 1;
-        S.clipAdaptiveMode[t]          = new Array(16).fill(false);
-        S.clipLengthManuallySet[t]     = new Array(16).fill(false);
+        S.clipAdaptiveMode[t]          = new Array(CLIP_SLOTS).fill(false);
+        S.clipLengthManuallySet[t]     = new Array(CLIP_SLOTS).fill(false);
         S.drumLaneLengthManuallySet[t] = false;
         S.drumLastVelZone[t]           = 12;
     }
@@ -329,21 +329,24 @@ export const S = {
     padOctave: new Array(8).fill(3),
     padNoteMap: new Array(32).fill(60),
     padScaleSet: new Set(),      /* semitones 0-11 in current key+scale; updated by computePadNoteMap */
+    /* Hidden rows are byte arrays: 520 of them would otherwise be 133k more
+     * values for the garbage collector to walk, for rows most projects never use. */
     clipSteps: Array.from({length: 8}, () =>
-                           Array.from({length: 16}, () => new Array(256).fill(0))),
-    clipNonEmpty: Array.from({length: 8}, () => new Array(16).fill(false)),
-    clipLength: Array.from({length: 8}, () => new Array(16).fill(16)),
-    clipLoopStart: Array.from({length: 8}, () => new Array(16).fill(0)),
-    clipTPS: Array.from({length: 8}, () => new Array(16).fill(24)),
+                           Array.from({length: CLIP_SLOTS}, (_, c) =>
+                               c < CLIP_HID0 ? new Array(256).fill(0) : new Uint8Array(256))),
+    clipNonEmpty: Array.from({length: 8}, () => new Array(CLIP_SLOTS).fill(false)),
+    clipLength: Array.from({length: 8}, () => new Array(CLIP_SLOTS).fill(16)),
+    clipLoopStart: Array.from({length: 8}, () => new Array(CLIP_SLOTS).fill(0)),
+    clipTPS: Array.from({length: 8}, () => new Array(CLIP_SLOTS).fill(24)),
     /* Per-clip playback direction: 0=Fwd, 1=Bwd, 2=PPFwd, 3=PPBwd.
      * Mirrors DSP clip.playback_dir; refreshed on clip switch / sidecar load. */
-    clipPlaybackDir: Array.from({length: 8}, () => new Array(16).fill(0)),
+    clipPlaybackDir: Array.from({length: 8}, () => new Array(CLIP_SLOTS).fill(0)),
     /* Per-track-per-lane playback direction for drum (active clip's lane).
      * Mirrors DSP drum lane clip.playback_dir; refreshed on lane / clip switch. */
     drumLanePlaybackDir: Array.from({length: 8}, () => new Array(32).fill(0)),
     /* Per-clip playback style: 0=Step, 1=Audio (note-on at note's end in
      * reverse motion). Mirrors DSP clip.playback_audio_reverse. */
-    clipPlaybackAudioReverse: Array.from({length: 8}, () => new Array(16).fill(0)),
+    clipPlaybackAudioReverse: Array.from({length: 8}, () => new Array(CLIP_SLOTS).fill(0)),
     /* Per-track-per-lane playback style for drum. */
     drumLanePlaybackAudioReverse: Array.from({length: 8}, () => new Array(32).fill(0)),
     /* "REC Unavailable / Set Dir to Fwd or Bake" confirm dialog. Set when
@@ -451,7 +454,7 @@ export const S = {
     tarpHeldNotes: Array.from({length: 8}, () => new Set()),
     noteFXRandomMode: new Array(8).fill(2),
     midiDlyRandomMode: new Array(8).fill(2),
-    drumClipNonEmpty: Array.from({length: 8}, () => new Array(16).fill(false)),
+    drumClipNonEmpty: Array.from({length: 8}, () => new Array(CLIP_SLOTS).fill(false)),
     trackActiveClip: new Array(8).fill(0),
     lastDspActiveClip: new Array(8).fill(0),
     trackQueuedClip: new Array(8).fill(-1),
@@ -508,7 +511,7 @@ export const S = {
     moveCoRunDrumHeld: new Set(),             /* d1 notes of drum lane pads currently held in co-run — per-pad Set so a 2nd simultaneous hold doesn't clobber the 1st's tracking (js-input-1). Plain pad note-off (no Shift injection) sent per held pad on physical release / co-run exit */
     trackPadMode: new Array(8).fill(0),
     /* AUDIO (ui_audio.mjs): per track per clip, the DSP's tN_au_info_C parsed. */
-    auInfo: Array.from({ length: 8 }, () => new Array(17).fill(null)),   /* [16]: a Slicer's slot (AU_SLC) */
+    auInfo: Array.from({ length: 8 }, () => new Array(CLIP_SLOTS).fill(null)),   /* [16]: a Slicer's slot (AU_SLC) */
     auSelSlice: new Array(8).fill(0),  /* the slice SLICE n edits: the last pad tapped */
     auSrc: new Array(8).fill('sample'),  /* the editor entered last: 'sample' | 'slices' (SLICES' pages read it) */
     auStrchDir: null,                    /* a Loop clip's Strch turned: { t, dir } — the cell reads x2 / /2 while K2 is in hand */
@@ -648,7 +651,7 @@ export const S = {
     lastBlinkOn: null,
     bankParams: null,  /* set in ui.js after BANKS is defined */
     /* Per-clip "has recorded aftertouch automation" (AUTOMATION-bank indicator). */
-    clipAtHas: Array.from({length: 8}, () => new Array(16).fill(false)),
+    clipAtHas: Array.from({length: 8}, () => new Array(CLIP_SLOTS).fill(false)),
     /* CC-knob acceleration (fractional accumulator + run-based gain): per knob,
      * last turn time, direction, consecutive-detent run, and the sub-unit
      * accumulator. */
@@ -1358,8 +1361,8 @@ export const S = {
     drumInpQuant: new Array(8).fill(0),   /* per-track drum input quantize index 0-8 */
     delayClockFb: new Array(8).fill(0),   /* per-track delay clock feedback -100..100, accessed via the flipped K1 on DELAY (touch + click) (K7 now hosts delay_retrig) */
     delayRetrig:  new Array(8).fill(0),   /* per-track delay retrig 0/1; K7 on DELAY bank */
-    clipAdaptiveMode: Array.from({length: 8}, () => new Array(16).fill(false)),
-    clipLengthManuallySet: Array.from({length: 8}, () => new Array(16).fill(false)),
+    clipAdaptiveMode: Array.from({length: 8}, () => new Array(CLIP_SLOTS).fill(false)),
+    clipLengthManuallySet: Array.from({length: 8}, () => new Array(CLIP_SLOTS).fill(false)),
     drumLaneLengthManuallySet: new Array(8).fill(false),
     /* DAVE BOX album (ui_daves.mjs): null closed, else { list, idx } —
      * list = frame indices of collected Daves, album order. */

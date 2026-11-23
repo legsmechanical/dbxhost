@@ -240,8 +240,26 @@ static void song_clear_all(seq8_instance_t *inst) {
 }
 
 /* A project load or reset: nothing to save, only the mirror to refresh. */
+/* Rows in mask back to empty clips, on every track. Costs only what the song
+ * owned: a project without unique sections touches nothing. */
+static void song_hid_rows_reset(seq8_instance_t *inst, uint64_t mask) {
+    for (int h = 0; h < SONG_MAX_SECTIONS; h++) {
+        if (!((mask >> h) & 1u)) continue;
+        const int c = CLIP_HID0 + h;
+        for (int t = 0; t < NUM_TRACKS; t++) {
+            seq8_track_t *tr = &inst->tracks[t];
+            clip_init(&tr->clips[c]);
+            at_auto_reset(&tr->clip_at_auto[c]);
+            if (tr->drum_clips[c]) drum_lanes_init(tr->drum_clips[c]);
+            au_clip_reset(inst, t, c);
+            if (tr->active_clip == c) tr->active_clip = 0;
+        }
+    }
+}
+
 static void song_reset(seq8_instance_t *inst) {
     uint32_t rev = inst->song.rev;
+    song_hid_rows_reset(inst, song_hid_mask(&inst->song));
     memset(&inst->song, 0, sizeof(inst->song));
     inst->song.rev = rev + 1;
 }
@@ -757,6 +775,20 @@ static int song_get_param(const seq8_instance_t *inst, const char *key, char *ou
                           song_scene_bars_effective(inst, r, used), r < SONG_SCENES - 1 ? "." : "");
         return n < out_len ? n : out_len - 1;
     }
+    if (!strncmp(key, "song_src_", 9)) {
+        /* song_src_<t>_<c>: the Session row a hidden clip was made from. */
+        const char *q = key + 9;
+        int t = song_parse_num(&q), c = -1, row = 0;
+        if (*q == '_') { q++; c = song_parse_num(&q); }
+        if (t >= 0 && t < NUM_TRACKS && c >= CLIP_HID0 && c < CLIP_SLOTS)
+            for (int i = 0; i < s->count; i++)
+                if (s->sec[i].uniq == c - CLIP_HID0 + 1) {
+                    const uint8_t cell = s->sec[i].cell[t];
+                    row = cell < SONG_SCENES ? cell : s->sec[i].scene;
+                    break;
+                }
+        return snprintf(out, (size_t)out_len, "%d", row);
+    }
     if (!strcmp(key, "song_pos")) {
         /* "run section bar bars jump": the bar counts from 0, jump is -1 for
          * none. run: 0 off, 1 playing, 2 ended (the position is where it would
@@ -862,6 +894,11 @@ static void song_parse(seq8_instance_t *inst, const char *buf) {
             if (!song_parse_section(&p, &s->sec[s->count])) {
                 memset(&s->sec[s->count], 0, sizeof(s->sec[0]));
                 break;
+            }
+            /* A hidden row belongs to one section: a second claim is linked. */
+            if (s->sec[s->count].uniq) {
+                const uint64_t bit = 1ull << (s->sec[s->count].uniq - 1);
+                if (song_hid_mask(s) & bit) s->sec[s->count].uniq = 0;
             }
             s->count++;
             if (*p == ';') p++;

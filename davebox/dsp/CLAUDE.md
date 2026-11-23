@@ -236,7 +236,7 @@ Handlers set `inst->state_dirty = 1` — **no file I/O on the audio thread.**
 
 JS `pollDSP()` pulls the blob in **chunks** every `POLL_INTERVAL` ticks — `state_chunk_0@<uuid>`,
 `state_chunk_1`, … — and writes the assembled string with `host_write_file`. Later chunks are served
-from one snapshot in `inst->state_buf` (**1 MB**, `1u << 20`), so an edit landing mid-fetch cannot
+from one snapshot in `inst->state_buf` (**4 MB**, `SEQ8_STATE_MAX`), so an edit landing mid-fetch cannot
 splice two versions of a project together. JS compares the total against `state_snap_len` and
 writes **nothing** on a mismatch. ⚠ JS's chunk loop is bounded (`STATE_CHUNK_BOUND` = 32 × 32 KB in
 `ui_dsp_bridge.mjs`) — raise it with `state_buf`, or a project the DSP serves whole arrives short

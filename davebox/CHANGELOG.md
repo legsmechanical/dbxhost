@@ -20,6 +20,8 @@ the section into a versioned heading at release time.
   at its end and keeps playing when you leave Song Mode.
 - **Song loop and lengths**: hold [Loop] and tap the first and last section to loop part of the
   song. Hold a step and turn the first knob to set that section's length in bars.
+- **Bigger projects**: a project can now be about 4 MB (was 1 MB) and hold 640 automation lanes
+  (was 160), making room for songs with many sections.
 - **Long notes ring across song sections**: a note longer than its section plays on into the next
   one and ends at its own length. A jump, a stop or a hand launch ends it.
 - **Leave the song and come back**: launching or stopping a clip by hand ends the song while the

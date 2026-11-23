@@ -178,6 +178,37 @@ static void seq8_set_state_path(char *out, size_t sz, const char *uuid, int crea
 
 #define NUM_TRACKS          8
 #define NUM_CLIPS           16
+/* Past the Session rows: index 16 is the Slicer's slot in au_store (AU_SLC),
+ * then one hidden row per possible unique song section. A hidden row is the
+ * same index on every track, is never shown on the grid, and takes part only
+ * while a section owns it (song_hid_mask). NUM_CLIPS keeps meaning "Session
+ * rows": scene launch, row copy / clear and export stay at 16. */
+#define CLIP_HID0           17
+#define CLIP_SLOTS          (CLIP_HID0 + 64)
+/* The largest project blob, in bytes (state_buf, and the offline render's). */
+#define SEQ8_STATE_MAX      (1u << 22)
+
+/* A clip index that names a clip: a Session row or a hidden row. */
+static inline int clip_idx_ok(int c) { return c >= 0 && c < CLIP_SLOTS && c != NUM_CLIPS; }
+/* Is c a Session row, or a hidden row in mask? */
+static inline int clip_row_live(int c, uint64_t mask) {
+    if (c >= 0 && c < NUM_CLIPS) return 1;
+    return c >= CLIP_HID0 && c < CLIP_SLOTS && ((mask >> (c - CLIP_HID0)) & 1u);
+}
+static inline int clip_next(int c, uint64_t mask) {
+    for (c++; c < CLIP_SLOTS; c++) if (clip_row_live(c, mask)) return c;
+    return -1;
+}
+/* The same, with the Slicer's column: every au_store slot in use. */
+static inline int au_slot_next(int c, uint64_t mask) {
+    for (c++; c < CLIP_SLOTS; c++) if (c == NUM_CLIPS || clip_row_live(c, mask)) return c;
+    return -1;
+}
+/* Every clip of a track that holds data: the Session rows + the owned hidden ones. */
+#define FOR_CLIPS_IN(c, mask)    for ((c) = clip_next(-1, (mask)); (c) >= 0; (c) = clip_next((c), (mask)))
+#define FOR_AU_SLOTS_IN(c, mask) for ((c) = au_slot_next(-1, (mask)); (c) >= 0; (c) = au_slot_next((c), (mask)))
+#define FOR_LIVE_CLIPS(inst, c)  FOR_CLIPS_IN(c, song_hid_mask(&(inst)->song))
+#define FOR_AU_SLOTS(inst, c)    FOR_AU_SLOTS_IN(c, song_hid_mask(&(inst)->song))
 
 /* MIDI routing: where track output is delivered */
 #define ROUTE_SCHWUNG  0   /* host->midi_send_internal_slot → addressed chain slot */
@@ -1074,7 +1105,7 @@ typedef struct {
 
 typedef struct {
     uint8_t   channel;              /* MIDI channel 0-3 */
-    clip_t    clips[NUM_CLIPS];
+    clip_t    clips[CLIP_SLOTS];
     uint8_t   active_clip;          /* clip currently active */
     int8_t    queued_clip;          /* next clip to launch at bar boundary (-1 = none) */
     uint16_t  current_step;
@@ -1168,7 +1199,7 @@ typedef struct {
     /* Drum mode: 16 clips, each containing 32 monophonic lanes.
      * Active when pad_mode == PAD_MODE_DRUM. active_clip/queued_clip/clip_playing
      * apply to drum_clips[] exactly as they do to clips[] in melodic mode. */
-    drum_clip_t *drum_clips[NUM_CLIPS];
+    drum_clip_t *drum_clips[CLIP_SLOTS];
     /* Per-lane pfx runtime state (monophonic delay chains, not persisted as live runtime). */
     drum_pfx_t drum_lane_pfx[DRUM_LANES];
     /* Per-lane render-state tick counters (not persisted; reset on transport play/clip launch). */
@@ -1261,7 +1292,7 @@ typedef struct {
     uint8_t  drum_repeat_pending;
     uint32_t drum_repeat2_pending;  /* bitmask: bit l = lane l pending InQ sync */
     /* Per-clip pad-pressure aftertouch automation (melodic clips; persisted) */
-    at_auto_t clip_at_auto[NUM_CLIPS];
+    at_auto_t clip_at_auto[CLIP_SLOTS];
     /* Last AT value sent per lane slot during playback; 0xFF = force resend.
      * Indexed by lane slot of the currently-playing clip; reset on play + clip change. */
     uint8_t   at_last_sent[AT_MAX_LANES];
@@ -1976,7 +2007,8 @@ typedef struct {
      * ever exceeded, and the chunked readback means the transport no longer
      * caps it. 1 MB: a project of dense clips passed the old 256 KB and was
      * refused with nothing on screen. JS's chunk loop bound must cover it. */
-    char    state_buf[1u << 20];
+    uint8_t save_over_keys;   /* the last refusal: too many keys, not too many bytes */
+    char    state_buf[SEQ8_STATE_MAX];
     uint8_t state_dirty;
     uint32_t state_snap_len;      /* bytes of state_buf held by the current chunked snapshot */
     /* The last chunk-0 serialization did not fit state_buf. A CONDITION, not an
@@ -2009,6 +2041,10 @@ typedef struct {
      * since the #444 port, not the 64 KB this used to say — the chunking is
      * what makes the number not matter, which is the point. */
     pa_entry_t pa_entries[PA_MAX_ENTRIES];
+    /* used / track / clip of each entry, so the per-tick scans do not walk
+     * 2 KB structs. Written with the entry, under the same seqlock. */
+    pa_key_t   pa_keys[PA_MAX_ENTRIES];
+    uint8_t    pa_release_due;   /* some entry may have release set */
     /* pa_extend's base: the lane's points as they were before the hold's
      * FIRST extend, so a later press in the same hold (shorter, longer, the
      * same end again) rebuilds from them rather than from its own last write. */
@@ -2209,7 +2245,7 @@ typedef struct {
      * itself) — never indexed bare. The voices and rings are the audio
      * thread's; the loader thread owns its pool and is the only one that
      * reads files or frees samples. */
-    au_clip_t   au_store[NUM_TRACKS][NUM_CLIPS + 1];
+    au_clip_t   au_store[NUM_TRACKS][CLIP_SLOTS];
     au_track_t  au_trk[NUM_TRACKS];
     rmx_work_t  rmx_w;          /* REMIX scratch (audio thread only) */
     note_t      rmx_sn[NUM_TRACKS][AU_RMX_SN];   /* REMIX: a Slicer clip's remixed notes (au_track_t.rmx_sn_n) */
@@ -2237,7 +2273,7 @@ typedef struct {
     /* STREAMING (seq8_audio.c): the audio thread's side */
     void       *au_streamer;                  /* the streamer thread's own state */
     au_watch_t  au_watch[NUM_TRACKS][AU_VOICES + 1];
-    au_clipw_t  au_clipw[NUM_TRACKS][NUM_CLIPS + 1];
+    au_clipw_t  au_clipw[NUM_TRACKS][CLIP_SLOTS];
     uint32_t    au_block;                     /* blocks rendered: a freed chunk waits two */
     uint32_t    au_underruns;                 /* frames a streamed voice found no chunk for */
     void       *au_warper;                    /* WARP: the stretcher thread's state (seq8_audio.c) */
@@ -2729,7 +2765,7 @@ static drum_lane_t *drum_lane_copy_into(seq8_instance_t *inst, drum_clip_t *dst,
 
 static void drum_clips_alloc(seq8_instance_t *inst, seq8_track_t *tr) {
     int c;
-    for (c = 0; c < NUM_CLIPS; c++) {
+    FOR_LIVE_CLIPS(inst, c) {
         if (tr->drum_clips[c]) continue;
         tr->drum_clips[c] = drum_clip_new();
         if (!tr->drum_clips[c]) {
@@ -2748,7 +2784,7 @@ static void drum_clips_alloc(seq8_instance_t *inst, seq8_track_t *tr) {
  * The lanes themselves are freed by lane_pool_shutdown. */
 static void drum_clips_free(seq8_track_t *tr) {
     int c;
-    for (c = 0; c < NUM_CLIPS; c++) {
+    for (c = 0; c < CLIP_SLOTS; c++) {
         free(tr->drum_clips[c]);
         tr->drum_clips[c] = NULL;
     }
@@ -2758,7 +2794,7 @@ static void drum_clips_free(seq8_track_t *tr) {
  * (see the snapshot-safety note on drum_clips_free above). */
 static void drum_clips_reset(seq8_track_t *tr) {
     int c;
-    for (c = 0; c < NUM_CLIPS; c++) {
+    for (c = 0; c < CLIP_SLOTS; c++) {
         if (tr->drum_clips[c]) drum_lanes_init(tr->drum_clips[c]);
     }
 }
@@ -2847,7 +2883,7 @@ static void amute_apply(seq8_instance_t *inst) {
 static void cond_resp_off_track(seq8_instance_t *inst, int t) {
     int c;
     if (inst->conductor_track < 0 || t == inst->conductor_track) return;
-    for (c = 0; c < NUM_CLIPS; c++) inst->tracks[inst->conductor_track].clips[c].cond_resp[t] = 0;
+    FOR_LIVE_CLIPS(inst, c) inst->tracks[inst->conductor_track].clips[c].cond_resp[t] = 0;
 }
 static void cond_resp_off_slicers(seq8_instance_t *inst) {
     int t;
@@ -7289,7 +7325,7 @@ static inline void rui_mark(seq8_instance_t *inst, int t, int c) {
     inst->rui_rev++;
     inst->rui_content_rev++;
     if (inst->rui_dirty_full) return;
-    if (t < 0 || t >= NUM_TRACKS || c < 0 || c >= NUM_CLIPS) { inst->rui_dirty_full = 1; return; }
+    if (t < 0 || t >= NUM_TRACKS || !clip_idx_ok(c)) { inst->rui_dirty_full = 1; return; }
     for (uint8_t i = 0; i < inst->rui_dirty_n; i++)
         if (inst->rui_dirty_t[i] == (uint8_t)t && inst->rui_dirty_c[i] == (uint8_t)c) return;
     if (inst->rui_dirty_n >= RUI_DIRTY_MAX) { inst->rui_dirty_full = 1; return; }
@@ -8327,7 +8363,7 @@ static void *create_instance(const char *module_dir, const char *json_defaults) 
         inst->tracks[t].pad_octave  = 3;
         inst->tracks[t].transpose   = 0;
         inst->tracks[t].pad_mode    = PAD_MODE_MELODIC_SCALE;
-        for (c = 0; c < NUM_CLIPS; c++)
+        for (c = 0; c < CLIP_SLOTS; c++)   /* hidden rows too: claiming one never faults a page in */
             clip_init(&inst->tracks[t].clips[c]);
         drum_track_init(&inst->tracks[t], t);
         pfx_init_defaults(&inst->tracks[t].pfx);
@@ -8336,7 +8372,7 @@ static void *create_instance(const char *module_dir, const char *json_defaults) 
         inst->tracks[t].drum_repeat_sync = 1;
         /* AT automation: free all lanes (pitch=254; a zeroed pitch would alias
          * note 0). at_last_clip=0xFF forces a playback cache reset on first tick. */
-        for (c = 0; c < NUM_CLIPS; c++)
+        for (c = 0; c < CLIP_SLOTS; c++)
             at_auto_reset(&inst->tracks[t].clip_at_auto[c]);
         memset(inst->tracks[t].at_last_sent, 0xFF, AT_MAX_LANES);
         inst->tracks[t].at_last_clip = 0xFF;
@@ -9094,7 +9130,7 @@ static void on_midi(void *instance, const uint8_t *msg, int len, int source) {
 static void au_undo_snap(seq8_instance_t *inst, au_clip_t *dst, uint8_t *on, int t, int c) {
     /* only an Audio clip has a sample side of its own: a Slicer's is the
      * slot's (undo_begin_slicer takes it) */
-    *on = inst->tracks[t].pad_mode == PAD_MODE_AUDIO && c < NUM_CLIPS;
+    *on = inst->tracks[t].pad_mode == PAD_MODE_AUDIO && clip_idx_ok(c);
     if (!*on) return;
     *dst = *au_slot(inst, t, c);
     dst->smp = NULL;
@@ -9377,6 +9413,9 @@ static void undo_begin_slicer(seq8_instance_t *inst, int t) {
     uint8_t cs[NUM_CLIPS];
     int c;
     if (inst->undo_locked) return;
+    /* A chop edit renumbers the hidden rows too, and the step below holds only
+     * the Session rows: with a unique section it is not undoable. */
+    if (song_hid_mask(&inst->song)) { inst->undo_valid = 0; inst->undo_slc_t = -1; return; }
     for (c = 0; c < NUM_CLIPS; c++) cs[c] = (uint8_t)c;
     undo_begin_track_clips(inst, t, cs, NUM_CLIPS);
     au_slc_snap(inst, &inst->undo_slc, &inst->undo_slc_t, t);
@@ -9604,7 +9643,7 @@ static void pa_emit_midi(seq8_track_t *tr, int cc, uint16_t v) {
  * cleared. On Stop and on a clip switch (ruled 2026-11-21: aftertouch returns
  * to 0, as pitch bend recentres). */
 static void at_auto_release(seq8_track_t *tr) {
-    if (tr->at_last_clip < NUM_CLIPS) {
+    if (tr->at_last_clip < CLIP_SLOTS) {
         const at_auto_t *a = &tr->clip_at_auto[tr->at_last_clip];
         uint8_t ch = tr->channel & 0x0F;
         for (int l = 0; l < AT_MAX_LANES; l++) {
@@ -9856,13 +9895,13 @@ static uint32_t rui_playhead_tick(seq8_instance_t *inst) {
 static int seq8_remote_snapshot(seq8_instance_t *inst, char *out, int out_len) {
     if (!inst || !out || out_len <= 0) return -1;
     int t = inst->rui_sel_track; if (t < 0 || t >= NUM_TRACKS) t = 0;
-    int c = inst->rui_sel_clip;  if (c < 0 || c >= NUM_CLIPS)  c = 0;
+    int c = inst->rui_sel_clip;  if (!clip_idx_ok(c))  c = 0;
     seq8_track_t *tr = &inst->tracks[t];
     int drum = (tr->pad_mode == PAD_MODE_DRUM);
     /* CC automation is track-level, keyed by clip slot: melodic edits the selected
      * clip (c); drum playback evaluates the active clip (active_clip). */
     int cc_clip = drum ? (int)tr->active_clip : c;
-    if (cc_clip < 0 || cc_clip >= NUM_CLIPS) cc_clip = 0;
+    if (!clip_idx_ok(cc_clip)) cc_clip = 0;
     drum_clip_t *dclip = (drum && tr->drum_clips[tr->active_clip])
                          ? tr->drum_clips[tr->active_clip] : NULL;
     /* grid-reference clip: drum -> active drum clip lane 0; melodic -> selected clip.
@@ -10248,7 +10287,7 @@ static int get_param(void *instance, const char *key, char *out, int out_len) {
 #define AU_USED_ADD(x) do { nm = (x); if (nm[0] && n + (int)strlen(nm) + 2 < out_len) \
                                 n += snprintf(out + n, (size_t)(out_len - n), "%s\n", nm); } while (0)
         for (t = 0; t < NUM_TRACKS; t++)
-            for (c = 0; c <= AU_SLC; c++) AU_USED_ADD(au_slot(inst, t, c)->name);
+            FOR_AU_SLOTS(inst, c) AU_USED_ADD(au_slot(inst, t, c)->name);
         if (inst->undo_valid)
             for (i = 0; i < (int)inst->undo_clip_count; i++) if (inst->undo_au_on[i]) AU_USED_ADD(inst->undo_au[i].name);
         if (inst->redo_valid)
@@ -10503,6 +10542,8 @@ static int get_param(void *instance, const char *key, char *out, int out_len) {
         return snprintf(out, out_len, "%d", inst->state_dirty ? 1 : 0);   /* parked still reads dirty */
     /* save_refused: 1 while the project is too big for state_buf (the last
      * chunk-0 attempt was refused on size). Reading it changes nothing. */
+    if (!strcmp(key, "save_why"))
+        return snprintf(out, out_len, "%d", inst ? (int)__atomic_load_n(&inst->save_over_keys, __ATOMIC_RELAXED) : 0);
     if (!strcmp(key, "save_refused"))
         return snprintf(out, out_len, "%d", inst ? (int)inst->save_refused : 0);
     if (!strcmp(key, "pad_dispatch_muted"))
@@ -11332,7 +11373,7 @@ static int get_param(void *instance, const char *key, char *out, int out_len) {
             int cidx = 0;
             const char *p = sub + 1;
             while (*p >= '0' && *p <= '9') { cidx = cidx * 10 + (*p - '0'); p++; }
-            if (cidx >= NUM_CLIPS) return -1;
+            if (!clip_idx_ok(cidx)) return -1;
             clip_t *cl = &tr->clips[cidx];
 
             if (!strncmp(p, "_step_", 6)) {
@@ -12040,8 +12081,9 @@ static int step_trig_pass(const clip_t *cl, uint16_t sidx, uint32_t cycle, uint3
  * transport-start edge so the Iter cycle counter starts from cycle 1. */
 static void reset_all_loop_cycles(seq8_instance_t *inst) {
     int t, c, l;
+    const uint64_t hm = song_hid_mask(&inst->song);
     for (t = 0; t < NUM_TRACKS; t++) {
-        for (c = 0; c < NUM_CLIPS; c++) {
+        FOR_CLIPS_IN(c, hm) {
             inst->tracks[t].clips[c].loop_cycle = 0;
             if (inst->tracks[t].drum_clips[c]) {
                 drum_clip_t *rdc = inst->tracks[t].drum_clips[c];

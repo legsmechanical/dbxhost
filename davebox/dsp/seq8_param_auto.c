@@ -416,7 +416,7 @@ static void pa_seq_apply(seq8_instance_t *inst, int track, int idx, uint16_t val
     if (!pa_seq_on_mode(tr, idx)) return;
     int is_rest = rest_clip >= 0;
     int clip = is_rest ? rest_clip : (int)tr->active_clip;
-    if (clip < 0 || clip >= NUM_CLIPS) return;
+    if (!clip_idx_ok(clip)) return;
     int live = clip == (int)tr->active_clip;
     if (val > PA_VAL_MAX) val = PA_VAL_MAX;
     int v = (int)pa_round_half_up((double)d->min +
@@ -752,7 +752,22 @@ static pa_entry_t *pa_find(seq8_instance_t *inst, int track, int clip, int targe
 /* Find or create. Returns NULL when the store is full — the caller reports
  * that; it must never be silent, or a user records automation that is not
  * being kept. */
-static void pa_entry_free(pa_entry_t *e);   /* defined below */
+static void pa_entry_free(seq8_instance_t *inst, pa_entry_t *e);   /* defined below */
+/* The entry's index-card copy. Every write of used / track / clip goes here. */
+static inline void pa_key_sync(seq8_instance_t *inst, const pa_entry_t *e) {
+    pa_key_t *k = &inst->pa_keys[e - inst->pa_entries];
+    k->used = e->used; k->track = e->track; k->clip = e->clip;
+}
+static inline int pa_key_hit(const seq8_instance_t *inst, int i, int track, int clip) {
+    const pa_key_t *k = &inst->pa_keys[i];
+    return k->used && k->track == track && k->clip == clip;
+}
+/* Asks pa_release_service to look. The flag is set after the entry's, so the
+ * service, clearing it before it scans, can never miss one. */
+static inline void pa_mark_release(seq8_instance_t *inst, pa_entry_t *e) {
+    __atomic_store_n(&e->release, 1, __ATOMIC_RELEASE);
+    __atomic_store_n(&inst->pa_release_due, 1, __ATOMIC_RELEASE);
+}
 
 /* Is `target` referenced by any live hand on any track? (A hand's target must
  * keep its name while the hand is down — pa_live_end looks it up.) */
@@ -829,7 +844,7 @@ static pa_entry_t *pa_evict_zombie(seq8_instance_t *inst, int keep) {
         if (__atomic_load_n(&e->release, __ATOMIC_ACQUIRE)) continue;   /* rest not yet re-asserted */
         if (pa_target_in_hand(inst, e->target)) continue;
         int zt = e->target;
-        pa_entry_free(e);
+        pa_entry_free(inst, e);
         if (zt != keep && zt >= 0 && zt < PA_MAX_TARGETS && !pa_target_referenced(inst, zt))
             inst->pa_targets[zt][0] = '\0';
         return e;
@@ -854,6 +869,7 @@ static pa_entry_t *pa_get(seq8_instance_t *inst, int track, int clip, int target
              * "Make reset the default wrap option instead of carry"). A lane
              * loaded from a file keeps its own "f" (pa_parse sets it whole). */
             e->flags  = PA_FLAG_ACTIVE | PA_FLAG_WRAP_RESET;
+            pa_key_sync(inst, e);
             return e;
         }
         /* Full: make room by evicting one zombie, then look again. */
@@ -872,8 +888,10 @@ static void pa_mark_dirty(seq8_instance_t *inst) {
     inst->state_dirty = 1;
 }
 
-static void pa_entry_free(pa_entry_t *e) {
-    if (e) memset(e, 0, sizeof(*e));
+static void pa_entry_free(seq8_instance_t *inst, pa_entry_t *e) {
+    if (!e) return;
+    memset(e, 0, sizeof(*e));
+    pa_key_sync(inst, e);
 }
 
 /* Empty an entry's points but keep it — as a "zombie" that holds the rest
@@ -882,13 +900,13 @@ static void pa_entry_free(pa_entry_t *e) {
  * leaves is that a later automation of the same target already knows its
  * rest. Freeing it outright would strand the parameter wherever the last
  * automation value left it, with no record of where "back" is. */
-static void pa_entry_retire(pa_entry_t *e) {
+static void pa_entry_retire(seq8_instance_t *inst, pa_entry_t *e) {
     if (!e) return;
     e->count = 0;
     e->flags &= (uint8_t)~PA_FLAG_KEEP;   /* retired: no longer a kept lane */
     e->loop_len = e->loop_off = e->resolution = e->step_ticks = 0;
     e->last_sent_valid = 0;
-    __atomic_store_n(&e->release, 1, __ATOMIC_RELEASE);
+    pa_mark_release(inst, e);
 }
 
 /* BAKE (P7, 2026-09-04): a clip about to be UNROLLED to a new length keeps
@@ -920,7 +938,7 @@ static void pa_pin_clip_length(seq8_instance_t *inst, int track, int clip,
 static void pa_clear_track_clip(seq8_instance_t *inst, int track, int clip) {
     for (int i = 0; i < PA_MAX_ENTRIES; i++) {
         pa_entry_t *e = &inst->pa_entries[i];
-        if (e->used && e->track == track && e->clip == clip) pa_entry_free(e);
+        if (e->used && e->track == track && e->clip == clip) pa_entry_free(inst, e);
     }
     pa_targets_gc(inst);
 }
@@ -928,6 +946,7 @@ static void pa_clear_track_clip(seq8_instance_t *inst, int track, int clip) {
 /* Caller holds the seqlock. */
 static void pa_reset_all_locked(seq8_instance_t *inst) {
     memset(inst->pa_entries, 0, sizeof(inst->pa_entries));
+    memset(inst->pa_keys, 0, sizeof(inst->pa_keys));
     memset(inst->pa_targets, 0, sizeof(inst->pa_targets));
     memset(inst->pa_res, 0, sizeof(inst->pa_res));   /* another project's parameters */
     inst->pa_knob_valid = 0;
@@ -1817,7 +1836,7 @@ static uint32_t pa_lane_abs(const seq8_instance_t *inst, const seq8_track_t *tr)
  * the cycle fits the store's 16-bit tick. 0 when the clip has no drum lanes. */
 static int pa_active_pad_cycle(const seq8_track_t *tr, int clip,
                                uint16_t *off, uint16_t *len, uint16_t *st) {
-    const drum_clip_t *dc = (clip >= 0 && clip < NUM_CLIPS) ? tr->drum_clips[clip] : NULL;
+    const drum_clip_t *dc = clip_idx_ok(clip) ? tr->drum_clips[clip] : NULL;
     if (!dc) return 0;
     const clip_t *lc = &dl_r(dc, tr->active_drum_lane % DRUM_LANES)->clip;
     uint32_t t = lc->ticks_per_step ? lc->ticks_per_step : (uint32_t)TICKS_PER_STEP;
@@ -2036,7 +2055,7 @@ static void pa_pin_drum_cycles(seq8_instance_t *inst) {
     for (int i = 0; i < PA_MAX_ENTRIES; i++) {
         pa_entry_t *e = &inst->pa_entries[i];
         if (!pa_entry_live(e) || e->loop_len) continue;
-        if (e->track >= NUM_TRACKS || e->clip >= NUM_CLIPS) continue;
+        if (e->track >= NUM_TRACKS || !clip_idx_ok(e->clip)) continue;
         const seq8_track_t *tr = &inst->tracks[e->track];
         if (tr->pad_mode != PAD_MODE_DRUM || !tr->drum_clips[e->clip]) continue;
         if (!strcmp(inst->pa_targets[e->target], "at")) continue;
@@ -2095,7 +2114,7 @@ static int pa_parse_locked(seq8_instance_t *inst, const char *buf, size_t blen) 
         char tgt[PA_TARGET_LEN] = {0};
         pa_json_str(obj, end, "k", tgt, sizeof(tgt));
 
-        if (track >= 0 && track < NUM_TRACKS && clip >= 0 && clip < NUM_CLIPS && tgt[0]) {
+        if (track >= 0 && track < NUM_TRACKS && clip_idx_ok(clip) && tgt[0]) {
             pa_entry_t *e = pa_get(inst, track, clip, pa_target_id(inst, tgt));
             /* Out of entries or targets while LOADING: the project holds more
              * automation than this build can. Report it — dropping silently
@@ -2145,7 +2164,7 @@ static int pa_parse_locked(seq8_instance_t *inst, const char *buf, size_t blen) 
                         if (pp < end && *pp == ';') pp++;
                     }
                 }
-                if (!pa_entry_live(e)) pa_entry_free(e);   /* a kept, cleared lane stays */
+                if (!pa_entry_live(e)) pa_entry_free(inst, e);   /* a kept, cleared lane stays */
             }
         }
         p = end + 1;
@@ -2697,8 +2716,8 @@ static void pa_playback_scan_lead(seq8_instance_t *inst, seq8_track_t *tr, int t
     if (tr->pa_seq_resync) {
         tr->pa_seq_resync = 0;
         for (int i = 0; i < PA_MAX_ENTRIES; i++) {
+            if (!pa_key_hit(inst, i, track, clip)) continue;
             pa_entry_t *e = &inst->pa_entries[i];
-            if (!e->used || e->track != track || e->clip != clip) continue;
             if (e->target < PA_MAX_TARGETS && pa_target_is_seq(inst->pa_targets[e->target], NULL, NULL))
                 e->last_sent_valid = 0;
         }
@@ -2730,8 +2749,9 @@ static void pa_playback_scan_lead(seq8_instance_t *inst, seq8_track_t *tr, int t
     for (int k = 0; k < PA_MAX_ENTRIES; k++) {
         int i = (start + k) % PA_MAX_ENTRIES;
         if (nout >= PA_TICK_MAX_STAGE) { cut = i; break; }
+        if (!pa_key_hit(inst, i, track, clip)) continue;
         const pa_entry_t *e = &inst->pa_entries[i];
-        if (!e->used || e->track != track || e->clip != clip) continue;
+        if (!e->used || e->track != track || e->clip != clip) continue;   /* a torn key */
         if (!(e->flags & PA_FLAG_ACTIVE)) continue;
 
         /* Clamp everything taken from the store: this may be a torn read that
@@ -2805,8 +2825,8 @@ static void pa_playback_scan_lead(seq8_instance_t *inst, seq8_track_t *tr, int t
          * a concurrent store write can only reset it to zero on a fresh entry,
          * which costs one redundant resend. */
         for (int j = 0; j < PA_MAX_ENTRIES; j++) {
+            if (!pa_key_hit(inst, j, track, clip)) continue;
             pa_entry_t *e = &inst->pa_entries[j];
-            if (!e->used || e->track != track || e->clip != clip) continue;
             if (e->target != out[i].target) continue;
             e->last_sent       = out[i].val;
             e->last_sent_valid = 1;
@@ -2901,8 +2921,8 @@ static int pa_midi_give_back(seq8_instance_t *inst, int track, const pa_entry_t 
 
 static void pa_release_scan(seq8_instance_t *inst, int track, int clip, int to) {
     for (int i = 0; i < PA_MAX_ENTRIES; i++) {
+        if (!pa_key_hit(inst, i, track, clip)) continue;
         pa_entry_t *e = &inst->pa_entries[i];
-        if (!e->used || e->track != track || e->clip != clip) continue;
         e->last_sent_valid = 0;
         if (!e->count) continue;                 /* a retired entry drives nothing */
         /* A deactivated entry was not driving the parameter, so it has nothing
@@ -2936,8 +2956,8 @@ static void pa_release_scan(seq8_instance_t *inst, int track, int clip, int to) 
  * is about to drive. Do not "tidy" one to match the other. */
 static void pa_assert_scan(seq8_instance_t *inst, int track, int clip) {
     for (int i = 0; i < PA_MAX_ENTRIES; i++) {
+        if (!pa_key_hit(inst, i, track, clip)) continue;
         pa_entry_t *e = &inst->pa_entries[i];
-        if (!e->used || e->track != track || e->clip != clip) continue;
         if (!e->count) continue;
         if (!(e->flags & PA_FLAG_ACTIVE)) continue;
         uint16_t tgt = e->target;
@@ -3012,7 +3032,8 @@ static void pa_switch_request(seq8_instance_t *inst, int track, int from, int to
 static void pa_release_service(seq8_instance_t *inst) {
     /* Per-entry releases: a deactivated or cleared parameter goes back to
      * rest now, whether or not the transport runs. */
-    for (int i = 0; i < PA_MAX_ENTRIES; i++) {
+    const int release_due = __atomic_exchange_n(&inst->pa_release_due, 0, __ATOMIC_ACQ_REL);
+    for (int i = 0; release_due && i < PA_MAX_ENTRIES; i++) {
         pa_entry_t *e = &inst->pa_entries[i];
         if (!__atomic_load_n(&e->release, __ATOMIC_ACQUIRE)) continue;
         __atomic_exchange_n(&e->release, 0, __ATOMIC_ACQ_REL);

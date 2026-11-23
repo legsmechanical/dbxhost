@@ -207,32 +207,33 @@ int main(void) {
 
         /* A ZOMBIE (a retired lane: used, no points) must not hold the pool
          * hostage: when the pool is full a zombie is evicted for a new lane.
-         * 160 lanes from 16 targets (the target table stays well under 64). */
+         * 640 lanes from 40 targets (the target table stays under 64). */
         h = hx_create(NULL);
         for (int t = 0; t < NUM_TRACKS; t++)
             for (int c = 0; c < NUM_CLIPS; c++) {
                 snprintf(tgt, sizeof(tgt), "%d:fx1:a", t);
                 pa_set(h, t, c, tgt, 0, 100);                  /* 8 x 16 = 128 */
             }
-        for (int t = 0; t < NUM_TRACKS; t++)
-            for (int c = 0; c < 4; c++) {
-                snprintf(tgt, sizeof(tgt), "%d:fx1:b", t);
-                pa_set(h, t, c, tgt, 0, 100);                  /* + 8 x 4 = 160 */
-            }
+        for (char g = 'b'; g <= 'e'; g++)
+            for (int t = 0; t < NUM_TRACKS; t++)
+                for (int c = 0; c < NUM_CLIPS; c++) {
+                    snprintf(tgt, sizeof(tgt), "%d:fx1:%c", t, g);
+                    pa_set(h, t, c, tgt, 0, 100);              /* + 4 x 128 = 640 */
+                }
         hx_get_param(h, "pa_store_full", full, sizeof(full));
-        HX_ASSERT(full[0] == '0', "160 lanes fit exactly");
-        pa_set(h, 1, 5, "1:fx1:c", 0, 100);
+        HX_ASSERT(full[0] == '0', "640 lanes fit exactly");
+        pa_set(h, 1, 5, "1:fx1:z", 0, 100);
         hx_get_param(h, "pa_store_full", full, sizeof(full));
-        HX_ASSERT(full[0] == '1', "the 161st lane is refused, and says it is the POOL (reason 1)");
+        HX_ASSERT(full[0] == '1', "the 641st lane is refused, and says it is the POOL (reason 1)");
         /* Retire one (Delete + knob touch): it stays as a zombie until the audio
          * thread has put the parameter back to rest — render so it does. */
         hx_set_param(h, "t0_pa_clear_key", "0 0:fx1:a");
         hx_render(h, 2);
-        pa_set(h, 1, 5, "1:fx1:c", 0, 100);
+        pa_set(h, 1, 5, "1:fx1:z", 0, 100);
         hx_get_param(h, "pa_store_full", full, sizeof(full));
         HX_ASSERT(full[0] == '0', "a full pool evicts a zombie for a new lane instead of refusing");
         pa_list(h, buf, sizeof(buf));
-        HX_ASSERT(strstr(buf, "1 5 9 1 1:fx1:c") != NULL, "...and the new lane is there");
+        HX_ASSERT(strstr(buf, "1 5 9 1 1:fx1:z") != NULL, "...and the new lane is there");
         OK("a full pool reuses a retired lane");
         hx_destroy(h);
         h = hx_create(NULL);
@@ -247,7 +248,7 @@ int main(void) {
                 pa_set(h, t, c, tgt, 0, 100);              /* 8 x 16 = 128 entries */
             }
         hx_get_param(h, "pa_store_full", full, sizeof(full));
-        HX_ASSERT(full[0] == '0', "128 entries must FIT — the pool is 160");
+        HX_ASSERT(full[0] == '0', "128 entries must FIT — the pool is 640");
         pa_list(h, buf, sizeof(buf));
         HX_ASSERT(list_count(buf) == NUM_TRACKS * NUM_CLIPS, "all of them present");
         OK("one parameter automated in every clip of every track fits");

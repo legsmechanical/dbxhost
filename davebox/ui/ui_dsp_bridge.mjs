@@ -40,7 +40,7 @@ import { automationRefreshPresence, automationInvalidateMeta, automationWantsDra
          automationNoteListChangedElsewhere } from './ui_automation.mjs';
 
 import {
-    NUM_TRACKS, NUM_CLIPS, NUM_STEPS, DRUM_LANES, POLL_INTERVAL,
+    NUM_TRACKS, NUM_CLIPS, CLIP_SLOTS, NUM_STEPS, DRUM_LANES, POLL_INTERVAL,
     TPS_VALUES, BANKS, PAD_MODE_DRUM, BANK_SOUND, isSoundBank, BANK_AUTOMATION, BANK_CHORD,
     INSTR_MOVE_MAX, INSTR_SCHWUNG, INSTR_MIDI_CH, INSTR_TRACK, moveInstrOwner, moveInstrDuplicates,
     MoveRec, LED_OFF, parseActionRaw, INSTR_NONE, ROUTE_NONE,
@@ -343,7 +343,7 @@ function localAutomationResync() {
     if (!touched || touched.length === 0) return;
     for (let i = 0; i < touched.length; i++) {
         const t = touched[i].t, c = touched[i].c;
-        if (t < 0 || t >= NUM_TRACKS || c < 0 || c >= NUM_CLIPS) continue;
+        if (t < 0 || t >= NUM_TRACKS || c < 0 || c >= CLIP_SLOTS || c === NUM_CLIPS) continue;
         const _ath = host_module_get_param('t' + t + '_c' + c + '_at_has');
         S.clipAtHas[t][c] = (_ath !== null && parseInt(_ath, 10) === 1);
     }
@@ -367,7 +367,7 @@ function localAutomationResync() {
  *
  * Cost: one extra round-trip per 32 KB, on save only — a few milliseconds
  * occasionally, against a ceiling that silently ate projects. */
-const STATE_CHUNK_BOUND = 32;
+const STATE_CHUNK_BOUND = 128;
 /* Chunk 0's answer while the DSP's worker thread is still preparing the blob
  * (SEQ8_STATE_PENDING): ask again next poll. Not a blob, and not "nothing to
  * save". A state document starts with '{'. */
@@ -493,8 +493,11 @@ function noteSaveRefused(uuid) {
     S.saveRefusedInputTick = S.lastInputTick;
     /* Josh, 2026-09-27: "SAVES ON QUIT ONLY" — the save-as-you-go refuses, but
      * Quit / Suspend / snapshot save (seq8_save_state) write the whole file. */
-    showActionPopupFor(SAVE_NOTICE_MS, 'PROJECT TOO BIG', 'SAVES ON QUIT ONLY', 'REMOVE SOME CLIPS');
-    console.log('[dbx] PROJECT TOO BIG: save refused, over the 1 MB state limit — not written' +
+    /* Song mode says what to do about it there: the room went to its sections. */
+    const _hint = S.songView ? 'REMOVE SOME SECTIONS' : 'REMOVE SOME CLIPS';
+    showActionPopupFor(SAVE_NOTICE_MS, 'PROJECT TOO BIG', 'SAVES ON QUIT ONLY', _hint);
+    console.log('[dbx] PROJECT TOO BIG: save refused, over the ' +
+                (host_module_get_param('save_why') === '1' ? 'key' : '4 MB') + ' state limit — not written' +
                 (again ? ' (again)' : ''));
 }
 
@@ -2392,7 +2395,7 @@ export function syncClipsTargeted(infoStr) {
         if (parts[i] === 'DR') break;
         const t = parseInt(parts[i], 10), c = parseInt(parts[i + 1], 10);
         i += 2;
-        if (t < 0 || t >= NUM_TRACKS || c < 0 || c >= NUM_CLIPS) continue;
+        if (t < 0 || t >= NUM_TRACKS || c < 0 || c >= CLIP_SLOTS || c === NUM_CLIPS) continue;
         if (isDrum) {
             syncDrumClipContent(t);
             syncDrumLanesMeta(t);

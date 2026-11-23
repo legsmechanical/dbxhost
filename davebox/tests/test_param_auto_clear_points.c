@@ -178,7 +178,7 @@ int main(void) {
         char k[64], v[96];
         for (int t = 1; t < 8; t++)
             for (int c = 0; c < 16; c++)
-                for (int g = 0; g < 2; g++) {
+                for (int g = 0; g < 6; g++) {          /* 7 x 16 x 6 = 672 > the pool */
                     snprintf(k, sizeof k, "t%d_pa_hold_write", t);
                     snprintf(v, sizeof v, "%d %d:synth:p%d 0 0 24 5000 1 0", c, t, g);
                     hx_set_param(h, k, v);
