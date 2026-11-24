@@ -73,6 +73,7 @@ static void au_mark(seq8_instance_t *inst, int t, int c) {
 static void au_clip_set_bars(seq8_instance_t *inst, int t, int c, int bars) {
     seq8_track_t *tr = &inst->tracks[t];
     clip_t *cl = &tr->clips[c];
+    inst->note_epoch_t[t]++;         /* rebuilds the notes; called from render too */
     uint32_t ticks = (uint32_t)bars * PPQN * 4;
     uint16_t tps = cl->ticks_per_step ? cl->ticks_per_step : TICKS_PER_STEP;
     int k;

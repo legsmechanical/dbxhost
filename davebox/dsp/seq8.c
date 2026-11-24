@@ -836,6 +836,12 @@ typedef struct {
 #else
 #define NIDX_DROP(tr)       ((void)0)
 #endif
+/* A message that can never write a clip's notes: the clock, active sensing,
+ * aftertouch and pitch bend. Everything else bumps note_epoch. They are the
+ * steady streams, so skipping them keeps the index from being rebuilt on
+ * nearly every tick while the user plays. */
+#define NIDX_INERT_MSG(m, len) ((len) >= 1 && ((m)[0] == 0xF8 || (m)[0] == 0xFE \
+        || ((m)[0] & 0xF0) == 0xA0 || ((m)[0] & 0xF0) == 0xD0 || ((m)[0] & 0xF0) == 0xE0))
 
 /* ------------------------------------------------------------------ */
 /* Per-clip play-effect params (17 fields, ~68 bytes)                  */
@@ -1815,6 +1821,7 @@ typedef struct {
     uint8_t  groove_ahead;          /* while an early pass fires a note: how many ticks ahead of the clock that note belongs */
     uint32_t groove_last_mt;        /* the master tick last scanned; going backwards drops every claim */
     uint32_t note_epoch;            /* bumped on anything that may change a clip's notes */
+    uint32_t note_epoch_t[NUM_TRACKS]; /* ...the same, for one track's clips only */
     uint64_t swing_step_delay;      /* samples to defer notes in current even step; 0=no defer */
 
     /* Conductor live transposition offset — transient: NOT serialized. Set from
@@ -5087,9 +5094,10 @@ static inline const uint16_t *nidx_for(seq8_instance_t *inst, seq8_track_t *tr, 
     if (!tps) return NULL;
     int arev = cl->playback_audio_reverse ? 1 : 0;
     uint32_t win_end = arev ? (uint32_t)(cl->loop_start + cl->length) * tps : 0;
-    if (x->cl != cl || x->epoch != inst->note_epoch || x->tps != tps
+    uint32_t ep = inst->note_epoch + inst->note_epoch_t[tr - inst->tracks];
+    if (x->cl != cl || x->epoch != ep || x->tps != tps
             || x->arev != arev || x->win_end != win_end || x->n != cl->note_count)
-        nidx_build(x, cl, inst->note_epoch, arev, win_end);
+        nidx_build(x, cl, ep, arev, win_end);
     if (x->whole) return NULL;
     uint32_t b = cct / ((uint32_t)SEQ_NB_STEPS * tps);
     if (b >= SEQ_NB_MAX) return NULL;
@@ -7817,6 +7825,7 @@ static void post_handback(seq8_instance_t *inst, seq8_track_t *tr, uint8_t statu
 static void slot_midi_body(void *instance, int slot, const uint8_t *msg, int len) {
     seq8_instance_t *inst = (seq8_instance_t *)instance;
     if (!inst || !msg || len < 2 || slot < 0 || slot >= SEQ8_CHAIN_SLOTS) return;
+    if (!NIDX_INERT_MSG(msg, len)) inst->note_epoch++;   /* a slot's notes may be recorded */
     {
         int t;
         for (t = 0; t < NUM_TRACKS; t++) {
@@ -9330,7 +9339,7 @@ static int ext_is_seq_echo(seq8_track_t *tr, uint8_t pitch) {
 static void on_midi(void *instance, const uint8_t *msg, int len, int source) {
     seq8_instance_t *inst = (seq8_instance_t *)instance;
     if (!inst || !msg) return;
-    inst->note_epoch++;              /* a played note may be recorded */
+    if (!NIDX_INERT_MSG(msg, len)) inst->note_epoch++;   /* a played note may be recorded */
 
     /* ---- System realtime from Move's sequencer ----------------------------
      * The Schwung shim delivers Move's cable-0 realtime to the overtake DSP's

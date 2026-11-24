@@ -119,6 +119,7 @@ static inline void clock_send_f8_tick(seq8_instance_t *inst) {
  * carries), and the transport stops. The UI bypasses the module. */
 static void print_finish(seq8_instance_t *inst) {
     const int t = inst->print_track, c = inst->print_clip;
+    inst->note_epoch++;              /* merges into a clip on the render thread */
     merge_finalize(inst);
     inst->merge_end_abs = inst->print_end;
     ext_transport_stop(inst);

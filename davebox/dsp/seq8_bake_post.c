@@ -144,6 +144,7 @@ static void bake_post_finish(seq8_instance_t *inst, int t, int c, int loops, int
                              const move_midi_fx_offline_ev_t *out, int n) {
     seq8_track_t *tr = &inst->tracks[t];
     clip_t *cl = &tr->clips[c];
+    inst->note_epoch_t[t]++;         /* lands blocks after its set_param, while it may play */
     play_fx_t fx;
     uint16_t len_steps, tps;
     uint32_t total;
