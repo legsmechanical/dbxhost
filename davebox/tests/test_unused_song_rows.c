@@ -22,6 +22,7 @@ int main(void) {
         snprintf(key, sizeof key, "t0_c%d%s", c, subs[i]);
         HX_ASSERT(hx_get_param(h, key, b, sizeof b) < 0, "a read on an unused row answers nothing there");
     }
+    hx_set_param(h, "t4_pad_mode", "3");          /* an Audio track: its keys are live */
     snprintf(b, sizeof b, "%d", c);
     hx_set_param(h, "t4_au_wipe", b);
     hx_set_param(h, "t4_au_chop", b);
