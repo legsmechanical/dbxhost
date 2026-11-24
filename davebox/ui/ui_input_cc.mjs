@@ -6,7 +6,7 @@
  * Extracted from ui.js (Phase 5b, increment 7 of the modularity refactor).
  */
 
-import { songEnter, songLeave, songOnCC, songOnPlay, songOnRec, songOnDeleteMute } from './ui_song.mjs';
+import { songEnter, songLeave, songOnCC, songOnPlay, songOnRec, songOnDeleteMute, songModalUp, songFlipView, songCloseOpen, songBackChord } from './ui_song.mjs';
 import { inputBankKnob, inputBankReset } from './ui_audio_input.mjs';
 import { auRecPress } from './ui_audio_rec.mjs';
 import {
@@ -2096,6 +2096,9 @@ let _sessLoopShiftPress = false;   /* Session View: this Loop press was Shift+Lo
  * Outside co-run it does nothing: CC 49 is ours there and drives the edge. */
 export function syncCoRunShift() {
     if (S.moveCoRunTrack < 0) return;
+    /* the Volume touch is Move's in co-run too: the step shortcuts' chord
+     * (Shift + Vol + Step) follows the physical one */
+    S.volTouchHeld = !!shadow_get_volume_touched();
     const phys = !!shadow_get_shift_held();
     if (phys !== !!S.shiftHeld) { S.autoShiftTap = null; applyShiftEdge(phys); }
 }
@@ -2363,18 +2366,46 @@ function _onCC_buttons(d1, d2) {
              * exitMoveNativeCoRun() for the JS cleanup.
              * No Menu intercept needed here. */
             if (S.shiftHeld) {
-                /* SONG MODE, from either view's overview. Off an overview the
-                 * chord still does nothing; its old destinations (TRACK CONFIG,
-                 * INST, the Session FX) are pads on the bank map. Swallowed
-                 * with its release, so it cannot fall through to the view
-                 * switch. */
-                if (!noOverviewYet() && atOverview()) {
-                    if (!S.sessionView) { S.sessionView = true; _switchViewCleanup(); }
+                /* SONG MODE: Shift + Note/Session moves between the clip world
+                 * and the song world, from either view's overview (or the song
+                 * world at rest); each world comes back on the view it was
+                 * left on. Off an overview the chord still does nothing.
+                 * Swallowed with its release, so it cannot fall through to the
+                 * view switch. */
+                if (S.songView && !noOverviewYet() && atRestUnderSong() && !songModalUp()) {
+                    songLeave();
+                    S.sessionView = S.clipWorldSession;
+                    _switchViewCleanup();
+                    invalidateLEDCache();
+                    forceRedraw();
+                } else if (!S.songView && !noOverviewYet() && atOverview()) {
                     songEnter();
+                    _switchViewCleanup();
                     invalidateLEDCache();
                     forceRedraw();
                 }
                 S._modalSwallowCC = MoveNoteSession;
+                return;
+            }
+            /* In the song world the law lands on the song's own overview:
+             * anything open closes, and at rest the button flips Song Track
+             * View <-> Song Overview with the tap / hold grammar below. */
+            if (S.songView && !noOverviewYet() && !(atRestUnderSong() && !songModalUp())) {
+                songCloseOpen();
+                returnToOverview();
+                if (S.songTrack) { songFlipView(); _switchViewCleanup(); }
+                invalidateLEDCache();
+                S._modalSwallowCC = MoveNoteSession;
+                S.screenDirty = true;
+                return;
+            }
+            if (S.songView && !noOverviewYet()) {
+                S.noteSessionPressedTick = nowMs();
+                S.sessionViewMomentary   = true;
+                songFlipView();
+                _switchViewCleanup();
+                invalidateLEDCache();
+                S.screenDirty = true;
                 return;
             }
             /* ⭑⭑ THE LAW (Josh, 2026-09-30, replacing 2026-09-02's "returns
@@ -2411,6 +2442,7 @@ function _onCC_buttons(d1, d2) {
             } else if (S.sessionViewMomentary) {
                 /* Hold release: switch back to original view */
                 S.sessionViewMomentary = false;
+                if (S.songView) S.songTrack = S.sessionView;
                 S.sessionView          = !S.sessionView;
                 _switchViewCleanup();
                 invalidateLEDCache();
@@ -3561,6 +3593,20 @@ function _onCC_transport(d1, d2) {
             S.followPaused = false;
             showActionPopup('FOLLOW', seqFollowOn() ? 'ON' : 'OFF');
             S.screenDirty = true;
+            return;
+        }
+        /* Hold Note/Session + Play: every track back on the song, from either
+         * world. The press already flipped the view (Note/Session switches at
+         * once): the chord puts it back and swallows the release. */
+        if (songBackChord()) {
+            S.sessionViewMomentary = false;
+            S.noteSessionPressedTick = -1;
+            if (S.songView) S.songTrack = S.sessionView;
+            S.sessionView = !S.sessionView;
+            _switchViewCleanup();
+            S._modalSwallowCC = MoveNoteSession;
+            invalidateLEDCache();
+            forceRedraw();
             return;
         }
         /* Play ends a step-record session (Josh's exit ruling) and then means

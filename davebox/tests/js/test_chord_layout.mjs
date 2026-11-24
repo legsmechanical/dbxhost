@@ -146,7 +146,13 @@ function screenText() {
     return out;
 }
 const bracketed = () => screenText().filter((t) => /^\[.*\]$/.test(t) && t !== '[--]');
-const cc = (n, v) => globalThis.onMidiMessageInternal(new Uint8Array([0xB0, n, v]));
+/* The step shortcuts are Shift + Volume TOUCH + Step: a Shift press here
+ * brings the Volume touch (note 8) with it. */
+const cc = (n, v) => {
+    if (n === 49 && v) globalThis.onMidiMessageInternal(new Uint8Array([0x90, 8, 127]));
+    globalThis.onMidiMessageInternal(new Uint8Array([0xB0, n, v]));
+    if (n === 49 && !v) globalThis.onMidiMessageInternal(new Uint8Array([0x80, 8, 0]));
+};
 const note = (n, on) => globalThis.onMidiMessageInternal(new Uint8Array([on ? 0x90 : 0x80, n, on ? 100 : 0]));
 const pad = (i, on) => note(TRACK_PAD_BASE + i, on);
 /* A knob touch is note 0-7 at velocity 127 (the hardware's touch-on). */

@@ -33,6 +33,13 @@ step('stopped, the turn is where the parameter rests', () => {
     assert(w.some(([k, v]) => k === 'song_pa_rest' && v === '0:send_fx:a:fx2:mix 12287 1'), JSON.stringify(w));
 });
 
+step("⭐ a Move bus insert is the TRACK's, never a song lane (ruled: \"track\")", () => {
+    S.playing = true; S.song.run = true; S.song.rec = true;
+    assert(!auto.automationSongLaneEdit(0, 'move_fx:2:fx1:cutoff', '0.5', '0.2'), 'a Move bus went to the song');
+    S.playing = false; S.song.run = false; S.song.rec = false;
+    drain();
+});
+
 step("a track's own knob is never a song lane", () => {
     S.playing = true; S.song.run = true; S.song.rec = true;
     assert(!auto.automationSongLaneEdit(2, 'synth:cutoff', '0.5', '0.2'), 'a track knob went to the song');
@@ -42,13 +49,13 @@ step("a track's own knob is never a song lane", () => {
 });
 
 step('⭐ the Song menu lists the lanes and clears one after a confirm', () => {
-    rig.dsp.song_digest = '1 1 0 0 0 0 0|' + new Array(16).fill(1).join('.');
-    rig.dsp.song_page_0 = '0:0:0:x.x.x.x.x.x.x.x;';
+    rig.dsp.song_digest = '1 16 0 0 0 0 0 0 0|' + new Array(16).fill(1).join('.');
+    for (let t = 0; t < 8; t++) rig.dsp['song_rg_' + t] = t === 0 ? '1|0:16:0:1:0;' : '0|';
     rig.dsp.song_pa = '2|0:master_fx:fx1:cutoff,12;0:send_fx:b:fx1:mix,3;';
     chord(); tick(2);
     cc(SHIFT, 127); cc(JOG, 127); cc(JOG, 0); cc(SHIFT, 0); tick();
     assert(S.songMenu && S.songMenu.lanes.length === 2, 'menu ' + JSON.stringify(S.songMenu));
-    cc(JOG_TURN, 1); tick(); cc(JOG, 127); cc(JOG, 0); tick();
+    cc(JOG, 127); cc(JOG, 0); tick();                  /* Song Lanes is the first row */
     assert(S.songMenu.page === 'lanes', 'the lane list did not open');
     assert(song.songLaneLabel('0:master_fx:fx1:cutoff') === 'MST FX1 CUTOFF', song.songLaneLabel('0:master_fx:fx1:cutoff'));
     rig.writes.length = 0;

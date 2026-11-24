@@ -278,6 +278,9 @@ export const S = {
     ledInitIndex: 0,
     ledInitComplete: false,
     shiftHeld: false,
+    /* the Volume knob's capacitive touch (note 8): Shift + Vol + Step is the
+     * shortcut chord, bare Shift + Step is a song region's "open" */
+    volTouchHeld: false,
     altMode: false,        /* sticky PAGE alt (RPT GROOVE Vel/Nudge), toggled by jog-click; transient */
     knobAlt: 0,            /* single-knob alts on the active bank: bit k = knob k shows its alt (touch + click; KNOB_ALTS); transient */
     _altPrevBank: -1,      /* diff-guard mirror for clearing altMode on bank change */
@@ -559,16 +562,26 @@ export const S = {
     playing: false,
     activeTrack: 0,
     sessionView: false,
-    /* SONG MODE (ui_song.mjs). sessionView stays true underneath. Not saved:
-     * a project reopens in Session. */
+    /* SONG MODE (ui_song.mjs): a world of its own beside the clips, with the
+     * same two views — Song Overview (sessionView true underneath, the mixer
+     * banks and Up/Down as in Session) and Song Track View (sessionView false:
+     * the pads play the instrument). Not saved: a project reopens in Session. */
     songView: false,
-    song: { rev: -1, count: 0, sel: 0, loopSet: false, loopOn: false, loopA: 0, loopB: 0,
-            msCount: 0, msFull: false, rec: false, msRev: -1,
-            sec: [], sceneLen: new Array(16).fill(1) },
-    songPage: 0,
-    songHeld: null,        /* { btn, idx, target, lastSet, used } while a step is down */
+    songTrack: false,      /* true: Song Track View; false: Song Overview */
+    songLastTrack: false,  /* the song view to come back to */
+    clipWorldSession: true,/* the clip world's view to go back to */
+    song: { rev: -1, len: 0, loopSet: false, loopOn: false, loopA: 0, loopB: 0,
+            jobs: 0, jerr: 0, jseq: -1, run: false, pos: 0, off: 0,
+            msCount: 0, msFull: false, rec: false, msRev: -1, recSeq: -1,
+            rg: [[], [], [], [], [], [], [], []], sceneLen: new Array(16).fill(1) },
+    songPage: 0,           /* the step page: 16 steps of songZoom bars */
+    songZoom: 1,           /* bars per step: 1, 2, 4, 8 */
+    songCursor: 0,         /* the bar Play starts the song from */
+    songFollow: true,      /* the step page follows the playhead */
+    songSel: new Array(8).fill(-1),   /* the selected region per track */
+    songHeld: null,        /* { btn, k2, used, del } while a step is down */
     songMenu: false,
-    songConfirm: null,     /* { kind, idx, sel, title, lines } */
+    songConfirm: null,     /* { kind, sel, title, lines, … } */
     songPadsDown: new Set(),
     songLoopHold: null,    /* { a, b, swallow } while Loop is down in Song mode */
     songEditMs: -1e9,

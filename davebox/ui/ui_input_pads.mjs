@@ -1627,7 +1627,9 @@ export function _onStepButtons(d1, d2) {
             forceRedraw();
             return;
         } else if (S.shiftHeld) {
-            _doShiftStepCommon(idx);
+            /* the step shortcuts are Shift + Vol + Step; bare Shift + Step is
+             * nothing here (in Song mode it opens a region) */
+            if (S.volTouchHeld) _doShiftStepCommon(idx);
             forceRedraw();
         } else if (!S.deleteHeld) {
             S.pendingDefaultSetParams.push({ key: 'launch_scene', val: String(idx) });
@@ -1719,8 +1721,12 @@ export function _onStepButtons(d1, d2) {
         automationClearStep(S.activeTrack, ac, absIdx, S.pendingDefaultSetParams);   /* behind it */
         forceRedraw();
         }
+    } else if (S.shiftHeld && !S.volTouchHeld) {
+        /* Bare Shift + Step: nothing in Track View (the shortcuts are Shift +
+         * Vol + Step; in Song mode bare Shift + Step opens a region). */
+        forceRedraw();
     } else if (S.shiftHeld) {
-        /* Shift+step shortcuts */
+        /* Shift + Vol + Step shortcuts */
         _doShiftStepCommon(idx);
         const t      = S.activeTrack;
         const isDrum = S.trackPadMode[t] === PAD_MODE_DRUM;

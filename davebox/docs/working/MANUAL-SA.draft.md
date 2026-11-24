@@ -86,7 +86,7 @@ Most of Move's gestures work here as they do on Move, including:
 - Automation: turn a knob while recording. To switch a knob's automation off, hold [Mute] and touch
   the knob; to clear it, hold [Delete] and touch it. To set a value for one step, hold the step and
   turn a knob. Holding [Mute] lights automated knobs red.
-- Most [Shift] + Step shortcuts: [Step 1] opens your projects, 2 settings, 5 tempo, 6 the metronome,
+- Most [Shift] + Volume touch + Step shortcuts: [Step 1] opens your projects, 2 settings, 5 tempo, 6 the metronome,
   7 groove, 9 key and scale, 10 fixed velocity, 11 the arpeggiator, 15 doubles the loop and 16
   quantizes.
 
@@ -103,7 +103,7 @@ Where dAVEBOx differs:
 | You browse a track's presets with the jog. | On a Move track, you open Move's own editor from the track's menu and browse there. See [Choosing a track's sound](#201-choosing-a-tracks-sound). |
 | [Mute] and a track button mutes a track; add [Shift] to solo. | In Track View, press [Mute], or hold [Shift] and press [Mute]. In Session View, hold [Mute] and touch a track's knob. See [Mute and solo in Session View](#232-muting-in-session-view). |
 | You hold a track button and turn Volume to set its level. | Hold [Shift] and turn the Volume knob to set the active track's volume. In Session View the knobs are a mixer. |
-| [Shift] + [Step 8] turns on 16 Pitches for a drum track. | [Shift] + [Step 8] switches the right-hand pads between velocity zones and Note Repeat. See [Drum Clips](#9-drum-clips). |
+| [Shift] + Volume touch + [Step 8] turns on 16 Pitches for a drum track. | [Shift] + Volume touch + [Step 8] switches the right-hand pads between velocity zones and Note Repeat. See [Drum Clips](#9-drum-clips). |
 
 ## 1.5 dAVEBOx SA and Schwung
 
@@ -247,9 +247,9 @@ open the clip in Track View instead, hold [Shift] and tap its pad.
 
 ## 3.6 Menus, Lists and Typing
 
-To open Project Settings, hold [Shift] and press [Step 2]. Every row is listed in
+To open Project Settings, hold [Shift], touch Volume and press [Step 2]. Every row is listed in
 [Project Settings](#301-project-settings) and
-[Settings for the Whole Move](#302-settings-for-the-whole-move); many also have a [Shift] + Step
+[Settings for the Whole Move](#302-settings-for-the-whole-move); many also have a [Shift] + Volume touch + Step
 shortcut, listed in the [Quick Reference](#31-quick-reference).
 
 In a list, turn the jog to move and press it to open or change a row. A number shows in [brackets]
@@ -349,7 +349,7 @@ has only MIDI FX, and a Conductor has none.
 
 To switch view under the map, keep holding the jog and press [Note/Session].
 
-To jump straight to LIVE ARP, hold [Shift] and hold [Step 11].
+To jump straight to LIVE ARP, hold [Shift], touch Volume and hold [Step 11].
 
 ### 4.1.3 From Inside a Screen
 
@@ -441,7 +441,7 @@ dAVEBOx keeps its own projects, separate from your Move Sets, which it never see
 
 > 🎬 **Video:** [Tutorial 7.1: Projects and Save state](https://youtu.be/DOw_4zAO6cI)
 
-To open the project picker, hold [Shift] and press [Step 1] from anywhere. The pads become your
+To open the project picker, hold [Shift], touch Volume and press [Step 1] from anywhere. The pads become your
 projects, 32 slots, each in its own color; the open project is solid white. A dim red pad is a
 project that can't open, but you can still rename, recolor or delete it.
 
@@ -552,7 +552,7 @@ projects start fresh.
 # 6. Tempo, Key and Groove
 
 Tempo, metronome, key, scale and groove belong to the project. You set them in Project Settings:
-hold [Shift] and press [Step 2]. Every row is listed in [Project Settings](#301-project-settings).
+hold [Shift], touch Volume and press [Step 2]. Every row is listed in [Project Settings](#301-project-settings).
 
 ## 6.1 Tempo and Metronome
 
@@ -561,18 +561,18 @@ hold [Shift] and press [Step 2]. Every row is listed in [Project Settings](#301-
 BPM sets the tempo, from 40 to 250. While [Clock Follow](#282-clock-follow) is on, it reads Move
 and the project follows Move's tempo.
 
-To tap the tempo, hold [Shift] and press [Step 5], then tap any pad in time.
+To tap the tempo, hold [Shift], touch Volume and press [Step 5], then tap any pad in time.
 
 Metro sets when the metronome sounds: Off, Cnt-In (the default, count-in only), Play or Always.
 Metro Vol sets its level, from 0 to 150 %.
 
-To switch Metro between Cnt-In and Always, hold [Shift] and press [Step 6]. To turn the metronome
+To switch Metro between Cnt-In and Always, hold [Shift], touch Volume and press [Step 6]. To turn the metronome
 on and off from the transport, hold [Mute] and press [Play].
 
 ## 6.2 Key and Scale
 
 Key sets the project's root note. Scale sets the scale that melodic tracks snap to. A new project
-starts in a random key and scale. To jump straight to Scale, hold [Shift] and press [Step 9].
+starts in a random key and scale. To jump straight to Scale, hold [Shift], touch Volume and press [Step 9].
 
 Scale Aware sets whether scale-aware parameters move by scale degree (On, the default) or by
 semitone (Off).
@@ -594,7 +594,7 @@ Note that a committed transpose can't be undone, so check the preview before you
 
 > 🎬 **Video:** [Tutorial 6.4: Groove and swing](https://youtu.be/nrZD8SnbD6Q?t=443) (from 7:23)
 
-One groove plays for the whole project. To jump to Groove Amt, hold [Shift] and press [Step 7].
+One groove plays for the whole project. To jump to Groove Amt, hold [Shift], touch Volume and press [Step 7].
 
 | Setting | What it does | Values | Default |
 |---|---|---|---|
@@ -693,7 +693,7 @@ The side buttons take the gestures in [Copy, Delete and Undo](#37-copy-delete-an
 
 A clip plays its loop: up to 256 steps, shown as pages of 16. On a drum track, each lane has its own loop, set the same way (see [Per-lane loops](#93-per-lane-loops)). [Left] and [Right] move between pages.
 
-To grow or shrink the loop by one step, hold [Loop] and turn the jog. To double the loop and copy what is in it into the new half, hold [Shift] and press [Step 15].
+To grow or shrink the loop by one step, hold [Loop] and turn the jog. To double the loop and copy what is in it into the new half, hold [Shift], touch Volume and press [Step 15].
 
 Note that the loop length cannot be changed while a take is recording.
 
@@ -770,11 +770,11 @@ Each melodic track has its own pad layout. There are five:
 - Chord plays a whole chord from one pad. See [The Chord layout](#83-the-chord-layout).
 - Custom puts chords you build yourself on the bottom row, and the Scale layout on the other three. See [The Custom layout](#84-the-custom-layout).
 
-To choose a layout, open the Pad Mode bank (the top pad of the IN column on the bank map) and turn knob 1, Mode. Each layout keeps its settings when you switch away and back. You can also hold [Shift] and press [Step 8] to step through the layouts.
+To choose a layout, open the Pad Mode bank (the top pad of the IN column on the bank map) and turn knob 1, Mode. Each layout keeps its settings when you switch away and back. You can also hold [Shift], touch Volume and press [Step 8] to step through the layouts.
 
 To reset the current layout's settings, hold [Delete] and click the jog on the Pad Mode bank. Mode, Piano's Instr and your Custom chords stay. [Undo] brings the settings back.
 
-Note that a Conductor's pads have Scale and Chrom only, chosen with [Shift] and [Step 8]. A Conductor has no Pad Mode bank.
+Note that a Conductor's pads have Scale and Chrom only, chosen with [Shift], Volume touch and [Step 8]. A Conductor has no Pad Mode bank.
 
 <img src="img/pads-melodic.svg" alt="The Scale layout in C major at the default octave: each row starts three scale notes above the row below, the root is filled, ">
 
@@ -969,7 +969,7 @@ The transforms need a lane's loop to start on [Step 1]. To crop, touch knob 6 on
 
 > 🎬 **Video:** [Tutorial 2.3: Note Repeat](https://youtu.be/qqZKsu6e244?t=188) (from 3:08)
 
-Note Repeat retriggers a lane at a steady rate. Hold [Shift] and press [Step 8] to cycle the right pads between velocity zones and the two repeat modes. Opening a project puts the right pads back on velocity zones.
+Note Repeat retriggers a lane at a steady rate. Hold [Shift], touch Volume and press [Step 8] to cycle the right pads between velocity zones and the two repeat modes. Opening a project puts the right pads back on velocity zones.
 
 The bottom two rows of the right pads are rates, straight and then triplet. The top two rows are an 8-step gate mask (see the [drum pad diagram](#91-the-drum-pads)).
 
@@ -1202,7 +1202,7 @@ Zoom, Stretch, Shift and Legato need the lane's loop to start at step 1. Crop pu
 
 ## 12.3 The ALL LANES Bank
 
-The ALL LANES bank applies one setting to all 32 lanes at once. [Loop] and the [Shift] + Step shortcuts also act on every lane while it is open.
+The ALL LANES bank applies one setting to all 32 lanes at once. [Loop] and the [Shift] + Volume touch + Step shortcuts also act on every lane while it is open.
 
 | Knob | What it does | Rewrites notes |
 |---|---|---|
@@ -1217,7 +1217,7 @@ The ALL LANES bank applies one setting to all 32 lanes at once. [Loop] and the [
 
 Stretch shows NO ROOM if any lane can't fit. Doubling is refused if hits lie past the loop's end; crop first. Stretch and Shift are refused with LOOP STARTS AFTER STEP 1 / CROP FIRST if any lane's loop starts later than step 1.
 
-The track's velocity input, VelIn, is in [TRACK CONFIG](#207-track-settings). You can also hold [Shift] and press [Step 10].
+The track's velocity input, VelIn, is in [TRACK CONFIG](#207-track-settings). You can also hold [Shift], touch Volume and press [Step 10].
 
 # 13. Sequencer Effects
 
@@ -1347,9 +1347,9 @@ Latch is saved with the project.
 
 On a Slicer, Step replaces Oct; see [Slicer track banks](#175-the-banks). Audio tracks have no LIVE ARP.
 
-To turn LIVE ARP on or off with the last style, hold [Shift] and press [Step 11].
+To turn LIVE ARP on or off with the last style, hold [Shift], touch Volume and press [Step 11].
 
-On a melodic track, hold [Shift] and hold [Step 11] for about half a second to open LIVE ARP; press [Back] to close it. On a Slicer, pick it on the bank map. LIVE ARP is an ordinary bank: the knobs stay on it after the page closes, and it is the second pad of the IN column on the bank map.
+On a melodic track, hold [Shift], touch Volume and hold [Step 11] for about half a second to open LIVE ARP; press [Back] to close it. On a Slicer, pick it on the bank map. LIVE ARP is an ordinary bank: the knobs stay on it after the page closes, and it is the second pad of the IN column on the bank map.
 
 LIVE ARP can't be automated, because its settings belong to the track rather than a clip. It is still available as a macro destination.
 
@@ -2692,96 +2692,83 @@ launched its clip in that row.
 
 ## 22.4 Song Mode
 
-Song Mode arranges your scenes into a song of up to 64 sections. Press [Play] in Song Mode to play it from the selected section.
+Song Mode arranges a song on a timeline, one lane per track. A song is made of **regions**: clips the song owns. Placing a Session clip in the song copies it, so later edits to the Session clip don't change the song, and edits in the song don't change the clip.
 
-Press [Shift] + [Note/Session] from either view's overview to open it. Press [Note/Session] to leave to Session View.
+Song Mode has the same two views as the clips:
 
-| | In Song Mode |
-|---|---|
-| Screen | The sections: number, scene, length. The header shows the page and the selected section. While the song plays it shows the section and bar, and `>` marks the playing row |
-| Steps | Sections 1-16 of the page. Blue = a section, purple = a unique section, white = playing (it blinks during the bar before a change), blinking white and dark = where a song you left would be, dark = empty |
-| Pads | Every clip, as in Session View. Dim = has content. Bright = in the selected section. Grey = in the section but empty. Off = empty |
-| Side buttons | The scene rows |
-| [<] [>] | Change page |
-| [Up] [Down] | Scroll the scene rows |
+- [Shift] + [Note/Session] moves between your clips and the song. Each side comes back on the view you left it on.
+- [Note/Session] switches between **Song Overview** (every track) and **Song Track View** (one track), as it switches Session View and Track View. Holding it peeks at the other view.
+- Every song screen starts with SONG.
 
-**Building the song**
+| | Song Overview | Song Track View |
+|---|---|---|
+| Screen | Every track as a row across the whole song. The selected track's number is highlighted, a dotted frame marks the bars on the steps, and a line marks where the song is playing | The track across the whole song at the top, the bars on the steps in the middle, and the selected region in words |
+| Steps | Bars across every track: bright where a region starts, dim where one continues, white where the song is playing | This track's bars, in the track colour: bright where a region starts, dim where it continues (a looping region pulses), white where the song is playing |
+| Pads | Your Session clips, to place in the song. Tap one to pick its track | Play the track's instrument |
+| Side buttons | The scene rows, to place in the song | This track's clips in each row, to place |
+| [<] [>] | Change page | Change page |
+| [Shift] + [<] [>] | Zoom: each step shows 1, 2, 4 or 8 bars | Zoom |
+| [Up] [Down] | Scroll the scene rows | Octave |
 
-- Hold a step and press a side button to set that section's scene. Keep tapping side buttons to fill the following sections.
-- Hold a step and tap a pad to pick a different clip for that one track.
-- Hold a step and tap the clip already in the section to take that track out, so it plays nothing there. Tap it again to put it back. Setting the section's scene with a side button resets every track.
-- Tap a step to select it.
-- Sections stay in a row: a new one goes in the first empty step.
+**Placing clips and scenes**
 
-**Unique sections**
+- In Song Overview, hold a step and press a side button to place that scene at that bar on every track that has a clip in the row. Hold a step and tap a pad to place just that clip.
+- In Song Track View, hold a step and press a side button to place this track's clip from that row.
+- Hold a step and tap a second one to place over exactly those bars. Otherwise the scene lasts its length and a clip lasts its own length.
+- A placed region loops, as the clip did in Session. Placing over a region replaces those bars of it.
 
-- A section normally plays your scene's clips, so editing a clip changes every section that uses it. A unique section has its own copies.
-- Hold a step, hold [Shift] and press a side button to make that section unique. Its step turns purple, and `U` marks it on the screen.
-- Each clip is copied and repeated to the section's length, so you can change one pass without touching the others. An Iter condition is decided per pass as it is copied.
-- A clip that does not play forward is copied without repeating. A section that would need more than 256 steps or 512 notes on a track stays linked, and the screen says why.
-- Tap a lit pad to open that clip in Track View. While the song plays this works only for the section that is playing. [Shift] + [Note/Session] returns to Song Mode.
-- The same gesture on a unique section asks before relinking it. Relinking or deleting it discards its own clips.
-- A unique section keeps its clips, so a scene or clip cannot be assigned to it until it is relinked.
-- Recording while the song plays makes the section you record in unique first, so the take changes only that part of the song. A take that runs on into the next section makes that one unique too.
-- A note held over a section change stays one note, in the section where it started, as long as you held it.
-- If a section cannot be made unique, [Record] stops at it and the screen says why.
-- In a unique clip, holding a step and tapping a later one stretches the note up to the clip's last step at most. The Length knob can go further: the last step blinks, and Length shows how far past the end the note rings.
+**Regions**
+
+- In Song Track View, tap a step to select the region on it. The screen shows its bars, whether it loops, and where in its content it starts.
+- Hold a region's step to edit it. The first knob turns its loop on or off, the second sets its length in bars, and the third sets where in its content it starts ([Shift] for single steps). Turn the jog to move it.
+- **Loop on** repeats the region's content until the region ends. **Loop off** plays it once, then the region is silent.
+- [Shift] + tap a step opens the region under it in Track View, to edit its notes. While the song plays, only the region that is playing opens. [Shift] + [Note/Session] returns to the song.
+- [Delete] + a step deletes the region on it.
+
+**Editing bars**
+
+- In Song Overview, [Delete] + a step (or two, for a range) clears those bars on every track. In Song Track View, hold [Delete] and tap two steps to clear those bars on that track. Regions across the edge are cut there.
+- [Shift] + [Delete] + steps removes the bars and closes the gap.
+- Hold [Copy], tap a step (hold it and tap another for a range), then tap where the bars go. In Song Overview this copies every track; in Song Track View, only that one. With [Shift] on that last tap the copy is inserted and pushes what follows later. Recorded mutes, song lanes and the loop move with inserted and removed bars.
 
 **Playing the song**
 
-- [Play] starts from the selected section. [Shift] + [Play] restarts from it while playing. [Play] in Session View or Track View still plays your clips as usual.
-- Tap a step while the song plays to jump to that section at the next bar. Holding a step to assign it still works while playing.
-- Every section starts its clips from the top, even when the next section uses the same clip. A clip longer than its section does not play its tail.
-- By default a section lasts as long as the longest clip in its scene, rounded up to bars.
-- A track on an empty clip plays nothing for that section.
-- A note longer than its section keeps ringing into the next one and ends when its own length is up, even if the track plays nothing there. If the next section plays the same note, the old one ends as the new one starts. A note under a SEQ ARP ends at the section change, because the arp restarts with the section.
-- Jumping to a section, stopping, or launching or stopping that track's clip by hand ends a note that is ringing over.
-- The song stops the transport at its end. It keeps playing if you leave Song Mode for Track View or Session View.
-
-**Leaving the song and coming back**
-
-- Launching or stopping a clip or scene by hand ends the song. The transport and every other clip keep playing. Mute and solo do not end it.
-- The song keeps counting while you play by hand. The step where it would be now blinks white, and the header shows `END` and that section.
-- Tap the blinking step to resume at the next bar, with every clip where it would have been had you never left. Tap any other step to rejoin the song at that section at the next bar.
-- Once the song's position passes its last section, nothing blinks and there is nothing to resume. The transport keeps playing.
+- Tap a step to choose where the song starts. [Play] plays from there, and [Shift] + [Play] restarts from there while playing. [Play] in Session View or Track View plays your clips as usual.
+- Empty bars are silent. At the end of the song the transport stops, unless you are recording or a track has left the song.
+- The song plays on while you switch to your clips. Launching or stopping a clip by hand takes only that track off the song; the others keep playing it. Its row on the Overview turns hollow.
+- Hold [Note/Session] and press [Play] to bring every track back to the song, at the bar it is playing.
+- A note held over the end of a region keeps ringing for its own length.
+- With Follow on in the Song menu, the steps follow the song as it plays.
 
 **Recording mutes and solos**
 
 - In Song Mode, press [Record] to record mutes and solos into the song. [Record] stays red until you press it again or stop the transport.
-- While the song plays, every mute or solo you press is stored at its step, from any view: hold [Mute] and touch a knob, [Shift] + [Mute] + touch, or recall a mute snapshot. Recording never ends the song.
-- On later passes they play back on those steps. Starting, jumping, looping or resuming lands with the mutes and solos the song has at that point.
-- Recorded mutes belong to their sections: they move when a section moves and go when it is deleted. If you shorten a section, a mute past its new end happens at the end of the section.
+- While the song plays, every mute or solo you press is stored at its bar, from any view: hold [Mute] and touch a knob, [Shift] + [Mute] + touch, or recall a mute snapshot.
+- On later passes they play back there. Starting or looping lands with the mutes and solos the song has at that point.
 - A song holds up to 512 recorded changes. Past that, the screen says so and your presses still mute, unrecorded.
 - [Delete] + [Mute] in Song Mode clears the recorded mutes and solos after a confirm. With none recorded it clears every mute and solo, as usual.
 
 **Recording master and send effects (song lanes)**
 
-- No track owns the Master FX, the Send FX or a Move bus's inserts, so their automation belongs to the song.
-- With the song playing and [Record] on in Song Mode, turn a knob in one of those editors, or a global macro whose target is on one of those buses. The move is recorded into the song at that spot and plays back on later passes.
+- No track owns the Master FX or the Send FX, so their automation belongs to the song. A Move bus's inserts belong to the track that plays through them.
+- With the song playing and [Record] on in Song Mode, turn a knob in one of those editors, or a global macro whose target is on one of those buses. The move is recorded into the song and plays back on later passes.
 - Song lanes play only while the song plays. When it stops, each parameter goes back to where it rests: turn the knob while stopped to set that.
-- They move with their sections, and a deleted section takes its part of them.
-- [Shift] + jog click in Song Mode opens the Song menu. Song Lanes lists them with their point counts. Click one to clear it, or Clear All Lanes, after a confirm.
 - A parameter a song lane records cannot be automated by a track, and the reverse; the screen says which owns it.
 
 **Looping part of the song**
 
-- Hold [Loop], tap the first section and then the last, and release. One tap loops that one section. Playback then wraps from the end of the range to its start.
-- Sections outside the loop show dim blue, and [Loop] is lit while the loop is on.
-- Tap [Loop] to turn it off or on again; the range is kept.
-- [Delete] + [Loop] clears it.
+- Hold [Loop], tap the first step and then the last, and release. Playback then wraps from the end of the range to its start.
+- Tap [Loop] to turn the loop off or on again; the range is kept. [Delete] + [Loop] clears it.
 
-**Section length**
+**The Song menu**
 
-- Hold a step and turn the first knob to set that section's length in bars.
-- Turning below 1 bar returns to AUTO: the longest clip in its scene.
+[Shift] + jog click opens it.
 
-**Editing sections**
+- **Song Lanes** lists the song lanes with their point counts. Click one to clear it, or Clear All Lanes, after a confirm.
+- **Follow** turns page following on or off.
+- **Clear Song** removes every region after a confirm. Your scenes and clips stay.
 
-- [Delete] + step deletes a section and closes the gap.
-- Hold [Copy], tap a section, then tap where it goes to duplicate it. [Shift] + [Copy] moves it instead. On a filled step it goes in before that section; on the first empty step it goes at the end. Nothing is ever overwritten.
-- Hold a step and press [<] or [>] to insert a copy before or after it. Still holding, press a side button to set the new section's scene.
-- At 64 sections, adding one is refused with a message.
-- [Shift] + jog click opens the Song menu. **Clear Song** removes every section after a confirm; your scenes and clips stay.
+A track holds up to 64 regions. When there is no room, the screen says so.
 
 ---
 
@@ -3133,7 +3120,7 @@ A Slicer's slices can become a Move drum rack with [Convert to Kit](#174-convert
 
 ## 27.1 Export to Ableton
 
-To export a project as a bundle Ableton Live opens directly, stop the transport, open Project Settings (hold [Shift] and press [Step 2]) and click Export to Ableton.
+To export a project as a bundle Ableton Live opens directly, stop the transport, open Project Settings (hold [Shift], touch Volume and press [Step 2]) and click Export to Ableton.
 
 The `.ablbundle` file lands in the `daveboxSA/davebox-exports` folder; download it from the Files page of the [web manager](#303-davebox-and-official-schwung). The set opens in Live as 8 tracks with 16 scene slots, at the project's tempo, root note and scale.
 
@@ -3357,7 +3344,7 @@ Anything that belongs to one track is in its TRACK CONFIG menu; see [Track Setti
 
 ## 30.1 Project Settings
 
-To open Project Settings, hold [Shift] and press [Step 2]. Many settings also have their own [Shift] + step shortcut, listed in the [Quick Reference](#31-quick-reference). Rows work as in [every list](#36-menus-lists-and-typing). The menu also holds the rows in [Settings for the Whole Move](#302-settings-for-the-whole-move).
+To open Project Settings, hold [Shift], touch Volume and press [Step 2]. Many settings also have their own [Shift] + Volume touch + step shortcut, listed in the [Quick Reference](#31-quick-reference). Rows work as in [every list](#36-menus-lists-and-typing). The menu also holds the rows in [Settings for the Whole Move](#302-settings-for-the-whole-move).
 
 | Setting | What it does | Values | Default |
 |---|---|---|---|
@@ -3389,7 +3376,7 @@ To open Project Settings, hold [Shift] and press [Step 2]. Many settings also ha
 
 The scales are Major, Minor, Dorian, Phrygian, Lydian, Mixolydian, Locrian, Harmonic Minor, Melodic Minor, Pentatonic Major, Pentatonic Minor, Blues, Whole Tone and Diminished.
 
-Tap Tempo has no row. Hold [Shift] and press [Step 5], then tap any pad in time, or turn the jog.
+Tap Tempo has no row. Hold [Shift], touch Volume and press [Step 5], then tap any pad in time, or turn the jog.
 
 ## 30.2 Settings for the Whole Move
 
@@ -3512,7 +3499,7 @@ While the map is up, [Steps 1–8] switch track. The right-hand pads open the MI
 | [Shift] + [Back] | Save and leave dAVEBOx (asks QUIT dAVEBOx? first) |
 | Power button | Save and turn the Move off (asks first) |
 | [Note/Session]: tap / hold | On an overview: switch view / peek. Anywhere else: close it and go to Session View |
-| [Shift] + [Step 2] | Project Settings |
+| [Shift] + Volume touch + [Step 2] | Project Settings |
 | On the keyboard: hold [Record], speak, let go | Dictate a name |
 | [Shift] + touch the Volume knob + [Sample] | Schwung's Quantized Sampler |
 | [Shift] + touch the Volume knob + [Capture] | Schwung's Skipback |
@@ -3525,7 +3512,7 @@ These add to the Track View gestures.
 |---|---|
 | Lane pad | Trigger and select the lane |
 | Plus / minus buttons | Lane bank A or B |
-| [Shift] + [Step 8] | Cycle velocity / Rpt1 / Rpt2 |
+| [Shift] + Volume touch + [Step 8] | Cycle velocity / Rpt1 / Rpt2 |
 | [Loop] + turn the jog | Lane length |
 | [Loop] + rate pad (Rpt1) / lane pad (Rpt2) | Latch a repeat |
 | [Loop] (tap) / [Delete] + [Loop] | Release latched repeats |

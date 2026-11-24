@@ -95,7 +95,11 @@ const primaryStub = `if(typeof globalThis.host_register_primary!=='function')glo
  *
  * A test that wants to exercise HEALING overrides this with a stub returning 0
  * — see test_shift_stuck_reconcile.mjs. */
-`if(typeof globalThis.shadow_get_shift_held!=='function')globalThis.shadow_get_shift_held=function(){return 1;};\n`;
+`if(typeof globalThis.shadow_get_shift_held!=='function')globalThis.shadow_get_shift_held=function(){return 1;};\n` +
+/* shadow_get_volume_touched: co-run reads the physical Volume touch every
+ * message (the Shift + Vol + Step chord). 0 = not touched; a test that wants
+ * the chord in co-run stubs its own. */
+`if(typeof globalThis.shadow_get_volume_touched!=='function')globalThis.shadow_get_volume_touched=function(){return 0;};\n`;
 
 const guard = primaryStub + `(function(){try{
 var _fs=require('fs'),_p=require('path');

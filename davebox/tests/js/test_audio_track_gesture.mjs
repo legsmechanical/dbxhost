@@ -640,7 +640,7 @@ step('⭐⭐ Shift shortcuts work over WAVE and its chooser: a step or the jog l
     /* Shift + Step 2: Project Settings */
     mapPad(2, 3);
     assert(S.auEditor, 'WAVE did not open');
-    cc(HC.MoveShift, 127); note(17, 100); note(17, 0); cc(HC.MoveShift, 0); ticks(3);
+    cc(HC.MoveShift, 127); note(8, 127); note(17, 100); note(17, 0); note(8, 0); cc(HC.MoveShift, 0);   /* Shift + Vol + Step 2 */ ticks(3);
     assert(!S.auEditor && !S.auPanel, 'Shift + Step 2 did not leave WAVE');
     assert(S.globalMenuOpen, 'Shift + Step 2 did not open Project Settings over WAVE');
     back(); ticks(2);
@@ -1111,7 +1111,7 @@ step('[Shift] + a tap on [Step 11] does not turn LIVE ARP on on an Audio track (
     assert(S.trackPadMode[4] === C.PAD_MODE_AUDIO && S.activeTrack === 4, 'not on the Audio track');
     S.bankParams[4][5][0] = 0; S.lastTarpStyle[4] = 1;
     reset();
-    cc(HC.MoveShift, 127); note(16 + 10, 127); note(16 + 10, 0); cc(HC.MoveShift, 0); ticks(2);
+    cc(HC.MoveShift, 127); note(8, 127); note(16 + 10, 127); note(16 + 10, 0); note(8, 0); cc(HC.MoveShift, 0); ticks(2);
     assert((S.bankParams[4][5][0] | 0) === 0 && !sentLike(/^t4_tarp/).length, 'LIVE ARP turned on: ' + JSON.stringify(sentLike(/tarp/)));
 });
 

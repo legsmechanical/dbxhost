@@ -3113,6 +3113,11 @@ function drawUIBody() {
 
     clear_screen();
     if (S.songView && songModalUp()) { hudScreen('song.dialog'); drawSongModal(); return; }
+    /* A held step, Copy or Loop in Song Track View: the song's prompt, over a
+     * knob's bank card (K1-K3 edit the held region there). */
+    if (S.songView && !S.sessionView && (S.songHeld || S.songLoopHold || S.copyHeld)) {
+        hudScreen('song.track'); drawSongScreen(); return;
+    }
     if (S.sessionView) {
         /* Touch reveals the mix. A knob touch, a jog touch, or the timeout after
          * a turn opens the 8-track mixer page for the selected mode — the same
@@ -3160,7 +3165,7 @@ function drawUIBody() {
             }
             return;
         }
-        if (S.songView) { hudScreen('song.list'); drawSongScreen(); return; }
+        if (S.songView) { hudScreen('song.overview'); drawSongScreen(); return; }
         /* dAVEBOx banner — the white bar carrying the wordmark while stopped.
          * While the transport runs the bar becomes a WINDOW (Josh, 2026-09-05):
          * a random collected Dave scrolls behind it, one bar down and one bar
@@ -3789,6 +3794,11 @@ function drawUIBody() {
             drawClipWaveCard(S.activeTrack, auClipOf(S.activeTrack), audioBankCells(bank, cells)[S.knobTouched]);
         }
 
+    } else if (S.songView) {
+        /* Song Track View at rest: the track's lane (a knob touch still shows
+         * its bank above) */
+        hudScreen('song.track');
+        drawSongScreen();
     } else if (isSampledTrack(S.activeTrack)) {
         hudScreen('track.audio-overview');
         drawAudioTrackRest(S.activeTrack);

@@ -224,7 +224,8 @@ step('⭐⭐ SHIFT OVER THE SNAPSHOT LAYER shows the SLOTS, not the general shor
      * Capture was missing from the list of gestures that CLAIM Shift (Mute,
      * Delete, Copy and Loop were all on it — which is exactly why mute
      * snapshots looked correct and this did not). */
-    S.captureHeld = true; S.shiftHeld = true;
+    /* with the Volume touch: the shortcuts' chord is Shift + Vol */
+    S.captureHeld = true; S.shiftHeld = true; S.volTouchHeld = true;
     ledTrace = [];
     for (let k = 0; k < 4; k++) { S.tickCount++; globalThis.tick(); }
     const shortcutGrey = ledTrace.filter(([n, c]) => n >= 16 && n <= 31 && c === LightGrey);  /* NOTES or CCs: neither belongs here */
@@ -241,9 +242,9 @@ step('⭐⭐ SHIFT OVER THE SNAPSHOT LAYER shows the SLOTS, not the general shor
     ledTrace = [];
     for (let k = 0; k < 4; k++) { S.tickCount++; globalThis.tick(); }
     const back = ledTrace.filter(([n, c]) => n >= 16 && n <= 31 && c === LightGrey);
-    S.sessionView = false; S.shiftHeld = false;
+    S.sessionView = false; S.shiftHeld = false; S.volTouchHeld = false;
     if (!back.length)
-        throw new Error('⭑ CONTROL FAILED: plain Shift no longer shows its shortcuts at all');
+        throw new Error('⭑ CONTROL FAILED: Shift + Vol no longer shows its shortcuts at all');
 });
 
 process.exit(failed);

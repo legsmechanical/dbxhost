@@ -12,32 +12,22 @@ the section into a versioned heading at release time.
 - **Global macros**: Session View's bank map has a MACROS pad. Its eight knobs can drive
   parameters on any track, on the Master FX and on the Send FX (and a Send's Return), live and
   unrecorded; the screen names the track or bus of the parameter you touch.
-- **Song Mode (first part)**: [Shift] + [Note/Session] opens a list of up to 64 sections. Assign
-  scenes from the side buttons, pick a clip per track from the pads, and delete, copy, move and
-  insert sections. The song saves with the project.
-- **Song playback**: [Play] in Song Mode plays from the selected section, every section starting
-  its clips from the top. Tap a step while playing to jump there at the next bar. The song stops
-  at its end and keeps playing when you leave Song Mode.
-- **Song loop and lengths**: hold [Loop] and tap the first and last section to loop part of the
-  song. Hold a step and turn the first knob to set that section's length in bars.
+- **Song Mode**: [Shift] + [Note/Session] opens a song arranged on a timeline, one lane per
+  track, with the same two views as your clips: Song Overview (every track) and Song Track View
+  (one track), switched with [Note/Session]. Hold a step and press a side button or tap a pad to
+  copy a scene or clip into the song as a region; the song keeps its own copy. Regions loop or
+  play once, can be moved, resized and started partway in, and [Shift] + a step opens one in Track
+  View. Copy, clear, insert and remove bars on one track or all of them, zoom the steps from 1 to 8
+  bars, loop part of the song, and record mutes, solos and Master / Send FX moves into it. Launching
+  a clip by hand takes only that track off the song; hold [Note/Session] and press [Play] to bring
+  every track back. The song saves with the project.
 - **Bigger projects**: a project can now be about 4 MB (was 1 MB) and hold 640 automation lanes
-  (was 160), making room for songs with many sections.
-- **Long notes ring across song sections**: a note longer than its section plays on into the next
-  one and ends at its own length. A jump, a stop or a hand launch ends it.
-- **Unique song sections**: hold a step, hold [Shift] and press a side button to give a section its
-  own copies of its clips, repeated to its length. Tap a pad to edit them in Track View.
-- Undo of a clip or row clear now restarts the clip if the clear stopped it.
-- **Song lanes**: Master FX, Send FX and Move bus insert moves, and global macros on those buses, can
-  be recorded into the song with [Record] on in Song Mode. Listed and cleared from the Song menu.
-- **Recording into the song**: recording while the song plays changes only the sections you record
-  in. A note held over a section change stays one note.
-- **Leave the song and come back**: launching or stopping a clip by hand ends the song while the
-  transport plays on. The step where the song would be blinks; tap it to resume in time at the
-  next bar.
-- **Record mutes and solos into the song**: press [Record] in Song Mode and every mute or solo is
-  stored at its step and plays back on later passes. [Delete] + [Mute] clears them after a confirm.
+  (was 160), making room for long songs.
 
 ### Changed
+- **The step shortcuts are now [Shift] + Volume touch + a step** (projects, settings, tempo,
+  metronome and the rest): [Shift] + a step on its own opens a song region. Schwung's Tools menu
+  is [Shift] + Volume touch + [Step 13] while dAVEBOx runs.
 - A session uses about 250 MB less memory.
 - **Saving no longer disturbs the audio**: a project is now prepared for saving in the background,
   so a big project no longer causes a late audio frame each time it saves.

@@ -943,7 +943,12 @@ function _dispatchBelowJogRouter(data, status, d1, d2) {
      * track's volume) or to the track-volume handler in ui_input_cc. The
      * touch note stays dropped — the gesture is turn-driven. */
     if ((status & 0xF0) === 0xB0 && d1 === 79 && !S.shiftHeld) return;
-    if (((status & 0xF0) === 0x90 || (status & 0xF0) === 0x80) && d1 === 8) return;
+    if (((status & 0xF0) === 0x90 || (status & 0xF0) === 0x80) && d1 === 8) {
+        /* ...but remembered: Shift + Vol + Step is the step-shortcut chord. */
+        S.volTouchHeld = (status & 0xF0) === 0x90 && d2 > 0;
+        invalidateLEDCache();
+        return;
+    }
 
     /* Snapshot picker is a mid-session modal: swallow all input except the jog
      * (CC 3 click + CC 14 rotate, → _onCC_jog), Note/Session (CC 50, closes

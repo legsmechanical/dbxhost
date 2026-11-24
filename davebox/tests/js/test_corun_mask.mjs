@@ -33,6 +33,8 @@ globalThis.host_ui_publish = () => false;   /* the Screen view: nobody watching 
  * hardware buffer before routing) — what dAVEBOx follows in co-run. */
 let physShift = 0;
 globalThis.shadow_get_shift_held = () => physShift;
+let physVol = 0;
+globalThis.shadow_get_volume_touched = () => physVol;
 globalThis.host_open_service = (id, opts) => { opened = { id, opts }; return true; };
 globalThis.host_close_service = () => true;
 globalThis.move_midi_inject_to_move = () => {};
@@ -379,7 +381,7 @@ step('⚠ Shift+Note/Session opens neither sound mode nor the session buses', ()
                           'soundEnterBuses', 'soundShowMenu', 'pendingSoundEnterMenu'])
         if (body.indexOf(opener) >= 0)
             throw new Error('the Note/Session handler names ' + opener + ' — the Shift opener is back');
-    if (!/if \(S\.shiftHeld\) \{[\s\S]{0,800}?_modalSwallowCC = MoveNoteSession;\s*return;/.test(body))
+    if (!/if \(S\.shiftHeld\) \{[\s\S]{0,1600}?_modalSwallowCC = MoveNoteSession;\s*return;/.test(body))
         throw new Error('Shift + Note/Session is no longer swallowed — it falls through to the view switch');
 });
 
@@ -396,11 +398,11 @@ const pad = (d1) => { globalThis.onMidiMessageInternal(new Uint8Array([0x90, d1,
 
 step('⭑ co-run: dAVEBOx follows the PHYSICAL Shift (no CC 49 arrives)', () => {
     S.sessionView = false; S.globalMenuOpen = false; S.awaitingProjectSelect = false;
-    S.moveCoRunTrack = 2; S.shiftHeld = false; physShift = 1;
+    S.moveCoRunTrack = 2; S.shiftHeld = false; physShift = 1; physVol = 1;   /* Shift + Vol + Step 2 */
     globalThis.onMidiMessageInternal(new Uint8Array([0x90, 17, 127]));   /* Step 2 */
     globalThis.onMidiMessageInternal(new Uint8Array([0x80, 17, 0]));
     const opened = S.globalMenuOpen;
-    physShift = 0; ticks(1);
+    physShift = 0; physVol = 0; ticks(1);
     if (!opened) throw new Error('Shift+Step 2 did not open Project Settings in co-run — ' +
                                  'dAVEBOx did not see the hardware Shift');
     if (S.shiftHeld) throw new Error('Shift stayed held after the hardware released it');
@@ -430,7 +432,7 @@ step('co-run: Shift + a bottom-row pad does NOTHING (retired 2026-10-08) — and
                         JSON.stringify(sentToMove));
     if (S.moveCoRunTrack !== -1) throw new Error('still in co-run');
     if (!S.shiftHeld) throw new Error('a Shift still held after co-run ends was forgotten');
-    physShift = 0; ticks(1);
+    physShift = 0; physVol = 0; ticks(1);
     globalThis.onMidiMessageInternal(new Uint8Array([0xB0, 49, 0]));
 });
 

@@ -565,6 +565,15 @@ static JSValue js_shadow_get_shift_held(JSContext *ctx, JSValueConst this_val, i
     return JS_NewInt32(ctx, shadow_control->shift_held);
 }
 
+/* shadow_get_volume_touched() -> int
+ * 1 while the Volume knob is touched, read from the hardware by the shim — so a
+ * module whose co-run cedes the touch to Move still sees it. */
+static JSValue js_shadow_get_volume_touched(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv) {
+    (void)this_val; (void)argc; (void)argv;
+    if (!shadow_control) return JS_NewInt32(ctx, 0);
+    return JS_NewInt32(ctx, shadow_control->volume_touched);
+}
+
 /* shadow_get_display_mode() -> int
  * Returns 0 if Move's UI is visible, 1 if Shadow UI is visible
  */
@@ -3252,6 +3261,7 @@ static void init_javascript(JSRuntime **prt, JSContext **pctx) {
     JS_SetPropertyStr(ctx, global_obj, "shadow_get_selected_slot", JS_NewCFunction(ctx, js_shadow_get_selected_slot, "shadow_get_selected_slot", 0));
     JS_SetPropertyStr(ctx, global_obj, "shadow_get_ui_slot", JS_NewCFunction(ctx, js_shadow_get_ui_slot, "shadow_get_ui_slot", 0));
     JS_SetPropertyStr(ctx, global_obj, "shadow_get_shift_held", JS_NewCFunction(ctx, js_shadow_get_shift_held, "shadow_get_shift_held", 0));
+    JS_SetPropertyStr(ctx, global_obj, "shadow_get_volume_touched", JS_NewCFunction(ctx, js_shadow_get_volume_touched, "shadow_get_volume_touched", 0));
     JS_SetPropertyStr(ctx, global_obj, "shadow_get_display_mode", JS_NewCFunction(ctx, js_shadow_get_display_mode, "shadow_get_display_mode", 0));
     JS_SetPropertyStr(ctx, global_obj, "shadow_get_move_ui_mode", JS_NewCFunction(ctx, js_shadow_get_move_ui_mode, "shadow_get_move_ui_mode", 0));
     JS_SetPropertyStr(ctx, global_obj, "shadow_set_overtake_mode", JS_NewCFunction(ctx, js_shadow_set_overtake_mode, "shadow_set_overtake_mode", 1));

@@ -1619,7 +1619,9 @@ export function automationNeedsPrev(slot, fullKey) {
  * bus insert) — is automated by the song. While it plays with Record on, a
  * turn is a point where the song is; stopped, the turn is where the parameter
  * rests, which is what the song gives back when it stops. */
-const SONG_LANE_TARGET = /^\d+:(master_fx:|send_fx:[ab]:|move_fx:\d+:)/;
+/* Master and Send FX only: a Move bus's inserts are its track's automation
+ * (ruled 2026-11-24), never the song's. */
+const SONG_LANE_TARGET = /^\d+:(master_fx:|send_fx:[ab]:)/;
 const songLaneRested = new Set();
 export function automationSongLaneEdit(slot, fullKey, wire, prevWire) {
     const target = targetOf(slot, fullKey);

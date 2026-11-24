@@ -67,6 +67,8 @@ globalThis.host_ext_midi_remap_enable = () => {};
 
 let physShift = 0;
 globalThis.shadow_get_shift_held = () => physShift;
+let physVol = 0;
+globalThis.shadow_get_volume_touched = () => physVol;
 
 async function main() {
 await import('../../ui/ui.js');

@@ -120,6 +120,8 @@ Keep each isolated in its own commit so it is easy to exclude when cherry-pickin
   `fxN:bypassed`, knob-mapping and chain_params/ui_hierarchy fallbacks in `chain_host.c`;
   patch/preset parse in `chain_patch.c`; slot activation in `shadow_midi.c` + `shadow_chain_mgmt.c`.
 - **Fork-only JS bindings:** `host_vol_block`, `host_edit_cc_block`, `host_canvas_input`,
+  `shadow_get_volume_touched` (the Volume knob's touch as the shim reads it, published in the
+  former reserved byte of `shadow_control_t`; dAVEBOx's Shift + Vol + Step chord in co-run),
   `host_state_subdir`, `host_power_claim` (+ the host's own reader `shadow_get_power_button`, and
   the module hooks `onPowerButton` and `onPowerReport` it calls), `host_ui_publish` (the UI
   description stream, `src/host/ui_publish_shm.h` — generic, offerable upstream). ⚠ Derive this list from the `JS_SetPropertyStr` registrations diffed against

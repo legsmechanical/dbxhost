@@ -30,7 +30,7 @@ import { chordLayoutOn, chordPadColor } from './ui_chord_pads.mjs';
 import { pianoLayoutOn } from './ui_drummodel.mjs';
 import { customLayoutOn, customPadColor } from './ui_custom_chords.mjs';
 import { setLED, setButtonLED } from '/data/UserData/schwung/shared/input_filter.mjs';
-import { paintSongPads, songSideColor } from './ui_song.mjs';
+import { paintSongPads, paintSongSteps, songSideColor } from './ui_song.mjs';
 import { isSampledTrack, auInfo, auClipOf, auPos, auPlayheadChop, auPadToSlice, auLayoutOn, auLoopMarks, AU_LOOP_SECTIONS, auEnd, auSelSlice, auLazyOpen, auLazyState, auSliceHeard, auMarks,
          auIsSlice, auIsLoop, AU_LAZY_ARMED, AU_LAZY_RUN, AU_NOTE_BASE, auPlayRev } from './ui_audio.mjs';
 
@@ -142,6 +142,12 @@ export function trackDimColor(t) { return TRACK_DIM_COLORS[t]; }
  *
  * ⭑ `captureHeld` AND the open layer: the hold arms before the layer opens, and
  * the layer is what survives to the release. */
+/* The step shortcuts' chord: Shift + Volume touch + a step (Shift alone + a
+ * step opens a song region; see ui_song.mjs). */
+export function shortcutChordHeld() {
+    return S.shiftHeld && S.volTouchHeld;
+}
+
 export function shiftClaimedByGesture() {
     return !!(S.muteHeld || S.deleteHeld || S.copyHeld || S.loopHeld ||
               S.captureHeld || devSnapOpen());
@@ -254,6 +260,7 @@ export function autoLanePlayStep(cy) {
 }
 
 export function updateStepLEDs() {
+    if (S.songView && S.ledInitComplete) { paintSongSteps(); return; }   /* Song Track View */
     if (!S.ledInitComplete) return;
     if (paintBankMapSteps()) return;
     /* ⭐⭐ THE SAVE FLASH OWNS THE ROW OUTRIGHT (Josh, 2026-09-10: "blink works,
@@ -364,7 +371,7 @@ export function updateStepLEDs() {
      * a different compound gesture), the step row no longer carries the shift-shortcut
      * semantic — drop the hint overlay so the step grid stays visible. */
     const _compoundHeld = shiftClaimedByGesture();
-    if (S.shiftHeld && !_compoundHeld) {
+    if (shortcutChordHeld() && !_compoundHeld) {
         const _kt = S.knobTouched;
         const _knobShiftMode =
             (S.activeBank === 0 && (_kt === 1 || _kt === 2)) ||
@@ -891,7 +898,7 @@ export function updateTrackLEDs() {
             let color;
             {
                 let on = false;
-                if (S.shiftHeld && !_knobShiftMode && !_compoundHeld) {
+                if (shortcutChordHeld() && !_knobShiftMode && !_compoundHeld) {
                     if (i === 1 || (i >= 4 && i <= 6) || i === 8) on = true; /* shared shortcuts */
                     if (i === 0)                                 on = true; /* Step1 = project picker */
                     if (!S.sessionView) {
@@ -930,7 +937,7 @@ export function updateTrackLEDs() {
     /* Step button main LEDs (notes 16-31): shift overlay in session view only.
      * Track view is handled by updateStepLEDs (early return keeps MIDI traffic low).
      * Suppressed when a compound modifier is held (Shift+Mute/Delete/Copy/Loop). */
-    if (S.sessionView && !S.songView && S.shiftHeld && !shiftClaimedByGesture()) {
+    if (S.sessionView && !S.songView && shortcutChordHeld() && !shiftClaimedByGesture()) {
         for (let i = 0; i < 16; i++) {
             let on = i === 1 || (i >= 4 && i <= 6) || i === 8; /* shared shortcuts only (Step3 is not a shortcut in either view) */
             if (i === 0) on = true; /* Step1 = project picker */
