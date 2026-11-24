@@ -5019,29 +5019,31 @@ static inline uint32_t note_audio_reverse_cmp_tick(const note_t *n, const clip_t
 }
 
 #if SEQ_NB_MAX > 1
-/* The sections a note may play in, into out[]; returns how many. Its start can
- * move up to half a step either way under quantize and audio reverse plays it
- * from its end, so the span runs from a step before the start to a step past
- * the end. A note in the top half step rounds to step 0, where quantize can
- * pull it anywhere: it is listed everywhere. With audio reverse an end past
- * the loop window plays on the window's last tick, so that section too. */
+/* The sections a note may play in, into out[]; returns how many. Quantize
+ * pulls a note toward its nearest step, and sections begin on a step, so a
+ * note never moves back across a section's start; it can move forward onto
+ * the next one. Audio reverse plays it from its end. So the span runs from
+ * its start to a step past its end. A note in the top half step rounds to
+ * step 0, where quantize can pull it anywhere: it is listed everywhere. With
+ * audio reverse an end past the loop window plays on the window's last tick,
+ * so that section too. */
 static int nidx_sections(const note_t *n, uint32_t tps, int arev, uint32_t win_end, uint16_t *out) {
     const int64_t bt = (int64_t)SEQ_NB_STEPS * tps, ext = (int64_t)SEQ_STEPS * tps;
-    int64_t lo = (int64_t)n->tick - (int64_t)tps;
+    int64_t lo = (int64_t)n->tick;
     int64_t hi = (int64_t)n->tick + (int64_t)n->gate + (int64_t)tps;
     int c = 0, k;
     if ((int64_t)n->tick + (int64_t)tps >= ext || hi - lo >= ext) {
         for (k = 0; k < SEQ_NB_MAX; k++) out[k] = (uint16_t)k;
         return SEQ_NB_MAX;
     }
-    int64_t b0 = lo < 0 ? -1 : lo / bt, b1 = hi / bt;
+    int64_t b0 = lo / bt, b1 = hi / bt;
     if (b1 - b0 + 1 >= SEQ_NB_MAX) {
         for (k = 0; k < SEQ_NB_MAX; k++) out[k] = (uint16_t)k;
         return SEQ_NB_MAX;
     }
     for (int64_t b = b0; b <= b1; b++)
         out[c++] = (uint16_t)(((b % SEQ_NB_MAX) + SEQ_NB_MAX) % SEQ_NB_MAX);
-    if (arev && win_end > 0 && (hi + 1 >= (int64_t)win_end || lo < 0)) {
+    if (arev && win_end > 0 && hi + 1 >= (int64_t)win_end) {
         uint16_t eb = (uint16_t)(((int64_t)win_end - 1) / bt % SEQ_NB_MAX);
         for (k = 0; k < c && out[k] != eb; k++) ;
         if (k == c) out[c++] = eb;
@@ -5093,7 +5095,13 @@ static inline const uint16_t *nidx_for(seq8_instance_t *inst, seq8_track_t *tr, 
     if (b >= SEQ_NB_MAX) return NULL;
     *n_out = (uint16_t)(x->start[b + 1] - x->start[b]);
 #ifdef SEQ_NB_VERIFY
-    /* tests: every note a whole scan would match must be in the list */
+    /* tests: the list keeps the notes' order (two on one tick play in it),
+     * and every note a whole scan would match is in it */
+    for (uint16_t k = 1; k < *n_out; k++)
+        if (x->idx[x->start[b] + k - 1] >= x->idx[x->start[b] + k]) {
+            fprintf(stderr, "SEQ_NB_VERIFY: section %u out of order at %u\n", (unsigned)b, (unsigned)k);
+            abort();
+        }
     for (uint16_t i = 0; i < cl->note_count; i++) {
         const note_t *n = &cl->notes[i];
         if (!n->active || note_audio_reverse_cmp_tick(n, cl, tr->pfx.quantize) != cct) continue;
