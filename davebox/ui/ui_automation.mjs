@@ -1294,6 +1294,7 @@ export function automationPollWarnings() {
     lastFlags = null;
     if (!f) return null;
     if (f.dropped) console.log('[dbx] automation queue overflowed — a staged value was dropped');
+    if (f.owner > 8) return ['Already automated', 'by the song'];   /* a song lane holds it */
     if (f.owner > 0) { console.log('[auto] write REFUSED — target owned by track ' + f.owner); return ['Already automated', 'by track ' + f.owner]; }
     if (f.full) {
         /* ON THE SCREEN, not the log (Josh, 2026-09-05: "a lot of automation
@@ -1614,7 +1615,33 @@ export function automationNeedsPrev(slot, fullKey) {
     return !(g && g.rest);
 }
 
+/* SONG LANES: a parameter no track owns — a bus's (Master / Send FX, a Move
+ * bus insert) — is automated by the song. While it plays with Record on, a
+ * turn is a point where the song is; stopped, the turn is where the parameter
+ * rests, which is what the song gives back when it stops. */
+const SONG_LANE_TARGET = /^\d+:(master_fx:|send_fx:[ab]:|move_fx:\d+:)/;
+const songLaneRested = new Set();
+export function automationSongLaneEdit(slot, fullKey, wire, prevWire) {
+    const target = targetOf(slot, fullKey);
+    if (!SONG_LANE_TARGET.test(target)) return false;
+    const [comp, key] = splitFullKey(fullKey);
+    const norm = normValue(slot, comp, key, wire);
+    if (!songLaneRested.has(target)) {
+        songLaneRested.add(target);
+        queueSet('song_pa_rest', target + ' ' + normValue(slot, comp, key, prevWire));
+    }
+    if (S.playing && S.song.run && S.song.rec) {
+        queueSet('song_pa_rec', target + ' ' + norm, 'song_pa_rec ' + target);
+        automationNoteWrite();
+    } else if (!S.playing) {
+        queueSet('song_pa_rest', target + ' ' + norm + ' 1', 'song_pa_rest ' + target);
+    }
+    return true;
+}
+
 export function automationParamEdit(track, clip, slot, fullKey, wire, prevWire) {
+    /* No track: a bus. Its automation is the song's. */
+    if (track < 0) { automationSongLaneEdit(slot, fullKey, wire, prevWire); return; }
     const target = targetOf(slot, fullKey);
     const [comp, key] = splitFullKey(fullKey);
     const g = gestureFor(target, track, clip, true);

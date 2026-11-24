@@ -66,7 +66,7 @@ import { computePadNoteMap } from './ui_drummodel.mjs';
 import { forceRedraw, effectiveClip } from './ui_leds.mjs';
 import { automationParamEdit, automationNeedsPrev, automationParamTouch, automationStateFor, automationToggleActive,
          automationClearKey, automationEntriesFor, automationFxMoved, automationAddLane,
-         automationIsParam, autoShiftHint, heldStepHints, automationTargetLabel } from './ui_automation.mjs';
+         automationIsParam, autoShiftHint, heldStepHints, automationTargetLabel, automationSongLaneEdit } from './ui_automation.mjs';
 import { fontPrint4x5 } from './ui_fonts_pp.mjs';
 import { autoBankRestoreMenu, autoBankOpenLane, autoLaneFocus, autoHeldValue, autoHoldJumpActive, autoLanePinActive } from './ui_automation_bank.mjs';
 import { setButtonLED } from '/data/UserData/schwung/shared/input_filter.mjs';
@@ -6477,7 +6477,8 @@ function kmKey(leg) { return S.gmac ? legSlot(leg) + '/' + leg.comp : leg.comp; 
 /* LIVE ONLY: the global macros record nothing (2026-11-22) — every
  * automation edit on the macro path goes through here. */
 function macAutoEdit(t, clip, slot, fullKey, wire, prevWire) {
-    if (S.gmac) return;
+    /* the global page: a leg on a bus records into the song (no track owns it) */
+    if (S.gmac) { automationSongLaneEdit(slot, fullKey, wire, prevWire); return; }
     automationParamEdit(t, clip, slot, fullKey, wire, prevWire);
 }
 /* The track's eight targets; an unseeded track reads as empty (tick migrates). */
@@ -6684,7 +6685,7 @@ function legWriteNorm(t, leg, f, cell, prev, knob) {
     const nv = clampValue(cell, cell.min + f * (cell.max - cell.min));
     if (nv == null || nv === prev) return nv;
     queueWrite(leg.key, commitString(cell, nv), leg.comp, legSlot(leg));
-    macAutoEdit(t, effectiveClip(t), S.slot, macroFullKey(leg),
+    macAutoEdit(t, effectiveClip(t), legSlot(leg), macroFullKey(leg),
                 commitString(cell, nv), prev == null ? '' : commitString(cell, prev));
     return nv;
 }
@@ -7630,7 +7631,7 @@ function macroTick() {
         /* The ONE owner of what a knob edit means — record, lock, override —
          * is ui_automation; a macro is its target, so it goes there exactly as
          * an editor knob does (held step = a lock, Record = a take). */
-        macAutoEdit(S.track, effectiveClip(S.track), S.slot, macroFullKey(m), wire, prevWire);
+        macAutoEdit(S.track, effectiveClip(S.track), legSlot(m), macroFullKey(m), wire, prevWire);
         S.dirty = true;
     }
     S.macReadsThisTick = reads;

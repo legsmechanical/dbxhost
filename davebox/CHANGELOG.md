@@ -27,6 +27,8 @@ the section into a versioned heading at release time.
 - **Unique song sections**: hold a step, hold [Shift] and press a side button to give a section its
   own copies of its clips, repeated to its length. Tap a pad to edit them in Track View.
 - Undo of a clip or row clear now restarts the clip if the clear stopped it.
+- **Song lanes**: Master FX, Send FX and Move bus insert moves, and global macros on those buses, can
+  be recorded into the song with [Record] on in Song Mode. Listed and cleared from the Song menu.
 - **Recording into the song**: recording while the song plays changes only the sections you record
   in. A note held over a section change stays one note.
 - **Leave the song and come back**: launching or stopping a clip by hand ends the song while the

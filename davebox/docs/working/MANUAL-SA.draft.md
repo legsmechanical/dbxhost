@@ -2754,6 +2754,15 @@ Press [Shift] + [Note/Session] from either view's overview to open it. Press [No
 - A song holds up to 512 recorded changes. Past that, the screen says so and your presses still mute, unrecorded.
 - [Delete] + [Mute] in Song Mode clears the recorded mutes and solos after a confirm. With none recorded it clears every mute and solo, as usual.
 
+**Recording master and send effects (song lanes)**
+
+- No track owns the Master FX, the Send FX or a Move bus's inserts, so their automation belongs to the song.
+- With the song playing and [Record] on in Song Mode, turn a knob in one of those editors, or a global macro whose target is on one of those buses. The move is recorded into the song at that spot and plays back on later passes.
+- Song lanes play only while the song plays. When it stops, each parameter goes back to where it rests: turn the knob while stopped to set that.
+- They move with their sections, and a deleted section takes its part of them.
+- [Shift] + jog click in Song Mode opens the Song menu. Song Lanes lists them with their point counts. Click one to clear it, or Clear All Lanes, after a confirm.
+- A parameter a song lane records cannot be automated by a track, and the reverse; the screen says which owns it.
+
 **Looping part of the song**
 
 - Hold [Loop], tap the first section and then the last, and release. One tap loops that one section. Playback then wraps from the end of the range to its start.

@@ -378,15 +378,52 @@ export function songModalUp() {
     return !!(S.songMenu || S.songConfirm);
 }
 
+/* ---- the Song menu (Shift + jog click): Clear Song, and the song lanes ---- */
+
+/* "n|target,count;…" (song_pa) -> [{ target, count }] */
+function readSongLanes() {
+    const txt = host_module_get_param('song_pa');
+    const out = [];
+    if (!txt) return out;
+    const bar = String(txt).indexOf('|');
+    for (const part of String(txt).slice(bar + 1).split(';')) {
+        const comma = part.lastIndexOf(',');
+        if (comma > 0) out.push({ target: part.slice(0, comma), count: parseInt(part.slice(comma + 1), 10) | 0 });
+    }
+    return out;
+}
+
+/* "0:master_fx:fx1:cutoff" -> "MST FX1 CUTOFF" */
+export function songLaneLabel(target) {
+    const f = String(target).split(':').slice(1);
+    let bus = 'BUS';
+    if (f[0] === 'master_fx') { bus = 'MST'; f.shift(); }
+    else if (f[0] === 'send_fx') { bus = 'SN' + String(f[1] || '').toUpperCase(); f.splice(0, 2); }
+    else if (f[0] === 'move_fx') { bus = 'MV' + (f[1] || ''); f.splice(0, 2); }
+    return (bus + ' ' + f.join(' ')).toUpperCase();
+}
+
+function songMenuRows() {
+    const m = S.songMenu;
+    if (m.page === 'lanes') {
+        const rows = m.lanes.map((l) => ({ label: songLaneLabel(l.target), hdr: true, value: String(l.count) }));
+        if (m.lanes.length) rows.push({ label: 'Clear All Lanes', hdr: true });
+        return rows;
+    }
+    return [{ label: 'Clear Song', hdr: true },
+            { label: 'Song Lanes', hdr: true, value: String(m.lanes.length) }];
+}
+
 export function drawSongModal() {
     if (S.songConfirm) {
         const c = S.songConfirm;
         drawSongConfirm(c.title, c.lines, c.sel);
         return;
     }
+    const m = S.songMenu;
     clear_screen();
-    drawKitHeader('SONG');
-    drawKitList([{ label: 'Clear Song', hdr: true }], 0, {});
+    drawKitHeader(m.page === 'lanes' ? 'SONG LANES' : 'SONG');
+    drawKitList(songMenuRows(), m.sel, { emptyMsg: 'RECORD A BUS KNOB' });
 }
 
 export function drawSongScreen() {
@@ -782,7 +819,7 @@ export function songOnCC(d1, d2) {
         return true;
     }
     if (d1 === MoveMainButton && d2 === 127 && S.shiftHeld) {
-        S.songMenu = true;
+        S.songMenu = { page: 'main', sel: 0, lanes: readSongLanes() };
         S.screenDirty = true;
         return true;
     }
@@ -797,11 +834,34 @@ function passesDialog(d1) {
 
 function menuCC(d1, d2) {
     if (passesDialog(d1)) return false;
-    if (d1 === MoveBack) { if (d2 === 0) { S.songMenu = false; S.screenDirty = true; } return true; }
+    const m = S.songMenu;
+    if (d1 === MoveBack) {
+        if (d2 === 0) {
+            if (m.page === 'lanes') { m.page = 'main'; m.sel = 1; }
+            else S.songMenu = false;
+            S.screenDirty = true;
+        }
+        return true;
+    }
+    if (d1 === MoveMainKnob) {
+        const d = decodeDelta(d2), n = songMenuRows().length;
+        if (d && n) { m.sel = Math.max(0, Math.min(n - 1, m.sel + (d > 0 ? 1 : -1))); S.screenDirty = true; }
+        return true;
+    }
     if (d1 === MoveMainButton && d2 === 127) {
-        S.songMenu = false;
-        S.songConfirm = { kind: 'clear', sel: 1, title: 'CLEAR SONG',
-                          lines: ['Remove every section.', 'Scenes and clips stay.'] };
+        if (m.page === 'main') {
+            if (m.sel === 1) { m.page = 'lanes'; m.sel = 0; m.lanes = readSongLanes(); S.screenDirty = true; return true; }
+            S.songMenu = false;
+            S.songConfirm = { kind: 'clear', sel: 1, title: 'CLEAR SONG',
+                              lines: ['Remove every section.', 'Scenes and clips stay.'] };
+        } else if (m.sel < m.lanes.length) {
+            const l = m.lanes[m.sel];
+            S.songConfirm = { kind: 'lane', target: l.target, sel: 1, title: 'CLEAR LANE',
+                              lines: [songLaneLabel(l.target), 'Its recording is lost.'] };
+        } else if (m.lanes.length) {
+            S.songConfirm = { kind: 'lanes', sel: 1, title: 'CLEAR SONG LANES',
+                              lines: ['Remove every song lane.', 'Sections stay.'] };
+        }
         S.screenDirty = true;
     }
     return true;
@@ -820,6 +880,14 @@ function confirmCC(d1, d2) {
         if (c.sel === 0) {
             if (c.kind === 'clear') doClear();
             else if (c.kind === 'delete') doDelete(c.idx);
+            else if (c.kind === 'lane' || c.kind === 'lanes') {
+                host_module_set_param(c.kind === 'lane' ? 'song_pa_del' : 'song_pa_clear', c.kind === 'lane' ? c.target : '1');
+                if (S.songMenu) {
+                    S.songMenu.lanes = c.kind === 'lane' ? S.songMenu.lanes.filter((l) => l.target !== c.target) : [];
+                    S.songMenu.sel = 0;
+                }
+                showActionPopup(c.kind === 'lane' ? 'LANE' : 'SONG LANES', 'CLEARED');
+            }
             else if (c.kind === 'relink') {
                 songWrite('song_link' + c.idx, '1');
                 S.song.sec[c.idx].uniq = 0;

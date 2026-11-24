@@ -1381,6 +1381,27 @@ static int song_set_param(seq8_instance_t *inst, const char *key, const char *va
             song_pa_put(inst, pa_target_id(inst, tg), sec, (uint32_t)tick, (uint16_t)clamp_i(my_atoi(p), 0, PA_VAL_MAX));
         return 1;
     }
+    if (!strcmp(key, "song_pa_rest")) {
+        /* "<target> <val> [1]": where a bus parameter rests (what the song
+         * gives back when it stops). Without the 1 only a first value is kept. */
+        char tg[PA_TARGET_LEN];
+        int n = 0, id, v, move;
+        const char *p = val;
+        while (*p && *p != ' ' && n < PA_TARGET_LEN - 1) tg[n++] = *p++;
+        tg[n] = '\0';
+        while (*p == ' ') p++;
+        v = clamp_i(song_parse_num(&p), 0, PA_VAL_MAX);
+        while (*p == ' ') p++;
+        move = *p == '1';
+        id = pa_target_id(inst, tg);
+        if (id < 0 || v < 0) return 1;
+        if (!move && ((inst->pa_knob_valid >> id) & 1u)) return 1;
+        if (((inst->pa_knob_valid >> id) & 1u) && inst->pa_knob[id] == (uint16_t)v) return 1;
+        inst->pa_knob[id] = (uint16_t)v;
+        inst->pa_knob_valid |= 1ull << id;
+        pa_mark_dirty(inst);
+        return 1;
+    }
     if (!strcmp(key, "song_pa_del")) {
         song_pa_lane_t *l = song_pa_find(s, pa_target_lookup(inst, val));
         if (l) { song_pa_free(inst, l); song_commit(inst, NULL); }

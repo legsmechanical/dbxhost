@@ -10,6 +10,13 @@ globalThis.host_ui_publish = () => false;
 globalThis.host_write_file = (p, t) => { if (/jserr/.test(p)) rig.jsErr = String(t); return true; };
 globalThis.host_ensure_dir = () => true; globalThis.host_remove_dir = () => true;
 globalThis.host_module_set_param = (k, v) => { rig.writes.push([k, String(v)]); };
+/* the automation drain's batched form: "<n>\n" then "<len>\n<text>" per item, key / value pairs */
+globalThis.host_module_set_params = (blob) => {
+    const it = []; let nl = blob.indexOf('\n'); const n = parseInt(blob.slice(0, nl), 10) || 0; let p = nl + 1;
+    for (let i = 0; i < n; i++) { const e = blob.indexOf('\n', p); const len = parseInt(blob.slice(p, e), 10) || 0; p = e + 1; it.push(blob.slice(p, p + len)); p += len; }
+    for (let i = 0; i + 1 < it.length; i += 2) rig.writes.push([it[i], it[i + 1]]);
+    return true;
+};
 globalThis.host_module_get_param = (k) => (k in rig.dsp ? rig.dsp[k] : '');
 globalThis.shadow_get_param = () => ''; globalThis.shadow_set_param = () => 1;
 globalThis.host_vol_block = () => {}; globalThis.host_edit_cc_block = () => {};
