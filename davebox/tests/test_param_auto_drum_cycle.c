@@ -77,7 +77,7 @@ static int play_sequence(hx_t *h, int *seq, int max, int blocks) {
     return n;
 }
 
-static char big[sizeof(((seq8_instance_t *)0)->state_buf) * 2];
+static char big[SEQ8_STATE_MAX * 2];
 static seq8_instance_t *save_reload(hx_t **hp) {
     seq8_instance_t *in = (seq8_instance_t *)(*hp)->inst;
     FILE *fp = fmemopen(big, sizeof(big) - 1, "w");

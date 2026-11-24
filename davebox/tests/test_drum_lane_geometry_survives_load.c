@@ -17,7 +17,7 @@
 #include "harness.h"
 #include <unistd.h>
 
-static char big[sizeof(((seq8_instance_t *)0)->state_buf) * 2];
+static char big[SEQ8_STATE_MAX * 2];
 
 static int serialize(seq8_instance_t *inst) {
     FILE *fp = fmemopen(big, sizeof(big) - 1, "w");
@@ -136,8 +136,8 @@ int main(void) {
     }
     n = serialize(inst);
     printf("  ok   — worst case (8x16x32 empty lanes, all distinct): %d bytes of %d\n",
-           n, (int)sizeof(inst->state_buf));
-    HX_ASSERT(n < (int)sizeof(inst->state_buf) * 3 / 4,
+           n, (int)SEQ8_STATE_MAX);
+    HX_ASSERT(n < (int)SEQ8_STATE_MAX * 3 / 4,
               "the worst case must leave a quarter of state_buf for notes and the rest — "
               "past state_buf the serializer refuses and nothing is saved");
     inst = reload(&h, n);

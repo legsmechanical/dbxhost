@@ -1036,17 +1036,18 @@ static int save_keys_over(const char *p) {
 #define SAVE_PASS_FAILED  (-1)
 #define SAVE_PASS_TOOBIG  (-2)
 static long save_pass(seq8_instance_t *inst, uint64_t *hash) {
-    FILE *fp = fmemopen(inst->state_buf, sizeof(inst->state_buf) - 1, "w");
+    FILE *fp = fmemopen(inst->state_buf, SEQ8_STATE_MAX - 1, "w");
     if (!fp) return SAVE_PASS_FAILED;
     seq8_serialize_body(inst, fp, 1);
     long pos = ftell(fp);
     fclose(fp);
     if (pos < 0) return SAVE_PASS_FAILED;
-    if (pos >= (long)(sizeof(inst->state_buf) - 1)) {
+    if (pos >= (long)(SEQ8_STATE_MAX - 1)) {
         __atomic_store_n(&inst->save_over_keys, 0, __ATOMIC_RELAXED);
         return SAVE_PASS_TOOBIG;
     }
     inst->state_buf[pos] = '\0';
+    state_buf_lock(inst, (size_t)pos);    /* before the SPI thread reads a chunk */
     if (save_keys_over(inst->state_buf)) {
         __atomic_store_n(&inst->save_over_keys, 1, __ATOMIC_RELAXED);
         return SAVE_PASS_TOOBIG;
@@ -1091,7 +1092,7 @@ static void save_worker_poll(seq8_instance_t *inst) {
                 char m[96];
                 snprintf(m, sizeof(m),
                          "state_chunk: serialization exceeded state_buf (over %u bytes); refusing",
-                         (unsigned)(sizeof(inst->state_buf) - 1));
+                         (unsigned)(SEQ8_STATE_MAX - 1));
                 seq8_ilog(inst, m);
             }
             inst->save_ready_epoch = ep;
@@ -1128,21 +1129,21 @@ static int state_chunk_inline(seq8_instance_t *inst) {
     g_save_test_inline++;
 #endif
     inst->state_snap_len = 0;
-    FILE *_fp = fmemopen(inst->state_buf, sizeof(inst->state_buf) - 1, "w");
+    FILE *_fp = fmemopen(inst->state_buf, SEQ8_STATE_MAX - 1, "w");
     if (!_fp) return SAVE_CK_NONE;
     seq8_do_serialize(inst, _fp);
     long _pos = ftell(_fp);
     fclose(_fp);
     {
         int _over = 0;
-        if (_pos > 0 && _pos < (long)(sizeof(inst->state_buf) - 1)) {
+        if (_pos > 0 && _pos < (long)(SEQ8_STATE_MAX - 1)) {
             inst->state_buf[_pos] = '\0';
             _over = save_keys_over(inst->state_buf);
         }
         inst->save_over_keys = (uint8_t)_over;
-        if (_over) _pos = (long)(sizeof(inst->state_buf) - 1);
+        if (_over) _pos = (long)(SEQ8_STATE_MAX - 1);
     }
-    if (_pos < 0 || _pos >= (long)(sizeof(inst->state_buf) - 1)) {
+    if (_pos < 0 || _pos >= (long)(SEQ8_STATE_MAX - 1)) {
         /* Refuse rather than serve a prefix: a cut blob loads as a
          * silently smaller project. state_dirty stays set — nothing was
          * saved — and save_refused tells JS WHY chunk 0 came back empty,
@@ -1155,7 +1156,7 @@ static int state_chunk_inline(seq8_instance_t *inst) {
             char _m[96];
             snprintf(_m, sizeof(_m),
                      "state_chunk: serialization exceeded state_buf (over %u bytes); refusing",
-                     (unsigned)(sizeof(inst->state_buf) - 1));
+                     (unsigned)(SEQ8_STATE_MAX - 1));
             seq8_ilog(inst, _m);
         }
         inst->save_refused = 1;

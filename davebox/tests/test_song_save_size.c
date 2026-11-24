@@ -28,7 +28,7 @@ int main(void) {
     long n = ftell(fp);
     fclose(fp);
     HX_ASSERT(n > (long)(1u << 20), "the fixture must be past the OLD 1 MB limit to test the new one");
-    HX_ASSERT(n < (long)sizeof(inst->state_buf) - 1, "a realistic full song does not fit");
+    HX_ASSERT(n < (long)SEQ8_STATE_MAX - 1, "a realistic full song does not fit");
     big[n] = '\0';
     HX_ASSERT(!save_keys_over(big), "it is over the key limit");
     printf("  full song: %ld bytes\n", n);

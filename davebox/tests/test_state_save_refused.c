@@ -111,7 +111,7 @@ int main(void) {
     char part[65536];
 
     /* The size canary: the limit this change raised. */
-    HX_ASSERT(sizeof(((seq8_instance_t *)0)->state_buf) >= (1u << 22), "state_buf is at least 4 MB");
+    HX_ASSERT(SEQ8_STATE_MAX >= (1u << 22), "state_buf is at least 4 MB");
     OK("state_buf is 4 MB");
 
     /* ⭐ Over the limit: refused, SAID so, and the flag is a condition. */

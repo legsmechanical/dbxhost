@@ -2026,7 +2026,11 @@ typedef struct {
      * caps it. 1 MB: a project of dense clips passed the old 256 KB and was
      * refused with nothing on screen. JS's chunk loop bound must cover it. */
     uint8_t save_over_keys;   /* the last refusal: too many keys, not too many bytes */
-    char    state_buf[SEQ8_STATE_MAX];
+    /* Reserved, not resident: only the pages a save has reached take RAM, and
+     * those are locked before the SPI thread reads them (Move has swap). */
+    char   *state_buf;
+    size_t  state_buf_locked;     /* leading bytes locked so far (save worker) */
+    uint8_t state_buf_mapped;     /* munmap, not free */
     uint8_t state_dirty;
     uint32_t state_snap_len;      /* bytes of state_buf held by the current chunked snapshot */
     /* The last chunk-0 serialization did not fit state_buf. A CONDITION, not an
@@ -2731,6 +2735,36 @@ static void snap_pool_shutdown(seq8_instance_t *inst) {
     inst->snap_ring_tail = inst->snap_ring_head;
 }
 
+static int state_buf_init(seq8_instance_t *inst) {
+    void *m = mmap(NULL, SEQ8_STATE_MAX, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, -1, 0);
+    if (m == MAP_FAILED) {
+        inst->state_buf = (char *)calloc(1, SEQ8_STATE_MAX);
+        inst->state_buf_locked = SEQ8_STATE_MAX;
+        return inst->state_buf != NULL;
+    }
+    /* Move runs mlockall(MCL_FUTURE), which has just made all of this resident. */
+    munlock(m, SEQ8_STATE_MAX);
+    madvise(m, SEQ8_STATE_MAX, MADV_DONTNEED);
+    inst->state_buf = (char *)m;
+    inst->state_buf_mapped = 1;
+    return 1;
+}
+
+static void state_buf_lock(seq8_instance_t *inst, size_t n) {
+    long pg = sysconf(_SC_PAGESIZE);
+    if (pg <= 0) pg = 4096;
+    n = (n + (size_t)pg) / (size_t)pg * (size_t)pg;   /* through the terminator's page */
+    if (n > SEQ8_STATE_MAX) n = SEQ8_STATE_MAX;
+    if (n <= inst->state_buf_locked) return;
+    if (mlock(inst->state_buf, n) == 0) inst->state_buf_locked = n;
+}
+
+static void state_buf_free(seq8_instance_t *inst) {
+    if (inst->state_buf_mapped) munmap(inst->state_buf, SEQ8_STATE_MAX);
+    else free(inst->state_buf);
+    inst->state_buf = NULL;
+}
+
 static void lane_pool_refill(seq8_instance_t *inst) {
     at_pool_refill(inst);
     snap_pool_refill(inst);
@@ -2832,6 +2866,7 @@ static void lane_pool_shutdown(seq8_instance_t *inst) {
     lane_feeder_stop(inst);
     at_pool_shutdown(inst);
     snap_pool_shutdown(inst);
+    state_buf_free(inst);
     for (k = inst->lane_ring_tail; k != inst->lane_ring_head; k++)
         free(inst->lane_ring[k & (LANE_RING - 1)]);
     inst->lane_ring_tail = inst->lane_ring_head;
@@ -8499,7 +8534,7 @@ static void *create_instance(const char *module_dir, const char *json_defaults) 
     g_inst = inst;
     inst->offline = json_defaults && strstr(json_defaults, "\"offline\"") != NULL;
     au_init(inst);                 /* audio clips' defaults + the sample loader thread */
-    if (!drum_empty_init() || !at_empty_init()) { au_shutdown(inst); free(inst); g_inst = NULL; return NULL; }
+    if (!drum_empty_init() || !at_empty_init() || !state_buf_init(inst)) { au_shutdown(inst); free(inst); g_inst = NULL; return NULL; }
     lane_pool_init(inst);          /* lazy drum lanes: pre-filled pool + its feeder thread */
     inst->undo_slc_t = inst->redo_slc_t = -1;
     memset(inst->amute_tgt, -1, sizeof inst->amute_tgt);   /* nothing asserted yet */
@@ -10720,12 +10755,12 @@ static int get_param(void *instance, const char *key, char *out, int out_len) {
         }
         save_drop_finished(inst);
         inst->state_snap_len = 0;
-        FILE *_fp = fmemopen(inst->state_buf, sizeof(inst->state_buf) - 1, "w");
+        FILE *_fp = fmemopen(inst->state_buf, SEQ8_STATE_MAX - 1, "w");
         if (_fp) {
             seq8_do_serialize(inst, _fp);
             long _pos = ftell(_fp);
             fclose(_fp);
-            if (_pos >= 0 && _pos < (long)(sizeof(inst->state_buf) - 1)) {
+            if (_pos >= 0 && _pos < (long)(SEQ8_STATE_MAX - 1)) {
                 inst->state_buf[_pos] = '\0';
             } else {
                 /* overflow — fall back to synchronous file write */
@@ -11164,6 +11199,9 @@ static int get_param(void *instance, const char *key, char *out, int out_len) {
     }
     if (!strcmp(key, "snap_rt_allocs")) {
         return snprintf(out, out_len, "%u", inst ? (unsigned)inst->snap_rt_allocs : 0u);
+    }
+    if (!strcmp(key, "state_buf_locked")) {
+        return snprintf(out, out_len, "%zu", inst ? inst->state_buf_locked : (size_t)0);
     }
     if (!strcmp(key, "at_owned")) {
         return snprintf(out, out_len, "%u", inst ? (unsigned)inst->at_owned : 0u);
