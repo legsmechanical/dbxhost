@@ -62,7 +62,7 @@ int main(void) {
         clip_t *cl = &inst->tracks[1].clips[0];
         uint32_t tps = cl->ticks_per_step;
         /* 20 ticks into step 15: rounds to step 16, bar 2's first step */
-        clip_insert_note(cl, 15 * tps + 20, 6, 60, 100);
+        clip_insert_note(cl, 15 * tps + 20, 1, 60, 100);   /* short: its end stays in bar 1 */
         /* filler: one note every step of all 4 bars, pitches 70.. */
         for (int s = 0; s < 64; s++)
             clip_insert_note(cl, (uint32_t)s * tps, 6, (uint8_t)(70 + (s % 8)), 90);
@@ -112,7 +112,7 @@ int main(void) {
         uint32_t tps = cl->ticks_per_step;
         clip_insert_note(cl, 255 * tps + tps / 2 + 2, 6, 61, 100);
         inst->note_epoch++;
-        hx_set_param(h, "t1_quantize", "100");
+        hx_set_param(h, "t1_quantize", "50");    /* step 0's grid is 0: half-way pulls it to mid-clip */
         play(h, 17);
         HX_ASSERT(ons(61) >= 1, "a note in the clip's top half step plays (at step 0)");
         hx_destroy(h);
