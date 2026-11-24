@@ -30,7 +30,7 @@ import { drawSongConfirm } from './ui_dialogs.mjs';
 import { atRestUnderSong, knobPick } from './ui_input_cc.mjs';
 import { _switchActiveTrack } from './ui_editops.mjs';
 import { handoffRecordingToTrack } from './ui_record.mjs';
-import { refreshPerClipBankParams } from './ui_dsp_bridge.mjs';
+import { refreshPerClipBankParams, syncClipsTargeted } from './ui_dsp_bridge.mjs';
 
 export const SONG_MAX_SECTIONS = 64;
 export const SONG_PAGE_SECTIONS = 16;
@@ -100,6 +100,7 @@ export function songPoll(get) {
 /* Recorded mutes: read in every view, because the song plays on outside Song
  * mode and changes what the knobs and the screen show. */
 export function songPollMs(txt) {
+    songSyncHidden();
     if (!txt) return;
     const f = String(txt).split(' ').map((x) => parseInt(x, 10));
     if (f.length !== 4 || f.some((x) => isNaN(x))) return;
@@ -118,6 +119,45 @@ export function songPollMs(txt) {
     }
     invalidateLEDCache();
     forceRedraw();
+}
+
+/* The Session sync never reads a hidden row, so the UI holds what it shows of
+ * one only from here: the clip the active track is on, when that clip or the
+ * song changes. And a row released while stopped moves its track off it in the
+ * engine, which the transport poll reports only while playing. */
+function songSyncHidden() {
+    if (!S.playing) {
+        for (let t = 0; t < 8; t++) {
+            if (S.trackActiveClip[t] < 17) continue;
+            const v = host_module_get_param('t' + t + '_active_clip');
+            if (v === null || v === undefined || v === '') continue;
+            const c = parseInt(v, 10) | 0;
+            if (c !== S.trackActiveClip[t]) {
+                S.trackActiveClip[t] = c;
+                S.lastDspActiveClip[t] = c;
+                refreshPerClipBankParams(t);
+                forceRedraw();
+            }
+        }
+    }
+    const t = S.activeTrack, c = S.trackActiveClip[t];
+    if (c < 17) { S.songHidKey = ''; return; }
+    const key = t + ':' + c + ':' + S.song.rev;
+    if (key === S.songHidKey) return;
+    S.songHidKey = key;
+    songLoadHidden(t, c);
+}
+
+function songLoadHidden(t, c) {
+    if (S.trackPadMode[t] === 1) {       /* its lanes are read through the active clip */
+        S.pendingDrumResync = 2;
+        S.pendingDrumResyncTrack = t;
+        return;
+    }
+    syncClipsTargeted('m ' + t + ' ' + c);
+    const ls = host_module_get_param('t' + t + '_c' + c + '_loop_start');
+    if (ls !== null && ls !== undefined && ls !== '') S.clipLoopStart[t][c] = parseInt(ls, 10) | 0;
+    S.screenDirty = true;
 }
 
 /* The playing position. Read before the echo guard: it is the engine's own,
@@ -519,7 +559,8 @@ function openSectionClip(t, row) {
     handoffRecordingToTrack(t);
     _switchActiveTrack(t);
     refreshPerClipBankParams(t);
-    if (S.trackPadMode[t] === 1) { S.pendingDrumResync = 2; S.pendingDrumResyncTrack = t; }
+    S.songHidKey = t + ':' + clip + ':' + m.rev;
+    songLoadHidden(t, clip);
     songLeave();
     S.sessionView = false;
     invalidateLEDCache();

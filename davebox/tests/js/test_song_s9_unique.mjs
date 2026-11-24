@@ -64,12 +64,23 @@ step('⭐ the chord on a unique section asks, and OK relinks', () => {
 step('⭐ stopped, a lit pad opens that section\'s hidden clip in Track View', () => {
     S.playing = false;
     S.sceneRow = 0;
+    rig.dsp.t3_c17_steps = '0000010000000000'.padEnd(256, '0');
+    rig.dsp.t3_c17_length = '16';
+    rig.dsp.t3_c17_tps = '24';
     note(padFor(3, 2), 100); tick();
     assert(rig.writes.some(([k, v]) => k === 'song_focus' && v === '0 3'), 'no song_focus');
     assert(!S.songView && !S.sessionView, 'not in Track View');
     assert(S.activeTrack === 3 && S.trackActiveClip[3] === 17, 'clip ' + S.trackActiveClip[3]);
     note(padFor(3, 2), 0); tick();
     rig.writes.length = 0;
+    S.trackCurrentPage[3] = 0;
+    stepDown(5); tick(); stepUp(5); tick(3);
+    assert(rig.writes.some(([k]) => k === 't3_c17_step_5_clear'), 'a tap did not reach the hidden clip');
+    rig.writes.length = 0;
+    /* stopped, the engine has moved the track off a released row */
+    rig.dsp.t3_active_clip = '2';
+    song.songPollMs('0 0 0 0');
+    assert(S.trackActiveClip[3] === 2, 'the UI stayed on a released row: ' + S.trackActiveClip[3]);
     chord(); pollN(2);
     assert(S.songView, 'Shift + Note/Session did not return');
 });

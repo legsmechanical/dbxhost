@@ -572,6 +572,7 @@ export const S = {
     songPadsDown: new Set(),
     songLoopHold: null,    /* { a, b, swallow } while Loop is down in Song mode */
     songEditMs: -1e9,
+    songHidKey: '',
     /* Set when a project LOAD changes sessionView: that edge is not the user
      * entering Session View, so it must not release a saved LIVE ARP latch. */
     sessionViewFromLoad: false,
