@@ -899,6 +899,7 @@ static void song_parse(seq8_instance_t *inst, const char *buf) {
             if (s->sec[s->count].uniq) {
                 const uint64_t bit = 1ull << (s->sec[s->count].uniq - 1);
                 if (song_hid_mask(s) & bit) s->sec[s->count].uniq = 0;
+                else hid_row_ensure(inst, s->sec[s->count].uniq - 1);
             }
             s->count++;
             if (*p == ';') p++;

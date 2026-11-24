@@ -1121,7 +1121,7 @@ typedef struct {
 
 typedef struct {
     uint8_t   channel;              /* MIDI channel 0-3 */
-    clip_t    clips[CLIP_SLOTS];
+    clip_t   *clips;                /* CLIP_SLOTS long, inside inst->clip_map */
     uint8_t   active_clip;          /* clip currently active */
     int8_t    queued_clip;          /* next clip to launch at bar boundary (-1 = none) */
     uint16_t  current_step;
@@ -2270,7 +2270,7 @@ typedef struct {
      * itself) — never indexed bare. The voices and rings are the audio
      * thread's; the loader thread owns its pool and is the only one that
      * reads files or frees samples. */
-    au_clip_t   au_store[NUM_TRACKS][CLIP_SLOTS];
+    au_clip_t  (*au_store)[CLIP_SLOTS];       /* NUM_TRACKS long: see hid_storage_init */
     au_track_t  au_trk[NUM_TRACKS];
     rmx_work_t  rmx_w;          /* REMIX scratch (audio thread only) */
     note_t      rmx_sn[NUM_TRACKS][AU_RMX_SN];   /* REMIX: a Slicer clip's remixed notes (au_track_t.rmx_sn_n) */
@@ -2298,7 +2298,7 @@ typedef struct {
     /* STREAMING (seq8_audio.c): the audio thread's side */
     void       *au_streamer;                  /* the streamer thread's own state */
     au_watch_t  au_watch[NUM_TRACKS][AU_VOICES + 1];
-    au_clipw_t  au_clipw[NUM_TRACKS][CLIP_SLOTS];
+    au_clipw_t (*au_clipw)[CLIP_SLOTS];
     uint32_t    au_block;                     /* blocks rendered: a freed chunk waits two */
     uint32_t    au_underruns;                 /* frames a streamed voice found no chunk for */
     void       *au_warper;                    /* WARP: the stretcher thread's state (seq8_audio.c) */
@@ -2334,6 +2334,11 @@ typedef struct {
     uint32_t    snap_ring_head, snap_ring_tail;   /* head: feeder writes; tail: SPI thread */
     drum_snap_blk_t *snap_free;                   /* recycled, SPI thread only */
     uint32_t    snap_rt_allocs;                   /* get_param snap_rt_allocs: no spare, callocd inline */
+    /* Clip storage. The Session rows are always in RAM; a hidden row's pages
+     * are reserved until the row is locked (hid_locked: the feeder keeps a few
+     * spare) and first used (hid_inited, SPI thread). Rows stay ready once made. */
+    clip_t     *clip_map;
+    uint64_t    hid_locked, hid_inited;
     song_t      song;                             /* Song mode: sections, lengths, loop (seq8_song.c) */
 } seq8_instance_t;
 
@@ -2768,8 +2773,100 @@ static void state_buf_free(seq8_instance_t *inst) {
     inst->state_buf = NULL;
 }
 
+/* ---- Hidden rows: reserved until a song needs them ---- */
+#define HID_SPARE_ROWS 2
+static void au_clip_defaults(au_clip_t *cl);
+
+static void *hid_map(size_t n) {
+    void *m = mmap(NULL, n, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, -1, 0);
+    return m == MAP_FAILED ? NULL : m;
+}
+
+/* Page-rounded: only Linux accepts an unaligned address. */
+static void hid_lock_range(void *p, size_t n) {
+    long pg = sysconf(_SC_PAGESIZE);
+    uintptr_t a, b;
+    if (pg <= 0) pg = 4096;
+    a = (uintptr_t)p & ~((uintptr_t)pg - 1);
+    b = ((uintptr_t)p + n + (uintptr_t)pg - 1) & ~((uintptr_t)pg - 1);
+    (void)mlock((void *)a, b - a);
+}
+
+static int hid_storage_init(seq8_instance_t *inst) {
+    const size_t cn = sizeof(clip_t) * NUM_TRACKS * CLIP_SLOTS;
+    const size_t an = sizeof(au_clip_t) * NUM_TRACKS * CLIP_SLOTS;
+    const size_t wn = sizeof(au_clipw_t) * NUM_TRACKS * CLIP_SLOTS;
+    int t;
+    inst->clip_map = (clip_t *)hid_map(cn);
+    inst->au_store = (au_clip_t (*)[CLIP_SLOTS])hid_map(an);
+    inst->au_clipw = (au_clipw_t (*)[CLIP_SLOTS])hid_map(wn);
+    if (!inst->clip_map || !inst->au_store || !inst->au_clipw) return 0;
+    /* Move's mlockall(MCL_FUTURE) has just made all of it resident. */
+    munlock(inst->clip_map, cn);    madvise(inst->clip_map, cn, MADV_DONTNEED);
+    munlock(inst->au_store, an);    madvise(inst->au_store, an, MADV_DONTNEED);
+    munlock(inst->au_clipw, wn);    madvise(inst->au_clipw, wn, MADV_DONTNEED);
+    for (t = 0; t < NUM_TRACKS; t++) {
+        inst->tracks[t].clips = inst->clip_map + (size_t)t * CLIP_SLOTS;
+        hid_lock_range(inst->tracks[t].clips, sizeof(clip_t) * CLIP_HID0);
+        hid_lock_range(inst->au_store[t], sizeof(au_clip_t) * CLIP_HID0);
+        hid_lock_range(inst->au_clipw[t], sizeof(au_clipw_t) * CLIP_HID0);
+    }
+    return 1;
+}
+
+static void hid_storage_free(seq8_instance_t *inst) {
+    if (inst->clip_map) munmap(inst->clip_map, sizeof(clip_t) * NUM_TRACKS * CLIP_SLOTS);
+    if (inst->au_store) munmap(inst->au_store, sizeof(au_clip_t) * NUM_TRACKS * CLIP_SLOTS);
+    if (inst->au_clipw) munmap(inst->au_clipw, sizeof(au_clipw_t) * NUM_TRACKS * CLIP_SLOTS);
+    inst->clip_map = NULL; inst->au_store = NULL; inst->au_clipw = NULL;
+}
+
+/* Any thread: idempotent, so the feeder and the SPI thread may both do it. */
+static void hid_row_lock(seq8_instance_t *inst, int h) {
+    const int c = CLIP_HID0 + h;
+    for (int t = 0; t < NUM_TRACKS; t++) {
+        hid_lock_range(&inst->tracks[t].clips[c], sizeof(clip_t));
+        hid_lock_range(&inst->au_store[t][c], sizeof(au_clip_t));
+        hid_lock_range(&inst->au_clipw[t][c], sizeof(au_clipw_t));
+    }
+    __atomic_fetch_or(&inst->hid_locked, 1ull << h, __ATOMIC_RELEASE);
+}
+
+static inline int hid_row_inited(const seq8_instance_t *inst, int c) {
+    return c < CLIP_HID0 || ((inst->hid_inited >> (c - CLIP_HID0)) & 1u);
+}
+
+/* SPI thread or a load: row h is in RAM and holds defaults at the very least. */
+static void hid_row_ensure(seq8_instance_t *inst, int h) {
+    const uint64_t bit = 1ull << h;
+    if (inst->hid_inited & bit) return;
+    if (!(__atomic_load_n(&inst->hid_locked, __ATOMIC_ACQUIRE) & bit)) hid_row_lock(inst, h);
+    for (int t = 0; t < NUM_TRACKS; t++) {
+        clip_init(&inst->tracks[t].clips[CLIP_HID0 + h]);
+        au_clip_defaults(&inst->au_store[t][CLIP_HID0 + h]);
+    }
+    inst->hid_inited |= bit;
+}
+
+/* Feeder: a song in the project keeps two free rows locked ahead of a claim. */
+static void hid_pool_refill(seq8_instance_t *inst) {
+    uint64_t locked, owned;
+    int spare = 0, h;
+    if (!__atomic_load_n(&inst->song.count, __ATOMIC_RELAXED)) return;
+    locked = __atomic_load_n(&inst->hid_locked, __ATOMIC_ACQUIRE);
+    owned = song_hid_mask(&inst->song);
+    for (h = 0; h < SONG_MAX_SECTIONS; h++)
+        if (((locked & ~owned) >> h) & 1u) spare++;
+    for (h = 0; h < SONG_MAX_SECTIONS && spare < HID_SPARE_ROWS; h++) {
+        if (((locked | owned) >> h) & 1u) continue;
+        hid_row_lock(inst, h);
+        spare++;
+    }
+}
+
 static void lane_pool_refill(seq8_instance_t *inst) {
     at_pool_refill(inst);
+    hid_pool_refill(inst);
     snap_pool_refill(inst);
     for (;;) {
         uint32_t h = inst->lane_ring_head;
@@ -8534,10 +8631,11 @@ static void *create_instance(const char *module_dir, const char *json_defaults) 
 
     seq8_instance_t *inst = (seq8_instance_t *)calloc(1, sizeof(seq8_instance_t));
     if (!inst) return NULL;
+    if (!hid_storage_init(inst)) { hid_storage_free(inst); free(inst); return NULL; }
     g_inst = inst;
     inst->offline = json_defaults && strstr(json_defaults, "\"offline\"") != NULL;
     au_init(inst);                 /* audio clips' defaults + the sample loader thread */
-    if (!drum_empty_init() || !at_empty_init() || !state_buf_init(inst)) { au_shutdown(inst); free(inst); g_inst = NULL; return NULL; }
+    if (!drum_empty_init() || !at_empty_init() || !state_buf_init(inst)) { au_shutdown(inst); hid_storage_free(inst); free(inst); g_inst = NULL; return NULL; }
     lane_pool_init(inst);          /* lazy drum lanes: pre-filled pool + its feeder thread */
     inst->undo_slc_t = inst->redo_slc_t = -1;
     memset(inst->amute_tgt, -1, sizeof inst->amute_tgt);   /* nothing asserted yet */
@@ -8617,7 +8715,7 @@ static void *create_instance(const char *module_dir, const char *json_defaults) 
         inst->tracks[t].pad_octave  = 3;
         inst->tracks[t].transpose   = 0;
         inst->tracks[t].pad_mode    = PAD_MODE_MELODIC_SCALE;
-        for (c = 0; c < CLIP_SLOTS; c++)   /* hidden rows too: claiming one never faults a page in */
+        for (c = 0; c < CLIP_HID0; c++)    /* a hidden row gets its defaults when first used */
             clip_init(&inst->tracks[t].clips[c]);
         drum_track_init(&inst->tracks[t], t);
         pfx_init_defaults(&inst->tracks[t].pfx);
@@ -8728,6 +8826,7 @@ static void destroy_instance(void *instance) {
     { int _t; for (_t = 0; _t < NUM_TRACKS; _t++) drum_clips_free(&inst->tracks[_t]); }
     lane_pool_shutdown(inst);      /* joins the feeder; frees every drum lane */
     au_shutdown(inst);             /* joins the loader; frees every sample */
+    hid_storage_free(inst);
     seq8_ilog(inst, "SEQ8 instance destroyed");
     if (inst->log_fp) fclose(inst->log_fp);
     free(inst);

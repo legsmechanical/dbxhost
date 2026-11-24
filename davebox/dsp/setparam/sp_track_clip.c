@@ -36,6 +36,7 @@ static int sp_track_clip(sp_ctx_t *cx) {
             p++;
         }
         if (!clip_idx_ok(cidx)) return 1;
+        if (cidx >= CLIP_HID0) hid_row_ensure(inst, cidx - CLIP_HID0);
         clip_t *cl = &tr->clips[cidx];
 
         /* tN_cC_ruisel "[lane]": select this clip as the remote-UI snapshot

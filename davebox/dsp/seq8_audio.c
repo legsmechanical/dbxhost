@@ -2624,7 +2624,7 @@ static void au_init(seq8_instance_t *inst) {
     au_loader_t *L = (au_loader_t *)calloc(1, sizeof *L);
     au_abort = 0;
     for (t = 0; t < NUM_TRACKS; t++) {
-        for (c = 0; c < CLIP_SLOTS; c++) au_clip_defaults(&inst->au_store[t][c]);
+        for (c = 0; c < CLIP_HID0; c++) au_clip_defaults(&inst->au_store[t][c]);
         au_slot(inst, t, AU_SLC)->mode = AU_MODE_SLICE;
         memset(&inst->au_trk[t], 0, sizeof inst->au_trk[t]);
         inst->au_trk[t].last_tick = -1;
@@ -3659,6 +3659,7 @@ static void au_track_release(seq8_instance_t *inst, int t) {
     inst->au_trk[t].in_len = inst->au_trk[t].in_ovr = 0;   /* the INPUT bank's defaults */
     if (inst->au_lazy_track == t) { inst->au_lazy_track = inst->au_lazy_clip = -1; inst->au_lazy_state = AU_LAZY_NONE; }
     for (c = 0; c < CLIP_SLOTS; c++) {
+        if (!hid_row_inited(inst, c)) continue;    /* never used: nothing to reset, no page to touch */
         au_clip_t *cl = au_slot(inst, t, c);
         uint32_t gen = cl->gen;
         au_drop(inst, cl->smp);
