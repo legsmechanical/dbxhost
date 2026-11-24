@@ -507,13 +507,15 @@ function drawTrackLane() {
         if (e <= a) return;
         const x = sx(a) + 1, w = Math.max(2, sx(e) - sx(a) - 1), on = i === sel;
         if (on) fill_rect(x, yL, w, 11, 1); else box(x, yL, w, 11);
+        const lbl = 'R' + (i + 1);
+        const labelled = w > textW4(lbl) + 3, clear = labelled ? x + 2 + textW4(lbl) + 2 : x;
+        if (labelled) print4(x + 2, yL + 3, lbl, on ? 0 : 1);
+        /* where a looping region's content repeats — never through its label */
         const cb = contentBars(t, r) * SONG_BAR;
         if (r.loop && cb > 0) for (let p = r.start + cb; p < rgEnd(r); p += cb) {
-            if (p <= a || p >= e) continue;
+            if (p <= a || p >= e || sx(p) <= clear) continue;
             for (let y = yL + 2; y < yL + 10; y += 2) px(sx(p), y, on ? 0 : 1);
         }
-        const lbl = 'R' + (i + 1);
-        if (w > textW4(lbl) + 3) print4(x + 2, yL + 3, lbl, on ? 0 : 1);
     });
     if (sel >= 0 && sel < rg.length) {
         const r = rg[sel], cb = contentBars(t, r);
