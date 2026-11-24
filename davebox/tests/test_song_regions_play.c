@@ -48,7 +48,7 @@ int main(void) {
 
     /* ---- starting inside a play-once region past its content: silent ---- */
     song_cap_reset(h);
-    song_play_from(h, 20);
+    song_play_from(h, 24);                           /* wraps onto the step-8 note if not caught */
     { const uint32_t t0 = song_now(h);
       song_run_to(h, t0 + ST(8));
       HX_ASSERT(song_on_n == 0, "a play-once region played past its content when started inside it"); }
