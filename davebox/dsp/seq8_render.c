@@ -1527,6 +1527,7 @@ mix_click:
 static void render_block(void *instance, int16_t *out_lr, int frames) {
     if (instance) CLIP_VERIFY((seq8_instance_t *)instance, "render");
     render_block_body(instance, out_lr, frames);
+    if (instance) CLIP_VERIFY((seq8_instance_t *)instance, "render end");
     if (instance) {
         rui_live_check((seq8_instance_t *)instance);
         amute_apply((seq8_instance_t *)instance);

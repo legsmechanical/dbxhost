@@ -2018,14 +2018,14 @@ static int sp_track_audio(sp_ctx_t *cx) {
 
     if (!strcmp(sub, "chop")) {
         c = au_arg_clip(&p);                       /* "C [grow]": C a sequencer clip */
-        if (clip_idx_ok(c) && tr->pad_mode == PAD_MODE_SLICER)
+        if (clip_idx_ok(c) && hid_row_inited(inst, c) && tr->pad_mode == PAD_MODE_SLICER)
             au_chop_steps(inst, tidx, c, my_atoi(p) ? 1 : 0);
         return 1;
     }
 
     if (!strcmp(sub, "wipe")) {
         c = au_arg_clip(&p);
-        if (!clip_idx_ok(c) || tr->recording) return 1;
+        if (!clip_idx_ok(c) || !hid_row_inited(inst, c) || tr->recording) return 1;   /* an unused row: nothing to wipe */
         au_wipe_steps(inst, tidx, c);
         return 1;
     }

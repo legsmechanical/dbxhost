@@ -1187,8 +1187,11 @@ static int clip_copy(clip_t *dst, const clip_t *src) {
     void *dext = dst->ext;
     uint16_t dcap = dst->ext ? dst->cap : SEQ_STEPS;
     if (!src->ext && !dext) {             /* the common case: one memcpy, as before */
-        memcpy(dst, src, sizeof *dst);
-        clip_bind(dst);
+        /* Everything after the pointers: a reader on another thread (the
+         * save worker) never sees this clip's pointers on the source. */
+        memcpy((char *)dst + offsetof(clip_t, cond_resp), (const char *)src + offsetof(clip_t, cond_resp),
+               sizeof *dst - offsetof(clip_t, cond_resp));
+        if (!clip_bound_ok(dst)) clip_bind(dst);
         return 1;
     }
     memcpy(dst, src, offsetof(clip_t, grid));  /* settings + notes (not the arrays) */
@@ -7565,6 +7568,25 @@ static void clip_verify_all(seq8_instance_t *inst, const char *where) {
                 }
         }
     }
+    /* the copies held for Undo, Redo and a phrase preview */
+    if (inst->undo_valid)
+        for (int i = 0; i < (int)inst->undo_clip_count; i++)
+            if (!clip_bound_ok(&inst->undo_clips[i])) {
+                fprintf(stderr, "SEQ_CLIP_VERIFY (%s): undo %d arrays not its own\n", where, i); abort();
+            }
+    if (inst->redo_valid)
+        for (int i = 0; i < (int)inst->redo_clip_count; i++)
+            if (!clip_bound_ok(&inst->redo_clips[i])) {
+                fprintf(stderr, "SEQ_CLIP_VERIFY (%s): redo %d arrays not its own\n", where, i); abort();
+            }
+    for (int i = 0; i < (int)inst->aud.n && i < AUD_MAX_LANES; i++)
+        if (!clip_bound_ok(&inst->aud.backup[i])) {
+            fprintf(stderr, "SEQ_CLIP_VERIFY (%s): preview backup %d arrays not its own\n", where, i); abort();
+        }
+    for (int i = 0; i < (int)inst->aud.sn && i < AUD_MAX_LANES; i++)
+        if (!clip_bound_ok(&inst->aud.staged[i])) {
+            fprintf(stderr, "SEQ_CLIP_VERIFY (%s): preview staged %d arrays not its own\n", where, i); abort();
+        }
 }
 #define CLIP_VERIFY(inst, where) clip_verify_all((inst), (where))
 #else
@@ -12236,6 +12258,7 @@ static int get_param(void *instance, const char *key, char *out, int out_len) {
             const char *p = sub + 1;
             while (*p >= '0' && *p <= '9') { cidx = cidx * 10 + (*p - '0'); p++; }
             if (!clip_idx_ok(cidx)) return -1;
+            if (!hid_row_inited(inst, cidx)) return -1;    /* an unused song row: no clip there yet */
             clip_t *cl = &tr->clips[cidx];
 
             if (!strncmp(p, "_step_", 6)) {

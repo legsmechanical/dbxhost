@@ -1443,9 +1443,10 @@ static void song_parse(seq8_instance_t *inst, const char *buf) {
                 r.loop = v[4] != 0; r.row = (uint8_t)v[5];
                 /* the store relies on order and no overlap: anything else is dropped */
                 if (!s->rg_n[t] || song_rg_end(&s->rg[t][s->rg_n[t] - 1]) <= r.start) {
+                    hid_row_ensure(inst, r.row);     /* FIRST: the row's clip is bound before the save
+                                                     * worker can see the row in the store */
                     s->rg[t][s->rg_n[t]++] = r;
                     seen[t] |= 1ull << r.row;
-                    hid_row_ensure(inst, r.row);
                 }
             }
             if (*p == ';') p++;
