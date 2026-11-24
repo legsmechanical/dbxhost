@@ -395,6 +395,7 @@ static int song_job_run(seq8_instance_t *inst, const song_job_t *j) {
     song_t *s = &inst->song;
     song_rg_t r;
     int h;
+    inst->note_epoch++;              /* a job rewrites a hidden clip */
     if (j->kind == SONG_JOB_DONE) return 1;
     if (j->kind == SONG_JOB_FILL) return song_copy_slot(inst, j->t, j->src, (int)j->start);
     if (s->rg_n[j->t] >= SONG_ROWS - 1) { s->job_err = SONG_JOB_FULL; return 1; }

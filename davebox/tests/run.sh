@@ -12,6 +12,9 @@ CC="${CC:-clang}"
 # a race single-threaded code cannot otherwise produce). The logic under test
 # is identical either way; the shipped build has no hook.
 FLAGS="-std=c11 -D_GNU_SOURCE -DSEQ8_TESTING -Idsp -Itests/harness -Wall -Wno-unused-function -g"
+# DBX_EXTRA_CFLAGS: e.g. "-DSEQ_NB_STEPS=16 -DSEQ_NB_VERIFY" runs every test with
+# the note index split into 1-bar sections, checked against a whole scan.
+FLAGS="$FLAGS ${DBX_EXTRA_CFLAGS:-}"
 OUT="/tmp/davebox-tests"
 mkdir -p "$OUT"
 

@@ -808,6 +808,35 @@ typedef struct {
     uint8_t  pad[2];
 } note_t; /* 12 bytes */
 
+/* Note index by section (long regions). A clip's notes are listed per section
+ * of SEQ_NB_STEPS steps, so a tick checks only the notes that could play in
+ * its own section instead of the whole list. Built for the clip a track is
+ * playing, when it is first needed after any change (note_epoch). A clip that
+ * fits in one section is scanned whole, as before; with the default section
+ * of 256 steps that is every clip today. Tests build with a smaller section
+ * to exercise it. */
+#ifndef SEQ_NB_STEPS
+#define SEQ_NB_STEPS        256
+#endif
+#define SEQ_NB_MAX          (SEQ_STEPS / SEQ_NB_STEPS)
+#define SEQ_NB_CAP          (MAX_NOTES_PER_CLIP * 4)
+#if SEQ_NB_MAX > 1
+typedef struct {
+    const void *cl;              /* the clip it was built for; NULL = none */
+    uint32_t epoch;              /* inst->note_epoch when built */
+    uint32_t win_end;            /* loop window end tick, when audio reverse */
+    uint16_t tps;
+    uint8_t  arev;               /* built with audio reverse on */
+    uint8_t  whole;              /* too many entries: scan the whole list */
+    uint16_t start[SEQ_NB_MAX + 1];
+    uint16_t idx[SEQ_NB_CAP];
+    uint16_t n;                  /* note_count when built: an added note rebuilds it */
+} note_index_t;
+#define NIDX_DROP(tr)       ((tr)->nidx.cl = NULL)
+#else
+#define NIDX_DROP(tr)       ((void)0)
+#endif
+
 /* ------------------------------------------------------------------ */
 /* Per-clip play-effect params (17 fields, ~68 bytes)                  */
 /* Runtime state (events, active_notes, sample_counter, cached_bpm,   */
@@ -1164,6 +1193,9 @@ typedef struct {
      * does not play them again. `due` is the master tick they belong to. */
     struct { uint32_t due; uint16_t ni; uint8_t lane; uint8_t clip; } early_tok[GROOVE_TOK_MAX];
     uint8_t   early_tok_n;
+#if SEQ_NB_MAX > 1
+    note_index_t nidx;            /* notes by section, for the clip playing */
+#endif
     uint8_t   record_armed;         /* 1 = set recording=1 atomically when queued clip launches */
     uint8_t   recording_pending_page; /* 1 = set recording=1 at next bar boundary (global_tick%16==0) */
     uint8_t   recording_adaptive_arm; /* 1 = at recording_pending_page fire, reset playhead to loop_start
@@ -1782,6 +1814,7 @@ typedef struct {
     uint32_t groove_rng;            /* Random's own generator, seeded from the clock: every run differs */
     uint8_t  groove_ahead;          /* while an early pass fires a note: how many ticks ahead of the clock that note belongs */
     uint32_t groove_last_mt;        /* the master tick last scanned; going backwards drops every claim */
+    uint32_t note_epoch;            /* bumped on anything that may change a clip's notes */
     uint64_t swing_step_delay;      /* samples to defer notes in current even step; 0=no defer */
 
     /* Conductor live transposition offset — transient: NOT serialized. Set from
@@ -4985,6 +5018,101 @@ static inline uint32_t note_audio_reverse_cmp_tick(const note_t *n, const clip_t
     return end_tick;
 }
 
+#if SEQ_NB_MAX > 1
+/* The sections a note may play in, into out[]; returns how many. Its start can
+ * move up to half a step either way under quantize and audio reverse plays it
+ * from its end, so the span runs from a step before the start to a step past
+ * the end. A note in the top half step rounds to step 0, where quantize can
+ * pull it anywhere: it is listed everywhere. With audio reverse an end past
+ * the loop window plays on the window's last tick, so that section too. */
+static int nidx_sections(const note_t *n, uint32_t tps, int arev, uint32_t win_end, uint16_t *out) {
+    const int64_t bt = (int64_t)SEQ_NB_STEPS * tps, ext = (int64_t)SEQ_STEPS * tps;
+    int64_t lo = (int64_t)n->tick - (int64_t)tps;
+    int64_t hi = (int64_t)n->tick + (int64_t)n->gate + (int64_t)tps;
+    int c = 0, k;
+    if ((int64_t)n->tick + (int64_t)tps >= ext || hi - lo >= ext) {
+        for (k = 0; k < SEQ_NB_MAX; k++) out[k] = (uint16_t)k;
+        return SEQ_NB_MAX;
+    }
+    int64_t b0 = lo < 0 ? -1 : lo / bt, b1 = hi / bt;
+    if (b1 - b0 + 1 >= SEQ_NB_MAX) {
+        for (k = 0; k < SEQ_NB_MAX; k++) out[k] = (uint16_t)k;
+        return SEQ_NB_MAX;
+    }
+    for (int64_t b = b0; b <= b1; b++)
+        out[c++] = (uint16_t)(((b % SEQ_NB_MAX) + SEQ_NB_MAX) % SEQ_NB_MAX);
+    if (arev && win_end > 0 && (hi + 1 >= (int64_t)win_end || lo < 0)) {
+        uint16_t eb = (uint16_t)(((int64_t)win_end - 1) / bt % SEQ_NB_MAX);
+        for (k = 0; k < c && out[k] != eb; k++) ;
+        if (k == c) out[c++] = eb;
+    }
+    return c;
+}
+
+static void nidx_build(note_index_t *x, const clip_t *cl, uint32_t epoch, int arev, uint32_t win_end) {
+    uint16_t cnt[SEQ_NB_MAX], pos[SEQ_NB_MAX], b[SEQ_NB_MAX + 1];
+    uint32_t tot = 0, tps = cl->ticks_per_step;
+    int i, k, m;
+    memset(cnt, 0, sizeof cnt);
+    for (i = 0; i < (int)cl->note_count; i++) {
+        if (!cl->notes[i].active) continue;
+        m = nidx_sections(&cl->notes[i], tps, arev, win_end, b);
+        for (k = 0; k < m; k++) cnt[b[k]]++;
+        tot += (uint32_t)m;
+    }
+    x->cl = cl; x->epoch = epoch; x->tps = (uint16_t)tps;
+    x->arev = (uint8_t)arev; x->win_end = win_end; x->n = cl->note_count;
+    x->whole = tot > SEQ_NB_CAP;
+    if (x->whole) return;
+    x->start[0] = 0;
+    for (k = 0; k < SEQ_NB_MAX; k++) x->start[k + 1] = (uint16_t)(x->start[k] + cnt[k]);
+    memcpy(pos, x->start, sizeof pos);
+    for (i = 0; i < (int)cl->note_count; i++) {          /* ascending: the order a whole scan plays them */
+        if (!cl->notes[i].active) continue;
+        m = nidx_sections(&cl->notes[i], tps, arev, win_end, b);
+        for (k = 0; k < m; k++) x->idx[pos[b[k]]++] = (uint16_t)i;
+    }
+}
+#endif
+
+/* The notes a track's playing clip may play at clip tick `cct`: a list of
+ * indices into cl->notes, or NULL to scan the whole list. */
+static inline const uint16_t *nidx_for(seq8_instance_t *inst, seq8_track_t *tr, const clip_t *cl,
+                                       uint32_t cct, uint16_t *n_out) {
+#if SEQ_NB_MAX > 1
+    note_index_t *x = &tr->nidx;
+    uint32_t tps = cl->ticks_per_step;
+    if (!tps) return NULL;
+    int arev = cl->playback_audio_reverse ? 1 : 0;
+    uint32_t win_end = arev ? (uint32_t)(cl->loop_start + cl->length) * tps : 0;
+    if (x->cl != cl || x->epoch != inst->note_epoch || x->tps != tps
+            || x->arev != arev || x->win_end != win_end || x->n != cl->note_count)
+        nidx_build(x, cl, inst->note_epoch, arev, win_end);
+    if (x->whole) return NULL;
+    uint32_t b = cct / ((uint32_t)SEQ_NB_STEPS * tps);
+    if (b >= SEQ_NB_MAX) return NULL;
+    *n_out = (uint16_t)(x->start[b + 1] - x->start[b]);
+#ifdef SEQ_NB_VERIFY
+    /* tests: every note a whole scan would match must be in the list */
+    for (uint16_t i = 0; i < cl->note_count; i++) {
+        const note_t *n = &cl->notes[i];
+        if (!n->active || note_audio_reverse_cmp_tick(n, cl, tr->pfx.quantize) != cct) continue;
+        uint16_t k;
+        for (k = 0; k < *n_out && x->idx[x->start[b] + k] != i; k++) ;
+        if (k == *n_out) {
+            fprintf(stderr, "SEQ_NB_VERIFY: note %u (tick %u) missing from section %u at cct %u\n",
+                    (unsigned)i, (unsigned)n->tick, (unsigned)b, (unsigned)cct);
+            abort();
+        }
+    }
+#endif
+    return &x->idx[x->start[b]];
+#else
+    (void)inst; (void)tr; (void)cl; (void)cct; (void)n_out;
+    return NULL;
+#endif
+}
+
 /* Playback cycle length in steps for a given direction + style. Forward and
  * Backward = L. Pingpong Step = 2L-2 (endpoint plays once). Pingpong Audio =
  * 2L (endpoint plays twice, fugue-machine cycle). Returns L for degenerate
@@ -7310,6 +7438,7 @@ static void rec_close_carried(const seq8_instance_t *inst, seq8_track_t *tr, int
  * Must be called BEFORE clip_clear_suppress so suppress_until_wrap is still set. */
 static void finalize_pending_notes(clip_t *cl, seq8_track_t *tr) {
     uint16_t tps = cl->ticks_per_step;
+    NIDX_DROP(tr);                   /* gates change below */
     uint32_t clip_ticks = (uint32_t)cl->length * tps;
     if (clip_ticks == 0) { tr->rec_pending_count = 0; return; }
     /* Window-anchored — see record_note_on. */
@@ -9193,6 +9322,7 @@ static int ext_is_seq_echo(seq8_track_t *tr, uint8_t pitch) {
 static void on_midi(void *instance, const uint8_t *msg, int len, int source) {
     seq8_instance_t *inst = (seq8_instance_t *)instance;
     if (!inst || !msg) return;
+    inst->note_epoch++;              /* a played note may be recorded */
 
     /* ---- System realtime from Move's sequencer ----------------------------
      * The Schwung shim delivers Move's cable-0 realtime to the overtake DSP's

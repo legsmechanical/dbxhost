@@ -1209,8 +1209,12 @@ static void render_block_body(void *instance, int16_t *out_lr, int frames) {
                     groove_pass_t _g;
                     if (!groove_pass(inst, tr, cl, tr->current_step, tr->tick_in_step, _gp, &_g)) continue;
                     uint32_t cct = _g.cct;
-                    uint16_t ni2;
-                    for (ni2 = 0; ni2 < _nn; ni2++) {
+                    uint16_t ni2, _k, _cn = 0;
+                    /* only the notes listed for cct's section (a long clip) */
+                    const uint16_t *_cand = _rmx ? NULL : nidx_for(inst, tr, cl, cct, &_cn);
+                    uint16_t _lim = _cand ? _cn : _nn;
+                    for (_k = 0; _k < _lim; _k++) {
+                        ni2 = _cand ? _cand[_k] : _k;
                         const note_t *n = &_notes[ni2];
                         if (!n->active || (n->suppress_until_wrap && !_g.crossed)) continue;
                         if (note_audio_reverse_cmp_tick(n, cl, tr->pfx.quantize) != cct) continue;

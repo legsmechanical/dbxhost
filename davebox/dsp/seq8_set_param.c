@@ -1285,6 +1285,7 @@ static void launch_clip_track(seq8_instance_t *inst, int tidx, int new_cidx) {
 static void set_param(void *instance, const char *key, const char *val) {
     seq8_instance_t *inst = (seq8_instance_t *)instance;
     if (!inst || !key || !val) return;
+    inst->note_epoch++;              /* any write may change a clip's notes */
 
     /* One dispatch context for the whole call. Globals handlers (dispatched
      * before the tN_ block) read only inst/key/val; tidx/tr/sub are filled in
