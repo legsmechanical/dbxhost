@@ -23,7 +23,7 @@ import { slotIndex, DAVEBOX_HOST_DIR, SLOT_LEVEL_MAX, engineGet, engineGetSlotPa
 import { stripParseWire, stripMidHz } from './ui_strip.mjs';
 import { showActionPopup, showActionPopupFor } from './ui_persistence.mjs';
 import { midiFxLeftOut } from './ui_print.mjs';
-import { NUM_TRACKS, NUM_CLIPS, ACTION_POPUP_MS, PAD_MODE_CONDUCT, PAD_MODE_AUDIO, PAD_MODE_SLICER, padSampled, SCENE_LETTERS } from './ui_constants.mjs';
+import { NUM_TRACKS, NUM_CLIPS, ACTION_POPUP_MS, PAD_MODE_CONDUCT, PAD_MODE_AUDIO, PAD_MODE_SLICER, padSampled, SCENE_LETTERS, clipLetter } from './ui_constants.mjs';
 /* a cycle (ui_resample imports sanitizeName from here): used only inside
  * function bodies */
 import { RS_ERR_TEXT } from './ui_resample.mjs';
@@ -1210,7 +1210,7 @@ function exportTakesFail(...lines) {
     S.pendingMenuAt = 'Export to Ableton';
 }
 
-function takeName(k) { return (k.t + 1) + SCENE_LETTERS[k.c]; }
+function takeName(k) { return (k.t + 1) + clipLetter(k.c); }
 
 /* The card while a take runs: which clip, how far (pct, -1: not yet), and why
  * it records in real time (RS_RT_*). Drawn again only when one changes. */
@@ -1236,8 +1236,8 @@ function pollExportFlatten() {
                 if (ticks === -1) {
                     /* past the cap: the clip itself, or where it and the Conductor's meet */
                     const own = cond ? parseInt(host_module_get_param('export_take_ticks_t' + t + '_c' + c + '_k0'), 10) : -1;
-                    if (own === -1) exportTakesFail((t + 1) + SCENE_LETTERS[c] + ' is longer', 'than 256 bars');
-                    else exportTakesFail((t + 1) + SCENE_LETTERS[c] + ' and its', 'Conductor clip', 'meet past 256 bars');
+                    if (own === -1) exportTakesFail((t + 1) + clipLetter(c) + ' is longer', 'than 256 bars');
+                    else exportTakesFail((t + 1) + clipLetter(c) + ' and its', 'Conductor clip', 'meet past 256 bars');
                     return;
                 }
                 if (!(ticks > 0)) continue;

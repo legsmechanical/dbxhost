@@ -57,7 +57,7 @@
  * unsigned. */
 import * as os from 'os';
 import { S } from './ui_state.mjs';
-import { SCENE_LETTERS } from './ui_constants.mjs';
+import { SCENE_LETTERS, clipLetter } from './ui_constants.mjs';
 import { auInfo, auRead, auMarks, auReadSliceNow, dspAnswer, AU_ERR_TEXT } from './ui_audio.mjs';
 import { showActionPopupFor } from './ui_persistence.mjs';
 import { prefetchKeys, releaseTrackDigests } from './ui_dsp_get.mjs';
@@ -267,7 +267,7 @@ export function auConvertToKit(t, c) {
     } finally { releaseTrackDigests(); }
     if (!pads.length) { showActionPopupFor(2500, 'NO KIT', 'No slices in range'); return null; }
     const kept = pads.slice(0, KIT_PADS);
-    const name = freeName(sanitizeName(S.currentSetName || 'Project') + ' ' + (t + 1) + (SCENE_LETTERS[c] || ''));   /* a Slicer's slot has no letter: the track's */
+    const name = freeName(sanitizeName(S.currentSetName || 'Project') + ' ' + (t + 1) + clipLetter(c));   /* a Slicer's slot has no letter: the track's */
     if (!name) { showActionPopupFor(2500, 'NO KIT', 'No free name'); return null; }
     host_ensure_dir(KIT_PRESETS);
     host_ensure_dir(KIT_SAMPLES);

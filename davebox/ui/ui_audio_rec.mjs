@@ -15,7 +15,7 @@
 import * as os from 'os';
 import { S, noteUndoUnit } from './ui_state.mjs';
 import { showActionPopupFor } from './ui_persistence.mjs';
-import { SCENE_LETTERS } from './ui_constants.mjs';
+import { SCENE_LETTERS, clipLetter } from './ui_constants.mjs';
 import { isAudioTrack, auInfo, auMarkStale, dspAnswer, auSeqClipOf } from './ui_audio.mjs';
 import { sanitizeName } from './ui_export.mjs';
 import { nowMs } from './ui_clock.mjs';
@@ -38,7 +38,7 @@ export const AU_REC_LATENCY = 599;
 
 const POLL_MS = 60;
 
-function clipName(t, c) { return (t + 1) + SCENE_LETTERS[c]; }
+function clipName(t, c) { return (t + 1) + clipLetter(c); }
 
 function freePath(base, dir) {
     for (let n = 1; n <= 99; n++) {

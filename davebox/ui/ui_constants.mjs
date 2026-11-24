@@ -84,6 +84,13 @@ export const TRACK_COLORS     = [Red,    Blue,      BrightGreen, Green,
 export const TRACK_DIM_COLORS = [66,     DarkBlue,  DarkOlive,   86,
                                  DeepWine, 96,        70,          86];
 export const SCENE_LETTERS    = 'ABCDEFGHIJKLMNOP';
+/* A clip slot's name letter: A-P for the Session rows, none for a Slicer's
+ * shared slot (16), and S for a song region's clip (the hidden rows from 17),
+ * which has no Session letter — SCENE_LETTERS[c] read "undefined" there. */
+export function clipLetter(c) {
+    c = c | 0;
+    return c < 16 ? SCENE_LETTERS[c] : c === 16 ? '' : 'S';
+}
 
 /* Move pad rows (bottom-to-top): 68-75 · 76-83 · 84-91 · 92-99 */
 export const TRACK_PAD_BASE   = 68;

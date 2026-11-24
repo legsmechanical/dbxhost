@@ -22,7 +22,7 @@
 import * as os from 'os';
 import { S } from './ui_state.mjs';
 import { showActionPopupFor } from './ui_persistence.mjs';
-import { SCENE_LETTERS, PAD_MODE_AUDIO, rtLines } from './ui_constants.mjs';
+import { SCENE_LETTERS, clipLetter, PAD_MODE_AUDIO, rtLines } from './ui_constants.mjs';
 import { auPick, auUndoClips, dspAnswer } from './ui_audio.mjs';
 /* a cycle through ui_sound: used only inside function bodies */
 import { flattenStart } from './ui_audio_convert.mjs';
@@ -151,7 +151,7 @@ export function openResampleOptions(c) {
     const barsRaw = dspAnswer('resample_bars_' + c);
     if (barsRaw === null) { closeSampleFlow(); showActionPopupFor(2500, 'RESAMPLE FAILED', 'No response', 'Try again'); return; }
     const bars = parseInt(barsRaw, 10) | 0;
-    if (bars <= 0) { closeSampleFlow(); showActionPopupFor(2500, 'NOTHING TO', 'RESAMPLE', 'Scene ' + SCENE_LETTERS[c] + ' is empty'); return; }
+    if (bars <= 0) { closeSampleFlow(); showActionPopupFor(2500, 'NOTHING TO', 'RESAMPLE', 'Scene ' + clipLetter(c) + ' is empty'); return; }
     S.confirmResample = { track: -1, clip: c, bars, warm: false, tail: 0, src: 0, dryOk: false,
                           sel: 3, editing: false };
     S.screenDirty = true;
@@ -166,7 +166,7 @@ function clipInstrument(t) {
     return r === 0 ? 'schwung' : r === 1 ? 'move' : null;
 }
 
-function clipName(t, c) { return (t + 1) + SCENE_LETTERS[c]; }
+function clipName(t, c) { return (t + 1) + clipLetter(c); }
 
 /* Track t's clip c, from Track View (its active clip) or the Session View clip
  * picker (`from`: 'menu' / 'picker' — where Back returns). Refusals up front. */
@@ -262,7 +262,7 @@ export function drawResampleOptions() {
     };
     drawKitHeader(r.flatten ? 'FLATTEN TRACK ' + (r.track + 1)
                 : r.track >= 0 ? (r.bake ? 'BAKE CLIP ' : 'RESAMPLE CLIP ') + clipName(r.track, r.clip)
-                : 'RESAMPLE SCENE ' + SCENE_LETTERS[r.clip], false);
+                : 'RESAMPLE SCENE ' + clipLetter(r.clip), false);
     drawKitList(rows(r).map((n) => all[n]), r.sel);
 }
 
@@ -359,7 +359,7 @@ function startResample() {
     const bpm = (S.bpmMirror > 0 && isFinite(S.bpmMirror)) ? S.bpmMirror : 120;
     const clip = r.track >= 0;
     /* A clip is named as the MIDI export names it (`mngk 3B`); a scene says so. */
-    const what = clip ? clipName(r.track, r.clip) : 'Scene ' + SCENE_LETTERS[r.clip];
+    const what = clip ? clipName(r.track, r.clip) : 'Scene ' + clipLetter(r.clip);
     const base = sanitizeName(S.currentSetName) + ' ' + what + ' ' + r.bars + 'bar ' + Math.round(bpm) + 'bpm';
     /* The directory is the HOST's to create: it hands every level it makes to
      * the user Move runs as. Made here, it would be root's. */

@@ -239,6 +239,19 @@ step('⭐⭐ a Volume touch whose release never arrives is healed from the hardw
     assert(S.metronomeOn === metro, 'a bare Shift + Step ran the shortcut on a stale touch');
 });
 
+step('⭐⭐ Track View overview: a track on a song region shows S under its number, never "undefined"', () => {
+    if (S.songView) chord();
+    const wasSession = S.sessionView;
+    S.sessionView = false;
+    const keep = S.trackActiveClip[2];
+    S.trackActiveClip[2] = 17 + 4;
+    const rows = frame().filter((x) => x.fam === 'Tracks').pop();
+    S.trackActiveClip[2] = keep; S.sessionView = wasSession;
+    assert(rows, 'the overview did not draw its track row');
+    assert(rows.d.rows[2].clip === 'S', 'clip letter ' + JSON.stringify(rows.d.rows[2].clip));
+    assert(rows.d.rows.every((r) => r.clip !== undefined && String(r.clip) !== 'undefined'), JSON.stringify(rows.d.rows.map((r) => r.clip)));
+});
+
 finish('test_song_v2');
 }
 main();

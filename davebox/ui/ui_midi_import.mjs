@@ -50,7 +50,7 @@ import * as os from 'os';
 import * as std from 'std';
 import { S as GS, noteUndoUnit } from './ui_state.mjs';
 import { nowMs } from './ui_clock.mjs';
-import { TPS_VALUES, SCENE_LETTERS, PAD_MODE_DRUM, PAD_MODE_CONDUCT, DRUM_LANES, LED_OFF, fmtRes, padSampled } from './ui_constants.mjs';
+import { TPS_VALUES, SCENE_LETTERS, clipLetter, PAD_MODE_DRUM, PAD_MODE_CONDUCT, DRUM_LANES, LED_OFF, fmtRes, padSampled } from './ui_constants.mjs';
 import { White, VividYellow, Cyan, NeonPink, BrightOrange, NeonGreen, ElectricViolet, BrightRed, Lime } from '/data/UserData/schwung/shared/constants.mjs';
 import { drawDialogYesNoRow } from '/data/UserData/schwung/shared/menu_layout.mjs';
 import { syncClipsTargeted } from './ui_dsp_bridge.mjs';
@@ -665,7 +665,7 @@ function commit() {
         key = 't' + t + '_c' + c + '_import';
         val = melodicImportVal(MI.grid, p.lengthSteps, p.notes, repl);
         count = p.notes.length;
-        where = 'CLIP ' + SCENE_LETTERS[c];
+        where = 'CLIP ' + clipLetter(c);
         GS.pendingDefaultSetParams.push({ key, val });
         /* The clip's automation goes with a melodic load (Josh, 2026-09-23):
          * what plays is exactly the file. Queued behind the load, inside its
@@ -693,7 +693,7 @@ function loadSyncTick() {
     syncClipsTargeted((ls.drum ? 'd ' : 'm ') + ls.t + ' ' + ls.c);
     const landed = ls.drum ? !!GS.drumClipNonEmpty[ls.t][ls.c] : !!GS.clipNonEmpty[ls.t][ls.c];
     if (landed) { loadSync = null; return; }
-    if (ls.wait >= 45) { showActionPopup('LOAD FAILED', 'CLIP ' + SCENE_LETTERS[ls.c]); loadSync = null; }
+    if (ls.wait >= 45) { showActionPopup('LOAD FAILED', 'CLIP ' + clipLetter(ls.c)); loadSync = null; }
 }
 
 /* ---- the confirm ---- */
@@ -1142,7 +1142,7 @@ function drawConfirm() {
     const name = c ? c.name.toUpperCase() : '';
     if (MI.confirm.kind === 'leave') {
         title = 'LEAVE IMPORT';
-        lines = ['LOAD ' + name, MI.drum ? 'INTO THE LANES FIRST?' : 'INTO CLIP ' + SCENE_LETTERS[destClip()] + ' FIRST?'];
+        lines = ['LOAD ' + name, MI.drum ? 'INTO THE LANES FIRST?' : 'INTO CLIP ' + clipLetter(destClip()) + ' FIRST?'];
     } else if (MI.drum) {
         const hit = [...MI.lanes.keys()].filter(l => GS.drumLaneHasNotes[MI.track][l]).map(l => l + 1);
         title = 'LOAD INTO ' + MI.lanes.size + (MI.lanes.size === 1 ? ' LANE' : ' LANES');
@@ -1150,7 +1150,7 @@ function drawConfirm() {
                  hit.length ? 'REPLACES LANE' + (hit.length > 1 ? 'S ' : ' ') + hit.join(', ') : 'THOSE LANES ARE EMPTY'];
     } else {
         const cl = destClip();
-        title = 'LOAD INTO CLIP ' + SCENE_LETTERS[cl];
+        title = 'LOAD INTO CLIP ' + clipLetter(cl);
         lines = [name + ' - ' + p.bars + ' BARS', GS.clipNonEmpty[MI.track][cl] ? 'REPLACES ITS NOTES' : 'THE CLIP IS EMPTY'];
     }
     drawKitMarkHeader(title);

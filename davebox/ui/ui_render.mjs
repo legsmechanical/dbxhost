@@ -33,7 +33,7 @@ import {
     BANKS, BANK_RESPONDER, BANK_OCTAVE, BANK_WHEN, BANK_SOUND, BANK_STEP, BANK_MACROS, BANK_AUTOMATION, BANK_CHORD, BANK_CONFIG,
     INSTR_SCHWUNG, INSTR_MOVE_MAX, INSTR_MIDI_CH, INSTR_TRACK, INSTR_CONDUCT, INSTR_AUDIO, INSTR_SLICER,
     NOTE_KEYS, NUM_CLIPS, NUM_STEPS, NUM_TRACKS, PAD_MODE_CONDUCT, PAD_MODE_DRUM,
-    SCALE_DISPLAY, SCENE_LETTERS, TPS_VALUES, STEP_ITER_LIST,
+    SCALE_DISPLAY, SCENE_LETTERS, clipLetter, TPS_VALUES, STEP_ITER_LIST,
     col4, col5,
     fmtSign, fmtStretch, fmtLen, fmtRes, fmtPct, fmtBool, fmtGateMod,
     fmtArpRate, fmtVelOverride, fmtPlayDir, fmtRevStyle,
@@ -2124,9 +2124,9 @@ function drawOverviewTracks(hints) {
          * where the 5x7 digits are 5, hence the half-pixel nudge to cx */
         if (isActive) {
             fill_rect(cx - 1, OVW_SCENE_Y - 2, 7, 9, 1);
-            ovwPrint(cx, OVW_SCENE_Y, SCENE_LETTERS[ac], 0);
+            ovwPrint(cx, OVW_SCENE_Y, clipLetter(ac), 0);
         } else {
-            ovwPrint(cx, OVW_SCENE_Y, SCENE_LETTERS[ac], 1);
+            ovwPrint(cx, OVW_SCENE_Y, clipLetter(ac), 1);
         }
     }
     drawKitHintRow(MV_FOOTER_Y, hints);
@@ -2148,7 +2148,7 @@ function overviewTrackRows() {
     for (let t = 0; t < NUM_TRACKS; t++) {
         const ac = S.trackActiveClip[t];
         const hasData = S.trackPadMode[t] === PAD_MODE_DRUM ? S.drumClipNonEmpty[t][ac] : S.clipNonEmpty[t][ac];
-        rows.push({ clip: SCENE_LETTERS[ac], has: !!hasData, active: t === S.activeTrack,
+        rows.push({ clip: clipLetter(ac), has: !!hasData, active: t === S.activeTrack,
                     playing: !!(S.trackClipPlaying[t] && hasData), queued: !!((S.trackWillRelaunch[t] || S.trackQueuedClip[t] >= 0) && hasData),
                     muted: !!S.trackMuted[t], soloed: !!S.trackSoloed[t] });
     }

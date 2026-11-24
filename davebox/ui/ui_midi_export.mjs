@@ -24,7 +24,7 @@ import * as os from 'os';
 import { S, conductorTrackIdx } from './ui_state.mjs';
 import { showActionPopup } from './ui_persistence.mjs';
 import { effectiveClip } from './ui_leds.mjs';
-import { SCENE_LETTERS, PAD_MODE_DRUM } from './ui_constants.mjs';
+import { SCENE_LETTERS, clipLetter, PAD_MODE_DRUM } from './ui_constants.mjs';
 import { renderClipNotes, sanitizeName, showStopTransportNotice, EXPORT_STAGING } from './ui_export.mjs';
 import { smfWrite, smfLegalize } from './ui_midifile.mjs';
 import { DAVEBOX_HOST_DIR } from './ui_engine.mjs';
@@ -86,7 +86,7 @@ export function pollPendingMidiExport() {
     const notes = smfLegalize(r.notes, r.span);
     if (!notes.length) { showActionPopup('CLIP EMPTY'); return; }
 
-    const base = sanitizeName(S.currentSetName) + ' ' + (t + 1) + SCENE_LETTERS[c];
+    const base = sanitizeName(S.currentSetName) + ' ' + (t + 1) + clipLetter(c);
     const bpm = parseFloat(host_module_get_param('bpm'));
     const bytes = smfWrite({ name: base, bpm: bpm > 0 && isFinite(bpm) ? bpm : 120,
                              timeSig: { num: 4, den: 4 }, channel: drum ? 9 : 0,

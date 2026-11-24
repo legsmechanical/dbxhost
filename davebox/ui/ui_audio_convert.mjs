@@ -25,7 +25,7 @@
 
 import * as os from 'os';
 import { S } from './ui_state.mjs';
-import { NUM_CLIPS, SCENE_LETTERS, PAD_MODE_DRUM, PAD_MODE_AUDIO, PAD_MODE_SLICER, padSampled, rtLines } from './ui_constants.mjs';
+import { NUM_CLIPS, SCENE_LETTERS, clipLetter, PAD_MODE_DRUM, PAD_MODE_AUDIO, PAD_MODE_SLICER, padSampled, rtLines } from './ui_constants.mjs';
 import { clipHasContent } from './ui_pure.mjs';
 import { hardResetClip } from './ui_editops.mjs';
 import { auPick, auUndoClips, dspAnswer } from './ui_audio.mjs';
@@ -145,7 +145,7 @@ export function auConvertStart(t) {
         if (!clipHasNotes(t, c)) continue;
         const bars = parseInt(dspAnswer('resample_bars_t' + t + '_c' + c), 10) | 0;
         if (bars <= 0) continue;
-        const base = proj + ' ' + (t + 1) + SCENE_LETTERS[c] + ' ' + bars + 'bar ' + bpm + 'bpm';
+        const base = proj + ' ' + (t + 1) + clipLetter(c) + ' ' + bars + 'bar ' + bpm + 'bpm';
         let path = null;
         for (let n = 1; n <= 99 && !path; n++) {
             const p = dir + '/' + base + (n > 1 ? ' ' + n : '') + '.wav';
@@ -171,7 +171,7 @@ function status(cv, line2) {
     cv.line2 = line2;
     cv.shownWhy = S.resampleRtWhy | 0;
     showActionPopupFor(60000, (cv.inPlace ? 'FLATTEN ' : 'TO AUDIO ') + (cv.i + 1) + '/' + cv.list.length,
-                      (cv.t + 1) + SCENE_LETTERS[cv.list[cv.i].c] + (line2 ? ', ' + line2 : ''),
+                      (cv.t + 1) + clipLetter(cv.list[cv.i].c) + (line2 ? ', ' + line2 : ''),
                       ...rtLines(cv.shownWhy), 'Back cancels');
 }
 
