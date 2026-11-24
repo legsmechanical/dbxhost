@@ -1871,6 +1871,9 @@ typedef struct {
     at_auto_t undo_auto_at[UNDO_MAX_CLIPS];
     uint8_t undo_clip_tracks[UNDO_MAX_CLIPS];
     uint8_t undo_clip_indices[UNDO_MAX_CLIPS];
+    uint8_t undo_stopped[UNDO_MAX_CLIPS];   /* this edit stopped that playing clip */
+    uint8_t redo_stopped[UNDO_MAX_CLIPS];
+    uint8_t drum_undo_stopped, drum_redo_stopped;
     uint8_t undo_clip_count;
     uint8_t undo_valid;
     clip_t  redo_clips[UNDO_MAX_CLIPS];
@@ -9467,6 +9470,7 @@ static void undo_begin_single(seq8_instance_t *inst, int t, int c) {
     memcpy(&inst->undo_auto_at[0], at_r(&inst->tracks[t], c), sizeof(at_auto_t));
     au_undo_snap(inst, &inst->undo_au[0], &inst->undo_au_on[0], t, c);
     inst->undo_valid = 1;
+    memset(inst->undo_stopped, 0, sizeof inst->undo_stopped);
     inst->flat_state = 0;            /* a new step: Flatten's goes */
     inst->undo_slc_t = -1;           /* ...and a Slicer's slot, unless this step takes it */
     inst->redo_valid = 0;
@@ -9606,6 +9610,7 @@ static void undo_begin_row(seq8_instance_t *inst, int row_c) {
         au_undo_snap(inst, &inst->undo_au[t], &inst->undo_au_on[t], t, row_c);
     }
     inst->undo_valid = 1;
+    memset(inst->undo_stopped, 0, sizeof inst->undo_stopped);
     inst->flat_state = 0;            /* a new step: Flatten's goes */
     inst->undo_slc_t = -1;           /* ...and a Slicer's slot, unless this step takes it */
     inst->redo_valid = 0;
@@ -9634,6 +9639,7 @@ static void undo_begin_clip_pair(seq8_instance_t *inst, int srcT, int srcC, int 
     memcpy(&inst->undo_auto_at[1], at_r(&inst->tracks[dstT], dstC), sizeof(at_auto_t));
     au_undo_snap(inst, &inst->undo_au[1], &inst->undo_au_on[1], dstT, dstC);
     inst->undo_valid = 1;
+    memset(inst->undo_stopped, 0, sizeof inst->undo_stopped);
     inst->flat_state = 0;            /* a new step: Flatten's goes */
     inst->undo_slc_t = -1;           /* ...and a Slicer's slot, unless this step takes it */
     inst->redo_valid = 0;
@@ -9658,6 +9664,7 @@ static void undo_begin_track_clips(seq8_instance_t *inst, int t, const uint8_t *
         au_undo_snap(inst, &inst->undo_au[i], &inst->undo_au_on[i], t, c);
     }
     inst->undo_valid = 1;
+    memset(inst->undo_stopped, 0, sizeof inst->undo_stopped);
     inst->flat_state = 0;            /* a new step: Flatten's goes */
     inst->undo_slc_t = -1;           /* ...and a Slicer's slot, unless this step takes it */
     inst->redo_valid = 0;
@@ -9702,6 +9709,7 @@ static void undo_begin_row_pair(seq8_instance_t *inst, int srcRow, int dstRow) {
         au_undo_snap(inst, &inst->undo_au[t + NUM_TRACKS], &inst->undo_au_on[t + NUM_TRACKS], t, dstRow);
     }
     inst->undo_valid = 1;
+    memset(inst->undo_stopped, 0, sizeof inst->undo_stopped);
     inst->flat_state = 0;            /* a new step: Flatten's goes */
     inst->undo_slc_t = -1;           /* ...and a Slicer's slot, unless this step takes it */
     inst->redo_valid = 0;
@@ -9770,6 +9778,7 @@ static void undo_begin_drum_clip(seq8_instance_t *inst, int t, int c) {
     }
     pa_undo_capture(inst, inst->drum_undo_pa, &inst->drum_undo_pa_count,
                     &inst->drum_undo_pa_partial, t, c);
+    inst->drum_undo_stopped = 0;
     inst->drum_undo_valid = 1;
     inst->flat_state = 0;            /* a new step: Flatten's goes */
     inst->undo_slc_t = -1;           /* ...and a Slicer's slot, unless this step takes it */
@@ -9808,6 +9817,42 @@ static void apply_clip_restore(seq8_instance_t *inst,
         if (is_active_clip)
             pfx_sync_from_clip(tr);
     }
+}
+
+/* An edit is about to stop clip c of track t because it emptied it. Undo puts
+ * back what the edit took, so it has to know the clip was playing; a clip the
+ * user stopped or started separately is never touched by an undo. */
+static void undo_note_stopped(seq8_instance_t *inst, int t, int c) {
+    const seq8_track_t *tr = &inst->tracks[t];
+    int i;
+    if ((int)tr->active_clip != c || !(tr->clip_playing || tr->will_relaunch)) return;
+    if (inst->drum_undo_valid && inst->drum_undo_track == t && inst->drum_undo_clip == c)
+        inst->drum_undo_stopped = 1;
+    if (!inst->undo_valid) return;
+    for (i = 0; i < (int)inst->undo_clip_count; i++)
+        if (inst->undo_clip_tracks[i] == t && inst->undo_clip_indices[i] == c)
+            inst->undo_stopped[i] = 1;
+}
+
+/* Undo of that edit: the clip plays again (next launch point when running, on
+ * the next Play when stopped). 1 = it was re-armed, so Redo may stop it. */
+static int clip_rearm(seq8_instance_t *inst, int t, int c) {
+    seq8_track_t *tr = &inst->tracks[t];
+    if ((int)tr->active_clip != c || tr->clip_playing || tr->will_relaunch) return 0;
+    if (inst->playing) { if (tr->queued_clip < 0) tr->queued_clip = (int8_t)c; }
+    else tr->will_relaunch = 1;
+    return 1;
+}
+
+/* Redo of that edit: stopped again. */
+static int clip_restop(seq8_instance_t *inst, int t, int c) {
+    seq8_track_t *tr = &inst->tracks[t];
+    if ((int)tr->active_clip != c) return 0;
+    silence_track_notes_v2(inst, tr);
+    tr->clip_playing = 0;
+    tr->will_relaunch = 0;
+    if (tr->queued_clip == c) tr->queued_clip = -1;
+    return 1;
 }
 
 /* ---- Pad-pressure aftertouch automation (at_auto_t) ---- */

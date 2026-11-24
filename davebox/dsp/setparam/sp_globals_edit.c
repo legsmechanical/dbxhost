@@ -397,6 +397,7 @@ static int sp_globals_edit(sp_ctx_t *cx) {
         for (t = 0; t < NUM_TRACKS; t++) {
             seq8_track_t *tr = &inst->tracks[t];
             clip_t *cl = &tr->clips[rowIdx];
+            undo_note_stopped(inst, t, rowIdx);
             for (i = 0; i < SEQ_STEPS; i++) {
                 cl->steps[i] = 0;
                 memset(cl->step_notes[i], 0, 8);
@@ -520,6 +521,7 @@ static int sp_globals_edit(sp_ctx_t *cx) {
                             inst->drum_undo_pa_partial, t, c);
             if ((int)inst->tracks[t].active_clip == c)
                 pfx_sync_from_clip(&inst->tracks[t]);
+            inst->drum_redo_stopped = (uint8_t)(inst->drum_undo_stopped && clip_rearm(inst, t, c));
             inst->drum_undo_valid = 0;
             snprintf(inst->last_restore_info, sizeof(inst->last_restore_info), "d %d %d", t, c);
             rui_touch(inst);
@@ -564,6 +566,7 @@ static int sp_globals_edit(sp_ctx_t *cx) {
             au_undo_restore(inst, &inst->undo_au[i], inst->undo_au_on[i], t, c);
             if ((int)inst->tracks[t].active_clip == c)
                 memset(inst->tracks[t].at_last_sent, 0xFF, AT_MAX_LANES);
+            inst->redo_stopped[i] = (uint8_t)(inst->undo_stopped[i] && clip_rearm(inst, t, c));
         }
         if (inst->undo_slc_t >= 0) au_undo_restore(inst, &inst->undo_slc, 1, inst->undo_slc_t, AU_SLC);
         inst->undo_valid = 0;
@@ -672,6 +675,7 @@ static int sp_globals_edit(sp_ctx_t *cx) {
                             inst->drum_redo_pa_partial, t, c);
             if ((int)inst->tracks[t].active_clip == c)
                 pfx_sync_from_clip(&inst->tracks[t]);
+            inst->drum_undo_stopped = (uint8_t)(inst->drum_redo_stopped && clip_restop(inst, t, c));
             inst->drum_redo_valid = 0;
             snprintf(inst->last_restore_info, sizeof(inst->last_restore_info), "d %d %d", t, c);
             rui_touch(inst);
@@ -712,6 +716,7 @@ static int sp_globals_edit(sp_ctx_t *cx) {
             au_undo_restore(inst, &inst->redo_au[i], inst->redo_au_on[i], t, c);
             if ((int)inst->tracks[t].active_clip == c)
                 memset(inst->tracks[t].at_last_sent, 0xFF, AT_MAX_LANES);
+            inst->undo_stopped[i] = (uint8_t)(inst->redo_stopped[i] && clip_restop(inst, t, c));
         }
         if (inst->redo_slc_t >= 0) au_undo_restore(inst, &inst->redo_slc, 1, inst->redo_slc_t, AU_SLC);
         inst->redo_valid = 0;

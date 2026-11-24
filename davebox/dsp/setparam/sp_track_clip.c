@@ -830,6 +830,7 @@ static int sp_track_clip(sp_ctx_t *cx) {
             /* An Audio clip keeps its sample and settings: only the sequence
              * goes (Shift + Delete, `_hard_reset`, takes the sample too). */
             /* Deactivate track if the cleared clip is active or queued */
+            undo_note_stopped(inst, tidx, cidx);
             if ((int)tr->active_clip == cidx) {
                 silence_track_notes_v2(inst, tr);
                 pfx_sync_from_clip(tr);
@@ -943,6 +944,7 @@ static int sp_track_clip(sp_ctx_t *cx) {
                 lc->occ_dirty = 1;
             }
             if (!keep) {
+                undo_note_stopped(inst, tidx, cidx);
                 silence_track_notes_v2(inst, tr);
                 if (tr->active_clip == (uint8_t)cidx) {
                     tr->clip_playing = 0;
@@ -963,6 +965,7 @@ static int sp_track_clip(sp_ctx_t *cx) {
             drum_clip_t *dc = tr->drum_clips[cidx];
             if (!dc) return 1;
             undo_begin_drum_clip(inst, tidx, cidx);   /* undoable, as drum_clear */
+            undo_note_stopped(inst, tidx, cidx);
             silence_track_notes_v2(inst, tr);
             drum_clip_clips_init(dc);
             for (l = 0; l < DRUM_LANES; l++) {
