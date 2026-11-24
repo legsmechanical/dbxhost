@@ -243,19 +243,35 @@ int main(void) {
     stop(h);
     HX_ASSERT(I->tracks[1].active_clip == 2 && !I->tracks[1].will_relaunch,
               "after the song stopped the track was left on the song's copy");
-    /* an edit on one track does not relaunch the others */
+    /* an edit on one track does not relaunch the others (a relaunch resends
+     * the region's program change: count them) */
     hx_set_param(h, "song_clear", "");
     song_put(h, 1, 0, 0, 64, 1);
     song_put(h, 2, 1, 0, 64, 1);
+    I->tracks[1].clips[CLIP_HID0 + I->song.rg[1][0].row].program = 7;
     song_play_from(h, 0);
     song_run_to(h, song_now(h) + ST(6));
     {
-        const uint32_t o1 = I->tracks[1].song_origin;
+        const int from = hx_stub_event_count();
         hx_set_param(h, "song_ins", "2 48 16");               /* track 2 only, ahead of the playhead */
         song_run_to(h, song_now(h) + ST(4));
-        HX_ASSERT(I->tracks[1].song_origin == o1, "an edit on track 2 relaunched track 1");
+        int pcs = 0;
+        for (int e = from; e < hx_stub_event_count(); e++) {
+            const hx_midi_event *ev = hx_stub_event(e);
+            if (ev->kind != HX_PARAM_SET && (ev->bytes[1] & 0xF0) == 0xC0) pcs++;
+        }
+        HX_ASSERT(pcs == 0, "an edit on track 2 relaunched track 1 (its program change was resent)");
     }
     stop(h);
+    /* the song running out by itself hands the tracks back too */
+    hx_set_param(h, "song_clear", "");
+    I->tracks[1].active_clip = 3;
+    song_put(h, 1, 0, 0, 16, 1);
+    song_play_from(h, 0);
+    { int guard = 4000; while (I->playing && guard--) hx_render(h, 1); }
+    song_flush(h);
+    HX_ASSERT(!I->playing && I->tracks[1].active_clip == 3 && !I->tracks[1].will_relaunch,
+              "after the song's end the track was left on the song's copy");
 
     hx_destroy(h);
     printf("PASS: song regions play at exact ticks\n");
