@@ -67,6 +67,7 @@ step('⭐ stopped, a lit pad opens that section\'s hidden clip in Track View', (
     rig.dsp.t3_c17_steps = '0000010000000000'.padEnd(256, '0');
     rig.dsp.t3_c17_length = '16';
     rig.dsp.t3_c17_tps = '24';
+    rig.dsp.t3_c17_pfx_snapshot = new Array(55).fill('1').join(' ');   /* a real snapshot reaches every per-clip mirror */
     S.trackCurrentPage[3] = 1;            /* left there by a longer clip */
     note(padFor(3, 2), 100); tick();
     assert(S.trackCurrentPage[3] === 0, 'opened on page ' + S.trackCurrentPage[3]);

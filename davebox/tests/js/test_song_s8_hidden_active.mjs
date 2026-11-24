@@ -13,7 +13,7 @@ const C = CLIP_HID0 + 5;
 step('⭐ every per-clip mirror has a place for a hidden row', () => {
     for (const k of ['clipSteps', 'clipNonEmpty', 'clipLength', 'clipLoopStart', 'clipTPS', 'clipPlaybackDir',
                      'clipPlaybackAudioReverse', 'drumClipNonEmpty', 'clipAtHas', 'clipAdaptiveMode',
-                     'clipLengthManuallySet', 'auInfo'])
+                     'clipLengthManuallySet', 'auInfo', 'seqArpStepVel', 'seqArpStepInt', 'seqArpStepLoopLen', 'clipProgram'])
         for (let t = 0; t < 8; t++)
             assert(S[k][t].length === CLIP_SLOTS, k + ' has ' + S[k][t].length);
     assert(S.clipSteps[2][C].length === 256 && S.clipLength[2][C] === 16 && S.clipTPS[2][C] === 24, 'defaults');

@@ -433,16 +433,16 @@ export const S = {
     /* Absolute step velocity 0..127 (0 = off), default 100. Pads write the
      * coarse ARP_VEL_CANON values; Shift+knobs in the step editor write fine. */
     seqArpStepVel: Array.from({length: 8}, () =>
-    Array.from({length: 16}, () => new Array(8).fill(255))),
+    Array.from({length: CLIP_SLOTS}, () => new Array(8).fill(255))),
     tarpStepVel: Array.from({length: 8}, () => new Array(8).fill(255)),
     /* Per-step scale-degree offset (-14..+14) for SEQ ARP (per-clip) and TARP (per-track).
      * Edited via the Arp Steps interval-mode overlay (jog click on bank 4 or 5). */
     seqArpStepInt: Array.from({length: 8}, () =>
-    Array.from({length: 16}, () => new Array(8).fill(0))),
+    Array.from({length: CLIP_SLOTS}, () => new Array(8).fill(0))),
     tarpStepInt: Array.from({length: 8}, () => new Array(8).fill(0)),
     /* Per-pattern step-loop length (1..8, default 8). Governs both step_vel and
      * step_int playback indexing — pattern wraps at this length. */
-    seqArpStepLoopLen: Array.from({length: 8}, () => new Array(16).fill(8)),
+    seqArpStepLoopLen: Array.from({length: 8}, () => new Array(CLIP_SLOTS).fill(8)),
     tarpStepLoopLen:   new Array(8).fill(8),
     /* Arp Steps interval-mode overlay flag — true while the user has clicked
      * jog on bank 4 (SEQ ARP) or 5 (TARP). Auto-clears on next jog turn. */
@@ -848,14 +848,14 @@ export const S = {
     /* Per-Conductor-clip mirrors of the three Conductor banks, indexed
      * [clip][track]. Populated from DSP get_params on sync (Task 2.3); written
      * by the knob handlers (Task 2.4). 16 clips x 8 tracks. */
-    condResp: Array.from({length: 16}, function() { return new Array(8).fill(1); }),  /* responder on/off, default ON */
-    condOct:  Array.from({length: 16}, function() { return new Array(8).fill(0); }),  /* octave offset -4..+4 */
-    condWhen: Array.from({length: 16}, function() { return new Array(8).fill(0); }),  /* 0=Next, 1=Now */
+    condResp: Array.from({length: CLIP_SLOTS}, function() { return new Array(8).fill(1); }),  /* responder on/off, default ON */
+    condOct:  Array.from({length: CLIP_SLOTS}, function() { return new Array(8).fill(0); }),  /* octave offset -4..+4 */
+    condWhen: Array.from({length: CLIP_SLOTS}, function() { return new Array(8).fill(0); }),  /* 0=Next, 1=Now */
     /* CdLk (Conductor Lock) per-clip, indexed [clip]. 0=Off (gate-hold,
      * transposition snaps to zero in note gaps), 1=Lock (sample-and-hold,
      * transposition persists through gaps; only changes on next conductor
      * note). Lives on the Conduct bank (CLIP bank 0) at K6. */
-    condLock: new Array(16).fill(0),
+    condLock: new Array(CLIP_SLOTS).fill(0),
     /* Mirror of the Conductor track's active clip index (which clip's bank
      * values the OLED grid renders). */
     condActiveClip: 0,
@@ -1212,7 +1212,7 @@ export const S = {
     trackMidiVals: Array.from({ length: 8 }, () => ({})),
     /* Per-clip Program / Bank MSB / Bank LSB (-1 = unset), the JS mirror of the
      * DSP's fields (sidecar `cpg`); the DSP sends them on launch. */
-    clipProgram: Array.from({ length: 8 }, () => Array.from({ length: 16 }, () => [-1, -1, -1])),
+    clipProgram: Array.from({ length: 8 }, () => Array.from({ length: CLIP_SLOTS }, () => [-1, -1, -1])),
     /* Pitch bend: latched (Shift + turn) per track — no spring on release; and
      * the spring in flight { track, from, t0 } or null. */
     pbLatched: new Array(8).fill(false),
