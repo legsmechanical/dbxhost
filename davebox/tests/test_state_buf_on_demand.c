@@ -8,6 +8,14 @@ int main(void) {
     seq8_instance_t *I = (seq8_instance_t *)h->inst;
     HX_ASSERT(I->state_buf && I->state_buf_mapped, "the buffer is not a reserved mapping");
 
+    {   /* A real save pass locks what it wrote, before anyone reads it. */
+        uint64_t hash = 0;
+        long n = save_pass(I, &hash);
+        HX_ASSERT(n > 0, "rig: the save pass failed");
+        HX_ASSERT(I->state_buf_locked > (size_t)n, "a save pass left its pages unlocked");
+        HX_ASSERT(I->state_buf_locked < 1024u * 1024u, "a small project locked far more than it used");
+    }
+
     state_buf_lock(I, 10);
     HX_ASSERT(I->state_buf_locked > 0 && I->state_buf_locked < 1024u * 1024u,
               "a small save locked far more than it used");
