@@ -1069,6 +1069,19 @@ typedef struct {
     drum_pfx_params_t pfx_params;
 } drum_rec_snap_lane_t;
 
+/* A drum row's undo image. Only lanes that own data take a block: NULL in a
+ * track that has a clip means "the shared empty lane". */
+typedef struct drum_snap_blk {
+    drum_rec_snap_lane_t  s;
+    struct drum_snap_blk *next;
+} drum_snap_blk_t;
+typedef struct {
+    drum_snap_blk_t *lane[NUM_TRACKS][DRUM_LANES];
+    uint8_t has_clip;   /* bit t: track t had a drum clip on this row */
+    uint8_t failed;     /* bit t: out of memory; a restore leaves track t alone */
+} drum_row_snap_t;
+#define DRUM_SNAP_RING 256   /* power of two */
+
 /* A POST track's notes on their way INTO its MIDI FX module (fx_post), per
  * pitch: when the note-on is due (a swung note is held back as the clip's
  * own effects would hold it), and when its note-off is (its gate). Kept apart
@@ -1925,8 +1938,8 @@ typedef struct {
     uint8_t undo_locked; /* set during scene bake to block individual undo_begin calls */
     uint8_t bake_au_kept; /* the last scene bake's Audio tracks left following the Conductor (bit t) */
     uint32_t bake_seq;    /* scene bakes done: the UI waits for its own before reading bake_au_kept */
-    drum_rec_snap_lane_t drum_row_undo_lanes[2][NUM_TRACKS][DRUM_LANES];
-    drum_rec_snap_lane_t drum_row_redo_lanes[2][NUM_TRACKS][DRUM_LANES];
+    drum_row_snap_t drum_row_undo_lanes[2];
+    drum_row_snap_t drum_row_redo_lanes[2];
 
     /* Global MIDI Looper.
      * State machine: IDLE -> ARMED (waiting for boundary) -> CAPTURING ->
@@ -2308,6 +2321,12 @@ typedef struct {
     struct at_blk *at_all;                        /* every block taken */
     uint32_t    at_owned;                         /* blocks in at_all (diagnostic) */
     uint32_t    at_rt_allocs;                     /* get_param at_rt_allocs: at_take found no spare and callocd inline */
+    /* Drum row undo blocks: the feeder keeps about one spare per owned lane
+     * ready, so a row edit in a real project does not allocate. */
+    drum_snap_blk_t *snap_ring[DRUM_SNAP_RING];
+    uint32_t    snap_ring_head, snap_ring_tail;   /* head: feeder writes; tail: SPI thread */
+    drum_snap_blk_t *snap_free;                   /* recycled, SPI thread only */
+    uint32_t    snap_rt_allocs;                   /* get_param snap_rt_allocs: no spare, callocd inline */
     song_t      song;                             /* Song mode: sections, lengths, loop (seq8_song.c) */
 } seq8_instance_t;
 
@@ -2652,8 +2671,69 @@ static void at_pool_shutdown(seq8_instance_t *inst) {
 
 /* NON-RT, the ring's ONE producer (the feeder thread, or lane_pool_pump when
  * there is no feeder): top the ring up to LANE_SPARE_TARGET. */
+static void snap_pool_refill(seq8_instance_t *inst) {
+    uint32_t want = __atomic_load_n(&inst->lane_owned, __ATOMIC_RELAXED);
+    if (want > DRUM_SNAP_RING - 1) want = DRUM_SNAP_RING - 1;
+    for (;;) {
+        uint32_t h = inst->snap_ring_head;
+        uint32_t t = __atomic_load_n(&inst->snap_ring_tail, __ATOMIC_ACQUIRE);
+        drum_snap_blk_t *b;
+        size_t i;
+        if (h - t >= want) return;
+        b = (drum_snap_blk_t *)calloc(1, sizeof *b);
+        if (!b) return;
+        for (i = 0; i < sizeof *b; i += 4096) ((volatile char *)b)[i] = 0;
+        inst->snap_ring[h & (DRUM_SNAP_RING - 1)] = b;
+        __atomic_store_n(&inst->snap_ring_head, h + 1, __ATOMIC_RELEASE);
+    }
+}
+
+/* SPI thread: recycled, else a spare, else inline (counted). */
+static drum_snap_blk_t *snap_take(seq8_instance_t *inst) {
+    drum_snap_blk_t *b = inst->snap_free;
+    if (b) { inst->snap_free = b->next; b->next = NULL; return b; }
+    {
+        uint32_t t = inst->snap_ring_tail;
+        if (t != __atomic_load_n(&inst->snap_ring_head, __ATOMIC_ACQUIRE)) {
+            b = inst->snap_ring[t & (DRUM_SNAP_RING - 1)];
+            __atomic_store_n(&inst->snap_ring_tail, t + 1, __ATOMIC_RELEASE);
+            return b;
+        }
+    }
+    b = (drum_snap_blk_t *)calloc(1, sizeof *b);
+    if (b) inst->snap_rt_allocs++;
+    return b;
+}
+
+static void snap_row_release(seq8_instance_t *inst, drum_row_snap_t *r) {
+    for (int t = 0; t < NUM_TRACKS; t++)
+        for (int l = 0; l < DRUM_LANES; l++) {
+            drum_snap_blk_t *b = r->lane[t][l];
+            if (!b) continue;
+            b->next = inst->snap_free;
+            inst->snap_free = b;
+            r->lane[t][l] = NULL;
+        }
+    r->has_clip = r->failed = 0;
+}
+
+static void snap_pool_shutdown(seq8_instance_t *inst) {
+    drum_snap_blk_t *b, *n;
+    uint32_t k;
+    for (int i = 0; i < 2; i++) {
+        snap_row_release(inst, &inst->drum_row_undo_lanes[i]);
+        snap_row_release(inst, &inst->drum_row_redo_lanes[i]);
+    }
+    for (b = inst->snap_free; b; b = n) { n = b->next; free(b); }
+    inst->snap_free = NULL;
+    for (k = inst->snap_ring_tail; k != inst->snap_ring_head; k++)
+        free(inst->snap_ring[k & (DRUM_SNAP_RING - 1)]);
+    inst->snap_ring_tail = inst->snap_ring_head;
+}
+
 static void lane_pool_refill(seq8_instance_t *inst) {
     at_pool_refill(inst);
+    snap_pool_refill(inst);
     for (;;) {
         uint32_t h = inst->lane_ring_head;
         uint32_t t = __atomic_load_n(&inst->lane_ring_tail, __ATOMIC_ACQUIRE);
@@ -2751,6 +2831,7 @@ static void lane_pool_shutdown(seq8_instance_t *inst) {
     uint32_t k;
     lane_feeder_stop(inst);
     at_pool_shutdown(inst);
+    snap_pool_shutdown(inst);
     for (k = inst->lane_ring_tail; k != inst->lane_ring_head; k++)
         free(inst->lane_ring[k & (LANE_RING - 1)]);
     inst->lane_ring_tail = inst->lane_ring_head;
@@ -9357,35 +9438,39 @@ static void undo_begin_single(seq8_instance_t *inst, int t, int c) {
     inst->drum_undo_valid = 0;
 }
 
-static void drum_row_snap(seq8_instance_t *inst, int row,
-                          drum_rec_snap_lane_t dst[NUM_TRACKS][DRUM_LANES]) {
+static void drum_snap_from_lane(drum_rec_snap_lane_t *d, const drum_lane_t *lane) {
+    const clip_t *src = &lane->clip;
+    memcpy(d->steps,            src->steps,            SEQ_STEPS);
+    memcpy(d->step_notes,       src->step_notes,       SEQ_STEPS * 8);
+    memcpy(d->step_note_count,  src->step_note_count,  SEQ_STEPS);
+    memcpy(d->step_vel,         src->step_vel,         SEQ_STEPS);
+    memcpy(d->step_gate,        src->step_gate,        SEQ_STEPS * sizeof(uint16_t));
+    memcpy(d->note_tick_offset, src->note_tick_offset, SEQ_STEPS * 8 * sizeof(int16_t));
+    memcpy(d->step_iter,    src->step_iter,    SEQ_STEPS);
+    memcpy(d->step_random,  src->step_random,  SEQ_STEPS);
+    memcpy(d->step_ratchet, src->step_ratchet, SEQ_STEPS);
+    d->length     = src->length;
+    d->ticks_per_step = src->ticks_per_step;
+    d->loop_start = src->loop_start;
+    d->active     = src->active;
+    d->playback_dir = src->playback_dir;
+    d->playback_audio_reverse = src->playback_audio_reverse;
+    d->pfx_params = lane->pfx_params;
+}
+
+static void drum_row_snap(seq8_instance_t *inst, int row, drum_row_snap_t *dst) {
     int t, l;
+    snap_row_release(inst, dst);
     for (t = 0; t < NUM_TRACKS; t++) {
         drum_clip_t *dc = inst->tracks[t].drum_clips[row];
-        if (!dc) {
-            memset(dst[t], 0, sizeof(drum_rec_snap_lane_t) * DRUM_LANES);
-            continue;
-        }
+        if (!dc) continue;
+        dst->has_clip |= (uint8_t)(1u << t);
         for (l = 0; l < DRUM_LANES; l++) {
-            const drum_lane_t *lane = dl_r(dc, l);
-            const clip_t *src = &lane->clip;
-            drum_rec_snap_lane_t *d = &dst[t][l];
-            memcpy(d->steps,            src->steps,            SEQ_STEPS);
-            memcpy(d->step_notes,       src->step_notes,       SEQ_STEPS * 8);
-            memcpy(d->step_note_count,  src->step_note_count,  SEQ_STEPS);
-            memcpy(d->step_vel,         src->step_vel,         SEQ_STEPS);
-            memcpy(d->step_gate,        src->step_gate,        SEQ_STEPS * sizeof(uint16_t));
-            memcpy(d->note_tick_offset, src->note_tick_offset, SEQ_STEPS * 8 * sizeof(int16_t));
-            memcpy(d->step_iter,    src->step_iter,    SEQ_STEPS);
-            memcpy(d->step_random,  src->step_random,  SEQ_STEPS);
-            memcpy(d->step_ratchet, src->step_ratchet, SEQ_STEPS);
-            d->length     = src->length;
-            d->ticks_per_step = src->ticks_per_step;
-            d->loop_start = src->loop_start;
-            d->active     = src->active;
-            d->playback_dir = src->playback_dir;
-            d->playback_audio_reverse = src->playback_audio_reverse;
-            d->pfx_params = lane->pfx_params;
+            if (!dl_owned(dc, l)) continue;      /* NULL = the shared empty lane */
+            drum_snap_blk_t *b = snap_take(inst);
+            if (!b) { dst->failed |= (uint8_t)(1u << t); break; }
+            drum_snap_from_lane(&b->s, dl_r(dc, l));
+            dst->lane[t][l] = b;
         }
     }
 }
@@ -9411,15 +9496,20 @@ static int drum_snap_lane_is_empty(const drum_rec_snap_lane_t *s, int l) {
         && !memcmp(&s->pfx_params, &e->pfx_params, sizeof e->pfx_params);
 }
 
-static void drum_row_restore(seq8_instance_t *inst, int row,
-                             const drum_rec_snap_lane_t src[NUM_TRACKS][DRUM_LANES]) {
+static void drum_row_restore(seq8_instance_t *inst, int row, const drum_row_snap_t *src) {
     int t, l;
+    drum_rec_snap_lane_t empty;
     for (t = 0; t < NUM_TRACKS; t++) {
         drum_clip_t *dc = inst->tracks[t].drum_clips[row];
+        if ((src->failed >> t) & 1u) continue;   /* no image of this track: leave it */
         /* Check if snapshot has any data for this track */
         int has_data = 0;
-        for (l = 0; l < DRUM_LANES; l++)
-            if (src[t][l].active) { has_data = 1; break; }
+        if ((src->has_clip >> t) & 1u)
+            for (l = 0; l < DRUM_LANES; l++)
+                if (src->lane[t][l] ? src->lane[t][l]->s.active : g_drum_empty[l].clip.active) {
+                    has_data = 1;
+                    break;
+                }
         if (!dc && !has_data) continue;
         if (!dc && has_data) {
             dc = drum_clip_new();
@@ -9436,7 +9526,9 @@ static void drum_row_restore(seq8_instance_t *inst, int row,
             continue;
         }
         for (l = 0; l < DRUM_LANES; l++) {
-            const drum_rec_snap_lane_t *s = &src[t][l];
+            const drum_rec_snap_lane_t *s;
+            if (src->lane[t][l]) s = &src->lane[t][l]->s;
+            else { drum_snap_from_lane(&empty, &g_drum_empty[l]); s = &empty; }
             /* A lane still on the shared defaults stays there when the
              * snapshot holds exactly those defaults (the restore would
              * write nothing a reader can tell apart). */
@@ -9483,7 +9575,7 @@ static void undo_begin_row(seq8_instance_t *inst, int row_c) {
     inst->undo_slc_t = -1;           /* ...and a Slicer's slot, unless this step takes it */
     inst->redo_valid = 0;
     inst->drum_undo_valid = 0;
-    drum_row_snap(inst, row_c, inst->drum_row_undo_lanes[0]);
+    drum_row_snap(inst, row_c, &inst->drum_row_undo_lanes[0]);
     inst->drum_row_undo_clips[0] = (uint8_t)row_c;
     inst->drum_row_undo_valid = 1;
     inst->drum_row_redo_valid = 0;
@@ -9579,9 +9671,9 @@ static void undo_begin_row_pair(seq8_instance_t *inst, int srcRow, int dstRow) {
     inst->undo_slc_t = -1;           /* ...and a Slicer's slot, unless this step takes it */
     inst->redo_valid = 0;
     inst->drum_undo_valid = 0;
-    drum_row_snap(inst, dstRow, inst->drum_row_undo_lanes[0]);
+    drum_row_snap(inst, dstRow, &inst->drum_row_undo_lanes[0]);
     inst->drum_row_undo_clips[0] = (uint8_t)dstRow;
-    drum_row_snap(inst, srcRow, inst->drum_row_undo_lanes[1]);
+    drum_row_snap(inst, srcRow, &inst->drum_row_undo_lanes[1]);
     inst->drum_row_undo_clips[1] = (uint8_t)srcRow;
     inst->drum_row_undo_valid = 2;
     inst->drum_row_redo_valid = 0;
@@ -9609,7 +9701,7 @@ static void undo_begin_scene_bake(seq8_instance_t *inst, int clip) {
     inst->undo_slc_t = -1;           /* ...and a Slicer's slot, unless this step takes it */
     inst->redo_valid         = 0;
     inst->drum_undo_valid    = 0;
-    drum_row_snap(inst, clip, inst->drum_row_undo_lanes[0]);
+    drum_row_snap(inst, clip, &inst->drum_row_undo_lanes[0]);
     inst->drum_row_undo_clips[0] = (uint8_t)clip;
     inst->drum_row_undo_valid    = 1;
     inst->drum_row_redo_valid    = 0;
@@ -11069,6 +11161,9 @@ static int get_param(void *instance, const char *key, char *out, int out_len) {
     if (!strcmp(key, "at_rt_allocs")) {
         /* Aftertouch blocks an edit or a load had to calloc inline. */
         return snprintf(out, out_len, "%u", inst ? (unsigned)inst->at_rt_allocs : 0u);
+    }
+    if (!strcmp(key, "snap_rt_allocs")) {
+        return snprintf(out, out_len, "%u", inst ? (unsigned)inst->snap_rt_allocs : 0u);
     }
     if (!strcmp(key, "at_owned")) {
         return snprintf(out, out_len, "%u", inst ? (unsigned)inst->at_owned : 0u);

@@ -572,12 +572,12 @@ static int sp_globals_edit(sp_ctx_t *cx) {
             int _s;
             /* Capture redo */
             for (_s = 0; _s < (int)inst->drum_row_undo_valid; _s++)
-                drum_row_snap(inst, (int)inst->drum_row_undo_clips[_s], inst->drum_row_redo_lanes[_s]);
+                drum_row_snap(inst, (int)inst->drum_row_undo_clips[_s], &inst->drum_row_redo_lanes[_s]);
             memcpy(inst->drum_row_redo_clips, inst->drum_row_undo_clips, inst->drum_row_undo_valid);
             inst->drum_row_redo_valid = inst->drum_row_undo_valid;
             /* Restore */
             for (_s = 0; _s < (int)inst->drum_row_undo_valid; _s++)
-                drum_row_restore(inst, (int)inst->drum_row_undo_clips[_s], inst->drum_row_undo_lanes[_s]);
+                drum_row_restore(inst, (int)inst->drum_row_undo_clips[_s], &inst->drum_row_undo_lanes[_s]);
             inst->drum_row_undo_valid = 0;
         }
         {
@@ -720,12 +720,12 @@ static int sp_globals_edit(sp_ctx_t *cx) {
             int _s;
             /* Capture new undo */
             for (_s = 0; _s < (int)inst->drum_row_redo_valid; _s++)
-                drum_row_snap(inst, (int)inst->drum_row_redo_clips[_s], inst->drum_row_undo_lanes[_s]);
+                drum_row_snap(inst, (int)inst->drum_row_redo_clips[_s], &inst->drum_row_undo_lanes[_s]);
             memcpy(inst->drum_row_undo_clips, inst->drum_row_redo_clips, inst->drum_row_redo_valid);
             inst->drum_row_undo_valid = inst->drum_row_redo_valid;
             /* Restore */
             for (_s = 0; _s < (int)inst->drum_row_redo_valid; _s++)
-                drum_row_restore(inst, (int)inst->drum_row_redo_clips[_s], inst->drum_row_redo_lanes[_s]);
+                drum_row_restore(inst, (int)inst->drum_row_redo_clips[_s], &inst->drum_row_redo_lanes[_s]);
             inst->drum_row_redo_valid = 0;
         }
         {
