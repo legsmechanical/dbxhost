@@ -161,6 +161,17 @@ static void song_ms_remap(seq8_instance_t *inst, const song_edit_t *e) {
 }
 
 static void song_remap_after_edit(seq8_instance_t *inst, const song_edit_t *e) {
+    song_t *s = &inst->song;
+    if (s->job_on && e->kind != SONG_EDIT_LENGTH) {
+        if (e->kind == SONG_EDIT_DELETE && s->job_sec == e->at) {
+            s->drop |= 1ull << s->job_row;    /* what it copied goes */
+            s->job_on = 0;
+            s->uq_err = SONG_UQ_BUSY;
+            s->uq_seq++;
+        } else {
+            s->job_sec = (uint8_t)song_remap_index(s->job_sec, e);
+        }
+    }
     song_remap_loop(&inst->song, e);
     song_remap_run(&inst->song, e);
     song_ms_remap(inst, e);
@@ -201,6 +212,7 @@ static int song_store_delete(seq8_instance_t *inst, int at) {
     song_t *s = &inst->song;
     song_edit_t e;
     if (at < 0 || at >= s->count) return 0;
+    if (s->sec[at].uniq) s->drop |= 1ull << (s->sec[at].uniq - 1);
     memmove(&s->sec[at], &s->sec[at + 1], (size_t)(s->count - at - 1) * sizeof(s->sec[0]));
     s->count--;
     memset(&s->sec[s->count], 0, sizeof(s->sec[0]));
@@ -234,8 +246,11 @@ static int song_store_move(seq8_instance_t *inst, int from, int to) {
 
 static void song_clear_all(seq8_instance_t *inst) {
     uint32_t rev = inst->song.rev;
+    uint64_t drop = song_hid_mask(&inst->song) | inst->song.drop;
+    if (inst->song.job_on) drop |= 1ull << inst->song.job_row;
     memset(&inst->song, 0, sizeof(inst->song));
     inst->song.rev = rev;
+    inst->song.drop = drop;
     song_commit(inst, NULL);
 }
 
@@ -257,9 +272,14 @@ static void song_hid_rows_reset(seq8_instance_t *inst, uint64_t mask) {
     }
 }
 
+static void song_row_release(seq8_instance_t *inst, int h);
+
 static void song_reset(seq8_instance_t *inst) {
     uint32_t rev = inst->song.rev;
-    song_hid_rows_reset(inst, song_hid_mask(&inst->song));
+    uint64_t rows = song_hid_mask(&inst->song) | inst->song.drop;
+    if (inst->song.job_on) rows |= 1ull << inst->song.job_row;
+    for (int h = 0; h < SONG_MAX_SECTIONS; h++)
+        if ((rows >> h) & 1u) song_row_release(inst, h);
     memset(&inst->song, 0, sizeof(inst->song));
     inst->song.rev = rev + 1;
 }
@@ -309,6 +329,7 @@ static void follow_request_start(seq8_instance_t *inst, uint8_t kind);
 static void follow_request_stop(seq8_instance_t *inst);
 static void transport_restart(seq8_instance_t *inst);
 static void track_launch_at(seq8_instance_t *inst, int t, int clip, uint32_t elapsed);
+static int song_cell_clip(const song_section_t *sc, int t);
 
 static int song_section_bars(const seq8_instance_t *inst, int i) {
     const song_section_t *sc = &inst->song.sec[i];
@@ -416,7 +437,7 @@ static void song_enter(seq8_instance_t *inst, int i, int ring_over, uint32_t el_
     s->edge = 0;
     for (t = 0; t < NUM_TRACKS; t++) {
         seq8_track_t *tr = &inst->tracks[t];
-        int clip = sc->cell[t] == SONG_CELL_FOLLOW ? sc->scene : sc->cell[t];
+        const int clip = song_cell_clip(sc, t);
         if (tr->recording) {
             /* The take stays open; what it holds is closed on the clip it
              * was played into. */
@@ -556,6 +577,11 @@ static void song_tick_move(seq8_instance_t *inst) {
 static void song_tick(seq8_instance_t *inst) {
     song_t *s = &inst->song;
     song_tick_move(inst);
+    if (s->swap) {
+        s->swap = 0;
+        if (s->run == SONG_RUNNING && !s->enter)
+            song_enter(inst, s->cur, 1, inst->global_tick - s->sec_start);
+    }
     if (s->run == SONG_RUNNING && !s->enter)
         song_ms_fire(inst, s->cur, inst->global_tick - s->sec_start);
 }
@@ -590,6 +616,353 @@ static void song_play(seq8_instance_t *inst, int i) {
     else ext_transport_start(inst);
 }
 
+/* ---- unique sections --------------------------------------------------- */
+
+/* The Session row a track plays in this section, or -1 for a silent cell. */
+static int song_cell_row(const song_section_t *sc, int t) {
+    if (sc->cell[t] == SONG_CELL_SILENT) return -1;
+    return sc->cell[t] == SONG_CELL_FOLLOW ? sc->scene : sc->cell[t];
+}
+
+/* What the track plays in this section: its hidden row once unique. */
+static int song_cell_clip(const song_section_t *sc, int t) {
+    int row = song_cell_row(sc, t);
+    if (row < 0) return -1;
+    return sc->uniq ? CLIP_HID0 + sc->uniq - 1 : row;
+}
+
+/* A clip's length once unrolled to the section, in its own steps. */
+static uint32_t song_unroll_steps(const clip_t *cl, uint32_t sec_ticks) {
+    const uint32_t tps = cl->ticks_per_step ? cl->ticks_per_step : TICKS_PER_STEP;
+    const uint32_t want = (sec_ticks + tps - 1) / tps;
+    if (cl->playback_dir != 0) return cl->length;      /* non-forward: copied as it is */
+    return want > cl->length ? want : cl->length;
+}
+
+/* The notes the unrolled clip will hold. */
+static uint32_t song_unroll_notes(const clip_t *cl, uint32_t sec_ticks) {
+    const uint32_t tps = cl->ticks_per_step ? cl->ticks_per_step : TICKS_PER_STEP;
+    const uint32_t a = (uint32_t)cl->loop_start * tps, w = (uint32_t)cl->length * tps;
+    const uint32_t end = song_unroll_steps(cl, sec_ticks) * tps;
+    uint32_t n = 0;
+    if (cl->playback_dir != 0 || !w) return cl->note_count;
+    for (uint32_t i = 0; i < cl->note_count; i++) {
+        const note_t *no = &cl->notes[i];
+        if (!no->active || no->tick < a || no->tick >= a + w) continue;
+        const uint8_t it = cl->step_iter[note_step(no->tick, cl->length, (uint16_t)tps)];
+        for (uint32_t k = 0, nt = no->tick - a; nt < end; k++, nt += w)
+            if (!it || (k % (it >> 4)) + 1 == (uint32_t)(it & 15)) n++;
+    }
+    return n;
+}
+
+/* The loop window repeated to the section's length and re-anchored at 0. Each
+ * repeat is a real pass, so an Iter condition is decided here and goes. */
+static void song_unroll_clip(seq8_instance_t *inst, clip_t *cl, uint32_t sec_ticks) {
+    clip_t *o = &inst->song_scratch;
+    const uint32_t tps = cl->ticks_per_step ? cl->ticks_per_step : TICKS_PER_STEP;
+    const uint32_t steps = song_unroll_steps(cl, sec_ticks);
+    uint32_t a, w, end, count = 0;
+    if (cl->playback_dir != 0 || (steps == cl->length && cl->loop_start == 0)) return;
+    memcpy(o, cl, sizeof *o);
+    a = (uint32_t)o->loop_start * tps;
+    w = (uint32_t)o->length * tps;
+    end = steps * tps;
+    if (!w) return;
+    memset(cl->notes, 0, sizeof cl->notes);
+    clip_clear_conds(cl);
+    cl->length = (uint16_t)steps;
+    cl->loop_start = 0;
+    for (uint32_t k = 0; k * w < end; k++) {
+        for (uint32_t i = 0; i < o->note_count && count < MAX_NOTES_PER_CLIP; i++) {
+            const note_t *no = &o->notes[i];
+            if (!no->active || no->tick < a || no->tick >= a + w) continue;
+            const uint32_t nt = no->tick - a + k * w;
+            if (nt >= end) continue;
+            const uint16_t s0 = note_step(no->tick, o->length, (uint16_t)tps);
+            const uint8_t it = o->step_iter[s0];
+            if (it && (k % (it >> 4)) + 1 != (uint32_t)(it & 15)) continue;
+            cl->notes[count] = *no;
+            cl->notes[count].tick = nt;
+            cl->notes[count].suppress_until_wrap = 0;
+            {
+                const uint16_t ns = note_step(nt, cl->length, (uint16_t)tps);
+#define _SU(f) cl->f[ns] = o->f[s0];
+                _SU(step_random) _SU(step_ratchet) _SU(step_xrev) _SU(step_xsemi) _SU(step_xstart) _SU(step_xlen)
+#undef _SU
+            }
+            count++;
+        }
+    }
+    cl->note_count = (uint16_t)count;
+    clip_build_steps_from_notes(cl);
+}
+
+/* Aftertouch and automation repeat with the clip they follow. */
+static uint32_t song_reps(const clip_t *src, uint32_t sec_ticks) {
+    uint32_t steps = song_unroll_steps(src, sec_ticks);
+    if (src->playback_dir != 0 || !src->length) return 1;
+    return (steps + src->length - 1) / src->length;
+}
+
+static void song_unroll_at(at_auto_t *at, uint32_t a, uint32_t w, uint32_t reps, uint32_t end) {
+    for (int l = 0; l < AT_MAX_LANES; l++) {
+        uint16_t t0[AT_MAX_POINTS];
+        uint8_t v0[AT_MAX_POINTS];
+        uint32_t n0 = 0, n = 0;
+        if (at->pitch[l] == AT_LANE_FREE) continue;
+        for (uint32_t i = 0; i < at->count[l]; i++)
+            if (at->ticks[l][i] >= a && at->ticks[l][i] < a + w) { t0[n0] = (uint16_t)(at->ticks[l][i] - a); v0[n0++] = at->vals[l][i]; }
+        for (uint32_t k = 0; k < reps; k++)
+            for (uint32_t i = 0; i < n0 && n < AT_MAX_POINTS; i++) {
+                const uint32_t nt = t0[i] + k * w;
+                if (nt >= end) continue;
+                at->ticks[l][n] = (uint16_t)nt;
+                at->vals[l][n++] = v0[i];
+            }
+        at->count[l] = (uint16_t)n;
+    }
+}
+
+static void song_unroll_pa(seq8_instance_t *inst, int t, int c, uint32_t a, uint32_t w, uint32_t reps, uint32_t end) {
+    pa_lock(inst);
+    pa_write_begin(inst);
+    for (int e = 0; e < PA_MAX_ENTRIES; e++) {
+        pa_entry_t *pe = &inst->pa_entries[e];
+        pa_point_t src[PA_ENTRY_POINTS];
+        uint32_t n0 = 0, n = 0;
+        if (!pe->used || pe->track != t || pe->clip != c) continue;
+        if (pe->loop_len || pe->step_ticks) continue;          /* its own cycle: copied as it is */
+        for (uint32_t i = 0; i < pe->count; i++)
+            if (pe->points[i].tick >= a && pe->points[i].tick < a + w) {
+                src[n0] = pe->points[i];
+                src[n0++].tick = (uint16_t)(pe->points[i].tick - a);
+            }
+        for (uint32_t k = 0; k < reps; k++)
+            for (uint32_t i = 0; i < n0 && n < PA_ENTRY_POINTS; i++) {
+                const uint32_t nt = src[i].tick + k * w;
+                if (nt >= end) continue;
+                pe->points[n] = src[i];
+                pe->points[n++].tick = (uint16_t)nt;
+            }
+        pe->count = (uint16_t)n;
+    }
+    pa_write_end(inst);
+    pa_unlock(inst);
+    pa_mark_dirty(inst);
+}
+
+/* Would this track fit, unrolled? 0 or a SONG_UQ_ reason. Nothing is changed. */
+static int song_uniq_check_clip(const clip_t *cl, uint32_t sec_ticks) {
+    if (song_unroll_steps(cl, sec_ticks) > SEQ_STEPS) return SONG_UQ_LENGTH;
+    if (song_unroll_notes(cl, sec_ticks) > MAX_NOTES_PER_CLIP) return SONG_UQ_NOTES;
+    return SONG_UQ_OK;
+}
+
+static int song_uniq_check(const seq8_instance_t *inst, const song_section_t *sc, uint32_t sec_ticks) {
+    int need = 0, have = 0, err, e;
+    for (e = 0; e < PA_MAX_ENTRIES; e++) if (!inst->pa_entries[e].used) have++;
+    for (int t = 0; t < NUM_TRACKS; t++) {
+        const seq8_track_t *tr = &inst->tracks[t];
+        const int row = song_cell_row(sc, t);
+        uint32_t reps;
+        if (row < 0) continue;
+        if (tr->pad_mode == PAD_MODE_DRUM && tr->drum_clips[row]) {
+            for (int l = 0; l < DRUM_LANES; l++) {
+                if (!dl_owned(tr->drum_clips[row], l)) continue;
+                if ((err = song_uniq_check_clip(&dl_r(tr->drum_clips[row], l)->clip, sec_ticks))) return err;
+            }
+            reps = 1;
+        } else if (tr->pad_mode == PAD_MODE_AUDIO) {
+            reps = 1;
+        } else {
+            if ((err = song_uniq_check_clip(&tr->clips[row], sec_ticks))) return err;
+            reps = song_reps(&tr->clips[row], sec_ticks);
+        }
+        {
+            const at_auto_t *at = at_r(tr, row);
+            for (int l = 0; l < AT_MAX_LANES; l++)
+                if (at->pitch[l] != AT_LANE_FREE && (uint32_t)at->count[l] * reps > AT_MAX_POINTS) return SONG_UQ_POINTS;
+        }
+        for (e = 0; e < PA_MAX_ENTRIES; e++) {
+            const pa_entry_t *pe = &inst->pa_entries[e];
+            if (!pe->used || pe->track != t || pe->clip != row) continue;
+            need++;
+            if (!pe->loop_len && !pe->step_ticks && (uint32_t)pe->count * reps > PA_ENTRY_POINTS) return SONG_UQ_POINTS;
+        }
+    }
+    return need > have ? SONG_UQ_AUTO : SONG_UQ_OK;
+}
+
+/* A row that is in RAM and nobody holds. -1: the feeder has not got there. */
+static int song_free_row(const seq8_instance_t *inst) {
+    const song_t *s = &inst->song;
+    uint64_t busy = song_hid_mask(s) | s->drop;
+    if (s->job_on) busy |= 1ull << s->job_row;
+    const uint64_t free_rows = __atomic_load_n(&inst->hid_locked, __ATOMIC_ACQUIRE) & ~busy;
+    for (int h = 0; h < SONG_MAX_SECTIONS; h++) if ((free_rows >> h) & 1u) return h;
+    return -1;
+}
+
+static int song_uniq_start(seq8_instance_t *inst, int i) {
+    song_t *s = &inst->song;
+    int err, row;
+    uint32_t bars;
+    if (i < 0 || i >= s->count || s->sec[i].uniq) return 0;
+    if (s->job_on) { s->uq_err = SONG_UQ_BUSY; s->uq_seq++; return 0; }
+    bars = (uint32_t)song_section_bars(inst, i);
+    err = song_uniq_check(inst, &s->sec[i], bars * 16u * TICKS_PER_STEP);
+    if (!err && (row = song_free_row(inst)) < 0) err = SONG_UQ_PREPARING;
+    if (err) { s->uq_err = (uint8_t)err; s->uq_seq++; return 0; }
+    hid_row_ensure(inst, row);
+    song_hid_rows_reset(inst, 1ull << row);
+    s->uq_err = SONG_UQ_OK;
+    s->job_on = 1;
+    s->job_sec = (uint8_t)i;
+    s->job_row = (uint8_t)row;
+    s->job_t = 0;
+    s->job_bars = (uint16_t)bars;
+    return 1;
+}
+
+/* One track's clip into the row. 0 = not yet (too few spare lanes this block). */
+static int song_job_track(seq8_instance_t *inst, int t) {
+    song_t *s = &inst->song;
+    const song_section_t *sc = &s->sec[s->job_sec];
+    seq8_track_t *tr = &inst->tracks[t];
+    const int row = song_cell_row(sc, t), c = CLIP_HID0 + s->job_row;
+    const uint32_t sec_ticks = (uint32_t)s->job_bars * 16u * TICKS_PER_STEP;
+    uint32_t reps = 1, a = 0, w = 0, end = 0;
+    if (row < 0) return 1;
+    if (tr->pad_mode == PAD_MODE_DRUM && tr->drum_clips[row]) {
+        drum_clip_t *src = tr->drum_clips[row], *dst = tr->drum_clips[c];
+        uint32_t have = inst->lane_ring_head - inst->lane_ring_tail, want = 0;
+        for (lane_blk_t *b = inst->lane_free; b && have < DRUM_LANES; b = b->free_next) have++;
+        for (int l = 0; l < DRUM_LANES; l++) want += (uint32_t)dl_owned(src, l);
+        if (have < want) return 0;
+        if (!dst) {
+            if (!(dst = dc_ring_take(inst))) return 0;
+            __atomic_store_n(&tr->drum_clips[c], dst, __ATOMIC_RELEASE);
+        }
+        tr->clips[c] = tr->clips[row];
+        for (int l = 0; l < DRUM_LANES; l++) {
+            drum_lane_t *dl = drum_lane_copy_into(inst, dst, l, src, l, 1);
+            if (dl && dl_owned(src, l)) {
+                song_unroll_clip(inst, &dl->clip, sec_ticks);
+                dl->clip.loop_cycle = 0;
+            }
+        }
+    } else {
+        tr->clips[c] = tr->clips[row];
+        if (tr->pad_mode != PAD_MODE_AUDIO) {
+            const clip_t *cl = &tr->clips[row];
+            const uint32_t tps = cl->ticks_per_step ? cl->ticks_per_step : TICKS_PER_STEP;
+            reps = song_reps(cl, sec_ticks);
+            a = (uint32_t)cl->loop_start * tps;
+            w = (uint32_t)cl->length * tps;
+            end = song_unroll_steps(cl, sec_ticks) * tps;
+            song_unroll_clip(inst, &tr->clips[c], sec_ticks);
+        }
+    }
+    tr->clips[c].loop_cycle = 0;
+    at_put(inst, tr, c, at_r(tr, row));
+    pa_copy_clip(inst, t, row, t, c);
+    if (tr->pad_mode == PAD_MODE_AUDIO) au_copy_clip(inst, t, row, t, c, 0);
+    if (w && (reps > 1 || a)) {
+        if (tr->clip_at_auto[c]) song_unroll_at(tr->clip_at_auto[c], a, w, reps, end);
+        song_unroll_pa(inst, t, c, a, w, reps, end);
+    }
+    return 1;
+}
+
+/* A drum row's lanes go back on the free stack: the blocks are never freed,
+ * because the save worker may be reading one. */
+static void song_dc_release(seq8_instance_t *inst, drum_clip_t *dc) {
+    for (int l = 0; l < DRUM_LANES; l++) {
+        drum_lane_t *dl;
+        lane_blk_t *b;
+        if (!dl_owned(dc, l)) continue;
+        dl = dc->lane_p[l];
+        dc->real_mask &= ~(1u << l);
+        __atomic_store_n(&dc->lane_p[l], &g_drum_empty[l], __ATOMIC_RELEASE);
+        b = lane_blk_of(dl);
+        b->free_next = inst->lane_free;
+        inst->lane_free = b;
+    }
+}
+
+static void song_row_release(seq8_instance_t *inst, int h) {
+    const int c = CLIP_HID0 + h;
+    for (int t = 0; t < NUM_TRACKS; t++) {
+        seq8_track_t *tr = &inst->tracks[t];
+        if (tr->active_clip == c) {
+            silence_track_notes_v2(inst, tr);
+            tr->clip_playing = 0;
+            tr->will_relaunch = 0;
+        }
+        if (tr->queued_clip == c) tr->queued_clip = -1;
+        pa_clear_track_clip(inst, t, c);
+        if (tr->drum_clips[c]) song_dc_release(inst, tr->drum_clips[c]);
+    }
+    song_hid_rows_reset(inst, 1ull << h);
+}
+
+/* Once per audio block, on the SPI thread. */
+static void song_job_step(seq8_instance_t *inst) {
+    song_t *s = &inst->song;
+    if (s->drop) {
+        for (int h = 0; h < SONG_MAX_SECTIONS; h++) {
+            int held = 0;
+            if (!((s->drop >> h) & 1u)) continue;
+            if (inst->playing)
+                for (int t = 0; t < NUM_TRACKS; t++)
+                    if (inst->tracks[t].active_clip == CLIP_HID0 + h && inst->tracks[t].clip_playing) held = 1;
+            if (held) continue;
+            song_row_release(inst, h);
+            s->drop &= ~(1ull << h);
+        }
+    }
+    if (!s->job_on) return;
+    if (s->job_t < NUM_TRACKS) {
+        if (song_job_track(inst, s->job_t)) s->job_t++;
+        return;
+    }
+    s->sec[s->job_sec].bars = s->job_bars;
+    s->sec[s->job_sec].uniq = (uint8_t)(s->job_row + 1);
+    s->job_on = 0;
+    s->uq_seq++;
+    if (s->run == SONG_RUNNING && s->cur == s->job_sec) s->swap = 1;
+    rui_touch(inst);
+    song_commit(inst, NULL);
+}
+
+/* Back to the scene's clips; its row is released when nothing plays it. */
+static void song_relink(seq8_instance_t *inst, int i) {
+    song_t *s = &inst->song;
+    if (i < 0 || i >= s->count || !s->sec[i].uniq) return;
+    s->drop |= 1ull << (s->sec[i].uniq - 1);
+    s->sec[i].uniq = 0;
+    if (s->run == SONG_RUNNING && s->cur == i) s->swap = 1;
+    rui_touch(inst);
+    song_commit(inst, NULL);
+}
+
+/* The clip a track opens for editing. Stopped, it becomes the active clip. */
+static void song_focus(seq8_instance_t *inst, int i, int t) {
+    const song_t *s = &inst->song;
+    seq8_track_t *tr;
+    int clip;
+    if (i < 0 || i >= s->count || t < 0 || t >= NUM_TRACKS || inst->playing) return;
+    clip = song_cell_clip(&s->sec[i], t);
+    if (clip < 0) return;
+    tr = &inst->tracks[t];
+    pa_switch_request(inst, t, (int)tr->active_clip, clip);
+    tr->active_clip = (uint8_t)clip;
+    tr->queued_clip = -1;
+    pfx_sync_from_clip(tr);
+    rui_touch(inst);
+}
+
 /* ---- verbs ------------------------------------------------------------- */
 
 /* Digits, then the end of the string or `stop`. Returns the value or -1. */
@@ -614,6 +987,21 @@ static int song_set_param(seq8_instance_t *inst, const char *key, const char *va
         return 1;
     }
     if (!strcmp(key, "song_clear")) { song_clear_all(inst); return 1; }
+    if (!strncmp(key, "song_uniq", 9)) {
+        song_uniq_start(inst, song_key_index(key + 9, 0, NULL));
+        return 1;
+    }
+    if (!strncmp(key, "song_link", 9)) {
+        song_relink(inst, song_key_index(key + 9, 0, NULL));
+        return 1;
+    }
+    if (!strcmp(key, "song_focus")) {
+        const char *p = val;
+        i = song_parse_num(&p);
+        while (*p == ' ') p++;
+        song_focus(inst, i, song_parse_num(&p));
+        return 1;
+    }
     if (!strcmp(key, "song_play")) { song_play(inst, my_atoi(val)); return 1; }
     if (!strcmp(key, "song_jump")) {
         /* Lands on the next bar line (song_tick). The section is selected too. */
@@ -712,7 +1100,7 @@ static int song_set_param(seq8_instance_t *inst, const char *key, const char *va
             song_section_defaults(&sc, v);
             song_store_insert(inst, i, &sc);
             s->sel = keep;
-        } else {
+        } else if (!s->sec[i].uniq && !(s->job_on && s->job_sec == i)) {   /* relink first */
             s->sec[i].scene = (uint8_t)v;
             memset(s->sec[i].cell, SONG_CELL_FOLLOW, sizeof(s->sec[i].cell));
             song_commit(inst, NULL);
@@ -726,6 +1114,7 @@ static int song_set_param(seq8_instance_t *inst, const char *key, const char *va
         if (i < 0 || i >= s->count || !e || *e != '_') return 1;
         t = song_key_index(e + 1, 0, NULL);
         if (t < 0 || t >= SONG_TRACKS) return 1;
+        if (s->sec[i].uniq || (s->job_on && s->job_sec == i)) return 1;   /* relink first */
         if (val[0] == 'x') v = SONG_CELL_FOLLOW;
         else if (!strcmp(val, "-")) v = SONG_CELL_SILENT;
         else { v = my_atoi(val); if (v < 0 || v >= SONG_SCENES) return 1; }
@@ -802,6 +1191,19 @@ static int song_get_param(const seq8_instance_t *inst, const char *key, char *ou
                              song_section_bars(inst, s->cur), s->jump ? s->jump - 1 : -1);
             return n < out_len ? n : out_len - 1;
         }
+    }
+    if (!strcmp(key, "song_uniq_state")) {
+        /* "busy err seq" */
+        int n = snprintf(out, (size_t)out_len, "%d %d %u", s->job_on, s->uq_err, (unsigned)s->uq_seq);
+        return n < out_len ? n : out_len - 1;
+    }
+    if (!strncmp(key, "song_clip_", 10)) {
+        /* song_clip_<i>_<t>: the clip that track plays in that section, -1 silent */
+        const char *q = key + 10;
+        int i = song_parse_num(&q), t = -1, clip = -1;
+        if (*q == '_') { q++; t = song_parse_num(&q); }
+        if (i >= 0 && i < s->count && t >= 0 && t < NUM_TRACKS) clip = song_cell_clip(&s->sec[i], t);
+        return snprintf(out, (size_t)out_len, "%d", clip);
     }
     if (!strcmp(key, "song_ms")) {
         /* "events full record rev"; rev moves when playback changed a mute */

@@ -56,7 +56,16 @@ typedef struct {
     uint8_t        ms_full;                   /* an event did not fit */
     uint16_t       ms_cur;                    /* the next event to play */
     uint32_t       ms_rev;                    /* bumped when playback changes a mute or solo */
+    /* making a section unique: one track per audio block */
+    uint8_t        job_on, job_sec, job_row, job_t;
+    uint16_t       job_bars;
+    uint8_t        swap;                      /* the playing section changed its clips: take them next step */
+    uint8_t        uq_err;                    /* why the last make-unique was refused (SONG_UQ_*) */
+    uint32_t       uq_seq;                    /* bumped when a make-unique ends, either way */
+    uint64_t       drop;                      /* rows given up, freed once nothing plays them */
 } song_t;
+
+enum { SONG_UQ_OK = 0, SONG_UQ_LENGTH, SONG_UQ_NOTES, SONG_UQ_POINTS, SONG_UQ_AUTO, SONG_UQ_PREPARING, SONG_UQ_BUSY };
 
 /* The hidden rows the song owns, one bit per row. */
 static inline uint64_t song_hid_mask(const song_t *s) {

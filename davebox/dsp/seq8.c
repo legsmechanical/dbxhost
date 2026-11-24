@@ -2338,6 +2338,9 @@ typedef struct {
      * are reserved until the row is locked (hid_locked: the feeder keeps a few
      * spare) and first used (hid_inited, SPI thread). Rows stay ready once made. */
     clip_t     *clip_map;
+    clip_t      song_scratch;                     /* a clip being unrolled (SPI thread) */
+    drum_clip_t *dc_ring[NUM_TRACKS];             /* containers for a unique row: feeder -> SPI */
+    uint32_t    dc_ring_head, dc_ring_tail;
     uint64_t    hid_locked, hid_inited;
     song_t      song;                             /* Song mode: sections, lengths, loop (seq8_song.c) */
 } seq8_instance_t;
@@ -2862,6 +2865,24 @@ static void hid_pool_refill(seq8_instance_t *inst) {
         hid_row_lock(inst, h);
         spare++;
     }
+    for (;;) {
+        uint32_t ph = inst->dc_ring_head;
+        drum_clip_t *dc;
+        if (ph - __atomic_load_n(&inst->dc_ring_tail, __ATOMIC_ACQUIRE) >= NUM_TRACKS) break;
+        dc = drum_clip_new();
+        if (!dc) break;
+        inst->dc_ring[ph % NUM_TRACKS] = dc;
+        __atomic_store_n(&inst->dc_ring_head, ph + 1, __ATOMIC_RELEASE);
+    }
+}
+
+static drum_clip_t *dc_ring_take(seq8_instance_t *inst) {
+    uint32_t t = inst->dc_ring_tail;
+    drum_clip_t *dc;
+    if (t == __atomic_load_n(&inst->dc_ring_head, __ATOMIC_ACQUIRE)) return NULL;
+    dc = inst->dc_ring[t % NUM_TRACKS];
+    __atomic_store_n(&inst->dc_ring_tail, t + 1, __ATOMIC_RELEASE);
+    return dc;
 }
 
 static void lane_pool_refill(seq8_instance_t *inst) {
@@ -8826,6 +8847,7 @@ static void destroy_instance(void *instance) {
     { int _t; for (_t = 0; _t < NUM_TRACKS; _t++) drum_clips_free(&inst->tracks[_t]); }
     lane_pool_shutdown(inst);      /* joins the feeder; frees every drum lane */
     au_shutdown(inst);             /* joins the loader; frees every sample */
+    { uint32_t k; for (k = inst->dc_ring_tail; k != inst->dc_ring_head; k++) free(inst->dc_ring[k % NUM_TRACKS]); }
     hid_storage_free(inst);
     seq8_ilog(inst, "SEQ8 instance destroyed");
     if (inst->log_fp) fclose(inst->log_fp);
@@ -12833,6 +12855,7 @@ static void render_block_audio(void *instance, int16_t *out_lr, int frames) {
     if (instance) ((seq8_instance_t *)instance)->lead_rendering = 1;
     if (instance && ((seq8_instance_t *)instance)->offline) au_offline_pump((seq8_instance_t *)instance);
     if (instance) lane_pool_pump((seq8_instance_t *)instance);   /* offline / tests only: no feeder */
+    if (instance) song_job_step((seq8_instance_t *)instance);
     render_block(instance, out_lr, frames);
     if (instance) au_render((seq8_instance_t *)instance, frames);
     /* the input heard straight (Monitor On, no take: seq8_audio_rec.c) */
