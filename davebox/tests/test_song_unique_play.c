@@ -22,6 +22,8 @@ int main(void) {
       a->pitch[0] = 60; a->count[0] = 2;
       a->ticks[0][0] = 24; a->vals[0][0] = 50; a->ticks[0][1] = 48; a->vals[0][1] = 90; }
     hx_set_param(h, "t1_pa_set", "2 1:synth:p0 24 5000");
+    hx_set_param(h, "t1_pa_set", "2 1:synth:p1 24 7000");
+    { pa_entry_t *own = pa_get(I, 1, 2, pa_target_id(I, "1:synth:p1")); own->loop_len = 8; }
     hx_set_param(h, "t2_c2_length", "8");
     hx_set_param(h, "t2_c2_step_1_toggle", "62 100");
     hx_set_param(h, "t3_c2_length", "4");
@@ -65,13 +67,31 @@ int main(void) {
       HX_ASSERT(a->count[0] == 4 && a->ticks[0][2] == 16 * 24 + 24 && a->vals[0][3] == 90, "aftertouch did not repeat");
       HX_ASSERT(at_r(m, 2)->count[0] == 2, "the source's aftertouch changed"); }
     { const pa_entry_t *e = NULL;
-      for (int i = 0; i < PA_MAX_ENTRIES; i++)
-          if (I->pa_entries[i].used && I->pa_entries[i].track == 1 && I->pa_entries[i].clip == c) e = &I->pa_entries[i];
+      e = pa_find(I, 1, c, pa_target_id(I, "1:synth:p0"));
       HX_ASSERT(e && e->count == 4 && e->points[2].tick == 16 * 24 && e->points[3].tick == 16 * 24 + 24,
                 "automation did not repeat");  /* a lane starts with its own point at 0 */ }
+    { const pa_entry_t *own = pa_find(I, 1, c, pa_target_id(I, "1:synth:p1"));
+      HX_ASSERT(own && own->count == 2 && own->loop_len == 8, "a lane with its own cycle was repeated"); }
     HX_ASSERT(b->clips[c].length == 32 && b->clips[c].note_count == 4, "a 1/2-bar clip did not repeat 4 times");
     HX_ASSERT(n->clips[c].length == 4 && n->clips[c].note_count == n->clips[2].note_count
               && n->clips[c].playback_dir == 1, "a non-forward clip was unrolled");
+
+    hx_set_param(h, "transport", "stop");
+    hx_render(h, 4);
+
+    /* A long section with empty tracks and a non-forward clip still fits. */
+    hx_set_param(h, "t1_c9_length", "16");
+    hx_set_param(h, "t1_c9_step_0_toggle", "60 100");
+    m->clips[9].playback_dir = 1;
+    hx_set_param(h, "song_s1", "9");
+    hx_set_param(h, "song_b1", "20");
+    hx_render(h, 4);
+    hx_set_param(h, "song_uniq1", "1");
+    HX_ASSERT(s->job_on, "empty tracks refused a 20-bar section");
+    job(h, I);
+    { const int u = CLIP_HID0 + s->sec[1].uniq - 1;
+      HX_ASSERT(s->sec[1].uniq && m->clips[u].length == 16, "the non-forward clip was unrolled");
+      HX_ASSERT(b->clips[u].length == SEQ_STEPS && b->clips[u].note_count == 0, "an empty clip should open at full length"); }
 
     hx_destroy(h);
     printf("PASS: unique sections while playing\n");

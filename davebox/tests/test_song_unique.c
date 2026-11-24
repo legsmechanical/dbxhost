@@ -75,9 +75,12 @@ int main(void) {
     job(h, I);
     {
         const uint64_t row = 1ull << (s->sec[0].uniq - 1);
+        const int dc = CLIP_HID0 + s->sec[0].uniq - 1;
+        HX_ASSERT(m->clips[dc].note_count > 0, "rig: the row holds notes");
         hx_set_param(h, "song_del0", "");
         hx_render(h, 2);
         HX_ASSERT(!s->drop && !(song_hid_mask(s) & row), "delete did not release the row");
+        HX_ASSERT(m->clips[dc].note_count == 0, "delete left the row's notes");
     }
     hx_destroy(h);
     printf("PASS: unique sections\n");

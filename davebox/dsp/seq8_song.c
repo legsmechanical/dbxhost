@@ -635,7 +635,11 @@ static int song_cell_clip(const song_section_t *sc, int t) {
 static uint32_t song_unroll_steps(const clip_t *cl, uint32_t sec_ticks) {
     const uint32_t tps = cl->ticks_per_step ? cl->ticks_per_step : TICKS_PER_STEP;
     const uint32_t want = (sec_ticks + tps - 1) / tps;
+    int any = 0;
     if (cl->playback_dir != 0) return cl->length;      /* non-forward: copied as it is */
+    for (uint32_t i = 0; i < cl->note_count && !any; i++) any = cl->notes[i].active;
+    /* An empty clip has nothing to repeat: it opens as long as it can be. */
+    if (!any && want > SEQ_STEPS) return SEQ_STEPS;
     return want > cl->length ? want : cl->length;
 }
 
