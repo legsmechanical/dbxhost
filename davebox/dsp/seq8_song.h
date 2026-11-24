@@ -1,112 +1,135 @@
 /* seq8_song.h — the Song mode store's types. A header for the same reason as
  * seq8_param_auto.h: the instance struct embeds the store, while the functions
- * (seq8_song.c) need the instance type. */
+ * (seq8_song.c) need the instance type.
+ *
+ * THE MODEL (v2): a song is one timeline per track, made of REGIONS — Live's
+ * Arrangement. A region is a clip the song owns (a hidden row of its track),
+ * placed at a start step for a length, starting `off` steps into its content,
+ * looping or playing once. Session clips are only sources: placing one copies
+ * it, and after that the two never meet again. Every position here is in
+ * master steps (16 to a bar) from the song's start. */
 #ifndef SEQ8_SONG_H
 #define SEQ8_SONG_H
 
 #include <stdint.h>
 
-#define SONG_MAX_SECTIONS   64
-#define SONG_PAGE_SECTIONS  16
-#define SONG_SCENES         16
 #define SONG_TRACKS         8
+#define SONG_SCENES         16
+#define SONG_ROWS           64     /* hidden rows: regions per track */
 #define SONG_MAX_BARS       999
-#define SONG_CELL_FOLLOW    0xFF   /* a cell that plays its section's scene row */
-#define SONG_CELL_SILENT    0xFE   /* a track that plays nothing in this section */
+#define SONG_MAX_STEPS      (SONG_MAX_BARS * 16u)
 #define SONG_MS_MAX         512    /* recorded mute / solo events */
 #define SONG_PA_LANES       16     /* song lanes: automation of targets no track owns */
 #define SONG_PA_POINTS      512    /* points per song lane */
 #define SONG_PA_TICK        12     /* a song lane point's unit, in master ticks (half a step) */
+#define SONG_JOBS           16     /* region copies waiting for the audio thread */
+#define SONG_RG_NONE        0xFF
 
 typedef struct {
-    uint8_t  scene;                /* 0..15 */
-    uint8_t  uniq;                 /* 0 linked, else hidden row + 1 */
-    uint16_t bars;                 /* 0 = the scene's length */
-    uint8_t  cell[SONG_TRACKS];    /* SONG_CELL_FOLLOW, SONG_CELL_SILENT, else a clip row 0..15 */
-    uint8_t  reps;                 /* reserved, always 1 */
-} song_section_t;
+    uint32_t start;                /* step the region starts on */
+    uint32_t len;                  /* steps it lasts, >= 1 */
+    uint32_t off;                  /* steps into its content it starts at */
+    uint8_t  row;                  /* its hidden row, 0..SONG_ROWS-1 (clip CLIP_HID0 + row) */
+    uint8_t  loop;                 /* 1: content repeats to the end; 0: plays once */
+    uint8_t  pad[2];
+} song_rg_t;
 
-/* One recorded mute or solo change, at a step of its section, so it moves with
- * the section. bits = track << 2 | kind << 1 | value; kind 0 mute, 1 solo. */
+/* One recorded mute or solo change. bits = track << 2 | kind << 1 | value;
+ * kind 0 mute, 1 solo. */
 typedef struct {
-    uint16_t step;
-    uint8_t  sec;
+    uint32_t step;
     uint8_t  bits;
+    uint8_t  pad[3];
 } song_ms_ev_t;
 
-/* One point of a song lane: at a place in its section, so it moves with it. */
+/* One point of a song lane. */
 typedef struct {
-    uint8_t  sec;
-    uint8_t  pad;
-    uint16_t tick;                 /* in SONG_PA_TICK units from the section start */
+    uint32_t tick;                 /* in SONG_PA_TICK units from the song's start */
     uint16_t val;                  /* 0..PA_VAL_MAX */
+    uint16_t pad;
 } song_pa_pt_t;
 
 typedef struct {
     uint8_t      used;
     uint8_t      last_valid;       /* runtime: last_sent is what the target holds */
     uint16_t     target;           /* a pa_targets index */
-    uint16_t     count;            /* points, sorted by section then tick */
+    uint16_t     count;            /* points, sorted by tick */
     uint16_t     last_sent;
     song_pa_pt_t pts[SONG_PA_POINTS];
 } song_pa_lane_t;
 
+/* A region copy the audio thread makes, one per block: a clip of track t
+ * (any slot) into a new region at start for len steps. */
+typedef struct {
+    uint8_t  t, src, loop, pad;    /* src: the clip slot copied */
+    uint32_t start, len, off;
+} song_job_t;
+
 typedef struct {
     /* saved */
-    uint8_t        count;
-    song_section_t sec[SONG_MAX_SECTIONS];
-    uint16_t       scene_bars[SONG_SCENES];   /* 0 = auto */
-    uint8_t        loop_set, loop_on, loop_a, loop_b;
-    uint16_t       ms_n;                      /* events, sorted by section then step */
-    uint8_t        ms_base_mute, ms_base_solo;/* the state before the first event */
+    song_rg_t      rg[SONG_TRACKS][SONG_ROWS];   /* per track, sorted by start, never overlapping */
+    uint8_t        rg_n[SONG_TRACKS];
+    uint16_t       scene_bars[SONG_SCENES];       /* a scene's length when placed; 0 = its longest clip */
+    uint8_t        loop_set, loop_on;
+    uint32_t       loop_a, loop_b;                /* steps, b exclusive */
+    uint16_t       ms_n;                          /* events, sorted by step */
+    uint8_t        ms_base_mute, ms_base_solo;    /* the state before the first event */
     song_ms_ev_t   ms[SONG_MS_MAX];
-    song_pa_lane_t pa[SONG_PA_LANES];         /* song lanes */
+    song_pa_lane_t pa[SONG_PA_LANES];             /* song lanes */
     /* runtime */
-    uint8_t        sel;
-    uint32_t       rev;                       /* bumped by every change the UI mirrors */
+    uint32_t       rev;                           /* bumped by every change the UI mirrors */
     /* runtime playback: never saved, all zero with no song running */
-    uint8_t        run;                       /* SONG_OFF / SONG_RUNNING */
-    uint8_t        enter;                     /* enter `cur` on the next master step */
-    uint8_t        edge;                      /* the last step before a section change */
-    uint8_t        cur;                       /* the playing section */
-    uint8_t        jump;                      /* 0 none, else target section + 1 */
-    uint8_t        resume;                    /* SONG_ENDED: rejoin at the next bar */
-    uint8_t        past;                      /* SONG_ENDED: the position ran off the end */
-    uint32_t       sec_start;                 /* global_tick the playing section began on */
-    uint8_t        rec;                       /* Record on for mute / solo */
-    uint8_t        ms_full;                   /* an event did not fit */
-    uint16_t       ms_cur;                    /* the next event to play */
-    uint32_t       ms_rev;                    /* bumped when playback changes a mute or solo */
-    /* making a section unique: one track per audio block */
-    uint8_t        job_on, job_sec, job_row, job_t;
-    uint16_t       job_bars;
-    uint8_t        swap;                      /* the playing section changed its clips: take them next step */
-    uint8_t        uq_err;                    /* why the last make-unique was refused (SONG_UQ_*) */
-    uint32_t       uq_seq;                    /* bumped when a make-unique ends, either way */
-    uint64_t       drop;                      /* rows given up, freed once nothing plays them */
-    uint8_t        job_done;                  /* tracks a take already copied (bit t) */
-    uint8_t        rec_err;                   /* why a take was refused or cut (SONG_UQ_*) */
-    uint32_t       rec_seq;                   /* bumped when one was */
+    uint8_t        run;                           /* SONG_OFF / SONG_RUNNING */
+    uint8_t        enter;                         /* place every track on the next master step */
+    uint8_t        off;                           /* tracks a hand took off the song (bit t) */
+    uint8_t        back;                          /* back to the song on the next master step */
+    uint32_t       from;                          /* where song_play starts */
+    uint32_t       origin;                        /* global_tick of step 0 */
+    uint8_t        cur[SONG_TRACKS];              /* region index playing, SONG_RG_NONE */
+    uint8_t        done;                          /* a play-once region ran out (bit t) */
+    uint8_t        rec;                           /* Record on for mute / solo */
+    uint8_t        ms_full;                       /* an event did not fit */
+    uint16_t       ms_cur;                        /* the next event to play */
+    uint32_t       ms_rev;                        /* bumped when playback changes a mute or solo */
+    /* region copies */
+    song_job_t     job[SONG_JOBS];
+    uint8_t        job_head, job_tail;
+    uint8_t        job_err;                       /* why the last one was refused (SONG_JOB_*) */
+    uint32_t       job_seq;                       /* bumped when one ends, either way */
+    uint8_t        rec_err;                       /* kept for the UI's song_ms readback */
+    uint32_t       rec_seq;
 } song_t;
 
-enum { SONG_UQ_OK = 0, SONG_UQ_LENGTH, SONG_UQ_NOTES, SONG_UQ_POINTS, SONG_UQ_AUTO, SONG_UQ_PREPARING, SONG_UQ_BUSY };
+enum { SONG_JOB_OK = 0, SONG_JOB_FULL, SONG_JOB_ROWS, SONG_JOB_QUEUE };
 
-/* The hidden rows the song owns, one bit per row. */
+/* The hidden rows any track's regions use, one bit per row. */
 static inline uint64_t song_hid_mask(const song_t *s) {
     uint64_t m = 0;
-    for (int i = 0; i < s->count; i++)
-        if (s->sec[i].uniq) m |= 1ull << (s->sec[i].uniq - 1);
+    /* read once and bounded: the save worker calls this against a live song */
+    for (int t = 0; t < SONG_TRACKS; t++) {
+        const int n = __atomic_load_n(&s->rg_n[t], __ATOMIC_RELAXED);
+        for (int i = 0; i < n && i < SONG_ROWS; i++) m |= 1ull << (s->rg[t][i].row & (SONG_ROWS - 1));
+    }
     return m;
 }
 
-/* SONG_ENDED: a hand launch or stop took over. No track follows the song, but
- * its position (cur, sec_start) keeps counting, so it can be rejoined in time. */
-enum { SONG_OFF = 0, SONG_RUNNING = 1, SONG_ENDED = 2 };
+/* The rows track t's regions use. */
+static inline uint64_t song_track_rows(const song_t *s, int t) {
+    uint64_t m = 0;
+    for (int i = 0; i < s->rg_n[t] && i < SONG_ROWS; i++) m |= 1ull << (s->rg[t][i].row & (SONG_ROWS - 1));
+    return m;
+}
+
+static inline int song_has_regions(const song_t *s) {
+    for (int t = 0; t < SONG_TRACKS; t++) if (s->rg_n[t]) return 1;
+    return 0;
+}
+
+enum { SONG_OFF = 0, SONG_RUNNING = 1 };
 
 /* Where the song put this track's clip, in master ticks; 0 with no song, or
  * once a hand launched the track's clip. Anything that reads its place in a
- * clip off the master clock counts from here. Per track because after a hand
- * launch the song's other clips play on, still in the phase it gave them. */
+ * clip off the master clock counts from here. */
 #define SONG_ORIGIN_TICKS(inst, tr) \
     ((inst)->song.run != SONG_OFF ? (tr)->song_origin : 0u)
 

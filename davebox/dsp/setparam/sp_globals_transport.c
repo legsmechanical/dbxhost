@@ -141,8 +141,6 @@ static int sp_globals_transport(sp_ctx_t *cx) {
                 seq8_ilog(inst, "SEQ8 transport: stop");
             }
         } else if (!strcmp(val, "restart")) {
-            /* the clock goes back to bar 1: an ended song's place means nothing */
-            if (inst->song.run == SONG_ENDED) inst->song.run = SONG_OFF;
             /* Clock-follow: a free restart-while-playing can't reposition Move
              * via a single Play (decision #4). Tier-1: re-anchor davebox locally
              * to bar 1 (tempo stays locked to Move); if Move is stopped, request
@@ -357,7 +355,7 @@ static int sp_globals_transport(sp_ctx_t *cx) {
             seq8_ilog(inst, "SEQ8 transport: panic");
         } else if (!strcmp(val, "deactivate_all")) {
             int t;
-            song_end_by_hand(inst);
+            song_take_tracks(inst, 0xFF);
             for (t = 0; t < NUM_TRACKS; t++) {
                 if (inst->tracks[t].clip_playing)
                     inst->tracks[t].pending_page_stop = 1;

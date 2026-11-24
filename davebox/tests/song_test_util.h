@@ -33,14 +33,13 @@ static void song_load_blob(seq8_instance_t *inst, const char *blob) {
 
 static void song_setp(hx_t *h, const char *k, const char *v) { hx_set_param(h, k, v); }
 
-/* n sections on scenes 0, 1, 2… */
-static void song_fill(hx_t *h, int n) {
-    char k[24], v[8];
-    for (int i = 0; i < n; i++) {
-        snprintf(k, sizeof k, "song_s%d", i);
-        snprintf(v, sizeof v, "%d", i % 16);
-        hx_set_param(h, k, v);
-    }
+/* Place Session clip src of track t at step `start` for `len` steps (0 = the
+ * clip's length), looping or not, and let the audio thread copy it. */
+static void song_put(hx_t *h, int t, int src, int start, int len, int loop) {
+    char v[64];
+    snprintf(v, sizeof v, "%d %d %d %d %d", t, src, start, len, loop);
+    hx_set_param(h, "song_put", v);
+    hx_render(h, 24);
 }
 /* ---- playback: every note-on with the master tick it played on ---------- */
 typedef struct { uint32_t tick; uint8_t note; } song_on_t;
@@ -102,9 +101,10 @@ static void song_note(hx_t *h, int t, int c, int step, int pitch) {
     snprintf(v, sizeof v, "%d 100", pitch);
     hx_set_param(h, k, v);
 }
-static void song_play_from(hx_t *h, int i) {
-    char v[8];
-    snprintf(v, sizeof v, "%d", i);
+/* Play the song from step `pos`. */
+static void song_play_from(hx_t *h, int pos) {
+    char v[16];
+    snprintf(v, sizeof v, "%d", pos);
     hx_set_param(h, "song_play", v);
 }
 #define SONG_BAR (16u * TICKS_PER_STEP)

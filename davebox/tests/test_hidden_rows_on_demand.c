@@ -18,10 +18,12 @@ int main(void) {
     hx_set_param(h, "transport", "stop");
     HX_ASSERT(I->hid_inited == 0, "a Session edit touched a hidden row");
 
-    hx_set_param(h, "song_s0", "2");
-    hx_render(h, 4);
-    HX_ASSERT(popc(I->hid_locked) == HID_SPARE_ROWS, "a song keeps two rows ready");
-    HX_ASSERT(I->hid_inited == 0, "getting a row ready must not write to it");
+    /* a region placed: a row is readied, claimed, and two spares kept behind it */
+    hx_set_param(h, "song_put", "1 3 0 0 1");
+    hx_render(h, 8);
+    HX_ASSERT(I->song.rg_n[1] == 1, "the region was not placed");
+    HX_ASSERT(popc(I->hid_locked & ~song_hid_mask(&I->song)) == HID_SPARE_ROWS, "a song keeps two rows ready");
+    HX_ASSERT(popc(I->hid_inited) == 1, "getting a row ready must not write to it");
 
     hid_row_ensure(I, 5);
     HX_ASSERT((I->hid_inited >> 5) & 1, "the row is not marked used");

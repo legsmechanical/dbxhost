@@ -7,7 +7,7 @@ int main(void) {
     seq8_instance_t *inst = (seq8_instance_t *)h->inst;
     HX_NO_LEAD(h);
     HX_ASSERT(AU_SLC == 16 && CLIP_HID0 == 17 && CLIP_SLOTS == 81, "the layout");
-    HX_ASSERT(CLIP_SLOTS - CLIP_HID0 == SONG_MAX_SECTIONS, "a hidden row per section");
+    HX_ASSERT(CLIP_SLOTS - CLIP_HID0 == SONG_ROWS, "a hidden row per region");
 
     hx_set_param(h, "t4_pad_mode", "1");
     hx_set_param(h, "t4_convert_to_slicer", "1");

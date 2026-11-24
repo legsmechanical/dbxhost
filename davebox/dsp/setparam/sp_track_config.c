@@ -63,7 +63,7 @@ static int sp_track_config(sp_ctx_t *cx) {
     /* tN_launch_clip: Now=immediate, quantized=queue at next boundary */
     if (!strcmp(sub, "launch_clip")) {
         int new_cidx = clamp_i(my_atoi(val), 0, NUM_CLIPS - 1);
-        song_end_by_hand(inst);
+        song_take_tracks(inst, (uint8_t)(1u << tidx));
         launch_clip_track(inst, tidx, new_cidx);
         return 1;
     }
@@ -77,14 +77,14 @@ static int sp_track_config(sp_ctx_t *cx) {
 
     /* tN_stop_at_end: arm track to stop at next 16-step page boundary */
     if (!strcmp(sub, "stop_at_end")) {
-        song_end_by_hand(inst);
+        song_take_tracks(inst, (uint8_t)(1u << tidx));
         tr->pending_page_stop = 1;
         return 1;
     }
 
     /* tN_deactivate: cancel all pending/playing state immediately */
     if (!strcmp(sub, "deactivate")) {
-        song_end_by_hand(inst);
+        song_take_tracks(inst, (uint8_t)(1u << tidx));
         tr->clip_playing        = 0;
         tr->will_relaunch       = 0;
         tr->queued_clip         = -1;

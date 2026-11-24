@@ -56,12 +56,18 @@ static void fill_notes(hx_t *h, int nclips, uint32_t tick_base) {
     seq8_instance_t *inst = (seq8_instance_t *)h->inst;
     int k = 0;
     if (nclips > NUM_TRACKS * NUM_CLIPS) {       /* past the Session rows: the song owns them all */
-        inst->song.count = SONG_MAX_SECTIONS;
-        for (int i = 0; i < SONG_MAX_SECTIONS; i++) inst->song.sec[i].uniq = (uint8_t)(i + 1);
+        for (int t = 0; t < NUM_TRACKS; t++) {
+            for (int i = 0; i < SONG_ROWS; i++) {
+                song_rg_t *r = &inst->song.rg[t][i];
+                memset(r, 0, sizeof *r);
+                r->start = (uint32_t)i * 16u; r->len = 16; r->row = (uint8_t)i; r->loop = 1;
+            }
+            inst->song.rg_n[t] = SONG_ROWS;
+        }
     }
     for (int t = 0; t < NUM_TRACKS && k < nclips; t++)
         for (int c = 0; c < CLIP_SLOTS && k < nclips; c++) {
-            if (c == NUM_CLIPS || (c > NUM_CLIPS && !inst->song.count)) continue;
+            if (c == NUM_CLIPS || (c > NUM_CLIPS && !song_has_regions(&inst->song))) continue;
             k++;
             clip_t *cl = &inst->tracks[t].clips[c];
             for (int i = 0; i < MAX_NOTES_PER_CLIP; i++) {
@@ -82,7 +88,7 @@ static void clear_notes(hx_t *h) {
     seq8_instance_t *inst = (seq8_instance_t *)h->inst;
     for (int t = 0; t < NUM_TRACKS; t++)
         for (int c = 0; c < CLIP_SLOTS; c++) inst->tracks[t].clips[c].note_count = 0;
-    inst->song.count = 0;
+    memset(inst->song.rg_n, 0, sizeof inst->song.rg_n);
     inst->state_dirty = 1;
 }
 

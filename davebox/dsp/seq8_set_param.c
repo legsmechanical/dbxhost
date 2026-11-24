@@ -421,7 +421,7 @@ static void ext_transport_stop(seq8_instance_t *inst) {
     }
     merge_finalize(inst);
     inst->song.run         = SONG_OFF;
-    inst->song.edge        = 0;
+    inst->song.off         = 0;
     inst->song.rec         = 0;
     inst->playing          = 0;
     inst->count_in_ticks   = 0;

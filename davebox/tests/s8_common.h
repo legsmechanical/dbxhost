@@ -4,10 +4,17 @@
 #include "song_test_util.h"
 
 /* n sections, each owning hidden row i (clip CLIP_HID0 + i). */
+/* The song owns hidden rows 0..n-1 on every track: one region each. */
 static void s8_own_rows(hx_t *h, int n) {
     seq8_instance_t *inst = (seq8_instance_t *)h->inst;
-    song_fill(h, n);
-    for (int i = 0; i < n; i++) inst->song.sec[i].uniq = (uint8_t)(i + 1);
+    for (int t = 0; t < NUM_TRACKS; t++)
+        for (int i = 0; i < n; i++) {
+            song_rg_t *r = &inst->song.rg[t][i];
+            memset(r, 0, sizeof *r);
+            r->start = (uint32_t)i * 16u; r->len = 16; r->row = (uint8_t)i; r->loop = 1;
+            inst->song.rg_n[t] = (uint8_t)(i + 1);
+            hid_row_ensure(inst, i);
+        }
 }
 static void s8_note(hx_t *h, int t, int c, int step, int pitch) {
     char k[48], v[16];

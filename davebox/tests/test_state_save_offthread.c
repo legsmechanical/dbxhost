@@ -136,6 +136,18 @@ static uint32_t gen_of(seq8_instance_t *inst) {
     return __atomic_load_n(&inst->save_gen, __ATOMIC_ACQUIRE);
 }
 
+/* The song owns every hidden row of every track: one region each. */
+static void own_all_rows(seq8_instance_t *inst) {
+    for (int t = 0; t < NUM_TRACKS; t++) {
+        for (int i = 0; i < SONG_ROWS; i++) {
+            song_rg_t *r = &inst->song.rg[t][i];
+            memset(r, 0, sizeof *r);
+            r->start = (uint32_t)i * 16u; r->len = 16; r->row = (uint8_t)i; r->loop = 1;
+        }
+        inst->song.rg_n[t] = SONG_ROWS;
+    }
+}
+
 int main(void) {
     static char part[32769];
 
@@ -181,15 +193,15 @@ int main(void) {
         long r = ref_serialize(inst);
         HX_ASSERT(r > 32768, "the fixture needs more than one chunk");
         HX_ASSERT(n == r && !memcmp(g_got, g_ref, (size_t)r), "multi-chunk, no song: identical");
-        HX_ASSERT(!strstr(g_got, "\"sg\":"), "no song key without a song");
+        HX_ASSERT(!strstr(g_got, "\"sgr\":"), "no song key without a song");
 
-        inst->song.count = 2;
-        inst->song.sec[0].scene = 1; inst->song.sec[0].bars = 2;
-        inst->song.sec[1].scene = 3; inst->song.sec[1].bars = 4;
+        inst->song.rg_n[1] = 2;
+        inst->song.rg[1][0] = (song_rg_t){ .start = 0, .len = 32, .row = 0, .loop = 1 };
+        inst->song.rg[1][1] = (song_rg_t){ .start = 32, .len = 64, .off = 4, .row = 1 };
         inst->state_dirty = 1;
         n = fetch(h);
         r = ref_serialize(inst);
-        HX_ASSERT(strstr(g_ref, "\"sgv\":1"), "the fixture has a song");
+        HX_ASSERT(strstr(g_ref, "\"sgv\":2"), "the fixture has a song");
         HX_ASSERT(n == r && !memcmp(g_got, g_ref, (size_t)r), "with a song: identical");
         OK("the blob is byte-identical with and without a song, across chunks");
         hx_destroy(h);
@@ -414,8 +426,7 @@ int main(void) {
         hx_t *h = make();
         seq8_instance_t *inst = (seq8_instance_t *)h->inst;
         /* Past the 4 MB limit takes the hidden rows too. */
-        inst->song.count = SONG_MAX_SECTIONS;
-        for (int i = 0; i < SONG_MAX_SECTIONS; i++) inst->song.sec[i].uniq = (uint8_t)(i + 1);
+        own_all_rows(inst);
         for (int t = 0; t < NUM_TRACKS; t++)
             for (int c = 0; c < CLIP_SLOTS; c++) {
                 if (c == NUM_CLIPS) continue;
@@ -433,7 +444,7 @@ int main(void) {
         HX_ASSERT(inst->state_snap_len == 0, "no snapshot on offer");
         for (int t = 0; t < NUM_TRACKS; t++)
             for (int c = 0; c < CLIP_SLOTS; c++) inst->tracks[t].clips[c].note_count = 0;
-        inst->song.count = 0;
+        memset(inst->song.rg_n, 0, sizeof inst->song.rg_n);
         hx_set_param(h, "bpm", "128");
         n = fetch(h);
         HX_ASSERT(n > 0 && inst->save_refused == 0, "a project that fits again saves and clears it");
@@ -629,9 +640,9 @@ int main(void) {
             pe->target = tg;
         }
 
-        inst->song.sec[0].scene = 1;
-        SAME_AS_FULL("the song's section count", inst->song.count = 255, inst->song.count = SONG_MAX_SECTIONS);
-        inst->song.count = 0;
+        own_all_rows(inst);
+        SAME_AS_FULL("a track's region count", inst->song.rg_n[7] = 255, inst->song.rg_n[7] = SONG_ROWS);
+        memset(inst->song.rg_n, 0, sizeof inst->song.rg_n);
 
         inst->aud.active = 1; inst->aud.track = 4; inst->aud.clip = 1;
         memset(inst->aud.lanes, 0x11, sizeof(inst->aud.lanes));

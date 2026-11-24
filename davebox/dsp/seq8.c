@@ -2862,12 +2862,13 @@ static void hid_row_ensure(seq8_instance_t *inst, int h) {
 static void hid_pool_refill(seq8_instance_t *inst) {
     uint64_t locked, owned;
     int spare = 0, h;
-    if (!__atomic_load_n(&inst->song.count, __ATOMIC_RELAXED)) return;
+    if (!song_has_regions(&inst->song)
+        && __atomic_load_n(&inst->song.job_head, __ATOMIC_RELAXED) == __atomic_load_n(&inst->song.job_tail, __ATOMIC_RELAXED)) return;
     locked = __atomic_load_n(&inst->hid_locked, __ATOMIC_ACQUIRE);
     owned = song_hid_mask(&inst->song);
-    for (h = 0; h < SONG_MAX_SECTIONS; h++)
+    for (h = 0; h < SONG_ROWS; h++)
         if (((locked & ~owned) >> h) & 1u) spare++;
-    for (h = 0; h < SONG_MAX_SECTIONS && spare < HID_SPARE_ROWS; h++) {
+    for (h = 0; h < SONG_ROWS && spare < HID_SPARE_ROWS; h++) {
         if (((locked | owned) >> h) & 1u) continue;
         hid_row_lock(inst, h);
         spare++;
@@ -3289,6 +3290,7 @@ static void song_carry_end_lane(seq8_instance_t *inst, seq8_track_t *tr, uint8_t
 static void song_carry_silence(seq8_instance_t *inst, seq8_track_t *tr);
 static void song_carry_hand_off(seq8_instance_t *inst, seq8_track_t *tr);
 static void song_carry_tick(seq8_instance_t *inst, seq8_track_t *tr);
+static int  song_edge(const seq8_instance_t *inst, int t);
 static void post_release_all(seq8_instance_t *inst, seq8_track_t *tr);
 static void clip_pfx_params_init(clip_pfx_params_t *p);
 /* v=34 trig conditions — defined after effective_note_tick */
@@ -4772,7 +4774,7 @@ static void groove_scan_early(seq8_instance_t *inst) {
  * is waiting: a note played ahead of its tick could belong to a pass that the
  * launch then replaces. Such a track plays its early slots on time. */
 static inline int groove_track_early_n(const seq8_instance_t *inst, const seq8_track_t *tr) {
-    if (tr->queued_clip >= 0 || tr->pending_page_stop || inst->song.edge) return 0;
+    if (tr->queued_clip >= 0 || tr->pending_page_stop || song_edge(inst, (int)(tr - inst->tracks))) return 0;
     return (int)inst->grt[tr - inst->tracks].early_n;
 }
 

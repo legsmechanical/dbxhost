@@ -7,7 +7,7 @@ int main(void) {
     seq8_instance_t *inst = (seq8_instance_t *)h->inst;
     HX_NO_LEAD(h);
     HX_ASSERT(PA_MAX_ENTRIES == 640, "the pool");
-    s8_own_rows(h, SONG_MAX_SECTIONS);
+    s8_own_rows(h, SONG_ROWS);
 
     /* 8 targets on each of 8 tracks x 10 clips, past row 16 */
     char k[48], v[96];

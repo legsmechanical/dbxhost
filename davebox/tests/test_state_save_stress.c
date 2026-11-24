@@ -79,10 +79,13 @@ static void one_edit(hx_t *h) {
         hx_set_param(h, "bpm", v);
         break;
     case 7:   /* the song grows and empties */
-        if (inst->song.count < 8) {
-            inst->song.sec[inst->song.count].scene = (uint8_t)rnd(8);
-            inst->song.sec[inst->song.count].bars = (uint16_t)(1 + rnd(8));
-            __atomic_store_n(&inst->song.count, (uint8_t)(inst->song.count + 1), __ATOMIC_RELEASE);
+        if (inst->song.rg_n[0] < 8) {
+            const int n = inst->song.rg_n[0];
+            song_rg_t *r = &inst->song.rg[0][n];
+            memset(r, 0, sizeof *r);
+            r->start = (uint32_t)n * 128u; r->len = (uint32_t)(16 * (1 + rnd(8))); r->row = (uint8_t)n;
+            r->loop = (uint8_t)rnd(2);
+            __atomic_store_n(&inst->song.rg_n[0], (uint8_t)(n + 1), __ATOMIC_RELEASE);
         } else {
             song_reset(inst);
         }

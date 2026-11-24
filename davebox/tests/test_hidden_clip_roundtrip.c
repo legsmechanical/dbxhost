@@ -34,7 +34,7 @@ int main(void) {
     HX_NO_LEAD(g);
     s8_note(g, 1, CLIP_HID0 + 40, 1, 71);     /* left over in the instance */
     song_load_blob(in2, song_blob);
-    HX_ASSERT(in2->song.count == 3 && in2->song.sec[2].uniq == 3, "the section keeps its row");
+    HX_ASSERT(in2->song.rg_n[2] == 3 && in2->song.rg[2][2].row == 2, "the region keeps its row");
     HX_ASSERT(s8_has(in2, 2, C, 5, 64), "the note came back");
     HX_ASSERT(in2->tracks[2].clips[C].length == 32, "the length came back");
     HX_ASSERT(in2->at_owned == 1, "a load makes an aftertouch block only for the clip that has pressure");
@@ -63,19 +63,19 @@ int main(void) {
       HX_ASSERT(in3->tracks[2].active_clip == 0, "an unowned active row");
     }
 
-    /* two sections claiming one row: the first keeps it */
-    { const char *bad = "{\"v\":38,\"sgv\":1,\"sg\":\"0:0:4:x.x.x.x.x.x.x.x;1:0:4:x.x.x.x.x.x.x.x;\"}";
+    /* two regions of one track claiming one row: the first keeps it */
+    { const char *bad = "{\"v\":38,\"sgv\":2,\"sgr\":\"0:0:16:0:1:3;0:16:16:0:1:3\"}";
       static char keep[SONG_BLOB_MAX];
       strcpy(keep, song_blob);
       song_load_blob(in2, bad);
-      HX_ASSERT(in2->song.count == 2 && in2->song.sec[0].uniq == 4 && in2->song.sec[1].uniq == 0, "a doubled row");
+      HX_ASSERT(in2->song.rg_n[0] == 1 && in2->song.rg[0][0].row == 3, "a doubled row");
       song_load_blob(in2, keep);
       HX_ASSERT(s8_has(in2, 2, C, 5, 64), "control: the row is back before the next check"); }
 
     /* loading a project without a song empties the rows the old song owned */
     { const char *plain = "{\"v\":37}";
       song_load_blob(in2, plain);
-      HX_ASSERT(in2->song.count == 0, "song gone");
+      HX_ASSERT(!song_has_regions(&in2->song), "song gone");
       HX_ASSERT(in2->tracks[2].clips[C].note_count == 0, "the old project's hidden notes survived");
       HX_ASSERT(at_r(&in2->tracks[2], C)->count[0] == 0, "and its aftertouch");
       HX_ASSERT(in2->tracks[2].active_clip < NUM_CLIPS, "the active clip was left on a dead row"); }
