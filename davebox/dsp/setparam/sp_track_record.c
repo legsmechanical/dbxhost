@@ -290,7 +290,7 @@ static int sp_track_record(sp_ctx_t *cx) {
              * mode a step holds one slice, so the new one takes the step. */
             if (pad_mode_sampled(tr->pad_mode)) {
                 if (tr->pad_mode == PAD_MODE_AUDIO) continue;   /* an Audio clip has no steps to record */
-                au_step_take(cl, note_step(abs_tick, cl->length, tps), tps);
+                au_step_take(cl, note_step(abs_tick, cl->cap, tps), tps);
             }
             int ni = clip_insert_note(cl, abs_tick, (uint16_t)GATE_TICKS,
                                       (uint8_t)pitch, (uint8_t)vel);
@@ -312,10 +312,10 @@ static int sp_track_record(sp_ctx_t *cx) {
              * truncation here previously caused step LED / hold-read divergence
              * for notes recorded in the upper half of a step with InQ Off. */
             {
-                uint16_t sidx = note_step(abs_tick, cl->length, tps);
+                uint16_t sidx = note_step(abs_tick, cl->cap, tps);
                 int16_t  off  = (int16_t)((int32_t)abs_tick
                                           - (int32_t)sidx * tps);
-                if (sidx < SEQ_STEPS) {
+                if (sidx < (int)cl->cap) {
                     if (!cl->steps[sidx] && cl->step_note_count[sidx] > 0) {
                         int si;
                         for (si = 0; si < 8; si++) {
@@ -431,7 +431,7 @@ static int sp_track_record(sp_ctx_t *cx) {
             else
                 gate_ticks = clip_ticks - on_tick + off_tick;
             if (gate_ticks < 1) gate_ticks = 1;
-            { uint32_t gmax = (uint32_t)SEQ_STEPS * tps; if (gmax > 65535) gmax = 65535;
+            { uint32_t gmax = (uint32_t)cl->cap * tps; if (gmax > 65535) gmax = 65535;
               if (gate_ticks > gmax) gate_ticks = gmax; }
 
             /* Update matching note_t gate (scan from newest) */
@@ -458,8 +458,8 @@ static int sp_track_record(sp_ctx_t *cx) {
              * truncated step, the rounded step kept its default GATE_TICKS
              * (~0.5 step), making the note play back too short. */
             {
-                uint16_t sidx = note_step(on_tick, cl->length, tps);
-                if (sidx < SEQ_STEPS && cl->steps[sidx])
+                uint16_t sidx = note_step(on_tick, cl->cap, tps);
+                if (sidx < (int)cl->cap && cl->steps[sidx])
                     cl->step_gate[sidx] = (uint16_t)gate_ticks;
             }
 

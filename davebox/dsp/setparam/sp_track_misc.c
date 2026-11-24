@@ -22,7 +22,7 @@ static int sp_track_misc(sp_ctx_t *cx) {
 
     if (!strcmp(sub, "clip_length")) {
         clip_t *cl = &tr->clips[tr->active_clip];
-        int max_len = SEQ_STEPS - (int)cl->loop_start;
+        int max_len = (int)cl->cap - (int)cl->loop_start;
         if (max_len < 1) max_len = 1;
         cl->length = (uint16_t)clamp_i(my_atoi(val), 1, max_len);
         {
@@ -150,7 +150,7 @@ static int sp_track_misc(sp_ctx_t *cx) {
         /* Doubling the loop window must fit inside storage from loop_start.
          * Old check `len*2 > SEQ_STEPS` ignored loop_start; with ls>0 it
          * would accept doublings that overflow the storage extent. */
-        if (ls + len * 2 > SEQ_STEPS) return 1;
+        if (ls + len * 2 > (int)cl->cap) return 1;
         undo_begin_single(inst, tidx, (int)tr->active_clip);
         /* Copy the loop window forward by `len` steps so the doubled window
          * [ls, ls+len*2) holds two copies of the original content. Old

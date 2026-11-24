@@ -3314,7 +3314,7 @@ static void au_step_take(clip_t *cl, uint16_t sidx, uint32_t tps) {
     int i, took = 0;
     if (sidx >= SEQ_STEPS) return;
     for (i = 0; i < cl->note_count; i++)
-        if (cl->notes[i].active && note_step(cl->notes[i].tick, cl->length, tps) == sidx) {
+        if (cl->notes[i].active && note_step(cl->notes[i].tick, cl->cap, tps) == sidx) {
             cl->notes[i].active = 0;
             cl->occ_dirty = 1;
             took = 1;

@@ -218,7 +218,7 @@ static int sp_track_clip(sp_ctx_t *cx) {
             uint16_t new_tps = TPS_VALUES[ridx];
             uint16_t old_tps = cl->ticks_per_step;
             if (new_tps == old_tps || old_tps == 0) return 1;
-            uint32_t gmax_res = (uint32_t)SEQ_STEPS * new_tps;
+            uint32_t gmax_res = (uint32_t)cl->cap * new_tps;
             if (gmax_res > 65535) gmax_res = 65535;
             for (uint16_t ni = 0; ni < cl->note_count; ni++) {
                 note_t *n = &cl->notes[ni];
@@ -254,7 +254,7 @@ static int sp_track_clip(sp_ctx_t *cx) {
             const char *q = p + 6;
             int sidx = 0;
             while (*q >= '0' && *q <= '9') { sidx = sidx * 10 + (*q++ - '0'); }
-            if (sidx < 0 || sidx >= SEQ_STEPS) return 1;
+            if (sidx < 0 || sidx >= (int)cl->cap) return 1;
 
             if (!strcmp(q, "_toggle")) {
                 /* tN_cC_step_S_toggle val="note [velocity [0..127]]"
@@ -309,7 +309,7 @@ static int sp_track_clip(sp_ctx_t *cx) {
                 /* else: 8-note limit reached — silent no-op */
                 {
                     int i, any = 0;
-                    for (i = 0; i < SEQ_STEPS; i++) if (cl->steps[i]) { any = 1; break; }
+                    for (i = 0; i < (int)cl->cap; i++) if (cl->steps[i]) { any = 1; break; }
                     cl->active = (uint8_t)any;
                 }
                 clip_migrate_to_notes(cl);
@@ -358,7 +358,7 @@ static int sp_track_clip(sp_ctx_t *cx) {
                 }
                 if (any_added) {
                     int i, any = 0;
-                    for (i = 0; i < SEQ_STEPS; i++) if (cl->steps[i]) { any = 1; break; }
+                    for (i = 0; i < (int)cl->cap; i++) if (cl->steps[i]) { any = 1; break; }
                     cl->active = (uint8_t)any;
                     if (tr->recording) LRS_SET(tr, sidx);
                     clip_migrate_to_notes(cl);
@@ -386,7 +386,7 @@ static int sp_track_clip(sp_ctx_t *cx) {
                 cl->step_xlen[sidx]    = 0;
                 {
                     int i, any = 0;
-                    for (i = 0; i < SEQ_STEPS; i++) if (cl->steps[i]) { any = 1; break; }
+                    for (i = 0; i < (int)cl->cap; i++) if (cl->steps[i]) { any = 1; break; }
                     cl->active = (uint8_t)any;
                 }
                 clip_migrate_to_notes(cl);
@@ -404,7 +404,7 @@ static int sp_track_clip(sp_ctx_t *cx) {
             }
             if (!strcmp(q, "_gate")) {
                 if (cl->step_note_count[sidx] == 0) return 1;
-                { int gmax = SEQ_STEPS * cl->ticks_per_step; if (gmax > 65535) gmax = 65535;
+                { int gmax = (int)cl->cap * cl->ticks_per_step; if (gmax > 65535) gmax = 65535;
                 cl->step_gate[sidx] = (uint16_t)clamp_i(my_atoi(val), 1, gmax); }
                 clip_migrate_to_notes(cl);
                 rui_mark(inst, tidx, cidx);
@@ -637,7 +637,7 @@ static int sp_track_clip(sp_ctx_t *cx) {
         }
 
         if (!strncmp(p, "_length", 7) && p[7] == '\0') {
-            int max_len = SEQ_STEPS - (int)cl->loop_start;
+            int max_len = (int)cl->cap - (int)cl->loop_start;
             if (max_len < 1) max_len = 1;
             cl->length = (uint16_t)clamp_i(my_atoi(val), 1, max_len);
             if (cidx == (int)tr->active_clip) {
@@ -708,8 +708,8 @@ static int sp_track_clip(sp_ctx_t *cx) {
             int len = (int)(packed & 0xFFFF);
             if (len < 1) len = 1;
             if (ls  < 0) ls  = 0;
-            if (ls > SEQ_STEPS - 1) ls = SEQ_STEPS - 1;
-            if (ls + len > SEQ_STEPS) len = SEQ_STEPS - ls;
+            if (ls > (int)cl->cap - 1) ls = (int)cl->cap - 1;
+            if (ls + len > (int)cl->cap) len = (int)cl->cap - ls;
             cl->loop_start = (uint16_t)ls;
             cl->length     = (uint16_t)len;
             if (cidx == (int)tr->active_clip) {
@@ -805,7 +805,7 @@ static int sp_track_clip(sp_ctx_t *cx) {
              * (_hard_reset) additionally wipes those. */
             int i;
             undo_begin_single(inst, tidx, cidx);
-            for (i = 0; i < SEQ_STEPS; i++) {
+            for (i = 0; i < (int)cl->cap; i++) {
                 cl->steps[i] = 0;
                 memset(cl->step_notes[i], 0, 8);
                 cl->step_note_count[i] = 0;
@@ -823,7 +823,7 @@ static int sp_track_clip(sp_ctx_t *cx) {
             clip_clear_conds(cl);   /* clip clear: conditions go too */
             cl->active     = 0;
             cl->note_count = 0;
-            memset(cl->notes, 0, sizeof(cl->notes));
+            memset(cl->notes, 0, (size_t)cl->note_cap * sizeof(note_t));
             cl->occ_dirty = 1;
             /* Clip clear also removes the clip's aftertouch automation. */
             at_clear(tr, cidx);
@@ -855,7 +855,7 @@ static int sp_track_clip(sp_ctx_t *cx) {
              * / armed state stay put so the focused clip keeps ticking through. */
             int i;
             undo_begin_single(inst, tidx, cidx);
-            for (i = 0; i < SEQ_STEPS; i++) {
+            for (i = 0; i < (int)cl->cap; i++) {
                 cl->steps[i] = 0;
                 memset(cl->step_notes[i], 0, 8);
                 cl->step_note_count[i] = 0;
@@ -873,7 +873,7 @@ static int sp_track_clip(sp_ctx_t *cx) {
             clip_clear_conds(cl);   /* clip clear: conditions go too */
             cl->active     = 0;
             cl->note_count = 0;
-            memset(cl->notes, 0, sizeof(cl->notes));
+            memset(cl->notes, 0, (size_t)cl->note_cap * sizeof(note_t));
             cl->occ_dirty = 1;
             /* Clip clear also removes the clip's aftertouch automation. */
             at_clear(tr, cidx);
@@ -941,7 +941,7 @@ static int sp_track_clip(sp_ctx_t *cx) {
                 lc->loop_start = 0;
                 lc->active = 0;
                 lc->note_count = 0;
-                memset(lc->notes, 0, sizeof(lc->notes));
+                memset(lc->notes, 0, (size_t)lc->note_cap * sizeof(note_t));
                 lc->occ_dirty = 1;
             }
             if (!keep) {

@@ -91,7 +91,7 @@ static int bake_post_collect(seq8_instance_t *inst, int t, int c, int loops,
             int ei, k, np;
             if (n->suppress_until_wrap) continue;
             if (n->tick < win_start || n->tick >= win_start + clip_ticks) continue;
-            sidx = note_step(n->tick, cl->length, tps);
+            sidx = note_step(n->tick, cl->cap, tps);
             if (!step_trig_pass(cl, sidx, (uint32_t)loop, &fx.rng)) continue;
             rel  = n->tick - win_start;
             gate = compute_effective_gate_ticks(tps, n->gate, cl->pfx_params.note_length_mode, fx.gate_time);
@@ -304,7 +304,7 @@ static int bake_post_collect_drum(seq8_instance_t *inst, int t, int c, int loops
                 int ei, k, np;
                 if (n->suppress_until_wrap) continue;
                 if (n->tick < win_start || n->tick >= win_start + clip_ticks) continue;
-                sidx = note_step(n->tick, length, tps);
+                sidx = note_step(n->tick, SEQ_STEPS, tps);
                 if (!step_trig_pass(cl, sidx, (uint32_t)loop, &fx.rng)) continue;
                 rel = n->tick - win_start;
                 gate = compute_effective_gate_ticks(tps, n->gate, dl->pfx_params.note_length_mode, fx.gate_time);

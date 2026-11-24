@@ -418,7 +418,7 @@ static int sp_globals_edit(sp_ctx_t *cx) {
             }
             clip_pfx_params_init(&cl->pfx_params);
             cl->note_count = 0;
-            memset(cl->notes, 0, sizeof(cl->notes));
+            memset(cl->notes, 0, (size_t)cl->note_cap * sizeof(note_t));
             cl->occ_dirty  = 1;
             if ((int)tr->active_clip == rowIdx) {
                 silence_track_notes_v2(inst, tr);

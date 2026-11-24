@@ -223,7 +223,7 @@ static int sp_track_drum(sp_ctx_t *cx) {
             clip_clear_conds(dlc);   /* lane clear: conditions go too */
             dlc->active    = 0;
             dlc->note_count = 0;
-            memset(dlc->notes, 0, sizeof(dlc->notes));
+            memset(dlc->notes, 0, (size_t)dlc->note_cap * sizeof(note_t));
             dlc->occ_dirty = 1;
             rui_mark(inst, tidx, (int)tr->active_clip);
             inst->state_dirty = 1;

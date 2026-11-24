@@ -366,7 +366,7 @@ static int render_melodic_clip(seq8_instance_t *inst, int t, int c, int loops,
             if (nn->tick < win_start_tick || nn->tick >= win_start_tick + clip_ticks)
                 continue;
             /* v=34 trig conditions: iter gates by bake cycle index, random rolls per-note */
-            uint16_t _sidx = note_step(nn->tick, length, tps);
+            uint16_t _sidx = note_step(nn->tick, SEQ_STEPS, tps);
             if (!step_trig_pass(cl, _sidx, (uint32_t)loop, &fx.rng)) continue;
             uint32_t rel_tick = nn->tick - win_start_tick;
             uint32_t gate = compute_effective_gate_ticks(
@@ -502,7 +502,7 @@ static int conductor_bake_offset(seq8_instance_t *inst, clip_t *cc,
             if (nn->tick < cwin_start || nn->tick >= cwin_start + cond_win) continue;
             if (nn->tick > rel) continue;
             if (!have || nn->tick > best_tick) {
-                uint16_t sidx = note_step(nn->tick, cc->length, ctps);
+                uint16_t sidx = note_step(nn->tick, cc->cap, ctps);
                 if (step_trig_pass(cc, sidx, condCycle, cond_rng)) {
                     best_tick = nn->tick; chosen = nn; have = 1;
                 }
@@ -517,7 +517,7 @@ static int conductor_bake_offset(seq8_instance_t *inst, clip_t *cc,
             if (!nn->active || nn->suppress_until_wrap) continue;
             if (nn->tick < cwin_start || nn->tick >= cwin_start + cond_win) continue;
             if (!(nn->tick <= rel && rel < (uint32_t)nn->tick + nn->gate)) continue;
-            uint16_t sidx = note_step(nn->tick, cc->length, ctps);
+            uint16_t sidx = note_step(nn->tick, cc->cap, ctps);
             if (step_trig_pass(cc, sidx, condCycle, cond_rng)) { chosen = nn; break; }
         }
     }
@@ -561,8 +561,8 @@ static int rmx_slicer_apply(seq8_instance_t *inst, int t, int c) {
         for (k = 0; k < n; k++) {
             const note_t *rn = &inst->rmx_sn[t][k];
             uint16_t id = (uint16_t)(rn->pad[0] | (rn->pad[1] << 8));
-            uint16_t ss = id < cl->note_count ? note_step(cl->notes[id].tick, cl->length, tps0) : 0;
-            uint16_t d = note_step(rn->tick, cl->length, tps0);
+            uint16_t ss = id < cl->note_count ? note_step(cl->notes[id].tick, cl->cap, tps0) : 0;
+            uint16_t d = note_step(rn->tick, cl->cap, tps0);
             int semi = (int)(int8_t)cl->step_xsemi[ss] + inst->rmx_ss[t][k];
             /* the step's Dir with REMIX's flip baked in: a flip turns a set
              * Dir round, and turns a step that followed its slice into the
@@ -722,7 +722,7 @@ static void bake_clip(seq8_instance_t *inst, int t, int c, int loops, int wrap,
             if (nn->tick < win_start_tick || nn->tick >= win_start_tick + clip_ticks)
                 continue;
             /* v=34 trig conditions: iter gates by bake cycle index, random rolls per-note */
-            uint16_t _sidx = note_step(nn->tick, length, tps);
+            uint16_t _sidx = note_step(nn->tick, SEQ_STEPS, tps);
             if (!step_trig_pass(cl, _sidx, (uint32_t)loop, &fx.rng)) continue;
             uint32_t rel_tick = nn->tick - win_start_tick;
 
@@ -847,7 +847,7 @@ static void bake_clip(seq8_instance_t *inst, int t, int c, int loops, int wrap,
         for (ri = 0; ri < total_out; ri++) {
             bake_note_t *bn = &bake_out[ri];
             if (bn->tick >= total_ticks) continue;
-            uint16_t d = note_step(bn->tick, new_length, tps);
+            uint16_t d = note_step(bn->tick, SEQ_STEPS, tps);
             cl->step_xrev[d] = bn->xrev; cl->step_xsemi[d] = bn->xsemi;
             cl->step_xstart[d] = bn->xstart; cl->step_xlen[d] = bn->xlen;
         }
@@ -939,7 +939,7 @@ static void bake_drum_lane(seq8_instance_t *inst, int t, int c, int lane, int lo
                 if (nn->tick < win_start_tick || nn->tick >= win_start_tick + clip_ticks)
                     continue;
                 /* v=34 trig conditions: iter gates by bake cycle index, random rolls per-note */
-                uint16_t _sidx = note_step(nn->tick, length, tps);
+                uint16_t _sidx = note_step(nn->tick, SEQ_STEPS, tps);
                 if (!step_trig_pass(cl, _sidx, (uint32_t)loop, &fx.rng)) continue;
                 uint32_t rel_tick = nn->tick - win_start_tick;
                 uint32_t gate = compute_effective_gate_ticks(
@@ -1167,7 +1167,7 @@ static int render_drum_lane_nd(seq8_instance_t *inst, int t, int c, int lane,
             if (nn->tick < win_start_tick || nn->tick >= win_start_tick + clip_ticks)
                 continue;
             /* v=34 trig conditions: iter gates by cycle index, random rolls per-note */
-            uint16_t _sidx = note_step(nn->tick, length, tps);
+            uint16_t _sidx = note_step(nn->tick, SEQ_STEPS, tps);
             if (!step_trig_pass(cl, _sidx, (uint32_t)loop, &fx.rng)) continue;
             uint32_t rel_tick = nn->tick - win_start_tick;
             uint32_t gate = compute_effective_gate_ticks(
@@ -1335,7 +1335,7 @@ static void bake_drum_clip(seq8_instance_t *inst, int t, int c, int loops, int w
                 if (nn->tick < win_start_tick || nn->tick >= win_start_tick + clip_ticks)
                     continue;
                 /* v=34 trig conditions: iter gates by bake cycle index, random rolls per-note */
-                uint16_t _sidx = note_step(nn->tick, length, tps);
+                uint16_t _sidx = note_step(nn->tick, SEQ_STEPS, tps);
                 if (!step_trig_pass(cl, _sidx, (uint32_t)loop, &fx.rng)) continue;
                 uint32_t rel_tick = nn->tick - win_start_tick;
                 uint32_t gate = compute_effective_gate_ticks(

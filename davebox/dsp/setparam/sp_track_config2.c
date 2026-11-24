@@ -30,7 +30,7 @@ static int sp_track_config2(sp_ctx_t *cx) {
         uint16_t old_tps = cl->ticks_per_step;
         if (new_tps == old_tps) return 1;
         /* Rescale all notes proportionally */
-        { uint32_t gmax_res = (uint32_t)SEQ_STEPS * new_tps;
+        { uint32_t gmax_res = (uint32_t)cl->cap * new_tps;
           if (gmax_res > 65535) gmax_res = 65535;
           uint16_t ni;
           for (ni = 0; ni < cl->note_count; ni++) {
@@ -75,7 +75,7 @@ static int sp_track_config2(sp_ctx_t *cx) {
         uint32_t end_ticks = ls_ticks + (uint32_t)cl->length * (uint32_t)old_tps;
         uint32_t new_ls32  = ls_ticks / new_tps;
         uint32_t new_len32 = (end_ticks + (uint32_t)new_tps - 1) / (uint32_t)new_tps - new_ls32;
-        if (new_len32 < 1 || new_ls32 + new_len32 > SEQ_STEPS) return 1;
+        if (new_len32 < 1 || new_ls32 + new_len32 > cl->cap) return 1;
         /* Every note keeps its absolute tick, so automation (Note link) has
          * nothing to follow here. */
         uint32_t abs_clip_tick = (uint32_t)tr->current_step * (uint32_t)old_tps + tr->tick_in_step;

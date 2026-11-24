@@ -1130,7 +1130,7 @@ static void render_block_body(void *instance, int16_t *out_lr, int frames) {
                             if (note_audio_reverse_cmp_tick(n, dlc, lane->pfx_params.quantize) != cct) continue;
                             if (!groove_pass_claims(inst, tr, &_g, (uint8_t)l, ni2)) continue;
                             /* v=34 trig conditions (Iter + Random) — per-note */
-                            uint16_t _sidx = note_step(n->tick, dlc->length, dlc->ticks_per_step);
+                            uint16_t _sidx = note_step(n->tick, dlc->cap, dlc->ticks_per_step);
                             if (!step_trig_pass(dlc, _sidx, _g.cycle, &dpx->rng)) continue;
                             uint8_t _gvel = groove_note(inst, tr, &_g, n->vel, &inst->swing_step_delay);
                             inst->groove_ahead = _g.ahead; inst->park_explicit = 1;
@@ -1227,7 +1227,7 @@ static void render_block_body(void *instance, int16_t *out_lr, int frames) {
                             uint16_t _id = (uint16_t)(n->pad[0] | (n->pad[1] << 8));
                             if (_id < cl->note_count) _stk = cl->notes[_id].tick;
                         }
-                        uint16_t _sidx = note_step(_stk, cl->length, cl->ticks_per_step);
+                        uint16_t _sidx = note_step(_stk, cl->cap, cl->ticks_per_step);
                         if (!step_trig_pass(cl, _sidx, _g.cycle, &tr->pfx.rng)) continue;
                         uint8_t _gvel = groove_note(inst, tr, &_g, n->vel, &inst->swing_step_delay);
                             inst->groove_ahead = _g.ahead; inst->park_explicit = 1;
