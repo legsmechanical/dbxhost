@@ -2011,9 +2011,12 @@ export function _onStepButtons(d1, d2) {
             if (tappedStep !== S.heldStep) {
                 const len     = S.clipLength[S.activeTrack][ac_tap];
                 const tps     = S.clipTPS[S.activeTrack][ac_tap] || 24;
-                /* Extend THROUGH the tapped step; shrink if already at that span. */
+                /* Extend THROUGH the tapped step; shrink if already at that span.
+                 * A song section's own clip does not wrap: the section ends at its
+                 * last step, and only the Length knob goes past it. */
                 const dist    = tappedStep > S.heldStep
                     ? tappedStep - S.heldStep + 1
+                    : ac_tap >= 17 ? len - S.heldStep
                     : len - S.heldStep + tappedStep + 1;
                 const spanGate = dist * tps;
                 const newGate = Math.max(1, Math.min(

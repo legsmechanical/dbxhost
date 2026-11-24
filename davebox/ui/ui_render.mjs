@@ -1753,6 +1753,23 @@ const KIT_ARP_STYLE_NAMES = ['Off', 'Up', 'Down', 'Up/Down', 'Down/Up',
 /* Step-edit note length in steps. Trailing zeros are trimmed ("0.50" -> "0.5")
  * so more lengths clear the big read-out's 32px cell — with the tight decimal
  * point, everything under 10 steps now fits. */
+/* A note in a song section's own clip may ring past the section's end (the
+ * song carries it into the next one): how many steps past, else 0. */
+export function songPastEnd(t, ac, step, gateSteps) {
+    if (ac < 17) return 0;
+    const len = S.clipLength[t][ac] | 0;
+    const past = step + gateSteps - len;
+    return len > 0 && past > 0 ? past : 0;
+}
+export function songPastText(past) {
+    if (past >= 16) { const b = Math.round(past / 8) / 2; return '+' + b + (b === 1 ? ' BAR' : ' BARS'); }
+    return '+' + fmtStepLen(past) + (past === 1 ? ' STEP' : ' STEPS');
+}
+/* the cell's own text has room for about four characters */
+export function songPastShort(past) {
+    return past >= 16 ? '+' + Math.round(past / 8) / 2 + 'B' : '+' + fmtStepLen(past);
+}
+
 export function fmtStepLen(steps) {
     if (steps % 1 === 0) return steps.toFixed(0);
     return steps.toFixed(2).replace(/0+$/, '').replace(/\.$/, '');
@@ -2802,8 +2819,11 @@ export function heldStepCells() {
             ? (knobAltOn(2)
                 ? { kind: 'arc', label: 'Start', name: 'Start', text: S.stepEditXstart + '%', norm: S.stepEditXstart / 100, opens: true }
                 : { kind: 'arc', label: 'Leng', name: 'Length', text: S.stepEditXlen + '%', norm: S.stepEditXlen / 100, opens: true })
-            : { kind: 'valsq', label: 'Leng', name: 'Length',
-                text: fmtStepLen(_gateSteps) },
+            : songPastEnd(t, ac, S.heldStep, _gateSteps) > 0
+                ? { kind: 'valsq', label: 'Leng', name: 'Length ' + songPastText(songPastEnd(t, ac, S.heldStep, _gateSteps)),
+                    text: songPastShort(songPastEnd(t, ac, S.heldStep, _gateSteps)) }
+                : { kind: 'valsq', label: 'Leng', name: 'Length',
+                    text: fmtStepLen(_gateSteps) },
         /* a Slicer plays every slice at one level (Josh, 2026-11-02: "no
          * velocity modulation"): K4 is the step's Dir there — Slice (as its
          * slice plays), or forwards / backwards whatever the slice says

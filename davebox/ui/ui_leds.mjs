@@ -517,13 +517,19 @@ export function updateStepLEDs() {
         for (let i = 0; i < 16; i++)
             if (extendCovers(base + i, lsBase, len)) setLED(16 + i, EXTEND_LED);
     } else if (S.heldStep >= 0 && S.heldStepNotes.length > 0) {
-        const _spanTps  = S.clipTPS[S.activeTrack][effectiveClip(S.activeTrack)] || 24;
+        const _spanAc   = effectiveClip(S.activeTrack);
+        const _spanTps  = S.clipTPS[S.activeTrack][_spanAc] || 24;
         const spanSteps = Math.ceil(S.stepEditGate / _spanTps);
+        /* A song section's own clip: the span stops at its last step, which
+         * blinks while the note rings on into the next section. */
+        const _song = _spanAc >= 17;
         for (let i = 0; i < 16; i++) {
             const absStep = base + i;
             if (absStep < lsBase || absStep >= winEnd) continue;
-            const offset = (absStep - S.heldStep + len) % len;
-            if (offset < spanSteps) setLED(16 + i, 56);
+            const offset = _song ? absStep - S.heldStep : (absStep - S.heldStep + len) % len;
+            if (offset < 0 || offset >= spanSteps) continue;
+            const _rings = _song && absStep === winEnd - 1 && S.heldStep + spanSteps > winEnd;
+            setLED(16 + i, _rings && Math.floor(S.clockMs / 220) % 2 ? LED_OFF : 56);
         }
     }
 

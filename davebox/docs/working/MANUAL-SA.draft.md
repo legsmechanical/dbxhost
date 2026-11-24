@@ -2722,6 +2722,10 @@ Press [Shift] + [Note/Session] from either view's overview to open it. Press [No
 - Tap a lit pad to open that clip in Track View. While the song plays this works only for the section that is playing. [Shift] + [Note/Session] returns to Song Mode.
 - The same gesture on a unique section asks before relinking it. Relinking or deleting it discards its own clips.
 - A unique section keeps its clips, so a scene or clip cannot be assigned to it until it is relinked.
+- Recording while the song plays makes the section you record in unique first, so the take changes only that part of the song. A take that runs on into the next section makes that one unique too.
+- A note held over a section change stays one note, in the section where it started, as long as you held it.
+- If a section cannot be made unique, [Record] stops at it and the screen says why.
+- In a unique clip, holding a step and tapping a later one stretches the note up to the clip's last step at most. The Length knob can go further: the last step blinks, and Length shows how far past the end the note rings.
 
 **Playing the song**
 
