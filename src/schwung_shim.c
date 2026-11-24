@@ -8567,6 +8567,13 @@ static void replay_surface_ring(shadow_midi_inject_t *ring, int validate)
             if (shadow_control) shadow_control->shift_held = (uint8_t)shadow_shift_held;
             if (validate) remote_shift_held = shadow_shift_held;
         }
+        /* ...and the Volume touch (note 8) likewise: a module that heals a
+         * stale touch against shadow_get_volume_touched (dAVEBOx's Shift + Vol
+         * + Step chord) would otherwise drop an injected one at once. */
+        if ((type == 0x90 || type == 0x80) && d1 == 8) {
+            shadow_volume_knob_touched = (type == 0x90 && d2 > 0) ? 1 : 0;
+            if (shadow_control) shadow_control->volume_touched = (uint8_t)shadow_volume_knob_touched;
+        }
 
         if (type == 0x90 || type == 0x80) {
             uint8_t msg[3] = { status, d1, d2 };
