@@ -84,7 +84,11 @@ typedef struct {
     uint8_t        off;                           /* tracks a hand took off the song (bit t) */
     uint8_t        back;                          /* back to the song on the next master step */
     uint32_t       from;                          /* where song_play starts */
-    uint32_t       origin;                        /* global_tick of step 0 */
+    uint32_t       origin;                        /* global_tick of step 0, modulo 2^32 (step 0 may
+                                                   * lie before the clock's own 0: song_play from a
+                                                   * later step) */
+    uint32_t       last_gt;                       /* global_tick at the last song_tick: the clock
+                                                   * going back re-places every track */
     uint8_t        cur[SONG_TRACKS];              /* region index playing, SONG_RG_NONE */
     uint8_t        done;                          /* a play-once region ran out (bit t) */
     uint8_t        rec;                           /* Record on for mute / solo */

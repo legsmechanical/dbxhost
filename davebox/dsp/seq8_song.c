@@ -409,9 +409,9 @@ static int song_ms_lower(const song_t *s, uint32_t step) {
     return lo;
 }
 
+/* The song's step now. Unsigned wrap is the point: origin may be "before" 0. */
 static uint32_t song_pos(const seq8_instance_t *inst) {
-    const song_t *s = &inst->song;
-    return inst->global_tick >= s->origin ? inst->global_tick - s->origin : 0;
+    return inst->global_tick - inst->song.origin;
 }
 
 static void song_ms_changed(seq8_instance_t *inst) {
@@ -583,9 +583,8 @@ static void song_tick(seq8_instance_t *inst) {
     song_t *s = &inst->song;
     uint32_t pos;
     if (s->run != SONG_RUNNING) return;
-    if (s->enter || inst->global_tick < s->origin) {
-        s->origin = inst->global_tick >= s->from ? inst->global_tick - s->from : 0;
-        if (inst->global_tick < s->from) s->origin = 0;
+    if (s->enter || inst->global_tick < s->last_gt) {       /* a start, or the clock went back */
+        s->origin = inst->global_tick - s->from;
         s->enter = 0;
         pos = song_pos(inst);
         song_place_all(inst, pos, 0);
@@ -625,6 +624,7 @@ static void song_tick(seq8_instance_t *inst) {
             }
         }
     }
+    s->last_gt = inst->global_tick;
     if (pos >= song_length(s) && !song_runs_on(inst)) { song_end(inst); return; }
     song_pa_play(inst, pos);
     song_ms_fire(inst, pos);
@@ -640,6 +640,7 @@ static void song_play(seq8_instance_t *inst, uint32_t from) {
     s->back = 0;
     s->off = 0;
     s->origin = 0;
+    s->last_gt = 0;
     memset(s->cur, SONG_RG_NONE, sizeof s->cur);
     for (int t = 0; t < NUM_TRACKS; t++) inst->tracks[t].song_origin = 0;
     if (!inst->playing)

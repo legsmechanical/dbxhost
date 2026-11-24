@@ -46,14 +46,24 @@ int main(void) {
     { const song_on_t w[] = {{0, 60}, {ST(8), 60}}; song_expect(w, 2, "loop off plays once"); }
     stop(h);
 
+    /* ---- starting inside a play-once region past its content: silent ---- */
+    song_cap_reset(h);
+    song_play_from(h, 20);
+    { const uint32_t t0 = song_now(h);
+      song_run_to(h, t0 + ST(8));
+      HX_ASSERT(song_on_n == 0, "a play-once region played past its content when started inside it"); }
+    stop(h);
+
     /* ---- an offset starts partway into the content ---- */
-    hx_set_param(h, "song_rgloop", "1 0 1");
+    hx_set_param(h, "song_clear", "");
+    song_note(h, 1, 6, 0, 66); song_note(h, 1, 6, 8, 67);
+    song_put(h, 1, 6, 0, 16, 1);
+    song_put(h, 2, 1, 32, 1, 1);
     hx_set_param(h, "song_rgoff", "1 0 8");
     song_cap_reset(h);
     song_play_from(h, 0);
     song_run_to(h, SONG_BAR - 1);
-    { const song_on_t w[] = {{0, 60}, {ST(8), 60}}; song_expect(w, 2, "offset 8 (the step-8 note first)"); }
-    HX_ASSERT(song_ons[0].tick == 0, "the offset note did not land on the region's start");
+    { const song_on_t w[] = {{0, 67}, {ST(8), 66}}; song_expect(w, 2, "offset 8: the step-8 note first"); }
     stop(h);
 
     /* ---- a gap is silent; playing from a later step ---- */
@@ -121,6 +131,13 @@ int main(void) {
       }
       HX_ASSERT(n62 == 3, "track 1 left the song too");
       HX_ASSERT(n70 >= 1 && n72 == 0, "track 2 did not switch to its Session clip"); }
+    /* a track off the song keeps it running past its end (Live) */
+    hx_set_param(h, "song_rglen", "1 0 16");
+    hx_set_param(h, "song_rglen", "2 0 16");
+    song_run_to(h, 4 * SONG_BAR + ST(4));
+    HX_ASSERT(I->playing && I->song.run == SONG_RUNNING, "a track off the song should keep it running past its end");
+    hx_set_param(h, "song_rglen", "1 0 64");
+    hx_set_param(h, "song_rglen", "2 0 128");
     hx_set_param(h, "song_back", "");
     song_cap_reset(h);
     { const uint32_t t0 = song_now(h);

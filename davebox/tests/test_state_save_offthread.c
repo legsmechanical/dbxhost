@@ -640,8 +640,18 @@ int main(void) {
             pe->target = tg;
         }
 
+        /* Two rows owned, a note in a row nobody owns, and a byte past the
+         * region array that reads as that row: a wild count must not reach it. */
         own_all_rows(inst);
+        for (int t = 0; t < NUM_TRACKS; t++) inst->song.rg_n[t] = 2;
+        memset(&inst->song.rg[7][2], 0, sizeof(song_rg_t) * (SONG_ROWS - 2));
+        inst->song.rg_n[7] = SONG_ROWS;          /* "full": the most the reader may take */
+        inst->tracks[0].clips[CLIP_HID0 + 5].note_count = 1;
+        inst->tracks[0].clips[CLIP_HID0 + 5].notes[0] = (note_t){ .tick = 0, .gate = 6, .pitch = 60, .vel = 100, .active = 1 };
+        inst->song.scene_bars[2] = 5;
         SAME_AS_FULL("a track's region count", inst->song.rg_n[7] = 255, inst->song.rg_n[7] = SONG_ROWS);
+        inst->song.scene_bars[2] = 0;
+        inst->tracks[0].clips[CLIP_HID0 + 5].note_count = 0;
         memset(inst->song.rg_n, 0, sizeof inst->song.rg_n);
 
         inst->aud.active = 1; inst->aud.track = 4; inst->aud.clip = 1;
