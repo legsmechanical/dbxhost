@@ -261,10 +261,16 @@ step('⭐⭐ the jog keeps moving a held region after it leaves the held step; K
     S.activeTrack = 0;
     regions(0, [[0, 16, 0, 1, 5]]); digest(40, 16); settle();
     take();
+    const chainSets = [], keepSet = globalThis.shadow_set_param;
+    globalThis.shadow_set_param = (sl, k, v) => { chainSets.push([sl, k, v]); return 1; };
+    const bank0 = JSON.stringify(S.bankParams[0]);
     stepDown(0);
     cc(JOG_TURN, 1); cc(JOG_TURN, 1); cc(JOG_TURN, 1);
-    cc(74, 1);                                            /* K4: nothing, and not the bank */
+    for (let i = 0; i < 6; i++) cc(74, 1);                /* K4: nothing, and not the bank */
+    const bankAfter = JSON.stringify(S.bankParams[0]), knob = S.knobTouched;
     stepUp(0);
+    globalThis.shadow_set_param = keepSet;
+    assert(!chainSets.length && bankAfter === bank0, 'K4 reached the track bank: ' + JSON.stringify(chainSets.slice(0, 3)));
     const w = take(), mv = w.filter(([k]) => k === 'song_rgmv').map(([, v]) => v);
     assert(JSON.stringify(mv) === JSON.stringify(['0 0 16', '0 0 32', '0 0 48']), 'moves ' + JSON.stringify(mv));
     assert(!rig.writes.some(([k]) => !/^song_|^scene_/.test(k) && /^t0_/.test(k)), 'a panel knob reached the track: ' + JSON.stringify(rig.writes));
@@ -312,11 +318,14 @@ step('⭐⭐ back to the song from inside a song dialog: no transport stop, no v
 
 step('⭐ the shortcut chord with a step down does not turn the track volume', () => {
     if (S.songView) chord();
-    const acc = S.tvDeltaAcc | 0;
-    cc(SHIFT, 127); vol(true); stepDown(9);
+    S.tvDeltaAcc = 0;
+    cc(SHIFT, 127); vol(true); note(16 + 9, 100);
     cc(79, 1);                                            /* the touch nudges the knob */
-    stepUp(9); vol(false); cc(SHIFT, 0); tick();
-    assert((S.tvDeltaAcc | 0) === acc, 'the nudge changed the volume');
+    const nudged = S.tvDeltaAcc | 0;                       /* read before a tick consumes it */
+    note(16 + 9, 0); vol(false); cc(SHIFT, 0); tick();
+    const acc = 0;
+    assert(nudged === 0, 'the nudge changed the volume (' + nudged + ')');
+    S.tvDeltaAcc = 0;
     cc(SHIFT, 127); cc(79, 1);                            /* control: Shift + turn alone still does */
     const moved = (S.tvDeltaAcc | 0) !== acc;
     cc(SHIFT, 0); tick();
