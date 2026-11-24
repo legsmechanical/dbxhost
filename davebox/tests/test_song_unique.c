@@ -50,6 +50,10 @@ int main(void) {
         HX_ASSERT(has(u, 4 * 24, 64) && !has(u, 20 * 24, 64) && has(u, 36 * 24, 64), "Iter was not baked per pass");
         HX_ASSERT(u->step_iter[4] == 0, "a baked condition stayed");
         HX_ASSERT(d->drum_clips[c] && dl_owned(d->drum_clips[c], 3), "the drum lane was not copied");
+        { const clip_t *dl = &dl_r(d->drum_clips[c], 3)->clip;
+          int hits = 0;
+          for (int q = 0; q < dl->note_count; q++) hits += dl->notes[q].active;
+          HX_ASSERT(dl->length == 48 && hits == 3, "the drum lane was not repeated to the section"); }
         /* an edit stays in the section */
         snprintf(k, sizeof k, "t1_c%d_step_8_toggle", c);
         hx_set_param(h, k, "67 100");
