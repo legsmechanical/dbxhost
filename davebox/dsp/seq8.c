@@ -3351,6 +3351,7 @@ static void pa_reset_all(seq8_instance_t *inst);
 /* The song is a section of the state file too (seq8_song.c). */
 static void song_serialize(const seq8_instance_t *inst, FILE *fp);
 static void song_parse(seq8_instance_t *inst, const char *buf);
+static void song_pa_parse(seq8_instance_t *inst, const char *buf);
 static void song_reset(seq8_instance_t *inst);
 static int  song_has_data(const seq8_instance_t *inst);
 static void pa_copy_clip(seq8_instance_t *inst, int st, int sc, int dt, int dc);

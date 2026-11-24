@@ -14,6 +14,9 @@
 #define SONG_CELL_FOLLOW    0xFF   /* a cell that plays its section's scene row */
 #define SONG_CELL_SILENT    0xFE   /* a track that plays nothing in this section */
 #define SONG_MS_MAX         512    /* recorded mute / solo events */
+#define SONG_PA_LANES       16     /* song lanes: automation of targets no track owns */
+#define SONG_PA_POINTS      512    /* points per song lane */
+#define SONG_PA_TICK        12     /* a song lane point's unit, in master ticks (half a step) */
 
 typedef struct {
     uint8_t  scene;                /* 0..15 */
@@ -31,6 +34,23 @@ typedef struct {
     uint8_t  bits;
 } song_ms_ev_t;
 
+/* One point of a song lane: at a place in its section, so it moves with it. */
+typedef struct {
+    uint8_t  sec;
+    uint8_t  pad;
+    uint16_t tick;                 /* in SONG_PA_TICK units from the section start */
+    uint16_t val;                  /* 0..PA_VAL_MAX */
+} song_pa_pt_t;
+
+typedef struct {
+    uint8_t      used;
+    uint8_t      last_valid;       /* runtime: last_sent is what the target holds */
+    uint16_t     target;           /* a pa_targets index */
+    uint16_t     count;            /* points, sorted by section then tick */
+    uint16_t     last_sent;
+    song_pa_pt_t pts[SONG_PA_POINTS];
+} song_pa_lane_t;
+
 typedef struct {
     /* saved */
     uint8_t        count;
@@ -40,6 +60,7 @@ typedef struct {
     uint16_t       ms_n;                      /* events, sorted by section then step */
     uint8_t        ms_base_mute, ms_base_solo;/* the state before the first event */
     song_ms_ev_t   ms[SONG_MS_MAX];
+    song_pa_lane_t pa[SONG_PA_LANES];         /* song lanes */
     /* runtime */
     uint8_t        sel;
     uint32_t       rev;                       /* bumped by every change the UI mirrors */

@@ -24,6 +24,14 @@ typedef struct {
     int at, from;
 } song_edit_t;
 
+/* Song lanes, further on. */
+static void song_pa_remap(seq8_instance_t *inst, const song_edit_t *e);
+static void song_pa_rest(seq8_instance_t *inst, song_pa_lane_t *l);
+static int  song_pa_has_data(const song_t *s);
+static void song_pa_play(seq8_instance_t *inst);
+static void song_pa_rest_check(seq8_instance_t *inst);
+static void song_pa_serialize(const seq8_instance_t *inst, FILE *fp);
+
 /* The loop is a run of sections, so it keeps holding the same ones: a section
  * added inside it joins it, one removed leaves it, and a loop whose last
  * section is deleted is gone. */
@@ -175,7 +183,7 @@ static void song_remap_after_edit(seq8_instance_t *inst, const song_edit_t *e) {
     song_remap_loop(&inst->song, e);
     song_remap_run(&inst->song, e);
     song_ms_remap(inst, e);
-    /* Song lanes are remapped here. */
+    song_pa_remap(inst, e);
 }
 
 static void song_commit(seq8_instance_t *inst, const song_edit_t *e) {
@@ -248,6 +256,7 @@ static void song_clear_all(seq8_instance_t *inst) {
     uint32_t rev = inst->song.rev;
     uint64_t drop = song_hid_mask(&inst->song) | inst->song.drop;
     if (inst->song.job_on) drop |= 1ull << inst->song.job_row;
+    for (int i = 0; i < SONG_PA_LANES; i++) song_pa_rest(inst, &inst->song.pa[i]);
     memset(&inst->song, 0, sizeof(inst->song));
     inst->song.rev = rev;
     inst->song.drop = drop;
@@ -287,7 +296,7 @@ static void song_reset(seq8_instance_t *inst) {
 static int song_has_data(const seq8_instance_t *inst) {
     const song_t *s = &inst->song;
     int r;
-    if (s->count || s->loop_set || s->ms_n) return 1;
+    if (s->count || s->loop_set || s->ms_n || song_pa_has_data(s)) return 1;
     for (r = 0; r < SONG_SCENES; r++) if (s->scene_bars[r]) return 1;
     return 0;
 }
@@ -580,6 +589,7 @@ static void song_tick_move(seq8_instance_t *inst) {
 static void song_tick(seq8_instance_t *inst) {
     song_t *s = &inst->song;
     song_tick_move(inst);
+    if (s->run == SONG_RUNNING && !s->enter) song_pa_play(inst);
     if (s->swap) {
         s->swap = 0;
         if (s->run == SONG_RUNNING && !s->enter)
@@ -920,6 +930,7 @@ static void song_job_finish(seq8_instance_t *inst);
 /* Once per audio block, on the SPI thread. */
 static void song_job_step(seq8_instance_t *inst) {
     song_t *s = &inst->song;
+    song_pa_rest_check(inst);
     if (s->drop) {
         for (int h = 0; h < SONG_MAX_SECTIONS; h++) {
             int held = 0;
@@ -1082,6 +1093,213 @@ static void song_focus(seq8_instance_t *inst, int i, int t) {
     rui_touch(inst);
 }
 
+/* ---- song lanes -----------------------------------------------------------
+ *
+ * Automation of targets no track owns (master / send FX, a global macro's bus
+ * legs), owned by the song and played only while it runs. A point sits at a
+ * place in its section, so lanes move with their sections as recorded mutes
+ * do. Played once per master step on the audio thread, through the same door
+ * as clip lanes; the target goes back to its resting value when the song is
+ * not playing. */
+
+static uint32_t song_pa_key(int sec, uint32_t tick) { return (uint32_t)sec << 16 | tick; }
+
+static int song_pa_holds(const seq8_instance_t *inst, int target) {
+    if (target < 0) return 0;
+    for (int i = 0; i < SONG_PA_LANES; i++)
+        if (inst->song.pa[i].used && inst->song.pa[i].count && inst->song.pa[i].target == target) return 1;
+    return 0;
+}
+
+static song_pa_lane_t *song_pa_find(song_t *s, int target) {
+    for (int i = 0; i < SONG_PA_LANES; i++)
+        if (s->pa[i].used && s->pa[i].target == target) return &s->pa[i];
+    return NULL;
+}
+
+/* The first point at or after (sec, tick). */
+static int song_pa_lower(const song_pa_lane_t *l, uint32_t k) {
+    int lo = 0, hi = l->count;
+    while (lo < hi) {
+        int mid = (lo + hi) / 2;
+        if (song_pa_key(l->pts[mid].sec, l->pts[mid].tick) < k) lo = mid + 1;
+        else hi = mid;
+    }
+    return lo;
+}
+
+/* The lane's value at a place in the song: linear between two points of one
+ * section, held after the last one, nothing before the first (*defined = 0). */
+static uint16_t song_pa_eval(const song_pa_lane_t *l, int sec, uint32_t tick, int *defined) {
+    const uint32_t k = song_pa_key(sec, tick);
+    const int i = song_pa_lower(l, k + 1);       /* first point after k */
+    *defined = 0;
+    if (i == 0) return 0;
+    const song_pa_pt_t *a = &l->pts[i - 1];
+    *defined = 1;
+    if (i >= l->count) return a->val;
+    const song_pa_pt_t *b = &l->pts[i];
+    if (a->sec != sec || b->sec != sec || b->tick <= a->tick) return a->val;
+    return (uint16_t)(a->val + ((int32_t)b->val - (int32_t)a->val) * (int32_t)(tick - a->tick)
+                                / (int32_t)(b->tick - a->tick));
+}
+
+/* Where the song is, in lane units. */
+static uint32_t song_pa_tick_now(const seq8_instance_t *inst) {
+    const song_t *s = &inst->song;
+    const uint32_t el = inst->global_tick >= s->sec_start ? inst->global_tick - s->sec_start : 0;
+    return el * (TICKS_PER_STEP / SONG_PA_TICK) + inst->master_tick_in_step / SONG_PA_TICK;
+}
+
+/* Audio thread, once per master step while the song runs. */
+static void song_pa_play(seq8_instance_t *inst) {
+    song_t *s = &inst->song;
+    const uint32_t now = song_pa_tick_now(inst);
+    for (int i = 0; i < SONG_PA_LANES; i++) {
+        song_pa_lane_t *l = &s->pa[i];
+        int def;
+        if (!l->used || !l->count) continue;
+        const uint16_t v = song_pa_eval(l, s->cur, now, &def);
+        if (!def || (l->last_valid && l->last_sent == v)) continue;
+        pa_emit_chain(inst, l->target, v);
+        l->last_sent = v;
+        l->last_valid = 1;
+    }
+}
+
+/* A lane lets its target go: back to the value it rested at, if one is known. */
+static void song_pa_rest(seq8_instance_t *inst, song_pa_lane_t *l) {
+    if (!l->last_valid) return;
+    l->last_valid = 0;
+    if (l->target < PA_MAX_TARGETS && ((inst->pa_knob_valid >> l->target) & 1u))
+        pa_emit_chain(inst, l->target, inst->pa_knob[l->target]);
+}
+
+/* Once per block: nothing the song set is left standing once it is not playing. */
+static void song_pa_rest_check(seq8_instance_t *inst) {
+    song_t *s = &inst->song;
+    if (s->run == SONG_RUNNING && inst->playing) return;
+    for (int i = 0; i < SONG_PA_LANES; i++) song_pa_rest(inst, &s->pa[i]);
+}
+
+static void song_pa_free(seq8_instance_t *inst, song_pa_lane_t *l) {
+    song_pa_rest(inst, l);
+    memset(l, 0, sizeof *l);
+}
+
+/* A point at (sec, tick): an existing one there takes the value. */
+static int song_pa_put(seq8_instance_t *inst, int target, int sec, uint32_t tick, uint16_t val) {
+    song_t *s = &inst->song;
+    song_pa_lane_t *l;
+    int i;
+    if (target < 0 || sec < 0 || sec >= s->count || tick > 0xFFFFu) return 0;
+    if (pa_owner_of(inst, target) >= 0) {
+        inst->pa_owner_conflict = (uint8_t)(pa_owner_of(inst, target) + 1);
+        return 0;
+    }
+    if (val > PA_VAL_MAX) val = PA_VAL_MAX;
+    if (!(l = song_pa_find(s, target))) {
+        for (i = 0; i < SONG_PA_LANES && s->pa[i].used; i++) {}
+        if (i == SONG_PA_LANES) { inst->pa_store_full = PA_FULL_ENTRIES; return 0; }
+        l = &s->pa[i];
+        memset(l, 0, sizeof *l);
+        l->target = (uint16_t)target;
+        l->used = 1;
+    }
+    i = song_pa_lower(l, song_pa_key(sec, tick));
+    if (i < l->count && l->pts[i].sec == sec && l->pts[i].tick == tick) {
+        l->pts[i].val = val;
+    } else {
+        if (l->count >= SONG_PA_POINTS) { inst->pa_store_full = PA_FULL_POINTS; return 0; }
+        memmove(&l->pts[i + 1], &l->pts[i], (size_t)(l->count - i) * sizeof l->pts[0]);
+        l->pts[i].sec = (uint8_t)sec;
+        l->pts[i].pad = 0;
+        l->pts[i].tick = (uint16_t)tick;
+        l->pts[i].val = val;
+        __atomic_store_n(&l->count, (uint16_t)(l->count + 1), __ATOMIC_RELEASE);
+    }
+    inst->state_dirty = 1;
+    return 1;
+}
+
+/* Lanes go with their sections; the points of a deleted section go with it. */
+static void song_pa_remap(seq8_instance_t *inst, const song_edit_t *e) {
+    song_t *s = &inst->song;
+    if (e->kind == SONG_EDIT_LENGTH) return;
+    for (int li = 0; li < SONG_PA_LANES; li++) {
+        song_pa_lane_t *l = &s->pa[li];
+        int n = 0;
+        if (!l->used) continue;
+        for (int i = 0; i < l->count; i++) {
+            song_pa_pt_t p = l->pts[i];
+            if (e->kind == SONG_EDIT_DELETE && p.sec == e->at) continue;
+            p.sec = (uint8_t)song_remap_index(p.sec, e);
+            l->pts[n++] = p;
+        }
+        l->count = (uint16_t)n;
+        if (e->kind == SONG_EDIT_MOVE)               /* stable: same-place points keep their order */
+            for (int i = 1; i < n; i++) {
+                song_pa_pt_t p = l->pts[i];
+                const uint32_t k = song_pa_key(p.sec, p.tick);
+                int j = i;
+                while (j > 0 && song_pa_key(l->pts[j - 1].sec, l->pts[j - 1].tick) > k) { l->pts[j] = l->pts[j - 1]; j--; }
+                l->pts[j] = p;
+            }
+        if (!n) song_pa_free(inst, l);
+    }
+}
+
+static int song_pa_has_data(const song_t *s) {
+    for (int i = 0; i < SONG_PA_LANES; i++) if (s->pa[i].used && s->pa[i].count) return 1;
+    return 0;
+}
+
+/* `"sgp":"<target>|sec:tick:val;…~<target>|…"`. Read once and bounded: the save
+ * worker runs this against a live song. */
+static void song_pa_serialize(const seq8_instance_t *inst, FILE *fp) {
+    const song_t *s = &inst->song;
+    int first = 1;
+    if (!song_pa_has_data(s)) return;
+    fputs(",\"sgp\":\"", fp);
+    for (int li = 0; li < SONG_PA_LANES; li++) {
+        const song_pa_lane_t *l = &s->pa[li];
+        const int n = __atomic_load_n(&l->count, __ATOMIC_ACQUIRE);
+        if (!l->used || n <= 0 || l->target >= PA_MAX_TARGETS) continue;
+        fprintf(fp, "%s%.*s|", first ? "" : "~", PA_TARGET_LEN - 1, inst->pa_targets[l->target]);
+        first = 0;
+        for (int i = 0; i < n && i < SONG_PA_POINTS; i++)
+            fprintf(fp, "%d:%d:%d;", l->pts[i].sec, l->pts[i].tick, l->pts[i].val);
+    }
+    fputc('"', fp);
+}
+
+static void song_pa_parse(seq8_instance_t *inst, const char *buf) {
+    song_t *s = &inst->song;
+    const char *p;
+    char name[PA_TARGET_LEN];
+    const uint8_t dirty = inst->state_dirty;     /* a load is not an edit */
+    for (int i = 0; i < SONG_PA_LANES; i++) memset(&s->pa[i], 0, sizeof s->pa[i]);
+    if (!json_str_value(buf, "sgp", &p)) return;
+    while (*p && *p != '"') {
+        int n = 0, target;
+        while (*p && *p != '|' && *p != '"' && n < PA_TARGET_LEN - 1) name[n++] = *p++;
+        name[n] = '\0';
+        if (*p != '|') break;
+        p++;
+        target = pa_target_id(inst, name);
+        while (*p && *p != '~' && *p != '"') {
+            int sec = song_parse_num(&p), tick = -1, val = -1;
+            if (*p == ':') { p++; tick = song_parse_num(&p); }
+            if (*p == ':') { p++; val = song_parse_num(&p); }
+            if (*p == ';') p++;
+            if (target >= 0 && sec >= 0 && tick >= 0 && val >= 0) song_pa_put(inst, target, sec, (uint32_t)tick, (uint16_t)val);
+            else if (sec < 0) break;
+        }
+        if (*p == '~') p++;
+    }
+    inst->state_dirty = dirty;
+}
+
 /* ---- verbs ------------------------------------------------------------- */
 
 /* Digits, then the end of the string or `stop`. Returns the value or -1. */
@@ -1136,6 +1354,45 @@ static int song_set_param(seq8_instance_t *inst, const char *key, const char *va
         return 1;
     }
     if (!strcmp(key, "song_rec")) { s->rec = val[0] == '1'; return 1; }
+    if (!strcmp(key, "song_pa_rec")) {
+        /* "<target> <val>": a point where the song is now (the UI calls this
+         * while the song plays with Record on) */
+        char tg[PA_TARGET_LEN];
+        int n = 0;
+        const char *p = val;
+        while (*p && *p != ' ' && n < PA_TARGET_LEN - 1) tg[n++] = *p++;
+        tg[n] = '\0';
+        while (*p == ' ') p++;
+        if (s->run == SONG_RUNNING && !s->enter && inst->playing && s->cur < s->count)
+            song_pa_put(inst, pa_target_id(inst, tg), s->cur, song_pa_tick_now(inst), (uint16_t)clamp_i(my_atoi(p), 0, PA_VAL_MAX));
+        return 1;
+    }
+    if (!strcmp(key, "song_pa_set")) {
+        /* "<target> <section> <tick> <val>" */
+        char tg[PA_TARGET_LEN];
+        int n = 0, sec, tick;
+        const char *p = val;
+        while (*p && *p != ' ' && n < PA_TARGET_LEN - 1) tg[n++] = *p++;
+        tg[n] = '\0';
+        while (*p == ' ') p++;
+        sec = song_parse_num(&p); while (*p == ' ') p++;
+        tick = song_parse_num(&p); while (*p == ' ') p++;
+        if (sec >= 0 && tick >= 0)
+            song_pa_put(inst, pa_target_id(inst, tg), sec, (uint32_t)tick, (uint16_t)clamp_i(my_atoi(p), 0, PA_VAL_MAX));
+        return 1;
+    }
+    if (!strcmp(key, "song_pa_del")) {
+        song_pa_lane_t *l = song_pa_find(s, pa_target_lookup(inst, val));
+        if (l) { song_pa_free(inst, l); song_commit(inst, NULL); }
+        return 1;
+    }
+    if (!strcmp(key, "song_pa_clear")) {
+        int any = 0;
+        for (int li = 0; li < SONG_PA_LANES; li++)
+            if (s->pa[li].used) { song_pa_free(inst, &s->pa[li]); any = 1; }
+        if (any) song_commit(inst, NULL);
+        return 1;
+    }
     if (!strcmp(key, "song_ms_clear")) {
         if (s->ms_n) {
             s->ms_n = s->ms_cur = 0;
@@ -1311,6 +1568,18 @@ static int song_get_param(const seq8_instance_t *inst, const char *key, char *ou
             return n < out_len ? n : out_len - 1;
         }
     }
+    if (!strcmp(key, "song_pa")) {
+        /* "n|target,count;…": the song lanes */
+        int lanes = 0, n;
+        for (int li = 0; li < SONG_PA_LANES; li++) if (s->pa[li].used && s->pa[li].count) lanes++;
+        n = snprintf(out, (size_t)out_len, "%d|", lanes);
+        for (int li = 0; li < SONG_PA_LANES && n < out_len - 1; li++) {
+            const song_pa_lane_t *l = &s->pa[li];
+            if (!l->used || !l->count || l->target >= PA_MAX_TARGETS) continue;
+            n += snprintf(out + n, (size_t)(out_len - n), "%s,%d;", inst->pa_targets[l->target], l->count);
+        }
+        return n < out_len ? n : out_len - 1;
+    }
     if (!strcmp(key, "song_uniq_state")) {
         /* "busy err seq" */
         int n = snprintf(out, (size_t)out_len, "%d %d %u", s->job_on, s->uq_err, (unsigned)s->uq_seq);
@@ -1381,6 +1650,7 @@ static void song_serialize(const seq8_instance_t *inst, FILE *fp) {
             fputc('"', fp);
         }
     }
+    song_pa_serialize(inst, fp);
 }
 
 /* One "scene:bars:uniq:c0.c1…c7". Returns 0 on anything malformed. */

@@ -2187,6 +2187,7 @@ static void seq8_load_state(seq8_instance_t *inst) {
     /* Automation. Resets the store first, so a project without a "pa" section
      * ends up with no automation rather than inheriting the last project's. */
     pa_parse(inst, buf, n);
+    song_pa_parse(inst, buf);     /* after the store: its targets are interned there */
     seq8_load_buf_free(buf);
     /* Build step arrays from loaded notes[] for display/edit compat */
     for (t = 0; t < NUM_TRACKS; t++)
