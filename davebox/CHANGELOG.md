@@ -43,6 +43,8 @@ the section into a versioned heading at release time.
   clips?" as the Move does, and a Move instrument another track already plays is refused.
 
 ### Fixed
+- **An automation lane's own Loop reaches 256 steps at every resolution**: at the coarsest
+  resolutions it stopped short (about 170 steps at 1/1).
 
 #### Timing and playback
 - **Every track follows the Conductor on the same step**, whatever its track number.

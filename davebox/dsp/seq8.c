@@ -11076,7 +11076,7 @@ static int seq8_remote_snapshot(seq8_instance_t *inst, char *out, int out_len) {
  * track to take it from. */
 static int pa_export_window(const seq8_track_t *tr, const pa_entry_t *e,
                             uint32_t *ws, uint32_t *wl, uint32_t *step_ticks) {
-    if (!tr || e->clip >= NUM_CLIPS) return 0;
+    if (!tr || !clip_idx_ok(e->clip)) return 0;   /* a song row's clip too */
     uint32_t clip_start, clip_ticks;
     if (tr->pad_mode == PAD_MODE_DRUM && tr->drum_clips[e->clip]) {
         pa_drum_window(tr, e->clip, &clip_start, &clip_ticks, step_ticks);
@@ -11155,7 +11155,7 @@ static int pa_export_points(const seq8_track_t *tr, const pa_entry_t *e, int ste
     uint16_t v;
     if (have_window && e->count && e->points[lo].tick > ws && n < cap
         && pa_eval_from(e, ws, ws, wl, stepped, &v)) {
-        pts[n].tick = (uint16_t)ws;
+        pts[n].tick = ws;
         pts[n].val  = pa_scaled(e, v);
         n++;
     }
@@ -11172,8 +11172,8 @@ static int pa_export_points(const seq8_track_t *tr, const pa_entry_t *e, int ste
     }
     if (have_window && n > 0 && n < cap) {
         const uint32_t we = ws + wl;
-        if (we <= 0xFFFF && pts[n - 1].tick < we && pa_eval_before(e, ws, ws, wl, stepped, &v)) {
-            pts[n].tick = (uint16_t)we;
+        if (we <= PA_TICK_MAX && pts[n - 1].tick < we && pa_eval_before(e, ws, ws, wl, stepped, &v)) {
+            pts[n].tick = we;
             pts[n].val  = pa_scaled(e, v);
             n++;
         }

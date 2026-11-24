@@ -1545,8 +1545,8 @@ static uint32_t pa_scale_ticks(uint32_t v, uint32_t num, uint32_t den) {
  * on one tick (Beat Stretch /2 folding a dense sweep) the FIRST and the LAST
  * are kept — the value arriving there and the value from there on, which is
  * exactly a jump pair (and one point when they agree). A pair moves as one:
- * both halves share a tick and the sort is stable. A point past the store's
- * 16-bit tick range is dropped: the store could never have held it there.
+ * both halves share a tick and the sort is stable. A point past PA_TICK_MAX
+ * is dropped: no clip reaches it.
  * Returns 0 when the lane ran out of points (a copy onto a full lane). */
 /* A COPY (a loop double) continues the old loop into the new half, so the
  * seam at `dst` must sound like the old loop coming round: a jump pair there,
@@ -1575,8 +1575,7 @@ static int pa_link_entry(pa_entry_t *e, const pa_link_op_t *op, int stepped) {
             continue;                                   /* COPY: replaced */
         }
         if (t > PA_TICK_MAX) continue;
-        tmp[n].tick = t;
-        tmp[n].val  = e->points[i].val;
+        tmp[n] = (pa_point_t){ .tick = t, .val = e->points[i].val };   /* padding zeroed too */
         n++;
     }
     if (op->op == PA_LINK_COPY) {
@@ -1586,8 +1585,7 @@ static int pa_link_entry(pa_entry_t *e, const pa_link_op_t *op, int stepped) {
             t = t - op->src + op->dst;
             if (t > PA_TICK_MAX) continue;
             if (n >= PA_ENTRY_POINTS) { room = 0; break; }
-            tmp[n].tick = t;
-            tmp[n].val  = e->points[i].val;
+            tmp[n] = (pa_point_t){ .tick = t, .val = e->points[i].val };
             n++;
         }
     }
@@ -1960,7 +1958,8 @@ static int pa_json_int(const char *obj, const char *end, const char *key, int de
         if (p >= end || *p < '0' || *p > '9') return def;
         int v = 0;
         while (p < end && *p >= '0' && *p <= '9') {
-            if (v < 1000000) v = v * 10 + (*p - '0');   /* saturate, never wrap */
+            if (v < 100000000) v = v * 10 + (*p - '0');   /* saturate, never wrap */
+            else v = 999999999;
             p++;
         }
         return neg ? -v : v;
@@ -2147,7 +2146,8 @@ static int pa_parse_locked(seq8_instance_t *inst, const char *buf, size_t blen) 
                         unsigned tick = 0, val = 0;
                         if (*pp < '0' || *pp > '9') break;
                         while (pp < end && *pp >= '0' && *pp <= '9') {
-                            if (tick < 1000000u) tick = tick * 10 + (unsigned)(*pp - '0');
+                            if (tick < 100000000u) tick = tick * 10 + (unsigned)(*pp - '0');
+                            else tick = 999999999u;
                             pp++;                       /* saturate, never wrap */
                         }
                         if (pp >= end || *pp != ':') break;
@@ -2238,7 +2238,6 @@ static int pa_migrate_v1_entry(const seq8_instance_t *inst, pa_entry_t *e, uint1
     if (!e->count || e->track >= NUM_TRACKS) return 1;
     if (!pa_export_window(&inst->tracks[e->track], e, &ws, &wl, &st) || !wl) return 1;
     const uint32_t we = ws + wl;
-    if (we - 1 > 0xFFFFu) return 1;
     const int fi = pa_lower_bound(e, ws), li = pa_lower_bound(e, we) - 1;
     if (!st) st = TICKS_PER_STEP;
     const int punch = (e->flags & PA_FLAG_PUNCH) != 0;
@@ -2560,7 +2559,9 @@ static int pa_cap_commit(seq8_instance_t *inst, int track, int clip) {
  * target writes its value at the current cell of the clip's playhead,
  * replacing whatever the cell held — overwrite recording, the way the CC
  * lanes did it. A cell is half a step (12 ticks at the default 24), which is
- * the store's density budget: 256 steps of cells fit an entry exactly.
+ * the store's density budget: 256 steps of cells fit an entry exactly. A grown
+ * clip (a long song region) fills a lane after 256 steps of sweep: it then
+ * says the store is full, until lanes can grow (the song pool).
  *
  * Takes the writer lock with TRYLOCK: refused (the SPI thread is mid-edit),
  * the cell is simply tried again next tick — last_snap only advances on a

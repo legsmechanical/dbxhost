@@ -7,7 +7,9 @@
  *   - it plays there: the lane glides to it over 3,000 steps (half way at 1,500)
  *   - the automation file saves and loads it at that tick
  *   - an aftertouch breakpoint past 65,535 is stored and read back there
- *   - a recorded automation cell past 65,535 lands on its own tick */
+ *   - a recorded automation cell past 65,535 lands on its own tick
+ *   - a held-step write, a lane's own Loop and an export reach past 65,535
+ *   - a lane on a song row (a hidden clip) gets its start point like any other */
 #include "harness.h"
 
 #define BPM 240
@@ -104,6 +106,51 @@ int main(void) {
     int found = 0;
     for (int i = 0; e7 && i < e7->count; i++) if (e7->points[i].tick == far + 24 && e7->points[i].val == 9000) found = 1;
     HX_ASSERT(found, "a recorded cell at step 3,001 lands on its own tick");
+
+    /* ---- a held-step write on a lane whose window ends past 65,535 ---- */
+    hx_set_param(h, "t1_pa_hold_write", "0 cc:11 10 10 24 9000 1 0");
+    const pa_entry_t *eh = find(inst, 1, 0, "cc:11");
+    HX_ASSERT(eh && eh->count >= 1, "a held step writes on a 4,096-step lane (it was refused)");
+    hx_set_param(h, "t1_pa_hold_write", "0 cc:12 3000 3000 24 9000 1 0");
+    const pa_entry_t *eh2 = find(inst, 1, 0, "cc:12");
+    found = 0;
+    for (int i = 0; eh2 && i < eh2->count; i++) if (eh2->points[i].tick == far && eh2->points[i].val == 9000) found = 1;
+    HX_ASSERT(found, "...and at step 3,000 lands on tick 72,000");
+
+    /* ---- a lane's own Loop past 65,535 ---- */
+    hx_set_param(h, "t1_pa_set", "0 cc:4 0 5000");
+    hx_set_param(h, "t1_pa_loop", "0 cc:4 90000 0 0");
+    HX_ASSERT(find(inst, 1, 0, "cc:4")->loop_len == 90000, "a Loop of 90,000 ticks is kept, not clamped");
+    hx_set_param(h, "t1_pa_loop", "0 cc:4 2400 70000 0");
+    HX_ASSERT(find(inst, 1, 0, "cc:4")->loop_off == 70000 && find(inst, 1, 0, "cc:4")->loop_len == 2400,
+              "a Loop starting at 70,000 is kept (it was lost)");
+
+    /* ---- export: the lead and the trail past 65,535 ---- */
+    {
+        hx_set_param(h, "t1_pa_set", "0 cc:5 73000 5000");
+        hx_set_param(h, "t1_pa_set", "0 cc:5 74000 9000");
+        pa_entry_t *e5 = (pa_entry_t *)find(inst, 1, 0, "cc:5");
+        cl->loop_start = 3000; cl->length = 500;          /* the window: ticks 72,000 .. 84,000 */
+        while (e5->count && e5->points[0].tick < 73000) pa_remove_at(e5, 0, 1);
+        e5->flags &= (uint8_t)~PA_FLAG_WRAP_RESET;
+        static pa_point_t x[1100];
+        int n = pa_export_points(&inst->tracks[1], e5, 0, x, 1100);
+        HX_ASSERT(n >= 3 && x[0].tick == 72000 && x[n - 1].tick == 84000,
+                  "export leads in at tick 72,000 and trails out at 84,000");
+        for (int i = 1; i < n; i++) HX_ASSERT(x[i].tick >= x[i - 1].tick, "...in order");
+        cl->loop_start = 0; cl->length = 4096;
+    }
+
+    /* ---- a song row's lane gets its start point ---- */
+    {
+        const int row = CLIP_HID0 + 2;
+        hid_row_ensure(inst, 2);
+        char kv[48];                     /* not g_buf: it holds the saved file */
+        snprintf(kv, sizeof kv, "%d cc:30 48 5000", row);
+        hx_set_param(h, "t2_pa_set", kv);
+        const pa_entry_t *er = find(inst, 2, row, "cc:30");
+        HX_ASSERT(er && er->count == 2 && er->points[0].tick == 0, "a song row's new lane starts at its window start");
+    }
 
     hx_destroy(h);                       /* the harness holds one instance at a time */
     {

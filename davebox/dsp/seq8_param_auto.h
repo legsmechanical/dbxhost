@@ -111,8 +111,10 @@ typedef struct {
  * ONE LOOP PER PARAMETER (Josh's ruling): points are keyed by CLIP TICK, so a
  * second lap round the loop overwrites the cells the first one wrote —
  * exactly what recording would have done. That is what bounds this buffer:
- * a clip is at most 256 steps and a cell is half a step, so a lane's cells
- * cannot outnumber PA_CAP_POINTS however long the knob is held. */
+ * a 256-step clip at a cell per half step cannot outnumber PA_CAP_POINTS
+ * however long the knob is held. A grown clip (a long song region) can: past
+ * 256 steps of sweep the capture is full and says so (pa_cap_full), until
+ * lanes grow with the song pool. */
 #define PA_CAP_LANES         8   /* parameters that can be captured at once, all tracks */
 #define PA_CAP_POINTS      512   /* cells one captured parameter can hold — one full clip */
 

@@ -409,12 +409,12 @@ export function autoBankJog(delta) {
         if (a.loopEdit) {
             /* A lane counts in ITS OWN steps and may run past its clip or pad —
              * it plays in full on the master clock (Josh, 2026-09-26: a Loop can
-             * be shorter or longer than its clip) — up to 256 steps, or what the
-             * store's 16-bit tick holds from where it starts. A drum lane from 1;
+             * be shorter or longer than its clip) — up to 256 steps at any
+             * resolution (ticks are 32-bit in the DSP). A drum lane from 1;
              * a melodic one from 0, which is CLIP (follow the clip). */
             const r = a.ops.row, drum = S.trackPadMode[t] === PAD_MODE_DRUM;
             const tps = rowTps(t, c, r);
-            const max = Math.max(1, Math.min(256, Math.floor((65535 - (r.lo | 0)) / tps)));
+            const max = 256;
             const nv = Math.max(drum ? 1 : 0, Math.min(max, a.loopVal + delta));
             if (nv !== a.loopVal) {
                 a.loopVal = nv;

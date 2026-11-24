@@ -40,7 +40,8 @@ static int sp_track_paramauto(sp_ctx_t *cx) {
     #define PA_UINT(p, out) do { \
         (out) = 0; \
         while (*(p) >= '0' && *(p) <= '9') { \
-            if ((out) < 1000000) (out) = (out) * 10 + (*(p) - '0'); \
+            if ((out) < 100000000) (out) = (out) * 10 + (*(p) - '0'); \
+            else (out) = 999999999;            /* saturate, never keep a prefix */ \
             (p)++; \
         } \
     } while (0)
@@ -136,7 +137,6 @@ static int sp_track_paramauto(sp_ctx_t *cx) {
         uint32_t ws = 0, wl = 0, st = 0;
         if (!pa_export_window(tr, e, &ws, &wl, &st) || !wl) goto refuse;
         const uint32_t we = ws + wl;                     /* one past the window */
-        if (we - 1 > 0xFFFF) goto refuse;                /* point ticks are 16-bit */
         const uint32_t from = (uint32_t)fs * (uint32_t)tps;
         if (from < ws || from >= we || (uint32_t)ts * (uint32_t)tps < ws) goto refuse;
         uint32_t to = ((uint32_t)ts + 1) * (uint32_t)tps - 1;
@@ -171,18 +171,18 @@ static int sp_track_paramauto(sp_ctx_t *cx) {
         pa_eval_from(e, exit_t, ws, wl, stepped, &v_out);
         for (int s = 0; s < nseg; s++) pa_clear_owned(e, sf[s], se[s], af[s]);
         if (whole) {
-            pa_clear_range(e, (uint16_t)ws, (uint16_t)(we - 1));
-            if (!pa_set_point(e, (uint16_t)ws, v)) goto full;
+            pa_clear_range(e, ws, we - 1);
+            if (!pa_set_point(e, ws, v)) goto full;
         } else if (type == 1) {
-            if (!pa_set_pair(e, (uint16_t)from, v_in, v)) goto full;
-            if (wrap && !pa_set_point(e, (uint16_t)ws, v)) goto full;
-            if (!pa_set_pair(e, (uint16_t)exit_t, v, v_out)) goto full;
+            if (!pa_set_pair(e, from, v_in, v)) goto full;
+            if (wrap && !pa_set_point(e, ws, v)) goto full;
+            if (!pa_set_pair(e, exit_t, v, v_out)) goto full;
         } else {
             int i0;
-            if ((pa_at(e, from, &i0) ? !pa_set_second(e, (uint16_t)from, v)
-                                     : !pa_set_point(e, (uint16_t)from, v))) goto full;
-            if (wrap && !pa_set_point(e, (uint16_t)ws, v)) goto full;
-            if (fs != ts && to != from && !pa_set_point(e, (uint16_t)to, v)) goto full;
+            if ((pa_at(e, from, &i0) ? !pa_set_second(e, from, v)
+                                     : !pa_set_point(e, from, v))) goto full;
+            if (wrap && !pa_set_point(e, ws, v)) goto full;
+            if (fs != ts && to != from && !pa_set_point(e, to, v)) goto full;
         }
     done:
         e->last_sent_valid = 0;   /* the knob that wrote this also moved the live value */
@@ -527,11 +527,12 @@ static int sp_track_paramauto(sp_ctx_t *cx) {
                 e->loop_len = 0;
                 pa_cycle_adopt_active(tr, clip, e);
             } else {
-                if (off > 0xFFFF) off = 0xFFFF;
-                if (off + len > 0xFFFF) len = 0xFFFF - off;
-                e->loop_len   = (uint16_t)len;
-                e->loop_off   = (uint16_t)off;
-                if (st >= 0) e->step_ticks = (uint16_t)st;
+                if (off < 0) off = 0;
+                if (len < 0) len = 0;
+                if ((uint64_t)off + (uint64_t)len > PA_TICK_MAX) len = (int)(PA_TICK_MAX - (uint32_t)off);
+                e->loop_len   = (uint32_t)len;
+                e->loop_off   = (uint32_t)off;
+                if (st >= 0) e->step_ticks = (uint32_t)st;
             }
             pa_mark_dirty(inst);
         }
