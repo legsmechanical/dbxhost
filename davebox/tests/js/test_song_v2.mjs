@@ -263,6 +263,8 @@ step('⭐⭐ the jog keeps moving a held region after it leaves the held step; K
     take();
     const chainSets = [], keepSet = globalThis.shadow_set_param;
     globalThis.shadow_set_param = (sl, k, v) => { chainSets.push([sl, k, v]); return 1; };
+    S.activeBank = 0;                                     /* CLIP: its K4 writes the clip, so a leak shows */
+    rig.writes.length = 0;
     const bank0 = JSON.stringify(S.bankParams[0]);
     stepDown(0);
     cc(JOG_TURN, 1); cc(JOG_TURN, 1); cc(JOG_TURN, 1);
@@ -270,7 +272,8 @@ step('⭐⭐ the jog keeps moving a held region after it leaves the held step; K
     const bankAfter = JSON.stringify(S.bankParams[0]), knob = S.knobTouched;
     stepUp(0);
     globalThis.shadow_set_param = keepSet;
-    assert(!chainSets.length && bankAfter === bank0, 'K4 reached the track bank: ' + JSON.stringify(chainSets.slice(0, 3)));
+    assert(!chainSets.length && bankAfter === bank0 && !rig.writes.some(([k]) => /^t0_/.test(k)),
+           'K4 reached the track bank: ' + JSON.stringify(chainSets.slice(0, 3).concat(rig.writes.filter(([k]) => /^t0_/.test(k)).slice(0, 3))));
     const w = take(), mv = w.filter(([k]) => k === 'song_rgmv').map(([, v]) => v);
     assert(JSON.stringify(mv) === JSON.stringify(['0 0 16', '0 0 32', '0 0 48']), 'moves ' + JSON.stringify(mv));
     assert(!rig.writes.some(([k]) => !/^song_|^scene_/.test(k) && /^t0_/.test(k)), 'a panel knob reached the track: ' + JSON.stringify(rig.writes));
