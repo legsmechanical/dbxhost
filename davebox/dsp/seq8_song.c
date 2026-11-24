@@ -440,9 +440,8 @@ static void song_enter(seq8_instance_t *inst, int i, int ring_over, uint32_t el_
     s->edge = 0;
     for (t = 0; t < NUM_TRACKS; t++) {
         seq8_track_t *tr = &inst->tracks[t];
-        int clip = song_cell_clip(sc, t);
-        if (clip >= 0 && s->job_on && s->job_sec == i && ((s->job_done >> t) & 1u))
-            clip = CLIP_HID0 + s->job_row;       /* a take already moved this track */
+        /* A take mid-copy never gets here unfinished: song_rec_enter completed it. */
+        const int clip = song_cell_clip(sc, t);
         if (tr->recording) {
             /* The take stays open. A note still held stays pending: it is one
              * note, in the clip it began in, closed when it is let go. */
