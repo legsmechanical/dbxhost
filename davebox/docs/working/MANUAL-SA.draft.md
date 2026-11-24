@@ -2699,7 +2699,7 @@ Press [Shift] + [Note/Session] from either view's overview to open it. Press [No
 | | In Song Mode |
 |---|---|
 | Screen | The sections: number, scene, length. The header shows the page and the selected section. While the song plays it shows the section and bar, and `>` marks the playing row |
-| Steps | Sections 1-16 of the page. Blue = a section, white = playing (it blinks during the bar before a change), blinking white and dark = where a song you left would be, dark = empty |
+| Steps | Sections 1-16 of the page. Blue = a section, purple = a unique section, white = playing (it blinks during the bar before a change), blinking white and dark = where a song you left would be, dark = empty |
 | Pads | Every clip, as in Session View. Dim = has content. Bright = in the selected section. Grey = in the section but empty. Off = empty |
 | Side buttons | The scene rows |
 | [<] [>] | Change page |
@@ -2712,6 +2712,16 @@ Press [Shift] + [Note/Session] from either view's overview to open it. Press [No
 - Hold a step and tap the clip already in the section to take that track out, so it plays nothing there. Tap it again to put it back. Setting the section's scene with a side button resets every track.
 - Tap a step to select it.
 - Sections stay in a row: a new one goes in the first empty step.
+
+**Unique sections**
+
+- A section normally plays your scene's clips, so editing a clip changes every section that uses it. A unique section has its own copies.
+- Hold a step, hold [Shift] and press a side button to make that section unique. Its step turns purple, and `U` marks it on the screen.
+- Each clip is copied and repeated to the section's length, so you can change one pass without touching the others. An Iter condition is decided per pass as it is copied.
+- A clip that does not play forward is copied without repeating. A section that would need more than 256 steps or 512 notes on a track stays linked, and the screen says why.
+- Tap a lit pad to open that clip in Track View. While the song plays this works only for the section that is playing. [Shift] + [Note/Session] returns to Song Mode.
+- The same gesture on a unique section asks before relinking it. Relinking or deleting it discards its own clips.
+- A unique section keeps its clips, so a scene or clip cannot be assigned to it until it is relinked.
 
 **Playing the song**
 

@@ -24,6 +24,9 @@ the section into a versioned heading at release time.
   (was 160), making room for songs with many sections.
 - **Long notes ring across song sections**: a note longer than its section plays on into the next
   one and ends at its own length. A jump, a stop or a hand launch ends it.
+- **Unique song sections**: hold a step, hold [Shift] and press a side button to give a section its
+  own copies of its clips, repeated to its length. Tap a pad to edit them in Track View.
+- Undo of a clip or row clear now restarts the clip if the clear stopped it.
 - **Leave the song and come back**: launching or stopping a clip by hand ends the song while the
   transport plays on. The step where the song would be blinks; tap it to resume in time at the
   next bar.
@@ -31,7 +34,7 @@ the section into a versioned heading at release time.
   stored at its step and plays back on later passes. [Delete] + [Mute] clears them after a confirm.
 
 ### Changed
-- A session uses about 225 MB less memory.
+- A session uses about 250 MB less memory.
 - **Saving no longer disturbs the audio**: a project is now prepared for saving in the background,
   so a big project no longer causes a late audio frame each time it saves.
 - **Track solo is exclusive**: soloing a track un-solos the others. **Mixer solo adds**: solo as

@@ -18,7 +18,7 @@
  * function bodies only. */
 import { S } from './ui_state.mjs';
 import { LED_OFF, MoveLoop, MoveMainButton, MoveMainKnob, MoveNoteSession } from './ui_constants.mjs';
-import { Blue, DarkBlue, White, DarkGrey, MoveLeft, MoveRight, MoveBack, MoveShift, MoveDelete, MoveCopy, MoveMute }
+import { Blue, DarkBlue, Purple, White, DarkGrey, MoveLeft, MoveRight, MoveBack, MoveShift, MoveDelete, MoveCopy, MoveMute }
     from '/data/UserData/schwung/shared/constants.mjs';
 import { setLED, decodeDelta } from '/data/UserData/schwung/shared/input_filter.mjs';
 import { nowMs } from './ui_clock.mjs';
@@ -28,6 +28,9 @@ import { trackClipHasContent } from './ui_scene.mjs';
 import { drawKitHeader, drawKitHeaderParamPages, drawKitList, drawKitPrompt } from './ui_movy.mjs';
 import { drawSongConfirm } from './ui_dialogs.mjs';
 import { atRestUnderSong, knobPick } from './ui_input_cc.mjs';
+import { _switchActiveTrack } from './ui_editops.mjs';
+import { handoffRecordingToTrack } from './ui_record.mjs';
+import { refreshPerClipBankParams } from './ui_dsp_bridge.mjs';
 
 export const SONG_MAX_SECTIONS = 64;
 export const SONG_PAGE_SECTIONS = 16;
@@ -44,7 +47,9 @@ export function songEmptyMirror() {
              sec: [], sceneLen: new Array(16).fill(1),
              /* where the song is playing (song_pos); never saved */
              run: false, ended: false, resuming: false, cur: 0, bar: 0, bars: 0, jump: -1,
-             msCount: 0, msFull: false, rec: false, msRev: -1 };
+             msCount: 0, msFull: false, rec: false, msRev: -1,
+             /* a make-unique on its way (song_uniq_state) */
+             uqWant: -1, uqTries: 0, uqSeq: -1 };
 }
 
 function parseSection(txt) {
@@ -60,6 +65,7 @@ function parseSection(txt) {
 export function songPoll(get) {
     if (!songLive()) return;
     readPosition(get);
+    readUnique(get);
     if (nowMs() - S.songEditMs < SONG_ECHO_MS) return;
     const d = get('song_digest');
     if (!d) return;
@@ -127,6 +133,27 @@ function readPosition(get) {
     m.run = run; m.ended = ended; m.resuming = resuming;
     m.cur = f[1]; m.bar = f[2]; m.bars = f[3]; m.jump = f[4];
     S.screenDirty = true;
+}
+
+const UQ_PREPARING = 5;
+const UQ_REASONS = { 1: 'OVER 256 STEPS', 2: 'TOO MANY NOTES', 3: 'TOO MANY POINTS', 4: 'AUTOMATION FULL', 5: 'TRY AGAIN', 6: 'BUSY' };
+
+/* A make-unique runs over a few audio blocks. A row not ready yet is retried. */
+function readUnique(get) {
+    const m = S.song, txt = get('song_uniq_state');
+    if (!txt) return;
+    const f = String(txt).split(' ').map((x) => parseInt(x, 10));
+    if (f.length !== 3 || f.some((x) => isNaN(x))) return;
+    if (m.uqWant < 0) { m.uqSeq = f[2]; return; }
+    if (f[0] || f[2] === m.uqSeq) return;
+    m.uqSeq = f[2];
+    const i = m.uqWant;
+    if (f[1] === UQ_PREPARING && m.uqTries++ < 40) { host_module_set_param('song_uniq' + i, '1'); return; }
+    m.uqWant = -1;
+    if (f[1]) showActionPopup('CAN NOT COPY', UQ_REASONS[f[1]] || 'REFUSED');
+    else showActionPopup('SECTION ' + (i + 1), 'UNIQUE');
+    invalidateLEDCache();
+    forceRedraw();
 }
 
 /* The bar before the playing section gives way: its last, or a jump waiting. */
@@ -241,16 +268,16 @@ function loopRange() {
     return m.loopSet && m.loopOn ? [m.loopA, m.loopB] : null;
 }
 
-/* A step's state. Unique joins this list with its slice; the colour comes from
- * the table. */
+/* A step's state; the colour comes from the table. */
 export function songStepState(i) {
     if (i >= S.song.count) return 'empty';
     if (S.song.run && S.song.cur === i) return 'playing';
     if (S.song.ended && S.song.cur === i) return 'would';
     const r = loopRange();
-    return r && (i < r[0] || i > r[1]) ? 'outside' : 'linked';
+    if (r && (i < r[0] || i > r[1])) return 'outside';
+    return S.song.sec[i].uniq ? 'unique' : 'linked';
 }
-export const SONG_STEP_COLORS = { empty: LED_OFF, linked: Blue, outside: DarkBlue, playing: White, would: White };
+export const SONG_STEP_COLORS = { empty: LED_OFF, linked: Blue, unique: Purple, outside: DarkBlue, playing: White, would: White };
 
 export function songStepColor(i) {
     const c = S.copySrc;
@@ -262,7 +289,7 @@ export function songStepColor(i) {
     if (state === 'would' && !S.song.resuming)
         return Math.floor(S.clockMs / 220) % 2 ? White : LED_OFF;
     if ((state === 'playing' && songChangeComing()) || state === 'would')
-        return Math.floor(S.clockMs / 220) % 2 ? White : SONG_STEP_COLORS.linked;
+        return Math.floor(S.clockMs / 220) % 2 ? White : (S.song.sec[i].uniq ? Purple : Blue);
     return SONG_STEP_COLORS[state];
 }
 
@@ -280,7 +307,7 @@ export function paintSongPads() {
              * section, grey = in this section but empty. */
             const has = trackClipHasContent(t, r);
             const inSection = !!sec && cellRow(sec, t) === r;
-            const color = inSection ? (has ? trackColor(t) : DarkGrey)
+            const color = inSection ? (sec.uniq ? Purple : has ? trackColor(t) : DarkGrey)
                                     : (has ? trackDimColor(t) : LED_OFF);
             setLED(92 - row * 8 + t, color);
         }
@@ -334,10 +361,12 @@ export function drawSongScreen() {
     }
     if (h) {
         const filled = h.target < m.count;
+        const uq = filled && !!m.sec[h.target].uniq;
         drawKitPrompt('SECTION ' + (h.target + 1),
-                      filled ? ['SCENE ' + songSceneName(m.sec[h.target].scene), 'K1 ' + sectionBarsText(h.target)]
+                      filled ? [(uq ? 'UNIQUE ' : 'SCENE ') + songSceneName(m.sec[h.target].scene), 'K1 ' + sectionBarsText(h.target)]
                              : ['EMPTY', 'SIDE BUTTON = SCENE'],
-                      [['SIDE', 'SCENE'], ['PAD', 'TRACK']]);
+                      S.shiftHeld && filled ? [['SIDE', uq ? 'RELINK' : 'UNIQUE']]
+                                            : uq ? [['SHIFT+SIDE', 'RELINK']] : [['SIDE', 'SCENE'], ['PAD', 'TRACK']]);
         return;
     }
     const first = S.songPage * SONG_PAGE_SECTIONS;
@@ -351,7 +380,7 @@ export function drawSongScreen() {
         const sc = m.sec[i];
         const picked = sc.cell.some((c) => c !== FOLLOW);
         const mark = m.run && m.cur === i ? '>' : ' ';
-        rows.push({ label: String(i + 1).padStart(2, '0') + mark + ' ' + songSceneName(sc.scene) + (picked ? '*' : ''),
+        rows.push({ label: String(i + 1).padStart(2, '0') + mark + ' ' + songSceneName(sc.scene) + (sc.uniq ? ' U' : picked ? '*' : ''),
                     hdr: true, value: songSectionBars(i) + ' BAR' });
     }
     drawKitList(rows, m.sel >= first && m.sel <= last ? m.sel - first : -1, {
@@ -427,6 +456,7 @@ function loopCC(d2) {
     forceRedraw();
 }
 
+function refuseUnique() { showActionPopup('RELINK FIRST', 'SHIFT + SIDE'); }
 function refuseFull() { showActionPopup('SONG FULL', SONG_MAX_SECTIONS + ' SECTIONS'); }
 function refuseHole() { showActionPopup('NO GAPS', 'NEXT IS SECTION ' + (S.song.count + 1)); }
 
@@ -435,6 +465,7 @@ function assignScene(row) {
     h.used = true;
     if (i >= SONG_MAX_SECTIONS) { refuseFull(); return; }
     if (i > m.count) { refuseHole(); return; }
+    if (i < m.count && m.sec[i].uniq) { refuseUnique(); return; }
     songWrite('song_s' + i, row);
     if (i === m.count) localInsert(i, { scene: row, bars: 0, cell: new Array(8).fill(FOLLOW) });
     else { m.sec[i].scene = row; m.sec[i].cell = new Array(8).fill(FOLLOW); }
@@ -448,11 +479,51 @@ function assignCell(t, row) {
     const i = h.lastSet >= 0 ? h.lastSet : h.target;
     h.used = true;
     if (i >= m.count) { showActionPopup('EMPTY SECTION', 'PICK A SCENE FIRST'); return; }
+    if (m.sec[i].uniq) { refuseUnique(); return; }
     /* The clip already in the section: a tap takes the track out of it. */
     const next = cellRow(m.sec[i], t) === row ? SILENT
                : row === m.sec[i].scene ? FOLLOW : row;
     songWrite('song_c' + i + '_' + t, next === SILENT ? '-' : next === FOLLOW ? 'x' : next);
     m.sec[i].cell[t] = next;
+}
+
+/* Held step + Shift + a side button, in either order. */
+function uniqueChord() {
+    const h = S.songHeld, m = S.song, i = h.lastSet >= 0 ? h.lastSet : h.idx;
+    h.used = true;
+    if (i >= m.count) { showActionPopup('EMPTY SECTION', 'PICK A SCENE FIRST'); return; }
+    if (m.sec[i].uniq) {
+        S.songConfirm = { kind: 'relink', idx: i, sel: 1, title: 'RELINK SECTION ' + (i + 1),
+                          lines: ['Back to its scene.', 'Its own clips are lost.'] };
+        S.screenDirty = true;
+        return;
+    }
+    if (m.uqWant >= 0) return;
+    m.uqWant = i;
+    m.uqTries = 0;
+    songWrite('song_uniq' + i, '1');
+}
+
+/* A pad with no step held opens that clip of the section in Track View. While
+ * playing, only the section that is playing. */
+function openSectionClip(t, row) {
+    const m = S.song, i = m.sel, sec = m.sec[i];
+    if (!sec || cellRow(sec, t) !== row) return;
+    if (S.playing && !(m.run && m.cur === i)) {
+        showActionPopup('SECTION ' + (i + 1), 'IS NOT PLAYING');
+        return;
+    }
+    const clip = sec.uniq ? 16 + sec.uniq : row;
+    if (!S.playing) host_module_set_param('song_focus', i + ' ' + t);
+    S.trackActiveClip[t] = clip;
+    handoffRecordingToTrack(t);
+    _switchActiveTrack(t);
+    refreshPerClipBankParams(t);
+    if (S.trackPadMode[t] === 1) { S.pendingDrumResync = 2; S.pendingDrumResyncTrack = t; }
+    songLeave();
+    S.sessionView = false;
+    invalidateLEDCache();
+    forceRedraw();
 }
 
 function insertBeside(dir) {
@@ -538,8 +609,9 @@ export function songOnStepPress(stepIdx) {
         }
     } else if (S.copyHeld) {
         copyTap(i);
-    } else if (!S.shiftHeld && !S.songHeld) {
-        S.songHeld = { btn: stepIdx, idx: i, target: i, lastSet: -1, used: false };
+    } else if (!S.songHeld) {
+        /* With Shift it can only be the unique chord: nothing on release. */
+        S.songHeld = { btn: stepIdx, idx: i, target: i, lastSet: -1, used: false, shift: !!S.shiftHeld };
     }
     invalidateLEDCache();
     forceRedraw();
@@ -551,7 +623,7 @@ export function songOnStepRelease(stepIdx) {
     const h = S.songHeld;
     if (h && h.btn === stepIdx) {
         S.songHeld = null;
-        if (!h.used && h.idx < S.song.count) {
+        if (!h.used && !h.shift && !S.shiftHeld && h.idx < S.song.count) {
             /* Decided on release, so a hold can still assign while it plays. */
             const m = S.song, live = S.playing && (m.run || m.ended);
             m.sel = h.idx;
@@ -615,6 +687,9 @@ export function songOnPadPress(d1) {
         const off = d1 - 68;
         assignCell(off % 8, S.sceneRow + 3 - Math.floor(off / 8));
         forceRedraw();
+    } else if (!S.shiftHeld) {
+        const off = d1 - 68;
+        openSectionClip(off % 8, S.sceneRow + 3 - Math.floor(off / 8));
     }
     return true;
 }
@@ -631,7 +706,11 @@ export function songOnCC(d1, d2) {
     if (d1 === MoveLoop && !S.loopHeld) { loopCC(d2); return true; }
     if (!songAtRest()) return false;
     if (d1 >= 40 && d1 <= 43) {
-        if (d2 === 127 && S.songHeld) { assignScene(S.sceneRow + (3 - (d1 - 40))); forceRedraw(); }
+        if (d2 === 127 && S.songHeld) {
+            if (S.shiftHeld) uniqueChord();
+            else assignScene(S.sceneRow + (3 - (d1 - 40)));
+            forceRedraw();
+        }
         return true;
     }
     if (d1 >= 71 && d1 <= 78 && S.songHeld) {
@@ -686,6 +765,11 @@ function confirmCC(d1, d2) {
         if (c.sel === 0) {
             if (c.kind === 'clear') doClear();
             else if (c.kind === 'delete') doDelete(c.idx);
+            else if (c.kind === 'relink') {
+                songWrite('song_link' + c.idx, '1');
+                S.song.sec[c.idx].uniq = 0;
+                showActionPopup('SECTION ' + (c.idx + 1), 'RELINKED');
+            }
             else if (c.kind === 'ms') {
                 host_module_set_param('song_ms_clear', '1');
                 S.song.msCount = 0;
