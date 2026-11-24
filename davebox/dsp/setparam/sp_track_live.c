@@ -152,7 +152,7 @@ static int sp_track_live(sp_ctx_t *cx) {
                 int j;
                 for (j = 0; j < a->n; j++) if (a->active && a->lanes[j] == ln) { orig = &a->backup[j]; break; }
                 clip_t *st = &a->staged[cur];
-                memcpy(st, orig, sizeof(clip_t));   /* built on the ORIGINAL */
+                clip_copy(st, orig);   /* built on the ORIGINAL */
                 clip_wipe_notes(st);
                 clip_import_frame(st, TPS_VALUES[ridx], (uint16_t)len);
                 a->slanes[cur] = ln;

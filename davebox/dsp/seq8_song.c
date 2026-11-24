@@ -147,13 +147,13 @@ static int song_copy_slot(seq8_instance_t *inst, int t, int src, int h) {
             if (!(dst = dc_ring_take(inst))) return 0;
             __atomic_store_n(&tr->drum_clips[c], dst, __ATOMIC_RELEASE);
         }
-        tr->clips[c] = tr->clips[src];
+        clip_copy(&tr->clips[c], &tr->clips[src]);
         for (int l = 0; l < DRUM_LANES; l++) {
             drum_lane_t *dl = drum_lane_copy_into(inst, dst, l, sdc, l, 1);
             if (dl) dl->clip.loop_cycle = 0;
         }
     } else {
-        tr->clips[c] = tr->clips[src];
+        clip_copy(&tr->clips[c], &tr->clips[src]);
     }
     tr->clips[c].loop_cycle = 0;
     at_put(inst, tr, c, at_r(tr, src));

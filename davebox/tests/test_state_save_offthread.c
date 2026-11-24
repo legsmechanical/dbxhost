@@ -146,6 +146,7 @@ static void own_all_rows(seq8_instance_t *inst) {
         }
         inst->song.rg_n[t] = SONG_ROWS;
     }
+    for (int i = 0; i < SONG_ROWS; i++) hid_row_ensure(inst, i);   /* as a placement does */
 }
 
 int main(void) {
@@ -195,6 +196,7 @@ int main(void) {
         HX_ASSERT(n == r && !memcmp(g_got, g_ref, (size_t)r), "multi-chunk, no song: identical");
         HX_ASSERT(!strstr(g_got, "\"sgr\":"), "no song key without a song");
 
+        hid_row_ensure(inst, 0); hid_row_ensure(inst, 1);   /* as a placement does */
         inst->song.rg_n[1] = 2;
         inst->song.rg[1][0] = (song_rg_t){ .start = 0, .len = 32, .row = 0, .loop = 1 };
         inst->song.rg[1][1] = (song_rg_t){ .start = 32, .len = 64, .off = 4, .row = 1 };

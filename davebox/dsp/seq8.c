@@ -951,6 +951,10 @@ typedef struct {
 /* Clip and track structs                                               */
 /* ------------------------------------------------------------------ */
 
+/* A clip's step arrays, 256 steps of them: the storage every clip has in
+ * the struct (`grid`). A grown clip (a long song region) keeps its arrays in
+ * an outside block instead (`ext`); either way the clip's array pointers say
+ * where they are, and every reader indexes them the same way. */
 typedef struct {
     uint8_t  steps[SEQ_STEPS];            /* 0=off, 1=on */
     uint8_t  step_notes[SEQ_STEPS][8];    /* up to 8 notes per step (chord); [0] = primary */
@@ -978,6 +982,27 @@ typedef struct {
      * step"): from step_xstart % of the chop, step_xlen % of it (0 = all, 100 %) */
     uint8_t  step_xstart[SEQ_STEPS];
     uint8_t  step_xlen[SEQ_STEPS];
+} clip_grid_t;
+
+typedef struct {
+    /* The step arrays: point into `grid`, or into `ext` when grown. Never
+     * copy a clip with = or memcpy: clip_copy() keeps these pointing at the
+     * copy's own storage. */
+    uint8_t  *steps;
+    uint8_t (*step_notes)[8];
+    uint8_t  *step_note_count;
+    uint8_t  *step_vel;
+    uint16_t *step_gate;
+    int16_t (*note_tick_offset)[8];
+    uint8_t  *step_iter;
+    uint8_t  *step_random;
+    uint8_t  *step_ratchet;
+    uint8_t  *step_xrev;
+    uint8_t  *step_xsemi;
+    uint8_t  *step_xstart;
+    uint8_t  *step_xlen;
+    void     *ext;                        /* outside storage of cap steps; NULL = grid */
+    uint16_t  cap;                        /* steps of storage: 256 in grid */
     /* Conductor per-clip control banks (meaningful only on the Conductor
      * track's clips; storage exists on every clip). One entry per dAVEBOx
      * track. Phase 3 reads these; stored + persisted here in Phase 2. */
@@ -1030,7 +1055,124 @@ typedef struct {
     /* Program change / bank select for THIS clip (2026-09-03): -1 = unset.
      * Sent on launch (clip_send_program) and when set (tN_cC_program …). */
     int16_t  program, bank_msb, bank_lsb;
+    clip_grid_t grid;                     /* the step arrays' own storage (256 steps) */
 } clip_t;
+
+/* Bytes of outside storage for `cap` steps, and the arrays' order in it. */
+#define CLIP_EXT_BYTES(cap) ((size_t)(cap) * (sizeof(clip_grid_t) / SEQ_STEPS))
+
+/* Point a clip's step arrays at its storage: `grid`, or `ext` laid out as the
+ * same arrays, each `cap` long. */
+static inline void clip_bind(clip_t *cl) {
+    if (!cl->ext) {
+        cl->cap = SEQ_STEPS;
+        clip_grid_t *g = &cl->grid;
+        cl->steps = g->steps; cl->step_notes = g->step_notes;
+        cl->step_note_count = g->step_note_count; cl->step_vel = g->step_vel;
+        cl->step_gate = g->step_gate; cl->note_tick_offset = g->note_tick_offset;
+        cl->step_iter = g->step_iter; cl->step_random = g->step_random;
+        cl->step_ratchet = g->step_ratchet; cl->step_xrev = g->step_xrev;
+        cl->step_xsemi = g->step_xsemi; cl->step_xstart = g->step_xstart;
+        cl->step_xlen = g->step_xlen;
+        return;
+    }
+    /* widest first, so each array stays aligned */
+    char *p = (char *)cl->ext;
+    size_t n = cl->cap;
+    cl->note_tick_offset = (int16_t (*)[8])p; p += n * 8 * sizeof(int16_t);
+    cl->step_gate = (uint16_t *)p;            p += n * sizeof(uint16_t);
+    cl->step_notes = (uint8_t (*)[8])p;       p += n * 8;
+    cl->steps = (uint8_t *)p;           p += n;
+    cl->step_note_count = (uint8_t *)p; p += n;
+    cl->step_vel = (uint8_t *)p;        p += n;
+    cl->step_iter = (uint8_t *)p;       p += n;
+    cl->step_random = (uint8_t *)p;     p += n;
+    cl->step_ratchet = (uint8_t *)p;    p += n;
+    cl->step_xrev = (uint8_t *)p;       p += n;
+    cl->step_xsemi = (uint8_t *)p;      p += n;
+    cl->step_xstart = (uint8_t *)p;     p += n;
+    cl->step_xlen = (uint8_t *)p;
+}
+
+/* Is the clip's every array pointing into its own storage? */
+static inline int clip_bound_ok(const clip_t *cl) {
+    if (!cl->ext) return cl->steps == cl->grid.steps && cl->step_xlen == cl->grid.step_xlen
+                         && cl->note_tick_offset == cl->grid.note_tick_offset && cl->cap == SEQ_STEPS;
+    return (void *)cl->note_tick_offset == cl->ext && cl->cap > 0;
+}
+
+/* Copy every array of steps [0, n) from one clip to another. */
+static inline void clip_steps_copy(clip_t *d, const clip_t *s, size_t n) {
+    memcpy(d->steps, s->steps, n);
+    memcpy(d->step_notes, s->step_notes, n * 8);
+    memcpy(d->step_note_count, s->step_note_count, n);
+    memcpy(d->step_vel, s->step_vel, n);
+    memcpy(d->step_gate, s->step_gate, n * sizeof(uint16_t));
+    memcpy(d->note_tick_offset, s->note_tick_offset, n * 8 * sizeof(int16_t));
+    memcpy(d->step_iter, s->step_iter, n);
+    memcpy(d->step_random, s->step_random, n);
+    memcpy(d->step_ratchet, s->step_ratchet, n);
+    memcpy(d->step_xrev, s->step_xrev, n);
+    memcpy(d->step_xsemi, s->step_xsemi, n);
+    memcpy(d->step_xstart, s->step_xstart, n);
+    memcpy(d->step_xlen, s->step_xlen, n);
+}
+
+/* Are two clips the same: settings, notes and steps (not where each keeps them)? */
+static inline int clip_same(const clip_t *a, const clip_t *b) {
+    size_t n = a->cap;
+    if (a->cap != b->cap) return 0;
+    if (memcmp((const char *)a + offsetof(clip_t, cond_resp), (const char *)b + offsetof(clip_t, cond_resp),
+               offsetof(clip_t, grid) - offsetof(clip_t, cond_resp))) return 0;
+    return !memcmp(a->steps, b->steps, n) && !memcmp(a->step_notes, b->step_notes, n * 8)
+        && !memcmp(a->step_note_count, b->step_note_count, n) && !memcmp(a->step_vel, b->step_vel, n)
+        && !memcmp(a->step_gate, b->step_gate, n * sizeof(uint16_t))
+        && !memcmp(a->note_tick_offset, b->note_tick_offset, n * 8 * sizeof(int16_t))
+        && !memcmp(a->step_iter, b->step_iter, n) && !memcmp(a->step_random, b->step_random, n)
+        && !memcmp(a->step_ratchet, b->step_ratchet, n) && !memcmp(a->step_xrev, b->step_xrev, n)
+        && !memcmp(a->step_xsemi, b->step_xsemi, n) && !memcmp(a->step_xstart, b->step_xstart, n)
+        && !memcmp(a->step_xlen, b->step_xlen, n);
+}
+
+/* Steps [a, b) back to an empty step's values. */
+static inline void clip_steps_reset(clip_t *cl, size_t a, size_t b) {
+    if (b <= a) return;
+    size_t n = b - a;
+    memset(cl->steps + a, 0, n);
+    memset(cl->step_notes[a], 0, n * 8);
+    memset(cl->step_note_count + a, 0, n);
+    memset(cl->step_vel + a, SEQ_VEL, n);
+    for (size_t s = a; s < b; s++) cl->step_gate[s] = GATE_TICKS;
+    memset(cl->note_tick_offset[a], 0, n * 8 * sizeof(int16_t));
+    memset(cl->step_iter + a, 0, n);
+    memset(cl->step_random + a, 0, n);
+    memset(cl->step_ratchet + a, 0, n);
+    memset(cl->step_xrev + a, 0, n);
+    memset(cl->step_xsemi + a, 0, n);
+    memset(cl->step_xstart + a, 0, n);
+    memset(cl->step_xlen + a, 0, n);
+}
+
+/* A whole-clip copy: settings, notes and steps, the copy keeping its own
+ * storage. It never allocates (the SPI thread may call it), so a grown
+ * source needs a destination with room: 0 = refused, nothing changed. */
+static int clip_copy(clip_t *dst, const clip_t *src) {
+    if (dst == src) return 1;
+    if (src->ext && (!dst->ext || dst->cap < src->cap)) return 0;
+    void *dext = dst->ext;
+    uint16_t dcap = dst->ext ? dst->cap : SEQ_STEPS;
+    if (!src->ext && !dext) {             /* the common case: one memcpy, as before */
+        memcpy(dst, src, sizeof *dst);
+        clip_bind(dst);
+        return 1;
+    }
+    memcpy(dst, src, offsetof(clip_t, grid));  /* settings + notes (not the arrays) */
+    dst->ext = dext; dst->cap = dcap;
+    clip_bind(dst);
+    clip_steps_copy(dst, src, src->cap);
+    clip_steps_reset(dst, src->cap, dcap);
+    return 1;
+}
 
 /* ------------------------------------------------------------------ */
 /* Drum mode data model                                                */
@@ -3078,6 +3220,7 @@ static drum_lane_t *dl_w(seq8_instance_t *inst, drum_clip_t *dc, int l) {
     if (!b) return NULL;
     dl = &b->lane;
     memcpy(dl, &g_drum_empty[l], sizeof *dl);
+    clip_bind(&dl->clip);            /* the copy's arrays: its own, not the shared lane's */
     dl->clip.loop_cycle = dc->empty_loop_cycle;
     __atomic_store_n(&dc->lane_p[l], dl, __ATOMIC_RELEASE);
     dc->real_mask |= 1u << l;
@@ -7302,7 +7445,6 @@ static inline void melodic_anchor_at(seq8_track_t *tr, clip_t *ncl, uint32_t ela
 }
 
 static void clip_init(clip_t *cl) {
-    int s;
     cl->program = cl->bank_msb = cl->bank_lsb = -1;   /* unset: nothing sent */
     cl->length         = SEQ_STEPS_DEFAULT;
     cl->loop_start     = 0;
@@ -7312,21 +7454,8 @@ static void clip_init(clip_t *cl) {
     cl->nudge_pos       = 0;
     cl->ticks_per_step  = TICKS_PER_STEP;
     clip_pfx_params_init(&cl->pfx_params);
-    for (s = 0; s < SEQ_STEPS; s++) {
-        cl->steps[s]           = 0;
-        memset(cl->step_notes[s], 0, 8);
-        cl->step_note_count[s] = 0;
-        cl->step_vel[s]        = SEQ_VEL;
-        cl->step_gate[s]       = GATE_TICKS;
-        memset(cl->note_tick_offset[s], 0, 8 * sizeof(int16_t));
-        cl->step_iter[s]       = 0;
-        cl->step_random[s]     = 0;
-        cl->step_ratchet[s]    = 0;
-        cl->step_xrev[s]    = 0;
-        cl->step_xsemi[s]    = 0;
-        cl->step_xstart[s]    = 0;
-        cl->step_xlen[s]    = 0;
-    }
+    clip_bind(cl);                  /* a clip becomes live here: its arrays point at its own storage */
+    clip_steps_reset(cl, 0, cl->cap);
     {
         int ti;
         for (ti = 0; ti < NUM_TRACKS; ti++) {
@@ -7345,6 +7474,35 @@ static void clip_init(clip_t *cl) {
     cl->playback_audio_reverse = 0; /* Step style */
     cl->pp_dir_state = +1;
 }
+
+#ifdef SEQ_CLIP_VERIFY
+/* tests: every live clip's arrays point into its own storage — a whole-clip
+ * copy that skipped clip_copy() leaves them on the source's. Live: the
+ * Session rows, the hidden rows in use, every owned drum lane. */
+static void clip_verify_all(seq8_instance_t *inst, const char *where) {
+    for (int t = 0; t < NUM_TRACKS; t++) {
+        seq8_track_t *tr = &inst->tracks[t];
+        for (int c = 0; c < CLIP_SLOTS; c++) {
+            if (!clip_idx_ok(c)) continue;
+            if (c >= CLIP_HID0 && !(inst->hid_inited & (1ull << (c - CLIP_HID0)))) continue;
+            if (!clip_bound_ok(&tr->clips[c])) {
+                fprintf(stderr, "SEQ_CLIP_VERIFY (%s): t%d c%d arrays not its own\n", where, t, c);
+                abort();
+            }
+            drum_clip_t *dc = tr->drum_clips[c];
+            if (!dc) continue;
+            for (int l = 0; l < DRUM_LANES; l++)
+                if (dl_owned(dc, l) && !clip_bound_ok(&dl_r(dc, l)->clip)) {
+                    fprintf(stderr, "SEQ_CLIP_VERIFY (%s): t%d c%d lane %d arrays not its own\n", where, t, c, l);
+                    abort();
+                }
+        }
+    }
+}
+#define CLIP_VERIFY(inst, where) clip_verify_all((inst), (where))
+#else
+#define CLIP_VERIFY(inst, where) ((void)0)
+#endif
 
 /* Copy a clip's per-clip Conductor settings (responder mask / octave / when /
  * lock). These live on clip_t and must travel with clip/scene copy + cut. */
@@ -8075,7 +8233,7 @@ static void aud_release_track(seq8_instance_t *inst, int t) {
     if (a->track != t || (!a->active && !a->pending)) return;
     for (i = 0; i < a->n; i++) {
         clip_t *live = aud_live(inst, a->track, a->clip, a->lanes[i]);
-        if (live) memcpy(live, &a->backup[i], sizeof(clip_t));
+        if (live) clip_copy(live, &a->backup[i]);
     }
     a->n = 0;
     a->sn = 0;
@@ -8113,10 +8271,10 @@ static void aud_apply(seq8_instance_t *inst) {
             for (j = 0; j < a->n && a->lanes[j] != a->slanes[i]; j++) {}
             if (j == a->n) {
                 if (a->n >= AUD_MAX_LANES) continue;
-                memcpy(&a->backup[a->n], live, sizeof(clip_t));
+                clip_copy(&a->backup[a->n], live);
                 a->lanes[a->n++] = a->slanes[i];
             }
-            memcpy(live, &a->staged[i], sizeof(clip_t));
+            clip_copy(live, &a->staged[i]);
             aud_settle(inst, tr, a, a->slanes[i], live);
         }
     }
@@ -8126,9 +8284,9 @@ static void aud_apply(seq8_instance_t *inst) {
         if (p == 1) for (i = 0; i < a->sn; i++) if (a->slanes[i] == a->lanes[j]) { keep = 1; break; }
         if (keep) { j++; continue; }
         clip_t *live = aud_live(inst, a->track, a->clip, a->lanes[j]);
-        if (live) { memcpy(live, &a->backup[j], sizeof(clip_t)); aud_settle(inst, tr, a, a->lanes[j], live); }
+        if (live) { clip_copy(live, &a->backup[j]); aud_settle(inst, tr, a, a->lanes[j], live); }
         a->n--;
-        if (j < a->n) { a->lanes[j] = a->lanes[a->n]; memcpy(&a->backup[j], &a->backup[a->n], sizeof(clip_t)); }
+        if (j < a->n) { a->lanes[j] = a->lanes[a->n]; clip_copy(&a->backup[j], &a->backup[a->n]); }
     }
     a->active = a->n > 0;
     rui_mark(inst, a->track, a->clip);
@@ -8280,7 +8438,7 @@ static void clip_copy_step_conds(clip_t *cl, int dst, int src) {
 /* Clearing a clip or lane clears its conditions with its notes (ruled
  * 2026-11-21: a clear used to leave Iter / Random / Ratchet behind). */
 static void clip_clear_conds(clip_t *cl) {
-#define _CZ(a) memset(cl->a, 0, sizeof(cl->a));
+#define _CZ(a) memset(cl->a, 0, cl->cap);
     CLIP_COND_ARRS(_CZ)
 #undef _CZ
 }
@@ -9772,7 +9930,7 @@ static void undo_begin_single(seq8_instance_t *inst, int t, int c) {
     inst->undo_clip_count    = 1;
     inst->undo_clip_tracks[0]  = (uint8_t)t;
     inst->undo_clip_indices[0] = (uint8_t)c;
-    memcpy(&inst->undo_clips[0], &inst->tracks[t].clips[c], sizeof(clip_t));
+    clip_copy(&inst->undo_clips[0], &inst->tracks[t].clips[c]);
     pa_undo_capture(inst, inst->undo_pa[0], &inst->undo_pa_count[0],
                     &inst->undo_pa_partial[0], t, c);
     memcpy(&inst->undo_auto_at[0], at_r(&inst->tracks[t], c), sizeof(at_auto_t));
@@ -9911,7 +10069,7 @@ static void undo_begin_row(seq8_instance_t *inst, int row_c) {
     for (t = 0; t < NUM_TRACKS; t++) {
         inst->undo_clip_tracks[t]  = (uint8_t)t;
         inst->undo_clip_indices[t] = (uint8_t)row_c;
-        memcpy(&inst->undo_clips[t], &inst->tracks[t].clips[row_c], sizeof(clip_t));
+        clip_copy(&inst->undo_clips[t], &inst->tracks[t].clips[row_c]);
         pa_undo_capture(inst, inst->undo_pa[t], &inst->undo_pa_count[t],
                         &inst->undo_pa_partial[t], t, row_c);
         memcpy(&inst->undo_auto_at[t], at_r(&inst->tracks[t], row_c), sizeof(at_auto_t));
@@ -9934,14 +10092,14 @@ static void undo_begin_clip_pair(seq8_instance_t *inst, int srcT, int srcC, int 
     inst->undo_clip_count      = 2;
     inst->undo_clip_tracks[0]  = (uint8_t)srcT;
     inst->undo_clip_indices[0] = (uint8_t)srcC;
-    memcpy(&inst->undo_clips[0], &inst->tracks[srcT].clips[srcC], sizeof(clip_t));
+    clip_copy(&inst->undo_clips[0], &inst->tracks[srcT].clips[srcC]);
     pa_undo_capture(inst, inst->undo_pa[0], &inst->undo_pa_count[0],
                     &inst->undo_pa_partial[0], srcT, srcC);
     memcpy(&inst->undo_auto_at[0], at_r(&inst->tracks[srcT], srcC), sizeof(at_auto_t));
     au_undo_snap(inst, &inst->undo_au[0], &inst->undo_au_on[0], srcT, srcC);
     inst->undo_clip_tracks[1]  = (uint8_t)dstT;
     inst->undo_clip_indices[1] = (uint8_t)dstC;
-    memcpy(&inst->undo_clips[1], &inst->tracks[dstT].clips[dstC], sizeof(clip_t));
+    clip_copy(&inst->undo_clips[1], &inst->tracks[dstT].clips[dstC]);
     pa_undo_capture(inst, inst->undo_pa[1], &inst->undo_pa_count[1],
                     &inst->undo_pa_partial[1], dstT, dstC);
     memcpy(&inst->undo_auto_at[1], at_r(&inst->tracks[dstT], dstC), sizeof(at_auto_t));
@@ -9965,7 +10123,7 @@ static void undo_begin_track_clips(seq8_instance_t *inst, int t, const uint8_t *
         int c = cs[i];
         inst->undo_clip_tracks[i]  = (uint8_t)t;
         inst->undo_clip_indices[i] = (uint8_t)c;
-        memcpy(&inst->undo_clips[i], &inst->tracks[t].clips[c], sizeof(clip_t));
+        clip_copy(&inst->undo_clips[i], &inst->tracks[t].clips[c]);
         pa_undo_capture(inst, inst->undo_pa[i], &inst->undo_pa_count[i],
                         &inst->undo_pa_partial[i], t, c);
         memcpy(&inst->undo_auto_at[i], at_r(&inst->tracks[t], c), sizeof(at_auto_t));
@@ -10003,14 +10161,14 @@ static void undo_begin_row_pair(seq8_instance_t *inst, int srcRow, int dstRow) {
     for (t = 0; t < NUM_TRACKS; t++) {
         inst->undo_clip_tracks[t]  = (uint8_t)t;
         inst->undo_clip_indices[t] = (uint8_t)srcRow;
-        memcpy(&inst->undo_clips[t], &inst->tracks[t].clips[srcRow], sizeof(clip_t));
+        clip_copy(&inst->undo_clips[t], &inst->tracks[t].clips[srcRow]);
         pa_undo_capture(inst, inst->undo_pa[t], &inst->undo_pa_count[t],
                         &inst->undo_pa_partial[t], t, srcRow);
         memcpy(&inst->undo_auto_at[t], at_r(&inst->tracks[t], srcRow), sizeof(at_auto_t));
         au_undo_snap(inst, &inst->undo_au[t], &inst->undo_au_on[t], t, srcRow);
         inst->undo_clip_tracks[t + NUM_TRACKS]  = (uint8_t)t;
         inst->undo_clip_indices[t + NUM_TRACKS] = (uint8_t)dstRow;
-        memcpy(&inst->undo_clips[t + NUM_TRACKS], &inst->tracks[t].clips[dstRow], sizeof(clip_t));
+        clip_copy(&inst->undo_clips[t + NUM_TRACKS], &inst->tracks[t].clips[dstRow]);
         pa_undo_capture(inst, inst->undo_pa[t + NUM_TRACKS], &inst->undo_pa_count[t + NUM_TRACKS],
                         &inst->undo_pa_partial[t + NUM_TRACKS], t, dstRow);
         memcpy(&inst->undo_auto_at[t + NUM_TRACKS], at_r(&inst->tracks[t], dstRow), sizeof(at_auto_t));
@@ -10038,7 +10196,7 @@ static void undo_begin_scene_bake(seq8_instance_t *inst, int clip) {
         if (inst->tracks[t].pad_mode != PAD_MODE_DRUM) {
             inst->undo_clip_tracks[mc]  = (uint8_t)t;
             inst->undo_clip_indices[mc] = (uint8_t)clip;
-            memcpy(&inst->undo_clips[mc], &inst->tracks[t].clips[clip], sizeof(clip_t));
+            clip_copy(&inst->undo_clips[mc], &inst->tracks[t].clips[clip]);
             pa_undo_capture(inst, inst->undo_pa[mc], &inst->undo_pa_count[mc],
                             &inst->undo_pa_partial[mc], t, clip);
             memcpy(&inst->undo_auto_at[mc], at_r(&inst->tracks[t], clip), sizeof(at_auto_t));
@@ -10118,7 +10276,7 @@ static void apply_clip_restore(seq8_instance_t *inst,
              * pass 3 stays on pass 3 (ruled 2026-11-21 — restoring the
              * snapshot's value made its Iter conditions jump phase). */
             uint16_t live_cycle = tr->clips[c].loop_cycle;
-            memcpy(&tr->clips[c], &clips[i], sizeof(clip_t));
+            clip_copy(&tr->clips[c], &clips[i]);
             tr->clips[c].loop_cycle = live_cycle;   /* undo keeps the live pass count */
         }
         clip_migrate_to_notes(&tr->clips[c]);

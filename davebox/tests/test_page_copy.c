@@ -85,7 +85,7 @@ int main(void) {
         cl->step_vel[5] = 77; cl->step_gate[5] = 90; cl->note_tick_offset[5][1] = 4;
         cl->step_iter[0] = (2 << 4) | 1; cl->step_random[15] = 40; cl->step_ratchet[15] = 3;
         clip_migrate_to_notes(cl);
-        memcpy(&before, cl, sizeof before);
+        clip_copy(&before, cl);
         hx_set_param(h, "t1_c0_page_copy", "0 1 0");
         int s, all = 1;
         for (s = 0; s < 16; s++) if (!step_same(cl, 16 + s, &before, s)) all = 0;
@@ -99,7 +99,7 @@ int main(void) {
                   "copy: the note list follows");
         printf("  ok   — melodic page copy replicates every step and clears what the source lacks\n");
         hx_set_param(h, "undo_restore", "1");
-        HX_ASSERT(!memcmp(cl->steps, before.steps, sizeof before.steps)
+        HX_ASSERT(!memcmp(cl->steps, before.steps, SEQ_STEPS)
                   && step_same(cl, 18, &before, 18) && step_same(cl, 21, &before, 21),
                   "undo: page 1 is back");
         printf("  ok   — one Undo restores the page\n");
@@ -185,15 +185,15 @@ int main(void) {
         uint16_t g2 = cl->step_gate[2];
         hx_set_param(h, "t1_lgto_apply", "1");          /* an undoable edit */
         HX_ASSERT(cl->step_gate[2] != g2, "setup: legato changed the gate");
-        memcpy(&before, cl, sizeof before);
+        clip_copy(&before, cl);
         unsigned r = (unsigned)I(h)->rui_rev;
         hx_set_param(h, "t1_c0_page_copy", "3 0 0");    /* source outside the window */
         hx_set_param(h, "t1_c0_page_copy", "0 0 0");    /* source == destination */
         hx_set_param(h, "t1_c0_page_copy", "0 16 0");   /* no such page */
         hx_set_param(h, "t1_c0_page_copy", "0 x 0");    /* malformed */
         hx_set_param(h, "t1_c0_page_copy", "");
-        memcpy(&after, cl, sizeof after);
-        HX_ASSERT(!memcmp(&before, &after, sizeof before), "refusals: nothing changed");
+        clip_copy(&after, cl);
+        HX_ASSERT(clip_same(&before, &after), "refusals: nothing changed");
         HX_ASSERT((unsigned)I(h)->rui_rev == r, "refusals: no rev bump");
         hx_set_param(h, "undo_restore", "1");
         HX_ASSERT(cl->step_gate[2] == g2, "refusals: Undo still undoes the legato (no snapshot was taken)");
@@ -205,10 +205,10 @@ int main(void) {
         clip_t *cl = mclip(h);
         toggle(h, 2);
         I(h)->tracks[1].recording = 1;
-        memcpy(&before, cl, sizeof before);
+        clip_copy(&before, cl);
         hx_set_param(h, "t1_c0_page_copy", "0 1 0");
-        memcpy(&after, cl, sizeof after);
-        HX_ASSERT(!memcmp(&before, &after, sizeof before), "recording: refused");
+        clip_copy(&after, cl);
+        HX_ASSERT(clip_same(&before, &after), "recording: refused");
         printf("  ok   — refused while the track records\n");
         hx_destroy(h);
     }

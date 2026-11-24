@@ -1525,6 +1525,7 @@ mix_click:
  * happens INSIDE the block is seen in the same block (the body has several
  * early returns, so the check sits outside it). */
 static void render_block(void *instance, int16_t *out_lr, int frames) {
+    if (instance) CLIP_VERIFY((seq8_instance_t *)instance, "render");
     render_block_body(instance, out_lr, frames);
     if (instance) {
         rui_live_check((seq8_instance_t *)instance);

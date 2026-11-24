@@ -133,13 +133,13 @@ static char pts_before[3][512];
 /* Nothing about the clip (steps, notes, window, counters) or its automation
  * changed since the snapshot. */
 static void take_snap(hx_t *h, const clip_t *cl, int track, const char *t1, const char *t2) {
-    memcpy(&snap_a, cl, sizeof snap_a);
+    clip_copy(&snap_a, cl);
     strcpy(pts_before[0], pts(h, track, t1));
     strcpy(pts_before[1], t2 ? pts(h, track, t2) : "");
 }
 static int unchanged(hx_t *h, const clip_t *cl, int track, const char *t1, const char *t2) {
-    memcpy(&snap_b, cl, sizeof snap_b);
-    return !memcmp(&snap_a, &snap_b, sizeof snap_a)
+    clip_copy(&snap_b, cl);
+    return clip_same(&snap_a, &snap_b)
         && !strcmp(pts_before[0], pts(h, track, t1))
         && !strcmp(pts_before[1], t2 ? pts(h, track, t2) : "");
 }

@@ -1933,7 +1933,9 @@ static void seq8_load_state(seq8_instance_t *inst) {
                     /* Nothing else was saved for this lane: it is the base.
                      * A lane still on the shared defaults is given memory only
                      * when the base geometry differs from them. */
-                    clip_t g = dl_r(ldc, l)->clip;
+                    clip_t g;
+                    g.ext = NULL;           /* a fresh clip: its own grid */
+                    clip_copy(&g, &dl_r(ldc, l)->clip);
                     drum_lane_set_geom(&g, bl, bs, bt);
                     if (!dl_owned(ldc, l) && g.length == dl_r(ldc, l)->clip.length
                         && g.loop_start == dl_r(ldc, l)->clip.loop_start

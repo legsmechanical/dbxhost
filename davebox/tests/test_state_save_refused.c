@@ -64,6 +64,7 @@ static void fill_notes(hx_t *h, int nclips, uint32_t tick_base) {
             }
             inst->song.rg_n[t] = SONG_ROWS;
         }
+        for (int i = 0; i < SONG_ROWS; i++) hid_row_ensure(inst, i);   /* as a placement does */
     }
     for (int t = 0; t < NUM_TRACKS && k < nclips; t++)
         for (int c = 0; c < CLIP_SLOTS && k < nclips; c++) {

@@ -151,13 +151,13 @@ static void refused(hx_t *h, int track, const char *key, const char *val) {
     seq8_instance_t *in = (seq8_instance_t *)h->inst;
     seq8_track_t *tr = &in->tracks[track];
     drum_clip_t *dc = tr->drum_clips[tr->active_clip];
-    memcpy(&rf_clip, &tr->clips[tr->active_clip], sizeof rf_clip);
+    clip_copy(&rf_clip, &tr->clips[tr->active_clip]);
     if (dc) memcpy(&rf_drum, dc, sizeof rf_drum);
     memcpy(rf_pa, in->pa_entries, sizeof rf_pa);
     hx_set_param(h, key, val);
     char msg[128];
     snprintf(msg, sizeof msg, "loop off step 1: %s=%s must change nothing", key, val);
-    HX_ASSERT(!memcmp(&rf_clip, &tr->clips[tr->active_clip], sizeof rf_clip), msg);
+    HX_ASSERT(clip_same(&rf_clip, &tr->clips[tr->active_clip]), msg);
     HX_ASSERT(!dc || !memcmp(&rf_drum, dc, sizeof rf_drum), msg);
     HX_ASSERT(!memcmp(rf_pa, in->pa_entries, sizeof rf_pa), msg);
 }
@@ -362,6 +362,7 @@ static void ref_nudge(clip_t *cl, int dir, int drum) {
 
 static void random_clip(clip_t *cl, int len) {
     memset(cl, 0, sizeof *cl);
+    clip_bind(cl);
     cl->length = (uint16_t)len; cl->loop_start = 0; cl->ticks_per_step = TPS;
     cl->clock_shift_pos = (uint16_t)(rand() % len);
     for (int s = 0; s < SEQ_STEPS; s++) {
@@ -378,12 +379,12 @@ static void random_clip(clip_t *cl, int len) {
 }
 
 static int same_steps(const clip_t *a, const clip_t *b) {
-    return !memcmp(a->steps, b->steps, sizeof a->steps)
-        && !memcmp(a->step_notes, b->step_notes, sizeof a->step_notes)
-        && !memcmp(a->step_note_count, b->step_note_count, sizeof a->step_note_count)
-        && !memcmp(a->step_vel, b->step_vel, sizeof a->step_vel)
-        && !memcmp(a->step_gate, b->step_gate, sizeof a->step_gate)
-        && !memcmp(a->note_tick_offset, b->note_tick_offset, sizeof a->note_tick_offset)
+    return !memcmp(a->steps, b->steps, SEQ_STEPS)
+        && !memcmp(a->step_notes, b->step_notes, SEQ_STEPS * 8)
+        && !memcmp(a->step_note_count, b->step_note_count, SEQ_STEPS)
+        && !memcmp(a->step_vel, b->step_vel, SEQ_STEPS)
+        && !memcmp(a->step_gate, b->step_gate, SEQ_STEPS * sizeof(uint16_t))
+        && !memcmp(a->note_tick_offset, b->note_tick_offset, SEQ_STEPS * 8 * sizeof(int16_t))
         && a->clock_shift_pos == b->clock_shift_pos && a->active == b->active
         && a->nudge_pos == b->nudge_pos;
 }
@@ -398,7 +399,7 @@ int main(void) {
         for (int it = 0; it < 400; it++) {
             int len = 2 + rand() % (SEQ_STEPS - 1);
             int dir = (rand() & 1) ? 1 : -1;
-            random_clip(&ca, len); cb = ca;
+            random_clip(&ca, len); clip_copy(&cb, &ca);
             ref_rotate(&ca, dir);
             clip_rotate_window(&cb, dir);
             HX_ASSERT(same_steps(&ca, &cb), "loop_start 0: the rotate differs from the old code");
@@ -407,7 +408,7 @@ int main(void) {
         for (int it = 0; it < 400; it++) {
             int len = 1 + rand() % SEQ_STEPS;
             int dir = (rand() & 1) ? 1 : -1, drum = rand() & 1;
-            random_clip(&ca, len); cb = ca;
+            random_clip(&ca, len); clip_copy(&cb, &ca);
             ref_nudge(&ca, dir, drum);
             clip_nudge_window(&cb, dir, drum);
             HX_ASSERT(same_steps(&ca, &cb), "loop_start 0: the nudge differs from the old code");

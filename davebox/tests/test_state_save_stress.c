@@ -85,6 +85,7 @@ static void one_edit(hx_t *h) {
             memset(r, 0, sizeof *r);
             r->start = (uint32_t)n * 128u; r->len = (uint32_t)(16 * (1 + rnd(8))); r->row = (uint8_t)n;
             r->loop = (uint8_t)rnd(2);
+            hid_row_ensure(inst, n);             /* as a placement does */
             __atomic_store_n(&inst->song.rg_n[0], (uint8_t)(n + 1), __ATOMIC_RELEASE);
         } else {
             song_reset(inst);

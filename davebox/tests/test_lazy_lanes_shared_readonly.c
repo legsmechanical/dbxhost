@@ -158,7 +158,9 @@ int main(void) {
             drum_lane_t d;
             memset(&d, 0, sizeof d);
             drum_lane_defaults(&d, l);
-            HX_ASSERT(!memcmp(&d, &g_drum_empty[l], sizeof d), "a shared lane changed");
+            HX_ASSERT(clip_same(&d.clip, &g_drum_empty[l].clip)
+                      && !memcmp(&d.pfx_params, &g_drum_empty[l].pfx_params,
+                                 sizeof d - offsetof(drum_lane_t, pfx_params)), "a shared lane changed");
         }
     }
 
