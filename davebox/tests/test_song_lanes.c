@@ -30,6 +30,8 @@ int main(void) {
     snprintf(v, sizeof v, "%s 1 16 3000", TG); hx_set_param(h, "song_pa_set", v);
     const int id = pa_target_lookup(I, TG);
     HX_ASSERT(id >= 0 && song_pa_holds(I, id), "the lane was not made");
+    pa_targets_gc(I);       /* a clean-up of unused names must keep the song lane's */
+    HX_ASSERT(pa_target_lookup(I, TG) == id, "the song lane's parameter name was freed");
 
     /* a track cannot take it, and the song cannot take a track's */
     hx_set_param(h, "t1_pa_set", "0 0:master_fx:fx1:cutoff 0 5000");
@@ -47,6 +49,10 @@ int main(void) {
     while (s->cur == 0) hx_render(h, 1);
     hx_render(h, 2);
     HX_ASSERT(pushes(I, id) > 0 && last_val >= 1000 && last_val < 2000, "the lane did not start in section 2");
+    /* halfway between the two points: halfway between their values */
+    while (I->global_tick - s->sec_start < 5) hx_render(h, 1);
+    pushes(I, id);
+    HX_ASSERT(last_val == 2000, "the lane did not move smoothly between its points");
     /* song_tick plays a step before the master clock counts it */
     while (I->global_tick - s->sec_start < 9) hx_render(h, 1);
     pushes(I, id);
