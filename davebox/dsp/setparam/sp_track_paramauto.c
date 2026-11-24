@@ -73,7 +73,7 @@ static int sp_track_paramauto(sp_ctx_t *cx) {
         if (!e) { inst->pa_store_full = PA_FULL_ENTRIES; return 1; }
         pa_cycle_adopt_active(tr, clip, e);   /* a new drum lane: the pad it was written from */
         if (!pa_start_point(inst, tr, e, (uint16_t)(v > PA_VAL_MAX ? PA_VAL_MAX : v)) ||
-            !pa_set_point(e, (uint16_t)tick, (uint16_t)v)) inst->pa_store_full = PA_FULL_POINTS;
+            !pa_set_point(e, (uint32_t)tick, (uint16_t)v)) inst->pa_store_full = PA_FULL_POINTS;
         e->last_sent_valid = 0;   /* the knob that wrote this also moved the live value */
         pa_mark_dirty(inst);
         return 1;

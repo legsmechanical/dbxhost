@@ -1772,7 +1772,7 @@ static void seq8_load_state(seq8_instance_t *inst) {
                   _ata->count[_la] = 0;
                   while (*_qp && *_qp != '"' && _ata->count[_la] < AT_MAX_POINTS) {
                       int _tv = 0, _vv = 0;
-                      while (*_qp >= '0' && *_qp <= '9') _tv = _tv * 10 + (*_qp++ - '0');
+                      while (*_qp >= '0' && *_qp <= '9') { if (_tv < 100000000) _tv = _tv * 10 + (*_qp - '0'); _qp++; }   /* saturate, never wrap */
                       if (*_qp != ':') {
                           while (*_qp && *_qp != ';' && *_qp != '"') _qp++;
                           if (*_qp == ';') _qp++;
@@ -1782,7 +1782,7 @@ static void seq8_load_state(seq8_instance_t *inst) {
                       while (*_qp >= '0' && *_qp <= '9') _vv = _vv * 10 + (*_qp++ - '0');
                       if (*_qp == ';') _qp++;
                       uint16_t _idx = _ata->count[_la]++;
-                      _ata->ticks[_la][_idx] = (uint16_t)clamp_i(_tv, 0, 65535);
+                      _ata->ticks[_la][_idx] = (uint32_t)clamp_i(_tv, 0, 0x7FFFFFFF);
                       _ata->vals[_la][_idx]  = (uint8_t)clamp_i(_vv, 0, 127);
                   }
               }

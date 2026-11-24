@@ -616,7 +616,7 @@ static const uint8_t DRUM_INQ_TICKS[9] = { 0, 6, 12, 24, 16, 48, 32, 96, 64 };
 typedef struct {
     uint8_t  pitch[AT_MAX_LANES];
     uint16_t count[AT_MAX_LANES];
-    uint16_t ticks[AT_MAX_LANES][AT_MAX_POINTS];
+    uint32_t ticks[AT_MAX_LANES][AT_MAX_POINTS];   /* clip ticks: a long region passes 65,535 */
     uint8_t  vals [AT_MAX_LANES][AT_MAX_POINTS];
 } at_auto_t;
 
@@ -10494,7 +10494,7 @@ static int at_auto_alloc_lane(at_auto_t *a, uint8_t key) {
 }
 
 /* Insert/update a sorted breakpoint in a lane. Drops silently when full. */
-static void at_auto_set_point(at_auto_t *a, int lane, uint16_t tick, uint8_t val) {
+static void at_auto_set_point(at_auto_t *a, int lane, uint32_t tick, uint8_t val) {
     int i, n = (int)a->count[lane];
     for (i = 0; i < n; i++)
         if (a->ticks[lane][i] == tick) { a->vals[lane][i] = val; return; }
@@ -10516,18 +10516,18 @@ static void at_auto_set_point(at_auto_t *a, int lane, uint16_t tick, uint8_t val
 static int at_auto_eval(const at_auto_t *a, int lane, uint32_t t, int *defined) {
     int n = (int)a->count[lane];
     if (defined) *defined = 1;
-    if (n == 0 || (uint16_t)t < a->ticks[lane][0]) { if (defined) *defined = 0; return -1; }
+    if (n == 0 || t < a->ticks[lane][0]) { if (defined) *defined = 0; return -1; }
     int lo = -1, hi = -1, i;
     for (i = 0; i < n; i++) {
-        if (a->ticks[lane][i] <= (uint16_t)t) lo = i;
+        if (a->ticks[lane][i] <= t) lo = i;
         else { hi = i; break; }
     }
     if (hi == -1) return (int)a->vals[lane][lo];   /* tail: hold last value */
-    int t0 = a->ticks[lane][lo], t1 = a->ticks[lane][hi];
+    int64_t t0 = a->ticks[lane][lo], t1 = a->ticks[lane][hi];
     int v0 = a->vals[lane][lo],  v1 = a->vals[lane][hi];
-    int sp = t1 - t0;
+    int64_t sp = t1 - t0;
     if (sp <= 0) return v1;
-    int fr = (int)(t - (uint32_t)t0) * 127 / sp;
+    int fr = (int)(((int64_t)t - t0) * 127 / sp);
     return clamp_i(v0 + (v1 - v0) * fr / 127, 0, 127);
 }
 

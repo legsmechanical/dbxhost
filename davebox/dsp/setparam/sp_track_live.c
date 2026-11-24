@@ -382,7 +382,7 @@ static int sp_track_live(sp_ctx_t *cx) {
             int lane = _atw ? at_auto_alloc_lane(_atw, key) : -1;
             if (lane >= 0) {
                 at_auto_set_point(_atw, lane,
-                                  (uint16_t)(snap <= 65534 ? snap : 65534),
+                                  snap,
                                   (uint8_t)clamp_i(press, 0, 127));
                 inst->state_dirty = 1;
             }

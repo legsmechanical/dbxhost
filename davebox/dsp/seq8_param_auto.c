@@ -926,11 +926,11 @@ static void pa_pin_clip_length(seq8_instance_t *inst, int track, int clip,
         pa_entry_t *e = &inst->pa_entries[i];
         if (e->track != track || e->clip != clip || !pa_entry_live(e)) continue;
         if (e->loop_len) continue;                       /* already its own window */
-        e->loop_len = (uint16_t)(old_ticks > 0xFFFFu ? 0xFFFFu : old_ticks);
+        e->loop_len = old_ticks > PA_TICK_MAX ? PA_TICK_MAX : old_ticks;
         /* The points stay at the ticks they were written on — the OLD loop
          * window's. The bake moves the notes to the clip start and resets the
          * loop start, so the lane's own window has to say where they are. */
-        e->loop_off = (uint16_t)(old_start > 0xFFFFu ? 0xFFFFu : old_start);
+        e->loop_off = old_start > PA_TICK_MAX ? PA_TICK_MAX : old_start;
         inst->pa_dirty = 1;
     }
     pa_write_end(inst);
@@ -1117,7 +1117,7 @@ static int pa_at(const pa_entry_t *e, uint32_t t, int *i0) {
     return hi - lo;
 }
 
-static int pa_insert_at(pa_entry_t *e, int i, uint16_t tick, uint16_t val) {
+static int pa_insert_at(pa_entry_t *e, int i, uint32_t tick, uint16_t val) {
     if (e->count >= PA_ENTRY_POINTS) return 0;
     memmove(&e->points[i + 1], &e->points[i], (size_t)(e->count - i) * sizeof(pa_point_t));
     e->points[i].tick = tick;
@@ -1134,7 +1134,7 @@ static void pa_remove_at(pa_entry_t *e, int i, int n) {
 
 /* ONE point at `tick`: whatever was there (a point or a pair) is replaced.
  * Returns 1 on success, 0 when the entry is full. */
-static int pa_set_point(pa_entry_t *e, uint16_t tick, uint16_t val) {
+static int pa_set_point(pa_entry_t *e, uint32_t tick, uint16_t val) {
     if (!e) return 0;
     if (val > PA_VAL_MAX) val = PA_VAL_MAX;
     int i0, n = pa_at(e, tick, &i0);
@@ -1144,7 +1144,7 @@ static int pa_set_point(pa_entry_t *e, uint16_t tick, uint16_t val) {
 
 /* A JUMP at `tick`: exactly two points there, `before` then `from`. Equal
  * values need no jump and collapse to one point. */
-static int pa_set_pair(pa_entry_t *e, uint16_t tick, uint16_t before, uint16_t from) {
+static int pa_set_pair(pa_entry_t *e, uint32_t tick, uint16_t before, uint16_t from) {
     if (!e) return 0;
     if (before > PA_VAL_MAX) before = PA_VAL_MAX;
     if (from > PA_VAL_MAX) from = PA_VAL_MAX;
@@ -1161,12 +1161,12 @@ static int pa_set_pair(pa_entry_t *e, uint16_t tick, uint16_t before, uint16_t f
 /* One HALF of the tick's pair: the value just before `tick` (first) or the
  * value from it on (second). A lone point already there becomes the other
  * half; an existing pair keeps its other half. */
-static int pa_set_first(pa_entry_t *e, uint16_t tick, uint16_t val) {
+static int pa_set_first(pa_entry_t *e, uint32_t tick, uint16_t val) {
     int i0, n = pa_at(e, tick, &i0);
     if (n == 0) return pa_set_point(e, tick, val);
     return pa_set_pair(e, tick, val, e->points[i0 + n - 1].val);
 }
-static int pa_set_second(pa_entry_t *e, uint16_t tick, uint16_t val) {
+static int pa_set_second(pa_entry_t *e, uint32_t tick, uint16_t val) {
     int i0, n = pa_at(e, tick, &i0);
     if (n == 0) return pa_set_point(e, tick, val);
     return pa_set_pair(e, tick, e->points[i0].val, val);
@@ -1195,10 +1195,10 @@ static int pa_start_point(const seq8_instance_t *inst, const seq8_track_t *tr,
                           pa_entry_t *e, uint16_t fallback) {
     if (e->count) return 1;
     uint32_t ws = 0, wl = 0, st = 0;
-    if (!pa_export_window(tr, e, &ws, &wl, &st) || !wl || ws > 0xFFFFu) return 1;
+    if (!pa_export_window(tr, e, &ws, &wl, &st) || !wl || ws > PA_TICK_MAX) return 1;
     const uint16_t v = (e->target < PA_MAX_TARGETS && ((inst->pa_knob_valid >> e->target) & 1u))
                      ? pa_unscaled(e, inst->pa_knob[e->target]) : fallback;
-    return pa_set_point(e, (uint16_t)ws, v);
+    return pa_set_point(e, ws, v);
 }
 
 /* STEP OWNERSHIP. Editing works on whole steps: a step [from, to] owns every
@@ -1233,7 +1233,7 @@ static void pa_sweep_redundant(pa_entry_t *e, uint32_t t, int stepped) {
 }
 
 /* Remove every point in [from, to] inclusive. */
-static void pa_clear_range(pa_entry_t *e, uint16_t from, uint16_t to) {
+static void pa_clear_range(pa_entry_t *e, uint32_t from, uint32_t to) {
     if (!e || !e->count) return;
     int w = 0;
     for (int r = 0; r < e->count; r++) {
@@ -1536,9 +1536,9 @@ static int pa_follows_clip(const pa_entry_t *e) {
            (!e->resolution || e->resolution == PA_RATE_UNITY);
 }
 
-static uint16_t pa_scale_u16(uint32_t v, uint32_t num, uint32_t den) {
+static uint32_t pa_scale_ticks(uint32_t v, uint32_t num, uint32_t den) {
     uint64_t s = (uint64_t)v * num / den;
-    return (uint16_t)(s > 0xFFFFu ? 0xFFFFu : s);
+    return (uint32_t)(s > PA_TICK_MAX ? PA_TICK_MAX : s);
 }
 
 /* One lane's points through `op`, rebuilt sorted. Where several points land
@@ -1557,7 +1557,7 @@ static int pa_link_entry(pa_entry_t *e, const pa_link_op_t *op, int stepped) {
     pa_point_t tmp[PA_ENTRY_POINTS];
     int n = 0, room = 1;
     uint16_t seam_in = 0, seam_out = 0;
-    const int seam = op->op == PA_LINK_COPY && op->span && op->dst <= 0xFFFFu &&
+    const int seam = op->op == PA_LINK_COPY && op->span && op->dst <= PA_TICK_MAX &&
                      pa_eval_before(e, op->src, op->src, op->span, stepped, &seam_in) &&
                      pa_eval_from(e, op->src, op->src, op->span, stepped, &seam_out);
     for (int i = 0; i < e->count; i++) {
@@ -1574,8 +1574,8 @@ static int pa_link_entry(pa_entry_t *e, const pa_link_op_t *op, int stepped) {
         } else if (t >= op->dst && t < op->dst + op->span) {
             continue;                                   /* COPY: replaced */
         }
-        if (t > 0xFFFFu) continue;
-        tmp[n].tick = (uint16_t)t;
+        if (t > PA_TICK_MAX) continue;
+        tmp[n].tick = t;
         tmp[n].val  = e->points[i].val;
         n++;
     }
@@ -1584,9 +1584,9 @@ static int pa_link_entry(pa_entry_t *e, const pa_link_op_t *op, int stepped) {
             uint32_t t = e->points[i].tick;
             if (t < op->src || t >= op->src + op->span) continue;
             t = t - op->src + op->dst;
-            if (t > 0xFFFFu) continue;
+            if (t > PA_TICK_MAX) continue;
             if (n >= PA_ENTRY_POINTS) { room = 0; break; }
-            tmp[n].tick = (uint16_t)t;
+            tmp[n].tick = t;
             tmp[n].val  = e->points[i].val;
             n++;
         }
@@ -1607,7 +1607,7 @@ static int pa_link_entry(pa_entry_t *e, const pa_link_op_t *op, int stepped) {
     }
     memcpy(e->points, tmp, (size_t)w * sizeof(pa_point_t));
     e->count = (uint16_t)w;
-    if (seam && room && !pa_set_pair(e, (uint16_t)op->dst, seam_in, seam_out)) room = 0;
+    if (seam && room && !pa_set_pair(e, op->dst, seam_in, seam_out)) room = 0;
     return room;
 }
 
@@ -1628,12 +1628,12 @@ static int pa_drum_link_op(pa_entry_t *e, const pa_link_op_t *op, pa_link_op_t *
         eop->base = 0;   /* the cycle itself rescales from 0 (loop_off with it) */
         if (op->new_step) { eop->num = op->new_step; eop->den = st; }
         if (!eop->num || !eop->den || eop->num == eop->den) return 0;
-        uint16_t l = pa_scale_u16(e->loop_len, eop->num, eop->den);
-        uint16_t o = pa_scale_u16(e->loop_off, eop->num, eop->den);
-        if ((uint32_t)o + l > 0xFFFFu) l = (uint16_t)(0xFFFFu - o);
+        uint32_t l = pa_scale_ticks(e->loop_len, eop->num, eop->den);
+        uint32_t o = pa_scale_ticks(e->loop_off, eop->num, eop->den);
+        if ((uint64_t)o + l > PA_TICK_MAX) l = PA_TICK_MAX - o;
         e->loop_len = l ? l : 1;
         e->loop_off = o;
-        if (op->new_step) e->step_ticks = (uint16_t)op->new_step;
+        if (op->new_step) e->step_ticks = op->new_step;
         return 1;
     }
     if (op->op == PA_LINK_ROTATE) {
@@ -1647,9 +1647,9 @@ static int pa_drum_link_op(pa_entry_t *e, const pa_link_op_t *op, pa_link_op_t *
     if (op->op == PA_LINK_CROP) return 0;
     if (op->op == PA_LINK_COPY && op->double_cycle) {
         uint32_t l = e->loop_len;
-        if ((uint32_t)e->loop_off + 2 * l > 0xFFFFu || (2 * l) / st > SEQ_STEPS) return 0;
+        if ((uint64_t)e->loop_off + 2 * (uint64_t)l > PA_TICK_MAX || (2 * l) / st > SEQ_STEPS) return 0;
         eop->src = e->loop_off; eop->dst = e->loop_off + l; eop->span = l;
-        e->loop_len = (uint16_t)(2 * l);
+        e->loop_len = 2 * l;
         return 1;
     }
     return 1;
@@ -1674,10 +1674,10 @@ static void pa_link_clip(seq8_instance_t *inst, int track, int clip, const pa_li
              * the clip's loop window. */
             if (!pa_follows_clip(e)) eop.base = 0;
             if (e->loop_len) {
-                uint16_t l = pa_scale_u16(e->loop_len, op->num, op->den);
+                uint32_t l = pa_scale_ticks(e->loop_len, op->num, op->den);
                 e->loop_len = l ? l : 1;
             }
-            e->loop_off = pa_scale_u16(e->loop_off, op->num, op->den);
+            e->loop_off = pa_scale_ticks(e->loop_off, op->num, op->den);
         } else if (!pa_follows_clip(e)) {
             continue;
         }
@@ -1834,31 +1834,29 @@ static uint32_t pa_lane_abs(const seq8_instance_t *inst, const seq8_track_t *tr)
     return (tr && a >= tr->pa_origin) ? a - tr->pa_origin : a;
 }
 
-/* The active pad's geometry in `clip`, as a cycle. Clamped so every tick of
- * the cycle fits the store's 16-bit tick. 0 when the clip has no drum lanes. */
+/* The active pad's geometry in `clip`, as a cycle. 0 when the clip has no
+ * drum lanes. */
 static int pa_active_pad_cycle(const seq8_track_t *tr, int clip,
-                               uint16_t *off, uint16_t *len, uint16_t *st) {
+                               uint32_t *off, uint32_t *len, uint32_t *st) {
     const drum_clip_t *dc = clip_idx_ok(clip) ? tr->drum_clips[clip] : NULL;
     if (!dc) return 0;
     const clip_t *lc = &dl_r(dc, tr->active_drum_lane % DRUM_LANES)->clip;
     uint32_t t = lc->ticks_per_step ? lc->ticks_per_step : (uint32_t)TICKS_PER_STEP;
     uint32_t o = (uint32_t)lc->loop_start * t, l = (uint32_t)lc->length * t;
     if (!l) return 0;
-    if (o > 0xFFFFu - 1) o = 0;
-    if (o + l > 0xFFFFu) l = 0xFFFFu - o;
-    *off = (uint16_t)o; *len = (uint16_t)l; *st = (uint16_t)t;
+    *off = o; *len = l; *st = t;
     return 1;
 }
 
 /* Give a drum lane its cycle if it has none: the one moment it is set
  * automatically. Callers hold the writer lock. */
 static void pa_cycle_adopt(const seq8_track_t *tr, pa_entry_t *e,
-                           uint16_t off, uint16_t len, uint16_t st) {
+                           uint32_t off, uint32_t len, uint32_t st) {
     if (!tr || tr->pad_mode != PAD_MODE_DRUM || e->loop_len || !len) return;
     e->loop_off = off; e->loop_len = len; e->step_ticks = st;
 }
 static void pa_cycle_adopt_active(const seq8_track_t *tr, int clip, pa_entry_t *e) {
-    uint16_t o, l, t;
+    uint32_t o, l, t;
     if (tr && tr->pad_mode == PAD_MODE_DRUM && !e->loop_len && pa_active_pad_cycle(tr, clip, &o, &l, &t))
         pa_cycle_adopt(tr, e, o, l, t);
 }
@@ -2063,9 +2061,8 @@ static void pa_pin_drum_cycles(seq8_instance_t *inst) {
         if (!strcmp(inst->pa_targets[e->target], "at")) continue;
         uint32_t ws, wl, st;
         pa_drum_window(tr, e->clip, &ws, &wl, &st);
-        if (!wl || ws > 0xFFFFu - 1) continue;
-        if (ws + wl > 0xFFFFu) wl = 0xFFFFu - ws;
-        e->loop_off = (uint16_t)ws; e->loop_len = (uint16_t)wl; e->step_ticks = (uint16_t)st;
+        if (!wl) continue;
+        e->loop_off = ws; e->loop_len = wl; e->step_ticks = st;
     }
 }
 
@@ -2127,10 +2124,14 @@ static int pa_parse_locked(seq8_instance_t *inst, const char *buf, size_t blen) 
                 e->flags      = (uint8_t)flags;
                 if (sv == 1 && rest >= 0 && rest <= PA_VAL_MAX)
                     pa_v1_rest[e - inst->pa_entries] = (uint16_t)rest;
-                e->loop_len   = (uint16_t)pa_json_int(obj, end, "ll", 0);
-                e->loop_off   = (uint16_t)pa_json_int(obj, end, "lo", 0);
+                {   /* ticks: never negative, never past the store */
+                    int ll = pa_json_int(obj, end, "ll", 0), lo = pa_json_int(obj, end, "lo", 0);
+                    int stk = pa_json_int(obj, end, "st", 0);
+                    e->loop_len   = ll > 0 ? (uint32_t)ll : 0;
+                    e->loop_off   = lo > 0 ? (uint32_t)lo : 0;
+                    e->step_ticks = stk > 0 ? (uint32_t)stk : 0;
+                }
                 e->resolution = (uint16_t)pa_json_int(obj, end, "rs", 0);
-                e->step_ticks = (uint16_t)pa_json_int(obj, end, "st", 0);
                 {   /* absent (every file before 2026-09-05) = 100 % */
                     int sc = pa_json_int(obj, end, "sc", 100);
                     if (sc < PA_SCALE_MIN) sc = PA_SCALE_MIN;
@@ -2159,7 +2160,7 @@ static int pa_parse_locked(seq8_instance_t *inst, const char *buf, size_t blen) 
                         /* Written in order, so append rather than pay the
                          * insertion search per point. */
                         if (e->count < PA_ENTRY_POINTS) {
-                            e->points[e->count].tick = (uint16_t)(tick > 0xFFFF ? 0xFFFF : tick);
+                            e->points[e->count].tick = tick > PA_TICK_MAX ? PA_TICK_MAX : tick;
                             e->points[e->count].val  = (uint16_t)(val > PA_VAL_MAX ? PA_VAL_MAX : val);
                             e->count++;
                         }
@@ -2254,7 +2255,7 @@ static int pa_migrate_v1_entry(const seq8_instance_t *inst, pa_entry_t *e, uint1
         if (i < fi || i > li) ok &= pa_set_point(&q, e->points[i].tick, e->points[i].val);
     if (glides) {
         for (int i = fi; i <= li; i++) ok &= pa_set_point(&q, e->points[i].tick, e->points[i].val);
-        if (!pa_at(&q, ws, NULL)) ok &= pa_set_point(&q, (uint16_t)ws, pa_v1_at(e, rest, ws, ws, wl, st));
+        if (!pa_at(&q, ws, NULL)) ok &= pa_set_point(&q, ws, pa_v1_at(e, rest, ws, ws, wl, st));
     } else {
         /* The ticks where a stepped v1 lane can change: the window start,
          * each point inside, and (Punch) the end of each point's step. */
@@ -2288,7 +2289,7 @@ static int pa_migrate_v1_entry(const seq8_instance_t *inst, pa_entry_t *e, uint1
                 const int32_t c = pa_v1_at(e, rest, b - 2, ws, wl, st), x = 2 * (int32_t)before - c;
                 if (c != before) before = (uint16_t)(x < 0 ? 0 : x > PA_VAL_MAX ? PA_VAL_MAX : x);
             }
-            ok &= pa_set_pair(&q, (uint16_t)b, before, from);
+            ok &= pa_set_pair(&q, b, before, from);
         }
     }
     if (!ok) return 0;
@@ -2440,7 +2441,7 @@ static void pa_live_end(seq8_instance_t *inst, int track, int clip, int target) 
  * loop again replaces the cells the last lap wrote — one loop per parameter,
  * and the reason this buffer cannot grow without bound. */
 static void pa_cap_write(seq8_instance_t *inst, int track, int clip, int target,
-                         uint16_t tick, uint16_t cell, uint16_t val) {
+                         uint32_t tick, uint32_t cell, uint16_t val) {
     pa_cap_t *c = NULL, *free_lane = NULL;
     for (int i = 0; i < PA_CAP_LANES; i++) {
         pa_cap_t *k = &inst->pa_cap[i];
@@ -2479,7 +2480,7 @@ static void pa_cap_write(seq8_instance_t *inst, int track, int clip, int target,
 
 /* The drum cycle a capture lane was written against (see pa_record_tick). */
 static void pa_cap_cycle(seq8_instance_t *inst, int track, int target,
-                         uint16_t off, uint16_t len, uint16_t st) {
+                         uint32_t off, uint32_t len, uint32_t st) {
     for (int i = 0; i < PA_CAP_LANES; i++) {
         pa_cap_t *k = &inst->pa_cap[i];
         if (k->used && k->track == track && k->target == (uint16_t)target) {
@@ -2540,11 +2541,11 @@ static int pa_cap_commit(seq8_instance_t *inst, int track, int clip) {
         pa_entry_t *e = pa_get(inst, track, clip, (int)c->target);
         if (!e) { inst->pa_store_full = PA_FULL_ENTRIES; continue; }
         pa_cycle_adopt(&inst->tracks[track], e, c->cyc_off, c->cyc_len, c->cyc_st);
-        uint16_t cell = c->cell ? c->cell : 1;
+        uint32_t cell = c->cell ? c->cell : 1;
         if (!pa_start_point(inst, &inst->tracks[track], e, c->points[0].val)) inst->pa_store_full = PA_FULL_POINTS;
         for (int p = 0; p < c->count; p++) {
-            uint16_t s = c->points[p].tick;
-            pa_clear_range(e, s, (uint16_t)(s + cell - 1));
+            uint32_t s = c->points[p].tick;
+            pa_clear_range(e, s, s + cell - 1);
             if (!pa_set_point(e, s, c->points[p].val)) { inst->pa_store_full = PA_FULL_POINTS; break; }
         }
         e->last_sent_valid = 0;            /* playback re-asserts from the new points */
@@ -2597,7 +2598,7 @@ static void pa_record_tick(seq8_instance_t *inst, seq8_track_t *tr, int track, i
         if (l->mode == PA_LIVE_OVERRIDE) {
             /* A drum capture is written against the cycle it will land in:
              * the lane's own if it has one, else the hand's snapshot. */
-            uint16_t co = 0, cl = 0, cs = 0;
+            uint32_t co = 0, cl = 0, cs = 0;
             uint32_t pos = ct;
             /* The lane's own Loop wins on ANY track; a drum lane without one
              * takes the hand's snapshot; a melodic one follows the clip. */
@@ -2610,8 +2611,8 @@ static void pa_record_tick(seq8_instance_t *inst, seq8_track_t *tr, int track, i
             }
             uint32_t snap = (pos / cell) * cell;
             if (l->last_snap != snap) {
-                uint16_t s = (uint16_t)(snap > 0xFFFFu - cell ? 0xFFFFu - cell : snap);
-                pa_cap_write(inst, track, clip, (int)tgt, s, (uint16_t)cell, l->val);
+                uint32_t s = snap > PA_TICK_MAX - cell ? PA_TICK_MAX - cell : snap;
+                pa_cap_write(inst, track, clip, (int)tgt, s, cell, l->val);
                 pa_cap_cycle(inst, track, (int)tgt, co, cl, cs);
                 l->last_snap = snap;
             }
@@ -2634,9 +2635,9 @@ static void pa_record_tick(seq8_instance_t *inst, seq8_track_t *tr, int track, i
         if (e && l->last_snap == snap) { pa_write_end(inst); pa_unlock(inst); continue; }
         if (!e) inst->pa_store_full = PA_FULL_ENTRIES;
         else {
-            uint16_t s = (uint16_t)(snap > 0xFFFFu - cell ? 0xFFFFu - cell : snap);
+            uint32_t s = snap > PA_TICK_MAX - cell ? PA_TICK_MAX - cell : snap;
             if (!pa_start_point(inst, tr, e, l->val)) inst->pa_store_full = PA_FULL_POINTS;
-            pa_clear_range(e, s, (uint16_t)(s + cell - 1));
+            pa_clear_range(e, s, s + cell - 1);
             if (!pa_set_point(e, s, l->val)) inst->pa_store_full = PA_FULL_POINTS;
             /* The parameter IS at the live value — the editor set it — so
              * playback need not re-send it when the hand comes off. */
@@ -2867,9 +2868,9 @@ static void pa_write_cell(seq8_instance_t *inst, int track, int clip, const char
     if (!e) inst->pa_store_full = PA_FULL_ENTRIES;
     else {
         uint32_t snap = (tick / cell) * cell;
-        uint16_t s = (uint16_t)(snap > 0xFFFFu - cell ? 0xFFFFu - cell : snap);
+        uint32_t s = snap > PA_TICK_MAX - cell ? PA_TICK_MAX - cell : snap;
         if (!pa_start_point(inst, &inst->tracks[track], e, val)) inst->pa_store_full = PA_FULL_POINTS;
-        pa_clear_range(e, s, (uint16_t)(s + cell - 1));
+        pa_clear_range(e, s, s + cell - 1);
         if (!pa_set_point(e, s, val)) inst->pa_store_full = PA_FULL_POINTS;
         inst->pa_dirty = 1; inst->state_dirty = 1;
     }

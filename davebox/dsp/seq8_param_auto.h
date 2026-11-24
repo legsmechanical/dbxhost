@@ -32,6 +32,9 @@
  */
 
 #define PA_MAX_ENTRIES     640   /* automated (track, clip, target) triples in a project */
+/* The furthest tick a lane can hold: well past the longest clip (16,384
+ * steps at 384 ticks a step), and safe to add a span to without wrapping. */
+#define PA_TICK_MAX        0x7FFFFFFFu
 #define PA_ENTRY_POINTS    512   /* points per entry: 16 bars at 1/32, or a dense recorded sweep */
 #define PA_MAX_TARGETS      64   /* distinct parameters automated anywhere in the project */
 #define PA_TARGET_LEN       64   /* "<slot>:<comp>:<key>" — longest real target seen is 37 (a JV-880 nvram key) */
@@ -137,7 +140,7 @@ typedef struct {
                                   * the bit and drop the empty lane on load. */
 
 typedef struct {
-    uint16_t tick;               /* clip-relative tick; a 256-step clip at 24 tps fits u16 */
+    uint32_t tick;               /* clip-relative tick: a long song region passes 65,535 */
     uint16_t val;                /* 0..PA_VAL_MAX */
 } pa_point_t;
 
@@ -162,7 +165,7 @@ typedef struct {
      * ticks at the moment the hand went down — what a NEW lane recorded by
      * this hand is given as its cycle. Written on the SPI thread BEFORE the
      * `used` release store, like `target`. cyc_len 0 = not a drum track. */
-    uint16_t cyc_off, cyc_len, cyc_st;
+    uint32_t cyc_off, cyc_len, cyc_st;   /* ticks */
 } pa_live_t;
 
 /* One parameter's captured sweep, awaiting a Capture tap. Written on the
@@ -176,11 +179,11 @@ typedef struct {
     uint8_t  clip;
     uint16_t target;             /* index into pa_targets */
     uint16_t count;
-    uint16_t cell;               /* cell width in ticks, as written */
+    uint32_t cell;               /* cell width in ticks, as written */
     /* The drum cycle the points were captured against (the lane's own, or the
      * hand's snapshot for a new lane); cyc_len 0 = none. The commit gives it
      * to a lane that has none yet. */
-    uint16_t cyc_off, cyc_len, cyc_st;
+    uint32_t cyc_off, cyc_len, cyc_st;   /* ticks */
     pa_point_t points[PA_CAP_POINTS];
 } pa_cap_t;
 
@@ -199,15 +202,15 @@ typedef struct {
      * They exist so that per-parameter polymetric automation, which the old
      * lane system could do, can be restored later as UI work rather than as a
      * storage change. */
-    uint16_t loop_len;
-    uint16_t loop_off;
+    uint32_t loop_len;           /* ticks */
+    uint32_t loop_off;
     uint16_t resolution;
     /* A DRUM lane's step, in ticks: the unit of the pad it was recorded on
      * (Punch lasts one; the AUTOMATION bank's grid counts in it). With
      * loop_len/loop_off it is the lane's CYCLE — a snapshot, never a follow:
      * on a drum track every lane carries one, set when it is first written,
      * and nothing but its own Loop / Match changes it. 0 on melodic lanes. */
-    uint16_t step_ticks;
+    uint32_t step_ticks;
     /* Last value playback sent, so an unchanged parameter is not re-pushed
      * every tick — at ~2.9 ms a push, that is the difference between a
      * working feature and a stalled one. Audio-thread owned. */
