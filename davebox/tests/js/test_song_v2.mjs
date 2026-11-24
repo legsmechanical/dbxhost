@@ -215,6 +215,30 @@ step('the song world ends when something else moves the view away', () => {
     assert(!S.songView, 'the song world outlived its view');
 });
 
+step('⭐⭐ back to the song works from the clip world too (the position is polled there)', () => {
+    if (S.songView) chord();
+    assert(!S.songView, 'setup: the clip world');
+    rig.dsp.song_pos = '1 40 8';
+    tick(8);
+    assert(S.song.run && S.song.off === 8, 'the clip world did not read the position: ' + [S.song.run, S.song.off]);
+    rig.writes.length = 0;
+    cc(NOTE_SESSION, 127); cc(PLAY, 127); cc(PLAY, 0); cc(NOTE_SESSION, 0); tick();
+    assert(rig.writes.some(([k]) => k === 'song_back'), JSON.stringify(rig.writes));
+    rig.dsp.song_pos = '0 0 0'; tick(8);
+});
+
+step('⭐⭐ a Volume touch whose release never arrives is healed from the hardware flag', () => {
+    const metro = S.metronomeOn;
+    note(8, 127);                                       /* touched... */
+    assert(S.volTouchHeld, 'setup');
+    const keep = globalThis.shadow_get_volume_touched;
+    globalThis.shadow_get_volume_touched = () => 0;     /* ...and let go; no release message */
+    cc(SHIFT, 127); stepDown(5); stepUp(5); cc(SHIFT, 0); tick();
+    globalThis.shadow_get_volume_touched = keep;
+    assert(!S.volTouchHeld, 'the stale touch was not cleared');
+    assert(S.metronomeOn === metro, 'a bare Shift + Step ran the shortcut on a stale touch');
+});
+
 finish('test_song_v2');
 }
 main();

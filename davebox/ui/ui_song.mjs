@@ -186,6 +186,12 @@ function songLoadHidden(t, c) {
     S.screenDirty = true;
 }
 
+/* Outside the song world the position is still read: the song plays on there,
+ * and hold Note/Session + Play (back to the song) needs to know it is. */
+export function songPollPos(get) {
+    if (!S.songView) readPosition(get);
+}
+
 /* The playing position: "run pos off". Read before the echo guard: it is the
  * engine's own, and no local edit predicts it. */
 function readPosition(get) {

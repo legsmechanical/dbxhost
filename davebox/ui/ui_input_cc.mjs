@@ -2095,6 +2095,12 @@ let _sessLoopShiftPress = false;   /* Session View: this Loop press was Shift+Lo
  * every tick while a track co-run is up, so a Shift+step press sees Shift held.
  * Outside co-run it does nothing: CC 49 is ours there and drives the edge. */
 export function syncCoRunShift() {
+    /* The Volume touch's RELEASE does not reach the module (measured on the
+     * device, 2026-11-24): the press does, the release never does, so a touch
+     * once seen stayed "held" and every later bare Shift + Step ran a shortcut.
+     * The shim's hardware flag is the truth: a touch it says is gone is gone.
+     * (Only ever clears here — the press still arrives as note 8.) */
+    if (S.volTouchHeld && !shadow_get_volume_touched()) S.volTouchHeld = false;
     if (S.moveCoRunTrack < 0) return;
     /* the Volume touch is Move's in co-run too: the step shortcuts' chord
      * (Shift + Vol + Step) follows the physical one */

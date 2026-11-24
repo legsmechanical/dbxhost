@@ -95,6 +95,9 @@ typedef struct {
     uint8_t        ms_full;                       /* an event did not fit */
     uint16_t       ms_cur;                        /* the next event to play */
     uint32_t       ms_rev;                        /* bumped when playback changes a mute or solo */
+    /* rows a placement or a move is about to give a region that is not in the
+     * store yet: a split made meanwhile must not take them (bit row, per track) */
+    uint64_t       hold[SONG_TRACKS];
     /* region copies */
     song_job_t     job[SONG_JOBS];
     uint8_t        job_head, job_tail;

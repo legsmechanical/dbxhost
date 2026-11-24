@@ -121,7 +121,7 @@ static void song_row_release(seq8_instance_t *inst, int t, int h) {
 static int song_free_row(const seq8_instance_t *inst, int t, uint64_t also) {
     const song_t *s = &inst->song;
     const uint64_t free_rows = __atomic_load_n(&inst->hid_locked, __ATOMIC_ACQUIRE)
-                               & ~song_track_rows(s, t) & ~also;
+                               & ~song_track_rows(s, t) & ~also & ~s->hold[t];
     for (int h = 0; h < SONG_ROWS; h++) if ((free_rows >> h) & 1u) return h;
     return -1;
 }
@@ -334,11 +334,14 @@ static int song_job_run(seq8_instance_t *inst, const song_job_t *j) {
     hid_row_ensure(inst, h);
     song_row_release(inst, j->t, h);
     if (!song_copy_slot(inst, j->t, j->src, h)) return 0;
+    s->hold[j->t] |= 1ull << h;                 /* not in the store yet: no split may take it */
     if (!song_clear_range_track(inst, j->t, j->start, j->start + j->len)) {
+        s->hold[j->t] &= ~(1ull << h);
         song_row_release(inst, j->t, h);
         s->job_err = SONG_JOB_ROWS;
         return 1;
     }
+    s->hold[j->t] &= ~(1ull << h);
     memset(&r, 0, sizeof r);
     r.start = j->start; r.len = j->len; r.off = j->off;
     r.row = (uint8_t)h; r.loop = j->loop;
@@ -936,10 +939,13 @@ static int song_set_param(seq8_instance_t *inst, const char *key, const char *va
         r = s->rg[a[0]][a[1]];
         if ((uint32_t)a[2] + r.len > SONG_MAX_STEPS) return 1;
         song_rg_remove(inst, a[0], a[1], 0);
+        s->hold[a[0]] |= 1ull << r.row;        /* out of the store while it moves */
         if (!song_clear_range_track(inst, a[0], (uint32_t)a[2], (uint32_t)a[2] + r.len)) {
+            s->hold[a[0]] &= ~(1ull << r.row);
             song_rg_insert(s, a[0], &r);       /* no row for a split: back where it was */
             return 1;
         }
+        s->hold[a[0]] &= ~(1ull << r.row);
         r.start = (uint32_t)a[2];
         song_rg_insert(s, a[0], &r);
         song_changed(inst);
@@ -955,10 +961,13 @@ static int song_set_param(seq8_instance_t *inst, const char *key, const char *va
         if ((uint32_t)a[2] > r->len) {
             song_rg_t keep = *r;
             song_rg_remove(inst, a[0], a[1], 0);
+            s->hold[a[0]] |= 1ull << keep.row;
             if (!song_clear_range_track(inst, a[0], keep.start + keep.len, keep.start + (uint32_t)a[2])) {
+                s->hold[a[0]] &= ~(1ull << keep.row);
                 song_rg_insert(s, a[0], &keep);
                 return 1;
             }
+            s->hold[a[0]] &= ~(1ull << keep.row);
             keep.len = (uint32_t)a[2];
             song_rg_insert(s, a[0], &keep);
         } else {

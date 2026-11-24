@@ -5,6 +5,11 @@
 #include "song_test_util.h"
 
 static int rg_n(seq8_instance_t *I, int t) { return I->song.rg_n[t]; }
+static int s8_has_note(seq8_instance_t *I, int t, int c, int pitch) {
+    const clip_t *cl = &I->tracks[t].clips[c];
+    for (int i = 0; i < cl->note_count; i++) if (cl->notes[i].active && cl->notes[i].pitch == pitch) return 1;
+    return 0;
+}
 static const song_rg_t *rg(seq8_instance_t *I, int t, int i) { return &I->song.rg[t][i]; }
 
 static void expect_rg(seq8_instance_t *I, int t, int i, uint32_t start, uint32_t len, uint32_t off,
@@ -47,6 +52,33 @@ int main(void) {
     HX_ASSERT(rg_n(I, 1) == 2, "the placement over a region");
     expect_rg(I, 1, 0, 32, 8, 0, 1, "the old region keeps its head");
     expect_rg(I, 1, 1, 40, 16, 0, 0, "the new region");
+
+    /* ---- placing in the middle of a longer region: the split must not take
+     * the new region's row (it is not in the store yet) ---- */
+    hx_set_param(h, "song_clr", "1 0 1000");
+    song_note(h, 1, 1, 4, 66);                            /* clip 1 differs from clip 0 */
+    song_put(h, 1, 0, 0, 64, 1);
+    song_put(h, 1, 1, 16, 16, 1);
+    HX_ASSERT(rg_n(I, 1) == 3, "the placement in the middle");
+    {
+        const int rl = rg(I, 1, 0)->row, rm = rg(I, 1, 1)->row, rr = rg(I, 1, 2)->row;
+        HX_ASSERT(rl != rm && rm != rr && rl != rr, "two regions share a row");
+        HX_ASSERT(s8_has_note(I, 1, CLIP_HID0 + rm, 66), "the placed region lost its own content");
+        HX_ASSERT(!s8_has_note(I, 1, CLIP_HID0 + rr, 66), "the split took the placed clip's content");
+    }
+    /* moving a region into the middle of another: same trap */
+    song_put(h, 1, 1, 100, 8, 1);
+    {
+        const int moved_row = rg(I, 1, 3)->row;
+        hx_set_param(h, "song_rgmv", "1 3 40");           /* into the middle of the right half */
+        int found = -1;
+        for (int i = 0; i < rg_n(I, 1); i++) if (rg(I, 1, i)->start == 40) found = i;
+        HX_ASSERT(found >= 0 && rg(I, 1, found)->row == moved_row, "the moved region lost its row");
+        for (int i = 0; i < rg_n(I, 1); i++)
+            for (int j = i + 1; j < rg_n(I, 1); j++)
+                HX_ASSERT(rg(I, 1, i)->row != rg(I, 1, j)->row, "a move left two regions on one row");
+        HX_ASSERT(s8_has_note(I, 1, CLIP_HID0 + moved_row, 66), "the moved region lost its content");
+    }
 
     /* ---- clear a range: tail, head, inside, and a split across ---- */
     hx_set_param(h, "song_clr", "1 0 1000");

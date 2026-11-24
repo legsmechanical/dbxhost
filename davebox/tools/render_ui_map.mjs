@@ -142,7 +142,7 @@ globalThis.host_register_primary = () => true;
  * released, so it must agree with the rig's presses. */
 let SHIFT_DOWN = 0;
 globalThis.shadow_get_shift_held = () => SHIFT_DOWN;
-globalThis.shadow_get_volume_touched = () => 0;
+globalThis.shadow_get_volume_touched = () => 1;   /* "hardware agrees": the heal in syncCoRunShift stays inert */
 globalThis.host_state_subdir = () => 'dAVEBOx';
 globalThis.param_view_get_mode = () => 1;
 globalThis.tts_get_enabled = () => false;

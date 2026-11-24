@@ -30,7 +30,7 @@ export function stubParamPagesDevice() {
      * a rig that took this default paged by LEVEL — skipping pages, which once
      * read as "a drawn page after the grid is missing from the rotation". */
     def('shadow_get_shift_held', () => 0);
-    def('shadow_get_volume_touched', () => 0);
+    def('shadow_get_volume_touched', () => 1);
     /* Param View (grid vs list). 1 = knobs, matching PARAM_VIEW_KNOBS. */
     def('param_view_get_mode', () => 1);
     /* Screen reader. Off, so announce() stays silent in a rig. */
