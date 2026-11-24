@@ -409,6 +409,17 @@ step('⭑ co-run: dAVEBOx follows the PHYSICAL Shift (no CC 49 arrives)', () => 
     S.globalMenuOpen = false; S.moveCoRunTrack = -1;
 });
 
+step('⭑ co-run: bare Shift + Step (no Volume touch) is not a shortcut', () => {
+    S.sessionView = false; S.globalMenuOpen = false;
+    S.moveCoRunTrack = 2; S.shiftHeld = false; physShift = 1; physVol = 0;
+    globalThis.onMidiMessageInternal(new Uint8Array([0x90, 17, 127]));
+    globalThis.onMidiMessageInternal(new Uint8Array([0x80, 17, 0]));
+    const opened = S.globalMenuOpen;
+    physShift = 0; ticks(1);
+    S.globalMenuOpen = false; S.moveCoRunTrack = -1;
+    if (opened) throw new Error('bare Shift + Step 2 opened Project Settings in co-run');
+});
+
 step('co-run: Shift + a bottom-row pad does NOTHING (retired 2026-10-08) — and a Shift still held when co-run ends is told to Move', () => {
     corun.initPrimarySurface();
     S.sessionView = false; S.globalMenuOpen = false;

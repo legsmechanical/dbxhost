@@ -34,6 +34,8 @@ int main(void) {
     /* ---- a placement copies the clip ---- */
     song_note(h, 1, 0, 0, 60);
     song_note(h, 1, 0, 8, 62);
+    song_note(h, 2, 0, 0, 40);                             /* tracks 2 and 3 have a clip to place */
+    song_note(h, 3, 0, 0, 41);
     song_put(h, 1, 0, 32, 0, 1);
     HX_ASSERT(rg_n(I, 1) == 1, "the region was not placed");
     expect_rg(I, 1, 0, 32, 16, 0, 1, "len 0 = the clip's length");
@@ -87,6 +89,7 @@ int main(void) {
     {
         const int row0 = rg(I, 1, 0)->row;
         hx_set_param(h, "song_clr", "1 16 24");               /* a hole in the middle: split */
+        hx_render(h, 4);                                      /* the right half's copy is a job */
         HX_ASSERT(rg_n(I, 1) == 2, "a split makes two regions");
         expect_rg(I, 1, 0, 0, 16, 0, 1, "left half");
         expect_rg(I, 1, 1, 24, 40, 24, 1, "right half starts 24 steps into the content");
@@ -154,6 +157,94 @@ int main(void) {
         hx_set_param(h, "song_copy", "2 0 32 16 0");     /* overlapping overwrite */
         HX_ASSERT(I->song.job_seq != seq && I->song.job_err == SONG_JOB_ROWS && rg_n(I, 2) == 2,
                   "an overlapping overwrite was not refused");
+    }
+
+    /* ---- review fixes (2026-11-24) ---- */
+    /* insert inside a region, with a region inside the inserted span */
+    hx_set_param(h, "song_clear", "");
+    song_put(h, 1, 0, 0, 32, 1);
+    song_put(h, 1, 0, 32, 16, 1);
+    hx_set_param(h, "song_ins", "1 16 64");
+    HX_ASSERT(rg_n(I, 1) == 3, "insert inside a region");
+    expect_rg(I, 1, 0, 0, 16, 0, 1, "insert: the left half");
+    expect_rg(I, 1, 1, 80, 16, 16, 1, "insert: the right half moved once");
+    expect_rg(I, 1, 2, 96, 16, 0, 1, "insert: the next region moved once");
+    /* removing bars moves the loop range with them, clamped into the gap */
+    hx_set_param(h, "song_loop", "40 100");
+    hx_set_param(h, "song_rm", "-1 32 32");
+    HX_ASSERT(I->song.loop_set && I->song.loop_a == 32 && I->song.loop_b == 68, "remove: loop 40..100 -> 32..68");
+    hx_set_param(h, "song_loop", "20 100");
+    hx_set_param(h, "song_rm", "-1 16 32");
+    HX_ASSERT(I->song.loop_set && I->song.loop_a == 16 && I->song.loop_b == 68, "remove: loop 20..100 -> 16..68");
+    hx_set_param(h, "song_loop_clear", "");
+    /* an empty Session clip places nothing */
+    {
+        const int n = rg_n(I, 1); const uint32_t seq = I->song.job_seq;
+        hx_set_param(h, "song_put", "1 9 0 16 1");          /* clip 9 is empty */
+        hx_render(h, 24);
+        HX_ASSERT(rg_n(I, 1) == n && I->song.job_err == SONG_JOB_EMPTY && I->song.job_seq != seq, "an empty clip was placed");
+    }
+    /* at the row cap, a remove that would split is refused whole */
+    hx_set_param(h, "song_clear", "");
+    for (int i = 0; i < SONG_ROWS; i++) {
+        song_rg_t *r = &I->song.rg[2][i];
+        memset(r, 0, sizeof *r);
+        r->start = (uint32_t)i * 16u; r->len = 16; r->row = (uint8_t)i; r->loop = 1;
+        hid_row_ensure(I, i);
+    }
+    I->song.rg_n[2] = SONG_ROWS;
+    I->song.rg[2][1].len = 15;                               /* leave room so [16,31) ... */
+    I->song.rg[2][0].len = 16;
+    {
+        const uint32_t seq = I->song.job_seq;
+        hx_set_param(h, "song_rm", "2 20 4");                /* inside region 1: a split, no room */
+        HX_ASSERT(I->song.job_seq != seq && I->song.job_err == SONG_JOB_ROWS, "a remove with no room was not refused");
+        for (int i = 0; i + 1 < rg_n(I, 2); i++)
+            HX_ASSERT(song_rg_end(&I->song.rg[2][i]) <= I->song.rg[2][i + 1].start, "a refused remove left an overlap");
+        HX_ASSERT(I->song.rg[2][2].start == 32, "a refused remove still moved regions");
+    }
+    I->song.rg_n[2] = 0;
+    /* a copy that does not fit the queue is refused whole */
+    hx_set_param(h, "song_clear", "");
+    for (int t = 0; t < 8; t++) {
+        for (int i = 0; i < 17; i++) {
+            song_rg_t *r = &I->song.rg[t][i];
+            memset(r, 0, sizeof *r);
+            r->start = (uint32_t)i * 16u; r->len = 16; r->row = (uint8_t)i; r->loop = 1;
+        }
+        I->song.rg_n[t] = 17;
+    }
+    {
+        const uint32_t seq = I->song.job_seq;
+        hx_set_param(h, "song_copy", "-1 0 272 400 0");      /* 136 pieces */
+        HX_ASSERT(I->song.job_seq != seq && I->song.job_err == SONG_JOB_QUEUE, "an oversized copy was not refused");
+        HX_ASSERT((uint8_t)(I->song.job_head - I->song.job_tail) == 0, "a refused copy queued part of itself");
+    }
+    for (int t = 0; t < 8; t++) I->song.rg_n[t] = 0;
+
+    /* ---- a split's copy is a job: rows let go before it runs ---- */
+    hx_set_param(h, "song_clear", "");
+    song_put(h, 1, 1, 0, 64, 1);                          /* clip 1 holds note 66 */
+    hx_set_param(h, "song_clr", "1 16 24");               /* split: the right half's copy is queued */
+    HX_ASSERT(rg_n(I, 1) == 2, "split");
+    {
+        const int right = rg(I, 1, 1)->row;
+        hx_set_param(h, "song_rgdel", "1 0");             /* the LEFT half goes before the copy ran */
+        hx_render(h, 4);
+        HX_ASSERT(s8_has_note(I, 1, CLIP_HID0 + right, 66), "the right half lost its content when the left went first");
+    }
+    hx_set_param(h, "song_clear", "");
+    song_put(h, 1, 1, 0, 64, 1);
+    hx_set_param(h, "song_clr", "1 16 24");
+    {
+        const int right = rg(I, 1, 1)->row;
+        hx_set_param(h, "song_rgdel", "1 1");             /* the RIGHT half goes before its copy ran */
+        song_put(h, 1, 0, 100, 16, 1);                    /* a new region may take that row */
+        hx_render(h, 8);
+        for (int i = 0; i < rg_n(I, 1); i++)
+            if (rg(I, 1, i)->start == 100)
+                HX_ASSERT(!s8_has_note(I, 1, CLIP_HID0 + rg(I, 1, i)->row, 66) || rg(I, 1, i)->row != right,
+                          "a dropped copy wrote into a row a new region took");
     }
 
     /* ---- a scene: every track with something in that row ---- */

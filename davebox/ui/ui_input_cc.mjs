@@ -2408,6 +2408,7 @@ function _onCC_buttons(d1, d2) {
             if (S.songView && !noOverviewYet()) {
                 S.noteSessionPressedTick = nowMs();
                 S.sessionViewMomentary   = true;
+                S.nsFlipped              = true;
                 songFlipView();
                 _switchViewCleanup();
                 invalidateLEDCache();
@@ -2436,6 +2437,7 @@ function _onCC_buttons(d1, d2) {
              * (like Loop entering perf); tap vs hold resolved on release. */
             S.noteSessionPressedTick = nowMs();
             S.sessionViewMomentary   = true;
+            S.nsFlipped              = true;
             S.sessionView            = !S.sessionView;
             _switchViewCleanup();
             invalidateLEDCache();
@@ -3605,11 +3607,15 @@ function _onCC_transport(d1, d2) {
          * world. The press already flipped the view (Note/Session switches at
          * once): the chord puts it back and swallows the release. */
         if (songBackChord()) {
-            S.sessionViewMomentary = false;
-            S.noteSessionPressedTick = -1;
-            if (S.songView) S.songTrack = S.sessionView;
-            S.sessionView = !S.sessionView;
-            _switchViewCleanup();
+            /* the press flipped the view (only at rest): put it back */
+            if (S.nsFlipped) {
+                S.sessionViewMomentary = false;
+                S.noteSessionPressedTick = -1;
+                if (S.songView) S.songTrack = S.sessionView;
+                S.sessionView = !S.sessionView;
+                _switchViewCleanup();
+                S.nsFlipped = false;
+            }
             S._modalSwallowCC = MoveNoteSession;
             invalidateLEDCache();
             forceRedraw();
@@ -6120,6 +6126,9 @@ export function _onCCMsg(d1, d2) {
     /* Swallow the release of a button whose press was consumed by a modal
      * guard below, so tap-on-release handlers (Capture, Sample, ...) don't
      * fire from a press they never saw. */
+    /* Note/Session physically down (the back-to-song chord), whatever the
+     * press did — a swallowed release still lets go of it. */
+    if (d1 === MoveNoteSession) { S.nsHeld = d2 > 0; if (d2 > 0) S.nsFlipped = false; }
     if (S._modalSwallowCC >= 0 && d1 === S._modalSwallowCC) {
         if (d2 === 0) S._modalSwallowCC = -1;
         return;
@@ -6202,7 +6211,9 @@ export function _onCCMsg(d1, d2) {
      * covers everywhere else — track view, session view, the session-FX
      * screen — with one meaning. */
     if (d1 === 79) {
-        if (S.shiftHeld) { S.tvDeltaAcc += decodeDelta(d2); }
+        /* not while the shortcut chord holds a step: a touch that nudges the
+         * knob is not a volume change */
+        if (S.shiftHeld && !(S.volTouchHeld && S.stepsDownMask)) { S.tvDeltaAcc += decodeDelta(d2); }
         return;
     }
     _onCC_jog(d1, d2);

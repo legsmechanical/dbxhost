@@ -16,6 +16,8 @@ for (let t = 0; t < 8; t++) regions(t, []);
 digest(1, 0);
 rig.dsp.song_pos = '0 0 0';
 const settle = () => { S.songEditMs = -1e9; tick(8); };
+/* rows 0-2 hold a clip on every track; row 3 is empty */
+for (let t = 0; t < 8; t++) for (let r = 0; r < 3; r++) S.clipNonEmpty[t][r] = true;
 tick(2);
 
 step('⭐⭐ Shift + Note/Session: into the song world, on Song Overview; empty says how to begin', () => {
@@ -250,6 +252,75 @@ step('⭐⭐ Track View overview: a track on a song region shows S under its num
     assert(rows, 'the overview did not draw its track row');
     assert(rows.d.rows[2].clip === 'S', 'clip letter ' + JSON.stringify(rows.d.rows[2].clip));
     assert(rows.d.rows.every((r) => r.clip !== undefined && String(r.clip) !== 'undefined'), JSON.stringify(rows.d.rows.map((r) => r.clip)));
+});
+
+/* ---- review fixes (2026-11-24) ---- */
+step('⭐⭐ the jog keeps moving a held region after it leaves the held step; K4-K8 stay on the panel', () => {
+    if (!S.songView) chord();
+    if (!S.songTrack) tap(NOTE_SESSION);
+    S.activeTrack = 0;
+    regions(0, [[0, 16, 0, 1, 5]]); digest(40, 16); settle();
+    take();
+    stepDown(0);
+    cc(JOG_TURN, 1); cc(JOG_TURN, 1); cc(JOG_TURN, 1);
+    cc(74, 1);                                            /* K4: nothing, and not the bank */
+    stepUp(0);
+    const w = take(), mv = w.filter(([k]) => k === 'song_rgmv').map(([, v]) => v);
+    assert(JSON.stringify(mv) === JSON.stringify(['0 0 16', '0 0 32', '0 0 48']), 'moves ' + JSON.stringify(mv));
+    assert(!rig.writes.some(([k]) => !/^song_|^scene_/.test(k) && /^t0_/.test(k)), 'a panel knob reached the track: ' + JSON.stringify(rig.writes));
+    settle();
+});
+
+step('⭐ Delete over a region in Track View says DELETE R1', () => {
+    regions(0, [[0, 16, 0, 1, 5]]); digest(41, 16); settle();
+    cc(DELETE, 127); stepDown(0);
+    const p = prompt();
+    stepUp(0); cc(DELETE, 0); tick();
+    take(); settle();
+    assert(p && p.title === 'DELETE R1', JSON.stringify(p));
+});
+
+step('⭐ an empty clip is not placed: the screen says so', () => {
+    regions(0, []); digest(42, 0); settle();
+    take();
+    stepDown(3); cc(sideFor(3), 127); cc(sideFor(3), 0); stepUp(3);   /* row 3 of track 1: empty */
+    const w = take();
+    assert(!w.some(([k]) => k === 'song_put'), JSON.stringify(w));
+});
+
+step('⭐ Play from a start past the end starts at the top', () => {
+    regions(0, [[0, 16, 0, 1, 5]]); digest(43, 16); settle();
+    S.songCursor = 30;
+    rig.writes.length = 0;
+    tap(PLAY);
+    assert(rig.writes.some(([k, v]) => k === 'song_play' && v === '0'), JSON.stringify(rig.writes));
+    tap(PLAY);
+});
+
+step('⭐⭐ back to the song from inside a song dialog: no transport stop, no view flip', () => {
+    S.song.run = true; S.song.off = 4;
+    cc(SHIFT, 127); cc(3, 127); cc(3, 0); cc(SHIFT, 0); tick();       /* the Song menu */
+    assert(S.songMenu, 'setup: the menu');
+    const before = [S.songTrack, S.sessionView];
+    rig.writes.length = 0;
+    cc(NOTE_SESSION, 127); cc(PLAY, 127); cc(PLAY, 0); cc(NOTE_SESSION, 0); tick();
+    assert(rig.writes.some(([k]) => k === 'song_back'), JSON.stringify(rig.writes));
+    assert(!rig.writes.some(([k]) => k === 'transport'), 'Play stopped the transport');
+    assert(!S.nsHeld, 'Note/Session still reads held');
+    S.song.run = false; S.song.off = 0;
+});
+
+step('⭐ the shortcut chord with a step down does not turn the track volume', () => {
+    if (S.songView) chord();
+    const acc = S.tvDeltaAcc | 0;
+    cc(SHIFT, 127); vol(true); stepDown(9);
+    cc(79, 1);                                            /* the touch nudges the knob */
+    stepUp(9); vol(false); cc(SHIFT, 0); tick();
+    assert((S.tvDeltaAcc | 0) === acc, 'the nudge changed the volume');
+    cc(SHIFT, 127); cc(79, 1);                            /* control: Shift + turn alone still does */
+    const moved = (S.tvDeltaAcc | 0) !== acc;
+    cc(SHIFT, 0); tick();
+    assert(moved, 'control: Shift + turn did not reach the volume');
 });
 
 finish('test_song_v2');

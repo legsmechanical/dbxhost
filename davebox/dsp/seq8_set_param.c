@@ -420,6 +420,7 @@ static void ext_transport_stop(seq8_instance_t *inst) {
         inst->tracks[t].queued_clip       = -1;
     }
     merge_finalize(inst);
+    if (inst->song.run != SONG_OFF) song_release_tracks(inst);
     inst->song.run         = SONG_OFF;
     inst->song.off         = 0;
     inst->song.rec         = 0;

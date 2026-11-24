@@ -775,6 +775,7 @@ static void render_block_body(void *instance, int16_t *out_lr, int frames) {
             song_tick(inst);
             if (!inst->playing) break;
         }
+        if (inst->song.run != SONG_OFF) song_stop_check(inst);
 
         /* Swing: recompute step delay at each 1/16 boundary. Even steps get a
          * sample-domain delay applied in pfx_send; odd steps get no delay. */

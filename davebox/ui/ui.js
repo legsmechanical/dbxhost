@@ -554,6 +554,12 @@ function _onMidiInternalImpl(data) {
     const d2     = (data[2] ?? 0) | 0;
     /* Co-run: Shift is Move's, so take dAVEBOx's from the hardware first. */
     syncCoRunShift();
+    /* Which step buttons are down: the shortcut chord (Shift + Vol touch +
+     * Step) must not turn the track volume when the touch nudges the knob. */
+    if (((status & 0xF0) === 0x90 || (status & 0xF0) === 0x80) && d1 >= 16 && d1 <= 31) {
+        const bit = 1 << (d1 - 16);
+        S.stepsDownMask = ((status & 0xF0) === 0x90 && d2 > 0) ? (S.stepsDownMask | bit) : (S.stepsDownMask & ~bit);
+    }
 
     /* Left/Right HELD (with Play, toggles Seq Follow): both edges recorded here,
      * above every modal gate, so a release inside sound mode or the MIDI

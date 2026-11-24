@@ -53,7 +53,7 @@ const ZOOMS = [1, 2, 4, 8];
 /* How long after a local edit a digest is not believed: it may have been read
  * before the write landed, and would put the old song back for a frame. */
 const SONG_ECHO_MS = 250;
-const JOB_REASONS = { 1: 'SONG FULL', 2: 'NO ROOM THERE', 3: 'TOO MANY AT ONCE' };
+const JOB_REASONS = { 1: 'SONG FULL', 2: 'NO ROOM - TRY AGAIN', 3: 'TOO MANY AT ONCE', 4: 'CLIP IS EMPTY' };
 
 /* ---- the mirror ---------------------------------------------------------- */
 
@@ -370,6 +370,12 @@ export function songStepColor(k) {
     return start ? Blue : cont ? DarkBlue : LED_OFF;
 }
 
+/* Are the steps the song's right now? Not while something is open over the
+ * song (its handler owns them) or the shortcut chord is down (its hints). */
+export function songStepsOwned() {
+    return S.songView && !(S.shiftHeld && S.volTouchHeld) && songAtRest();
+}
+
 export function paintSongSteps() {
     for (let k = 0; k < 16; k++) setLED(16 + k, songStepColor(k));
 }
@@ -448,9 +454,13 @@ export function drawSongModal() {
     drawKitList(songMenuRows(), m.sel, { emptyMsg: 'RECORD A BUS KNOB' });
 }
 
+/* Playing: where it is. Stopped: where Play starts it (the step last tapped). */
 function headerRight() {
     const m = S.song, total = Math.max(1, Math.ceil(m.len / SONG_BAR));
-    return m.run ? 'BAR ' + (barOf(m.pos) + 1) + '/' + total : (m.len ? total + ' BARS' : 'EMPTY');
+    if (m.run) return 'BAR ' + (barOf(m.pos) + 1) + '/' + total;
+    if (!m.len) return 'EMPTY';
+    const from = (S.songCursor | 0) * SONG_BAR < m.len ? (S.songCursor | 0) : 0;
+    return 'FROM ' + (from + 1) + '/' + total;
 }
 
 function px(x, y, v) { set_pixel(x, y, v); }
@@ -551,13 +561,14 @@ export function drawSongScreen() {
     }
     if (h && h.del) {
         const [a, b] = heldSpan();
-        drawKitPrompt(S.shiftHeld ? 'REMOVE ' + barsText(a, b) : 'CLEAR ' + barsText(a, b),
+        const ri = S.songTrack && h.k2 < 0 && !S.shiftHeld ? regionUnderStep(S.activeTrack, h.btn) : -1;
+        drawKitPrompt(ri >= 0 ? 'DELETE R' + (ri + 1) : S.shiftHeld ? 'REMOVE ' + barsText(a, b) : 'CLEAR ' + barsText(a, b),
                       [S.songTrack ? 'TRACK ' + (S.activeTrack + 1) : 'ALL TRACKS', 'RELEASE TO DO IT'], null);
         return;
     }
     if (h) {
         const [a, b] = heldSpan();
-        const t = S.activeTrack, i = S.songTrack && h.k2 < 0 ? regionUnderStep(t, h.btn) : -1;
+        const t = S.activeTrack, i = heldRegion();
         if (i >= 0) { drawRegionPanel(t, i); return; }
         drawKitPrompt(barsText(a, b), ['PLACE ' + (S.songTrack ? 'A CLIP' : 'A CLIP OR SCENE')],
                       S.songTrack ? [['SIDE', 'CLIP']] : [['SIDE', 'SCENE'], ['PAD', 'CLIP']]);
@@ -602,6 +613,9 @@ function placeFrom(row, t) {
     const [a, b] = heldSpan(), h = S.songHeld;
     const len = h.k2 >= 0 ? b - a : 0;
     h.used = true;
+    let any = false;
+    for (let u = 0; u < 8; u++) if ((t < 0 || u === t) && trackClipHasContent(u, row)) any = true;
+    if (!any) { showActionPopup('NOTHING TO PLACE', t < 0 ? 'THAT ROW IS EMPTY' : 'THAT CLIP IS EMPTY'); return; }
     if (t < 0) songWrite('song_scene', row + ' ' + a + ' ' + len);
     else songWrite('song_put', t + ' ' + row + ' ' + a + ' ' + len + ' 1');
     showActionPopup(t < 0 ? 'SCENE ' + String.fromCharCode(65 + row) : 'CLIP ' + String.fromCharCode(65 + row),
@@ -722,6 +736,8 @@ export function songOnStepRelease(k) {
 export function songOnPlay() {
     if (!songLive() || !S.song.len || S.recordCountingIn) return false;
     if (S.playing && !S.shiftHeld) return false;
+    /* a start past the end (the song got shorter) starts at the top */
+    if ((S.songCursor | 0) * SONG_BAR >= S.song.len) S.songCursor = 0;
     host_module_set_param('song_play', String((S.songCursor | 0) * SONG_BAR));
     return true;
 }
@@ -729,7 +745,7 @@ export function songOnPlay() {
 /* Hold Note/Session + Play: every track back on the song (from either world).
  * Returns true when it took the press. */
 export function songBackChord() {
-    if (S.noteSessionPressedTick < 0 || !S.song.run || !S.song.off) return false;
+    if (!S.nsHeld || !S.song.run || !S.song.off) return false;
     host_module_set_param('song_back', '1');
     showActionPopup('BACK TO SONG');
     return true;
@@ -774,11 +790,25 @@ export function songOnPadRelease(d1) {
     return S.songPadsDown.delete(d1);
 }
 
-/* K1-K3 and the jog while a region's step is held (Song Track View). */
+/* The region a held step is editing: pinned by its row at the press, so a move
+ * that carries it off the held step (or past a neighbour) keeps editing it. */
+function heldRegion() {
+    const h = S.songHeld, t = S.activeTrack;
+    if (!h || h.del || h.k2 >= 0 || !S.songTrack) return -1;
+    if (h.row === undefined) {
+        const i = regionUnderStep(t, h.btn);
+        h.row = i >= 0 ? S.song.rg[t][i].row : -1;
+    }
+    if (h.row < 0) return -1;
+    return S.song.rg[t].findIndex((r) => r.row === h.row);
+}
+
+/* K1-K3 and the jog while a region's step is held (Song Track View). While the
+ * panel is up they are the region's, whatever they do: none falls through to
+ * the track's bank underneath. */
 function regionKnob(d1, d2) {
     const h = S.songHeld, t = S.activeTrack;
-    if (!h || h.del || h.k2 >= 0 || !S.songTrack) return false;
-    const i = regionUnderStep(t, h.btn);
+    const i = heldRegion();
     if (i < 0) return false;
     const r = S.song.rg[t][i], d = decodeDelta(d2);
     if (!d) return true;
@@ -802,9 +832,12 @@ function regionKnob(d1, d2) {
         songWrite('song_rgoff', t + ' ' + i + ' ' + r.off);
     } else if (d1 === MoveMainKnob) {
         const to = Math.max(0, r.start + (d > 0 ? 1 : -1) * S.songZoom * SONG_BAR);
-        r.start = to;
         songWrite('song_rgmv', t + ' ' + i + ' ' + to);
-    } else return false;
+        /* the store re-sorts: keep the mirror in step (the echo guard holds
+         * the digest back while you turn) */
+        r.start = to;
+        S.song.rg[t].sort((x, y) => x.start - y.start);
+    }
     S.screenDirty = true;
     return true;
 }
@@ -814,10 +847,11 @@ export function songOnCC(d1, d2) {
     if (!songLive()) return false;
     if (S.songConfirm) return confirmCC(d1, d2);
     if (S.songMenu) return menuCC(d1, d2);
-    if (d1 === MoveLoop && !S.loopHeld) { loopCC(d2); return true; }
     if (!songAtRest()) return false;
-    if ((d1 >= 71 && d1 <= 73) || d1 === MoveMainKnob) {
+    if (d1 === MoveLoop && !S.loopHeld) { loopCC(d2); return true; }
+    if ((d1 >= 71 && d1 <= 78) || d1 === MoveMainKnob) {
         if (regionKnob(d1, d2)) return true;
+        if (heldRegion() >= 0) return true;      /* K4-K8 on the panel: nothing */
     }
     if (d1 >= 40 && d1 <= 43) {
         if (d2 === 127 && S.songHeld && !S.songHeld.del) {

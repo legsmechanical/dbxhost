@@ -24,6 +24,7 @@ int main(void) {
 
     /* a region keeps the song running; points at steps 16 and 24 (lane units
      * are half steps: ticks 32 and 48) */
+    song_note(h, 1, 0, 0, 60);                 /* an empty clip places nothing */
     song_put(h, 1, 0, 0, 48, 1);
     char v[96];
     snprintf(v, sizeof v, "%s 32 1000", TG); hx_set_param(h, "song_pa_set", v);

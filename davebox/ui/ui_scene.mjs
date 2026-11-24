@@ -3,7 +3,7 @@ import { NUM_TRACKS, LED_OFF, LED_STEP_CURSOR, PAD_MODE_DRUM } from './ui_consta
 import { White, VividYellow, DarkGrey, Cyan } from '/data/UserData/schwung/shared/constants.mjs';
 import { devSnapOpen, devSnapLedFor } from './ui_devsnap.mjs';
 import { setLED } from '/data/UserData/schwung/shared/input_filter.mjs';
-import { paintSongSteps } from './ui_song.mjs';
+import { paintSongSteps, songStepsOwned } from './ui_song.mjs';
 
 export function trackClipHasContent(t, sceneIdx) {
     return S.trackPadMode[t] === PAD_MODE_DRUM
@@ -49,7 +49,7 @@ export function sceneAllQueued(sceneIdx) {
 
 export function updateSceneMapLEDs() {
     if (!S.ledInitComplete) return;
-    if (S.songView) { paintSongSteps(); return; }
+    if (songStepsOwned()) { paintSongSteps(); return; }
     for (let i = 0; i < 16; i++) {
         let color;
         if (devSnapOpen() && S.sessionView) {

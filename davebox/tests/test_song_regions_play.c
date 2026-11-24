@@ -57,6 +57,7 @@ int main(void) {
     /* ---- an offset starts partway into the content ---- */
     hx_set_param(h, "song_clear", "");
     song_note(h, 1, 6, 0, 66); song_note(h, 1, 6, 8, 67);
+    song_note(h, 2, 1, 8, 90);       /* track 2's clip 1 only holds the song open: its note never sounds */
     song_put(h, 1, 6, 0, 16, 1);
     song_put(h, 2, 1, 32, 1, 1);
     hx_set_param(h, "song_rgoff", "1 0 8");
@@ -195,6 +196,65 @@ int main(void) {
     HX_ASSERT(song_held[74] == 1, "a note held across the edge was cut");
     song_run_to(h, ST(19));
     HX_ASSERT(song_held[74] == 0, "the carried note never ended");
+    stop(h);
+
+    /* ---- review fixes (2026-11-24) ---- */
+    /* a play-once region whose content is not whole master steps ends on its
+     * own tick and never wraps into its first note */
+    hx_set_param(h, "song_clear", "");
+    {
+        clip_t *cl = &I->tracks[3].clips[5];
+        song_note(h, 3, 5, 0, 80);
+        cl->ticks_per_step = 12; cl->length = 15;             /* 180 ticks: 7.5 master steps */
+        song_put(h, 3, 5, 0, 32, 0);
+        song_cap_reset(h);
+        song_play_from(h, 0);
+        song_run_to(h, ST(31));
+        int n80 = 0; for (int i = 0; i < song_on_n; i++) n80 += song_ons[i].note == 80;
+        HX_ASSERT(n80 == 1, "a play-once region with an odd length played its first note again");
+        stop(h);
+        cl->ticks_per_step = TICKS_PER_STEP; cl->length = 16;
+    }
+    /* playing from past the loop's end plays on; the loop wraps only when crossed */
+    hx_set_param(h, "song_clear", "");
+    song_put(h, 1, 0, 0, 128, 1);
+    hx_set_param(h, "song_loop", "0 32");
+    hx_set_param(h, "song_loop_on", "1");
+    song_play_from(h, 96);
+    {
+        uint32_t last = 0; int back = 0;
+        for (int k = 0; k < 6; k++) {
+            song_run_to(h, song_now(h) + ST(1));
+            const uint32_t p = song_pos(I);
+            if (k && p < last) back = 1;
+            last = p;
+        }
+        HX_ASSERT(!back && last >= 100, "started past the loop's end, the song jumped backwards");
+    }
+    stop(h);
+    hx_set_param(h, "song_loop_clear", "");
+    /* the song stopping hands the tracks back to their Session clips */
+    hx_set_param(h, "song_clear", "");
+    I->tracks[1].active_clip = 2;
+    song_put(h, 1, 0, 0, 64, 1);
+    song_play_from(h, 0);
+    song_run_to(h, song_now(h) + ST(4));
+    HX_ASSERT(I->tracks[1].active_clip >= CLIP_HID0, "setup: the track plays its region");
+    stop(h);
+    HX_ASSERT(I->tracks[1].active_clip == 2 && !I->tracks[1].will_relaunch,
+              "after the song stopped the track was left on the song's copy");
+    /* an edit on one track does not relaunch the others */
+    hx_set_param(h, "song_clear", "");
+    song_put(h, 1, 0, 0, 64, 1);
+    song_put(h, 2, 1, 0, 64, 1);
+    song_play_from(h, 0);
+    song_run_to(h, song_now(h) + ST(6));
+    {
+        const uint32_t o1 = I->tracks[1].song_origin;
+        hx_set_param(h, "song_ins", "2 48 16");               /* track 2 only, ahead of the playhead */
+        song_run_to(h, song_now(h) + ST(4));
+        HX_ASSERT(I->tracks[1].song_origin == o1, "an edit on track 2 relaunched track 1");
+    }
     stop(h);
 
     hx_destroy(h);

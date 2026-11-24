@@ -281,6 +281,11 @@ export const S = {
     /* the Volume knob's capacitive touch (note 8): Shift + Vol + Step is the
      * shortcut chord, bare Shift + Step is a song region's "open" */
     volTouchHeld: false,
+    /* Note/Session physically down, and whether that press flipped the view
+     * (the back-to-song chord puts a flip back) */
+    nsHeld: false,
+    stepsDownMask: 0,      /* step buttons physically down, bit k = step k */
+    nsFlipped: false,
     altMode: false,        /* sticky PAGE alt (RPT GROOVE Vel/Nudge), toggled by jog-click; transient */
     knobAlt: 0,            /* single-knob alts on the active bank: bit k = knob k shows its alt (touch + click; KNOB_ALTS); transient */
     _altPrevBank: -1,      /* diff-guard mirror for clearing altMode on bank change */

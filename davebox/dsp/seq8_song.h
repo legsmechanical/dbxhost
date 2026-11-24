@@ -22,7 +22,7 @@
 #define SONG_PA_LANES       16     /* song lanes: automation of targets no track owns */
 #define SONG_PA_POINTS      512    /* points per song lane */
 #define SONG_PA_TICK        12     /* a song lane point's unit, in master ticks (half a step) */
-#define SONG_JOBS           16     /* region copies waiting for the audio thread */
+#define SONG_JOBS           128    /* region copies waiting for the audio thread (power of 2 under 256: u8 indices) */
 #define SONG_RG_NONE        0xFF
 
 typedef struct {
@@ -58,10 +58,16 @@ typedef struct {
     song_pa_pt_t pts[SONG_PA_POINTS];
 } song_pa_lane_t;
 
-/* A region copy the audio thread makes, one per block: a clip of track t
- * (any slot) into a new region at start for len steps. */
+/* Work the audio thread does one per block, so no single parameter call copies
+ * more than one clip:
+ *   SONG_JOB_PLACE  a clip of track t (slot src) into a new region at start
+ *                   for len steps, from off, looping or not
+ *   SONG_JOB_FILL   the content of slot src into row `start` of track t: the
+ *                   right half of a split, already in the store, gets its copy
+ *   SONG_JOB_DONE   nothing left to do (a fill whose rows were let go) */
+enum { SONG_JOB_PLACE = 0, SONG_JOB_FILL = 1, SONG_JOB_DONE = 2 };
 typedef struct {
-    uint8_t  t, src, loop, pad;    /* src: the clip slot copied */
+    uint8_t  t, src, loop, kind;   /* src: the clip slot copied */
     uint32_t start, len, off;
 } song_job_t;
 
@@ -90,6 +96,14 @@ typedef struct {
     uint32_t       last_gt;                       /* global_tick at the last song_tick: the clock
                                                    * going back re-places every track */
     uint8_t        cur[SONG_TRACKS];              /* region index playing, SONG_RG_NONE */
+    uint8_t        cur_row[SONG_TRACKS];          /* ...its row and start: an edit elsewhere keeps */
+    uint32_t       cur_start[SONG_TRACKS];        /*    it playing without a relaunch (song_recur) */
+    uint32_t       prev_pos;                      /* the step the last song_tick played (loop crossing) */
+    uint32_t       stop_at[SONG_TRACKS];          /* a play-once region's content ends on this master
+                                                   * tick (stop_mask bit t): stopped on the tick, not
+                                                   * at the next step, so it never wraps */
+    uint8_t        stop_mask;
+    uint8_t        prev_clip[SONG_TRACKS];        /* each track's Session clip before the song took it */
     uint8_t        done;                          /* a play-once region ran out (bit t) */
     uint8_t        rec;                           /* Record on for mute / solo */
     uint8_t        ms_full;                       /* an event did not fit */
@@ -107,7 +121,7 @@ typedef struct {
     uint32_t       rec_seq;
 } song_t;
 
-enum { SONG_JOB_OK = 0, SONG_JOB_FULL, SONG_JOB_ROWS, SONG_JOB_QUEUE };
+enum { SONG_JOB_OK = 0, SONG_JOB_FULL, SONG_JOB_ROWS, SONG_JOB_QUEUE, SONG_JOB_EMPTY };
 
 /* The hidden rows any track's regions use, one bit per row. */
 static inline uint64_t song_hid_mask(const song_t *s) {
