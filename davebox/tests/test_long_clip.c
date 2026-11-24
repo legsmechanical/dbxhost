@@ -59,6 +59,9 @@ int main(void) {
     const uint32_t tps = cl->ticks_per_step;
     HX_ASSERT(cl->cap == SEQ_STEPS && !cl->ext && clip_bound_ok(cl), "control: a fresh clip is 256 steps, on its grid");
 
+    undo_begin_single(inst, 1, 0);       /* a 256-step snapshot: step 5 on */
+    HX_ASSERT(inst->undo_valid && inst->undo_clips[0].steps[5], "control: the snapshot holds step 5");
+
     /* ---- grow ---- */
     HX_ASSERT(clip_grow(cl, 4096), "grew to 4,096 steps");
     HX_ASSERT(cl->ext && cl->cap == 4096 && cl->note_cap == 512 * 16 && clip_bound_ok(cl),
@@ -133,15 +136,19 @@ int main(void) {
     /* ---- copies and undo ---- */
     clip_init(&g_small);
     HX_ASSERT(!clip_copy(&g_small, cl), "a grown clip will not copy into a 256-step one");
-    hx_set_param(h, "t1_c0_step_100_toggle", "50 100");  /* takes an undo snapshot it cannot hold */
-    HX_ASSERT(cl->steps[100], "control: the edit landed");
+    hx_set_param(h, "t1_c0_step_100_toggle", "50 100");
+    hx_set_param(h, "t1_c0_step_5_toggle", "60 100");    /* step 5 off */
+    HX_ASSERT(cl->steps[100] && !cl->steps[5], "control: the edits landed");
+    undo_begin_single(inst, 1, 0);       /* cannot hold the grown clip: the old snapshot stays */
+    HX_ASSERT(inst->undo_valid && inst->undo_clips[0].steps[5] && !inst->undo_clips[0].ext,
+              "control: what Undo holds is the old 256-step clip");
     hx_set_param(h, "undo_restore", "1");
-    HX_ASSERT(cl->ext && cl->cap == 4096 && cl->steps[100] && cl->steps[3001],
-              "Undo did not write a 256-step snapshot over the grown clip");
+    HX_ASSERT(cl->ext && cl->cap == 4096 && cl->steps[100] && !cl->steps[5] && cl->steps[3001],
+              "Undo did not write the old 256-step snapshot over the grown clip");
 
     /* ---- give the block back ---- */
     clip_release_ext(cl);
-    HX_ASSERT(!cl->ext && cl->cap == SEQ_STEPS && clip_bound_ok(cl) && cl->steps[5] && cl->steps[100]
+    HX_ASSERT(!cl->ext && cl->cap == SEQ_STEPS && clip_bound_ok(cl) && cl->steps[100]
               && cl->note_count <= MAX_NOTES_PER_CLIP && cl->length <= SEQ_STEPS,
               "given back, it is its own 256 steps again");
     clip_release_ext(&g_big);
