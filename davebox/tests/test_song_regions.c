@@ -100,6 +100,30 @@ int main(void) {
     HX_ASSERT(rg_n(I, 3) == 0, "a removed range kept its region");
     HX_ASSERT(I->song.ms_n == 0, "an event inside a removed range survived");
 
+    /* ---- copy a range: overwrite, insert, refused overlap ---- */
+    hx_set_param(h, "song_clear", "");
+    song_put(h, 2, 0, 0, 32, 1);                         /* 0..32 */
+    song_put(h, 3, 0, 8, 8, 0);                          /* 8..16 */
+    hx_set_param(h, "song_copy", "-1 4 20 64 0");        /* bars 4..20 of both tracks -> 64 */
+    hx_render(h, 40);
+    HX_ASSERT(rg_n(I, 2) == 2 && rg_n(I, 3) == 2, "the copies were not made");
+    expect_rg(I, 2, 1, 64, 16, 4, 1, "track 2's copy starts 4 steps into the content");
+    expect_rg(I, 3, 1, 68, 8, 0, 0, "track 3's copy keeps its place in the range");
+    HX_ASSERT(I->tracks[2].clips[CLIP_HID0 + rg(I, 2, 1)->row].note_count
+              == I->tracks[2].clips[CLIP_HID0 + rg(I, 2, 0)->row].note_count, "the copy has no content");
+    hx_set_param(h, "song_copy", "3 8 16 0 1");          /* insert at 0: everything on track 3 moves */
+    hx_render(h, 40);
+    HX_ASSERT(rg_n(I, 3) == 3, "the inserted copy");
+    expect_rg(I, 3, 0, 0, 8, 0, 0, "the inserted copy is first");
+    expect_rg(I, 3, 1, 16, 8, 0, 0, "the original moved right");
+    expect_rg(I, 2, 0, 0, 32, 0, 1, "an insert on track 3 moved track 2");
+    {
+        const uint32_t seq = I->song.job_seq;
+        hx_set_param(h, "song_copy", "2 0 32 16 0");     /* overlapping overwrite */
+        HX_ASSERT(I->song.job_seq != seq && I->song.job_err == SONG_JOB_ROWS && rg_n(I, 2) == 2,
+                  "an overlapping overwrite was not refused");
+    }
+
     /* ---- a scene: every track with something in that row ---- */
     hx_set_param(h, "song_clear", "");
     song_note(h, 4, 2, 0, 50);

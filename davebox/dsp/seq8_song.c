@@ -1004,6 +1004,39 @@ static int song_set_param(seq8_instance_t *inst, const char *key, const char *va
         song_changed(inst);
         return 1;
     }
+    if (!strcmp(key, "song_copy")) {
+        /* "t a b at insert": steps [a, b) of track t (every track for t = -1)
+         * copied to `at` on the same track(s). insert 0 overwrites what is at
+         * the destination (refused when the two ranges overlap: the copies are
+         * made over the next blocks, from rows the overwrite would cut); 1
+         * first makes room there, moving the song's own data with it. */
+        uint32_t A, B, AT, n;
+        song_nums(val, a, 5);
+        if (a[1] < 0 || a[2] <= a[1] || a[3] < 0 || a[0] >= NUM_TRACKS) return 1;
+        A = (uint32_t)a[1]; B = (uint32_t)a[2]; AT = (uint32_t)a[3]; n = B - A;
+        if (AT + n > SONG_MAX_STEPS) return 1;
+        if (a[4] == 1) {
+            if (AT > A && AT < B) { s->job_err = SONG_JOB_ROWS; s->job_seq++; return 1; }
+            if (song_length(s) + n > SONG_MAX_STEPS) return 1;
+            song_shift(inst, a[0], AT, (int64_t)n);
+            if (A >= AT) { A += n; B += n; }
+        } else {
+            if (AT < B && A < AT + n) { s->job_err = SONG_JOB_ROWS; s->job_seq++; return 1; }
+            for (int t = a[0] < 0 ? 0 : a[0]; t < (a[0] < 0 ? NUM_TRACKS : a[0] + 1); t++)
+                (void)song_clear_range_track(inst, t, AT, AT + n);
+        }
+        for (int t = a[0] < 0 ? 0 : a[0]; t < (a[0] < 0 ? NUM_TRACKS : a[0] + 1); t++)
+            for (int i = 0; i < s->rg_n[t]; i++) {
+                const song_rg_t *r = &s->rg[t][i];
+                const uint32_t ps = r->start > A ? r->start : A;
+                const uint32_t pe = song_rg_end(r) < B ? song_rg_end(r) : B;
+                if (pe <= ps) continue;
+                song_job_push(inst, t, CLIP_HID0 + r->row, AT + (ps - A), pe - ps, r->off + (ps - r->start), r->loop);
+            }
+        if (s->run == SONG_RUNNING) memset(s->cur, SONG_RG_NONE, sizeof s->cur);
+        song_changed(inst);
+        return 1;
+    }
     if (!strcmp(key, "song_focus")) {
         song_nums(val, a, 2);
         song_focus(inst, a[0], a[1]);
