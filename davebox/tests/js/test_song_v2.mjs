@@ -198,6 +198,23 @@ step('⭐⭐ the step shortcuts are Shift + Vol + Step; bare Shift + Step is not
     assert(S.metronomeOn !== metro, 'Shift + Vol + Step 6 did not toggle the metronome');
 });
 
+step('⭐ inside the song world the shortcut chord still works (Shift + Vol + Step)', () => {
+    chord();                                            /* back to the song world */
+    assert(S.songView, 'setup');
+    const metro = S.metronomeOn;
+    rig.writes.length = 0;
+    cc(SHIFT, 127); vol(true); stepDown(5); stepUp(5); vol(false); cc(SHIFT, 0); tick();
+    assert(S.metronomeOn !== metro, 'Shift + Vol + Step 6 did nothing in the song world');
+    assert(!rig.writes.some(([k]) => /^song_/.test(k)), 'the chord also did a song gesture: ' + JSON.stringify(rig.writes));
+});
+
+step('the song world ends when something else moves the view away', () => {
+    assert(S.songView, 'setup');
+    S.sessionView = S.songTrack;                        /* e.g. a menu's "go to Session" */
+    tick(8);
+    assert(!S.songView, 'the song world outlived its view');
+});
+
 finish('test_song_v2');
 }
 main();
