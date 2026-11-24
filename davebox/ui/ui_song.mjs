@@ -29,7 +29,7 @@ import { drawKitHeader, drawKitHeaderParamPages, drawKitList, drawKitPrompt } fr
 import { drawSongConfirm } from './ui_dialogs.mjs';
 import { atRestUnderSong, knobPick } from './ui_input_cc.mjs';
 import { _switchActiveTrack } from './ui_editops.mjs';
-import { handoffRecordingToTrack } from './ui_record.mjs';
+import { handoffRecordingToTrack, disarmRecord } from './ui_record.mjs';
 import { refreshPerClipBankParams, syncClipsTargeted } from './ui_dsp_bridge.mjs';
 
 export const SONG_MAX_SECTIONS = 64;
@@ -49,7 +49,9 @@ export function songEmptyMirror() {
              run: false, ended: false, resuming: false, cur: 0, bar: 0, bars: 0, jump: -1,
              msCount: 0, msFull: false, rec: false, msRev: -1,
              /* a make-unique on its way (song_uniq_state) */
-             uqWant: -1, uqTries: 0, uqSeq: -1 };
+             uqWant: -1, uqTries: 0, uqSeq: -1,
+             /* a take the song refused or cut (song_ms fields 5-6) */
+             recSeq: -1 };
 }
 
 function parseSection(txt) {
@@ -103,8 +105,16 @@ export function songPollMs(txt) {
     songSyncHidden();
     if (!txt) return;
     const f = String(txt).split(' ').map((x) => parseInt(x, 10));
-    if (f.length !== 4 || f.some((x) => isNaN(x))) return;
+    if (f.length < 4 || f.some((x) => isNaN(x))) return;
     const m = S.song, full = f[1] === 1;
+    if (f.length >= 6) {
+        if (m.recSeq >= 0 && f[4] !== m.recSeq) {
+            /* the engine refused or ended the take: the button follows */
+            if (S.recordArmed) disarmRecord();
+            showActionPopup('RECORD STOPPED', 'SECTION ' + (UQ_REASONS_REC[f[5]] || 'NOT COPIED'));
+        }
+        m.recSeq = f[4];
+    }
     if (full && !m.msFull) showActionPopup('MUTE RECORDING', 'FULL');
     if (f[0] !== m.msCount || full !== m.msFull || (f[2] === 1) !== m.rec) S.screenDirty = true;
     m.msCount = f[0]; m.msFull = full; m.rec = f[2] === 1;
@@ -176,6 +186,7 @@ function readPosition(get) {
 }
 
 const UQ_PREPARING = 5;
+const UQ_REASONS_REC = { 1: 'OVER 256 STEPS', 2: 'HAS TOO MANY NOTES', 3: 'HAS TOO MANY POINTS', 4: 'AUTOMATION FULL', 5: 'NOT READY', 6: 'BUSY' };
 const UQ_REASONS = { 1: 'OVER 256 STEPS', 2: 'TOO MANY NOTES', 3: 'TOO MANY POINTS', 4: 'AUTOMATION FULL', 5: 'TRY AGAIN', 6: 'BUSY' };
 
 /* A make-unique runs over a few audio blocks. A row not ready yet is retried. */

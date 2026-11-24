@@ -50,7 +50,9 @@ int main(void) {
     {
         char m[8], v[48];
         hx_get_param(h, "song_ms", v, sizeof v);
-        HX_ASSERT(strtoul(strrchr(v, ' ') + 1, NULL, 10) >= 6, "the UI is not told mutes moved");
+        unsigned ev = 0, full = 0, rec = 0, rev = 0;
+        sscanf(v, "%u %u %u %u", &ev, &full, &rec, &rev);
+        HX_ASSERT(rev >= 6, "the UI is not told mutes moved");
         (void)m;
     }
     hx_set_param(h, "transport", "stop");

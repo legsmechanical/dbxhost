@@ -1172,7 +1172,8 @@ typedef struct {
      * back starting from the next loop (not the pass they were recorded on). */
     uint8_t   live_recorded_steps[32]; /* 256-bit mask: 1 bit per step */
     /* Note-centric recording: in-flight note-ons awaiting note-off for gate capture */
-    struct { uint8_t pitch; uint32_t tick_at_on; int16_t groove_shift; /* what un-grooving moved the note-on by; the release moves with it */ } rec_pending[10];
+    struct { uint8_t pitch; uint32_t tick_at_on; int16_t groove_shift; /* what un-grooving moved the note-on by; the release moves with it */
+             uint8_t clip; uint32_t abs_on; /* the clip it went into, and when on the master clock: a song may move on before the release */ } rec_pending[10];
     uint8_t  rec_pending_count;
     /* Open notes recorded from the instrument's MIDI effect (slot_fx_note),
      * waiting for their note-off to set the length. Its own table, never
@@ -1231,6 +1232,8 @@ typedef struct {
     uint32_t drum_rec_pending_tick[DRUM_LANES];
     uint16_t drum_rec_pending_step[DRUM_LANES];
     uint8_t  drum_rec_pending_active[DRUM_LANES];
+    uint8_t  drum_rec_pending_clip[DRUM_LANES];   /* as rec_pending: the clip, and the master tick of the press */
+    uint32_t drum_rec_pending_abs[DRUM_LANES];
     /* Per-lane mute/solo bitmasks (persisted). bit l = lane l. */
     uint32_t drum_lane_mute;
     uint32_t drum_lane_solo;
@@ -2774,6 +2777,10 @@ static void state_buf_free(seq8_instance_t *inst) {
     if (inst->state_buf_mapped) munmap(inst->state_buf, SEQ8_STATE_MAX);
     else free(inst->state_buf);
     inst->state_buf = NULL;
+}
+
+static uint32_t master_abs_tick(const seq8_instance_t *inst) {
+    return inst->global_tick * (uint32_t)TICKS_PER_STEP + inst->master_tick_in_step;
 }
 
 /* ---- Hidden rows: reserved until a song needs them ---- */
@@ -7271,6 +7278,31 @@ static void clip_clear_suppress(clip_t *cl) {
         cl->notes[i].suppress_until_wrap = 0;
 }
 
+/* Where the master clock is, in ticks. */
+static uint32_t master_abs_tick(const seq8_instance_t *inst);
+
+/* A held note recorded into a clip the song has since left: one note, in the
+ * clip it started in, as long as it was really held (capped as any gate). */
+static void rec_close_carried(const seq8_instance_t *inst, seq8_track_t *tr, int ri) {
+    clip_t *cl = &tr->clips[tr->rec_pending[ri].clip];
+    const uint16_t tps = cl->ticks_per_step ? cl->ticks_per_step : TICKS_PER_STEP;
+    uint32_t gate = master_abs_tick(inst) - tr->rec_pending[ri].abs_on;
+    uint32_t gmax = (uint32_t)SEQ_STEPS * tps;
+    const uint32_t on_tick = tr->rec_pending[ri].tick_at_on;
+    if (gmax > 65535) gmax = 65535;
+    if (gate < 1) gate = 1;
+    if (gate > gmax) gate = gmax;
+    for (uint16_t ni = cl->note_count; ni-- > 0; ) {
+        note_t *n = &cl->notes[ni];
+        if (n->active && n->pitch == tr->rec_pending[ri].pitch && n->tick == on_tick) {
+            n->gate = (uint16_t)gate;
+            const uint16_t sidx = note_step(on_tick, cl->length, tps);
+            if (sidx < SEQ_STEPS && cl->steps[sidx]) cl->step_gate[sidx] = (uint16_t)gate;
+            break;
+        }
+    }
+}
+
 /* Finalize gates for notes still held in rec_pending at disarm time.
  * Must be called BEFORE clip_clear_suppress so suppress_until_wrap is still set. */
 static void finalize_pending_notes(clip_t *cl, seq8_track_t *tr) {
@@ -7283,6 +7315,11 @@ static void finalize_pending_notes(clip_t *cl, seq8_track_t *tr) {
     if (gmax > 65535) gmax = 65535;
     int ri;
     for (ri = 0; ri < (int)tr->rec_pending_count; ri++) {
+        if (g_inst && tr->rec_pending[ri].clip != tr->active_clip
+                && cl == &tr->clips[tr->active_clip]) {
+            rec_close_carried(g_inst, tr, ri);
+            continue;
+        }
         uint32_t on_tick = tr->rec_pending[ri].tick_at_on;
         /* the release moves with an un-grooved note-on (record_note_off) */
         uint32_t eff_off = groove_shift_clip_tick(cl, off_tick, (int32_t)tr->rec_pending[ri].groove_shift);

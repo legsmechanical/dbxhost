@@ -330,6 +330,8 @@ static void follow_request_stop(seq8_instance_t *inst);
 static void transport_restart(seq8_instance_t *inst);
 static void track_launch_at(seq8_instance_t *inst, int t, int clip, uint32_t elapsed);
 static int song_cell_clip(const song_section_t *sc, int t);
+static void song_rec_enter(seq8_instance_t *inst, int i);
+static void song_rec_prepare(seq8_instance_t *inst);
 
 static int song_section_bars(const seq8_instance_t *inst, int i) {
     const song_section_t *sc = &inst->song.sec[i];
@@ -431,17 +433,19 @@ static void song_enter(seq8_instance_t *inst, int i, int ring_over, uint32_t el_
     song_t *s = &inst->song;
     const song_section_t *sc = &s->sec[i];
     int t;
+    song_rec_enter(inst, i);
     s->cur = (uint8_t)i;
     s->sec_start = inst->global_tick - el_steps;
     s->enter = 0;
     s->edge = 0;
     for (t = 0; t < NUM_TRACKS; t++) {
         seq8_track_t *tr = &inst->tracks[t];
-        const int clip = song_cell_clip(sc, t);
+        int clip = song_cell_clip(sc, t);
+        if (clip >= 0 && s->job_on && s->job_sec == i && ((s->job_done >> t) & 1u))
+            clip = CLIP_HID0 + s->job_row;       /* a take already moved this track */
         if (tr->recording) {
-            /* The take stays open; what it holds is closed on the clip it
-             * was played into. */
-            finalize_pending_notes(&tr->clips[tr->active_clip], tr);
+            /* The take stays open. A note still held stays pending: it is one
+             * note, in the clip it began in, closed when it is let go. */
             clip_clear_suppress(&tr->clips[tr->active_clip]);
             memset(tr->drum_last_rec_step, 0xFF, sizeof(tr->drum_last_rec_step));
         }
@@ -561,7 +565,7 @@ static void song_tick_move(seq8_instance_t *inst) {
     } else if (now - s->sec_start >= (uint32_t)song_section_bars(inst, s->cur) * 16u) {
         next = (s->loop_set && s->loop_on && s->cur == s->loop_b) ? s->loop_a : s->cur + 1;
     }
-    if (next < 0) return;
+    if (next < 0) { song_rec_prepare(inst); return; }
     if (next >= s->count) { song_end(inst); return; }
     if (!jumped && next == s->cur + 1) {
         /* in order: anything left past a shortened section's end lands now */
@@ -825,6 +829,7 @@ static int song_uniq_start(seq8_instance_t *inst, int i) {
     s->job_sec = (uint8_t)i;
     s->job_row = (uint8_t)row;
     s->job_t = 0;
+    s->job_done = 0;
     s->job_bars = (uint16_t)bars;
     return 1;
 }
@@ -911,6 +916,8 @@ static void song_row_release(seq8_instance_t *inst, int h) {
     song_hid_rows_reset(inst, 1ull << h);
 }
 
+static void song_job_finish(seq8_instance_t *inst);
+
 /* Once per audio block, on the SPI thread. */
 static void song_job_step(seq8_instance_t *inst) {
     song_t *s = &inst->song;
@@ -927,10 +934,16 @@ static void song_job_step(seq8_instance_t *inst) {
         }
     }
     if (!s->job_on) return;
+    while (s->job_t < NUM_TRACKS && ((s->job_done >> s->job_t) & 1u)) s->job_t++;
     if (s->job_t < NUM_TRACKS) {
         if (song_job_track(inst, s->job_t)) s->job_t++;
         return;
     }
+    song_job_finish(inst);
+}
+
+static void song_job_finish(seq8_instance_t *inst) {
+    song_t *s = &inst->song;
     s->sec[s->job_sec].bars = s->job_bars;
     s->sec[s->job_sec].uniq = (uint8_t)(s->job_row + 1);
     s->job_on = 0;
@@ -938,6 +951,109 @@ static void song_job_step(seq8_instance_t *inst) {
     if (s->run == SONG_RUNNING && s->cur == s->job_sec) s->swap = 1;
     rui_touch(inst);
     song_commit(inst, NULL);
+}
+
+/* The whole job now, this block. 0: a drum track found too few spare lanes. */
+static int song_job_run_all(seq8_instance_t *inst) {
+    song_t *s = &inst->song;
+    while (s->job_on) {
+        while (s->job_t < NUM_TRACKS && ((s->job_done >> s->job_t) & 1u)) s->job_t++;
+        if (s->job_t >= NUM_TRACKS) { song_job_finish(inst); break; }
+        if (!song_job_track(inst, s->job_t)) return 0;
+        s->job_t++;
+    }
+    return 1;
+}
+
+/* ---- recording across sections ------------------------------------------- */
+
+static int song_any_recording(const seq8_instance_t *inst) {
+    for (int t = 0; t < NUM_TRACKS; t++) if (inst->tracks[t].recording) return 1;
+    return 0;
+}
+
+/* A take that cannot go on: closed as Record-off closes it. */
+static void song_rec_stop(seq8_instance_t *inst, seq8_track_t *tr) {
+    finalize_pending_notes(&tr->clips[tr->active_clip], tr);
+    clip_clear_suppress(&tr->clips[tr->active_clip]);
+    tr->recording = 0;
+    tr->record_armed = 0;
+    tr->recording_pending_page = 0;
+    tr->recording_adaptive_arm = 0;
+    inst->state_dirty = 1;
+}
+
+static void song_rec_refused(song_t *s, int err) {
+    s->rec_err = (uint8_t)err;
+    s->rec_seq++;
+}
+
+/* Record armed on track t while the song plays a linked section: the take must
+ * go into that section's own copy. This track is copied now and moved onto it;
+ * the others follow over the next blocks. 0: refused, nothing changed. */
+static int song_rec_arm(seq8_instance_t *inst, int t) {
+    song_t *s = &inst->song;
+    seq8_track_t *tr = &inst->tracks[t];
+    const song_section_t *sc;
+    int c;
+    if (s->run != SONG_RUNNING || s->enter || !inst->playing || s->cur >= s->count) return 1;
+    sc = &s->sec[s->cur];
+    if (sc->uniq || song_cell_row(sc, t) < 0) return 1;
+    if (s->job_on && s->job_sec != s->cur && !song_job_run_all(inst)) {
+        song_rec_refused(s, SONG_UQ_BUSY);
+        return 0;
+    }
+    if (!s->job_on && !song_uniq_start(inst, s->cur)) { song_rec_refused(s, s->uq_err); return 0; }
+    if (!((s->job_done >> t) & 1u)) {
+        if (!song_job_track(inst, t)) { song_rec_refused(s, SONG_UQ_PREPARING); return 0; }
+        s->job_done |= (uint8_t)(1u << t);
+    }
+    c = CLIP_HID0 + s->job_row;
+    track_launch_at(inst, t, c, (inst->global_tick - s->sec_start) * (uint32_t)TICKS_PER_STEP
+                                + inst->master_tick_in_step);
+    (void)tr;
+    return 1;
+}
+
+/* The next section a running song plays, or -1 at the end. */
+static int song_next_index(const song_t *s) {
+    int next = (s->loop_set && s->loop_on && s->cur == s->loop_b) ? s->loop_a : s->cur + 1;
+    return next < s->count ? next : -1;
+}
+
+/* In the last bar of a section, with a take running: copy the next section so
+ * the boundary has nothing left to do. */
+static void song_rec_prepare(seq8_instance_t *inst) {
+    song_t *s = &inst->song;
+    int next, t, needed = 0;
+    if (s->run != SONG_RUNNING || s->enter || s->job_on || !song_any_recording(inst)) return;
+    if (inst->global_tick - s->sec_start + 16u < (uint32_t)song_section_bars(inst, s->cur) * 16u) return;
+    if ((next = song_next_index(s)) < 0 || s->sec[next].uniq) return;
+    for (t = 0; t < NUM_TRACKS; t++)
+        if (inst->tracks[t].recording && song_cell_row(&s->sec[next], t) >= 0) needed = 1;
+    (void)(needed && song_uniq_start(inst, next));   /* a refusal is reported at the boundary */
+}
+
+/* Entering section i with a take running: a recording track lands on the
+ * section's own copy, made now if it is not ready. A section that cannot be
+ * copied ends the take there. */
+static void song_rec_enter(seq8_instance_t *inst, int i) {
+    song_t *s = &inst->song;
+    const song_section_t *sc;
+    int t, needed = 0, ok = 1;
+    if (s->run != SONG_RUNNING || i < 0 || i >= s->count || !song_any_recording(inst)) return;
+    sc = &s->sec[i];
+    if (sc->uniq) return;
+    for (t = 0; t < NUM_TRACKS; t++)
+        if (inst->tracks[t].recording && song_cell_row(sc, t) >= 0) needed = 1;
+    if (!needed) return;
+    if (s->job_on && s->job_sec != i) ok = song_job_run_all(inst);
+    if (ok && !s->job_on) ok = song_uniq_start(inst, i);
+    if (ok) ok = song_job_run_all(inst);
+    if (ok && s->sec[i].uniq) return;
+    song_rec_refused(s, s->uq_err ? s->uq_err : SONG_UQ_PREPARING);
+    for (t = 0; t < NUM_TRACKS; t++)
+        if (inst->tracks[t].recording && song_cell_row(sc, t) >= 0) song_rec_stop(inst, &inst->tracks[t]);
 }
 
 /* Back to the scene's clips; its row is released when nothing plays it. */
@@ -1210,9 +1326,10 @@ static int song_get_param(const seq8_instance_t *inst, const char *key, char *ou
         return snprintf(out, (size_t)out_len, "%d", clip);
     }
     if (!strcmp(key, "song_ms")) {
-        /* "events full record rev"; rev moves when playback changed a mute */
-        int n = snprintf(out, (size_t)out_len, "%d %d %d %u", s->ms_n, s->ms_full, s->rec,
-                         (unsigned)s->ms_rev);
+        /* "events full record rev rseq rerr": rev moves when playback changed a
+         * mute; rseq moves when a take was refused or cut, rerr says why */
+        int n = snprintf(out, (size_t)out_len, "%d %d %d %u %u %d", s->ms_n, s->ms_full, s->rec,
+                         (unsigned)s->ms_rev, (unsigned)s->rec_seq, s->rec_err);
         return n < out_len ? n : out_len - 1;
     }
     if (!strncmp(key, "song_page_", 10)) {

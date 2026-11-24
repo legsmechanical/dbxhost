@@ -84,6 +84,7 @@ static int sp_track_record(sp_ctx_t *cx) {
 
     if (!strcmp(sub, "recording")) {
         int rv = my_atoi(val);
+        if (rv && !song_rec_arm(inst, tidx)) return 1;   /* a linked section that cannot be copied */
         if (rv) {
             int snap_clip = (tr->queued_clip >= 0) ? (int)tr->queued_clip : (int)tr->active_clip;
             if (tr->pad_mode == PAD_MODE_DRUM)
@@ -300,6 +301,8 @@ static int sp_track_record(sp_ctx_t *cx) {
                     tr->rec_pending[ri].pitch      = (uint8_t)pitch;
                     tr->rec_pending[ri].tick_at_on = abs_tick;
                     tr->rec_pending[ri].groove_shift = (int16_t)rec_shift;
+                    tr->rec_pending[ri].clip = tr->active_clip;
+                    tr->rec_pending[ri].abs_on = master_abs_tick(inst);
                     tr->rec_pending_count++;
                 }
             }
@@ -409,6 +412,13 @@ static int sp_track_record(sp_ctx_t *cx) {
                 if (tr->rec_pending[ri].pitch == (uint8_t)pitch) break;
             }
             if (ri >= (int)tr->rec_pending_count) continue;
+            if (tr->rec_pending[ri].clip != tr->active_clip) {
+                /* held across a song section: it belongs to the clip it began in */
+                rec_close_carried(inst, tr, ri);
+                tr->rec_pending[ri] = tr->rec_pending[tr->rec_pending_count - 1];
+                tr->rec_pending_count--;
+                continue;
+            }
 
             uint32_t on_tick = tr->rec_pending[ri].tick_at_on;
             /* the note-on was moved to where the groove plays it; the release

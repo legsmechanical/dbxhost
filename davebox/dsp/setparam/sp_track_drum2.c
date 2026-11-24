@@ -851,6 +851,8 @@ static int sp_track_drum2(sp_ctx_t *cx) {
                                                         + (uint32_t)raw_off;
                     tr->drum_rec_pending_step[lane]   = step;
                     tr->drum_rec_pending_active[lane] = 1;
+                    tr->drum_rec_pending_clip[lane]   = tr->active_clip;
+                    tr->drum_rec_pending_abs[lane]    = master_abs_tick(inst);
                 }
                 /* Live monitoring for ROUTE_MOVE: play note immediately so the
                  * performer hears it without a separate live_notes set_param that
@@ -896,6 +898,22 @@ static int sp_track_drum2(sp_ctx_t *cx) {
                 { int l2; for (l2 = 0; l2 < DRUM_LANES; l2++) {
                     if (dl_r(dc2, l2)->midi_note == (uint8_t)pitch2) { lane2 = l2; break; }
                 }}
+                if (lane2 >= 0 && tr->drum_rec_pending_active[lane2]
+                        && tr->drum_rec_pending_clip[lane2] != ac2) {
+                    /* held across a song section: its gate goes on the clip it began in */
+                    drum_clip_t *odc = tr->drum_clips[tr->drum_rec_pending_clip[lane2]];
+                    drum_lane_t *owl = odc && dl_owned(odc, lane2) ? odc->lane_p[lane2] : NULL;
+                    if (owl) {
+                        clip_t *oc = &owl->clip;
+                        uint32_t g = master_abs_tick(inst) - tr->drum_rec_pending_abs[lane2];
+                        const uint16_t st = tr->drum_rec_pending_step[lane2];
+                        if (g < 1) g = 1;
+                        if (g > (uint32_t)SEQ_STEPS * TICKS_PER_STEP) g = (uint32_t)SEQ_STEPS * TICKS_PER_STEP;
+                        if (st < SEQ_STEPS) { oc->step_gate[st] = (uint16_t)g; clip_migrate_to_notes(oc); }
+                    }
+                    tr->drum_rec_pending_active[lane2] = 0;
+                    continue;
+                }
                 if (lane2 >= 0 && tr->drum_rec_pending_active[lane2]) {
                     drum_lane_t *rwl2  = dl_w_pool(inst, dc2, lane2);   /* recorded at the press: owned */
                     if (!rwl2) { tr->drum_rec_pending_active[lane2] = 0; continue; }
