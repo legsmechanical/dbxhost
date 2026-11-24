@@ -450,6 +450,7 @@ static void bake_post_start(seq8_instance_t *inst, int t, int c, int loops, int 
     if (t < 0 || t >= NUM_TRACKS || c < 0 || c >= NUM_CLIPS) { inst->print_err = 1; return; }
     tr = &inst->tracks[t];
     if (!tr->fx_post || tr->pad_mode == PAD_MODE_CONDUCT) { inst->print_err = 1; return; }
+    if (tr->clips[c].ext) { inst->print_err = 1; return; }   /* a grown clip: a print holds 256 steps */
     if (tr->pad_mode == PAD_MODE_DRUM && !tr->drum_clips[c]) { inst->print_err = 1; return; }
     if (!g_ext || !g_ext->midi_fx_offline_begin) { inst->print_err = 2; return; }
     loops = clamp_i(loops, 1, 4);

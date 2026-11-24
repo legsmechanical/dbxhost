@@ -604,6 +604,7 @@ static void bake_clip(seq8_instance_t *inst, int t, int c, int loops, int wrap,
     if (tr->pad_mode == PAD_MODE_DRUM) return;
     if (tr->pad_mode == PAD_MODE_CONDUCT) return; /* Conductor has no bake output */
     cl = &tr->clips[c];
+    if (cl->ext) return;                          /* a grown clip: bake holds 256 steps */
     if (cl->note_count == 0) return;
     if (loops < 1) loops = 1;
     if (loops > 4) loops = 4;
