@@ -134,6 +134,26 @@ step('⭐⭐ K2 = Master FX > FX1 > Mix: header MST FX1 MIX; a turn writes maste
     assert(w.length === 1 && w[0].slot === 0 && Number(w[0].val) > 0.4, 'writes: ' + JSON.stringify(writes));
 });
 
+step('⭐ with the song playing and Record on, a global macro on a bus records into the song', () => {
+    const bulk = [];
+    const keep = globalThis.host_module_set_params;
+    globalThis.host_module_set_params = (blob) => {
+        let nl = blob.indexOf('\n'); const n = parseInt(blob.slice(0, nl), 10) || 0; let p = nl + 1; const it = [];
+        for (let i = 0; i < n; i++) { const e = blob.indexOf('\n', p); const len = parseInt(blob.slice(p, e), 10) || 0; p = e + 1; it.push(blob.slice(p, p + len)); p += len; }
+        for (let i = 0; i + 1 < it.length; i += 2) bulk.push([it[i], it[i + 1]]);
+        return true;
+    };
+    S.playing = true; S.song.run = true; S.song.rec = true;
+    try {
+        turnWrites(1, 'master_fx:fx1:mix');
+        tick(3);
+    } finally {
+        S.playing = false; S.song.run = false; S.song.rec = false;
+        globalThis.host_module_set_params = keep;
+    }
+    assert(bulk.some(([k, v]) => k === 'song_pa_rec' && v.indexOf('0:master_fx:fx1:mix ') === 0), 'not recorded: ' + JSON.stringify(bulk));
+});
+
 step('⭐⭐ K3 = Send FX A > Return: header SNA RETURN; a turn writes send_fx:a:return_level', () => {
     assignVia(2, 'Send FX A', 'send_fx:a', 'return_level');
     const g = S.globalMacros[2];
