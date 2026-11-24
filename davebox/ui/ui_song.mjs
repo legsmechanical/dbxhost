@@ -561,6 +561,9 @@ function openSectionClip(t, row) {
     refreshPerClipBankParams(t);
     S.songHidKey = t + ':' + clip + ':' + m.rev;
     songLoadHidden(t, clip);
+    /* The page the track last followed may be past this clip's end: a step tap
+     * would land outside it. Open it at its start, as a Session launch does. */
+    S.trackCurrentPage[t] = S.trackPadMode[t] === 1 ? 0 : Math.floor((S.clipLoopStart[t][clip] | 0) / 16);
     songLeave();
     S.sessionView = false;
     invalidateLEDCache();

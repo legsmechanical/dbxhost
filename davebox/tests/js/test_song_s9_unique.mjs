@@ -67,13 +67,14 @@ step('⭐ stopped, a lit pad opens that section\'s hidden clip in Track View', (
     rig.dsp.t3_c17_steps = '0000010000000000'.padEnd(256, '0');
     rig.dsp.t3_c17_length = '16';
     rig.dsp.t3_c17_tps = '24';
+    S.trackCurrentPage[3] = 1;            /* left there by a longer clip */
     note(padFor(3, 2), 100); tick();
+    assert(S.trackCurrentPage[3] === 0, 'opened on page ' + S.trackCurrentPage[3]);
     assert(rig.writes.some(([k, v]) => k === 'song_focus' && v === '0 3'), 'no song_focus');
     assert(!S.songView && !S.sessionView, 'not in Track View');
     assert(S.activeTrack === 3 && S.trackActiveClip[3] === 17, 'clip ' + S.trackActiveClip[3]);
     note(padFor(3, 2), 0); tick();
     rig.writes.length = 0;
-    S.trackCurrentPage[3] = 0;
     stepDown(5); tick(); stepUp(5); tick(3);
     assert(rig.writes.some(([k]) => k === 't3_c17_step_5_clear'), 'a tap did not reach the hidden clip');
     rig.writes.length = 0;
