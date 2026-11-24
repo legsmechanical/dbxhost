@@ -141,7 +141,7 @@ static int sp_track_live(sp_ctx_t *cx) {
         uint8_t cur_pitch = 0;
         if (!multi) {
             const clip_t *live = aud_live_r(inst, tidx, c, lane);
-            if (!live) return 1;
+            if (!live || live->ext) return 1;          /* a grown clip: no phrase preview */
             cur = 0;
         }
         for (;;) {

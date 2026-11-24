@@ -66,7 +66,7 @@ static int sp_track_misc(sp_ctx_t *cx) {
         int dir = my_atoi(val);
         clip_t *cl = &tr->clips[tr->active_clip];
         int len = (int)cl->length;
-        if (len < 2) return 1;
+        if (len < 2 || len > SEQ_STEPS) return 1;   /* a window past 256 steps: not yet */
         /* Needs the loop at step 1 — the UI says CROP FIRST. */
         if (cl->loop_start) return 1;
         clip_rotate_window(cl, dir);
@@ -88,7 +88,7 @@ static int sp_track_misc(sp_ctx_t *cx) {
         clip_t *cl = &tr->clips[tr->active_clip];
         if (cl->loop_start) return 1;   /* needs the loop at step 1 (CROP FIRST) */
         int len = (int)cl->length;
-        if (len < 1) return 1;
+        if (len < 1 || len > SEQ_STEPS) return 1;   /* a window past 256 steps: not yet */
         /* Melodic crosses a step only PAST its midpoint — the step overlay's
          * threshold (a drum lane crosses AT it). */
         clip_nudge_window(cl, dir, 0);

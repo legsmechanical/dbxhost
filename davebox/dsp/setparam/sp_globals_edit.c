@@ -45,6 +45,7 @@ static int sp_globals_edit(sp_ctx_t *cx) {
                     return 1;
                 }
             }
+            if (src->ext || dst->ext) return 1;      /* a grown clip: the clipboard holds 256 steps */
             undo_begin_single(inst, dstT, dstC);
             dst->length        = src->length;
             dst->loop_start    = src->loop_start;
@@ -94,6 +95,8 @@ static int sp_globals_edit(sp_ctx_t *cx) {
         srcRow = clamp_i(srcRow, 0, NUM_CLIPS-1);
         dstRow = clamp_i(dstRow, 0, NUM_CLIPS-1);
         if (srcRow == dstRow) return 1;
+        for (t = 0; t < NUM_TRACKS; t++)              /* a grown clip in either row: refused */
+            if (inst->tracks[t].clips[srcRow].ext || inst->tracks[t].clips[dstRow].ext) return 1;
         undo_begin_row(inst, dstRow);
         for (t = 0; t < NUM_TRACKS; t++) {
             clip_t *src = &inst->tracks[t].clips[srcRow];
@@ -178,6 +181,7 @@ static int sp_globals_edit(sp_ctx_t *cx) {
             clip_t *src = &srcTr->clips[srcC];
             clip_t *dst = &dstTr->clips[dstC];
             if (au_kind(srcTr->pad_mode) != au_kind(dstTr->pad_mode)) return 1;   /* a cut stays in its kind */
+            if (src->ext || dst->ext) return 1;      /* a grown clip: the clipboard holds 256 steps */
             undo_begin_clip_pair(inst, srcT, srcC, dstT, dstC);
             dst->length         = src->length;
             dst->loop_start     = src->loop_start;
@@ -232,6 +236,8 @@ static int sp_globals_edit(sp_ctx_t *cx) {
         srcRow = clamp_i(srcRow, 0, NUM_CLIPS-1);
         dstRow = clamp_i(dstRow, 0, NUM_CLIPS-1);
         if (srcRow == dstRow) return 1;
+        for (t = 0; t < NUM_TRACKS; t++)              /* a grown clip in either row: refused */
+            if (inst->tracks[t].clips[srcRow].ext || inst->tracks[t].clips[dstRow].ext) return 1;
         undo_begin_row_pair(inst, srcRow, dstRow);
         for (t = 0; t < NUM_TRACKS; t++) {
             seq8_track_t *tr = &inst->tracks[t];
@@ -528,6 +534,13 @@ static int sp_globals_edit(sp_ctx_t *cx) {
             return 1;
         }
         if (!inst->undo_valid) return 1;
+        /* A grown clip in the step: Undo could not hold it — no half restore */
+        if (undo_holds_grown(inst, inst->undo_clips, inst->undo_clip_tracks, inst->undo_clip_indices,
+                             inst->undo_clip_count)) {
+            inst->undo_valid = 0;
+            snprintf(inst->last_restore_info, sizeof(inst->last_restore_info), "none");
+            return 1;
+        }
         /* Flatten's: the track was converted again since — no half restore */
         if (inst->flat_state == 1 && !flat_ok(inst)) {
             inst->undo_valid = 0; inst->flat_state = 0;
@@ -682,6 +695,12 @@ static int sp_globals_edit(sp_ctx_t *cx) {
             return 1;
         }
         if (!inst->redo_valid) return 1;
+        if (undo_holds_grown(inst, inst->redo_clips, inst->redo_clip_tracks, inst->redo_clip_indices,
+                             inst->redo_clip_count)) {
+            inst->redo_valid = 0;
+            snprintf(inst->last_restore_info, sizeof(inst->last_restore_info), "none");
+            return 1;
+        }
         if (inst->flat_state == 2 && !flat_ok(inst)) {
             inst->redo_valid = 0; inst->flat_state = 0;
             snprintf(inst->last_restore_info, sizeof(inst->last_restore_info), "none");

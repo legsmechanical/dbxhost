@@ -830,6 +830,7 @@ typedef struct {
     uint16_t *idx;
     uint32_t nsec, icap;         /* sections; entries the storage holds */
     uint32_t epoch;              /* note_epoch (+ the track's) when built */
+    uint32_t gen;                /* g_ext_gen when built */
     uint32_t win_end;            /* loop window end tick, when audio reverse */
     uint16_t tps;
     uint16_t n;                  /* note_count when built: an added note rebuilds it */
@@ -1183,7 +1184,10 @@ static inline void clip_steps_reset(clip_t *cl, size_t a, size_t b) {
  * source needs a destination with room: 0 = refused, nothing changed. */
 static int clip_copy(clip_t *dst, const clip_t *src) {
     if (dst == src) return 1;
-    if (src->ext && (!dst->ext || dst->cap < src->cap)) return 0;
+    if (src->ext && (!dst->ext || dst->cap < src->cap)) {
+        if (!clip_bound_ok(dst)) clip_bind(dst);   /* refused: unchanged, but never unbound */
+        return 0;
+    }
     void *dext = dst->ext;
     uint16_t dcap = dst->ext ? dst->cap : SEQ_STEPS;
     if (!src->ext && !dext) {             /* the common case: one memcpy, as before */
@@ -1209,6 +1213,8 @@ static int clip_copy(clip_t *dst, const clip_t *src) {
  * keeping everything it holds. It allocates, so NEVER on the SPI thread:
  * a load, a test, or (slice 2d) the song pool's feeder. 0 = no memory or a
  * bad size, nothing changed. Shrinking is not done here. */
+static uint32_t g_ext_gen;           /* bumped by every grow / release: a note index built
+                                      * on a block at a reused address is not reused */
 static int clip_grow(clip_t *cl, uint32_t cap) {
     if (cap % SEQ_STEPS || cap > CLIP_CAP_MAX || cap <= cl->cap) return cap == cl->cap;
     void *mem = calloc(1, CLIP_EXT_BYTES(cap));
@@ -1220,11 +1226,13 @@ static int clip_grow(clip_t *cl, uint32_t cap) {
     clip_steps_reset(cl, old.cap, cap);
     memcpy(cl->notes, old.notes, (size_t)old.note_cap * sizeof(note_t));
     if (old.ext) free(old.ext);
+    g_ext_gen++;
     return 1;
 }
 
 /* Give back a grown clip's outside block: it returns to its grid, emptied
  * past 256 steps. NOT on the SPI thread. */
+static void clip_migrate_to_notes(clip_t *cl);
 static void clip_release_ext(clip_t *cl) {
     if (!cl->ext) return;
     void *mem = cl->ext;
@@ -1236,6 +1244,8 @@ static void clip_release_ext(clip_t *cl) {
     if (cl->note_count > MAX_NOTES_PER_CLIP) cl->note_count = MAX_NOTES_PER_CLIP;
     if (cl->length + cl->loop_start > SEQ_STEPS) { cl->loop_start = 0; if (cl->length > SEQ_STEPS) cl->length = SEQ_STEPS; }
     free(mem);
+    clip_migrate_to_notes(cl);          /* the notes, from the 256 steps it kept: none left past them */
+    g_ext_gen++;
 }
 
 /* ------------------------------------------------------------------ */
@@ -1647,8 +1657,9 @@ typedef struct {
     uint8_t      au_layout, au_cond;     /* a Slicer's (au_track_t): its slot rides undo_slc */
     uint8_t      au_in_len, au_in_ovr;   /* an Audio track's INPUT Length / Overdub (au_track_t) */
 } flat_keep_t;
-#define LRS_SET(tr, s)  ((tr)->live_recorded_steps[(s)>>3] |=  (uint8_t)(1u<<((s)&7)))
-#define LRS_TEST(tr, s) ((tr)->live_recorded_steps[(s)>>3] &   (1u<<((s)&7)))
+/* 256 steps of mask: a grown clip's steps past them are not marked (no reader needs them) */
+#define LRS_SET(tr, s)  do { if ((unsigned)(s) < SEQ_STEPS) (tr)->live_recorded_steps[(s)>>3] |= (uint8_t)(1u<<((s)&7)); } while (0)
+#define LRS_TEST(tr, s) ((unsigned)(s) < SEQ_STEPS && ((tr)->live_recorded_steps[(s)>>3] & (1u<<((s)&7))))
 
 /* The MIDI browser's in-time preview (it began as the phrase library's): a
  * part swapped into one clip, or into one or
@@ -3544,6 +3555,7 @@ static void pfx_sync_from_clip(seq8_track_t *tr);
 static void drum_pfx_apply_params(drum_pfx_t *px, const drum_pfx_params_t *p);
 static uint32_t effective_note_tick(const note_t *n, const clip_t *cl, int quantize);
 static uint16_t note_step(uint32_t tick, uint16_t cap, uint16_t tps);
+static inline int16_t note_step_off(uint32_t tick, uint16_t sidx, uint16_t tps, uint16_t cap);
 
 /* ------------------------------------------------------------------ */
 /* Utility                                                              */
@@ -5310,9 +5322,9 @@ static inline const uint16_t *nidx_for(seq8_instance_t *inst, seq8_track_t *tr, 
     int arev = cl->playback_audio_reverse ? 1 : 0;
     uint32_t win_end = arev ? (uint32_t)(cl->loop_start + cl->length) * tps : 0;
     uint32_t ep = inst->note_epoch + inst->note_epoch_t[tr - inst->tracks];
-    if (x->cl != cl || x->start != st || x->epoch != ep || x->tps != tps
+    if (x->cl != cl || x->start != st || x->gen != g_ext_gen || x->epoch != ep || x->tps != tps
             || x->arev != arev || x->win_end != win_end || x->n != cl->note_count) {
-        x->start = st; x->idx = ix; x->nsec = nsec; x->icap = icap;
+        x->start = st; x->idx = ix; x->nsec = nsec; x->icap = icap; x->gen = g_ext_gen;
         nidx_build(x, cl, ep, arev, win_end);
     }
     if (x->whole) return NULL;
@@ -7020,7 +7032,7 @@ static void tarp_fire_step(seq8_instance_t *inst, seq8_track_t *tr) {
                  * _steps reader (which also rounds). Truncation here would
                  * put sub-step notes on a different step than the LED shows. */
                 uint16_t sidx = note_step(abs_tick, cl->cap, tps);
-                int16_t  off  = (int16_t)((int32_t)abs_tick - (int32_t)sidx * tps);
+                int16_t  off  = note_step_off(abs_tick, sidx, tps, cl->cap);
                 if (sidx < cl->cap) {
                     if (!cl->steps[sidx] && cl->step_note_count[sidx] > 0) {
                         int si;
@@ -7635,6 +7647,17 @@ static void drum_track_init(seq8_track_t *tr, int track_idx) {
  * non-zero loop_start, clip_len is the window *size* and a note at an
  * absolute tick outside the window must still report its true step index
  * so the playhead (also absolute) can match it. */
+/* A note's offset from the step note_step() gives it. A note in the clip's
+ * top half step rounds to step 0: its offset is counted back from the clip's
+ * end (a few ticks before step 0), not forward from step 0, which would not
+ * fit an int16 once the clip is longer than 32,767 ticks. The note list
+ * rebuilds it to the same tick either way. */
+static inline int16_t note_step_off(uint32_t tick, uint16_t sidx, uint16_t tps, uint16_t cap) {
+    int32_t off = (int32_t)tick - (int32_t)sidx * (int32_t)tps;
+    if (sidx == 0 && off > (int32_t)tps) off -= (int32_t)(cap ? cap : SEQ_STEPS) * (int32_t)tps;
+    return (int16_t)off;
+}
+
 static uint16_t note_step(uint32_t tick, uint16_t cap, uint16_t tps) {
     uint32_t shifted = tick + (uint32_t)(tps / 2);
     return (uint16_t)((shifted / (uint32_t)tps) % (uint32_t)(cap ? cap : SEQ_STEPS));
@@ -7855,7 +7878,7 @@ static void slot_fx_record_melodic_on(seq8_instance_t *inst, seq8_track_t *tr,
     }
     /* The step mirror, rounded with note_step() like its readers. */
     if (sidx < cl->cap) {
-        int16_t off = (int16_t)((int32_t)abs_tick - (int32_t)sidx * tps);
+        int16_t off = note_step_off(abs_tick, sidx, tps, cl->cap);
         if (!cl->steps[sidx] && cl->step_note_count[sidx] > 0) {
             int si;
             for (si = 0; si < 8; si++) {
@@ -8468,7 +8491,7 @@ static void clip_build_steps_from_notes(clip_t *cl) {
         }
         cl->step_notes[sidx][idx] = n->pitch;
         cl->note_tick_offset[sidx][idx] =
-            (int16_t)((int32_t)n->tick - (int32_t)sidx * cl->ticks_per_step);
+            note_step_off(n->tick, sidx, cl->ticks_per_step, cl->cap);
         cl->step_note_count[sidx]++;
         cl->steps[sidx] = 1;
         cl->active = 1;
@@ -10348,6 +10371,25 @@ static void undo_begin_drum_clip(seq8_instance_t *inst, int t, int c) {
     inst->undo_valid = 0;
 }
 
+/* Does track t hold a grown clip (a long song region)? The Session-only
+ * operations — conversion, clipboard, phrase preview — treat a clip as 256
+ * steps and refuse one. */
+static int track_has_grown(const seq8_instance_t *inst, int t) {
+    int c;
+    FOR_LIVE_CLIPS(inst, c) if (inst->tracks[t].clips[c].ext) return 1;
+    return 0;
+}
+
+/* Does a step's clip snapshot miss a grown clip? (Undo holds only 256-step
+ * clips until the song pool: a grown clip's snapshot was refused, so what
+ * the slot holds is not that clip.) */
+static int undo_holds_grown(const seq8_instance_t *inst, const clip_t *clips,
+                            const uint8_t *tracks, const uint8_t *indices, uint8_t count) {
+    for (int i = 0; i < (int)count; i++)
+        if (inst->tracks[tracks[i]].clips[indices[i]].ext && !clips[i].ext) return 1;
+    return 0;
+}
+
 static void apply_clip_restore(seq8_instance_t *inst,
                                 clip_t *clips,
                                 uint8_t *tracks, uint8_t *indices, uint8_t count) {
@@ -10355,8 +10397,7 @@ static void apply_clip_restore(seq8_instance_t *inst,
     /* A grown clip's snapshot cannot be held yet (undo has only 256-step
      * clips until the song pool): what the snapshot holds is not that clip,
      * so restore nothing rather than write an older clip over it. */
-    for (i = 0; i < (int)count; i++)
-        if (inst->tracks[tracks[i]].clips[indices[i]].ext && !clips[i].ext) return;
+    if (undo_holds_grown(inst, clips, tracks, indices, count)) return;
     for (i = 0; i < (int)count; i++) {
         int t = (int)tracks[i], c = (int)indices[i];
         seq8_track_t *tr = &inst->tracks[t];

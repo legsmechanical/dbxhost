@@ -123,6 +123,9 @@ static int sp_track_config2(sp_ctx_t *cx) {
         rui_mark_rec(inst, tr, tidx, (int)tr->active_clip);   /* melodic vs drum view */
         return 1;
     }
+    /* A track holding a grown clip (a long song region) is not converted:
+     * conversion treats every clip as 256 steps. */
+    if (!strncmp(sub, "convert_to_", 11) && track_has_grown(inst, tidx)) return 1;
     /* Track-type conversion: translate note content AND flip pad_mode
      * atomically (single set_param, no coalescing drop). Idempotent guards
      * make a redundant push a no-op. */

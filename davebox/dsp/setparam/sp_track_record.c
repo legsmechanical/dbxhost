@@ -313,8 +313,7 @@ static int sp_track_record(sp_ctx_t *cx) {
              * for notes recorded in the upper half of a step with InQ Off. */
             {
                 uint16_t sidx = note_step(abs_tick, cl->cap, tps);
-                int16_t  off  = (int16_t)((int32_t)abs_tick
-                                          - (int32_t)sidx * tps);
+                int16_t  off  = note_step_off(abs_tick, sidx, tps, cl->cap);
                 if (sidx < (int)cl->cap) {
                     if (!cl->steps[sidx] && cl->step_note_count[sidx] > 0) {
                         int si;
