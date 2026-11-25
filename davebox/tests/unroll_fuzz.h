@@ -33,6 +33,11 @@ static void play(hx_t *h, uint32_t end, ev_t *out, int *n) {
     }
     hx_set_param(h, "transport", "stop");
     for (int i = 0; i < 64; i++) hx_render(h, 1);
+    /* echoes still queued after the stop would sound at the next play's start */
+    for (int t = 0; t < NUM_TRACKS; t++) {
+        inst->tracks[t].pfx.event_count = 0;
+        for (int l = 0; l < DRUM_LANES; l++) inst->tracks[t].drum_lane_pfx[l].event_count = 0;
+    }
 }
 static int unroll(hx_t *h, int t, int i) {
     seq8_instance_t *inst = (seq8_instance_t *)h->inst;

@@ -273,8 +273,9 @@ int main(void) {
         hx_destroy(h);
     }
     /* ---- 12. a drum lane written in ends its notes where playback did: at
-     * the note's gate or the lane's own (300 %: 36 ticks), the later ---- */
-    {
+     * the note's gate or the lane's own (300 %: 36 ticks), the later; and a
+     * Gate below 100 % (30 %) not lengthened by the one lane's own ---- */
+    for (int gt12 = 30; gt12 <= 300; gt12 += 270) {
         hx_t *h = hx_create(NULL);
         seq8_instance_t *inst = (seq8_instance_t *)h->inst;
         HX_NO_LEAD(h);
@@ -283,7 +284,8 @@ int main(void) {
         drum_lane_t *a = inst->tracks[2].drum_clips[0]->lane_p[3];
         drum_lane_t *b = dl_w(inst, inst->tracks[2].drum_clips[1], 3);
         clip_insert_note(&b->clip, 0, 6, b->midi_note, 100); clip_build_steps_from_notes(&b->clip);
-        a->pfx_params.gate_time = 300;                   /* clip 0's lane: long */
+        a->pfx_params.gate_time = gt12;                  /* clip 0's lane: long, or short */
+        b->pfx_params.gate_time = gt12 < 100 ? gt12 : 100;
         b->pfx_params.velocity_offset = -10;            /* clip 1's: its own, so the lane is written in */
         song_put_live(h, 2, 0, 0, 16, 1);
         song_put_live(h, 2, 1, 16, 16, 1);
@@ -296,8 +298,10 @@ int main(void) {
         uint32_t oa[64], ob[64];
         for (int i = 0; i < g_an; i++) if (g_a[i].kind == 3 && g_a[i].a == a->midi_note && na < 64) oa[na++] = g_a[i].tick;
         for (int i = 0; i < g_bn; i++) if (g_b[i].kind == 3 && g_b[i].a == a->midi_note && nb < 64) ob[nb++] = g_b[i].tick;
-        for (int i = 0; i < na && i < nb; i++) same &= oa[i] == ob[i];
-        HX_ASSERT(na >= 2 && oa[0] >= 36 && na == nb && same, "a drum note ends where it did (the lane's long gate)");
+        for (int i = 0; i < na && i < nb; i++) same &= oa[i] + 1 >= ob[i] && ob[i] + 1 >= oa[i];   /* (a Gate's own length is samples: within a tick) */
+        if (getenv("FL12")) { for (int i = 0; i < na; i++) printf(" a%u", oa[i]); printf("\n"); for (int i = 0; i < nb; i++) printf(" b%u", ob[i]); printf("\n"); }
+        char m12[96]; snprintf(m12, sizeof m12, "a drum note ends where it did (Gate %d %%: first off %u, flattened %u)", gt12, na ? oa[0] : 0, nb ? ob[0] : 0);
+        HX_ASSERT(na >= 2 && (gt12 < 100 || oa[0] >= 36) && na == nb && same, m12);
         HX_ASSERT(!cmp_notes(1), "...its note-ons too");
         hx_destroy(h);
     }

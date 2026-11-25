@@ -155,10 +155,10 @@ static int fl_wi_note(song_unroll_t *u, const clip_t *src, clip_t *dst, uint32_t
     const uint8_t rp = src->step_random[sidx];
     if (rp && rp < 100 && ((fx->rng >> 8) % 100u) >= rp) return 0;
     const seq8_track_t *tr = &inst->tracks[u->t];
-    uint32_t gate = compute_effective_gate_ticks(u->tps, n->gate, fl_up.note_length_mode, fx->gate_time);
+    const uint32_t gate = compute_effective_gate_ticks(u->tps, n->gate, fl_up.note_length_mode, fx->gate_time);
     /* a drum lane's note ends at its gate or the lane's own (GATE_TICKS x Gate),
      * whichever is later (drum_pfx_note_off): the one clip's lane plays it so */
-    if (inst->song.fl.drum) { const uint32_t lg = (GATE_TICKS * (uint32_t)fx->gate_time + 50u) / 100u; if (lg > gate) gate = lg; }
+
     const int vel = clamp_i((int)n->vel + fx->velocity_offset, 1, 127);
     const int sa = inst->scale_aware && (tr->pad_mode == PAD_MODE_MELODIC_SCALE || tr->pad_mode == PAD_MODE_CONDUCT);
     uint8_t gen[MAX_GEN_NOTES];
@@ -166,6 +166,7 @@ static int fl_wi_note(song_unroll_t *u, const clip_t *src, clip_t *dst, uint32_t
     const uint32_t r = src->step_ratchet[sidx] < 2 ? 1u : src->step_ratchet[sidx];
     const uint32_t sub = r > 1 ? u->tps / r : 0;
     uint32_t g = r > 1 ? (sub ? sub : 1u) : gate;
+    if (inst->song.fl.drum) { const uint32_t lg = (GATE_TICKS * (uint32_t)fx->gate_time + 50u) / 100u; if (lg > g) g = lg; }   /* a ratchet's hit too */
     if (g > 65535u) g = 65535u;
     const uint32_t end = u->xo + u->R;
     int made = 0;
@@ -284,6 +285,10 @@ static void fl_write(song_flat_t *f, clip_t *d, uint32_t t, uint32_t g, uint8_t 
     f->made++;
     if (!d) return;
     if (g < 1) g = 1;
+    /* a drum lane written in plays at its regions' lowest Gate (f->ugt), so
+     * its own floor never lengthens a note: the gate stored is what that
+     * Gate scales back to the length it sounded (each region's floor is in it) */
+    if (f->drum && f->ugt && f->ugt != 100) { const uint32_t n = g * 100u > 50u ? g * 100u - 50u : 0u; g = (n + f->ugt - 1u) / f->ugt; if (g < 1) g = 1; }
     if (g > 65535u) g = 65535u;
     (void)clip_insert_note(d, t, (uint16_t)g, p, v);
 }
@@ -494,7 +499,9 @@ static int fl_walk(seq8_instance_t *inst, const clip_t *T, clip_t *d) {
                 if (!(f->p2 < f->hn && T->notes[fl_ix[f->p2]].tick < f->rend)) break;
                 if (b++ >= 1024) return 0;
                 const uint32_t nt = T->notes[fl_ix[f->p2]].tick;
-                if (fl_evn && fl_evq[0].key / 2u <= nt) {   /* (the queue fires before the tick's notes) */
+                /* the queue fires before the tick's notes on a melodic track; a
+                 * drum lane strikes first, its Retrig dropping an echo due then */
+                if (fl_evn && (f->drum && fl_fx.delay_retrig ? fl_evq[0].key / 2u < nt : fl_evq[0].key / 2u <= nt)) {
                     const fl_ev_t e = fl_ev_pop();
                     fl_out(f, d, e.key / 2u, e.gate, e.pitch, e.vel);
                     continue;
@@ -502,7 +509,7 @@ static int fl_walk(seq8_instance_t *inst, const clip_t *T, clip_t *d) {
                 const note_t *n = &T->notes[fl_ix[f->p2]];
                 /* this region's Retrig, as a source strikes (once: its copies on
                  * this tick are the same strike) */
-                if (fl_fx.delay_retrig && !(nt == fl_last_t && n->pad[1] == fl_last_k)) fl_echo_drop(f, d, nt);
+                if (fl_fx.delay_retrig && (f->drum || !(nt == fl_last_t && n->pad[1] == fl_last_k))) fl_echo_drop(f, d, nt);
                 fl_last_t = nt; fl_last_k = n->pad[1];
                 fl_src_on(f, d, n->tick, n->pad[1], n->pitch, n->vel, n->gate);
                 fl_echoes(inst, f, d, T, f->p2, 0);
@@ -1058,8 +1065,10 @@ static void fl_unit_settings(seq8_instance_t *inst, int k, int walked) {
         drum_lane_t *dl = tr->drum_clips[c]->lane_p[f->ulane[f->ui]];
         const drum_lane_t *sl = fl_dlane(inst, i0);
         dl->midi_note = f->unote[f->ui];
-        if (f->wi || walked || !sl) drum_pfx_params_init(&dl->pfx_params);
-        else dl->pfx_params = sl->pfx_params;
+        if (f->wi || walked || !sl) {
+            drum_pfx_params_init(&dl->pfx_params);
+            if (walked && f->ugt) dl->pfx_params.gate_time = f->ugt;
+        } else dl->pfx_params = sl->pfx_params;
         dst = &dl->clip;
     } else {
         const clip_t *c0 = fl_usrc(inst, i0);
@@ -1089,7 +1098,7 @@ static void fl_unit_settings(seq8_instance_t *inst, int k, int walked) {
  * Past the last: the rows are settled (FL_UDONE). 0 = abandoned. */
 static int fl_unit_begin(seq8_instance_t *inst) {
     song_flat_t *f = &inst->song.fl;
-    f->wi = 0; f->ord = 0; f->notes = 0; f->cap = 0; f->fcap = 0;
+    f->wi = 0; f->ord = 0; f->notes = 0; f->cap = 0; f->fcap = 0; f->ugt = 0;
     f->ri = 0; f->rin = 0;
     if (f->ui >= f->un) { f->phase = FL_UDONE; return 1; }
     const clip_t *c0 = NULL;
@@ -1099,6 +1108,12 @@ static int fl_unit_begin(seq8_instance_t *inst) {
     f->wi = !fl_same(inst) || f->len_out > CLIP_CAP_MAX;
     if (f->wi && !fl_wi_setup(inst)) return 0;
     f->anywi |= f->wi;
+    if (f->drum && f->wi) {
+        f->uwi |= 1u << f->ui;
+        f->ugt = 100;                             /* the lowest Gate of the regions' lanes of the unit */
+        clip_pfx_params_t p;
+        for (int i = 0; i < f->rn; i++) if (fl_usrc(inst, i)) { fl_upfx(inst, i, &p); if (p.gate_time >= 1 && p.gate_time < f->ugt) f->ugt = (uint8_t)p.gate_time; }
+    }
     f->phase = FL_COUNT;
     return 1;
 }
@@ -1164,6 +1179,7 @@ static int song_flatten_run(seq8_instance_t *inst, const song_job_t *j) {
                 }
             }
         }
+        if (f->drum && !f->un) { fl_abandon(inst, SONG_JOB_EMPTY); return 1; }   /* no lane plays anything */
         f->sig = fl_sig(inst, f->t);
         f->ui = 0;
         if (!fl_unit_begin(inst)) return 1;
@@ -1181,6 +1197,12 @@ static int song_flatten_run(seq8_instance_t *inst, const song_job_t *j) {
             if (u->rcross) {                      /* a ratchet live would play past where its region stopped: written in */
                 if (!fl_wi_setup(inst)) return 1;
                 f->anywi = 1;
+                if (f->drum) {
+                    f->uwi |= 1u << f->ui;
+                    f->ugt = 100;
+                    clip_pfx_params_t p;
+                    for (int i = 0; i < f->rn; i++) if (fl_usrc(inst, i)) { fl_upfx(inst, i, &p); if (p.gate_time >= 1 && p.gate_time < f->ugt) f->ugt = (uint8_t)p.gate_time; }
+                }
                 f->ri = 0; f->rin = 0; f->notes = 0;
                 return 0;
             }
@@ -1416,6 +1438,26 @@ static int song_flatten_run(seq8_instance_t *inst, const song_job_t *j) {
                     for (int q = 0; q < tr->pfx.event_count; q++)
                         if (!(tr->pfx.events[q].flags & PFX_EV_ECHO)) tr->pfx.events[k++] = tr->pfx.events[q];
                     tr->pfx.event_count = k;
+                }
+                if (f->drum && f->uwi && tr->drum_clips[tr->active_clip]) {
+                    /* a written-in lane's echoes are notes now: those the playing
+                     * region's lanes of its note still have queued go (its note-offs
+                     * stay, and what a swing parked) */
+                    const drum_clip_t *odc = tr->drum_clips[tr->active_clip];
+                    for (int l = 0; l < DRUM_LANES; l++) {
+                        if (!dl_owned(odc, l)) continue;
+                        int wi = 0;
+                        for (int k2 = 0; k2 < f->un; k2++) wi |= ((f->uwi >> k2) & 1u) && f->unote[k2] == dl_r(odc, l)->midi_note;
+                        if (!wi) continue;
+                        drum_pfx_t *px = &tr->drum_lane_pfx[l];
+                        int k = 0;
+                        for (int q = 0; q < px->event_count; q++) {
+                            const pfx_event_t *ev = &px->events[q];
+                            if ((ev->msg[0] & 0xF0) == 0x90 && ev->msg[2] && !(ev->flags & PFX_EV_BYPASS_SWING)) continue;
+                            px->events[k++] = *ev;
+                        }
+                        px->event_count = k;
+                    }
                 }
                 track_launch_at(inst, t, CLIP_HID0 + f->dst_row, el);
                 s->cur[t] = 0; s->cur_row[t] = f->dst_row; s->cur_start[t] = r.start;

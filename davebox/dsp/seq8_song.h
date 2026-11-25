@@ -141,7 +141,9 @@ typedef struct {
     /* what is walked: a melodic track's clips, one unit; a drum track's lanes,
      * one unit per note any region's lanes play (each region's lane of that
      * note, wherever it sits), written to lane ulane of the one clip */
-    uint8_t  drum, un, ui, dcset, anywi;           /* (dcset: bit 0 the first row's drum clip ready, bit 1 the second's) */
+    uint8_t  drum, un, ui, dcset, anywi;
+    uint8_t  ugt;                           /* a drum lane written in: the lowest Gate of its regions' lanes (its own) */
+    uint32_t uwi;                           /* drum units written in (bit per unit) */           /* (dcset: bit 0 the first row's drum clip ready, bit 1 the second's) */
     uint8_t  unote[32], ulane[32], uocc[32];   /* (uocc: the note's n-th lane in a region: two lanes may play one note) */
     uint32_t hn, hi, he;                    /* the sort: notes, build index, end */
     uint32_t p2, tk, rend, made, fcap;      /* the walk: the next note, the tick, the region's end; notes made; their row's size */
