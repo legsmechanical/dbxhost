@@ -52,7 +52,7 @@ static void convert_track_melodic_to_drum(seq8_instance_t *inst, int t) {
         drum_clip_t *dc = tr->drum_clips[c];
 
         /* Clean slate for this clip's lanes. */
-        drum_lanes_init(dc);   /* every lane to its defaults */
+        drum_lanes_init(inst, dc);   /* every lane to its defaults */
 
         if (src->note_count == 0) { clip_init(src); continue; }
 
@@ -206,7 +206,7 @@ static void convert_track_drum_to_melodic(seq8_instance_t *inst, int t) {
         if (dst->note_count > 0) clip_build_steps_from_notes(dst);
 
         /* Clear drum lanes for a clean future re-flip. */
-        drum_lanes_init(dc);   /* every lane to its defaults */
+        drum_lanes_init(inst, dc);   /* every lane to its defaults */
     }
 
     tr->pad_mode = PAD_MODE_MELODIC_SCALE;
@@ -214,7 +214,7 @@ static void convert_track_drum_to_melodic(seq8_instance_t *inst, int t) {
     /* Clear drum clips (leaving drum mode). Clear-and-keep, NOT free: the
      * remote-UI snapshot may be reading them concurrently on a host worker
      * thread (monotonic allocation — see drum_clips_free in seq8.c). */
-    drum_clips_reset(tr);
+    drum_clips_reset(inst, tr);
 
     /* Reset drum-only track state (no melodic equivalent). */
     tr->drum_lane_mute = 0;
@@ -454,7 +454,7 @@ static void flat_begin(seq8_instance_t *inst, int t) {
         silence_track_notes_v2(inst, tr);
         for (c = 0; c < NUM_CLIPS; c++) {
             drum_clip_t *keep = tr->drum_clips[c];
-            drum_lanes_init(inst->flat_drum[c]);
+            drum_lanes_init(inst, inst->flat_drum[c]);
             tr->drum_clips[c] = inst->flat_drum[c];
             inst->flat_drum[c] = keep;
         }

@@ -2112,7 +2112,7 @@ static void seq8_load_state(seq8_instance_t *inst) {
         if (_ctr->pad_mode != PAD_MODE_CONDUCT) {
             /* Clear-and-keep, NOT free (snapshot may read concurrently —
              * monotonic allocation, see drum_clips_free in seq8.c). */
-            if (_ctr->pad_mode == PAD_MODE_DRUM) drum_clips_reset(_ctr);
+            if (_ctr->pad_mode == PAD_MODE_DRUM) drum_clips_reset(inst, _ctr);
             /* a file that called it Audio or Slicer asked the loader for
              * samples a Conductor never plays or saves */
             if (pad_mode_sampled(_ctr->pad_mode)) au_track_release(inst, inst->conductor_track);

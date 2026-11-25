@@ -703,7 +703,7 @@ static int capture_write_take(seq8_instance_t *inst, int tidx, int clip,
         mcl->ticks_per_step = tps;
     } else if (tr->drum_clips[clip]) {
         int l;
-        drum_clip_clips_init(tr->drum_clips[clip]);
+        drum_clip_clips_init(inst, tr->drum_clips[clip]);
         for (l = 0; l < DRUM_LANES; l++) {
             drum_lane_t *wl;
             if (!dl_owned(tr->drum_clips[clip], l) && tps == TICKS_PER_STEP) continue;

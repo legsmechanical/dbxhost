@@ -144,7 +144,7 @@ static int sp_globals_edit(sp_ctx_t *cx) {
                 if (ddst) {
                     for (l = 0; l < DRUM_LANES; l++)
                         pfx_note_off_imm(inst, &inst->tracks[t], dl_r(ddst, l)->midi_note);
-                    drum_clip_clips_init(ddst);
+                    drum_clip_clips_init(inst, ddst);
                 }
                 continue;
             }
@@ -152,7 +152,7 @@ static int sp_globals_edit(sp_ctx_t *cx) {
                 ddst = drum_clip_new();
                 if (!ddst) continue;
                 inst->tracks[t].drum_clips[dstRow] = ddst;
-                drum_lanes_init(ddst);   /* every lane to its defaults */
+                drum_lanes_init(inst, ddst);   /* every lane to its defaults */
             }
             for (l = 0; l < DRUM_LANES; l++)
                 drum_lane_copy_into(inst, ddst, l, dsrc, l, 0);
@@ -292,20 +292,20 @@ static int sp_globals_edit(sp_ctx_t *cx) {
                 /* Nothing to copy; re-init dst lanes (still drum mode) */
                 for (l = 0; l < DRUM_LANES; l++)
                     pfx_note_off_imm(inst, tr, dl_r(ddst, l)->midi_note);
-                drum_clip_clips_init(ddst);
+                drum_clip_clips_init(inst, ddst);
                 continue;
             }
             if (!ddst) {
                 ddst = drum_clip_new();
                 if (!ddst) continue;
                 tr->drum_clips[dstRow] = ddst;
-                drum_lanes_init(ddst);   /* every lane to its defaults */
+                drum_lanes_init(inst, ddst);   /* every lane to its defaults */
             }
             for (l = 0; l < DRUM_LANES; l++) {
                 drum_lane_copy_into(inst, ddst, l, dsrc, l, 0);
                 pfx_note_off_imm(inst, tr, dl_r(dsrc, l)->midi_note);
             }
-            drum_clip_clips_init(dsrc);   /* the source's clips cleared, effects and pitch kept */
+            drum_clip_clips_init(inst, dsrc);   /* the source's clips cleared, effects and pitch kept */
         }
         rui_touch(inst);   /* row cut spans all tracks (copy + clear) — full re-sync */
         inst->state_dirty = 1;
@@ -451,7 +451,7 @@ static int sp_globals_edit(sp_ctx_t *cx) {
             if (!dc) continue;
             for (l = 0; l < DRUM_LANES; l++)
                 pfx_note_off_imm(inst, tr, dl_r(dc, l)->midi_note);
-            drum_clip_clips_init(dc);   /* clips cleared; effects and pitch kept */
+            drum_clip_clips_init(inst, dc);   /* clips cleared; effects and pitch kept */
         }
         /* Clears rowIdx across ALL NUM_TRACKS tracks unconditionally --
          * spans every track, so a full re-sync is simplest/correct here. */
@@ -475,7 +475,7 @@ static int sp_globals_edit(sp_ctx_t *cx) {
                 dc = drum_clip_new();
                 if (!dc) return 1;
                 inst->tracks[t].drum_clips[c] = dc;
-                drum_lanes_init(dc);   /* every lane to its defaults */
+                drum_lanes_init(inst, dc);   /* every lane to its defaults */
             }
             /* Capture redo */
             for (i = 0; i < DRUM_LANES; i++) {
@@ -648,7 +648,7 @@ static int sp_globals_edit(sp_ctx_t *cx) {
                 dc = drum_clip_new();
                 if (!dc) return 1;
                 inst->tracks[t].drum_clips[c] = dc;
-                drum_lanes_init(dc);   /* every lane to its defaults */
+                drum_lanes_init(inst, dc);   /* every lane to its defaults */
             }
             /* Capture new undo */
             for (i = 0; i < DRUM_LANES; i++) {

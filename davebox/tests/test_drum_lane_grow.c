@@ -1,0 +1,136 @@
+/* tests/test_drum_lane_grow.c — a drum lane grows past 256 steps, as a
+ * melodic clip does: the SPI thread asks, the feeder makes the block, the SPI
+ * thread adopts it. Checked:
+ *   - a lane grows, keeps what it held, and is counted against the budget
+ *   - every path that resets or recycles a lane lets its block go: a lane
+ *     clear, a drum clip reset, a lane reset key, a song row released (the
+ *     lane block recycled), a new project
+ *   - an answer for a lane let go before it arrived is not adopted (nor by
+ *     the next owner of a recycled block)
+ *   - an unowned lane is never grown
+ *   - the Undo blocks are sized for a grown lane, and go with the last one
+ *   - a track with a grown lane counts as grown (conversion refuses it) */
+#include "harness.h"
+
+static size_t bytes(void) { return __atomic_load_n(&g_cb_bytes, __ATOMIC_RELAXED); }
+/* drum track 2, clip 0, lane 5 owned, a note at step 3 */
+static drum_lane_t *setup(hx_t *h) {
+    seq8_instance_t *inst = (seq8_instance_t *)h->inst;
+    hx_set_param(h, "t2_l5_note_add", "72 100 12");   /* makes track 3 a drum track, owns lane 5 */
+    drum_clip_t *dc = inst->tracks[2].drum_clips[0];
+    HX_ASSERT(dc && dl_owned(dc, 5), "control: lane 5 owned");
+    return dc->lane_p[5];
+}
+static void grow(hx_t *h, int t, int c, int l, uint32_t cap) {
+    seq8_instance_t *inst = (seq8_instance_t *)h->inst;
+    HX_ASSERT(lane_grow_request(inst, t, c, l, cap), "asked");
+    hx_render(h, 3);
+}
+
+int main(void) {
+    /* ---- grows, keeps its note, counted ---- */
+    {
+        hx_t *h = hx_create(NULL);
+        seq8_instance_t *inst = (seq8_instance_t *)h->inst;
+        drum_lane_t *dl = setup(h);
+        const size_t b0 = bytes();
+        grow(h, 2, 0, 5, 1024);
+        HX_ASSERT(dl->clip.ext && dl->clip.cap == 1024 && clip_bound_ok(&dl->clip), "lane 5 grew to 1,024 steps");
+        HX_ASSERT(dl->clip.note_count == 1 && dl->clip.steps[3], "...keeping its note");
+        HX_ASSERT(bytes() > b0, "...counted against the budget");
+        HX_ASSERT(track_has_grown(inst, 2), "the track counts as grown");
+        hx_set_param(h, "t2_convert_to_melodic", "1");
+        HX_ASSERT(inst->tracks[2].pad_mode == PAD_MODE_DRUM && dl->clip.ext, "conversion is refused, the lane kept");
+        for (int i = 0; i < 40; i++) hx_render(h, 1);
+        HX_ASSERT(inst->ub_blk[0] && inst->ub_cap[0] >= 1024, "the Undo blocks are sized for the grown lane");
+        /* a step past 256 */
+        dl->clip.length = 1024;
+        clip_insert_note(&dl->clip, 900u * dl->clip.ticks_per_step, 12, dl->midi_note, 100);
+        clip_build_steps_from_notes(&dl->clip);
+        HX_ASSERT(dl->clip.steps[900], "a note at step 900");
+        /* ---- the lane reset key lets the block go; the Undo blocks with it ---- */
+        hx_set_param(h, "t2_l5_hard_reset", "1");
+        hx_render(h, 40);
+        HX_ASSERT(!dl->clip.ext && dl->clip.cap == SEQ_STEPS && clip_bound_ok(&dl->clip), "reset: back on its grid");
+        HX_ASSERT(!inst->ub_blk[0] && !inst->ub_blk[1], "the last grown lane gone: the Undo blocks too");
+        HX_ASSERT(bytes() <= b0, "every byte back");
+        hx_destroy(h);
+    }
+
+    /* ---- each reset path lets the block go ---- */
+    /* (a CLEAR keeps a grown block, as a melodic clear does; a RESET lets it go) */
+    const char *keys[][2] = { { "t2_c0_drum_reset", "1" }, { "t2_l5_hard_reset", "1" } };
+    for (int k = 0; k < 2; k++) {
+        hx_t *h = hx_create(NULL);
+        drum_lane_t *dl = setup(h);
+        grow(h, 2, 0, 5, 512);
+        HX_ASSERT(dl->clip.ext, "control: grown");
+        hx_set_param(h, keys[k][0], keys[k][1]);
+        hx_render(h, 2);
+        char m[96]; snprintf(m, sizeof m, "%s: the lane let its block go", keys[k][0]);
+        HX_ASSERT(!dl->clip.ext && clip_bound_ok(&dl->clip), m);
+        hx_destroy(h);
+    }
+
+    /* ---- a new project lets every grown lane go ---- */
+    {
+        hx_t *h = hx_create(NULL);
+        drum_lane_t *dl = setup(h);
+        grow(h, 2, 0, 5, 512);
+        HX_ASSERT(dl->clip.ext, "control: grown");
+        hx_set_param(h, "state_load", "0b0b0b0b-0000-4000-8000-00000000c0de");
+        hx_render(h, 2);
+        HX_ASSERT(!dl->clip.ext && clip_bound_ok(&dl->clip), "a new project: the lane on its grid");
+        hx_destroy(h);
+    }
+
+    /* ---- an answer for a lane let go meanwhile is not adopted ---- */
+    {
+        hx_t *h = hx_create(NULL);
+        seq8_instance_t *inst = (seq8_instance_t *)h->inst;
+        drum_lane_t *dl = setup(h);
+        const size_t b0 = bytes();
+        HX_ASSERT(lane_grow_request(inst, 2, 0, 5, 1024), "asked");
+        hx_set_param(h, "t2_l5_hard_reset", "1");          /* let go before the answer */
+        hx_render(h, 40);
+        HX_ASSERT(!dl->clip.ext && bytes() <= b0, "the late block was given back, not adopted");
+        hx_destroy(h);
+    }
+
+    /* ---- a song row released recycles its lanes: blocks go, no stale adoption ---- */
+    {
+        hx_t *h = hx_create(NULL);
+        seq8_instance_t *inst = (seq8_instance_t *)h->inst;
+        setup(h);
+        hx_set_param(h, "song_put", "2 0 0 16 1");
+        for (int i = 0; i < 20; i++) hx_render(h, 1);
+        HX_ASSERT(inst->song.rg_n[2] == 1, "control: placed");
+        const int c = CLIP_HID0 + inst->song.rg[2][0].row;
+        drum_clip_t *dc = inst->tracks[2].drum_clips[c];
+        HX_ASSERT(dc && dl_owned(dc, 5), "control: the region's lane 5 owned");
+        drum_lane_t *rl = dc->lane_p[5];
+        grow(h, 2, c, 5, 2048);
+        HX_ASSERT(rl->clip.ext && rl->clip.cap == 2048, "the region's lane grew");
+        HX_ASSERT(lane_grow_request(inst, 2, c, 5, 4096), "a further growth asked for");
+        hx_set_param(h, "song_rgdel", "2 0");        /* the row goes: its lane block back on the free stack */
+        HX_ASSERT(!rl->clip.ext, "released: the lane is on its grid");
+        hx_set_param(h, "t2_l9_note_add", "0 100 12");   /* a new owner may take the recycled block */
+        for (int i = 0; i < 40; i++) hx_render(h, 1);
+        drum_clip_t *d0 = inst->tracks[2].drum_clips[0];
+        HX_ASSERT(!rl->clip.ext && (!dl_owned(d0, 9) || !d0->lane_p[9]->clip.ext), "the late answer was adopted by nobody");
+        hx_destroy(h);
+    }
+
+    /* ---- an unowned lane is never grown ---- */
+    {
+        hx_t *h = hx_create(NULL);
+        seq8_instance_t *inst = (seq8_instance_t *)h->inst;
+        setup(h);
+        HX_ASSERT(!lane_grow_request(inst, 2, 0, 6, 512), "lane 6 is not owned: refused");
+        hx_destroy(h);
+    }
+
+    printf("PASS: drum lane grow (grows and keeps, counted, Undo blocks sized; every reset and recycle lets "
+           "go; a late answer is not adopted; unowned lanes refused; conversion refused)\n");
+    return 0;
+}

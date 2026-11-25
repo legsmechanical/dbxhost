@@ -1095,7 +1095,8 @@ typedef struct {
  * SPI thread). Running out OOM-kills rather than failing, so this is the guard;
  * 96 MB is ~3 % of what is free. */
 #define CLIP_POOL_BYTES     ((size_t)96 << 20)
-#define CB_REL_RING         2048              /* >= every clip slot (8 x 81) + every lane (640) + answers */
+#define CB_REL_RING         4096              /* >= every clip slot (8 x 81) + every automation lane (640) + the
+                                              * grown drum lanes the budget allows + answers */
 /* A block let go is unmapped this many feeder passes later (~100 ms), not at
  * once: the remote-UI snapshot reads clips on a host thread of its own. */
 #define CB_GRACE_PASSES     25
@@ -1477,7 +1478,11 @@ typedef struct {
     clip_t  clip;             /* full clip_t — notes[], step arrays, length, tps */
     drum_pfx_params_t pfx_params; /* per-lane drum pfx storage (replaces clip.pfx_params for drum) */
     uint8_t midi_note;        /* base pitch written into every note at step-entry/record time */
-    uint8_t _pad[3];
+    /* Growth past 256 steps (a long song region), as a melodic clip grows:
+     * cb_gen bumps whenever the lane lets its block go or is recycled, so an
+     * answer asked for before is dropped; cb_pending / cb_refused as the
+     * clip slot's. SPI thread. */
+    uint8_t cb_gen, cb_pending, cb_refused;
 } drum_lane_t;
 
 /* A drum clip is a container of 32 independent monophonic lanes. It appears and
@@ -2828,9 +2833,9 @@ typedef struct {
     /* Clip blocks (a grown clip's storage), made on the feeder thread. The
      * SPI thread asks (cb_req), the feeder answers (cb_done); a block the SPI
      * thread has let go of waits in cb_rel for the feeder to free it. */
-    struct { uint8_t t, c, gen; uint16_t cap; } cb_req[16];
+    struct { uint8_t t, c, gen, l; uint16_t cap; void *lp; } cb_req[16];   /* l: a drum lane (lp), CB_NO_LANE = the clip */
     uint32_t    cb_req_head, cb_req_tail;
-    struct { uint8_t t, c, gen, fresh, ok; uint16_t cap; void *blk; } cb_done[16];
+    struct { uint8_t t, c, gen, fresh, ok, l; uint16_t cap; void *blk; void *lp; } cb_done[16];
     uint8_t     cb_pending[NUM_TRACKS][CLIP_SLOTS];  /* a growth asked for, not answered yet */
     uint8_t     cb_refused[NUM_TRACKS][CLIP_SLOTS];  /* the last growth asked for was refused */
     uint8_t     cb_gen[NUM_TRACKS][CLIP_SLOTS];   /* bumped when a clip lets its block go:
@@ -3414,6 +3419,7 @@ static void pa_grow_apply(seq8_instance_t *inst);     /* ...and the SPI thread *
 
 /* SPI thread: ask for clip (t,c) to hold `cap` steps. It grows a few blocks
  * later (clip_grow_apply). 0 = a bad size or too many requests waiting. */
+#define CB_NO_LANE 0xFF
 static int clip_grow_request(seq8_instance_t *inst, int t, int c, uint32_t cap) {
     if (t < 0 || t >= NUM_TRACKS || !clip_idx_ok(c) || cap <= SEQ_STEPS || cap % SEQ_STEPS || cap > CLIP_CAP_MAX) return 0;
     uint32_t h = inst->cb_req_head;
@@ -3421,6 +3427,7 @@ static int clip_grow_request(seq8_instance_t *inst, int t, int c, uint32_t cap) 
     inst->cb_req[h % 16].t = (uint8_t)t; inst->cb_req[h % 16].c = (uint8_t)c;
     inst->cb_req[h % 16].cap = (uint16_t)cap;
     inst->cb_req[h % 16].gen = inst->cb_gen[t][c];
+    inst->cb_req[h % 16].l = CB_NO_LANE; inst->cb_req[h % 16].lp = NULL;
     inst->cb_pending[t][c] = 1;
     inst->cb_refused[t][c] = 0;
     __atomic_store_n(&inst->cb_req_head, h + 1, __ATOMIC_RELEASE);
@@ -3448,6 +3455,19 @@ static int cb_rel_push(seq8_instance_t *inst, void *blk) {
 }
 
 static void undo_blocks_drop(seq8_instance_t *inst);
+/* Is any clip or drum lane grown? (A lane is grown only while owned.) */
+static int cb_any_grown(const seq8_instance_t *inst) {
+    for (int t = 0; t < NUM_TRACKS; t++)
+        for (int c = 0; c < CLIP_SLOTS; c++) {
+            if (!clip_idx_ok(c) || !hid_row_inited(inst, c)) continue;
+            if (inst->tracks[t].clips[c].ext) return 1;
+            const drum_clip_t *dc = inst->tracks[t].drum_clips[c];
+            if (!dc) continue;
+            for (int l = 0; l < DRUM_LANES; l++)
+                if (((dc->real_mask >> l) & 1u) && dc->lane_p[l]->clip.ext) return 1;
+        }
+    return 0;
+}
 static int clip_release_request(seq8_instance_t *inst, int t, int c) {
     if (t < 0 || t >= NUM_TRACKS || !clip_idx_ok(c)) return 0;
     clip_t *cl = &inst->tracks[t].clips[c];
@@ -3457,13 +3477,43 @@ static int clip_release_request(seq8_instance_t *inst, int t, int c) {
     if (inst->cb_rel_head - __atomic_load_n(&inst->cb_rel_tail, __ATOMIC_ACQUIRE) >= CB_REL_RING) return 0;
     cb_rel_push(inst, clip_leave_block(cl));
     {   /* the last grown clip gone: the Undo blocks can go too */
-        int any = 0;
-        for (int tt = 0; tt < NUM_TRACKS && !any; tt++)
-            for (int cc = 0; cc < CLIP_SLOTS && !any; cc++)
-                if (clip_idx_ok(cc) && hid_row_inited(inst, cc) && inst->tracks[tt].clips[cc].ext) any = 1;
-        if (!any && (inst->ub_blk[0] || inst->ub_blk[1])) undo_blocks_drop(inst);
+        if (!cb_any_grown(inst) && (inst->ub_blk[0] || inst->ub_blk[1])) undo_blocks_drop(inst);
     }
     return 1;
+}
+
+/* SPI thread: drum lane l of clip (t,c) to hold `cap` steps, grown by the
+ * feeder as a clip is. The lane must be owned (dl_w). 0 = bad size / queue full. */
+static int lane_grow_request(seq8_instance_t *inst, int t, int c, int l, uint32_t cap) {
+    if (t < 0 || t >= NUM_TRACKS || !clip_idx_ok(c) || l < 0 || l >= DRUM_LANES
+        || cap <= SEQ_STEPS || cap % SEQ_STEPS || cap > CLIP_CAP_MAX) return 0;
+    drum_clip_t *dc = inst->tracks[t].drum_clips[c];
+    if (!dc || !((dc->real_mask >> l) & 1u)) return 0;
+    drum_lane_t *dl = dc->lane_p[l];
+    uint32_t h = inst->cb_req_head;
+    if (h - __atomic_load_n(&inst->cb_req_tail, __ATOMIC_ACQUIRE) >= 16) return 0;
+    inst->cb_req[h % 16].t = (uint8_t)t; inst->cb_req[h % 16].c = (uint8_t)c;
+    inst->cb_req[h % 16].cap = (uint16_t)cap;
+    inst->cb_req[h % 16].gen = dl->cb_gen;
+    inst->cb_req[h % 16].l = (uint8_t)l; inst->cb_req[h % 16].lp = dl;
+    dl->cb_pending = 1;
+    dl->cb_refused = 0;
+    __atomic_store_n(&inst->cb_req_head, h + 1, __ATOMIC_RELEASE);
+    return 1;
+}
+
+/* SPI thread: a drum lane lets go of its block (it is being reset, cleared,
+ * recycled or freed): back onto its grid at once, the block queued for the
+ * feeder, and any growth asked for before is not wanted now. Every path that
+ * re-initialises or recycles an owned lane calls this first. */
+static void lane_release(seq8_instance_t *inst, drum_lane_t *dl) {
+    if (!dl) return;
+    dl->cb_gen++;
+    dl->cb_pending = 0;
+    dl->cb_refused = 0;
+    if (!dl->clip.ext) return;
+    cb_rel_push(inst, clip_leave_block(&dl->clip));
+    if (!cb_any_grown(inst) && (inst->ub_blk[0] || inst->ub_blk[1])) undo_blocks_drop(inst);
 }
 
 /* FEEDER: answer the requests and free what was let go. The save worker runs
@@ -3484,9 +3534,12 @@ static void cb_service(seq8_instance_t *inst) {
         if (t == __atomic_load_n(&inst->cb_req_head, __ATOMIC_ACQUIRE)) break;
         uint32_t dh = inst->cb_done_head;
         if (dh - __atomic_load_n(&inst->cb_done_tail, __ATOMIC_ACQUIRE) >= 16) break;   /* next time */
-        const int tr = inst->cb_req[t % 16].t, c = inst->cb_req[t % 16].c;
+        const int tr = inst->cb_req[t % 16].t, c = inst->cb_req[t % 16].c, l = inst->cb_req[t % 16].l;
         const uint32_t cap = inst->cb_req[t % 16].cap;
-        void *blk = __atomic_load_n(&inst->tracks[tr].clips[c].ext, __ATOMIC_ACQUIRE);
+        /* a lane's memory is never freed while the instance lives: reading a
+         * lane recycled since is safe, and its answer is dropped (cb_gen) */
+        drum_lane_t *lp = (drum_lane_t *)inst->cb_req[t % 16].lp;
+        void *blk = __atomic_load_n(l == CB_NO_LANE ? &inst->tracks[tr].clips[c].ext : &lp->clip.ext, __ATOMIC_ACQUIRE);
         int fresh = 0, ok;
         if (!blk) { blk = cb_reserve(); fresh = 1; }
         ok = blk && cb_commit(blk, cap);
@@ -3495,6 +3548,7 @@ static void cb_service(seq8_instance_t *inst) {
         inst->cb_done[dh % 16].cap = (uint16_t)cap; inst->cb_done[dh % 16].blk = blk;
         inst->cb_done[dh % 16].fresh = (uint8_t)fresh; inst->cb_done[dh % 16].ok = (uint8_t)ok;
         inst->cb_done[dh % 16].gen = inst->cb_req[t % 16].gen;
+        inst->cb_done[dh % 16].l = (uint8_t)l; inst->cb_done[dh % 16].lp = lp;
         __atomic_store_n(&inst->cb_done_head, dh + 1, __ATOMIC_RELEASE);
         __atomic_store_n(&inst->cb_req_tail, t + 1, __ATOMIC_RELEASE);
     }
@@ -3514,9 +3568,18 @@ static void cb_service(seq8_instance_t *inst) {
             for (int c = 0; c < CLIP_SLOTS; c++) {
                 if (!clip_idx_ok(c) || !hid_row_inited(inst, c)) continue;
                 const clip_t *x = &inst->tracks[tr].clips[c];
-                if (!__atomic_load_n(&x->ext, __ATOMIC_ACQUIRE)) continue;
-                uint32_t cap = __atomic_load_n(&x->cap, __ATOMIC_RELAXED);
-                if (cap > want) want = cap;
+                if (__atomic_load_n(&x->ext, __ATOMIC_ACQUIRE)) {
+                    uint32_t cap = __atomic_load_n(&x->cap, __ATOMIC_RELAXED);
+                    if (cap > want) want = cap;
+                }
+                const drum_clip_t *dc = __atomic_load_n(&inst->tracks[tr].drum_clips[c], __ATOMIC_ACQUIRE);
+                if (!dc) continue;
+                for (int l = 0; l < DRUM_LANES; l++) {
+                    const drum_lane_t *dl = __atomic_load_n(&dc->lane_p[l], __ATOMIC_ACQUIRE);
+                    if (!dl || !__atomic_load_n(&dl->clip.ext, __ATOMIC_ACQUIRE)) continue;
+                    uint32_t cap = __atomic_load_n(&dl->clip.cap, __ATOMIC_RELAXED);
+                    if (cap > want) want = cap;
+                }
             }
         for (int i = 0; i < 2 && want > SEQ_STEPS && cb_retry_ok(&g_memo_ub); i++) {
             if (__atomic_load_n(&inst->ub_cap[i], __ATOMIC_RELAXED) >= want) continue;
@@ -3591,16 +3654,32 @@ static void clip_grow_apply(seq8_instance_t *inst) {
         const uint32_t cap = inst->cb_done[t % 16].cap;
         void *blk = inst->cb_done[t % 16].blk;
         const int fresh = inst->cb_done[t % 16].fresh, ok = inst->cb_done[t % 16].ok;
-        const int current = inst->cb_done[t % 16].gen == inst->cb_gen[tr][c];
-        clip_t *cl = &inst->tracks[tr].clips[c];
-        inst->cb_pending[tr][c] = 0;
-        if (!ok && current) inst->cb_refused[tr][c] = 1;
+        const int l = inst->cb_done[t % 16].l;
+        drum_lane_t *lp = (drum_lane_t *)inst->cb_done[t % 16].lp;
+        int current;
+        clip_t *cl;
+        if (l == CB_NO_LANE) {
+            current = inst->cb_done[t % 16].gen == inst->cb_gen[tr][c];
+            cl = &inst->tracks[tr].clips[c];
+            inst->cb_pending[tr][c] = 0;
+            if (!ok && current) inst->cb_refused[tr][c] = 1;
+        } else {
+            /* the same lane, still owned by the same container, not let go since */
+            const drum_clip_t *dc = hid_row_inited(inst, c) ? inst->tracks[tr].drum_clips[c] : NULL;
+            current = dc && ((dc->real_mask >> l) & 1u) && dc->lane_p[l] == lp
+                      && inst->cb_done[t % 16].gen == lp->cb_gen;
+            cl = &lp->clip;
+            if (current) { lp->cb_pending = 0; if (!ok) lp->cb_refused = 1; }
+        }
         if (ok && fresh && !(current && !cl->ext && hid_row_inited(inst, c) && cap > SEQ_STEPS)) {
             /* not adopted: give the block back — the answer stays until there
              * is room, so the block is never lost */
             if (!cb_rel_push(inst, blk)) break;
             /* the clip grew from an earlier answer: ask again for this size */
-            if (current && cl->ext && cap > cl->cap) clip_grow_request(inst, tr, c, cap);
+            if (current && cl->ext && cap > cl->cap) {
+                if (l == CB_NO_LANE) clip_grow_request(inst, tr, c, cap);
+                else lane_grow_request(inst, tr, c, l, cap);
+            }
             __atomic_store_n(&inst->cb_done_tail, t + 1, __ATOMIC_RELEASE);
             continue;
         }
@@ -3725,7 +3804,7 @@ static void lane_pool_shutdown(seq8_instance_t *inst) {
     for (k = inst->lane_ring_tail; k != inst->lane_ring_head; k++)
         free(inst->lane_ring[k & (LANE_RING - 1)]);
     inst->lane_ring_tail = inst->lane_ring_head;
-    for (b = inst->lane_all; b; b = n) { n = b->all_next; free(b); }
+    for (b = inst->lane_all; b; b = n) { n = b->all_next; cb_free(b->lane.clip.ext); free(b); }   /* a grown lane's block too */
     inst->lane_all = inst->lane_free = NULL;
     inst->lane_owned = 0;
 }
@@ -3763,7 +3842,13 @@ static drum_lane_t *dl_w(seq8_instance_t *inst, drum_clip_t *dc, int l) {
     b = lane_take(inst);
     if (!b) return NULL;
     dl = &b->lane;
-    memcpy(dl, &g_drum_empty[l], sizeof *dl);
+    {   /* a recycled block: its generation carries on (an answer asked for its
+         * last owner must never match), and it holds no block (lane_release) */
+        const uint8_t g = dl->cb_gen;
+        if (dl->clip.ext) cb_rel_push(inst, clip_leave_block(&dl->clip));
+        memcpy(dl, &g_drum_empty[l], sizeof *dl);
+        dl->cb_gen = (uint8_t)(g + 1);
+    }
     clip_bind(&dl->clip);            /* the copy's arrays: its own, not the shared lane's */
     dl->clip.loop_cycle = dc->empty_loop_cycle;
     __atomic_store_n(&dc->lane_p[l], dl, __ATOMIC_RELEASE);
@@ -3784,10 +3869,11 @@ static drum_lane_t *dl_w_pool(seq8_instance_t *inst, drum_clip_t *dc, int l) {
 /* Shared per-clip lane init (fresh defaults) — used by alloc AND reset. An
  * owned lane is re-initialised in place and stays owned; the unowned lanes
  * already read as defaults, and their shared Iter count restarts. */
-static void drum_lanes_init(drum_clip_t *dc) {
+static void drum_lanes_init(seq8_instance_t *inst, drum_clip_t *dc) {
     int l;
     for (l = 0; l < DRUM_LANES; l++) {
         if (!((dc->real_mask >> l) & 1u)) continue;
+        lane_release(inst, dc->lane_p[l]);       /* a grown lane back onto its grid first */
         drum_lane_defaults(dc->lane_p[l], l);
     }
     dc->empty_loop_cycle = 0;
@@ -3796,10 +3882,10 @@ static void drum_lanes_init(drum_clip_t *dc) {
 /* clip_init on every lane's CLIP (pfx_params and midi_note kept): owned lanes
  * in place; the unowned ones already read as clip_init's, so only their
  * shared Iter count restarts. */
-static void drum_clip_clips_init(drum_clip_t *dc) {
+static void drum_clip_clips_init(seq8_instance_t *inst, drum_clip_t *dc) {
     int l;
     for (l = 0; l < DRUM_LANES; l++)
-        if ((dc->real_mask >> l) & 1u) clip_init(&dc->lane_p[l]->clip);
+        if ((dc->real_mask >> l) & 1u) { lane_release(inst, dc->lane_p[l]); clip_init(&dc->lane_p[l]->clip); }
     dc->empty_loop_cycle = 0;
 }
 
@@ -3811,6 +3897,7 @@ static void drum_clip_reset_to_grid(seq8_instance_t *inst, drum_clip_t *dc, uint
     for (l = 0; l < DRUM_LANES; l++) {
         drum_lane_t *ol = dl_rt(dc, l);
         if (!ol) continue;
+        lane_release(inst, ol);
         clip_init(&ol->clip);
         drum_pfx_params_init(&ol->pfx_params);
     }
@@ -3882,7 +3969,7 @@ static void drum_clips_alloc(seq8_instance_t *inst, seq8_track_t *tr) {
     }
 }
 
-/* destroy_instance ONLY. Everywhere else use drum_clips_reset(): the remote-UI
+/* destroy_instance ONLY. Everywhere else use drum_clips_reset(inst, ): the remote-UI
  * snapshot (get_param "state") may be serialized on a host worker thread
  * concurrently with set_param (remote_snapshot_rt_safe contract), so instance
  * memory the snapshot can reach must never be freed while the instance lives.
@@ -3899,10 +3986,10 @@ static void drum_clips_free(seq8_track_t *tr) {
 
 /* Clear-and-keep: re-init every allocated drum clip's lanes without freeing
  * (see the snapshot-safety note on drum_clips_free above). */
-static void drum_clips_reset(seq8_track_t *tr) {
+static void drum_clips_reset(seq8_instance_t *inst, seq8_track_t *tr) {
     int c;
     for (c = 0; c < CLIP_SLOTS; c++) {
-        if (tr->drum_clips[c]) drum_lanes_init(tr->drum_clips[c]);
+        if (tr->drum_clips[c]) drum_lanes_init(inst, tr->drum_clips[c]);
     }
 }
 
@@ -4517,7 +4604,7 @@ static void merge_place(seq8_instance_t *inst, int row) {
             /* Wipe lanes for this row, then size + fill from pending pitches. */
             int l;
             drum_clip_t *mdc = tr->drum_clips[row];
-            drum_clip_clips_init(mdc);
+            drum_clip_clips_init(inst, mdc);
             for (l = 0; l < DRUM_LANES; l++) {
                 drum_lane_t *ml;
                 if (!dl_owned(mdc, l) && steps == SEQ_STEPS_DEFAULT
@@ -8116,7 +8203,7 @@ static void drum_track_init(seq8_track_t *tr, int track_idx) {
     int l;
     /* NOTE: does NOT touch tr->drum_clips[] — at create_instance the calloc'd
      * struct already has NULL pointers, and on Clear Session the caller does
-     * drum_clips_reset() first (monotonic allocation: nulling a live pointer
+     * drum_clips_reset(inst, ) first (monotonic allocation: nulling a live pointer
      * here would leak it — see drum_clips_free). */
     for (l = 0; l < DRUM_LANES; l++) {
         tr->drum_rec_pending_tick[l]   = 0;
@@ -10647,7 +10734,7 @@ static void drum_row_restore(seq8_instance_t *inst, int row, const drum_row_snap
              * paths rely on, AND because drum-clip allocation is monotonic
              * (never freed mid-life; see drum_clips_free): the remote-UI
              * snapshot may be reading this memory on a host worker thread. */
-            drum_clip_clips_init(dc);
+            drum_clip_clips_init(inst, dc);
             continue;
         }
         for (l = 0; l < DRUM_LANES; l++) {
@@ -10890,7 +10977,11 @@ static void undo_begin_drum_clip(seq8_instance_t *inst, int t, int c) {
  * steps and refuse one. */
 static int track_has_grown(const seq8_instance_t *inst, int t) {
     int c;
-    FOR_LIVE_CLIPS(inst, c) if (inst->tracks[t].clips[c].ext) return 1;
+    FOR_LIVE_CLIPS(inst, c) {
+        if (inst->tracks[t].clips[c].ext) return 1;
+        const drum_clip_t *dc = inst->tracks[t].drum_clips[c];
+        if (dc) for (int l = 0; l < DRUM_LANES; l++) if (dl_owned(dc, l) && dc->lane_p[l]->clip.ext) return 1;
+    }
     return 0;
 }
 

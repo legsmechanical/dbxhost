@@ -240,6 +240,7 @@ static int sp_track_drum(sp_ctx_t *cx) {
              * are NOT undoable. */
             int _rs;
             undo_begin_drum_clip(inst, tidx, (int)tr->active_clip);
+            lane_release(inst, dlane);
             clip_init(dlc);
             /* ...and the lane's effects, as the manual says a reset does. */
             drum_pfx_params_init(&dlane->pfx_params);   /* lane reset: effects */
@@ -582,6 +583,7 @@ static int sp_track_drum(sp_ctx_t *cx) {
                 memset(tr->drum_repeat_vel_scale[lane_idx], 255, 8);
                 memset(tr->drum_repeat_nudge[lane_idx],     0,   8);
                 drum_lane_note_off_imm(inst, tr, src_midi_note);
+                lane_release(inst, dlane);
                 clip_init(dlc);
                 dlane->midi_note = src_midi_note;
                 rui_mark(inst, tidx, (int)tr->active_clip);

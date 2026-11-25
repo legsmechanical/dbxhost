@@ -95,6 +95,7 @@ static void song_dc_release(seq8_instance_t *inst, drum_clip_t *dc) {
         lane_blk_t *b;
         if (!dl_owned(dc, l)) continue;
         dl = dc->lane_p[l];
+        lane_release(inst, dl);                /* a grown lane's block goes back first */
         dc->real_mask &= ~(1u << l);
         __atomic_store_n(&dc->lane_p[l], &g_drum_empty[l], __ATOMIC_RELEASE);
         b = lane_blk_of(dl);
@@ -123,7 +124,7 @@ static void song_row_release(seq8_instance_t *inst, int t, int h) {
     }
     pa_clear_track_clip(inst, t, c);
     clip_release_request(inst, t, c);            /* a grown region's block goes back */
-    if (tr->drum_clips[c]) { song_dc_release(inst, tr->drum_clips[c]); drum_lanes_init(tr->drum_clips[c]); }
+    if (tr->drum_clips[c]) { song_dc_release(inst, tr->drum_clips[c]); drum_lanes_init(inst, tr->drum_clips[c]); }
     clip_init(&tr->clips[c]);
     at_clear(tr, c);
     au_clip_reset(inst, t, c);

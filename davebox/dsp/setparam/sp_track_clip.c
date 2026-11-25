@@ -968,7 +968,7 @@ static int sp_track_clip(sp_ctx_t *cx) {
             undo_begin_drum_clip(inst, tidx, cidx);   /* undoable, as drum_clear */
             undo_note_stopped(inst, tidx, cidx);
             silence_track_notes_v2(inst, tr);
-            drum_clip_clips_init(dc);
+            drum_clip_clips_init(inst, dc);
             for (l = 0; l < DRUM_LANES; l++) {
                 tr->drum_current_step[l] = 0;
                 tr->drum_tick_in_step[l] = 0;

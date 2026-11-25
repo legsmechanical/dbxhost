@@ -305,7 +305,7 @@ static int sp_globals_state(sp_ctx_t *cx) {
                 for (c2 = 0; c2 < NUM_CLIPS; c2++)
                     at_clear(tr2, c2);
                 memset(tr2->at_last_sent, 0xFF, AT_MAX_LANES);
-                drum_clips_reset(tr2);  /* clear-and-keep: snapshot may read concurrently */
+                drum_clips_reset(inst, tr2);  /* clear-and-keep: snapshot may read concurrently */
                 drum_track_init(tr2, t2);
                 { int _rl; for (_rl = 0; _rl < DRUM_LANES; _rl++) {
                     tr2->drum_lane_pfx[_rl].route   = tr2->pfx.route;
