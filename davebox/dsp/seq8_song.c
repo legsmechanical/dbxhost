@@ -18,6 +18,7 @@ static int  song_fill_forget(seq8_instance_t *inst, int t, int row);
 static int  song_needs_print(const seq8_instance_t *inst, int t, int c);
 static int  song_job_root(const song_t *s, int t, int src);
 static int  song_unroll_run(seq8_instance_t *inst, const song_job_t *j);   /* seq8_unroll.c */
+static int  song_flatten_run(seq8_instance_t *inst, const song_job_t *j);  /* seq8_flatten.c */
 
 static void follow_request_start(seq8_instance_t *inst, uint8_t kind);
 static void follow_request_stop(seq8_instance_t *inst);
@@ -621,6 +622,7 @@ static int song_job_run(seq8_instance_t *inst, song_job_t *j) {
     inst->note_epoch_t[j->t]++;      /* a job rewrites one of this track's hidden clips */
     if (j->kind == SONG_JOB_DONE) return 1;
     if (j->kind == SONG_JOB_UNROLL || j->kind == SONG_JOB_PRINT) return song_unroll_run(inst, j);
+    if (j->kind == SONG_JOB_FLATTEN) return song_flatten_run(inst, j);
     if (j->kind == SONG_JOB_FILL) {
         const int r = song_copy_slot(inst, j->t, j->src, (int)j->start);
         if (r == 0) return 0;
@@ -1438,6 +1440,35 @@ static int song_set_param(seq8_instance_t *inst, const char *key, const char *va
             j->start = r->start; j->len = r->len; j->off = r->off; j->loop = 1;
             j->cost = (uint32_t)cost;
             s->promised += cost;
+            s->job_head++;
+        }
+        return 1;
+    }
+    if (!strcmp(key, "song_flatten")) {
+        /* "t": track t's regions made one; t = -1: every track that has
+         * regions (Audio tracks stay as they are) */
+        const int t0 = my_atoi(val);
+        if (t0 >= NUM_TRACKS) return 1;
+        int need = 0;
+        size_t cost = 0;
+        for (int t = t0 < 0 ? 0 : t0; t < (t0 < 0 ? NUM_TRACKS : t0 + 1); t++) {
+            if (!s->rg_n[t] || inst->tracks[t].pad_mode == PAD_MODE_AUDIO) continue;
+            need++;
+            /* its block: at least the span's master steps */
+            const uint32_t span = s->rg[t][s->rg_n[t] - 1].start + s->rg[t][s->rg_n[t] - 1].len - s->rg[t][0].start;
+            const uint32_t cap = (span + 1 + SEQ_STEPS - 1) / SEQ_STEPS * SEQ_STEPS;
+            if (cap > SEQ_STEPS) for (int k = 0; k < CB_N; k++) cost += cb_have(k, cap > CLIP_CAP_MAX ? CLIP_CAP_MAX : cap);
+        }
+        if (!need) { song_refuse(s, t0 >= 0 && inst->tracks[t0].pad_mode == PAD_MODE_AUDIO ? SONG_JOB_EMPTY : SONG_JOB_OK); return 1; }
+        if (song_queue_room(s) < need) { song_refuse(s, SONG_JOB_QUEUE); return 1; }
+        if (!song_affords(inst, cost)) { song_refuse(s, SONG_JOB_FULL); return 1; }
+        for (int t = t0 < 0 ? 0 : t0; t < (t0 < 0 ? NUM_TRACKS : t0 + 1); t++) {
+            if (!s->rg_n[t] || inst->tracks[t].pad_mode == PAD_MODE_AUDIO) continue;
+            song_job_t *j = &s->job[s->job_head % SONG_JOBS];
+            memset(j, 0, sizeof *j);
+            j->t = (uint8_t)t; j->kind = SONG_JOB_FLATTEN;
+            j->cost = (uint32_t)(cost / (size_t)need);
+            s->promised += j->cost;
             s->job_head++;
         }
         return 1;

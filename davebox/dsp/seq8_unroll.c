@@ -248,8 +248,10 @@ static int ur_notes(song_unroll_t *u, const clip_t *src, clip_t *dst) {
                     const int64_t out = base + (int64_t)(oc >> 1) * u->tps + off;
                     if (out < 0 || out >= (int64_t)u->R) continue;
                     if (!dst) { u->notes++; continue; }
-                    /* written where the clip's own quantize fires it on `out` */
-                    const uint32_t w = ur_place(u, dst, (uint32_t)out, !(m && u->aud), out - ed + dl, dl);
+                    /* written where the clip's own quantize fires it on `out`
+                     * (Flatten: the region's tick 0 is the written clip's xo) */
+                    const int64_t F = (int64_t)u->xo + out;
+                    const uint32_t w = ur_place(u, dst, (uint32_t)F, !(m && u->aud), F - ed + dl, dl);
                     spent += 4u;
                     if (clip_insert_note(dst, w, n->gate, n->pitch, n->vel) < 0) continue;
                     const uint16_t d = note_step(w, dst->cap, u->tps_out);
@@ -274,8 +276,13 @@ static int ur_notes(song_unroll_t *u, const clip_t *src, clip_t *dst) {
 
 /* One point out (written when `dst` is given, else counted). */
 static void ur_pt(song_unroll_t *u, pa_entry_t *dst, uint32_t x, uint16_t v) {
-    if (dst && u->lpts < dst->pcap) { dst->points[u->lpts].tick = x; dst->points[u->lpts].val = v; }
+    if (u->lsc) v = pa_scaled((const pa_entry_t *)u->lsc, v);   /* Flatten: the source's Scale, written in */
+    if (dst && u->lbase + u->lpts < dst->pcap) {
+        dst->points[u->lbase + u->lpts].tick = u->xo + x;
+        dst->points[u->lbase + u->lpts].val = v;
+    }
     u->lpts++;
+    u->lval = v; u->lxw = x;
 }
 
 /* The lane slice [lt_a, lt_b) placed at output tick x_a, lane ticks per output
@@ -481,9 +488,10 @@ static int ur_at_tail(song_unroll_t *u, at_auto_t *da, int al);
 
 /* One pressure point out (written when `da` is given, else counted). */
 static void ur_at_pt(song_unroll_t *u, at_auto_t *da, int al, uint32_t x, uint8_t v) {
-    if (da && u->lpts < AT_MAX_POINTS) { da->ticks[al][u->lpts] = x; da->vals[al][u->lpts] = v; }
+    if (da && u->lbase + u->lpts < AT_MAX_POINTS) { da->ticks[al][u->lbase + u->lpts] = u->xo + x; da->vals[al][u->lbase + u->lpts] = v; }
     u->lpts++;
     u->llast_x = x;
+    u->lval = v; u->lxw = x;
 }
 
 /* Lane `al` of the source's pressure over [0, W), a step at a time, as

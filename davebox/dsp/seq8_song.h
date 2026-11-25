@@ -67,7 +67,8 @@ typedef struct {
  *   SONG_JOB_DONE   nothing left to do (a fill whose rows were let go) */
 enum { SONG_JOB_PLACE = 0, SONG_JOB_FILL = 1, SONG_JOB_DONE = 2,
        SONG_JOB_UNROLL = 3,               /* a looping region written out (seq8_unroll.c; its state is song_t.ur) */
-       SONG_JOB_PRINT = 4 };              /* a placed region's Iter and direction printed (seq8_unroll.c) */
+       SONG_JOB_PRINT = 4,                /* a placed region's Iter and direction printed (seq8_unroll.c) */
+       SONG_JOB_FLATTEN = 5 };            /* a track's regions made one (seq8_flatten.c; its state is song_t.fl) */
 typedef struct {
     uint8_t  t, src, loop, kind;   /* src: the clip slot copied */
     uint32_t start, len, off;
@@ -103,7 +104,30 @@ typedef struct {
     uint32_t cyc, el0, R, k0, kN, k;      /* ticks of a playback cycle, offset, region; passes */
     uint32_t len_out, cap, notes, cyc_decr;
     uint32_t W, lneed, lx, lcyc, llast_ct, lprev_end, lpts;   /* the lane being written */
+    /* Flatten walks each region with this engine into one clip: where the
+     * region's tick 0 lands in it, the points already written before this
+     * region's (a lane joined over the regions), the source lane whose Scale
+     * is written into the values, and the value last written (0 elsewhere) */
+    uint32_t xo, lbase, lxw;              /* (lxw: the region tick of the last point written) */
+    const void *lsc;
+    uint16_t lval;
 } song_unroll_t;
+
+/* Flatten (seq8_flatten.c): one track's regions written into one fresh row,
+ * then swapped in as one region. Set up from its job at the head of the
+ * queue; each region is walked with song_t.ur. Runtime only. */
+#define FL_TARGETS 64                       /* = PA_MAX_TARGETS (checked in seq8_flatten.c) */
+typedef struct {
+    uint8_t  busy, phase, t, dst_row, dst_set, wi;   /* wi: effects written in (the regions differ) */
+    uint8_t  ri, rn, rin;                   /* the region being walked; regions; its walk under way */
+    uint8_t  ti, tn, lph, have, pend;       /* lanes: the target, targets, phase; points written; a rest due */
+    uint8_t  al, an;                        /* pressure: the merged lane, lanes */
+    uint8_t  restarts;
+    uint16_t tps_out, pendv, lastv;
+    uint16_t tgt[FL_TARGETS];
+    uint8_t  apitch[12];                    /* pressure lanes by pitch (AT_MAX_LANES) */
+    uint32_t a0, span, len_out, cap, notes, sig, need, lastx;
+} song_flat_t;
 
 typedef struct {
     /* saved */
@@ -154,6 +178,7 @@ typedef struct {
      * second half-apply */
     size_t         promised;
     song_unroll_t  ur;
+    song_flat_t    fl;
     /* region copies */
     song_job_t     job[SONG_JOBS];
     uint8_t        job_head, job_tail;
@@ -165,7 +190,8 @@ typedef struct {
 
 enum { SONG_JOB_OK = 0, SONG_JOB_FULL, SONG_JOB_ROWS, SONG_JOB_QUEUE, SONG_JOB_EMPTY,
        SONG_JOB_NOTES,                     /* Unroll: more notes or points than a region holds */
-       SONG_JOB_LONG };                    /* printed, but its pattern was longer than a print holds: cut */
+       SONG_JOB_LONG,                      /* printed, but its pattern was longer than a print holds: cut */
+       SONG_JOB_DIFFERS };                 /* Flatten: the regions differ in what cannot be written in (Program, Conductor) */
 
 /* The hidden rows any track's regions use, one bit per row. */
 static inline uint64_t song_hid_mask(const song_t *s) {

@@ -17,6 +17,7 @@ static void drain(ev_t *out, int *n, uint32_t tick) {
         if (*n >= EV_MAX) continue;
         if (st == 0x90 && e->bytes[3] > 0) out[(*n)++] = (ev_t){ tick, 0, e->bytes[2], e->bytes[3] };
         else if (st == 0xB0) out[(*n)++] = (ev_t){ tick, 1, e->bytes[2], e->bytes[3] };
+        else if (st == 0xD0) out[(*n)++] = (ev_t){ tick, 2, e->bytes[2], 0 };   /* channel pressure: kind 2, value in a */
     }
 }
 static void play(hx_t *h, uint32_t end, ev_t *out, int *n) {
@@ -68,9 +69,10 @@ static int cmp_notes(int verbose) {
     if (verbose && bad) printf("    (%d looping, %d unrolled, %d differ)\n", an, bn, bad);
     return bad;
 }
+static int g_cc_unsent_ok;
 static int cc_at(const ev_t *e, int n, uint8_t cc, uint32_t tick) {
     int v = -1;
-    for (int i = 0; i < n && e[i].tick <= tick; i++) if (e[i].kind && e[i].a == cc) v = e[i].b;
+    for (int i = 0; i < n && e[i].tick <= tick; i++) if (e[i].kind == 1 && e[i].a == cc) v = e[i].b;
     return v;
 }
 /* CC compare like the test: within 1 value within +-1 tick. returns # bad ticks */
@@ -81,13 +83,15 @@ static int cmp_cc(uint8_t cc, uint32_t end, int verbose) {
     if (end >= 70000) end = 69999;
     int ia = 0, ib = 0, ca = -1, cb = -1;
     for (uint32_t t = 0; t <= end; t++) {
-        while (ia < g_an && g_a[ia].tick <= t) { if (g_a[ia].kind && g_a[ia].a == cc) ca = g_a[ia].b; ia++; }
-        while (ib < g_bn && g_b[ib].tick <= t) { if (g_b[ib].kind && g_b[ib].a == cc) cb = g_b[ib].b; ib++; }
+        /* cc 255: channel pressure (kind 2) */
+        while (ia < g_an && g_a[ia].tick <= t) { if (cc == 255 ? g_a[ia].kind == 2 : (g_a[ia].kind == 1 && g_a[ia].a == cc)) ca = cc == 255 ? g_a[ia].a : g_a[ia].b; ia++; }
+        while (ib < g_bn && g_b[ib].tick <= t) { if (cc == 255 ? g_b[ib].kind == 2 : (g_b[ib].kind == 1 && g_b[ib].a == cc)) cb = cc == 255 ? g_b[ib].a : g_b[ib].b; ib++; }
         va[t] = ca; vb[t] = cb;
     }
-    int tol = 1;
+    int tol = cc == 255 ? 2 : 1;   /* pressure interpolates in 1/127 fractions: a line restarted at new end points rounds up to 2 apart */
     for (uint32_t t = 0; t <= end; t++) {
         if (va[t] < 0 && vb[t] < 0) continue;
+        if (va[t] < 0 && g_cc_unsent_ok) continue;   /* (Flatten: nothing sent yet, the flattened lane sends its rest) */
         int lo = 999, hi = -999;
         int win = 1;
         for (int dt = -win; dt <= win; dt++) {

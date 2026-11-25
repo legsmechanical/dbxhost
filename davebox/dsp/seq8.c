@@ -11367,6 +11367,7 @@ static void clip_send_program(seq8_track_t *tr, const clip_t *cl) {
 #include "seq8_audio_rec.c"
 #include "seq8_song.c"
 #include "seq8_unroll.c"
+#include "seq8_flatten.c"
 static void reset_all_loop_cycles(seq8_instance_t *inst);
 
 #include "seq8_set_param.c"
