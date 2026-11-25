@@ -207,7 +207,73 @@ int main(void) {
         HX_ASSERT(!inst->song.rg_n[1] && !inst->song.hold[1] && !inst->song.fl.busy, "cleared: no regions, nothing held, no flatten");
         hx_destroy(h);
     }
+    /* ---- 9. echoes across regions: a tail rings into the next region, and
+     * the region playing when a note strikes decides whether it drops them
+     * (Retrig) — every combination, effects written in ---- */
+    for (int rtA = 0; rtA <= 1; rtA++) for (int rtB = 0; rtB <= 1; rtB++) for (int pB = 60; pB <= 62; pB += 2) {
+        hx_t *h = hx_create(NULL);
+        seq8_instance_t *inst = (seq8_instance_t *)h->inst;
+        HX_NO_LEAD(h);
+        hx_set_param(h, "t1_c0_step_3_toggle", "60 100");
+        char v[16]; snprintf(v, sizeof v, "%d 100", pB);
+        hx_set_param(h, "t1_c1_step_2_toggle", v);
+        clip_t *c0 = &inst->tracks[1].clips[0], *c1 = &inst->tracks[1].clips[1];
+        c0->length = 4; c1->length = 4;
+        c0->pfx_params.repeat_times = 2; c0->pfx_params.delay_level = 100; c0->pfx_params.delay_time_idx = 11;   /* 1/4: 96 ticks */
+        c0->pfx_params.delay_retrig = rtA;
+        c1->pfx_params.delay_retrig = rtB; c1->pfx_params.velocity_offset = -5;
+        song_put_live(h, 1, 0, 0, 4, 0);
+        song_put_live(h, 1, 1, 4, 12, 0);
+        song_put(h, 7, 0, 16, 1, 1);
+        play(h, 16, g_a, &g_an);
+        flatten(h, 1);
+        HX_ASSERT(inst->song.job_err == SONG_JOB_OK && inst->song.rg_n[1] == 1, "flattened");
+        play(h, 16, g_b, &g_bn);
+        char m[96]; snprintf(m, sizeof m, "echoes across regions: Retrig %d then %d, pitch %d: as played", rtA, rtB, pB);
+        HX_ASSERT(ons(g_a, g_an) >= 2 && !cmp_notes(1), m);
+        hx_destroy(h);
+    }
+
+    /* ---- 10. a Program unset on a region before one that sets it: refused ---- */
+    {
+        hx_t *h = hx_create(NULL);
+        seq8_instance_t *inst = (seq8_instance_t *)h->inst;
+        HX_NO_LEAD(h);
+        song_note(h, 1, 0, 0, 60); song_note(h, 1, 1, 0, 62);
+        inst->tracks[1].clips[1].program = 5;
+        song_put(h, 1, 0, 0, 16, 1); song_put(h, 1, 1, 16, 16, 1);
+        flatten(h, 1);
+        HX_ASSERT(inst->song.job_err == SONG_JOB_DIFFERS && inst->song.rg_n[1] == 2, "unset, then set: refused (the set one would move to the start)");
+        hx_destroy(h);
+    }
+    {   /* ...set, then unset: fine (unset sends nothing, the one before stays) */
+        hx_t *h = hx_create(NULL);
+        seq8_instance_t *inst = (seq8_instance_t *)h->inst;
+        HX_NO_LEAD(h);
+        song_note(h, 1, 0, 0, 60); song_note(h, 1, 1, 0, 62);
+        inst->tracks[1].clips[0].program = 5;
+        song_put(h, 1, 0, 0, 16, 1); song_put(h, 1, 1, 16, 16, 1);
+        flatten(h, 1);
+        HX_ASSERT(inst->song.job_err == SONG_JOB_OK && inst->song.rg_n[1] == 1
+                  && inst->tracks[1].clips[CLIP_HID0 + inst->song.rg[1][0].row].program == 5, "set, then unset: flattened, the Program kept");
+        hx_destroy(h);
+    }
+    /* ---- 11. Flatten Song: a track refused is not hidden by the next one's OK ---- */
+    {
+        hx_t *h = hx_create(NULL);
+        seq8_instance_t *inst = (seq8_instance_t *)h->inst;
+        HX_NO_LEAD(h);
+        song_note(h, 1, 0, 0, 60); song_note(h, 1, 1, 0, 62); song_note(h, 3, 0, 0, 40);
+        inst->tracks[1].clips[0].program = 5; inst->tracks[1].clips[1].program = 9;
+        song_put(h, 1, 0, 0, 16, 1); song_put(h, 1, 1, 16, 16, 1);
+        song_put(h, 3, 0, 0, 16, 1); song_put(h, 3, 0, 16, 16, 1);
+        flatten(h, -1);
+        HX_ASSERT(inst->song.rg_n[3] == 1 && inst->song.rg_n[1] == 2, "control: track 4 flattened, track 2 refused");
+        HX_ASSERT(inst->song.job_err == SONG_JOB_DIFFERS, "the answer says one was refused");
+        hx_destroy(h);
+    }
     printf("PASS: flatten (one region from many; Flatten Song; while playing; an edit restarts it; refusals; "
-           "a harmony on a sounding pitch; save / load; a reset mid-flatten)\n");
+           "a harmony on a sounding pitch; save / load; a reset mid-flatten; "
+           "echoes across regions under each Retrig; a late Program refused; Flatten Song's answer)\n");
     return 0;
 }

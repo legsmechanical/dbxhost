@@ -138,6 +138,11 @@ typedef struct {
      * written first into the row above, sorted, then each region's walked in
      * order into a second row (fx_row), which becomes the region's */
     uint8_t  ord, fx_row, fx_set, sorted;
+    /* what is walked: a melodic track's clips, one unit; a drum track's lanes,
+     * one unit per note any region's lanes play (each region's lane of that
+     * note, wherever it sits), written to lane ulane of the one clip */
+    uint8_t  drum, un, ui, dcset, anywi;           /* (dcset: bit 0 the first row's drum clip ready, bit 1 the second's) */
+    uint8_t  unote[32], ulane[32], uocc[32];   /* (uocc: the note's n-th lane in a region: two lanes may play one note) */
     uint32_t hn, hi, he;                    /* the sort: notes, build index, end */
     uint32_t p2, tk, rend, made, fcap;      /* the walk: the next note, the tick, the region's end; notes made; their row's size */
 } song_flat_t;
@@ -192,6 +197,7 @@ typedef struct {
     size_t         promised;
     song_unroll_t  ur;
     song_flat_t    fl;
+    uint8_t        fl_err;                        /* Flatten Song: the worst of its tracks' answers so far */
     /* region copies */
     song_job_t     job[SONG_JOBS];
     uint8_t        job_head, job_tail;

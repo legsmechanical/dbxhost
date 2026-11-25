@@ -29,8 +29,8 @@
 _Static_assert(FL_TARGETS == PA_MAX_TARGETS, "song_flat_t.tgt holds every target");
 _Static_assert(sizeof(((song_flat_t *)0)->apitch) == AT_MAX_LANES, "song_flat_t.apitch holds every pressure lane");
 
-enum { FL_SETUP = 0, FL_COUNT, FL_ROW, FL_GROW, FL_WRITE, FL_LANES, FL_AT, FL_SWAP,
-       FL_SORT, FL_FXC, FL_FXROW, FL_FXW };
+enum { FL_SETUP = 0, FL_COUNT, FL_GROW, FL_WRITE, FL_LANES, FL_AT, FL_SWAP,
+       FL_SORT, FL_FXC, FL_FXROW, FL_FXW, FL_UDONE };
 enum { FLL_COUNT = 0, FLL_GROW, FLL_WRITE };
 
 /* The slot a region's content is read from: its row, or — a split's right
@@ -45,6 +45,49 @@ static int fl_pfx_same(const clip_pfx_params_t *a, const clip_pfx_params_t *b) {
     return !memcmp(a, b, offsetof(clip_pfx_params_t, rmx_bdep) + sizeof a->rmx_bdep);
 }
 
+/* ---- units ---------------------------------------------------------------- */
+
+/* Region i's lane of the unit (a drum track): its n-th lane of the unit's
+ * note, in lane order; or NULL. */
+static const drum_lane_t *fl_dlane(const seq8_instance_t *inst, int i) {
+    const song_t *s = &inst->song;
+    const song_flat_t *f = &s->fl;
+    const drum_clip_t *dc = inst->tracks[f->t].drum_clips[fl_src_slot(s, f->t, i)];
+    int n = 0;
+    for (int l = 0; dc && l < DRUM_LANES; l++)
+        if (dl_owned(dc, l) && dl_r(dc, l)->midi_note == f->unote[f->ui] && n++ == f->uocc[f->ui]) return dl_r(dc, l);
+    return NULL;
+}
+/* Region i's clip of the unit: the region's clip, or its lane of the note. */
+static const clip_t *fl_usrc(const seq8_instance_t *inst, int i) {
+    const song_t *s = &inst->song;
+    if (!s->fl.drum) return &inst->tracks[s->fl.t].clips[fl_src_slot(s, s->fl.t, i)];
+    const drum_lane_t *dl = fl_dlane(inst, i);
+    return dl ? &dl->clip : NULL;
+}
+/* ...and its play effects, as a melodic clip's (a drum lane's are a subset:
+ * no pitch, no harmony, no arpeggio). */
+static void fl_upfx(const seq8_instance_t *inst, int i, clip_pfx_params_t *p) {
+    if (!inst->song.fl.drum) { *p = fl_usrc(inst, i)->pfx_params; return; }
+    clip_pfx_params_init(p);
+    const drum_lane_t *dl = fl_dlane(inst, i);
+    if (!dl) return;
+    const drum_pfx_params_t *d = &dl->pfx_params;
+    p->gate_time = d->gate_time; p->velocity_offset = d->velocity_offset; p->quantize = d->quantize;
+    p->delay_time_idx = d->delay_time_idx; p->delay_level = d->delay_level; p->repeat_times = d->repeat_times;
+    p->fb_velocity = d->fb_velocity; p->fb_gate_time = d->fb_gate_time; p->fb_clock = d->fb_clock;
+    p->delay_retrig = d->delay_retrig; p->note_length_mode = d->note_length_mode;
+}
+/* The unit's clip in row `row` of the one clip being built (a drum lane:
+ * once it is owned), or NULL. */
+static clip_t *fl_udst(seq8_instance_t *inst, int row) {
+    song_flat_t *f = &inst->song.fl;
+    seq8_track_t *tr = &inst->tracks[f->t];
+    if (!f->drum) return &tr->clips[CLIP_HID0 + row];
+    drum_clip_t *dc = tr->drum_clips[CLIP_HID0 + row];
+    return dc && dl_owned(dc, f->ulane[f->ui]) ? &dc->lane_p[f->ulane[f->ui]]->clip : NULL;
+}
+
 /* The track's regions and everything about their clips the one clip is built
  * from, folded into one number: a change meanwhile starts Flatten again. */
 static uint32_t fl_sig(const seq8_instance_t *inst, int t) {
@@ -57,12 +100,23 @@ static uint32_t fl_sig(const seq8_instance_t *inst, int t) {
         const song_rg_t *r = &s->rg[t][i];
         const int sc = fl_src_slot(s, t, i);
         FLH(r->start); FLH(r->len); FLH(r->off); FLH((uint32_t)r->row | (uint32_t)r->loop << 8); FLH(sc);
-        if (tr->pad_mode == PAD_MODE_DRUM) { FLH(ur_drum_sig(tr->drum_clips[sc])); continue; }
+        if (tr->pad_mode == PAD_MODE_DRUM) {
+            const drum_clip_t *dc = tr->drum_clips[sc];
+            FLH(ur_drum_sig(dc));
+            for (int l = 0; dc && l < DRUM_LANES; l++) {   /* each lane's note and effects too */
+                if (!dl_owned(dc, l)) continue;
+                const uint8_t *p = (const uint8_t *)&dl_r(dc, l)->pfx_params;
+                FLH(dl_r(dc, l)->midi_note);
+                for (size_t k = 0; k < sizeof(drum_pfx_params_t); k++) FLH(p[k]);
+            }
+        }
         const clip_t *c = &tr->clips[sc];
         FLH(c->length); FLH(c->loop_start); FLH(c->ticks_per_step);
         FLH((uint32_t)c->playback_dir << 8 | c->playback_audio_reverse); FLH(c->note_count);
-        const uint8_t *p = (const uint8_t *)&c->pfx_params;
-        for (size_t k = 0; k < offsetof(clip_pfx_params_t, rmx_bdep) + 1; k++) FLH(p[k]);
+        if (tr->pad_mode != PAD_MODE_DRUM) {
+            const uint8_t *p = (const uint8_t *)&c->pfx_params;
+            for (size_t k = 0; k < offsetof(clip_pfx_params_t, rmx_bdep) + 1; k++) FLH(p[k]);
+        }
         for (int e = 0; e < PA_MAX_ENTRIES; e++) {
             const pa_entry_t *pe = &inst->pa_entries[e];
             if (pe->used && pe->track == t && pe->clip == sc) { FLH(pe->target); FLH(pe->count); FLH(pe->flags); }
@@ -80,6 +134,7 @@ static uint32_t fl_sig(const seq8_instance_t *inst, int t) {
  * as its track plays them, and the instance (the engine's note writer has
  * neither). SPI thread, one Flatten at a time. */
 static play_fx_t fl_fx;
+static clip_pfx_params_t fl_up;                   /* ...and its settings (a drum lane's, as a clip's) */
 static seq8_instance_t *fl_inst;
 
 /* Does a clip's sound need its notes walked in time order (an echo or an
@@ -100,7 +155,10 @@ static int fl_wi_note(song_unroll_t *u, const clip_t *src, clip_t *dst, uint32_t
     const uint8_t rp = src->step_random[sidx];
     if (rp && rp < 100 && ((fx->rng >> 8) % 100u) >= rp) return 0;
     const seq8_track_t *tr = &inst->tracks[u->t];
-    const uint32_t gate = compute_effective_gate_ticks(u->tps, n->gate, src->pfx_params.note_length_mode, fx->gate_time);
+    uint32_t gate = compute_effective_gate_ticks(u->tps, n->gate, fl_up.note_length_mode, fx->gate_time);
+    /* a drum lane's note ends at its gate or the lane's own (GATE_TICKS x Gate),
+     * whichever is later (drum_pfx_note_off): the one clip's lane plays it so */
+    if (inst->song.fl.drum) { const uint32_t lg = (GATE_TICKS * (uint32_t)fx->gate_time + 50u) / 100u; if (lg > gate) gate = lg; }
     const int vel = clamp_i((int)n->vel + fx->velocity_offset, 1, 127);
     const int sa = inst->scale_aware && (tr->pad_mode == PAD_MODE_MELODIC_SCALE || tr->pad_mode == PAD_MODE_CONDUCT);
     uint8_t gen[MAX_GEN_NOTES];
@@ -268,6 +326,7 @@ static void fl_settle(song_flat_t *f, clip_t *d, uint32_t t) {
 /* a copy p of the clip's note keyed `key`, struck on t for g */
 static void fl_src_on(song_flat_t *f, clip_t *d, uint32_t t, uint8_t key, uint8_t p, uint8_t v, uint32_t g) {
     if (p > 127 || key > 127) return;
+    if (f->drum) { fl_write(f, d, t, g, p, v); return; }   /* a drum lane: each note its own (no pitch count) */
     fl_settle(f, d, t);
     if (fl_src[key].live && fl_src[key].t != t) {      /* the same key again: its copies end first */
         for (int k = 0; k < fl_src[key].n; k++) fl_dec(f, d, fl_src[key].g[k], t);
@@ -283,6 +342,7 @@ static void fl_src_on(song_flat_t *f, clip_t *d, uint32_t t, uint8_t key, uint8_
 /* a source of its own (an echo, an arpeggio's note) */
 static void fl_out(song_flat_t *f, clip_t *d, uint32_t t, uint32_t g, uint8_t p, uint8_t v) {
     if (p > 127) return;
+    if (f->drum) { fl_write(f, d, t, g, p, v); return; }
     fl_settle(f, d, t);
     fl_inc(p, t, v);
     fl_off_push(t + (g ? g : 1u), p, 1, 0);
@@ -296,35 +356,37 @@ static void fl_pend_flush(song_flat_t *f, clip_t *d) {
     for (int k = 0; k < 2; k++) if (fl_pend[k].used) { fl_out(f, d, fl_pend[k].t, fl_pend[k].g, fl_pend[k].p, fl_pend[k].v); fl_pend[k].used = 0; }
 }
 
+/* A note-on under Retrig (its region's): the echoes queued go, and those
+ * sounding end now (pfx_note_on's drain; one due on this very tick has just
+ * gone out, for a tick). A drum lane: the lane's next note cuts them anyway. */
+static uint32_t fl_last_t = UINT32_MAX;          /* the walk's last strike: its tick and source */
+static uint8_t fl_last_k;
+static void fl_echo_drop(song_flat_t *f, clip_t *d, uint32_t t) {
+    fl_evn = 0;
+    if (f->drum) return;
+    uint32_t k = 0;
+    static fl_off_t keep[FL_OFFQ];
+    for (uint32_t i = 0; i < fl_offn; i++) {
+        if (fl_offq[i].kind && fl_offq[i].t > t) fl_dec(f, d, fl_offq[i].key, t);
+        else keep[k++] = fl_offq[i];
+    }
+    fl_offn = 0;
+    for (uint32_t i = 0; i < k; i++) fl_off_push(keep[i].t, keep[i].key, keep[i].kind, keep[i].id);
+}
+
 /* Note n's echoes (MIDI DLY: each repeat delay_time later, scaled by the
  * feedback clock, its level, feedback velocity and pitch; its gate the fixed
- * one or the note's): as playback queues them, they ring on past the region
- * (to the one clip's end); with Retrig the next note-on on the track drops
- * the rest and cuts what sounds (one due on that very tick still sounds,
- * for a tick). Written in their turn, or (arp) queued. */
+ * one or the note's): queued as playback queues them, ringing on past the
+ * region (to the one clip's end). Written in their turn, or (arp) queued. */
 static void fl_echoes(seq8_instance_t *inst, song_flat_t *f, clip_t *d, const clip_t *T, uint32_t q, int to_arp) {
     play_fx_t *fx = &fl_fx;
     const note_t *n = &T->notes[fl_ix[q]];
     if (fx->repeat_times <= 0 || fx->delay_level <= 0) return;
     const int dclk = CLOCK_VALUES[fx->delay_time_idx] / 5;   /* 480 -> 96 PPQN */
     if (dclk <= 0) return;
-    uint32_t limit = f->len_out * f->tps_out;
-    if (fx->delay_retrig) {
-        /* each note-on drops the echoes queued before it, on its own tick
-         * too: of a chord, only the source struck last keeps its echoes */
-        uint32_t lo = q, hi = q, last = fl_ix[q];
-        while (lo > 0 && T->notes[fl_ix[lo - 1]].tick == n->tick) lo--;
-        while (hi + 1 < f->hn && T->notes[fl_ix[hi + 1]].tick == n->tick) hi++;
-        for (uint32_t k = lo; k <= hi; k++) if (fl_ix[k] > last) last = fl_ix[k];
-        if (T->notes[last].pad[1] != n->pad[1]) return;
-    }
-    if (fx->delay_retrig)
-        for (uint32_t k = q + 1; k < f->hn; k++) {
-            const uint32_t tk = T->notes[fl_ix[k]].tick;
-            if (tk == n->tick) continue;
-            if (tk < limit) limit = tk;
-            break;
-        }
+    /* queued as playback queues them: whether a later note-on drops them is
+     * that note's region's Retrig (fl_echo_drop), decided when it strikes */
+    const uint32_t limit = f->len_out * f->tps_out;
     const seq8_track_t *tr = &inst->tracks[f->t];
     const int sa = inst->scale_aware && (tr->pad_mode == PAD_MODE_MELODIC_SCALE || tr->pad_mode == PAD_MODE_CONDUCT);
     const int sampled = pad_mode_sampled(tr->pad_mode);
@@ -333,7 +395,7 @@ static void fl_echoes(seq8_instance_t *inst, song_flat_t *f, clip_t *d, const cl
     for (int rep = 0; rep < fx->repeat_times; rep++) {
         cumul += cur;
         const uint32_t et = n->tick + (uint32_t)(cumul + 0.5);
-        if (et > limit || (!fx->delay_retrig && et >= limit)) break;
+        if (et >= limit) break;
         if (fx->fb_note_random > 0) {
             const int rng = fx->fb_note_random;
             int lim = rng;
@@ -360,8 +422,9 @@ static void fl_echoes(seq8_instance_t *inst, song_flat_t *f, clip_t *d, const cl
         rep_vel = clamp_i(rep_vel, 1, 127);
         /* its gate: the fixed one, or its note's own (pfx_sched_delay_offs: the
          * note's gate times 1) */
-        uint32_t eg = fx->fb_gate_time > 0 ? (uint32_t)GATE_FIXED_TICKS[fx->fb_gate_time - 1] : n->gate;
-        if (fx->delay_retrig && et + eg > limit) eg = limit > et ? limit - et : 1u;   /* cut by the next note-on */
+        uint32_t eg = fx->fb_gate_time > 0 ? (uint32_t)GATE_FIXED_TICKS[fx->fb_gate_time - 1]
+                    : f->drum ? (GATE_TICKS * (uint32_t)fx->gate_time + 50u) / 100u   /* a drum echo: the lane's gate */
+                    : n->gate;
         if (eg < 1) eg = 1;
         if (to_arp) { fl_ev_push(et, 1, (uint8_t)pitch, (uint8_t)rep_vel); fl_ev_push(et + eg, 0, (uint8_t)pitch, 0); }
         else fl_ev_push_g(et, 1, (uint8_t)pitch, (uint8_t)rep_vel, eg);   /* goes out in its turn */
@@ -375,12 +438,12 @@ static void fl_echoes(seq8_instance_t *inst, song_flat_t *f, clip_t *d, const cl
 static int fl_walk_begin(seq8_instance_t *inst, const clip_t *T) {
     song_t *s = &inst->song;
     song_flat_t *f = &s->fl;
-    if (!fl_launches(inst, f->ri) || !fl_region_setup(inst, f->ri, 0)) return 0;
+    if (!fl_launches(inst, f->ri) || !fl_usrc(inst, f->ri) || !fl_region_setup(inst, f->ri, 0)) return 0;
     const uint32_t xo = s->ur.xo;
     f->rend = xo + s->ur.R;
-    const clip_t *src = &inst->tracks[f->t].clips[fl_src_slot(s, f->t, f->ri)];
+    fl_upfx(inst, f->ri, &fl_up);
     pfx_init_defaults(&fl_fx);
-    pfx_apply_params(&fl_fx, &src->pfx_params);
+    pfx_apply_params(&fl_fx, &fl_up);
     fl_fx.track_idx = (uint8_t)f->t;
     fl_fx.route = ROUTE_SCHWUNG;
     fl_fx.rng = 0xDE1A7EC5u ^ ((uint32_t)f->ri * 2654435761u);
@@ -397,8 +460,7 @@ static int fl_walk_begin(seq8_instance_t *inst, const clip_t *T) {
         fl_rate = ARP_RATE_TICKS[fl_arp.rate_idx];
         if (!fl_rate) fl_rate = 24;
     }
-    fl_evn = 0;
-    memset(fl_pend, 0, sizeof fl_pend);
+    memset(fl_pend, 0, sizeof fl_pend);           /* (echoes still queued ring on into this region) */
     /* its first note */
     uint32_t lo = 0, hi = f->hn;
     while (lo < hi) { const uint32_t m = (lo + hi) / 2; if (T->notes[fl_ix[m]].tick < xo) lo = m + 1; else hi = m; }
@@ -415,25 +477,33 @@ static int fl_walk(seq8_instance_t *inst, const clip_t *T, clip_t *d) {
     uint32_t b = 0;
     if (!f->ri && !f->rin && !f->made) {         /* (a pass begins) */
         memset(fl_ref, 0, sizeof fl_ref); memset(fl_src, 0, sizeof fl_src); fl_offn = 0;
+        fl_evn = 0; fl_last_t = UINT32_MAX;
     }
     while (f->ri < f->rn) {
         if (!f->rin) {
             if (!fl_walk_begin(inst, T)) { f->ri++; continue; }
             f->rin = 1;
+            if (fl_arp.style)                     /* echoes still queued from before go out as they were (live: into the arp) */
+                while (fl_evn) { const fl_ev_t e = fl_ev_pop(); fl_out(f, d, e.key / 2u, e.gate, e.pitch, e.vel); }
         }
         const uint32_t xo = s->ur.xo;
         if (!fl_arp.style) {
-            /* the notes and their echoes, in time order */
+            /* the region's notes and the echoes due by each, in time order
+             * (echoes due later wait, into the next region) */
             for (;;) {
-                const int in = f->p2 < f->hn && T->notes[fl_ix[f->p2]].tick < f->rend;
-                if (!in && !fl_evn) break;
+                if (!(f->p2 < f->hn && T->notes[fl_ix[f->p2]].tick < f->rend)) break;
                 if (b++ >= 1024) return 0;
-                if (fl_evn && (!in || fl_evq[0].key / 2u <= T->notes[fl_ix[f->p2]].tick)) {
+                const uint32_t nt = T->notes[fl_ix[f->p2]].tick;
+                if (fl_evn && fl_evq[0].key / 2u <= nt) {   /* (the queue fires before the tick's notes) */
                     const fl_ev_t e = fl_ev_pop();
                     fl_out(f, d, e.key / 2u, e.gate, e.pitch, e.vel);
                     continue;
                 }
                 const note_t *n = &T->notes[fl_ix[f->p2]];
+                /* this region's Retrig, as a source strikes (once: its copies on
+                 * this tick are the same strike) */
+                if (fl_fx.delay_retrig && !(nt == fl_last_t && n->pad[1] == fl_last_k)) fl_echo_drop(f, d, nt);
+                fl_last_t = nt; fl_last_k = n->pad[1];
                 fl_src_on(f, d, n->tick, n->pad[1], n->pitch, n->vel, n->gate);
                 fl_echoes(inst, f, d, T, f->p2, 0);
                 f->p2++;
@@ -508,9 +578,14 @@ static int fl_walk(seq8_instance_t *inst, const clip_t *T, clip_t *d) {
                 a->ticks_until_next = (int32_t)fl_rate;
             }
             fl_pend_flush(f, d);
+            fl_evn = 0;                           /* its own held notes end with it (the arp restarts with a section) */
         }
         f->rin = 0;
         f->ri++;
+    }
+    while (fl_evn) {                              /* echoes still due after the last note */
+        const fl_ev_t e = fl_ev_pop();
+        fl_out(f, d, e.key / 2u, e.gate, e.pitch, e.vel);
     }
     fl_out_flush(f, d);
     return 1;
@@ -530,10 +605,18 @@ static void fl_release_dst(seq8_instance_t *inst) {
     f->dst_set = 0;
 }
 
+/* A Flatten's answer: over Flatten Song, a track refused is not hidden by
+ * the next one's OK (song_t.fl_err keeps the worst since the verb). */
+static void fl_answer(song_t *s, int err) {
+    if (err == SONG_JOB_OK && s->fl_err != SONG_JOB_OK) err = s->fl_err;
+    s->fl_err = (uint8_t)err;
+    s->job_err = (uint8_t)err;
+}
+
 static void fl_abandon(seq8_instance_t *inst, int err) {
     song_t *s = &inst->song;
     fl_release_dst(inst);
-    s->job_err = (uint8_t)err;
+    fl_answer(s, err);
     memset(&s->fl, 0, sizeof s->fl);
     memset(&s->ur, 0, sizeof s->ur);
 }
@@ -548,9 +631,18 @@ static int fl_region_setup(seq8_instance_t *inst, int i, int notes) {
     const seq8_track_t *tr = &inst->tracks[f->t];
     const song_rg_t *r = &s->rg[f->t][i];
     const int sc = fl_src_slot(s, f->t, i);
-    const clip_t *src = &tr->clips[sc];
+    /* the unit's clip for its notes; the region's own clip (a drum clip's
+     * container) for its automation */
+    const clip_t *src = notes ? fl_usrc(inst, i) : &tr->clips[sc];
+    if (!src) return 0;                           /* this region has no lane of the note */
     memset(u, 0, sizeof *u);
     u->t = f->t; u->src_row = (uint8_t)(sc - CLIP_HID0);
+    if (!notes && f->drum) {                      /* drum automation reads the drum window off the master clock */
+        uint32_t wt;
+        u->drum = 1;
+        pa_drum_window(tr, sc, &u->dws, &u->dwl, &wt);
+        if (!u->dwl) u->dwl = (uint32_t)SEQ_STEPS_DEFAULT * TICKS_PER_STEP;
+    }
     u->tps = src->ticks_per_step ? src->ticks_per_step : TICKS_PER_STEP;
     u->L = src->length ? src->length : 1;
     u->ls = src->loop_start;
@@ -571,10 +663,11 @@ static int fl_region_setup(seq8_instance_t *inst, int i, int notes) {
     u->kN = (u->pos0 + u->R - 1) / u->cyc + 1;
     u->k = u->k0;
     u->tps_out = f->tps_out;
+    if (notes) fl_upfx(inst, i, &fl_up);
     {
         play_fx_t fx;
         pfx_init_defaults(&fx);
-        pfx_apply_params(&fx, &src->pfx_params);
+        pfx_apply_params(&fx, notes ? &fl_up : &src->pfx_params);
         u->q = (uint8_t)clamp_i(fx.quantize, 0, 100);
     }
     u->qo = f->wi ? 0 : u->q;                     /* written in: quantize in the positions */
@@ -586,10 +679,10 @@ static int fl_region_setup(seq8_instance_t *inst, int i, int notes) {
          * each time it is walked (counted, then written: the same notes) */
         fl_inst = inst;
         pfx_init_defaults(&fl_fx);
-        pfx_apply_params(&fl_fx, &src->pfx_params);
+        pfx_apply_params(&fl_fx, &fl_up);
         fl_fx.track_idx = (uint8_t)f->t;
         fl_fx.route = ROUTE_SCHWUNG;
-        fl_fx.rng = 0xF1A77E2Du ^ ((uint32_t)i * 2654435761u);
+        fl_fx.rng = 0xF1A77E2Du ^ ((uint32_t)i * 2654435761u) ^ ((uint32_t)f->ui << 24);
         fl_fx.note_random_walk = 0;
     }
     u->W = u->R;
@@ -601,20 +694,23 @@ static int fl_region_setup(seq8_instance_t *inst, int i, int notes) {
  * same play effects and step size, its steps on the one clip's grid, and
  * nothing a forward clip cannot play live (Audio style moving backwards under
  * quantize, a REMIX, which plays the clip's own loop). */
-static int fl_same(const seq8_instance_t *inst, int t) {
+static int fl_same(const seq8_instance_t *inst) {
     const song_t *s = &inst->song;
-    const seq8_track_t *tr = &inst->tracks[t];
-    const clip_t *c0 = &tr->clips[fl_src_slot(s, t, 0)];
-    const uint32_t T = c0->ticks_per_step ? c0->ticks_per_step : TICKS_PER_STEP;
-    for (int i = 0; i < s->rg_n[t]; i++) {
-        const song_rg_t *r = &s->rg[t][i];
-        const clip_t *c = &tr->clips[fl_src_slot(s, t, i)];
+    const song_flat_t *f = &s->fl;
+    clip_pfx_params_t p0, p;
+    uint32_t T = 0;
+    for (int i = 0; i < f->rn; i++) {
+        const song_rg_t *r = &s->rg[f->t][i];
+        const clip_t *c = fl_usrc(inst, i);
+        if (!c) continue;
         const uint32_t tc = c->ticks_per_step ? c->ticks_per_step : TICKS_PER_STEP;
-        if (tc != T || !fl_pfx_same(&c->pfx_params, &c0->pfx_params)) return 0;
-        if (c->pfx_params.rmx_on) return 0;
-        if (c->playback_audio_reverse && c->playback_dir && c->pfx_params.quantize) return 0;
+        fl_upfx(inst, i, &p);
+        if (!T) { T = tc; p0 = p; }
+        if (tc != T || !fl_pfx_same(&p, &p0)) return 0;
+        if (p.rmx_on) return 0;
+        if (c->playback_audio_reverse && c->playback_dir && p.quantize) return 0;
         /* the region's content steps fall on the one clip's steps */
-        const uint32_t xo = (r->start - s->rg[t][0].start) * (uint32_t)TICKS_PER_STEP;
+        const uint32_t xo = (r->start - f->a0) * (uint32_t)TICKS_PER_STEP;
         if ((xo + T * 64u - (r->off * (uint32_t)TICKS_PER_STEP) % (T * 64u)) % T) return 0;
     }
     return 1;
@@ -626,12 +722,18 @@ static int fl_agree(const seq8_instance_t *inst, int t, int16_t pb[3]) {
     const song_t *s = &inst->song;
     const seq8_track_t *tr = &inst->tracks[t];
     pb[0] = pb[1] = pb[2] = -1;
+    int unset[3] = { 0, 0, 0 };
     for (int i = 0; i < s->rg_n[t]; i++) {
         const clip_t *c = &tr->clips[fl_src_slot(s, t, i)];
         const int16_t v[3] = { c->program, c->bank_msb, c->bank_lsb };
-        for (int k = 0; k < 3; k++) {
-            if (v[k] < 0) continue;              /* unset: sends nothing, the one before stays */
+        const int launches = fl_launches(inst, i);
+        for (int k = 0; k < 3 && launches; k++) {   /* (a region that never launches sends nothing) */
+            /* unset sends nothing (the one before stays): fine after a set
+             * one; but a region that played with none before one that sets
+             * it would take it, sent at the one region's start */
+            if (v[k] < 0) { if (pb[k] < 0) unset[k] = 1; continue; }
             if (pb[k] >= 0 && pb[k] != v[k]) return 0;
+            if (unset[k]) return 0;
             pb[k] = v[k];
         }
         if (t == inst->conductor_track && i) {
@@ -809,7 +911,7 @@ static int fl_at_pass(seq8_instance_t *inst, at_auto_t *da) {
             if (f->have) { u->at_def = 1; u->at_v = 0; }   /* released at the launch: 0 until its first point */
             f->rin = 1;
         }
-        if (!ur_at_walk(u, NULL, sa, l, da ? da : NULL)) return 0;
+        if (!(f->drum ? ur_at_walk_drum(u, sa, l, da) : ur_at_walk(u, NULL, sa, l, da))) return 0;
         if (u->lpts) {
             f->need += u->lpts;
             f->have = 1; f->lastx = u->xo + u->lxw; f->lastv = u->lval;
@@ -848,12 +950,12 @@ static int fl_wi_setup(seq8_instance_t *inst) {
     song_flat_t *f = &s->fl;
     const seq8_track_t *tr = &inst->tracks[f->t];
     f->wi = 1;
-    for (int i = 0; i < f->rn; i++) {     /* (echoes, arpeggios and REMIX: not built yet) */
-        const clip_t *c = &tr->clips[fl_src_slot(s, f->t, i)];
-        if (c->pfx_params.rmx_on) { fl_abandon(inst, SONG_JOB_DIFFERS); return 0; }   /* (REMIX: not built yet) */
-        (void)fl_needs_order;
-        f->ord = 1;                               /* written in: always walked in time order (what sounds, as pfx_emit sends it) */
+    (void)tr; (void)fl_needs_order;
+    for (int i = 0; i < f->rn; i++) {
+        const clip_t *c = fl_usrc(inst, i);
+        if (c && !f->drum && c->pfx_params.rmx_on) { fl_abandon(inst, SONG_JOB_DIFFERS); return 0; }   /* (REMIX: not built yet) */
     }
+    f->ord = 1;                                   /* written in: always walked in time order (what sounds, as playback sends it) */
     /* the step: the largest that divides every region's and puts each
      * one's steps on the clip's (where a Slicer step's sound sits);
      * coarser if the span needs it (the notes are where they play) */
@@ -863,7 +965,8 @@ static int fl_wi_setup(seq8_instance_t *inst) {
         int ok = 1;
         for (int i = 0; i < f->rn && ok; i++) {
             const song_rg_t *r = &s->rg[f->t][i];
-            const clip_t *c = &tr->clips[fl_src_slot(s, f->t, i)];
+            const clip_t *c = fl_usrc(inst, i);
+            if (!c) continue;
             const uint32_t tc = c->ticks_per_step ? c->ticks_per_step : TICKS_PER_STEP;
             const uint32_t xo = (r->start - f->a0) * (uint32_t)TICKS_PER_STEP, el = r->off * (uint32_t)TICKS_PER_STEP;
             ok = tc % T == 0 && (xo + T * 64u - el % (T * 64u)) % T == 0;
@@ -873,6 +976,130 @@ static int fl_wi_setup(seq8_instance_t *inst) {
     for (int k = 0; k < 6 && (f->span + f->tps_out - 1u) / f->tps_out > CLIP_CAP_MAX; k++)
         if (TPS_VALUES[k] > f->tps_out) f->tps_out = TPS_VALUES[k];
     f->len_out = (f->span + f->tps_out - 1u) / f->tps_out;
+    return 1;
+}
+
+/* Row k (0: the first, dst_row; 1: the second, fx_row) of the track taken
+ * and held, and on a drum track its drum clip in place with the regions'
+ * clip settings. 1 = ready, 0 = not yet, -1 = abandoned. */
+static int fl_take_row(seq8_instance_t *inst, int k) {
+    song_t *s = &inst->song;
+    song_flat_t *f = &s->fl;
+    seq8_track_t *tr = &inst->tracks[f->t];
+    uint8_t *row = k ? &f->fx_row : &f->dst_row, *set = k ? &f->fx_set : &f->dst_set;
+    if (!*set) {
+        /* every row of the track in use (regions + rows jobs hold): none will come */
+        if (s->rg_n[f->t] + __builtin_popcountll(s->hold[f->t]) >= SONG_ROWS) { fl_abandon(inst, SONG_JOB_ROWS); return -1; }
+        const int h = song_free_row(inst, f->t, 0);
+        if (h < 0) return 0;                      /* the feeder has not locked one yet */
+        hid_row_ensure(inst, h);
+        song_row_release(inst, f->t, h);
+        *row = (uint8_t)h; *set = 1;
+        s->hold[f->t] |= 1ull << h;
+        f->dcset &= (uint8_t)~(1u << k);
+    }
+    if (f->drum && !((f->dcset >> k) & 1u)) {
+        const int c = CLIP_HID0 + *row;
+        drum_clip_t *ddc = tr->drum_clips[c];
+        if (!ddc) {                               /* the row's drum clip, from the ring (never allocated here) */
+            if (!(ddc = dc_ring_take(inst))) return 0;
+            __atomic_store_n(&tr->drum_clips[c], ddc, __ATOMIC_RELEASE);
+        }
+        clip_copy(&tr->clips[c], &tr->clips[fl_src_slot(s, f->t, 0)]);   /* the clip's own settings */
+        f->dcset |= (uint8_t)(1u << k);
+    }
+    return 1;
+}
+
+/* The unit's clip in row k able to hold `cap` steps: a melodic clip grown; a
+ * drum lane owned (only when a spare lane is ready: never taken on this
+ * thread) and grown. 1 = ready, 0 = not yet, -1 = abandoned. */
+static int fl_unit_grow(seq8_instance_t *inst, int k, uint32_t cap) {
+    song_flat_t *f = &inst->song.fl;
+    seq8_track_t *tr = &inst->tracks[f->t];
+    const int c = CLIP_HID0 + (k ? f->fx_row : f->dst_row);
+    if (!f->drum) {
+        clip_t *dst = &tr->clips[c];
+        if (cap > SEQ_STEPS && (!dst->ext || dst->cap < cap)) {
+            if (inst->cb_refused[f->t][c]) { fl_abandon(inst, SONG_JOB_FULL); return -1; }
+            if (!inst->cb_pending[f->t][c]) clip_grow_request(inst, f->t, c, cap);
+            return 0;
+        }
+        return 1;
+    }
+    drum_clip_t *ddc = tr->drum_clips[c];
+    const int l = f->ulane[f->ui];
+    if (!dl_owned(ddc, l)) {
+        uint32_t have = inst->lane_ring_head - inst->lane_ring_tail;
+        for (lane_blk_t *b = inst->lane_free; b && have < 1; b = b->free_next) have++;
+        if (have < 1 || !dl_w(inst, ddc, l)) return 0;
+    }
+    drum_lane_t *dl = ddc->lane_p[l];
+    if (cap > SEQ_STEPS && (!dl->clip.ext || dl->clip.cap < cap)) {
+        if (dl->cb_refused) { fl_abandon(inst, SONG_JOB_FULL); return -1; }
+        if (!dl->cb_pending) (void)lane_grow_request(inst, f->t, c, l, cap);
+        return 0;
+    }
+    return 1;
+}
+
+/* The unit's clip in row k: forward from its top, the span long, on the
+ * unit's step; its effects the regions' (kept live) or none (written in, or
+ * the second row: what the walk wrote). */
+static void fl_unit_settings(seq8_instance_t *inst, int k, int walked) {
+    song_t *s = &inst->song;
+    song_flat_t *f = &s->fl;
+    seq8_track_t *tr = &inst->tracks[f->t];
+    const int c = CLIP_HID0 + (k ? f->fx_row : f->dst_row);
+    int i0 = 0;
+    while (i0 < f->rn - 1 && !fl_usrc(inst, i0)) i0++;   /* the first region with the unit */
+    clip_t *dst;
+    if (f->drum) {
+        drum_lane_t *dl = tr->drum_clips[c]->lane_p[f->ulane[f->ui]];
+        const drum_lane_t *sl = fl_dlane(inst, i0);
+        dl->midi_note = f->unote[f->ui];
+        if (f->wi || walked || !sl) drum_pfx_params_init(&dl->pfx_params);
+        else dl->pfx_params = sl->pfx_params;
+        dst = &dl->clip;
+    } else {
+        const clip_t *c0 = fl_usrc(inst, i0);
+        int16_t pb[3];
+        (void)fl_agree(inst, f->t, pb);
+        dst = &tr->clips[c];
+        if (f->wi || walked) clip_pfx_params_init(&dst->pfx_params);   /* every region's effects are in the notes */
+        else dst->pfx_params = c0->pfx_params;    /* the same on every region: live, as it was */
+        dst->program = pb[0]; dst->bank_msb = pb[1]; dst->bank_lsb = pb[2];
+        clip_copy_cond_fields(dst, c0);
+        if (walked) {                             /* a Slicer step's sound, where the notes were first written */
+            const clip_t *T = &tr->clips[CLIP_HID0 + f->dst_row];
+            const uint32_t n = T->cap < dst->cap ? T->cap : dst->cap;
+            memcpy(dst->step_xrev, T->step_xrev, n); memcpy(dst->step_xsemi, T->step_xsemi, n);
+            memcpy(dst->step_xstart, T->step_xstart, n); memcpy(dst->step_xlen, T->step_xlen, n);
+        }
+    }
+    dst->ticks_per_step = f->tps_out;
+    dst->length = (uint16_t)f->len_out;
+    dst->loop_start = 0;
+    dst->playback_dir = 0;
+    dst->playback_audio_reverse = 0;
+    dst->pp_dir_state = +1;
+}
+
+/* The next unit begins (f->ui): kept live, or written in, and its step.
+ * Past the last: the rows are settled (FL_UDONE). 0 = abandoned. */
+static int fl_unit_begin(seq8_instance_t *inst) {
+    song_flat_t *f = &inst->song.fl;
+    f->wi = 0; f->ord = 0; f->notes = 0; f->cap = 0; f->fcap = 0;
+    f->ri = 0; f->rin = 0;
+    if (f->ui >= f->un) { f->phase = FL_UDONE; return 1; }
+    const clip_t *c0 = NULL;
+    for (int i = 0; i < f->rn && !c0; i++) c0 = fl_usrc(inst, i);
+    f->tps_out = c0 && c0->ticks_per_step ? c0->ticks_per_step : TICKS_PER_STEP;
+    f->len_out = (f->span + f->tps_out - 1u) / f->tps_out;
+    f->wi = !fl_same(inst) || f->len_out > CLIP_CAP_MAX;
+    if (f->wi && !fl_wi_setup(inst)) return 0;
+    f->anywi |= f->wi;
+    f->phase = FL_COUNT;
     return 1;
 }
 
@@ -904,7 +1131,6 @@ static int song_flatten_run(seq8_instance_t *inst, const song_job_t *j) {
     case FL_SETUP: {
         if (tr->pad_mode == PAD_MODE_AUDIO) { fl_abandon(inst, SONG_JOB_EMPTY); return 1; }
         if (!s->rg_n[f->t]) { fl_abandon(inst, SONG_JOB_OK); return 1; }   /* nothing on it */
-        if (tr->pad_mode == PAD_MODE_DRUM) { fl_abandon(inst, SONG_JOB_EMPTY); return 1; }
         int16_t pb[3];
         if (!fl_agree(inst, f->t, pb)) { fl_abandon(inst, SONG_JOB_DIFFERS); return 1; }
         f->rn = s->rg_n[f->t];
@@ -913,14 +1139,34 @@ static int song_flatten_run(seq8_instance_t *inst, const song_job_t *j) {
             const song_rg_t *last = &s->rg[f->t][f->rn - 1];
             f->span = (last->start + last->len - f->a0) * (uint32_t)TICKS_PER_STEP;
         }
-        const clip_t *c0 = &tr->clips[fl_src_slot(s, f->t, 0)];
-        f->tps_out = c0->ticks_per_step ? c0->ticks_per_step : TICKS_PER_STEP;
-        f->len_out = (f->span + f->tps_out - 1u) / f->tps_out;
-        f->wi = !fl_same(inst, f->t) || f->len_out > CLIP_CAP_MAX;
-        if (f->wi && !fl_wi_setup(inst)) return 1;
+        f->drum = tr->pad_mode == PAD_MODE_DRUM;
+        f->un = 1;
+        if (f->drum) {
+            /* a unit per note any region's lanes play (two lanes of one note:
+             * two units, the note's first lane and its second), on the lane it
+             * sits on in the first region that has it (else the next free one) */
+            uint32_t used = 0;
+            f->un = 0;
+            for (int i = 0; i < f->rn; i++) {
+                const drum_clip_t *dc = tr->drum_clips[fl_src_slot(s, f->t, i)];
+                uint8_t occ[128] = { 0 };
+                for (int l = 0; dc && l < DRUM_LANES; l++) {
+                    if (!dl_owned(dc, l)) continue;
+                    const uint8_t note = dl_r(dc, l)->midi_note & 0x7F, oc = occ[note]++;
+                    int seen = 0;
+                    for (int k = 0; k < f->un; k++) seen |= f->unote[k] == note && f->uocc[k] == oc;
+                    if (seen) continue;
+                    if (f->un >= DRUM_LANES) { fl_abandon(inst, SONG_JOB_NOTES); return 1; }   /* more notes than a drum clip has lanes */
+                    int ln = l;
+                    if ((used >> ln) & 1u) for (ln = 0; ln < DRUM_LANES && ((used >> ln) & 1u); ln++) {}
+                    used |= 1u << ln;
+                    f->unote[f->un] = note; f->uocc[f->un] = oc; f->ulane[f->un] = (uint8_t)ln; f->un++;
+                }
+            }
+        }
         f->sig = fl_sig(inst, f->t);
-        f->ri = 0; f->rin = 0; f->notes = 0;
-        f->phase = FL_COUNT;
+        f->ui = 0;
+        if (!fl_unit_begin(inst)) return 1;
         return 0;
     }
     case FL_COUNT: {
@@ -930,10 +1176,11 @@ static int song_flatten_run(seq8_instance_t *inst, const song_job_t *j) {
                 if (!fl_region_setup(inst, f->ri, 1)) { f->ri++; return 0; }
                 f->rin = 1;
             }
-            if (!ur_notes(u, &tr->clips[fl_src_slot(s, f->t, f->ri)], NULL)) return 0;
+            if (!ur_notes(u, fl_usrc(inst, f->ri), NULL)) return 0;
             f->notes += u->notes;
             if (u->rcross) {                      /* a ratchet live would play past where its region stopped: written in */
                 if (!fl_wi_setup(inst)) return 1;
+                f->anywi = 1;
                 f->ri = 0; f->rin = 0; f->notes = 0;
                 return 0;
             }
@@ -949,79 +1196,54 @@ static int song_flatten_run(seq8_instance_t *inst, const song_job_t *j) {
             if (f->cap < SEQ_STEPS) f->cap = SEQ_STEPS;
             if (f->cap > CLIP_CAP_MAX) { fl_abandon(inst, SONG_JOB_NOTES); return 1; }
         }
-        f->phase = FL_ROW;
-    }
-    /* fall through */
-    case FL_ROW: {
-        if (!f->dst_set) {
-            if (s->rg_n[f->t] + __builtin_popcountll(s->hold[f->t]) >= SONG_ROWS) { fl_abandon(inst, SONG_JOB_ROWS); return 1; }
-            const int h = song_free_row(inst, f->t, 0);
-            if (h < 0) return 0;                  /* the feeder has not locked one yet */
-            hid_row_ensure(inst, h);
-            song_row_release(inst, f->t, h);
-            f->dst_row = (uint8_t)h; f->dst_set = 1;
-            s->hold[f->t] |= 1ull << h;
-        }
         f->phase = FL_GROW;
     }
     /* fall through */
     case FL_GROW: {
-        const int dc = CLIP_HID0 + f->dst_row;
-        clip_t *dst = &tr->clips[dc];
-        if (f->cap > SEQ_STEPS && (!dst->ext || dst->cap < f->cap)) {
-            if (inst->cb_refused[f->t][dc]) { fl_abandon(inst, SONG_JOB_FULL); return 1; }
-            if (!inst->cb_pending[f->t][dc]) clip_grow_request(inst, f->t, dc, f->cap);
-            return 0;
-        }
-        const clip_t *c0 = &tr->clips[fl_src_slot(s, f->t, 0)];
-        int16_t pb[3];
-        (void)fl_agree(inst, f->t, pb);
-        if (f->wi) clip_pfx_params_init(&dst->pfx_params);   /* every region's effects are in the notes */
-        else dst->pfx_params = c0->pfx_params;    /* the same on every region: live, as it was */
-        dst->program = pb[0]; dst->bank_msb = pb[1]; dst->bank_lsb = pb[2];
-        clip_copy_cond_fields(dst, c0);
-        dst->ticks_per_step = f->tps_out;
-        dst->length = (uint16_t)f->len_out;
-        dst->loop_start = 0;
-        dst->playback_dir = 0;
-        dst->playback_audio_reverse = 0;
-        dst->pp_dir_state = +1;
+        /* where the notes go first: the one clip's row, or (written in, or a
+         * drum lane written in) the first row, walked into the second */
+        const int k = f->drum && !f->wi ? 1 : 0;
+        int r = fl_take_row(inst, k);
+        if (r <= 0) return r < 0;
+        r = fl_unit_grow(inst, k, f->cap);
+        if (r <= 0) return r < 0;
+        fl_unit_settings(inst, k, 0);
         memset(ur_own, 0, sizeof ur_own);
         f->ri = 0; f->rin = 0;
         f->phase = FL_WRITE;
         return 0;
     }
     case FL_WRITE: {
-        clip_t *dst = &tr->clips[CLIP_HID0 + f->dst_row];
+        clip_t *dst = fl_udst(inst, f->drum && !f->wi ? f->fx_row : f->dst_row);
         if (f->ri < f->rn) {
             if (!f->rin) {
                 if (!fl_region_setup(inst, f->ri, 1)) { f->ri++; return 0; }
                 f->rin = 1;
             }
-            if (!ur_notes(u, &tr->clips[fl_src_slot(s, f->t, f->ri)], dst)) return 0;
+            if (!ur_notes(u, fl_usrc(inst, f->ri), dst)) return 0;
             f->rin = 0;
             f->ri++;
             return 0;
         }
-        if (f->ord) {                             /* echoes and arpeggios: in time order, into a row of their own */
+        if (f->ord) {                             /* written in: walked in time order, into the second row */
             f->sorted = 0;
             f->phase = FL_SORT;
             return 0;
         }
         clip_build_steps_from_notes(dst);
         inst->note_epoch_t[f->t]++;
-        fl_lanes_begin(inst);
-        f->phase = FL_LANES;
+        f->ui++;
+        if (!fl_unit_begin(inst)) return 1;
         return 0;
     }
     case FL_SORT: {
-        if (!fl_sort_step(f, &tr->clips[CLIP_HID0 + f->dst_row])) return 0;
+        if (!fl_sort_step(f, fl_udst(inst, f->dst_row))) return 0;
         f->ri = 0; f->rin = 0; f->made = 0; fl_evlost = 0;
         f->phase = FL_FXC;
         return 0;
     }
     case FL_FXC: {
-        if (!fl_walk(inst, &tr->clips[CLIP_HID0 + f->dst_row], NULL)) return 0;
+        if (!fl_walk(inst, fl_udst(inst, f->dst_row), NULL)) return 0;
         if (fl_evlost) { fl_abandon(inst, SONG_JOB_NOTES); return 1; }   /* more echoes in flight than the walk holds */
         {
             const uint32_t need = f->len_out < CLIP_CAP_MAX ? f->len_out + 1u : f->len_out;
@@ -1035,47 +1257,39 @@ static int song_flatten_run(seq8_instance_t *inst, const song_job_t *j) {
     }
     /* fall through */
     case FL_FXROW: {
-        if (!f->fx_set) {
-            if (s->rg_n[f->t] + __builtin_popcountll(s->hold[f->t]) >= SONG_ROWS) { fl_abandon(inst, SONG_JOB_ROWS); return 1; }
-            const int h = song_free_row(inst, f->t, 0);
-            if (h < 0) return 0;
-            hid_row_ensure(inst, h);
-            song_row_release(inst, f->t, h);
-            f->fx_row = (uint8_t)h; f->fx_set = 1;
-            s->hold[f->t] |= 1ull << h;
-        }
-        const int dc = CLIP_HID0 + f->fx_row;
-        clip_t *D = &tr->clips[dc];
-        if (f->fcap > SEQ_STEPS && (!D->ext || D->cap < f->fcap)) {
-            if (inst->cb_refused[f->t][dc]) { fl_abandon(inst, SONG_JOB_FULL); return 1; }
-            if (!inst->cb_pending[f->t][dc]) clip_grow_request(inst, f->t, dc, f->fcap);
-            return 0;
-        }
-        const clip_t *T = &tr->clips[CLIP_HID0 + f->dst_row];
-        D->pfx_params = T->pfx_params;
-        clip_copy_program(D, T);
-        clip_copy_cond_fields(D, T);
-        D->ticks_per_step = T->ticks_per_step;
-        D->length = T->length;
-        D->loop_start = 0; D->playback_dir = 0; D->playback_audio_reverse = 0; D->pp_dir_state = +1;
-        /* a Slicer step's sound, where the notes were written */
-        memcpy(D->step_xrev, T->step_xrev, T->cap < D->cap ? T->cap : D->cap);
-        memcpy(D->step_xsemi, T->step_xsemi, T->cap < D->cap ? T->cap : D->cap);
-        memcpy(D->step_xstart, T->step_xstart, T->cap < D->cap ? T->cap : D->cap);
-        memcpy(D->step_xlen, T->step_xlen, T->cap < D->cap ? T->cap : D->cap);
+        int r = fl_take_row(inst, 1);
+        if (r <= 0) return r < 0;
+        r = fl_unit_grow(inst, 1, f->fcap);
+        if (r <= 0) return r < 0;
+        fl_unit_settings(inst, 1, 1);
         f->ri = 0; f->rin = 0; f->made = 0;
         f->phase = FL_FXW;
         return 0;
     }
     case FL_FXW: {
-        clip_t *D = &tr->clips[CLIP_HID0 + f->fx_row];
-        if (!fl_walk(inst, &tr->clips[CLIP_HID0 + f->dst_row], D)) return 0;
-        /* the row written first goes; this one is the region's */
-        s->hold[f->t] &= ~(1ull << f->dst_row);
-        song_row_release(inst, f->t, f->dst_row);
-        f->dst_row = f->fx_row; f->fx_set = 0;
+        clip_t *D = fl_udst(inst, f->fx_row);
+        if (!fl_walk(inst, fl_udst(inst, f->dst_row), D)) return 0;
         clip_build_steps_from_notes(D);
         inst->note_epoch_t[f->t]++;
+        if (!f->drum) {                           /* the row written first goes; this one is the region's */
+            s->hold[f->t] &= ~(1ull << f->dst_row);
+            song_row_release(inst, f->t, f->dst_row);
+            f->dst_row = f->fx_row; f->fx_set = 0;
+            f->dcset = 0;
+        }
+        f->ui++;
+        if (!fl_unit_begin(inst)) return 1;
+        return 0;
+    }
+    case FL_UDONE: {
+        if (f->drum) {
+            /* every lane is in the second row; the first (lanes written in
+             * went through it) goes */
+            const int r = fl_take_row(inst, 1);
+            if (r <= 0) return r < 0;
+            if (f->dst_set) { s->hold[f->t] &= ~(1ull << f->dst_row); song_row_release(inst, f->t, f->dst_row); }
+            f->dst_row = f->fx_row; f->dst_set = 1; f->fx_set = 0;
+        }
         fl_lanes_begin(inst);
         return 0;
     }
@@ -1197,6 +1411,12 @@ static int song_flatten_run(seq8_instance_t *inst, const song_job_t *j) {
                 const uint32_t el = (pos - r.start) * (uint32_t)TICKS_PER_STEP + inst->master_tick_in_step;
                 const uint32_t ct = song_content_ticks(tr, CLIP_HID0 + f->dst_row);
                 song_carry_hand_off(inst, tr);
+                if (f->anywi && !f->drum) {       /* its echoes are notes now: the ones playback still has queued would sound twice */
+                    int k = 0;
+                    for (int q = 0; q < tr->pfx.event_count; q++)
+                        if (!(tr->pfx.events[q].flags & PFX_EV_ECHO)) tr->pfx.events[k++] = tr->pfx.events[q];
+                    tr->pfx.event_count = k;
+                }
                 track_launch_at(inst, t, CLIP_HID0 + f->dst_row, el);
                 s->cur[t] = 0; s->cur_row[t] = f->dst_row; s->cur_start[t] = r.start;
                 s->done &= (uint8_t)~(1u << t);
@@ -1208,7 +1428,7 @@ static int song_flatten_run(seq8_instance_t *inst, const song_job_t *j) {
         }
         if (focused) song_focus(inst, t, 0);
         for (int h = 0; h < SONG_ROWS; h++) if ((old >> h) & 1u) song_row_release(inst, t, h);
-        s->job_err = SONG_JOB_OK;
+        fl_answer(s, SONG_JOB_OK);
         memset(f, 0, sizeof *f);
         memset(u, 0, sizeof *u);
         song_changed(inst);

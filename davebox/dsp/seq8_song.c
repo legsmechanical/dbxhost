@@ -1462,6 +1462,7 @@ static int song_set_param(seq8_instance_t *inst, const char *key, const char *va
         if (!need) { song_refuse(s, t0 >= 0 && inst->tracks[t0].pad_mode == PAD_MODE_AUDIO ? SONG_JOB_EMPTY : SONG_JOB_OK); return 1; }
         if (song_queue_room(s) < need) { song_refuse(s, SONG_JOB_QUEUE); return 1; }
         if (!song_affords(inst, cost)) { song_refuse(s, SONG_JOB_FULL); return 1; }
+        s->fl_err = SONG_JOB_OK;                  /* the answers of this Flatten's tracks, from here */
         for (int t = t0 < 0 ? 0 : t0; t < (t0 < 0 ? NUM_TRACKS : t0 + 1); t++) {
             if (!s->rg_n[t] || inst->tracks[t].pad_mode == PAD_MODE_AUDIO) continue;
             song_job_t *j = &s->job[s->job_head % SONG_JOBS];
