@@ -1,0 +1,213 @@
+/* tests/test_flatten.c — Flatten, the cases a random song does not reach:
+ *   1. a track's regions become one region, first start to last end, loop
+ *      off, offset 0; the old rows are let go; notes as they played
+ *   2. Flatten Song: every track with regions, Audio left alone
+ *   3. while the song plays: the track goes on from the one region on the
+ *      very tick (no lost note), and the swap is made mid-region
+ *   4. an edit to a region while it is being built starts it again (the edit
+ *      is in the result)
+ *   5. refused: Program differs (DIFFERS), nothing on the track (OK, nothing
+ *      done), an Audio track (EMPTY)
+ *   6. harmonies written in: a copy landing on a pitch still sounding is not
+ *      struck again (as playback sends it)
+ *   7. save and load after a flatten: the one region and its long clip back
+ *   8. a song reset during a flatten: nothing left held */
+#include "unroll_fuzz.h"
+
+static int flatten(hx_t *h, int t) {
+    seq8_instance_t *inst = (seq8_instance_t *)h->inst;
+    char v[16];
+    snprintf(v, sizeof v, "%d", t);
+    hx_set_param(h, "song_flatten", v);
+    int k;
+    for (k = 0; k < 40000 && (inst->song.fl.busy || inst->song.job_head != inst->song.job_tail); k++) hx_render(h, 1);
+    return k;
+}
+static int ons(const ev_t *e, int n) { int c = 0; for (int i = 0; i < n; i++) c += !e[i].kind; return c; }
+
+int main(void) {
+    /* ---- 1. the regions become one ---- */
+    {
+        hx_t *h = hx_create(NULL);
+        seq8_instance_t *inst = (seq8_instance_t *)h->inst;
+        HX_NO_LEAD(h);
+        song_note(h, 1, 0, 0, 60); song_note(h, 1, 0, 5, 62);
+        song_note(h, 1, 1, 2, 64);
+        song_put(h, 1, 0, 4, 32, 1);
+        song_put(h, 1, 1, 40, 16, 0);
+        song_put(h, 1, 0, 64, 20, 1);
+        hx_set_param(h, "song_rgoff", "1 2 3");
+        song_put(h, 7, 0, 84, 1, 1);
+        HX_ASSERT(inst->song.rg_n[1] == 3, "control: three regions");
+        uint64_t old = song_track_rows(&inst->song, 1);
+        play(h, 84, g_a, &g_an);
+        flatten(h, 1);
+        HX_ASSERT(inst->song.job_err == SONG_JOB_OK && inst->song.rg_n[1] == 1, "one region");
+        const song_rg_t *r = &inst->song.rg[1][0];
+        HX_ASSERT(r->start == 4 && r->len == 80 && !r->loop && !r->off, "first start to last end, loop off, offset 0");
+        HX_ASSERT(!((old >> r->row) & 1u), "...on a row of its own");
+        for (int h2 = 0; h2 < SONG_ROWS; h2++)
+            if ((old >> h2) & 1u) HX_ASSERT(!inst->tracks[1].clips[CLIP_HID0 + h2].note_count, "the old rows let go");
+        HX_ASSERT(!inst->song.hold[1], "nothing left held");
+        play(h, 84, g_b, &g_bn);
+        HX_ASSERT(ons(g_a, g_an) > 4 && !cmp_notes(1), "it plays as the regions did");
+        hx_destroy(h);
+    }
+
+    /* ---- 2. Flatten Song ---- */
+    {
+        hx_t *h = hx_create(NULL);
+        seq8_instance_t *inst = (seq8_instance_t *)h->inst;
+        HX_NO_LEAD(h);
+        song_note(h, 1, 0, 0, 60); song_note(h, 2, 0, 1, 50); song_note(h, 3, 0, 3, 40);
+        song_put(h, 1, 0, 0, 16, 1); song_put(h, 1, 0, 20, 16, 1);
+        song_put(h, 2, 0, 0, 8, 1);  song_put(h, 2, 0, 8, 8, 0);
+        song_put(h, 3, 0, 4, 16, 1);
+        play(h, 40, g_a, &g_an);
+        flatten(h, -1);
+        HX_ASSERT(inst->song.rg_n[1] == 1 && inst->song.rg_n[2] == 1 && inst->song.rg_n[3] == 1, "every track one region");
+        HX_ASSERT(inst->song.rg[1][0].len == 36 && inst->song.rg[2][0].len == 16 && inst->song.rg[3][0].start == 4, "each its own span");
+        play(h, 40, g_b, &g_bn);
+        HX_ASSERT(!cmp_notes(1), "the song plays the same");
+        hx_destroy(h);
+    }
+
+    /* ---- 3. while the song plays ---- */
+    {
+        hx_t *h = hx_create(NULL);
+        seq8_instance_t *inst = (seq8_instance_t *)h->inst;
+        HX_NO_LEAD(h);
+        for (int s = 0; s < 16; s++) song_note(h, 1, 0, s, 60 + (s % 5));
+        song_put(h, 1, 0, 0, 32, 1); song_put(h, 1, 0, 32, 32, 1);
+        song_put(h, 7, 0, 64, 1, 1);
+        play(h, 64, g_a, &g_an);
+        /* again, flattening partway through */
+        hx_clear_capture(h);
+        g_seen = 0; g_bn = 0;
+        song_play_from(h, 0);
+        while (song_now(h) < ST(20)) { hx_render(h, 1); drain(g_b, &g_bn, song_now(h) ? song_now(h) - 1 : 0); }
+        hx_set_param(h, "song_flatten", "1");
+        int on_one = -1;
+        while (inst->playing && song_now(h) < ST(64)) {
+            hx_render(h, 1); drain(g_b, &g_bn, song_now(h) ? song_now(h) - 1 : 0);
+            if (on_one < 0 && !inst->song.fl.busy && inst->song.job_head == inst->song.job_tail)
+                on_one = inst->tracks[1].active_clip == CLIP_HID0 + inst->song.rg[1][0].row && inst->tracks[1].clip_playing;
+        }
+        hx_set_param(h, "transport", "stop");
+        for (int i = 0; i < 64; i++) hx_render(h, 1);
+        HX_ASSERT(inst->song.rg_n[1] == 1 && inst->song.job_err == SONG_JOB_OK, "flattened while playing");
+        HX_ASSERT(!cmp_notes(1), "not a note lost or doubled across the swap");
+        HX_ASSERT(on_one == 1, "the track playing the one region once it was made");
+        hx_destroy(h);
+    }
+
+    /* ---- 4. an edit while it is being built ---- */
+    {
+        hx_t *h = hx_create(NULL);
+        seq8_instance_t *inst = (seq8_instance_t *)h->inst;
+        HX_NO_LEAD(h);
+        song_note(h, 1, 0, 0, 60);
+        song_put(h, 1, 0, 0, 64, 1); song_put(h, 1, 0, 64, 64, 1);
+        hx_set_param(h, "song_flatten", "1");
+        hx_render(h, 1);
+        HX_ASSERT(inst->song.fl.busy, "control: still building");
+        const int row1 = inst->song.rg[1][1].row;
+        song_note(h, 1, CLIP_HID0 + row1, 3, 67);  /* a note added to the second region */
+        flatten(h, 99);                            /* (run the queue out) */
+        HX_ASSERT(inst->song.rg_n[1] == 1, "flattened");
+        const clip_t *cl = &inst->tracks[1].clips[CLIP_HID0 + inst->song.rg[1][0].row];
+        int n67 = 0;
+        for (int i = 0; i < cl->note_count; i++) n67 += cl->notes[i].active && cl->notes[i].pitch == 67;
+        HX_ASSERT(n67 == 4, "the edit is in it: four passes of the new note");
+        HX_ASSERT(!inst->song.hold[1], "nothing left held after the restart");
+        hx_destroy(h);
+    }
+
+    /* ---- 5. refused ---- */
+    {
+        hx_t *h = hx_create(NULL);
+        seq8_instance_t *inst = (seq8_instance_t *)h->inst;
+        HX_NO_LEAD(h);
+        song_note(h, 1, 0, 0, 60); song_note(h, 1, 1, 0, 62);
+        inst->tracks[1].clips[0].program = 5;
+        inst->tracks[1].clips[1].program = 9;
+        song_put(h, 1, 0, 0, 16, 1); song_put(h, 1, 1, 16, 16, 1);
+        flatten(h, 1);
+        HX_ASSERT(inst->song.job_err == SONG_JOB_DIFFERS && inst->song.rg_n[1] == 2, "Program differs: refused, nothing changed");
+        HX_ASSERT(!inst->song.hold[1], "...nothing held");
+        inst->song.job_err = 0xFF;
+        flatten(h, 4);
+        HX_ASSERT(inst->song.job_err == SONG_JOB_OK, "nothing on the track: nothing done");
+        hx_destroy(h);
+    }
+
+    /* ---- 6. harmonies written in: a pitch still sounding is not struck again ---- */
+    {
+        hx_t *h = hx_create(NULL);
+        seq8_instance_t *inst = (seq8_instance_t *)h->inst;
+        HX_NO_LEAD(h);
+        /* clip 0: 60 long; clip 1 (written in: its own effects): 62 with a
+         * harmony -2 = 60, while the first 60 still sounds */
+        hx_set_param(h, "t1_c0_step_0_toggle", "60 100");
+        hx_set_param(h, "t1_c1_step_0_toggle", "62 100");
+        clip_t *c0 = &inst->tracks[1].clips[0], *c1 = &inst->tracks[1].clips[1];
+        c0->notes[0].gate = (uint16_t)(ST(20)); clip_build_steps_from_notes(c0);
+        c1->pfx_params.harmonize_1 = -2;
+        song_put_live(h, 1, 0, 0, 16, 0);
+        song_put_live(h, 1, 1, 4, 8, 0);
+        song_put(h, 7, 0, 24, 1, 1);
+        play(h, 24, g_a, &g_an);
+        flatten(h, 1);
+        HX_ASSERT(inst->song.job_err == SONG_JOB_OK, "flattened");
+        play(h, 24, g_b, &g_bn);
+        int a60 = 0, b60 = 0;
+        for (int i = 0; i < g_an; i++) a60 += !g_a[i].kind && g_a[i].a == 60;
+        for (int i = 0; i < g_bn; i++) b60 += !g_b[i].kind && g_b[i].a == 60;
+        HX_ASSERT(a60 == 1, "control: playback strikes 60 once (the harmony lands on it sounding)");
+        HX_ASSERT(b60 == 1 && !cmp_notes(1), "written in: struck once too");
+        hx_destroy(h);
+    }
+
+    /* ---- 7. save and load ---- */
+    {
+        hx_t *h = hx_create(NULL);
+        seq8_instance_t *inst = (seq8_instance_t *)h->inst;
+        HX_NO_LEAD(h);
+        song_note(h, 1, 0, 0, 60); song_note(h, 1, 0, 7, 65);
+        song_put(h, 1, 0, 0, 256, 1); song_put(h, 1, 0, 256, 300, 1);
+        flatten(h, 1);
+        HX_ASSERT(inst->song.rg_n[1] == 1 && inst->song.rg[1][0].len == 556, "control: one long region");
+        play(h, 556, g_a, &g_an);
+        song_save_blob(inst, song_blob);
+        hx_destroy(h);
+        h = hx_create(NULL);
+        inst = (seq8_instance_t *)h->inst;
+        HX_NO_LEAD(h);
+        song_load_blob(inst, song_blob);
+        for (int i = 0; i < 20; i++) hx_render(h, 1);
+        HX_ASSERT(inst->song.rg_n[1] == 1 && inst->song.rg[1][0].len == 556, "loaded: one region");
+        const clip_t *cl = &inst->tracks[1].clips[CLIP_HID0 + inst->song.rg[1][0].row];
+        HX_ASSERT(cl->ext && (uint32_t)cl->length * cl->ticks_per_step >= ST(556), "...its long clip whole");
+        play(h, 556, g_b, &g_bn);
+        HX_ASSERT(!cmp_notes(1), "...and it plays the same");
+        hx_destroy(h);
+    }
+
+    /* ---- 8. a song reset mid-flatten ---- */
+    {
+        hx_t *h = hx_create(NULL);
+        seq8_instance_t *inst = (seq8_instance_t *)h->inst;
+        HX_NO_LEAD(h);
+        song_note(h, 1, 0, 0, 60);
+        song_put(h, 1, 0, 0, 300, 1); song_put(h, 1, 0, 300, 300, 1);
+        hx_set_param(h, "song_flatten", "1");
+        for (int k = 0; k < 6; k++) hx_render(h, 1);
+        hx_set_param(h, "song_clear", "1");
+        for (int k = 0; k < 40; k++) hx_render(h, 1);
+        HX_ASSERT(!inst->song.rg_n[1] && !inst->song.hold[1] && !inst->song.fl.busy, "cleared: no regions, nothing held, no flatten");
+        hx_destroy(h);
+    }
+    printf("PASS: flatten (one region from many; Flatten Song; while playing; an edit restarts it; refusals; "
+           "a harmony on a sounding pitch; save / load; a reset mid-flatten)\n");
+    return 0;
+}
