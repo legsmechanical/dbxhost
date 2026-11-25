@@ -72,6 +72,8 @@ typedef struct {
     uint32_t start, len, off;
     uint8_t  row, row_set;         /* PLACE: the row it took, kept while a copy waits for memory */
     uint32_t cost;                 /* bytes of the song's budget promised to its copy (song_t.promised) */
+    uint8_t  orig;                 /* src was a row still waiting for its own copy (a split's right half):
+                                    * src reads what that copy reads until it is made, then this again */
 } song_job_t;
 
 /* One Unroll at a time (seq8_unroll.c): the region it was asked for, the row

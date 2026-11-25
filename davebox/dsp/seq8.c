@@ -3377,6 +3377,9 @@ static void hid_pool_refill(seq8_instance_t *inst) {
         && __atomic_load_n(&inst->song.job_head, __ATOMIC_RELAXED) == __atomic_load_n(&inst->song.job_tail, __ATOMIC_RELAXED)) return;
     locked = __atomic_load_n(&inst->hid_locked, __ATOMIC_ACQUIRE);
     owned = song_hid_mask(&inst->song);
+    /* rows a job holds (a placement being built, a source kept for a copy)
+     * are not spare: counting them as spare starved the jobs of rows */
+    for (int t = 0; t < SONG_TRACKS; t++) owned |= __atomic_load_n(&inst->song.hold[t], __ATOMIC_RELAXED);
     for (h = 0; h < SONG_ROWS; h++)
         if (((locked & ~owned) >> h) & 1u) spare++;
     for (h = 0; h < SONG_ROWS && spare < HID_SPARE_ROWS; h++) {

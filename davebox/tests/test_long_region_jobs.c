@@ -328,13 +328,74 @@ int main(void) {
         hx_set_param(h, "song_put", "2 0 0 64 1");
         for (int i = 0; i < 10; i++) hx_render(h, 1);
         for (int k = 0; k < SONG_JOBS; k++) hx_set_param(h, "song_put", "2 0 16 16 1");
-        HX_ASSERT(jobs(inst) == SONG_JOBS, "control: the queue is full");
+        HX_ASSERT(jobs(inst) == SONG_JOBS - 1 && inst->song.job_err == SONG_JOB_QUEUE,
+                  "a placement keeps room for its split: the last one is refused QUEUE");
         for (int i = 0; i < 2000 && jobs(inst); i++) hx_render(h, 1);
         HX_ASSERT(!jobs(inst) && !inst->song.hold[2], "the queue drained, nothing held");
         hx_destroy(h);
     }
 
+    /* ---- 16. rows held for waiting jobs are not counted as spare ---- */
+    {
+        hx_t *h = hx_create(NULL);
+        seq8_instance_t *inst = (seq8_instance_t *)h->inst;
+        hx_set_param(h, "t2_c0_step_0_toggle", "60 100");
+        hx_set_param(h, "song_put", "2 0 0 16 1");
+        hx_set_param(h, "song_put", "2 0 100 16 1");
+        for (int i = 0; i < 30; i++) hx_render(h, 1);
+        hx_set_param(h, "song_put", "2 0 300 16 1");
+        hx_set_param(h, "song_put", "2 0 400 16 1");
+        hx_set_param(h, "song_copy", "2 0 116 1000 0");
+        hx_set_param(h, "song_clr", "2 0 116");
+        for (int i = 0; i < 3000 && jobs(inst); i++) hx_render(h, 1);
+        HX_ASSERT(!jobs(inst) && !inst->song.hold[2] && !inst->song.rel_after[2], "every job ran, nothing held");
+        HX_ASSERT(rg_at(inst, 2, 300) && rg_at(inst, 2, 400) && rg_at(inst, 2, 1000) && rg_at(inst, 2, 1100),
+                  "...and every placement and copy is there");
+        hx_destroy(h);
+    }
+
+    /* ---- 17. a copy of a split's right half, once that half is filled, is that half's ---- */
+    {
+        hx_t *h = hx_create(NULL);
+        seq8_instance_t *inst = (seq8_instance_t *)h->inst;
+        long_region(h, inst, 2, 0);
+        for (int i = 0; i < 5; i++) hx_render(h, 1);
+        hx_set_param(h, "song_clr", "2 16 32");
+        hx_set_param(h, "song_copy", "2 32 1024 2048 0");
+        for (int i = 0; i < 6 && inst->song.job[inst->song.job_tail % SONG_JOBS].kind == SONG_JOB_FILL; i++) hx_render(h, 1);
+        HX_ASSERT(jobs(inst) >= 1, "control: the copy is still waiting");
+        const int right = rg_at(inst, 2, 32)->row;
+        char k[48];
+        hx_set_param(h, "t2_c17_step_5_toggle", "70 100");      /* an edit to the left half */
+        snprintf(k, sizeof k, "t2_c%d_step_905_toggle", CLIP_HID0 + right);
+        hx_set_param(h, k, "71 100");                           /* ...and one to the right half */
+        for (int i = 0; i < 60 && jobs(inst); i++) hx_render(h, 1);
+        const song_rg_t *c = rg_at(inst, 2, 2048);
+        HX_ASSERT(c, "control: copied");
+        const clip_t *cl = &inst->tracks[2].clips[CLIP_HID0 + c->row];
+        HX_ASSERT(cl->steps[905] && !cl->steps[5], "the copy has the right half's edit, not the left half's");
+        hx_destroy(h);
+    }
+
+    /* ---- 18. a range copy of a half still waiting for its copy is costed from the root ---- */
+    {
+        hx_t *h = hx_create(NULL);
+        seq8_instance_t *inst = (seq8_instance_t *)h->inst;
+        long_region(h, inst, 2, 0);
+        for (int i = 0; i < 40; i++) hx_render(h, 1);
+        const size_t one = song_slot_cost(inst, 2, CLIP_HID0), saved = g_cb_budget;
+        g_cb_budget = __atomic_load_n(&g_cb_bytes, __ATOMIC_RELAXED) + one + 4096;
+        hx_set_param(h, "song_clr", "2 16 32");
+        hx_set_param(h, "song_copy", "2 32 1024 2048 1");      /* insert: would shift first */
+        HX_ASSERT(inst->song.job_err == SONG_JOB_FULL, "refused FULL up front");
+        for (int i = 0; i < 60; i++) hx_render(h, 1);
+        g_cb_budget = saved;
+        HX_ASSERT(inst->song.rg_n[2] == 2 && !rg_at(inst, 2, 2048) && song_length(&inst->song) == 1024,
+                  "nothing shifted, nothing placed");
+        hx_destroy(h);
+    }
+
     printf("PASS: long region jobs (ring slot row, refusal not sticky, lane copy answered, source kept for a "
-           "waiting copy, budget promised, two long lanes, full name table, scene / split FULL, reset in flight, cancelled copy, chained split, range-copy source, full queue)\n");
+           "waiting copy, budget promised, two long lanes, full name table, scene / split FULL, reset in flight, cancelled copy, chained split, range-copy source, full queue, held rows not spare, edit after a fill, rooted copy cost)\n");
     return 0;
 }

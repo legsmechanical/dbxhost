@@ -447,10 +447,12 @@ static int song_job_root(const song_t *s, int t, int src) {
 static int song_job_push(seq8_instance_t *inst, int t, int src, uint32_t start, uint32_t len, uint32_t off, int loop) {
     song_t *s = &inst->song;
     song_job_t *j;
+    const int asked = src;
     src = song_job_root(s, t, src);
     if ((uint8_t)(s->job_head - s->job_tail) >= SONG_JOBS) { s->job_err = SONG_JOB_QUEUE; s->job_seq++; return 0; }
     j = &s->job[s->job_head % SONG_JOBS];
     memset(j, 0, sizeof *j);                   /* a ring slot: the last job's row is not this one's */
+    if (src != asked) j->orig = (uint8_t)asked;
     j->t = (uint8_t)t; j->src = (uint8_t)src; j->loop = (uint8_t)(loop ? 1 : 0);
     j->kind = SONG_JOB_PLACE;
     j->start = start; j->len = len; j->off = off;
@@ -464,9 +466,11 @@ static int song_fill_push(seq8_instance_t *inst, int t, int src, int dst) {
     song_t *s = &inst->song;
     song_job_t *j;
     if ((uint8_t)(s->job_head - s->job_tail) >= SONG_JOBS) return 0;
+    const int asked = src;
     src = song_job_root(s, t, src);
     j = &s->job[s->job_head % SONG_JOBS];
     memset(j, 0, sizeof *j);
+    if (src != asked) j->orig = (uint8_t)asked;
     j->t = (uint8_t)t; j->src = (uint8_t)src; j->kind = SONG_JOB_FILL; j->start = (uint32_t)dst;
     j->cost = (uint32_t)song_slot_cost(inst, t, src);
     s->promised += j->cost;
@@ -532,6 +536,13 @@ static int song_job_run(seq8_instance_t *inst, song_job_t *j) {
         const int r = song_copy_slot(inst, j->t, j->src, (int)j->start);
         if (r == 0) return 0;
         if (r < 0) s->job_err = SONG_JOB_FULL;   /* the song's memory: the half stays empty */
+        else                                     /* made: a copy that read through it reads this row now
+                                                  * (an edit to either half from here is that half's own) */
+            for (uint8_t q = s->job_tail; q != s->job_head; q++) {
+                song_job_t *w = &s->job[q % SONG_JOBS];
+                if (w != j && w->t == j->t && w->kind != SONG_JOB_DONE && w->src == j->src
+                    && w->orig == CLIP_HID0 + j->start) { w->src = w->orig; w->orig = 0; }
+            }
         j->kind = SONG_JOB_DONE;                 /* ...and a row kept for this copy can go */
         song_job_paid(s, j);
         if (s->rel_after[j->t]) song_rel_after(inst, j->t);
@@ -1211,9 +1222,11 @@ static int song_set_param(seq8_instance_t *inst, const char *key, const char *va
         if (a[0] < 0 || a[0] >= NUM_TRACKS || a[1] < 0 || a[1] >= CLIP_SLOTS || a[2] < 0) return 1;
         /* an empty Session clip places nothing (it would only cut a gap) */
         if (a[1] < NUM_CLIPS && !song_slot_has_content(inst, a[0], a[1])) { song_refuse(s, SONG_JOB_EMPTY); return 1; }
+        /* room for the placement and the split it may make */
+        if (2 > SONG_JOBS - (int)(uint8_t)(s->job_head - s->job_tail)) { song_refuse(s, SONG_JOB_QUEUE); return 1; }
         /* a long lane is copied onto the row once the feeder has grown its
          * destination: refused up front only if the song cannot afford it */
-        if (!song_affords(inst, song_slot_cost(inst, a[0], a[1]))) { song_refuse(s, SONG_JOB_FULL); return 1; }
+        if (!song_affords(inst, song_slot_cost(inst, a[0], song_job_root(s, a[0], a[1])))) { song_refuse(s, SONG_JOB_FULL); return 1; }
         {
             const uint32_t len = a[3] > 0 ? (uint32_t)a[3] : song_content_steps(&inst->tracks[a[0]], a[1]);
             if ((uint32_t)a[2] + len > SONG_MAX_STEPS) return 1;
@@ -1240,7 +1253,7 @@ static int song_set_param(seq8_instance_t *inst, const char *key, const char *va
             if ((uint32_t)a[1] + len > SONG_MAX_STEPS) return 1;
             for (int t = 0; t < NUM_TRACKS; t++) want += song_slot_has_content(inst, t, a[0]);
             if (!want) { song_refuse(s, SONG_JOB_EMPTY); return 1; }
-            if (want > SONG_JOBS - (int)(uint8_t)(s->job_head - s->job_tail)) { song_refuse(s, SONG_JOB_QUEUE); return 1; }
+            if (2 * want > SONG_JOBS - (int)(uint8_t)(s->job_head - s->job_tail)) { song_refuse(s, SONG_JOB_QUEUE); return 1; }
             {   /* every track's copy, or none: a scene is not placed on some tracks and not others */
                 size_t cost = 0;
                 for (int t = 0; t < NUM_TRACKS; t++)
@@ -1401,7 +1414,7 @@ static int song_set_param(seq8_instance_t *inst, const char *key, const char *va
                 for (int i = 0; i < s->rg_n[t]; i++)
                     if (s->rg[t][i].start < B && song_rg_end(&s->rg[t][i]) > A) {
                         pt++;
-                        cost += song_slot_cost(inst, t, CLIP_HID0 + s->rg[t][i].row);
+                        cost += song_slot_cost(inst, t, song_job_root(s, t, CLIP_HID0 + s->rg[t][i].row));
                     }
                 if (s->rg_n[t] + pt + 1 > SONG_ROWS) full = 1;
                 pieces += pt;
