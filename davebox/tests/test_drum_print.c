@@ -166,6 +166,9 @@ static void master_clock_clip(hx_t *h, int cyc) {
     clip_build_steps_from_notes(a);
     a->step_iter[3] = 2 << 4 | 1;
     b->length = 5;
+    dc->lane_p[3]->midi_note = 77;                        /* a lane on a note of its own */
+    for (int i = 0; i < b->note_count; i++) b->notes[i].pitch = 77;
+    clip_build_steps_from_notes(b);
     hx_set_param(h, "t2_pa_set", "0 cc:20 0 1000");
     hx_set_param(h, "t2_pa_set", "0 cc:20 50 15000");
     hx_set_param(h, "t2_pa_set", "0 cc:20 110 4000");
@@ -192,13 +195,11 @@ int main(void) {
             song_put(h, 7, 1, 72, 1, 1);
             if (pass == 1) {
                 const drum_clip_t *pd = inst->tracks[2].drum_clips[CLIP_HID0 + inst->song.rg[2][0].row];
-                printf("dbg err %d busy %d pd %p", inst->song.job_err, inst->song.ur.busy, (void*)pd);
-                if (pd) printf(" l1 dir %d len %d own %d l3 len %d", pd->lane_p[1]->clip.playback_dir, pd->lane_p[1]->clip.length, dl_owned(pd,1), pd->lane_p[3]->clip.length);
-                printf("\n");
                 HX_ASSERT(pd && pd->lane_p[1]->clip.playback_dir == 0 && pd->lane_p[1]->clip.length == 48
                           && pd->lane_p[3]->clip.length == 5,
                           "printed: lane 1 forward, two passes made a whole number of the drum window (16 steps, the "
                           "unowned lanes'), so the pressure comes round with it; lane 3 as it was");
+                HX_ASSERT(pd->lane_p[3]->midi_note == 77, "...lane 3 still on its own note");
             }
             play(h, 72, pass ? g_b : g_a, pass ? &g_bn : &g_an);
             play_pressure(h, 72, pass);
@@ -212,6 +213,21 @@ int main(void) {
         }
     }
 
+    {   /* a Forward drum clip (nothing to print): its song copy plays each lane on the clip's note */
+        hx_t *h = hx_create(NULL);
+        seq8_instance_t *inst = (seq8_instance_t *)h->inst;
+        hx_set_param(h, "t2_l3_note_add", "0 100 6");
+        drum_lane_t *ln = inst->tracks[2].drum_clips[0]->lane_p[3];
+        ln->midi_note = 77;
+        for (int i = 0; i < ln->clip.note_count; i++) ln->clip.notes[i].pitch = 77;
+        clip_build_steps_from_notes(&ln->clip);
+        song_put(h, 2, 0, 0, 16, 1);
+        wait_jobs(h);
+        const drum_clip_t *rd = inst->tracks[2].drum_clips[CLIP_HID0 + inst->song.rg[2][0].row];
+        HX_ASSERT(rd && dl_owned(rd, 3) && rd->lane_p[3]->midi_note == 77, "a song copy keeps the lane's own note");
+        hx_destroy(h);
+    }
+    HX_ASSERT(fuzz(342, 342) == 0, "a play-once lane whose step does not divide the content: its tail written on its start");
     const int f = fuzz(FZ0, FZ1);
     HX_ASSERT(f == 0, "fuzz: every printed (and unrolled) drum region plays its lanes' notes exactly");
     printf("PASS: drum print (lanes on their own length, step, direction, Iter, quantize; automation on the drum "

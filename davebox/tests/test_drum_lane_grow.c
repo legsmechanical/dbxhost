@@ -240,6 +240,34 @@ int main(void) {
         hx_destroy(h);
     }
 
+    /* ---- a split whose copy the song's memory refuses partway (a Session lane
+     * grew meanwhile): the lanes already grown for the half are let go ---- */
+    {
+        hx_t *h = hx_create(NULL);
+        seq8_instance_t *inst = (seq8_instance_t *)h->inst;
+        setup(h);
+        hx_set_param(h, "t2_l6_note_add", "0 100 12");
+        grow(h, 2, 0, 5, 1024);
+        grow(h, 2, 0, 6, 1024);
+        hx_set_param(h, "t2_l7_note_add", "72 100 12");
+        hx_set_param(h, "song_put", "2 0 0 1024 1");
+        hx_render(h, 60);
+        HX_ASSERT(inst->song.rg_n[2] == 1, "control: placed");
+        const size_t saved = g_cb_budget;
+        g_cb_budget = bytes() + song_slot_cost(inst, 2, 0) + 8192;   /* exactly what the split needs */
+        hx_set_param(h, "song_clr", "2 256 512");
+        HX_ASSERT(inst->song.rg_n[2] == 2, "control: the split accepted");
+        HX_ASSERT(lane_grow_request(inst, 2, 0, 7, 1024), "control: a Session lane grows in the same block");
+        hx_render(h, 100);
+        g_cb_budget = saved;
+        HX_ASSERT(inst->song.job_err == SONG_JOB_FULL, "control: the half's copy refused");
+        const drum_clip_t *rd = inst->tracks[2].drum_clips[CLIP_HID0 + inst->song.rg[2][1].row];
+        int grown = 0;
+        for (int l = 0; l < DRUM_LANES; l++) grown += rd && dl_owned(rd, l) && rd->lane_p[l]->clip.ext;
+        HX_ASSERT(!grown, "the refused half holds no grown lane");
+        hx_destroy(h);
+    }
+
     /* ---- an unowned lane is never grown ---- */
     {
         hx_t *h = hx_create(NULL);

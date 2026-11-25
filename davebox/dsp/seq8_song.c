@@ -198,7 +198,13 @@ static int song_copy_slot(seq8_instance_t *inst, int t, int src, int h) {
         clip_copy(&tr->clips[c], &tr->clips[src]);
         for (int l = 0; l < DRUM_LANES; l++) {
             drum_lane_t *dl = drum_lane_copy_into(inst, dst, l, sdc, l, 1);
-            if (dl) dl->clip.loop_cycle = 0;
+            if (dl) {
+                dl->clip.loop_cycle = 0;
+                /* the song's copy is the clip: it plays the lane on the clip's
+                 * note (a Session copy keeps its own lane notes; a song row's
+                 * are only the defaults) */
+                dl->midi_note = dl_r(sdc, l)->midi_note;
+            }
         }
     } else {
         clip_copy(&tr->clips[c], &tr->clips[src]);
