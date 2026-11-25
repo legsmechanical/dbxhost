@@ -342,6 +342,27 @@ int main(void) {
         hx_destroy(h);
     }
 
+    /* ---- 15. Quantize 60 %, notes early and late, Backward: quantize is baked ---- */
+    {
+        hx_t *h = hx_create(NULL);
+        seq8_instance_t *inst = (seq8_instance_t *)h->inst;
+        HX_NO_LEAD(h);
+        clip_t *cl = &inst->tracks[1].clips[0];
+        hx_set_param(h, "t1_c0_step_0_toggle", "60 100");
+        cl->note_count = 0;
+        clip_insert_note(cl, 4 * 24 - 9, 12, 61, 100);    /* 9 ticks early for step 4 */
+        clip_insert_note(cl, 9 * 24 + 7, 12, 62, 100);    /* 7 ticks late for step 9 */
+        clip_insert_note(cl, 0, 12, 60, 100);
+        clip_build_steps_from_notes(cl);
+        cl->pfx_params.quantize = 60;
+        cl->playback_dir = 1;
+        region(h, 1, 48);
+        check(h, 1, 48, "quantize 60, backward", 1);
+        const clip_t *dc = &inst->tracks[1].clips[CLIP_HID0 + inst->song.rg[1][0].row];
+        HX_ASSERT(dc->pfx_params.quantize == 0, "the written clip has no quantize: it is in the positions");
+        hx_destroy(h);
+    }
+
     /* ---- 12. What Unroll refuses, and a region changed while it works ---- */
     {
         hx_t *h = hx_create(NULL);
