@@ -272,8 +272,37 @@ int main(void) {
         HX_ASSERT(inst->song.job_err == SONG_JOB_DIFFERS, "the answer says one was refused");
         hx_destroy(h);
     }
+    /* ---- 12. a drum lane written in ends its notes where playback did: at
+     * the note's gate or the lane's own (300 %: 36 ticks), the later ---- */
+    {
+        hx_t *h = hx_create(NULL);
+        seq8_instance_t *inst = (seq8_instance_t *)h->inst;
+        HX_NO_LEAD(h);
+        hx_set_param(h, "bpm", "120");
+        hx_set_param(h, "t2_l3_note_add", "0 100 6");   /* track 3 a drum track; clip 0, lane 3: a note at 0, gate 6 */
+        drum_lane_t *a = inst->tracks[2].drum_clips[0]->lane_p[3];
+        drum_lane_t *b = dl_w(inst, inst->tracks[2].drum_clips[1], 3);
+        clip_insert_note(&b->clip, 0, 6, b->midi_note, 100); clip_build_steps_from_notes(&b->clip);
+        a->pfx_params.gate_time = 300;                   /* clip 0's lane: long */
+        b->pfx_params.velocity_offset = -10;            /* clip 1's: its own, so the lane is written in */
+        song_put_live(h, 2, 0, 0, 16, 1);
+        song_put_live(h, 2, 1, 16, 16, 1);
+        song_put(h, 7, 0, 32, 1, 1);
+        play(h, 32, g_a, &g_an);
+        flatten(h, 2);
+        HX_ASSERT(inst->song.job_err == SONG_JOB_OK && inst->song.rg_n[2] == 1, "flattened");
+        play(h, 32, g_b, &g_bn);
+        int na = 0, nb = 0, same = 1;
+        uint32_t oa[64], ob[64];
+        for (int i = 0; i < g_an; i++) if (g_a[i].kind == 3 && g_a[i].a == a->midi_note && na < 64) oa[na++] = g_a[i].tick;
+        for (int i = 0; i < g_bn; i++) if (g_b[i].kind == 3 && g_b[i].a == a->midi_note && nb < 64) ob[nb++] = g_b[i].tick;
+        for (int i = 0; i < na && i < nb; i++) same &= oa[i] == ob[i];
+        HX_ASSERT(na >= 2 && oa[0] >= 36 && na == nb && same, "a drum note ends where it did (the lane's long gate)");
+        HX_ASSERT(!cmp_notes(1), "...its note-ons too");
+        hx_destroy(h);
+    }
     printf("PASS: flatten (one region from many; Flatten Song; while playing; an edit restarts it; refusals; "
            "a harmony on a sounding pitch; save / load; a reset mid-flatten; "
-           "echoes across regions under each Retrig; a late Program refused; Flatten Song's answer)\n");
+           "echoes across regions under each Retrig; a late Program refused; Flatten Song's answer; a drum note's end)\n");
     return 0;
 }
