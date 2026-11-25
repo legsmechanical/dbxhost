@@ -928,7 +928,7 @@ static int sp_track_clip(sp_ctx_t *cx) {
                 drum_lane_t *wl = dl_rt(dc, l);
                 if (!wl) continue;               /* unowned: already exactly this */
                 clip_t *lc = &wl->clip;
-                for (s = 0; s < SEQ_STEPS; s++) {
+                for (s = 0; s < (int)lc->cap; s++) {       /* every step it holds (a grown lane: past 256) */
                     lc->steps[s] = 0;
                     memset(lc->step_notes[s], 0, 8);
                     lc->step_note_count[s] = 0;

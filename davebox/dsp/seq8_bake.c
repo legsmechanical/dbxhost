@@ -876,6 +876,7 @@ static void bake_drum_lane(seq8_instance_t *inst, int t, int c, int lane, int lo
     seq8_track_t *tr = &inst->tracks[t];
     int ni;
     if (!tr->drum_clips[c]) return;               /* not a drum clip: nothing to bake */
+    if (dl_r(tr->drum_clips[c], lane)->clip.ext) return;   /* a grown lane: bake holds 256 steps */
     if (dl_r(tr->drum_clips[c], lane)->clip.note_count == 0) return;
     if (loops < 1) loops = 1;
     if (loops > 4) loops = 4;
@@ -1238,6 +1239,7 @@ static void bake_drum_clip(seq8_instance_t *inst, int t, int c, int loops, int w
     seq8_track_t *tr = &inst->tracks[t];
     int l, ni;
     int any = 0;
+    if (drum_clip_grown(tr->drum_clips[c])) return;   /* a grown lane: bake holds 256 steps */
     for (l = 0; l < DRUM_LANES; l++) {
         if (dl_r(tr->drum_clips[c], l)->clip.note_count > 0) { any = 1; break; }
     }

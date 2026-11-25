@@ -142,7 +142,7 @@ static int sp_track_drum(sp_ctx_t *cx) {
             return 1;
         }
         if (!strcmp(p2, "_clip_length")) {
-            int max_len = SEQ_STEPS - (int)dlc->loop_start;
+            int max_len = (int)dlc->cap - (int)dlc->loop_start;   /* the lane's storage (grown: past 256) */
             if (max_len < 1) max_len = 1;
             int newlen = clamp_i(my_atoi(val), 1, max_len);
             dlc->length = (uint16_t)newlen;
@@ -188,8 +188,8 @@ static int sp_track_drum(sp_ctx_t *cx) {
             int len = (int)(packed & 0xFFFF);
             if (len < 1) len = 1;
             if (ls  < 0) ls  = 0;
-            if (ls > SEQ_STEPS - 1) ls = SEQ_STEPS - 1;
-            if (ls + len > SEQ_STEPS) len = SEQ_STEPS - ls;
+            if (ls > (int)dlc->cap - 1) ls = (int)dlc->cap - 1;
+            if (ls + len > (int)dlc->cap) len = (int)dlc->cap - ls;
             dlc->loop_start = (uint16_t)ls;
             dlc->length     = (uint16_t)len;
             {
@@ -212,7 +212,7 @@ static int sp_track_drum(sp_ctx_t *cx) {
              * for global Undo (same granularity as _hard_reset). */
             int i;
             undo_begin_drum_clip(inst, tidx, (int)tr->active_clip);
-            for (i = 0; i < SEQ_STEPS; i++) {
+            for (i = 0; i < (int)dlc->cap; i++) {
                 dlc->steps[i] = 0;
                 memset(dlc->step_notes[i], 0, 8);
                 dlc->step_note_count[i] = 0;
@@ -265,7 +265,7 @@ static int sp_track_drum(sp_ctx_t *cx) {
             int i;
             /* See melodic loop_double_fill: bounds check + copy source
              * indices must respect loop_start>0. */
-            if (ls + len * 2 > SEQ_STEPS) return 1;
+            if (ls + len * 2 > (int)dlc->cap) return 1;
             undo_begin_drum_clip(inst, tidx, (int)tr->active_clip);
             for (i = 0; i < len; i++) {
                 int src = ls + i;
@@ -296,7 +296,7 @@ static int sp_track_drum(sp_ctx_t *cx) {
             uint16_t new_tps = TPS_VALUES[idx];
             uint16_t old_tps = dlc->ticks_per_step;
             if (new_tps == old_tps) return 1;
-            { uint32_t gmax_dr = (uint32_t)SEQ_STEPS * new_tps;
+            { uint32_t gmax_dr = (uint32_t)dlc->cap * new_tps;
               if (gmax_dr > 65535) gmax_dr = 65535;
               uint16_t ni;
               for (ni = 0; ni < dlc->note_count; ni++) {
@@ -429,7 +429,7 @@ static int sp_track_drum(sp_ctx_t *cx) {
             uint32_t end_ticks = ls_ticks + (uint32_t)dlc->length * (uint32_t)old_tps;
             uint32_t new_ls32  = ls_ticks / new_tps;
             uint32_t new_len32 = (end_ticks + (uint32_t)new_tps - 1) / (uint32_t)new_tps - new_ls32;
-            if (new_len32 < 1 || new_ls32 + new_len32 > SEQ_STEPS) return 1;
+            if (new_len32 < 1 || new_ls32 + new_len32 > dlc->cap) return 1;
             uint32_t abs_tick = (uint32_t)tr->drum_current_step[lane_idx] * (uint32_t)old_tps
                               + tr->drum_tick_in_step[lane_idx];
             dlc->ticks_per_step = new_tps;
@@ -615,14 +615,15 @@ static int sp_track_drum(sp_ctx_t *cx) {
             if (prevN < 0) prevN = 0; if (prevN > len) prevN = len;
             if (newN  < 0) newN  = 0; if (newN  > len) newN  = len;
             if (prevN == newN) return 1;
-            int old_pos[SEQ_STEPS], new_pos[SEQ_STEPS];
+            /* a grown lane's length passes 256: the positions live off the stack */
+            static int old_pos[CLIP_CAP_MAX], new_pos[CLIP_CAP_MAX];
             int no = bjorklund_positions(prevN, len, old_pos);
             int nn = bjorklund_positions(newN,  len, new_pos);
             /* Both arrays are ascending. Merge-walk to compute symmetric difference. */
             int io = 0, in_ = 0;
             while (io < no || in_ < nn) {
-                int op = (io < no) ? old_pos[io] : SEQ_STEPS;
-                int np = (in_ < nn) ? new_pos[in_] : SEQ_STEPS;
+                int op = (io < no) ? old_pos[io] : CLIP_CAP_MAX;
+                int np = (in_ < nn) ? new_pos[in_] : CLIP_CAP_MAX;
                 if (op == np) { io++; in_++; continue; }
                 if (op < np) {
                     /* old-only: unstamp (clear step) */
@@ -670,7 +671,7 @@ static int sp_track_drum(sp_ctx_t *cx) {
             const char *q = p2 + 6;
             int sidx = 0;
             while (*q >= '0' && *q <= '9') { sidx = sidx * 10 + (*q++ - '0'); }
-            if (sidx < 0 || sidx >= SEQ_STEPS) return 1;
+            if (sidx < 0 || sidx >= (int)dlc->cap) return 1;
 
             if (!strcmp(q, "_toggle")) {
                 int vel = clamp_i(my_atoi(val), 1, 127);
@@ -690,7 +691,7 @@ static int sp_track_drum(sp_ctx_t *cx) {
                     if (was_on) drum_lane_note_off_imm(inst, tr, dlane->midi_note);
                 }
                 { int i, any = 0;
-                  for (i = 0; i < SEQ_STEPS; i++) if (dlc->steps[i]) { any = 1; break; }
+                  for (i = 0; i < (int)dlc->cap; i++) if (dlc->steps[i]) { any = 1; break; }
                   dlc->active = (uint8_t)any; }
                 clip_migrate_to_notes(dlc);
                 rui_mark(inst, tidx, (int)tr->active_clip);
@@ -711,7 +712,7 @@ static int sp_track_drum(sp_ctx_t *cx) {
                 dlc->step_random[sidx]     = 0;
                 dlc->step_ratchet[sidx]    = 0;
                 { int i, any = 0;
-                  for (i = 0; i < SEQ_STEPS; i++) if (dlc->steps[i]) { any = 1; break; }
+                  for (i = 0; i < (int)dlc->cap; i++) if (dlc->steps[i]) { any = 1; break; }
                   dlc->active = (uint8_t)any; }
                 clip_migrate_to_notes(dlc);
                 pfx_note_off_imm(inst, tr, dlane->midi_note);

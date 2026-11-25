@@ -83,7 +83,7 @@ static int sp_track_drum2(sp_ctx_t *cx) {
             drum_lane_t *wl_ar = dl_w(inst, dc_ar, l_ar);
             if (!wl_ar) continue;
             clip_t *dlc = &wl_ar->clip;
-            { uint32_t gmax = (uint32_t)SEQ_STEPS * new_tps;
+            { uint32_t gmax = (uint32_t)dlc->cap * new_tps;
               if (gmax > 65535) gmax = 65535;
               uint16_t ni;
               for (ni = 0; ni < dlc->note_count; ni++) {
@@ -385,7 +385,7 @@ static int sp_track_drum2(sp_ctx_t *cx) {
         int l_al;
         for (l_al = 0; l_al < DRUM_LANES; l_al++) {
             const clip_t *rlc = &dl_r(dc_al, l_al)->clip;
-            int max_len = SEQ_STEPS - (int)rlc->loop_start;
+            int max_len = (int)rlc->cap - (int)rlc->loop_start;   /* each lane's own storage */
             if (max_len < 1) max_len = 1;
             int newlen = clamp_i(reqlen, 1, max_len);
             drum_lane_t *wl_al = (dl_owned(dc_al, l_al) || newlen != (int)rlc->length)
@@ -417,18 +417,22 @@ static int sp_track_drum2(sp_ctx_t *cx) {
         int len = (int)(packed & 0xFFFF);
         if (len < 1) len = 1;
         if (ls  < 0) ls  = 0;
-        if (ls > SEQ_STEPS - 1) ls = SEQ_STEPS - 1;
-        if (ls + len > SEQ_STEPS) len = SEQ_STEPS - ls;
+        if (ls > CLIP_CAP_MAX - 1) ls = CLIP_CAP_MAX - 1;
+        if (ls + len > CLIP_CAP_MAX) len = CLIP_CAP_MAX - ls;
         drum_clip_t *dc_al = tr->drum_clips[tr->active_clip];
         if (!dc_al) return 1;
         int l_al;
         for (l_al = 0; l_al < DRUM_LANES; l_al++) {
             const clip_t *rlc = &dl_r(dc_al, l_al)->clip;
-            drum_lane_t *wl_al = (dl_owned(dc_al, l_al) || ls != (int)rlc->loop_start
-                                  || len != (int)rlc->length) ? dl_w(inst, dc_al, l_al) : NULL;
+            /* each lane inside its own storage (a grown lane: past 256) */
+            const int lcap = (int)rlc->cap;
+            const int lls = ls > lcap - 1 ? lcap - 1 : ls;
+            const int llen = lls + len > lcap ? lcap - lls : len;
+            drum_lane_t *wl_al = (dl_owned(dc_al, l_al) || lls != (int)rlc->loop_start
+                                  || llen != (int)rlc->length) ? dl_w(inst, dc_al, l_al) : NULL;
             if (wl_al) {
-                wl_al->clip.loop_start = (uint16_t)ls;
-                wl_al->clip.length     = (uint16_t)len;
+                wl_al->clip.loop_start = (uint16_t)lls;
+                wl_al->clip.length     = (uint16_t)llen;
             }
             rlc = &dl_r(dc_al, l_al)->clip;
             uint16_t le = (uint16_t)(rlc->loop_start + rlc->length);
@@ -456,7 +460,12 @@ static int sp_track_drum2(sp_ctx_t *cx) {
         {
             uint32_t lk_s, lk_l, lk_tps;
             pa_drum_window(tr, (int)tr->active_clip, &lk_s, &lk_l, &lk_tps);
-            if (lk_l && (lk_s / lk_tps) + (lk_l / lk_tps) * 2 <= SEQ_STEPS)
+            uint32_t lk_cap = SEQ_STEPS;     /* the longest lane storage: the cycle doubles inside it */
+            for (int q = 0; q < DRUM_LANES; q++) {
+                const uint32_t qc = dl_r(tr->drum_clips[(int)tr->active_clip], q)->clip.cap;
+                if (qc > lk_cap) lk_cap = qc;
+            }
+            if (lk_l && (lk_s / lk_tps) + (lk_l / lk_tps) * 2 <= lk_cap)
                 pa_link_drum_double(inst, tidx, (int)tr->active_clip, lk_s, lk_l);
         }
         /* ⚠ FROM EACH LANE'S LOOP START, like the single-lane and melodic
@@ -467,7 +476,7 @@ static int sp_track_drum2(sp_ctx_t *cx) {
         for (l_al = 0; l_al < DRUM_LANES; l_al++) {
             int len = (int)dl_r(dc_al, l_al)->clip.length;
             int ls  = (int)dl_r(dc_al, l_al)->clip.loop_start;
-            if (ls + len * 2 > SEQ_STEPS) continue;
+            if (ls + len * 2 > (int)dl_r(dc_al, l_al)->clip.cap) continue;
             drum_lane_t *wl_al = dl_w(inst, dc_al, l_al);   /* the length doubles */
             if (!wl_al) continue;
             clip_t *dlc = &wl_al->clip;
@@ -908,8 +917,9 @@ static int sp_track_drum2(sp_ctx_t *cx) {
                         uint32_t g = master_abs_tick(inst) - tr->drum_rec_pending_abs[lane2];
                         const uint16_t st = tr->drum_rec_pending_step[lane2];
                         if (g < 1) g = 1;
-                        if (g > (uint32_t)SEQ_STEPS * TICKS_PER_STEP) g = (uint32_t)SEQ_STEPS * TICKS_PER_STEP;
-                        if (st < SEQ_STEPS) { oc->step_gate[st] = (uint16_t)g; clip_migrate_to_notes(oc); }
+                        if (g > (uint32_t)oc->cap * TICKS_PER_STEP) g = (uint32_t)oc->cap * TICKS_PER_STEP;
+                        if (g > 65535) g = 65535;
+                        if (st < oc->cap) { oc->step_gate[st] = (uint16_t)g; clip_migrate_to_notes(oc); }
                     }
                     tr->drum_rec_pending_active[lane2] = 0;
                     continue;

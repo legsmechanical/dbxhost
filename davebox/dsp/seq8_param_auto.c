@@ -1799,7 +1799,8 @@ static int pa_drum_link_op(pa_entry_t *e, const pa_link_op_t *op, pa_link_op_t *
     if (op->op == PA_LINK_CROP) return 0;
     if (op->op == PA_LINK_COPY && op->double_cycle) {
         uint32_t l = e->loop_len;
-        if ((uint64_t)e->loop_off + 2 * (uint64_t)l > PA_TICK_MAX || (2 * l) / st > SEQ_STEPS) return 0;
+        /* inside the largest lane storage (a grown lane passes 256 steps) */
+        if ((uint64_t)e->loop_off + 2 * (uint64_t)l > PA_TICK_MAX || (2 * l) / st > CLIP_CAP_MAX) return 0;
         eop->src = e->loop_off; eop->dst = e->loop_off + l; eop->span = l;
         e->loop_len = 2 * l;
         return 1;
