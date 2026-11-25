@@ -22,6 +22,9 @@ the section into a versioned heading at release time.
   bars, loop part of the song, and record mutes, solos and Master / Send FX moves into it. Launching
   a clip by hand takes only that track off the song; hold [Note/Session] and press [Play] to bring
   every track back. The song saves with the project.
+- **Flatten Track / Flatten Song** (Song menu): every region on a track becomes one region that
+  plays as the regions did; where their clips' effects differ, the effects are written into the
+  notes. Drum tracks too, one lane per note.
 - **Bigger projects**: a project can now be about 4 MB (was 1 MB) and hold 640 automation lanes
   (was 160), making room for long songs.
 

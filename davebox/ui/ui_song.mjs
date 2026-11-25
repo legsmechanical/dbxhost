@@ -28,7 +28,7 @@
  * Imports from the input and render families are cycled: referenced inside
  * function bodies only. */
 import { S } from './ui_state.mjs';
-import { LED_OFF, MoveLoop, MoveMainButton, MoveMainKnob, MoveNoteSession } from './ui_constants.mjs';
+import { LED_OFF, MoveLoop, MoveMainButton, MoveMainKnob, MoveNoteSession, PAD_MODE_AUDIO } from './ui_constants.mjs';
 import { Blue, DarkBlue, White, DarkGrey, MoveLeft, MoveRight, MoveBack, MoveShift, MoveDelete, MoveCopy, MoveMute }
     from '/data/UserData/schwung/shared/constants.mjs';
 import { setLED, decodeDelta } from '/data/UserData/schwung/shared/input_filter.mjs';
@@ -53,7 +53,8 @@ const ZOOMS = [1, 2, 4, 8];
 /* How long after a local edit a digest is not believed: it may have been read
  * before the write landed, and would put the old song back for a frame. */
 const SONG_ECHO_MS = 250;
-const JOB_REASONS = { 1: 'SONG FULL', 2: 'NO ROOM - TRY AGAIN', 3: 'TOO MANY AT ONCE', 4: 'CLIP IS EMPTY' };
+const JOB_REASONS = { 1: 'SONG FULL', 2: 'NO ROOM - TRY AGAIN', 3: 'TOO MANY AT ONCE', 4: 'CLIP IS EMPTY',
+                      5: 'TOO MANY NOTES', 7: 'CLIPS DIFFER' };
 
 /* ---- the mirror ---------------------------------------------------------- */
 
@@ -119,7 +120,14 @@ function readJobs(jobs, err, seq) {
     if (m.jseq < 0) { m.jseq = seq; return; }
     if (seq === m.jseq) return;
     m.jseq = seq;
-    if (err) showActionPopup('CAN NOT PLACE', JOB_REASONS[err] || 'REFUSED');
+    if (S.songFlattening) {
+        /* Flatten (Song: one job a track) answers once its last job is done,
+         * with the worst of them */
+        if (jobs) return;
+        S.songFlattening = false;
+        if (err) showActionPopup('CAN NOT FLATTEN', JOB_REASONS[err] || 'REFUSED');
+        else showActionPopup('FLATTEN', 'DONE');
+    } else if (err) showActionPopup('CAN NOT PLACE', JOB_REASONS[err] || 'REFUSED');
     S.songEditMs = -1e9;             /* the engine has moved on: believe the next digest */
 }
 
@@ -429,7 +437,7 @@ export function songLaneLabel(target) {
     return (bus + ' ' + f.join(' ')).toUpperCase();
 }
 
-const MENU_MAIN = ['lanes', 'follow', 'clear'];
+const MENU_MAIN = ['lanes', 'follow', 'flat_track', 'flat_song', 'clear'];
 function songMenuRows() {
     const m = S.songMenu;
     if (m.page === 'lanes') {
@@ -439,6 +447,8 @@ function songMenuRows() {
     }
     return [{ label: 'Song Lanes', hdr: true, value: String(m.lanes.length), chevron: true },
             { label: 'Follow', hdr: true, value: S.songFollow === false ? 'Off' : 'On' },
+            { label: 'Flatten Track', hdr: true },
+            { label: 'Flatten Song', hdr: true },
             { label: 'Clear Song', hdr: true }];
 }
 
@@ -947,6 +957,14 @@ function menuCC(d1, d2) {
             const row = MENU_MAIN[m.sel];
             if (row === 'lanes') { m.page = 'lanes'; m.sel = 0; m.lanes = readSongLanes(); S.screenDirty = true; return true; }
             if (row === 'follow') { S.songFollow = S.songFollow === false; S.screenDirty = true; return true; }
+            if (row === 'flat_track' || row === 'flat_song') {
+                const c = flattenConfirm(row === 'flat_song');
+                if (!c) { showActionPopup('FLATTEN', 'NO REGIONS'); S.screenDirty = true; return true; }
+                S.songMenu = false;
+                S.songConfirm = c;
+                S.screenDirty = true;
+                return true;
+            }
             S.songMenu = false;
             S.songConfirm = { kind: 'clear', sel: 1, title: 'CLEAR SONG',
                                   lines: ['Remove every region.', 'Scenes and clips stay.'] };
@@ -961,6 +979,23 @@ function menuCC(d1, d2) {
         S.screenDirty = true;
     }
     return true;
+}
+
+/* Flatten asks first, and cannot be undone: how many regions become one, over
+ * how many bars. null = nothing to flatten (no regions; Audio tracks stay). */
+function flattenConfirm(song) {
+    const m = S.song;
+    const span = (rg) => rg.length ? Math.ceil((rg[rg.length - 1].start + rg[rg.length - 1].len - rg[0].start) / SONG_BAR) : 0;
+    if (!song) {
+        const t = S.activeTrack, rg = m.rg[t] || [];
+        if (!rg.length || S.trackPadMode[t] === PAD_MODE_AUDIO) return null;   /* Audio tracks stay as they are */
+        return { kind: 'flatten', track: t, sel: 1, title: 'FLATTEN TRACK ' + (t + 1) + '?',
+                 lines: [rg.length + (rg.length === 1 ? ' region becomes one' : ' regions become one'),
+                         'of ' + span(rg) + ' bars. No Undo.'] };
+    }
+    if (!m.rg.some((rg) => rg.length)) return null;
+    return { kind: 'flatten', track: -1, sel: 1, title: 'FLATTEN SONG?',
+             lines: ['Each track: one region', 'of ' + Math.max(1, Math.ceil(m.len / SONG_BAR)) + ' bars. No Undo.'] };
 }
 
 function doClear() {
@@ -985,6 +1020,10 @@ function confirmCC(d1, d2) {
         S.songConfirm = null;
         if (c.sel === 0) {
             if (c.kind === 'clear') doClear();
+            else if (c.kind === 'flatten') {
+                S.songFlattening = true;
+                songWrite('song_flatten', String(c.track));
+            }
             else if (c.kind === 'lane' || c.kind === 'lanes') {
                 host_module_set_param(c.kind === 'lane' ? 'song_pa_del' : 'song_pa_clear', c.kind === 'lane' ? c.target : '1');
                 if (S.songMenu) {

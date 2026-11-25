@@ -2767,6 +2767,9 @@ Song Mode has the same two views as the clips:
 
 - **Song Lanes** lists the song lanes with their point counts. Click one to clear it, or Clear All Lanes, after a confirm.
 - **Follow** turns page following on or off.
+- **Flatten Track** turns every region on the selected track into one region that plays once, from the first region's start to the last one's end, after a confirm. It plays exactly as before. Where the regions' clips share their play effects, quantize and step size, the effects stay on the new region as settings. Where they differ, each region's effects are written into its notes, and the new region has none. A drum track gets one lane per note its regions play.
+- **Flatten Song** does the same for every track. Audio tracks stay as they are.
+- Flatten has no Undo. It is refused when the regions' clips send different Programs, when the Conductor's regions differ in who responds, or when a region uses Remix.
 - **Clear Song** removes every region after a confirm. Your scenes and clips stay.
 
 A track holds up to 64 regions. When there is no room, the screen says so.
