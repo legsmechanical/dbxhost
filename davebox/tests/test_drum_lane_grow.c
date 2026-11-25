@@ -182,11 +182,30 @@ int main(void) {
         hx_set_param(h, "song_put", "2 0 0 0 1");
         for (int i = 0; i < 20; i++) hx_render(h, 1);
         HX_ASSERT(inst->song.rg_n[2] == 0, "a song placement of it: refused (until song copies grow lanes)");
+
         HX_ASSERT(dl->clip.ext && dl->clip.cap == 1024 && dl->clip.length == 1024, "the grown lane itself untouched");
         /* ---- a several-lane phrase preview leaves it alone ---- */
         hx_set_param(h, "t2_audclip", "0 16 -2|L5;a 0 100 12");
         hx_set_param(h, "t2_audclip", "off");
         HX_ASSERT(dl->clip.ext && dl->clip.length == 1024 && dl->clip.note_count >= 1, "phrase preview: refused, the lane intact");
+        hx_destroy(h);
+    }
+
+    /* ---- a song region whose row lane is grown: a split of it is refused whole ---- */
+    {
+        hx_t *h = hx_create(NULL);
+        seq8_instance_t *inst = (seq8_instance_t *)h->inst;
+        setup(h);
+        hx_set_param(h, "song_put", "2 0 0 64 1");
+        for (int i = 0; i < 20; i++) hx_render(h, 1);
+        HX_ASSERT(inst->song.rg_n[2] == 1, "control: placed");
+        const int c = CLIP_HID0 + inst->song.rg[2][0].row;
+        grow(h, 2, c, 5, 512);
+        HX_ASSERT(inst->tracks[2].drum_clips[c]->lane_p[5]->clip.ext, "control: the region's lane grown");
+        hx_set_param(h, "song_clr", "2 16 32");
+        for (int i = 0; i < 20; i++) hx_render(h, 1);
+        HX_ASSERT(inst->song.job_err == SONG_JOB_FULL && inst->song.rg_n[2] == 1 && inst->song.rg[2][0].len == 64,
+                  "the split is refused whole, the region as it was (until song copies grow lanes)");
         hx_destroy(h);
     }
 

@@ -123,6 +123,47 @@ int main(void) {
         HX_ASSERT(same, dir ? "pressure plays the same, Backward" : "pressure plays the same, Forward");
         const at_auto_t *da = at_r(&inst->tracks[1], CLIP_HID0 + inst->song.rg[1][0].row);
         HX_ASSERT(da->loop_len == 8u * TICKS_PER_STEP, "...from one cycle, given that cycle as its window");
+        /* loop it again and unroll again: the second Unroll reads that window */
+        {
+            hx_set_param(h, "song_rgloop", "1 0 1");
+            play_pressure(h, 32, 0);
+            unroll(h, 1, 0);
+            play_pressure(h, 32, 1);
+            int same2 = g_dn[0] > 50 && g_dn[1] > 50;
+            for (int t = 0; same2 && t < 32 * TICKS_PER_STEP; t++) {
+                int best = 999;
+                for (int dt = -1; dt <= 1; dt++) {
+                    int va = -1, vb = -1;
+                    for (int i = 0; i < g_dn[0] && g_d[0][i][0] <= t; i++) va = g_d[0][i][1];
+                    for (int i = 0; i < g_dn[1] && g_d[1][i][0] <= t + dt; i++) vb = g_d[1][i][1];
+                    if (va >= 0 && vb >= 0 && abs(va - vb) < best) best = abs(va - vb);
+                }
+                if (best > 1) same2 = 0;
+            }
+            HX_ASSERT(same2, "a second Unroll of an unrolled region plays its pressure the same");
+        }
+        hx_destroy(h);
+    }
+
+    /* ---- an offset that is not a whole clip step (1/4 steps, offset 1 sixteenth) ---- */
+    {
+        hx_t *h = hx_create(NULL); seq8_instance_t *inst = (seq8_instance_t *)h->inst; HX_NO_LEAD(h);
+        clip_t *cl = &inst->tracks[1].clips[0];
+        hx_set_param(h, "t1_c0_step_0_toggle", "60 100");
+        hx_set_param(h, "t1_c0_resolution", "3");        /* 96 ticks a step */
+        cl->note_count = 0;
+        clip_insert_note(cl, 96, 12, 61, 100);              /* step 1, no ratchet */
+        clip_insert_note(cl, 2 * 96 - 30, 12, 62, 100);     /* 30 ticks early for step 2, ratchet 3 */
+        clip_build_steps_from_notes(cl);
+        cl->step_ratchet[2] = 3;
+        hx_set_param(h, "t1_c0_length", "4");
+        region(h, 1, 32);
+        hx_set_param(h, "song_rgoff", "1 0 1");
+        play(h, 32, g_a, &g_an);
+        unroll(h, 1, 0);
+        HX_ASSERT(inst->song.rg[1][0].off == 1, "written from the step before: the region keeps the offset");
+        play(h, 32, g_b, &g_bn);
+        HX_ASSERT(cmp_notes(1) == 0, "the written steps lie on the source's: no note takes another's ratchet");
         hx_destroy(h);
     }
 

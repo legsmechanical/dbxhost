@@ -84,6 +84,7 @@ typedef struct {
     uint16_t tps, L, ls, tps_out, li, lstep, ltis;
     uint16_t src_len, src_ls, src_tps, src_nc;      /* the source as measured: a change abandons */
     uint32_t llast_x, llast_lt;          /* the last tick written, the lane tick read on the walk's last tick */
+    uint32_t pre;                        /* ticks written before the region's start: the written grid on the source's */
     uint32_t start, len, off;             /* the region as asked: a change abandons the Unroll */
     uint32_t cyc, el0, R, k0, kN, k;      /* ticks of a playback cycle, offset, region; passes */
     uint32_t len_out, cap, notes, cyc_decr;

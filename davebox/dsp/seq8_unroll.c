@@ -365,35 +365,44 @@ static void ur_at_pt(song_unroll_t *u, at_auto_t *da, int al, uint32_t x, uint8_
  * that does not continue the one before gets what was read on the tick
  * before, then what reads from here. 1 = done. */
 static int ur_at_walk(song_unroll_t *u, const clip_t *src, const at_auto_t *sa, int al, at_auto_t *da) {
+    (void)src;
     uint32_t spent = 0;
+    const uint32_t aw = sa->loop_len;            /* the source's own window (an earlier Unroll's), or 0 */
     while (u->lx < u->W && spent++ < UR_SEG_BUDGET) {
-        const uint32_t ct0 = (uint32_t)u->lstep * u->tps + u->ltis;
+        const uint32_t sct = (uint32_t)u->lstep * u->tps + u->ltis;
         uint32_t n = u->tps - u->ltis;
         if (n > u->W - u->lx) n = u->W - u->lx;
-        int def, started = 0;
-        int v = at_auto_eval(sa, al, ct0, &def);
-        if (!u->lprev || ct0 != u->lprev_end) {
-            started = 1;                              /* the step's first tick is written below */
-            int bdef = 0, bv = u->lprev ? at_auto_eval(sa, al, u->llast_lt, &bdef) : 0;
-            if (!bdef && u->at_def) { bdef = 1; bv = u->at_v; }          /* nothing read: the last sent holds */
-            if (bdef && u->lx > 0 && (u->lpts == 0 || u->lx - 1u > u->llast_x)) ur_at_pt(u, da, al, u->lx - 1u, (uint8_t)bv);
-            if (!def && u->at_def) { def = 1; v = u->at_v; }
-            if (def) { ur_at_pt(u, da, al, u->lx, (uint8_t)v); u->at_def = 1; u->at_v = (uint8_t)v; }
+        /* the step, in pieces where the source's window comes round */
+        for (uint32_t done = 0; done < n; ) {
+            const uint32_t ct0 = aw ? (sct + done) % aw : sct + done;
+            uint32_t pn = n - done;
+            if (aw && pn > aw - ct0) pn = aw - ct0;
+            const uint32_t x0 = u->lx + done;
+            int def, started = 0;
+            int v = at_auto_eval(sa, al, ct0, &def);
+            if (!u->lprev || ct0 != u->lprev_end) {
+                started = 1;                          /* the piece's first tick is written below */
+                int bdef = 0, bv = u->lprev ? at_auto_eval(sa, al, u->llast_lt, &bdef) : 0;
+                if (!bdef && u->at_def) { bdef = 1; bv = u->at_v; }          /* nothing read: the last sent holds */
+                if (bdef && x0 > 0 && (u->lpts == 0 || x0 - 1u > u->llast_x)) ur_at_pt(u, da, al, x0 - 1u, (uint8_t)bv);
+                if (!def && u->at_def) { def = 1; v = u->at_v; }
+                if (def) { ur_at_pt(u, da, al, x0, (uint8_t)v); u->at_def = 1; u->at_v = (uint8_t)v; }
+            }
+            for (int k = 0; k < (int)sa->count[al]; k++) {
+                const uint32_t pt = sa->ticks[al][k];
+                if (pt < ct0 || pt >= ct0 + pn || (pt == ct0 && started)) continue;
+                if (k == 0 && u->at_def && pt - ct0 + x0 > u->llast_x) ur_at_pt(u, da, al, x0 + (pt - ct0), u->at_v);
+                ur_at_pt(u, da, al, x0 + (pt - ct0), sa->vals[al][k]);
+                u->at_def = 1; u->at_v = sa->vals[al][k];
+            }
+            {   /* what the piece's last tick reads */
+                int ldef; const int lv = at_auto_eval(sa, al, ct0 + pn - 1, &ldef);
+                if (ldef) { u->at_def = 1; u->at_v = (uint8_t)lv; }
+            }
+            u->lprev = 1; u->lprev_end = ct0 + pn; u->llast_lt = ct0 + pn - 1;
+            done += pn;
         }
-        /* the points inside the step; before the first of the lane, the held value until it */
-        for (int k = 0; k < (int)sa->count[al]; k++) {
-            const uint32_t pt = sa->ticks[al][k];
-            if (pt < ct0 || pt >= ct0 + n || (pt == ct0 && started)) continue;
-            if (k == 0 && u->at_def && pt - ct0 + u->lx > u->llast_x) ur_at_pt(u, da, al, u->lx + (pt - ct0), u->at_v);
-            ur_at_pt(u, da, al, u->lx + (pt - ct0), sa->vals[al][k]);
-            u->at_def = 1; u->at_v = sa->vals[al][k];
-        }
-        {   /* what the step's last tick reads */
-            int ldef; const int lv = at_auto_eval(sa, al, ct0 + n - 1, &ldef);
-            if (ldef) { u->at_def = 1; u->at_v = (uint8_t)lv; }
-        }
-        u->lprev = 1; u->lprev_end = ct0 + n; u->llast_lt = ct0 + n - 1;
-        u->llast_ct = ct0 + n - 1;
+        u->llast_ct = sct + n - 1;
         u->lx += n;
         u->ltis = 0;
         uint16_t ns; int8_t pp; uint8_t wr;
@@ -429,6 +438,13 @@ static int song_unroll_run(seq8_instance_t *inst) {
         if (!u->cyc) { ur_abandon(inst, SONG_JOB_EMPTY); return 1; }
         u->el0 = u->off * (uint32_t)TICKS_PER_STEP;
         u->R = u->len * (uint32_t)TICKS_PER_STEP;
+        /* an offset that is not a whole clip step: the written clip starts on
+         * the source step before it, and the region keeps the rest as its
+         * offset — so written steps lie on source steps, and two notes of
+         * neighbouring steps never share one (nor its settings) */
+        u->pre = u->el0 % u->tps;
+        u->el0 -= u->pre;
+        u->R += u->pre;
         u->k0 = u->el0 / u->cyc;
         u->kN = (u->el0 + u->R - 1) / u->cyc + 1;
         u->k = u->k0;
@@ -525,7 +541,13 @@ static int song_unroll_run(seq8_instance_t *inst) {
         if (r < 0) { ur_abandon(inst, SONG_JOB_FULL); return 1; }
         pa_copy_clip(inst, u->t, sc, u->t, dc);
         if (tr->pad_mode == PAD_MODE_AUDIO) au_copy_clip(inst, u->t, sc, u->t, dc, 0);
-        at_put(inst, tr, dc, at_r(tr, sc));
+        if (at_auto_has_data(at_r(tr, sc))) {      /* a pressure block from the pool (the SPI thread never allocates) */
+            at_auto_t *da = at_w_pool(inst, tr, dc);
+            if (!da) return 0;                    /* the feeder tops the pool up: next block */
+            memcpy(da, at_r(tr, sc), sizeof(at_auto_t));
+        } else {
+            at_clear(tr, dc);
+        }
         u->li = 0;
         u->lphase = URL_COUNT;
         u->phase = UR_LANES;
@@ -636,11 +658,11 @@ static int song_unroll_run(seq8_instance_t *inst) {
         const int focused = !inst->playing && tr->active_clip == sc;
         s->rg[u->t][i].row = u->dst_row;
         s->rg[u->t][i].loop = 0;
-        s->rg[u->t][i].off = 0;
+        s->rg[u->t][i].off = u->pre / (uint32_t)TICKS_PER_STEP;   /* 0 unless written from the step before */
         s->hold[u->t] &= ~(1ull << u->dst_row);
         if (playing) {
             /* the playing region goes on from its new row on this very tick */
-            const uint32_t el = (song_pos(inst) - s->rg[u->t][i].start) * (uint32_t)TICKS_PER_STEP + inst->master_tick_in_step;
+            const uint32_t el = (song_pos(inst) - s->rg[u->t][i].start) * (uint32_t)TICKS_PER_STEP + inst->master_tick_in_step + u->pre;
             song_carry_hand_off(inst, tr);
             track_launch_at(inst, u->t, CLIP_HID0 + u->dst_row, el);
             s->cur_row[u->t] = u->dst_row;

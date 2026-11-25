@@ -335,6 +335,7 @@ static int song_split_err_x(const seq8_instance_t *inst, int t0, int t1, uint32_
             const int spans = b > a ? (r->start < a && song_rg_end(r) > b)
                                     : (r->start < a && song_rg_end(r) > a);
             if (!spans) continue;
+            if (drum_clip_grown(inst->tracks[t].drum_clips[song_job_root(s, t, CLIP_HID0 + r->row)])) return SONG_JOB_FULL;
             if (s->rg_n[t] >= SONG_ROWS || song_free_row(inst, t, 0) < 0) return SONG_JOB_ROWS;
             splits++;
         }
@@ -1243,7 +1244,8 @@ static int song_set_param(seq8_instance_t *inst, const char *key, const char *va
         if (2 > song_queue_room(s)) { song_refuse(s, SONG_JOB_QUEUE); return 1; }
         /* a long lane is copied onto the row once the feeder has grown its
          * destination: refused up front only if the song cannot afford it */
-        if (!song_affords(inst, song_slot_cost(inst, a[0], song_job_root(s, a[0], a[1])))) { song_refuse(s, SONG_JOB_FULL); return 1; }
+        if (!song_affords(inst, song_slot_cost(inst, a[0], song_job_root(s, a[0], a[1])))
+            || drum_clip_grown(inst->tracks[a[0]].drum_clips[song_job_root(s, a[0], a[1])])) { song_refuse(s, SONG_JOB_FULL); return 1; }
         {
             const uint32_t len = a[3] > 0 ? (uint32_t)a[3] : song_content_steps(&inst->tracks[a[0]], a[1]);
             if ((uint32_t)a[2] + len > SONG_MAX_STEPS) return 1;
@@ -1273,9 +1275,13 @@ static int song_set_param(seq8_instance_t *inst, const char *key, const char *va
             if (2 * want > song_queue_room(s)) { song_refuse(s, SONG_JOB_QUEUE); return 1; }
             {   /* every track's copy, or none: a scene is not placed on some tracks and not others */
                 size_t cost = 0;
+                int grown = 0;
                 for (int t = 0; t < NUM_TRACKS; t++)
-                    if (song_slot_has_content(inst, t, a[0])) cost += song_slot_cost(inst, t, a[0]);
-                if (!song_affords(inst, cost)) { song_refuse(s, SONG_JOB_FULL); return 1; }
+                    if (song_slot_has_content(inst, t, a[0])) {
+                        cost += song_slot_cost(inst, t, a[0]);
+                        grown |= drum_clip_grown(inst->tracks[t].drum_clips[a[0]]);
+                    }
+                if (grown || !song_affords(inst, cost)) { song_refuse(s, SONG_JOB_FULL); return 1; }
             }
             for (int t = 0; t < NUM_TRACKS; t++)
                 if (song_slot_has_content(inst, t, a[0]))
@@ -1345,7 +1351,7 @@ static int song_set_param(seq8_instance_t *inst, const char *key, const char *va
             const song_rg_t *r = &s->rg[a[0]][a[1]];
             const seq8_track_t *tr = &inst->tracks[a[0]];
             if (!r->loop || tr->pad_mode == PAD_MODE_AUDIO || tr->pad_mode == PAD_MODE_DRUM) { song_refuse(s, SONG_JOB_EMPTY); return 1; }
-            if (s->ur.busy || (uint8_t)(s->job_head - s->job_tail) >= SONG_JOBS) { song_refuse(s, SONG_JOB_QUEUE); return 1; }
+            if (s->ur.busy || song_queue_room(s) < 1) { song_refuse(s, SONG_JOB_QUEUE); return 1; }
             if (s->rg_n[a[0]] + __builtin_popcountll(s->hold[a[0]]) >= SONG_ROWS) { song_refuse(s, SONG_JOB_ROWS); return 1; }
             /* its block: at least the region's length of steps */
             uint32_t cap = (r->len + SEQ_STEPS - 1) / SEQ_STEPS * SEQ_STEPS;
@@ -1433,6 +1439,7 @@ static int song_set_param(seq8_instance_t *inst, const char *key, const char *va
                     if (s->rg[t][i].start < B && song_rg_end(&s->rg[t][i]) > A) {
                         pt++;
                         cost += song_slot_cost(inst, t, song_job_root(s, t, CLIP_HID0 + s->rg[t][i].row));
+                        if (drum_clip_grown(inst->tracks[t].drum_clips[song_job_root(s, t, CLIP_HID0 + s->rg[t][i].row)])) full = 1;
                     }
                 if (s->rg_n[t] + pt + 1 > SONG_ROWS) full = 1;
                 pieces += pt;

@@ -330,6 +330,13 @@ int main(void) {
         for (int k = 0; k < SONG_JOBS; k++) hx_set_param(h, "song_put", "2 0 16 16 1");
         HX_ASSERT(jobs(inst) == SONG_JOBS / 2 && inst->song.job_err == SONG_JOB_QUEUE,
                   "each placement keeps a slot for its split: half the queue, the rest refused QUEUE");
+        hx_set_param(h, "t3_c0_step_0_toggle", "60 100");
+        hx_set_param(h, "song_put", "3 0 0 16 1");          /* refused: the queue is reserved */
+        inst->song.rg[3][0] = (song_rg_t){ .start = 0, .len = 16, .row = 0, .loop = 1 };
+        inst->song.rg_n[3] = 1;
+        hid_row_ensure(inst, 0);
+        hx_set_param(h, "song_unroll", "3 0");
+        HX_ASSERT(!inst->song.ur.busy && inst->song.job_err == SONG_JOB_QUEUE, "an Unroll does not take a reserved slot");
         for (int i = 0; i < 2000 && jobs(inst); i++) hx_render(h, 1);
         HX_ASSERT(!jobs(inst) && !inst->song.hold[2], "the queue drained, nothing held");
         hx_destroy(h);
