@@ -85,6 +85,13 @@ typedef struct {
     uint8_t  mode, rloop, cut;           /* 0 Unroll, 1 print; the region's loop as set up; print: pattern cut short */
     uint8_t  qo;                         /* the written clip's quantize: the clip's, or 0 when it is written into the positions */
     uint8_t  lpend;                      /* a fast lane's value due on the next slice's first tick (it read there) */
+    /* a drum region: every owned lane in turn, each on its own length,
+     * direction, step size and Iter, all from the one offset */
+    uint8_t  drum, lane, dinit;
+    uint32_t tpsx, Rr;                   /* the largest lane step (the offset's grid); the region's R (Unroll, play once) */
+    uint32_t dws, dwl;                   /* the drum window the clip's master-clock automation and pressure read */
+    uint32_t lP[32];                     /* a looping print: each lane's pattern, in ticks */
+    uint32_t pos0, offn, kp, wrap;       /* wrap: a play-once drum lane cut short of the content: what plays past it */                 /* content time the written clip starts at; the region's offset after (steps) */
     uint32_t passes, approx;             /* print: playback cycles in the pattern; notes placed nearest, not exact */
     int8_t   lpp;
     uint16_t tps, L, ls, tps_out, li, lstep, ltis;

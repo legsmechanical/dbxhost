@@ -182,7 +182,14 @@ static int song_copy_slot(seq8_instance_t *inst, int t, int src, int h) {
                 drum_lane_t *dl = dl_w(inst, dst, l);
                 if (!dl) return 0;
                 if (dl->clip.ext && dl->clip.cap >= cap) continue;
-                if (dl->cb_refused) return -1;     /* the song's memory: refused, nothing half copied */
+                if (dl->cb_refused) {
+                    /* the song's memory: refused, nothing half copied — and
+                     * the lanes already grown for it let go (a split's half
+                     * stays in the store empty, holding nothing) */
+                    for (int q = 0; q < DRUM_LANES; q++)
+                        if (dl_owned(dst, q) && dst->lane_p[q]->clip.ext) lane_release(inst, dst->lane_p[q]);
+                    return -1;
+                }
                 if (!dl->cb_pending && !lane_grow_request(inst, t, c, l, cap)) return 0;
                 wait = 1;
             }
@@ -577,15 +584,25 @@ static void song_rel_after(seq8_instance_t *inst, int t) {
  * tracks: printed per lane, with Unroll of drum regions.) */
 static int song_needs_print(const seq8_instance_t *inst, int t, int c) {
     const seq8_track_t *tr = &inst->tracks[t];
-    if (tr->pad_mode == PAD_MODE_AUDIO || tr->pad_mode == PAD_MODE_DRUM) return 0;
-    const clip_t *cl = &tr->clips[c];
-    if (cl->playback_dir) return 1;
-    const uint32_t tps = cl->ticks_per_step ? cl->ticks_per_step : TICKS_PER_STEP;
-    for (uint16_t i = 0; i < cl->note_count; i++) {
-        if (!cl->notes[i].active) continue;
-        const uint8_t it = cl->step_iter[note_step(cl->notes[i].tick, cl->cap, (uint16_t)tps)];
-        const int ln = (it >> 4) & 0xF, ix = it & 0xF;
-        if (it && ln >= 1 && ix >= 1 && !(ln == 1 && ix == 1)) return 1;
+    if (tr->pad_mode == PAD_MODE_AUDIO) return 0;
+    for (int l = -1; l < DRUM_LANES; l++) {      /* the clip, or each owned lane of a drum clip */
+        const clip_t *cl;
+        if (tr->pad_mode == PAD_MODE_DRUM) {
+            if (l < 0) continue;
+            if (!tr->drum_clips[c] || !dl_owned(tr->drum_clips[c], l)) continue;
+            cl = &dl_r(tr->drum_clips[c], l)->clip;
+        } else {
+            if (l >= 0) break;
+            cl = &tr->clips[c];
+        }
+        if (cl->playback_dir) return 1;
+        const uint32_t tps = cl->ticks_per_step ? cl->ticks_per_step : TICKS_PER_STEP;
+        for (uint16_t i = 0; i < cl->note_count; i++) {
+            if (!cl->notes[i].active) continue;
+            const uint8_t it = cl->step_iter[note_step(cl->notes[i].tick, cl->cap, (uint16_t)tps)];
+            const int ln = (it >> 4) & 0xF, ix = it & 0xF;
+            if (it && ln >= 1 && ix >= 1 && !(ln == 1 && ix == 1)) return 1;
+        }
     }
     return 0;
 }
@@ -1399,7 +1416,8 @@ static int song_set_param(seq8_instance_t *inst, const char *key, const char *va
         {
             const song_rg_t *r = &s->rg[a[0]][a[1]];
             const seq8_track_t *tr = &inst->tracks[a[0]];
-            if (!r->loop || tr->pad_mode == PAD_MODE_AUDIO || tr->pad_mode == PAD_MODE_DRUM) { song_refuse(s, SONG_JOB_EMPTY); return 1; }
+            if (!r->loop || tr->pad_mode == PAD_MODE_AUDIO
+                || (tr->pad_mode == PAD_MODE_DRUM && !tr->drum_clips[CLIP_HID0 + r->row])) { song_refuse(s, SONG_JOB_EMPTY); return 1; }
             if (song_queue_room(s) < 1) { song_refuse(s, SONG_JOB_QUEUE); return 1; }
             if (s->rg_n[a[0]] + __builtin_popcountll(s->hold[a[0]]) >= SONG_ROWS) { song_refuse(s, SONG_JOB_ROWS); return 1; }
             /* its block: at least the region's length of steps */
