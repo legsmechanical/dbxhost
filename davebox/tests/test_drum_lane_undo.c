@@ -86,6 +86,7 @@ int main(void) {
 
     /* Redo, after the lane let its storage go: refused whole (lane 7) */
     hx_set_param(h, "t2_drum_undo_checkpoint", "1");
+    c7->step_ratchet[300] = 3;                       /* (a step setting past 256: a write past the grid would show) */
     hx_set_param(h, "t2_l7_step_460_toggle", "100");
     HX_ASSERT(c7->steps[460], "control: lane 7 step 460 on");
     hx_set_param(h, "undo_restore", "1");
