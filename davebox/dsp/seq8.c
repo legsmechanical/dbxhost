@@ -3997,19 +3997,24 @@ static drum_lane_t *drum_lane_copy_into(seq8_instance_t *inst, drum_clip_t *dst,
     if (!d) return NULL;
     dc = &d->clip; sc = &s->clip;
     keep_note = d->midi_note;
-    memcpy(dc->steps,            sc->steps,            SEQ_STEPS);
-    memcpy(dc->step_notes,       sc->step_notes,       SEQ_STEPS * 8);
-    memcpy(dc->step_note_count,  sc->step_note_count,  SEQ_STEPS);
-    memcpy(dc->step_vel,         sc->step_vel,         SEQ_STEPS);
-    memcpy(dc->step_gate,        sc->step_gate,        SEQ_STEPS * sizeof(uint16_t));
-    memcpy(dc->note_tick_offset, sc->note_tick_offset, SEQ_STEPS * 8 * sizeof(int16_t));
-    memcpy(dc->step_iter,    sc->step_iter,    SEQ_STEPS);
-    memcpy(dc->step_random,  sc->step_random,  SEQ_STEPS);
-    memcpy(dc->step_ratchet, sc->step_ratchet, SEQ_STEPS);
-    memcpy(dc->step_xrev,    sc->step_xrev,    SEQ_STEPS);
-    memcpy(dc->step_xsemi,   sc->step_xsemi,   SEQ_STEPS);
-    memcpy(dc->step_xstart,  sc->step_xstart,  SEQ_STEPS);
-    memcpy(dc->step_xlen,    sc->step_xlen,    SEQ_STEPS);
+    {   /* every step the source holds (a grown lane: past 256); storage
+         * past that in the copy is cleared */
+        const size_t n = sc->cap;
+        memcpy(dc->steps,            sc->steps,            n);
+        memcpy(dc->step_notes,       sc->step_notes,       n * 8);
+        memcpy(dc->step_note_count,  sc->step_note_count,  n);
+        memcpy(dc->step_vel,         sc->step_vel,         n);
+        memcpy(dc->step_gate,        sc->step_gate,        n * sizeof(uint16_t));
+        memcpy(dc->note_tick_offset, sc->note_tick_offset, n * 8 * sizeof(int16_t));
+        memcpy(dc->step_iter,    sc->step_iter,    n);
+        memcpy(dc->step_random,  sc->step_random,  n);
+        memcpy(dc->step_ratchet, sc->step_ratchet, n);
+        memcpy(dc->step_xrev,    sc->step_xrev,    n);
+        memcpy(dc->step_xsemi,   sc->step_xsemi,   n);
+        memcpy(dc->step_xstart,  sc->step_xstart,  n);
+        memcpy(dc->step_xlen,    sc->step_xlen,    n);
+        if (dc->cap > n) clip_steps_reset(dc, (int)n, (int)dc->cap);
+    }
     dc->length         = sc->length;
     dc->loop_start     = sc->loop_start;
     dc->ticks_per_step = sc->ticks_per_step;

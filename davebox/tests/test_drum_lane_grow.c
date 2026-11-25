@@ -7,8 +7,9 @@
  *     recycled), a new project (a CLEAR keeps the block, as a melodic clear)
  *   - a lane block re-owned by the same container and lane before the answer
  *     lands does not adopt it (only the lane's generation can tell)
- *   - copies refuse a grown lane rather than write one past its storage:
- *     row copy, clip copy, lane copy, a song placement; and a several-lane
+ *   - Session copies refuse a grown lane rather than write one past its storage
+ *     (a song placement and a split copy it whole, into a lane grown as far):
+ *     row copy, clip copy, lane copy; and a several-lane
  *     phrase preview leaves it as it was
  *   - an answer for a lane let go before it arrived is not adopted (nor by
  *     the next owner of a recycled block)
@@ -184,9 +185,25 @@ int main(void) {
         hx_set_param(h, "drum_clip_copy", "2 0 2 2");
         const drum_clip_t *dc2 = inst->tracks[2].drum_clips[2];
         HX_ASSERT(!dc2 || !dl_owned(dc2, 5) || dc2->lane_p[5]->clip.length <= dc2->lane_p[5]->clip.cap, "clip copy: refused");
+        clip_insert_note(&dl->clip, 900u * dl->clip.ticks_per_step, 12, dl->midi_note, 100);
+        clip_build_steps_from_notes(&dl->clip);
         hx_set_param(h, "song_put", "2 0 0 0 1");
-        for (int i = 0; i < 20; i++) hx_render(h, 1);
-        HX_ASSERT(inst->song.rg_n[2] == 0, "a song placement of it: refused (until song copies grow lanes)");
+        for (int i = 0; i < 40; i++) hx_render(h, 1);
+        {   /* a song placement copies it whole, into a lane grown as far */
+            HX_ASSERT(inst->song.rg_n[2] == 1 && inst->song.job_err == SONG_JOB_OK, "a song placement of it: placed");
+            const clip_t *rl = &inst->tracks[2].drum_clips[CLIP_HID0 + inst->song.rg[2][0].row]->lane_p[5]->clip;
+            HX_ASSERT(rl->ext && rl->cap == 1024 && rl->length == 1024 && rl->steps[900] && rl->note_count == dl->clip.note_count,
+                      "...its lane grown as far, step 900 and every note copied");
+        }
+        {   /* ...and refused whole, before anything changes, when the song's
+             * memory cannot hold its lane */
+            const size_t saved = g_cb_budget;
+            g_cb_budget = __atomic_load_n(&g_cb_bytes, __ATOMIC_RELAXED) + 4096;
+            hx_set_param(h, "song_put", "2 0 64 0 1");
+            for (int i = 0; i < 40; i++) hx_render(h, 1);
+            g_cb_budget = saved;
+            HX_ASSERT(inst->song.rg_n[2] == 1 && inst->song.job_err == SONG_JOB_FULL, "a second placement the memory cannot hold: refused");
+        }
 
         HX_ASSERT(dl->clip.ext && dl->clip.cap == 1024 && dl->clip.length == 1024, "the grown lane itself untouched");
         /* ---- a several-lane phrase preview leaves it alone ---- */
@@ -196,7 +213,7 @@ int main(void) {
         hx_destroy(h);
     }
 
-    /* ---- a song region whose row lane is grown: a split of it is refused whole ---- */
+    /* ---- a song region whose row lane is grown: a split copies it into both halves ---- */
     {
         hx_t *h = hx_create(NULL);
         seq8_instance_t *inst = (seq8_instance_t *)h->inst;
@@ -207,10 +224,19 @@ int main(void) {
         const int c = CLIP_HID0 + inst->song.rg[2][0].row;
         grow(h, 2, c, 5, 512);
         HX_ASSERT(inst->tracks[2].drum_clips[c]->lane_p[5]->clip.ext, "control: the region's lane grown");
+        {
+            clip_t *gl = &inst->tracks[2].drum_clips[c]->lane_p[5]->clip;
+            gl->length = 512;
+            clip_insert_note(gl, 400u * gl->ticks_per_step, 12, inst->tracks[2].drum_clips[c]->lane_p[5]->midi_note, 100);
+            clip_build_steps_from_notes(gl);
+        }
         hx_set_param(h, "song_clr", "2 16 32");
-        for (int i = 0; i < 20; i++) hx_render(h, 1);
-        HX_ASSERT(inst->song.job_err == SONG_JOB_FULL && inst->song.rg_n[2] == 1 && inst->song.rg[2][0].len == 64,
-                  "the split is refused whole, the region as it was (until song copies grow lanes)");
+        for (int i = 0; i < 40; i++) hx_render(h, 1);
+        HX_ASSERT(inst->song.job_err == SONG_JOB_OK && inst->song.rg_n[2] == 2, "the split is made");
+        for (int i = 0; i < 2; i++) {
+            const clip_t *hl = &inst->tracks[2].drum_clips[CLIP_HID0 + inst->song.rg[2][i].row]->lane_p[5]->clip;
+            HX_ASSERT(hl->ext && hl->cap == 512 && hl->steps[400] && hl->length == 512, "...each half's lane grown, step 400 in both");
+        }
         hx_destroy(h);
     }
 
