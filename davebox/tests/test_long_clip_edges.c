@@ -244,7 +244,7 @@ int main(void) {
         hx_render(h, 1);
         HX_ASSERT(inst->ub_blk[0] && inst->ub_blk[1], "control: Undo blocks made");
         clip_release_request(inst, 1, 0);
-        hx_render(h, 1);
+        hx_render(h, 2);                              /* checked once a block, then freed by the feeder */
         HX_ASSERT(!inst->ub_blk[0] && !inst->ub_blk[1], "no grown clip left: the Undo blocks are freed");
         hx_destroy(h);
     }

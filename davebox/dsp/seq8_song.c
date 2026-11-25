@@ -164,6 +164,7 @@ static int song_copy_slot(seq8_instance_t *inst, int t, int src, int h) {
     }
     if (tr->pad_mode == PAD_MODE_DRUM && tr->drum_clips[src]) {
         drum_clip_t *sdc = tr->drum_clips[src], *dst = tr->drum_clips[c];
+        if (drum_clip_grown(sdc)) return -1;    /* a grown lane: copied once song copies grow lanes (refused, never cut) */
         uint32_t have = inst->lane_ring_head - inst->lane_ring_tail, want = 0;
         for (lane_blk_t *b = inst->lane_free; b && have < DRUM_LANES; b = b->free_next) have++;
         for (int l = 0; l < DRUM_LANES; l++) want += (uint32_t)dl_owned(sdc, l);

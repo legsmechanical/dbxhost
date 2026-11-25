@@ -2856,6 +2856,7 @@ typedef struct {
     void       *ub_blk[2];                        /* undo_clips[0], redo_clips[0] */
     uint32_t    ub_cap[2];
     uint8_t     ub_drop;                          /* SPI asks the feeder to free the Undo blocks */
+    uint8_t     ub_check;                         /* a block was let go: is anything still grown? (once a block) */
     uint8_t     undo_bad, redo_bad;               /* a clip snapshot of the step was refused */
     /* Automation lanes that grow: the feeder sees a lane nearly full and makes
      * (or extends) its block; the SPI thread adopts it under the writer lock. */
@@ -3459,6 +3460,17 @@ static int cb_rel_push(seq8_instance_t *inst, void *blk) {
 }
 
 static void undo_blocks_drop(seq8_instance_t *inst);
+/* Does drum clip dc hold a grown lane? */
+static int drum_clip_grown(const drum_clip_t *dc) {
+    if (!dc) return 0;
+    for (int l = 0; l < DRUM_LANES; l++)
+        if (((dc->real_mask >> l) & 1u) && dc->lane_p[l]->clip.ext) return 1;
+    return 0;
+}
+/* Is clip slot c of track t grown — its clip, or one of its drum lanes? */
+static int slot_grown(const seq8_instance_t *inst, int t, int c) {
+    return inst->tracks[t].clips[c].ext || drum_clip_grown(inst->tracks[t].drum_clips[c]);
+}
 /* Is any clip or drum lane grown? (A lane is grown only while owned.) */
 static int cb_any_grown(const seq8_instance_t *inst) {
     for (int t = 0; t < NUM_TRACKS; t++)
@@ -3480,8 +3492,8 @@ static int clip_release_request(seq8_instance_t *inst, int t, int c) {
     if (!cl->ext) return 1;
     if (inst->cb_rel_head - __atomic_load_n(&inst->cb_rel_tail, __ATOMIC_ACQUIRE) >= CB_REL_RING) return 0;
     cb_rel_push(inst, clip_leave_block(cl));
-    {   /* the last grown clip gone: the Undo blocks can go too */
-        if (!cb_any_grown(inst) && (inst->ub_blk[0] || inst->ub_blk[1])) undo_blocks_drop(inst);
+    {   /* the last grown clip gone: the Undo blocks can go too (checked once a block) */
+        inst->ub_check = 1;
     }
     return 1;
 }
@@ -3516,8 +3528,11 @@ static void lane_release(seq8_instance_t *inst, drum_lane_t *dl) {
     dl->cb_pending = 0;
     dl->cb_refused = 0;
     if (!dl->clip.ext) return;
+    /* the queue full (it is sized so that cannot happen): the lane stays grown
+     * and bound rather than lose its block */
+    if (inst->cb_rel_head - __atomic_load_n(&inst->cb_rel_tail, __ATOMIC_ACQUIRE) >= CB_REL_RING) return;
     cb_rel_push(inst, clip_leave_block(&dl->clip));
-    if (!cb_any_grown(inst) && (inst->ub_blk[0] || inst->ub_blk[1])) undo_blocks_drop(inst);
+    inst->ub_check = 1;                          /* the last grown one gone: the Undo blocks too (once a block) */
 }
 
 /* FEEDER: answer the requests and free what was let go. The save worker runs
@@ -3576,14 +3591,7 @@ static void cb_service(seq8_instance_t *inst) {
                     uint32_t cap = __atomic_load_n(&x->cap, __ATOMIC_RELAXED);
                     if (cap > want) want = cap;
                 }
-                const drum_clip_t *dc = __atomic_load_n(&inst->tracks[tr].drum_clips[c], __ATOMIC_ACQUIRE);
-                if (!dc) continue;
-                for (int l = 0; l < DRUM_LANES; l++) {
-                    const drum_lane_t *dl = __atomic_load_n(&dc->lane_p[l], __ATOMIC_ACQUIRE);
-                    if (!dl || !__atomic_load_n(&dl->clip.ext, __ATOMIC_ACQUIRE)) continue;
-                    uint32_t cap = __atomic_load_n(&dl->clip.cap, __ATOMIC_RELAXED);
-                    if (cap > want) want = cap;
-                }
+                /* (drum lanes: sized for once drum Undo snapshots a grown lane) */
             }
         for (int i = 0; i < 2 && want > SEQ_STEPS && cb_retry_ok(&g_memo_ub); i++) {
             if (__atomic_load_n(&inst->ub_cap[i], __ATOMIC_RELAXED) >= want) continue;
@@ -3651,6 +3659,10 @@ static void undo_blocks_drop(seq8_instance_t *inst) {
  * if the clip is still on its grid; a grown one gets the steps committed
  * for it. An answer the clip has moved past is let go again. */
 static void clip_grow_apply(seq8_instance_t *inst) {
+    if (inst->ub_check) {
+        inst->ub_check = 0;
+        if ((inst->ub_blk[0] || inst->ub_blk[1]) && !cb_any_grown(inst)) undo_blocks_drop(inst);
+    }
     for (;;) {
         uint32_t t = inst->cb_done_tail;
         if (t == __atomic_load_n(&inst->cb_done_head, __ATOMIC_ACQUIRE)) break;
@@ -3673,7 +3685,8 @@ static void clip_grow_apply(seq8_instance_t *inst) {
             current = dc && ((dc->real_mask >> l) & 1u) && dc->lane_p[l] == lp
                       && inst->cb_done[t % 16].gen == lp->cb_gen;
             cl = &lp->clip;
-            if (current) { lp->cb_pending = 0; if (!ok) lp->cb_refused = 1; }
+            if (inst->cb_done[t % 16].gen == lp->cb_gen) lp->cb_pending = 0;   /* its answer, wherever the lane is */
+            if (current && !ok) lp->cb_refused = 1;
         }
         if (ok && fresh && !(current && !cl->ext && hid_row_inited(inst, c) && cap > SEQ_STEPS)) {
             /* not adopted: give the block back — the answer stays until there
@@ -3930,9 +3943,12 @@ static drum_lane_t *drum_lane_copy_into(seq8_instance_t *inst, drum_clip_t *dst,
     const clip_t *sc;
     uint8_t keep_note;
     if (!dl_owned(src, sl) && !dl_owned(dst, dl)) return NULL;
+    s = dl_r(src, sl);
+    /* a grown lane fits only a lane grown as far (the callers refuse first;
+     * this never writes a length past the copy's storage) */
+    if (s->clip.ext && (!dl_owned(dst, dl) || !dst->lane_p[dl]->clip.ext || dst->lane_p[dl]->clip.cap < s->clip.cap)) return NULL;
     d = dl_w(inst, dst, dl);
     if (!d) return NULL;
-    s = dl_r(src, sl);
     dc = &d->clip; sc = &s->clip;
     keep_note = d->midi_note;
     memcpy(dc->steps,            sc->steps,            SEQ_STEPS);

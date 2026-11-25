@@ -494,6 +494,7 @@ static int sp_track_drum(sp_ctx_t *cx) {
         if (!strcmp(p2, "_copy_to")) {
             int dstLane = clamp_i(my_atoi(val), 0, DRUM_LANES - 1);
             if (dstLane == lane_idx) return 1;
+            if (drum_clip_grown(tr->drum_clips[(int)tr->active_clip])) return 1;   /* a grown lane: refused, as clip copy */
             {
                 drum_clip_t *cdc = tr->drum_clips[(int)tr->active_clip];
                 const clip_t *sc = &dlr->clip;
@@ -545,6 +546,7 @@ static int sp_track_drum(sp_ctx_t *cx) {
         if (!strcmp(p2, "_cut_to")) {
             int dstLane = clamp_i(my_atoi(val), 0, DRUM_LANES - 1);
             if (dstLane == lane_idx) return 1;
+            if (drum_clip_grown(tr->drum_clips[(int)tr->active_clip])) return 1;   /* a grown lane: refused, as clip cut */
             {
                 drum_lane_t *dst = dl_w(inst, tr->drum_clips[(int)tr->active_clip], dstLane);
                 if (!dst) return 1;

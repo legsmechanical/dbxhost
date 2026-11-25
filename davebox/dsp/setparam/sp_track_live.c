@@ -143,6 +143,8 @@ static int sp_track_live(sp_ctx_t *cx) {
             const clip_t *live = aud_live_r(inst, tidx, c, lane);
             if (!live || live->ext) return 1;          /* a grown clip: no phrase preview */
             cur = 0;
+        } else if (drum_clip_grown(tr->drum_clips[c])) {
+            return 1;                                  /* a grown lane: no phrase preview (its copies would refuse) */
         }
         for (;;) {
             if (cur >= 0 && cur == a->sn) {
