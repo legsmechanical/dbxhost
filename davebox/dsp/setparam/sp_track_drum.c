@@ -240,7 +240,7 @@ static int sp_track_drum(sp_ctx_t *cx) {
              * are NOT undoable. */
             int _rs;
             undo_begin_drum_clip(inst, tidx, (int)tr->active_clip);
-            lane_release(inst, dlane);
+            lane_release(inst, dlane);     /* (a grown lane's Undo is then refused whole, as a melodic reset's is) */
             clip_init(dlc);
             /* ...and the lane's effects, as the manual says a reset does. */
             drum_pfx_params_init(&dlane->pfx_params);   /* lane reset: effects */

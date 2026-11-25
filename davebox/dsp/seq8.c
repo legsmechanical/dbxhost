@@ -2427,6 +2427,12 @@ typedef struct {
 
     drum_rec_snap_lane_t drum_undo_lanes[DRUM_LANES];
     drum_rec_snap_lane_t drum_redo_lanes[DRUM_LANES];
+    /* ...and a grown lane whole, in a block of its side ([0] Undo, [1] Redo):
+     * the block it went into (k + 1; 0 none), the storage it was taken from, and
+     * whether a grown lane found no block (the step is then refused whole) */
+    int8_t   dsnap_blk[2][DRUM_LANES];
+    uint16_t dsnap_cap[2][DRUM_LANES];
+    uint8_t  dsnap_bad[2];
 
     /* Drum row undo/redo — active alongside undo_valid for row_copy/cut/clear.
      * valid=1: one row (copy/clear); valid=2: two rows (cut, [0]=dst [1]=src). */
@@ -2860,6 +2866,11 @@ typedef struct {
     void       *ub_blk[2];                        /* undo_clips[0], redo_clips[0] */
     uint32_t    ub_cap[2];
     uint8_t     ub_drop;                          /* SPI asks the feeder to free the Undo blocks */
+    /* drum Undo / Redo of grown lanes ([0] Undo, [1] Redo): as many blocks as
+     * the drum clip with the most grown lanes has, each committed to the
+     * longest grown lane; freed with the others (ub_drop) */
+    void       *dub_blk[2][DRUM_LANES];
+    uint32_t    dub_cap[2][DRUM_LANES];
     uint8_t     ub_check;                         /* a block was let go: is anything still grown? (once a block) */
     uint8_t     undo_bad, redo_bad;               /* a clip snapshot of the step was refused */
     /* Automation lanes that grow: the feeder sees a lane nearly full and makes
@@ -3583,10 +3594,15 @@ static void cb_service(seq8_instance_t *inst) {
                 cb_free(inst->ub_blk[i]);
                 __atomic_store_n(&inst->ub_cap[i], 0, __ATOMIC_RELEASE);
                 __atomic_store_n(&inst->ub_blk[i], NULL, __ATOMIC_RELEASE);
+                for (int k = 0; k < DRUM_LANES; k++) {
+                    cb_free(inst->dub_blk[i][k]);
+                    __atomic_store_n(&inst->dub_cap[i][k], 0, __ATOMIC_RELEASE);
+                    __atomic_store_n(&inst->dub_blk[i][k], NULL, __ATOMIC_RELEASE);
+                }
             }
             __atomic_store_n(&inst->ub_drop, 0, __ATOMIC_RELEASE);
         }
-        uint32_t want = 0;
+        uint32_t want = 0, lwant = 0, lmost = 0;
         for (int tr = 0; tr < NUM_TRACKS; tr++)
             for (int c = 0; c < CLIP_SLOTS; c++) {
                 if (!clip_idx_ok(c) || !hid_row_inited(inst, c)) continue;
@@ -3595,7 +3611,28 @@ static void cb_service(seq8_instance_t *inst) {
                     uint32_t cap = __atomic_load_n(&x->cap, __ATOMIC_RELAXED);
                     if (cap > want) want = cap;
                 }
-                /* (drum lanes: sized for once drum Undo snapshots a grown lane) */
+                /* drum lanes: the longest grown lane, and the most in one clip */
+                const drum_clip_t *dc = __atomic_load_n(&inst->tracks[tr].drum_clips[c], __ATOMIC_ACQUIRE);
+                if (!dc) continue;
+                uint32_t n = 0;
+                for (int l = 0; l < DRUM_LANES; l++) {
+                    const drum_lane_t *lp = __atomic_load_n(&dc->lane_p[l], __ATOMIC_ACQUIRE);
+                    if (!lp || !__atomic_load_n(&lp->clip.ext, __ATOMIC_ACQUIRE)) continue;
+                    const uint32_t cap = __atomic_load_n(&lp->clip.cap, __ATOMIC_RELAXED);
+                    if (cap > lwant) lwant = cap;
+                    n++;
+                }
+                if (n > lmost) lmost = n;
+            }
+        for (int i = 0; i < 2 && lwant > SEQ_STEPS; i++)
+            for (uint32_t k = 0; k < lmost && k < DRUM_LANES && cb_retry_ok(&g_memo_ub); k++) {
+                if (__atomic_load_n(&inst->dub_cap[i][k], __ATOMIC_RELAXED) >= lwant) continue;
+                void *b = inst->dub_blk[i][k];
+                if (!b && !(b = cb_reserve())) break;
+                if (!cb_commit(b, lwant)) { if (!inst->dub_blk[i][k]) cb_free(b); cb_note_result(&g_memo_ub, 0); break; }
+                cb_note_result(&g_memo_ub, 1);
+                __atomic_store_n(&inst->dub_blk[i][k], b, __ATOMIC_RELEASE);
+                __atomic_store_n(&inst->dub_cap[i][k], lwant, __ATOMIC_RELEASE);
             }
         for (int i = 0; i < 2 && want > SEQ_STEPS && cb_retry_ok(&g_memo_ub); i++) {
             if (__atomic_load_n(&inst->ub_cap[i], __ATOMIC_RELAXED) >= want) continue;
@@ -3656,6 +3693,10 @@ static void undo_blocks_drop(seq8_instance_t *inst) {
         if (inst->undo_clips[i].ext) { inst->undo_clips[i].ext = NULL; clip_bind(&inst->undo_clips[i]); inst->undo_valid = 0; }
         if (inst->redo_clips[i].ext) { inst->redo_clips[i].ext = NULL; clip_bind(&inst->redo_clips[i]); inst->redo_valid = 0; }
     }
+    for (int l = 0; l < DRUM_LANES; l++) {     /* a drum image with a grown lane in a block */
+        if (inst->dsnap_blk[0][l]) inst->drum_undo_valid = 0;
+        if (inst->dsnap_blk[1][l]) inst->drum_redo_valid = 0;
+    }
     __atomic_store_n(&inst->ub_drop, 1, __ATOMIC_RELEASE);
 }
 
@@ -3665,7 +3706,8 @@ static void undo_blocks_drop(seq8_instance_t *inst) {
 static void clip_grow_apply(seq8_instance_t *inst) {
     if (inst->ub_check) {
         inst->ub_check = 0;
-        if ((inst->ub_blk[0] || inst->ub_blk[1]) && !cb_any_grown(inst)) undo_blocks_drop(inst);
+        if ((inst->ub_blk[0] || inst->ub_blk[1] || inst->dub_blk[0][0] || inst->dub_blk[1][0]) && !cb_any_grown(inst))
+            undo_blocks_drop(inst);
     }
     for (;;) {
         uint32_t t = inst->cb_done_tail;
@@ -9924,6 +9966,7 @@ static void destroy_instance(void *instance) {
     { uint32_t k; for (k = inst->dc_ring_tail; k != inst->dc_ring_head; k++) free(inst->dc_ring[k % NUM_TRACKS]); }
     for (uint32_t k = inst->cb_rel_tail; k != inst->cb_rel_head; k++) cb_free(inst->cb_rel[k % CB_REL_RING]);
     for (int k = 0; k < 2; k++) cb_free(inst->ub_blk[k]);    /* the Undo / Redo blocks */
+    for (int k = 0; k < 2; k++) for (int l = 0; l < DRUM_LANES; l++) cb_free(inst->dub_blk[k][l]);
     for (uint32_t k = inst->pg_done_tail; k != inst->pg_done_head; k++)   /* lane blocks made, not adopted */
         if (inst->pg_done[k % 16].fresh && inst->pg_done[k % 16].ok) cb_free(inst->pg_done[k % 16].blk);
     for (int k = 0; k < PA_MAX_ENTRIES; k++) cb_free(inst->pa_entries[k].pblk);
@@ -10706,6 +10749,123 @@ static void drum_snap_from_lane(drum_rec_snap_lane_t *d, const drum_lane_t *lane
     d->pfx_params = lane->pfx_params;
 }
 
+static int drum_snap_lane_is_empty(const drum_rec_snap_lane_t *s, int l);
+
+/* A grown lane's step arrays, whole, into or out of an Undo block (laid out
+ * as a clip's storage; `cap` steps). */
+static void dsnap_blk_put(void *blk, const clip_t *src) {
+    char *b = (char *)blk;
+    const size_t n = src->cap;
+    memcpy(b + g_cb_off[CB_STEPS], src->steps, n);
+    memcpy(b + g_cb_off[CB_SNOTES], src->step_notes, n * 8);
+    memcpy(b + g_cb_off[CB_NC], src->step_note_count, n);
+    memcpy(b + g_cb_off[CB_VEL], src->step_vel, n);
+    memcpy(b + g_cb_off[CB_GATE], src->step_gate, n * sizeof(uint16_t));
+    memcpy(b + g_cb_off[CB_TOFF], src->note_tick_offset, n * 8 * sizeof(int16_t));
+    memcpy(b + g_cb_off[CB_ITER], src->step_iter, n);
+    memcpy(b + g_cb_off[CB_RAND], src->step_random, n);
+    memcpy(b + g_cb_off[CB_RATCH], src->step_ratchet, n);
+}
+static void dsnap_blk_get(clip_t *dst, const void *blk, uint32_t n) {
+    const char *b = (const char *)blk;
+    memcpy(dst->steps, b + g_cb_off[CB_STEPS], n);
+    memcpy(dst->step_notes, b + g_cb_off[CB_SNOTES], n * 8);
+    memcpy(dst->step_note_count, b + g_cb_off[CB_NC], n);
+    memcpy(dst->step_vel, b + g_cb_off[CB_VEL], n);
+    memcpy(dst->step_gate, b + g_cb_off[CB_GATE], n * sizeof(uint16_t));
+    memcpy(dst->note_tick_offset, b + g_cb_off[CB_TOFF], n * 8 * sizeof(int16_t));
+    memcpy(dst->step_iter, b + g_cb_off[CB_ITER], n);
+    memcpy(dst->step_random, b + g_cb_off[CB_RAND], n);
+    memcpy(dst->step_ratchet, b + g_cb_off[CB_RATCH], n);
+}
+
+/* SPI thread: drum clip dc into its Undo (side 0) or Redo (side 1) image —
+ * every lane's first 256 steps and settings in its snapshot, and a grown
+ * lane whole in a block of that side, which the feeder keeps committed. A
+ * grown lane with no block marks the side bad: that step is refused whole,
+ * never half restored. */
+static void drum_image_capture(seq8_instance_t *inst, int side, const drum_clip_t *dc) {
+    drum_rec_snap_lane_t *snap = side ? inst->drum_redo_lanes : inst->drum_undo_lanes;
+    const int drop = __atomic_load_n(&inst->ub_drop, __ATOMIC_ACQUIRE);
+    int k = 0;
+    inst->dsnap_bad[side] = 0;
+    for (int l = 0; l < DRUM_LANES; l++) {
+        const drum_lane_t *lane = dl_r(dc, l);
+        drum_snap_from_lane(&snap[l], lane);
+        inst->dsnap_cap[side][l] = lane->clip.cap;
+        inst->dsnap_blk[side][l] = 0;
+        if (!lane->clip.ext) continue;
+        void *b = !drop && k < DRUM_LANES ? __atomic_load_n(&inst->dub_blk[side][k], __ATOMIC_ACQUIRE) : NULL;
+        if (!b || __atomic_load_n(&inst->dub_cap[side][k], __ATOMIC_ACQUIRE) < lane->clip.cap) { inst->dsnap_bad[side] = 1; continue; }
+        dsnap_blk_put(b, &lane->clip);
+        inst->dsnap_blk[side][l] = (int8_t)(++k);
+    }
+}
+
+/* Can image `side` go back onto dc whole? Not if a grown lane found no
+ * block, or a lane it holds grown is no longer that long. */
+static int drum_image_ok(const seq8_instance_t *inst, int side, const drum_clip_t *dc) {
+    if (inst->dsnap_bad[side]) return 0;
+    for (int l = 0; l < DRUM_LANES; l++) {
+        if (!inst->dsnap_blk[side][l]) continue;
+        const clip_t *live = &dl_r(dc, l)->clip;
+        if (!live->ext || live->cap < inst->dsnap_cap[side][l]) return 0;
+    }
+    return 1;
+}
+
+/* Image `side` back onto dc (drum_image_ok first). */
+static void drum_image_restore(seq8_instance_t *inst, int side, drum_clip_t *dc) {
+    const drum_rec_snap_lane_t *snap = side ? inst->drum_redo_lanes : inst->drum_undo_lanes;
+    for (int l = 0; l < DRUM_LANES; l++) {
+        const drum_rec_snap_lane_t *src = &snap[l];
+        /* a lane on the shared defaults stays there when the snapshot holds
+         * exactly those defaults */
+        if (!dl_owned(dc, l) && drum_snap_lane_is_empty(src, l)) continue;
+        drum_lane_t *lane = dl_w(inst, dc, l);
+        if (!lane) continue;
+        clip_t *dst = &lane->clip;
+        memcpy(dst->steps,            src->steps,            SEQ_STEPS);
+        memcpy(dst->step_notes,       src->step_notes,       SEQ_STEPS * 8);
+        memcpy(dst->step_note_count,  src->step_note_count,  SEQ_STEPS);
+        memcpy(dst->step_vel,         src->step_vel,         SEQ_STEPS);
+        memcpy(dst->step_gate,        src->step_gate,        SEQ_STEPS * sizeof(uint16_t));
+        memcpy(dst->note_tick_offset, src->note_tick_offset, SEQ_STEPS * 8 * sizeof(int16_t));
+        memcpy(dst->step_iter,    src->step_iter,    SEQ_STEPS);
+        memcpy(dst->step_random,  src->step_random,  SEQ_STEPS);
+        memcpy(dst->step_ratchet, src->step_ratchet, SEQ_STEPS);
+        {   /* a grown lane: the rest of it; storage past what the image
+             * held (the lane grew since) is cleared */
+            uint32_t had = SEQ_STEPS;
+            const int k = inst->dsnap_blk[side][l] - 1;
+            if (k >= 0) { had = inst->dsnap_cap[side][l]; dsnap_blk_get(dst, inst->dub_blk[side][k], had); }
+            if (dst->cap > had) {
+                const size_t n = dst->cap - had;
+                memset(dst->steps + had, 0, n);
+                memset(dst->step_notes + had, 0, n * 8);
+                memset(dst->step_note_count + had, 0, n);
+                memset(dst->step_vel + had, 0, n);
+                memset(dst->step_gate + had, 0, n * sizeof(uint16_t));
+                memset(dst->note_tick_offset + had, 0, n * 8 * sizeof(int16_t));
+                memset(dst->step_iter + had, 0, n);
+                memset(dst->step_random + had, 0, n);
+                memset(dst->step_ratchet + had, 0, n);
+            }
+        }
+        /* the window inside the lane's storage, always (the recorder and
+         * the step edits index inside it) */
+        dst->loop_start    = src->loop_start < dst->cap ? src->loop_start : (uint16_t)(dst->cap - 1);
+        dst->length        = dst->loop_start + src->length <= dst->cap ? src->length : (uint16_t)(dst->cap - dst->loop_start);
+        if (src->ticks_per_step) dst->ticks_per_step = src->ticks_per_step;   /* 0 = a snapshot from before tps was kept */
+        dst->active        = src->active;
+        dst->playback_dir  = src->playback_dir;
+        dst->playback_audio_reverse = src->playback_audio_reverse;
+        dst->pp_dir_state  = initial_pp_dir(dst->playback_dir);
+        lane->pfx_params   = src->pfx_params;
+        clip_migrate_to_notes(dst);
+    }
+}
+
 static void drum_row_snap(seq8_instance_t *inst, int row, drum_row_snap_t *dst) {
     int t, l;
     snap_row_release(inst, dst);
@@ -10972,30 +11132,9 @@ static void undo_begin_scene_bake(seq8_instance_t *inst, int clip) {
 static void undo_begin_drum_clip(seq8_instance_t *inst, int t, int c) {
     if (inst->undo_locked) return;
     inst->dundo_pa_long = 0;           /* this step's automation snapshot, fresh */
-    int l;
     drum_clip_t *dc = inst->tracks[t].drum_clips[c];
     if (!dc) return;
-    for (l = 0; l < DRUM_LANES; l++) {
-        const drum_lane_t *lane = dl_r(dc, l);
-        const clip_t *src = &lane->clip;
-        drum_rec_snap_lane_t *dst = &inst->drum_undo_lanes[l];
-        memcpy(dst->steps,            src->steps,            SEQ_STEPS);
-        memcpy(dst->step_notes,       src->step_notes,       SEQ_STEPS * 8);
-        memcpy(dst->step_note_count,  src->step_note_count,  SEQ_STEPS);
-        memcpy(dst->step_vel,         src->step_vel,         SEQ_STEPS);
-        memcpy(dst->step_gate,        src->step_gate,        SEQ_STEPS * sizeof(uint16_t));
-        memcpy(dst->note_tick_offset, src->note_tick_offset, SEQ_STEPS * 8 * sizeof(int16_t));
-        memcpy(dst->step_iter,    src->step_iter,    SEQ_STEPS);
-        memcpy(dst->step_random,  src->step_random,  SEQ_STEPS);
-        memcpy(dst->step_ratchet, src->step_ratchet, SEQ_STEPS);
-        dst->length     = src->length;
-        dst->ticks_per_step = src->ticks_per_step;
-        dst->loop_start = src->loop_start;
-        dst->active     = src->active;
-        dst->playback_dir = src->playback_dir;
-        dst->playback_audio_reverse = src->playback_audio_reverse;
-        dst->pfx_params = lane->pfx_params;
-    }
+    drum_image_capture(inst, 0, dc);
     pa_undo_capture(inst, inst->drum_undo_pa, &inst->drum_undo_pa_count,
                     &inst->drum_undo_pa_partial, t, c);
     inst->drum_undo_stopped = 0;

@@ -103,8 +103,8 @@ static int fuzz_print(int s0, int s1) {
             song_put(h, 1, 0, 0, len, loop);
             for (int k = 0; k < 4000 && (inst->song.ur.busy || inst->song.job_head != inst->song.job_tail); k++) hx_render(h, 1);
         }
+        const int err = inst->song.job_err;          /* (before the next placement sets it) */
         song_put(h, 7, 1, len, 1, 1);
-        const int err = inst->song.job_err;
         const song_rg_t *r = &inst->song.rg[1][0];
         const clip_t *pc = &inst->tracks[1].clips[CLIP_HID0 + r->row];
         /* printed: nothing left that a timeline breaks — unless nothing of it
@@ -196,12 +196,13 @@ int main(void) {
         hx_set_param(h, "t1_c0_step_0_toggle", "60 100");
         hx_set_param(h, "t1_c0_step_3_toggle", "62 100");
         inst->tracks[1].clips[0].step_iter[3] = 0x11;      /* 1:1 plays every pass: nothing to print */
-        song_put(h, 1, 0, 0, 32, 1);
+        hx_set_param(h, "song_put", "1 0 0 32 1");
+        int printed = 0;
+        for (int k = 0; k < 40; k++) { hx_render(h, 1); printed |= inst->song.ur.busy; }
         const int row = inst->song.rg[1][0].row;
         HX_ASSERT(inst->song.rg_n[1] == 1 && inst->tracks[1].clips[CLIP_HID0 + row].length == inst->tracks[1].clips[0].length
-                  && !inst->song.ur.busy && inst->song.job_head == inst->song.job_tail, "forward, no Iter: placed as it is");
-        hx_render(h, 30);
-        HX_ASSERT(inst->song.rg[1][0].row == row, "...and never printed");
+                  && inst->song.job_head == inst->song.job_tail, "forward, no Iter: placed");
+        HX_ASSERT(!printed, "...as it is: never printed");
         hx_destroy(h);
     }
 
@@ -214,7 +215,13 @@ int main(void) {
         hx_set_param(h, "t1_c0_step_4_toggle", "62 100");
         cl->length = 8;
         cl->step_iter[4] = 2 << 4 | 1;
-        cl->pfx_params.quantize = 50;
+        cl->pfx_params.quantize = 100;
+        /* full quantize fires a note on its step whatever its micro-timing:
+         * the written note still keeps its own (5 late on step 2; 4 early on
+         * step 0, stored at the storage's end) */
+        clip_insert_note(cl, 2 * 24 + 5, 12, 64, 100);
+        clip_insert_note(cl, cl->cap * 24 - 4, 12, 65, 100);
+        clip_build_steps_from_notes(cl);
         song_put(h, 1, 0, 0, 64, 1);
         wait_jobs(h);
         const song_rg_t *r = &inst->song.rg[1][0];
@@ -223,7 +230,16 @@ int main(void) {
         HX_ASSERT(pc->length == 16 && pc->playback_dir == 0 && pc->step_iter[4] == 0 && pc->step_iter[12] == 0,
                   "two passes of 8, Iter gone");
         HX_ASSERT(pc->steps[0] && pc->steps[4] && pc->steps[8] && !pc->steps[12], "step 4 plays on the first pass only");
-        HX_ASSERT(pc->pfx_params.quantize == 50, "quantize stays live");
+        HX_ASSERT(pc->pfx_params.quantize == 100, "quantize stays live");
+        {
+            int late = 0, early = 0;
+            for (int i = 0; i < pc->note_count; i++) {
+                const note_t *n = &pc->notes[i];
+                if (n->pitch == 64 && (n->tick == 2 * 24 + 5 || n->tick == 10 * 24 + 5)) late++;
+                if (n->pitch == 65 && (n->tick == (uint32_t)pc->cap * 24 - 4 || n->tick == 8 * 24 - 4)) early++;
+            }
+            HX_ASSERT(late == 2 && early == 2, "...and each written note keeps its own micro-timing (5 late, 4 early)");
+        }
         hx_destroy(h);
     }
 
@@ -299,6 +315,7 @@ int main(void) {
         hx_set_param(h, "song_rgdel", "1 0");
         wait_jobs(h);
         HX_ASSERT(inst->song.rg_n[1] == 0 && !inst->song.hold[1] && !inst->song.ur.busy, "deleted: the print ends, no row held");
+        HX_ASSERT(inst->song.job_err == SONG_JOB_OK, "...quietly: nothing went wrong");
         HX_ASSERT(!(song_hid_mask(&inst->song) & ~0ull) , "...and no song row in use");
         hx_destroy(h);
     }

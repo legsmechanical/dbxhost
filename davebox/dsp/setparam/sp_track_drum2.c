@@ -426,7 +426,8 @@ static int sp_track_drum2(sp_ctx_t *cx) {
             const clip_t *rlc = &dl_r(dc_al, l_al)->clip;
             /* each lane inside its own storage (a grown lane: past 256) */
             const int lcap = (int)rlc->cap;
-            const int lls = ls > lcap - 1 ? lcap - 1 : ls;
+            if (ls > lcap - 1) continue;          /* a window starting past this lane's storage: it keeps its own */
+            const int lls = ls;
             const int llen = lls + len > lcap ? lcap - lls : len;
             drum_lane_t *wl_al = (dl_owned(dc_al, l_al) || lls != (int)rlc->loop_start
                                   || llen != (int)rlc->length) ? dl_w(inst, dc_al, l_al) : NULL;
@@ -460,10 +461,14 @@ static int sp_track_drum2(sp_ctx_t *cx) {
         {
             uint32_t lk_s, lk_l, lk_tps;
             pa_drum_window(tr, (int)tr->active_clip, &lk_s, &lk_l, &lk_tps);
-            uint32_t lk_cap = SEQ_STEPS;     /* the longest lane storage: the cycle doubles inside it */
-            for (int q = 0; q < DRUM_LANES; q++) {
-                const uint32_t qc = dl_r(tr->drum_clips[(int)tr->active_clip], q)->clip.cap;
-                if (qc > lk_cap) lk_cap = qc;
+            uint32_t lk_cap = SEQ_STEPS;     /* the window lane's storage (pa_drum_window's pick): its cycle doubles inside it */
+            {
+                uint32_t best = 0;
+                for (int q = 0; q < DRUM_LANES; q++) {
+                    const clip_t *qc = &dl_r(tr->drum_clips[(int)tr->active_clip], q)->clip;
+                    const uint32_t w = (uint32_t)qc->length * (qc->ticks_per_step ? qc->ticks_per_step : (uint32_t)TICKS_PER_STEP);
+                    if (w > best) { best = w; lk_cap = qc->cap; }
+                }
             }
             if (lk_l && (lk_s / lk_tps) + (lk_l / lk_tps) * 2 <= lk_cap)
                 pa_link_drum_double(inst, tidx, (int)tr->active_clip, lk_s, lk_l);
@@ -949,6 +954,7 @@ static int sp_track_drum2(sp_ctx_t *cx) {
                     else                     gate = clip_ticks - on_tick + off_tick;
                     if (gate < 1)          gate = 1;
                     if (gate > clip_ticks) gate = clip_ticks;
+                    if (gate > 65535) gate = 65535;            /* a step's gate holds 16 bits (a long grown lane) */
                     if (step2 < (uint16_t)(dlc2->loop_start + dlc2->length)) {
                         dlc2->step_gate[step2] = (uint16_t)gate;
                         clip_migrate_to_notes(dlc2);

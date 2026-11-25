@@ -479,28 +479,14 @@ static int sp_globals_edit(sp_ctx_t *cx) {
                 inst->tracks[t].drum_clips[c] = dc;
                 drum_lanes_init(inst, dc);   /* every lane to its defaults */
             }
-            /* Capture redo */
-            for (i = 0; i < DRUM_LANES; i++) {
-                const drum_lane_t *lane = dl_r(dc, i);
-                const clip_t *src = &lane->clip;
-                drum_rec_snap_lane_t *dst = &inst->drum_redo_lanes[i];
-                memcpy(dst->steps,            src->steps,            SEQ_STEPS);
-                memcpy(dst->step_notes,       src->step_notes,       SEQ_STEPS * 8);
-                memcpy(dst->step_note_count,  src->step_note_count,  SEQ_STEPS);
-                memcpy(dst->step_vel,         src->step_vel,         SEQ_STEPS);
-                memcpy(dst->step_gate,        src->step_gate,        SEQ_STEPS * sizeof(uint16_t));
-                memcpy(dst->note_tick_offset, src->note_tick_offset, SEQ_STEPS * 8 * sizeof(int16_t));
-                memcpy(dst->step_iter,    src->step_iter,    SEQ_STEPS);
-                memcpy(dst->step_random,  src->step_random,  SEQ_STEPS);
-                memcpy(dst->step_ratchet, src->step_ratchet, SEQ_STEPS);
-                dst->length     = src->length;
-                dst->ticks_per_step = src->ticks_per_step;
-                dst->loop_start = src->loop_start;
-                dst->active     = src->active;
-                dst->playback_dir = src->playback_dir;
-                dst->playback_audio_reverse = src->playback_audio_reverse;
-                dst->pfx_params = lane->pfx_params;
+            /* a grown lane the image could not hold, or no longer fits: refused whole */
+            if (!drum_image_ok(inst, 0, dc)) {
+                inst->drum_undo_valid = 0;
+                snprintf(inst->last_restore_info, sizeof(inst->last_restore_info), "none");
+                return 1;
             }
+            /* Capture redo */
+            drum_image_capture(inst, 1, dc);
             inst->dredo_pa_long = 0;
             pa_undo_capture(inst, inst->drum_redo_pa, &inst->drum_redo_pa_count,
                             &inst->drum_redo_pa_partial, t, c);
@@ -508,33 +494,7 @@ static int sp_globals_edit(sp_ctx_t *cx) {
             inst->drum_redo_clip  = (uint8_t)c;
             inst->drum_redo_valid = 1;
             /* Restore */
-            for (i = 0; i < DRUM_LANES; i++) {
-                const drum_rec_snap_lane_t *src = &inst->drum_undo_lanes[i];
-                /* a lane on the shared defaults stays there when the
-                 * snapshot holds exactly those defaults */
-                if (!dl_owned(dc, i) && drum_snap_lane_is_empty(src, i)) continue;
-                drum_lane_t *lane = dl_w(inst, dc, i);
-                if (!lane) continue;
-                clip_t *dst = &lane->clip;
-                memcpy(dst->steps,            src->steps,            SEQ_STEPS);
-                memcpy(dst->step_notes,       src->step_notes,       SEQ_STEPS * 8);
-                memcpy(dst->step_note_count,  src->step_note_count,  SEQ_STEPS);
-                memcpy(dst->step_vel,         src->step_vel,         SEQ_STEPS);
-                memcpy(dst->step_gate,        src->step_gate,        SEQ_STEPS * sizeof(uint16_t));
-                memcpy(dst->note_tick_offset, src->note_tick_offset, SEQ_STEPS * 8 * sizeof(int16_t));
-                memcpy(dst->step_iter,    src->step_iter,    SEQ_STEPS);
-                memcpy(dst->step_random,  src->step_random,  SEQ_STEPS);
-                memcpy(dst->step_ratchet, src->step_ratchet, SEQ_STEPS);
-                dst->length        = src->length;
-                if (src->ticks_per_step) dst->ticks_per_step = src->ticks_per_step;   /* 0 = a snapshot from before tps was kept */
-                dst->loop_start    = src->loop_start;
-                dst->active        = src->active;
-                dst->playback_dir  = src->playback_dir;
-                dst->playback_audio_reverse = src->playback_audio_reverse;
-                dst->pp_dir_state  = initial_pp_dir(dst->playback_dir);
-                lane->pfx_params   = src->pfx_params;
-                clip_migrate_to_notes(dst);
-            }
+            drum_image_restore(inst, 0, dc);
             pa_undo_restore(inst, inst->drum_undo_pa, inst->drum_undo_pa_count,
                             inst->drum_undo_pa_partial, t, c);
             if ((int)inst->tracks[t].active_clip == c)
@@ -652,28 +612,14 @@ static int sp_globals_edit(sp_ctx_t *cx) {
                 inst->tracks[t].drum_clips[c] = dc;
                 drum_lanes_init(inst, dc);   /* every lane to its defaults */
             }
-            /* Capture new undo */
-            for (i = 0; i < DRUM_LANES; i++) {
-                const drum_lane_t *lane = dl_r(dc, i);
-                const clip_t *src = &lane->clip;
-                drum_rec_snap_lane_t *dst = &inst->drum_undo_lanes[i];
-                memcpy(dst->steps,            src->steps,            SEQ_STEPS);
-                memcpy(dst->step_notes,       src->step_notes,       SEQ_STEPS * 8);
-                memcpy(dst->step_note_count,  src->step_note_count,  SEQ_STEPS);
-                memcpy(dst->step_vel,         src->step_vel,         SEQ_STEPS);
-                memcpy(dst->step_gate,        src->step_gate,        SEQ_STEPS * sizeof(uint16_t));
-                memcpy(dst->note_tick_offset, src->note_tick_offset, SEQ_STEPS * 8 * sizeof(int16_t));
-                memcpy(dst->step_iter,    src->step_iter,    SEQ_STEPS);
-                memcpy(dst->step_random,  src->step_random,  SEQ_STEPS);
-                memcpy(dst->step_ratchet, src->step_ratchet, SEQ_STEPS);
-                dst->length     = src->length;
-                dst->ticks_per_step = src->ticks_per_step;
-                dst->loop_start = src->loop_start;
-                dst->active     = src->active;
-                dst->playback_dir = src->playback_dir;
-                dst->playback_audio_reverse = src->playback_audio_reverse;
-                dst->pfx_params = lane->pfx_params;
+            /* a grown lane the image could not hold, or no longer fits: refused whole */
+            if (!drum_image_ok(inst, 1, dc)) {
+                inst->drum_redo_valid = 0;
+                snprintf(inst->last_restore_info, sizeof(inst->last_restore_info), "none");
+                return 1;
             }
+            /* Capture new undo */
+            drum_image_capture(inst, 0, dc);
             inst->dundo_pa_long = 0;
             pa_undo_capture(inst, inst->drum_undo_pa, &inst->drum_undo_pa_count,
                             &inst->drum_undo_pa_partial, t, c);
@@ -681,30 +627,7 @@ static int sp_globals_edit(sp_ctx_t *cx) {
             inst->drum_undo_clip  = (uint8_t)c;
             inst->drum_undo_valid = 1;
             /* Restore redo */
-            for (i = 0; i < DRUM_LANES; i++) {
-                const drum_rec_snap_lane_t *src = &inst->drum_redo_lanes[i];
-                /* a lane on the shared defaults stays there when the
-                 * snapshot holds exactly those defaults */
-                if (!dl_owned(dc, i) && drum_snap_lane_is_empty(src, i)) continue;
-                drum_lane_t *lane = dl_w(inst, dc, i);
-                if (!lane) continue;
-                clip_t *dst = &lane->clip;
-                memcpy(dst->steps,            src->steps,            SEQ_STEPS);
-                memcpy(dst->step_notes,       src->step_notes,       SEQ_STEPS * 8);
-                memcpy(dst->step_note_count,  src->step_note_count,  SEQ_STEPS);
-                memcpy(dst->step_vel,         src->step_vel,         SEQ_STEPS);
-                memcpy(dst->step_gate,        src->step_gate,        SEQ_STEPS * sizeof(uint16_t));
-                memcpy(dst->note_tick_offset, src->note_tick_offset, SEQ_STEPS * 8 * sizeof(int16_t));
-                memcpy(dst->step_iter,    src->step_iter,    SEQ_STEPS);
-                memcpy(dst->step_random,  src->step_random,  SEQ_STEPS);
-                memcpy(dst->step_ratchet, src->step_ratchet, SEQ_STEPS);
-                dst->length       = src->length;
-                if (src->ticks_per_step) dst->ticks_per_step = src->ticks_per_step;   /* 0 = a snapshot from before tps was kept */
-                dst->loop_start   = src->loop_start;
-                dst->active       = src->active;
-                lane->pfx_params  = src->pfx_params;
-                clip_migrate_to_notes(dst);
-            }
+            drum_image_restore(inst, 1, dc);
             pa_undo_restore(inst, inst->drum_redo_pa, inst->drum_redo_pa_count,
                             inst->drum_redo_pa_partial, t, c);
             if ((int)inst->tracks[t].active_clip == c)

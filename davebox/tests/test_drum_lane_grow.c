@@ -60,6 +60,11 @@ int main(void) {
         hx_render(h, 40);
         HX_ASSERT(!dl->clip.ext && dl->clip.cap == SEQ_STEPS && clip_bound_ok(&dl->clip), "reset: back on its grid");
         HX_ASSERT(bytes() <= b0, "every byte back");
+        /* ...and its Undo, which held the lane grown, is refused whole: never
+         * a window past the grid it is back on */
+        hx_set_param(h, "undo_restore", "1");
+        HX_ASSERT(!dl->clip.ext && dl->clip.loop_start + dl->clip.length <= dl->clip.cap && !dl->clip.steps[900],
+                  "Undo of the reset: refused, the lane inside its grid");
         hx_destroy(h);
     }
 
