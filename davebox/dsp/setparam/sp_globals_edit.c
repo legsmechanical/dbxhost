@@ -45,7 +45,7 @@ static int sp_globals_edit(sp_ctx_t *cx) {
                     return 1;
                 }
             }
-            if (src->ext || dst->ext) return 1;      /* a grown clip: the clipboard holds 256 steps */
+            if (src->ext || dst->ext || !pa_clip_fits(inst, srcT, srcC)) return 1;   /* a grown clip or lane: refused */
             undo_begin_single(inst, dstT, dstC);
             dst->length        = src->length;
             dst->loop_start    = src->loop_start;
@@ -96,7 +96,8 @@ static int sp_globals_edit(sp_ctx_t *cx) {
         dstRow = clamp_i(dstRow, 0, NUM_CLIPS-1);
         if (srcRow == dstRow) return 1;
         for (t = 0; t < NUM_TRACKS; t++)              /* a grown clip in either row: refused */
-            if (inst->tracks[t].clips[srcRow].ext || inst->tracks[t].clips[dstRow].ext) return 1;
+            if (inst->tracks[t].clips[srcRow].ext || inst->tracks[t].clips[dstRow].ext
+                || !pa_clip_fits(inst, t, srcRow)) return 1;
         undo_begin_row(inst, dstRow);
         for (t = 0; t < NUM_TRACKS; t++) {
             clip_t *src = &inst->tracks[t].clips[srcRow];
@@ -181,7 +182,7 @@ static int sp_globals_edit(sp_ctx_t *cx) {
             clip_t *src = &srcTr->clips[srcC];
             clip_t *dst = &dstTr->clips[dstC];
             if (au_kind(srcTr->pad_mode) != au_kind(dstTr->pad_mode)) return 1;   /* a cut stays in its kind */
-            if (src->ext || dst->ext) return 1;      /* a grown clip: the clipboard holds 256 steps */
+            if (src->ext || dst->ext || !pa_clip_fits(inst, srcT, srcC)) return 1;   /* a grown clip or lane: refused */
             undo_begin_clip_pair(inst, srcT, srcC, dstT, dstC);
             dst->length         = src->length;
             dst->loop_start     = src->loop_start;
@@ -237,7 +238,8 @@ static int sp_globals_edit(sp_ctx_t *cx) {
         dstRow = clamp_i(dstRow, 0, NUM_CLIPS-1);
         if (srcRow == dstRow) return 1;
         for (t = 0; t < NUM_TRACKS; t++)              /* a grown clip in either row: refused */
-            if (inst->tracks[t].clips[srcRow].ext || inst->tracks[t].clips[dstRow].ext) return 1;
+            if (inst->tracks[t].clips[srcRow].ext || inst->tracks[t].clips[dstRow].ext
+                || !pa_clip_fits(inst, t, srcRow)) return 1;
         undo_begin_row_pair(inst, srcRow, dstRow);
         for (t = 0; t < NUM_TRACKS; t++) {
             seq8_track_t *tr = &inst->tracks[t];
@@ -327,7 +329,7 @@ static int sp_globals_edit(sp_ctx_t *cx) {
             if (srcT == dstT && srcC == dstC) return 1;
             drum_clip_t *src = inst->tracks[srcT].drum_clips[srcC];
             drum_clip_t *dst = inst->tracks[dstT].drum_clips[dstC];
-            if (!src || !dst) return 1;
+            if (!src || !dst || !pa_clip_fits(inst, srcT, srcC)) return 1;   /* a grown lane: refused */
             int l;
             undo_begin_drum_clip(inst, dstT, dstC);
             clip_copy_program(&inst->tracks[dstT].clips[dstC], &inst->tracks[srcT].clips[srcC]);
@@ -367,7 +369,7 @@ static int sp_globals_edit(sp_ctx_t *cx) {
             seq8_track_t *dstTr = &inst->tracks[dstT];
             drum_clip_t *src = srcTr->drum_clips[srcC];
             drum_clip_t *dst = dstTr->drum_clips[dstC];
-            if (!src || !dst) return 1;
+            if (!src || !dst || !pa_clip_fits(inst, srcT, srcC)) return 1;   /* a grown lane: refused */
             int l;
             undo_begin_drum_clip(inst, dstT, dstC);
             clip_copy_program(&inst->tracks[dstT].clips[dstC], &inst->tracks[srcT].clips[srcC]);

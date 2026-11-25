@@ -1040,6 +1040,8 @@ static int song_set_param(seq8_instance_t *inst, const char *key, const char *va
         if (a[0] < 0 || a[0] >= NUM_TRACKS || a[1] < 0 || a[1] >= CLIP_SLOTS || a[2] < 0) return 1;
         /* an empty Session clip places nothing (it would only cut a gap) */
         if (a[1] < NUM_CLIPS && !song_slot_has_content(inst, a[0], a[1])) { song_refuse(s, SONG_JOB_EMPTY); return 1; }
+        /* a lane grown past 512 points cannot be copied onto a row here: refused, not lost */
+        if (!pa_clip_fits(inst, a[0], a[1])) { song_refuse(s, SONG_JOB_FULL); return 1; }
         {
             const uint32_t len = a[3] > 0 ? (uint32_t)a[3] : song_content_steps(&inst->tracks[a[0]], a[1]);
             if ((uint32_t)a[2] + len > SONG_MAX_STEPS) return 1;

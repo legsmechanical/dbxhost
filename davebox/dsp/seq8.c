@@ -1099,6 +1099,19 @@ static size_t g_cb_off[CB_N + 1];    /* region byte offsets; [CB_N] = the whole 
 static size_t g_cb_pg;               /* the page size, read once */
 static size_t g_cb_bytes;            /* committed by all blocks (atomic) */
 static size_t g_cb_budget = CLIP_POOL_BYTES;   /* tests lower it to reach "full" */
+static size_t g_cb_fail_at;          /* committed bytes when the budget last refused */
+static int    g_cb_failed;           /* ...and whether it has refused since the last success */
+/* FEEDER: the background growth (Undo blocks, lanes) is not retried every pass
+ * once the budget refused: only when something has been given back since. */
+static int cb_retry_ok(void) {
+    return !__atomic_load_n(&g_cb_failed, __ATOMIC_RELAXED)
+        || __atomic_load_n(&g_cb_bytes, __ATOMIC_RELAXED) < __atomic_load_n(&g_cb_fail_at, __ATOMIC_RELAXED);
+}
+/* after the refused attempt has given back what it took (its header page) */
+static void cb_note_result(int ok) {
+    __atomic_store_n(&g_cb_fail_at, __atomic_load_n(&g_cb_bytes, __ATOMIC_RELAXED), __ATOMIC_RELAXED);
+    __atomic_store_n(&g_cb_failed, !ok, __ATOMIC_RELAXED);
+}
 
 /* units a region holds for `cap` steps, and the bytes of one unit */
 static size_t cb_units(int r, uint32_t cap) {
@@ -2817,7 +2830,6 @@ typedef struct {
      * keeps committed to the largest grown clip. ub_cap is what is committed. */
     void       *ub_blk[2];                        /* undo_clips[0], redo_clips[0] */
     uint32_t    ub_cap[2];
-    uint32_t    ub_fail;                          /* a commit refused at this size: not retried until it changes */
     uint8_t     ub_drop;                          /* SPI asks the feeder to free the Undo blocks */
     uint8_t     undo_bad, redo_bad;               /* a clip snapshot of the step was refused */
     /* Automation lanes that grow: the feeder sees a lane nearly full and makes
@@ -3376,6 +3388,7 @@ static drum_clip_t *dc_ring_take(seq8_instance_t *inst) {
 
 /* ---- clip blocks: the SPI thread asks, the feeder makes, the SPI thread adopts ---- */
 static void pa_grow_service(seq8_instance_t *inst);   /* seq8_param_auto.c: feeder */
+static int pa_clip_fits(const seq8_instance_t *inst, int t, int c);   /* ...a clip's lanes fit fresh ones */
 static void pa_grow_apply(seq8_instance_t *inst);     /* ...and the SPI thread */
 
 /* SPI thread: ask for clip (t,c) to hold `cap` steps. It grows a few blocks
@@ -3470,7 +3483,6 @@ static void cb_service(seq8_instance_t *inst) {
                 __atomic_store_n(&inst->ub_cap[i], 0, __ATOMIC_RELEASE);
                 __atomic_store_n(&inst->ub_blk[i], NULL, __ATOMIC_RELEASE);
             }
-            inst->ub_fail = 0;
             __atomic_store_n(&inst->ub_drop, 0, __ATOMIC_RELEASE);
         }
         uint32_t want = 0;
@@ -3482,11 +3494,12 @@ static void cb_service(seq8_instance_t *inst) {
                 uint32_t cap = __atomic_load_n(&x->cap, __ATOMIC_RELAXED);
                 if (cap > want) want = cap;
             }
-        for (int i = 0; i < 2 && want > SEQ_STEPS && want != inst->ub_fail; i++) {
+        for (int i = 0; i < 2 && want > SEQ_STEPS && cb_retry_ok(); i++) {
             if (__atomic_load_n(&inst->ub_cap[i], __ATOMIC_RELAXED) >= want) continue;
             void *b = inst->ub_blk[i];
-            if (!b && !(b = cb_reserve())) { inst->ub_fail = want; break; }
-            if (!cb_commit(b, want)) { if (!inst->ub_blk[i]) cb_free(b); inst->ub_fail = want; break; }
+            if (!b && !(b = cb_reserve())) break;
+            if (!cb_commit(b, want)) { if (!inst->ub_blk[i]) cb_free(b); cb_note_result(0); break; }
+            cb_note_result(1);
             __atomic_store_n(&inst->ub_blk[i], b, __ATOMIC_RELEASE);
             __atomic_store_n(&inst->ub_cap[i], want, __ATOMIC_RELEASE);
         }
@@ -10677,9 +10690,9 @@ static void undo_begin_clip_pair(seq8_instance_t *inst, int srcT, int srcC, int 
 /* Snapshot clips cs[0..n) of track t as one undo step (Flatten's takes in
  * place: every clip it replaces comes back with one Undo). */
 static void undo_begin_track_clips(seq8_instance_t *inst, int t, const uint8_t *cs, int n) {
-    inst->undo_bad = 0;                /* this step's snapshots, fresh */
     int i;
     if (inst->undo_locked || n < 1) return;
+    inst->undo_bad = 0;                /* this step's snapshots, fresh (only once a step is taken) */
     if (n > UNDO_MAX_CLIPS) n = UNDO_MAX_CLIPS;
     inst->undo_clip_count = (uint8_t)n;
     for (i = 0; i < n; i++) {
@@ -10706,7 +10719,6 @@ static void undo_begin_track_clips(seq8_instance_t *inst, int t, const uint8_t *
  * an edit renumbers) and its slot, as one undo step — a chop-editor visit,
  * a sample picked / removed / trimmed, leaving the Slicer. */
 static void undo_begin_slicer(seq8_instance_t *inst, int t) {
-    inst->undo_bad = 0;                /* this step's snapshots, fresh */
     uint8_t cs[NUM_CLIPS];
     int c;
     if (inst->undo_locked) return;
@@ -10784,7 +10796,6 @@ static void undo_begin_scene_bake(seq8_instance_t *inst, int clip) {
 
 static void undo_begin_drum_clip(seq8_instance_t *inst, int t, int c) {
     if (inst->undo_locked) return;
-    inst->undo_bad = 0;                /* this step's snapshots, fresh */
     int l;
     drum_clip_t *dc = inst->tracks[t].drum_clips[c];
     if (!dc) return;
@@ -12222,8 +12233,8 @@ static int get_param(void *instance, const char *key, char *out, int out_len) {
             /* + lead + trail, and a held value before every point of a
              * stepped target. Static: the handler is serialized, and 4 KB is too much
              * for the realtime thread's stack. */
-            static pa_point_t xpts[2 * PA_ENTRY_POINTS + 2];
-            int xn = pa_export_points(etr, e, pa_target_stepped(inst, e->target), xpts, 2 * PA_ENTRY_POINTS + 2);
+            static pa_point_t xpts[2 * PA_POINTS_MAX + 2];   /* a grown lane whole */
+            int xn = pa_export_points(etr, e, pa_target_stepped(inst, e->target), xpts, 2 * PA_POINTS_MAX + 2);
             for (int k = 0; k < xn; k++)
                 fprintf(pf, "%u:%u ", (unsigned)xpts[k].tick, (unsigned)xpts[k].val);
             fputc('\n', pf);
