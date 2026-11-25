@@ -1121,8 +1121,13 @@ static void render_block_body(void *instance, int16_t *out_lr, int frames) {
                         groove_pass_t _g;
                         if (!groove_pass(inst, tr, dlc, tr->drum_current_step[l], tr->drum_tick_in_step[l], _gp, &_g)) continue;
                         uint32_t cct = _g.cct;
-                        uint16_t ni2;
-                        for (ni2 = 0; ni2 < dlc->note_count; ni2++) {
+                        uint16_t ni2, _dk, _dn = 0;
+                        /* a grown lane: only the notes listed for cct's section */
+                        const uint16_t *_dcand = nidx_for_x(&lane->nidx, dlc, cct,
+                                inst->note_epoch + inst->note_epoch_t[t], lane->pfx_params.quantize, &_dn);
+                        const uint16_t _dlim = _dcand ? _dn : dlc->note_count;
+                        for (_dk = 0; _dk < _dlim; _dk++) {
+                            ni2 = _dcand ? _dcand[_dk] : _dk;
                             note_t *n = &dlc->notes[ni2];
                             /* a suppressed note comes back at the wrap; an
                              * early pass past the wrap is already there */

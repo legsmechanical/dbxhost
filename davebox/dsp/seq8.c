@@ -1487,6 +1487,10 @@ typedef struct {
      * answer asked for before is dropped; cb_pending / cb_refused as the
      * clip slot's. SPI thread. */
     uint8_t cb_gen, cb_pending, cb_refused;
+    /* The lane's note index (a grown lane: which notes each section of steps
+     * holds, in its block), as a melodic track's tr->nidx. Render only; a
+     * recycled lane block starts from the shared lane's empty one (dl_w). */
+    note_index_t nidx;
 } drum_lane_t;
 
 /* A drum clip is a container of 32 independent monophonic lanes. It appears and
@@ -5881,9 +5885,13 @@ static void nidx_build(note_index_t *x, const clip_t *cl, uint32_t epoch, int ar
 
 /* The notes a track's playing clip may play at clip tick `cct`: a list of
  * indices into cl->notes, or NULL to scan the whole list. */
-static inline const uint16_t *nidx_for(seq8_instance_t *inst, seq8_track_t *tr, const clip_t *cl,
-                                       uint32_t cct, uint16_t *n_out) {
-    note_index_t *x = &tr->nidx;
+/* The notes of clip cl that may play at cct (section of steps), from index x
+ * built for it; NULL = scan the whole list. `ep` is the epoch the index must
+ * match (the global note epoch + the track's); `q` the quantize playback
+ * compares with (the check build only). */
+static inline const uint16_t *nidx_for_x(note_index_t *x, const clip_t *cl, uint32_t cct,
+                                         uint32_t ep, int q, uint16_t *n_out) {
+    (void)q;
     uint32_t tps = cl->ticks_per_step;
     uint32_t *st; uint16_t *ix; uint32_t nsec, icap;
     if (!tps || cl->cap <= SEQ_NB_STEPS) return NULL;       /* one section: the whole list */
@@ -5899,7 +5907,6 @@ static inline const uint16_t *nidx_for(seq8_instance_t *inst, seq8_track_t *tr, 
     }
     int arev = cl->playback_audio_reverse ? 1 : 0;
     uint32_t win_end = arev ? (uint32_t)(cl->loop_start + cl->length) * tps : 0;
-    uint32_t ep = inst->note_epoch + inst->note_epoch_t[tr - inst->tracks];
     if (x->cl != cl || x->start != st || x->gen != g_ext_gen || x->epoch != ep || x->tps != tps
             || x->arev != arev || x->win_end != win_end || x->n != cl->note_count) {
         x->start = st; x->idx = ix; x->nsec = nsec; x->icap = icap; x->gen = g_ext_gen;
@@ -5919,7 +5926,7 @@ static inline const uint16_t *nidx_for(seq8_instance_t *inst, seq8_track_t *tr, 
         }
     for (uint16_t i = 0; i < cl->note_count; i++) {
         const note_t *n = &cl->notes[i];
-        if (!n->active || note_audio_reverse_cmp_tick(n, cl, tr->pfx.quantize) != cct) continue;
+        if (!n->active || note_audio_reverse_cmp_tick(n, cl, q) != cct) continue;
         uint16_t k;
         for (k = 0; k < *n_out && x->idx[x->start[b] + k] != i; k++) ;
         if (k == *n_out) {
@@ -5930,6 +5937,11 @@ static inline const uint16_t *nidx_for(seq8_instance_t *inst, seq8_track_t *tr, 
     }
 #endif
     return &x->idx[x->start[b]];
+}
+static inline const uint16_t *nidx_for(seq8_instance_t *inst, seq8_track_t *tr, const clip_t *cl,
+                                       uint32_t cct, uint16_t *n_out) {
+    return nidx_for_x(&tr->nidx, cl, cct, inst->note_epoch + inst->note_epoch_t[tr - inst->tracks],
+                      tr->pfx.quantize, n_out);
 }
 
 /* Playback cycle length in steps for a given direction + style. Forward and
@@ -6990,6 +7002,7 @@ static void drum_repeat_tick(seq8_instance_t *inst, seq8_track_t *tr) {
                         wlc->steps[rs] = 1;
                         wlc->active   = 1;
                         clip_migrate_to_notes(wlc);
+                        wl->nidx.cl = NULL;          /* the lane's notes moved: its index rebuilds */
                         }
                     }
                 }
@@ -7142,6 +7155,7 @@ static void drum_repeat2_tick(seq8_instance_t *inst, seq8_track_t *tr) {
                         wlc->steps[rs] = 1;
                         wlc->active   = 1;
                         clip_migrate_to_notes(wlc);
+                        wl->nidx.cl = NULL;          /* the lane's notes moved: its index rebuilds */
                         }
                     }
                 }
@@ -8577,6 +8591,7 @@ static void slot_fx_record_drum_on(seq8_instance_t *inst, seq8_track_t *tr,
     rlc->steps[rs] = 1;
     rlc->active    = 1;
     clip_migrate_to_notes(rlc);
+    rwl->nidx.cl = NULL;         /* the lane's notes moved: its index rebuilds */
     /* It has just sounded, from the instrument: the lane must not play it
      * again before the clip comes round (as for a recorded pad hit). */
     {
