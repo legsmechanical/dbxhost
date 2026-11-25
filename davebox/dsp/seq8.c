@@ -11661,9 +11661,13 @@ static int seq8_remote_snapshot(seq8_instance_t *inst, char *out, int out_len) {
         for (int l = 0; l < DRUM_LANES; l++) {
             if (n >= out_len - RUI_TAIL_RESERVE) { trunc = 1; break; }   /* keep JSON closable */
             const clip_t *lc = &dl_r(dclip, l)->clip;
+            clip_view_t lv;                  /* one read: a grown lane may let its block go meanwhile */
+            clip_view(lc, &lv);
+            uint16_t lnc = __atomic_load_n(&lc->note_count, __ATOMIC_ACQUIRE);
+            if (lnc > lv.ncap) lnc = lv.ncap;
             int wrote = 0;
-            for (uint16_t k = 0; k < lc->note_count; k++) {
-                const note_t *nt = &lc->notes[k];
+            for (uint16_t k = 0; k < lnc; k++) {
+                const note_t *nt = &lv.notes[k];
                 if (!nt->active) continue;
                 if (n >= out_len - RUI_TAIL_RESERVE) { trunc = 1; break; }
                 if (!wrote) { APP("%s%d|%u:%d:%d", firstlane ? "" : ";", l,
@@ -11677,8 +11681,12 @@ static int seq8_remote_snapshot(seq8_instance_t *inst, char *out, int out_len) {
     } else {
         /* melodic: selected clip notes */
         APP(",\"rui_notes\":\"");
-        for (uint16_t k = 0; k < gcl->note_count; k++) {
-            const note_t *nt = &gcl->notes[k];
+        clip_view_t gv;                      /* one read, as the save worker's */
+        clip_view(gcl, &gv);
+        uint16_t gnc = __atomic_load_n(&gcl->note_count, __ATOMIC_ACQUIRE);
+        if (gnc > gv.ncap) gnc = gv.ncap;
+        for (uint16_t k = 0; k < gnc; k++) {
+            const note_t *nt = &gv.notes[k];
             if (!nt->active) continue;
             if (n >= out_len - RUI_TAIL_RESERVE) { trunc = 1; break; }
             APP("%u:%d:%d:%d;", (unsigned)nt->tick, (int)nt->pitch, (int)nt->vel, (int)nt->gate);

@@ -435,10 +435,13 @@ static int steps_any_nonzero(const uint8_t *arr, uint16_t len) {
 
 static int drum_lane_extras_nondefault(const drum_lane_t *dl, int l) {
     const clip_t *dlc = &dl->clip;
+    clip_view_t cv;
+    clip_view(dlc, &cv);                 /* one read: the SPI thread may grow or let go of the lane */
     drum_pfx_params_t d;
     drum_pfx_params_init(&d);
     const drum_pfx_params_t *p = &dl->pfx_params;
-    return dl->midi_note != (uint8_t)(DRUM_BASE_NOTE + l)
+    return cv.cap > SEQ_STEPS            /* a grown lane: always written (its size) */
+        || dl->midi_note != (uint8_t)(DRUM_BASE_NOTE + l)
         || dlc->playback_dir != 0 || dlc->playback_audio_reverse != 0
         || p->gate_time != d.gate_time || p->velocity_offset != d.velocity_offset
         || p->quantize != d.quantize || p->delay_time_idx != d.delay_time_idx
@@ -449,9 +452,9 @@ static int drum_lane_extras_nondefault(const drum_lane_t *dl, int l) {
         /* Trig conditions: written below only for a lane that is written at
          * all, and the loader reads them only under that lane's `_g`. A lane
          * whose notes were cleared but whose conditions remain must count. */
-        || steps_any_nonzero(dlc->step_iter, SEQ_STEPS)
-        || steps_any_nonzero(dlc->step_random, SEQ_STEPS)
-        || steps_any_nonzero(dlc->step_ratchet, SEQ_STEPS);   /* all 256, as melodic */
+        || steps_any_nonzero(cv.iter, cv.cap)
+        || steps_any_nonzero(cv.rnd, cv.cap)
+        || steps_any_nonzero(cv.ratch, cv.cap);   /* every step it holds, as melodic */
 }
 
 /* Read up to `n` colon-separated non-negative ints ("64:0:24", or an
@@ -476,12 +479,14 @@ static int drum_lane_init_delay_level(void) {
     return d.delay_level;
 }
 
-/* The same clamps the per-key loader always applied: length 1..SEQ_STEPS, the
- * loop start inside the storage, and a step size from TPS_VALUES only. */
+/* The same clamps the per-key loader always applied: length 1..the lane's
+ * storage (256, or a grown lane's cap), the loop start inside the storage,
+ * and a step size from TPS_VALUES only. */
 static void drum_lane_set_geom(clip_t *dlc, int len, int ls, int tps) {
     int vi, valid = 0;
-    dlc->length = (uint16_t)clamp_i(len, 1, SEQ_STEPS);
-    dlc->loop_start = (uint16_t)clamp_i(ls, 0, SEQ_STEPS - (int)dlc->length);
+    const int cap = dlc->cap ? (int)dlc->cap : SEQ_STEPS;
+    dlc->length = (uint16_t)clamp_i(len, 1, cap);
+    dlc->loop_start = (uint16_t)clamp_i(ls, 0, cap - (int)dlc->length);
     for (vi = 0; vi < 6; vi++)
         if (tps == (int)TPS_VALUES[vi]) { valid = 1; break; }
     dlc->ticks_per_step = valid ? (uint16_t)tps : TICKS_PER_STEP;
@@ -765,11 +770,17 @@ static void seq8_serialize_body(seq8_instance_t *inst, FILE *fp, int off_thread)
             for (l = 0; l < DRUM_LANES; l++) {
                 const drum_lane_t *dl = dl_saved(sdc, l);
                 const clip_t *dlc = aud_saved_clip(inst, t, c, l, &dl->clip);
-                const uint16_t dl_nc = clip_saved_note_count(dlc);
+                /* a grown lane: its storage read ONCE (as a melodic clip's) */
+                clip_view_t lv;
+                clip_view(dlc, &lv);
+                uint16_t dl_nc = clip_saved_note_count(dlc);
+                if (dl_nc > lv.ncap) dl_nc = lv.ncap;
                 uint16_t ni;
                 int has_active = 0;
                 for (ni = 0; ni < dl_nc; ni++)
-                    if (dlc->notes[ni].active) { has_active = 1; break; }
+                    if (lv.notes[ni].active) { has_active = 1; break; }
+                /* its size before the rest, so a load grows it first */
+                if (lv.cap > SEQ_STEPS) fprintf(fp, ",\"t%dc%dl%d_cap\":%d", t, c, l, (int)lv.cap);
                 const int geom_differs = dlc->length != bl || dlc->loop_start != bs
                                       || dlc->ticks_per_step != bt;
                 if (!has_active) {
@@ -798,7 +809,7 @@ static void seq8_serialize_body(seq8_instance_t *inst, FILE *fp, int off_thread)
                     fprintf(fp, ",\"t%dc%dl%d_tps\":%d", t, c, l, (int)dlc->ticks_per_step);
                 int wrote = 0;
                 for (ni = 0; ni < dl_nc; ni++) {
-                    const note_t *n = &dlc->notes[ni];
+                    const note_t *n = &lv.notes[ni];
                     if (!n->active) continue;
                     if (!wrote) { fprintf(fp, ",\"t%dc%dl%d_n\":\"", t, c, l); wrote = 1; }
                     fprintf(fp, "%u:%d:%d:%d;",
@@ -810,11 +821,11 @@ static void seq8_serialize_body(seq8_instance_t *inst, FILE *fp, int off_thread)
                 {
                     char k[28];
                     snprintf(k, sizeof(k), "t%dc%dl%d_si", t, c, l);
-                    write_step_hex_arr(fp, k, dlc->step_iter,    SEQ_STEPS);   /* all 256, as melodic; trailing zeros trimmed */
+                    write_step_hex_arr(fp, k, lv.iter,  lv.cap);   /* every step it holds, as melodic; trailing zeros trimmed */
                     snprintf(k, sizeof(k), "t%dc%dl%d_sr", t, c, l);
-                    write_step_hex_arr(fp, k, dlc->step_random,  SEQ_STEPS);
+                    write_step_hex_arr(fp, k, lv.rnd,   lv.cap);
                     snprintf(k, sizeof(k), "t%dc%dl%d_sx", t, c, l);
-                    write_step_hex_arr(fp, k, dlc->step_ratchet, SEQ_STEPS);
+                    write_step_hex_arr(fp, k, lv.ratch, lv.cap);
                 }
                 /* Per-lane drum pfx params (sparse — only non-default).
                  * ⚠ Empty lanes: "default" differs by lane kind for delay_level. A
@@ -1984,12 +1995,37 @@ static void seq8_load_state(seq8_instance_t *inst) {
                         && g.loop_start == dl_r(ldc, l)->clip.loop_start
                         && g.ticks_per_step == dl_r(ldc, l)->clip.ticks_per_step) continue;
                     dl = dl_w(inst, ldc, l);
-                    if (dl) drum_lane_set_geom(&dl->clip, bl, bs, bt);
+                    if (dl) {
+                        if (dl->clip.ext) lane_release(inst, dl);   /* a lane left grown by the project before */
+                        drum_lane_set_geom(&dl->clip, bl, bs, bt);
+                    }
                     continue;
                 }
                 dl = dl_w(inst, ldc, l);
                 if (!dl) continue;              /* out of memory: as drum_clips_alloc */
                 dlc = &dl->clip;
+                /* A grown lane's size first (absent = 256), as a melodic clip's:
+                 * grown here, synchronously, before its length, notes and
+                 * conditions are read into it. A song row's lane only where
+                 * this track has a region on the row. Refused (the song's
+                 * budget): its first 256 steps load, and saving stays off. */
+                {
+                    kb(search, "t", t, "c", c, "l", l, "_cap");
+                    int want = json_get_int(buf, search, SEQ_STEPS);
+                    want = want / SEQ_STEPS * SEQ_STEPS;
+                    if (want > CLIP_CAP_MAX) want = CLIP_CAP_MAX;
+                    if (c >= CLIP_HID0 && !(song_track_rows(&inst->song, t) & (1ull << (c - CLIP_HID0))))
+                        want = SEQ_STEPS;
+                    if (want <= SEQ_STEPS) { if (dlc->ext) lane_release(inst, dl); }
+                    else if (want != (int)dlc->cap) {
+                        lane_release(inst, dl);
+                        if (!clip_grow(dlc, (uint32_t)want)) {
+                            inst->cb_full = 1;
+                            inst->load_short = 1;
+                            seq8_ilog(inst, "LOAD: a long drum lane did not fit the song's memory; saving stays off");
+                        }
+                    }
+                }
                 /* An empty lane (`_g`) carries len:ls:tps:mn:pd:par in one key;
                  * a lane with notes, its sparse per-field keys as always. */
                 int gv[6] = { bl, bs, bt, DRUM_BASE_NOTE + l, 0, 0 };
@@ -2028,7 +2064,7 @@ static void seq8_load_state(seq8_instance_t *inst) {
                     const char *p = lane_notes;
                     /* Accept any tick within storage capacity. Notes outside the
                      * loop window are preserved; length bound would drop them. */
-                    uint32_t max_tick = (uint32_t)SEQ_STEPS * dlc->ticks_per_step;
+                    uint32_t max_tick = (uint32_t)dlc->cap * dlc->ticks_per_step;
                     while (*p && *p != '"') {
                         unsigned long tick_val = 0;
                         while (*p >= '0' && *p <= '9')
@@ -2047,7 +2083,7 @@ static void seq8_load_state(seq8_instance_t *inst) {
                         while (*p >= '0' && *p <= '9') gate_val = gate_val*10 + (*p++ - '0');
                         if (*p == ';') p++;
                         if ((uint32_t)tick_val < max_tick) {
-                            int gmax_ld = SEQ_STEPS * dlc->ticks_per_step;
+                            int gmax_ld = (int)dlc->cap * dlc->ticks_per_step;
                             if (gmax_ld > 65535) gmax_ld = 65535;
                             clip_insert_note(dlc, (uint32_t)tick_val,
                                              (uint16_t)clamp_i(gate_val, 1, gmax_ld),
@@ -2090,12 +2126,12 @@ static void seq8_load_state(seq8_instance_t *inst) {
                 {
                     char k[28];
                     snprintf(k, sizeof(k), "t%dc%dl%d_si", t, c, l);
-                    parse_step_hex_arr(buf, k, dlc->step_iter,    SEQ_STEPS, 255);   /* all 256: conditions past the lane length are kept */
-                    sanitize_step_iter_arr(dlc->step_iter, SEQ_STEPS);
+                    parse_step_hex_arr(buf, k, dlc->step_iter,    dlc->cap, 255);   /* every step: conditions past the lane length are kept */
+                    sanitize_step_iter_arr(dlc->step_iter, dlc->cap);
                     snprintf(k, sizeof(k), "t%dc%dl%d_sr", t, c, l);
-                    parse_step_hex_arr(buf, k, dlc->step_random,  SEQ_STEPS, 100);
+                    parse_step_hex_arr(buf, k, dlc->step_random,  dlc->cap, 100);
                     snprintf(k, sizeof(k), "t%dc%dl%d_sx", t, c, l);
-                    parse_step_hex_arr(buf, k, dlc->step_ratchet, SEQ_STEPS, 4);
+                    parse_step_hex_arr(buf, k, dlc->step_ratchet, dlc->cap, 4);
                 }
             }
         }
