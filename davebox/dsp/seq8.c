@@ -1089,7 +1089,11 @@ typedef struct {
 } cb_hdr_t;
 #define CB_MAGIC            0x43424c4bu
 /* What every block in the song may commit, together: past it a clip is not
- * grown and the song says it is full. (A max-length clip commits ~1.2 MB.) */
+ * grown and the song says it is full. Measured on the Move (CM5 4 GB, 4 KB
+ * pages, 2026-11-24): a max-length clip commits 1.15 MB; 80 of them (92 MB)
+ * left 2.9 GB available, and loading 80 took ~107 ms (~1.35 ms each, on the
+ * SPI thread). Running out OOM-kills rather than failing, so this is the guard;
+ * 96 MB is ~3 % of what is free. */
 #define CLIP_POOL_BYTES     ((size_t)96 << 20)
 #define CB_REL_RING         1024              /* >= every clip slot (8 x 81): a release is never refused */
 /* A block let go is unmapped this many feeder passes later (~100 ms), not at
