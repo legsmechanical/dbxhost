@@ -399,6 +399,8 @@ static int sp_globals_edit(sp_ctx_t *cx) {
     if (!strcmp(key, "row_clear")) {
         int rowIdx = clamp_i(my_atoi(val), 0, NUM_CLIPS-1);
         int t, i;
+        for (t = 0; t < NUM_TRACKS; t++)              /* a grown clip in the row: refused, as copy and cut */
+            if (inst->tracks[t].clips[rowIdx].ext) return 1;
         undo_begin_row(inst, rowIdx);
         for (t = 0; t < NUM_TRACKS; t++) {
             seq8_track_t *tr = &inst->tracks[t];
@@ -535,8 +537,8 @@ static int sp_globals_edit(sp_ctx_t *cx) {
         }
         if (!inst->undo_valid) return 1;
         /* A grown clip in the step: Undo could not hold it — no half restore */
-        if (undo_holds_grown(inst, inst->undo_clips, inst->undo_clip_tracks, inst->undo_clip_indices,
-                             inst->undo_clip_count)) {
+        if (undo_step_unrestorable(inst, inst->undo_bad, inst->undo_clips, inst->undo_clip_tracks,
+                                   inst->undo_clip_indices, inst->undo_clip_count)) {
             inst->undo_valid = 0;
             snprintf(inst->last_restore_info, sizeof(inst->last_restore_info), "none");
             return 1;
@@ -550,9 +552,10 @@ static int sp_globals_edit(sp_ctx_t *cx) {
         inst->redo_clip_count = inst->undo_clip_count;
         memcpy(inst->redo_clip_tracks,  inst->undo_clip_tracks,  inst->undo_clip_count);
         memcpy(inst->redo_clip_indices, inst->undo_clip_indices, inst->undo_clip_count);
+        inst->redo_bad = 0;                     /* the Redo step's snapshots, fresh */
         for (i = 0; i < (int)inst->undo_clip_count; i++) {
             int t = (int)inst->undo_clip_tracks[i], c = (int)inst->undo_clip_indices[i];
-            undo_snap(inst, &inst->redo_clips[i], i < 2 ? 2 + i : -1, &inst->tracks[t].clips[c]);
+            undo_snap(inst, &inst->redo_clips[i], i == 0 ? 1 : -1, &inst->tracks[t].clips[c]);
             pa_undo_capture(inst, inst->redo_pa[i], &inst->redo_pa_count[i],
                             &inst->redo_pa_partial[i], t, c);
             memcpy(&inst->redo_auto_at[i], at_r(&inst->tracks[t], c), sizeof(at_auto_t));
@@ -560,7 +563,7 @@ static int sp_globals_edit(sp_ctx_t *cx) {
         }
         inst->redo_slc_t = -1;
         if (inst->undo_slc_t >= 0) au_slc_snap(inst, &inst->redo_slc, &inst->redo_slc_t, inst->undo_slc_t);
-        inst->redo_valid = 1;
+        inst->redo_valid = !inst->redo_bad;    /* a refused snapshot: no Redo */
         int _flat = inst->flat_state == 1;
         if (_flat) { flat_swap(inst); inst->flat_state = 2; }
         apply_clip_restore(inst, inst->undo_clips,
@@ -695,8 +698,8 @@ static int sp_globals_edit(sp_ctx_t *cx) {
             return 1;
         }
         if (!inst->redo_valid) return 1;
-        if (undo_holds_grown(inst, inst->redo_clips, inst->redo_clip_tracks, inst->redo_clip_indices,
-                             inst->redo_clip_count)) {
+        if (undo_step_unrestorable(inst, inst->redo_bad, inst->redo_clips, inst->redo_clip_tracks,
+                                   inst->redo_clip_indices, inst->redo_clip_count)) {
             inst->redo_valid = 0;
             snprintf(inst->last_restore_info, sizeof(inst->last_restore_info), "none");
             return 1;
@@ -709,9 +712,10 @@ static int sp_globals_edit(sp_ctx_t *cx) {
         inst->undo_clip_count = inst->redo_clip_count;
         memcpy(inst->undo_clip_tracks,  inst->redo_clip_tracks,  inst->redo_clip_count);
         memcpy(inst->undo_clip_indices, inst->redo_clip_indices, inst->redo_clip_count);
+        inst->undo_bad = 0;                     /* the Undo step's snapshots, fresh */
         for (i = 0; i < (int)inst->redo_clip_count; i++) {
             int t = (int)inst->redo_clip_tracks[i], c = (int)inst->redo_clip_indices[i];
-            undo_snap(inst, &inst->undo_clips[i], i < 2 ? i : -1, &inst->tracks[t].clips[c]);
+            undo_snap(inst, &inst->undo_clips[i], i == 0 ? 0 : -1, &inst->tracks[t].clips[c]);
             pa_undo_capture(inst, inst->undo_pa[i], &inst->undo_pa_count[i],
                             &inst->undo_pa_partial[i], t, c);
             memcpy(&inst->undo_auto_at[i], at_r(&inst->tracks[t], c), sizeof(at_auto_t));
@@ -719,7 +723,7 @@ static int sp_globals_edit(sp_ctx_t *cx) {
         }
         inst->undo_slc_t = -1;
         if (inst->redo_slc_t >= 0) au_slc_snap(inst, &inst->undo_slc, &inst->undo_slc_t, inst->redo_slc_t);
-        inst->undo_valid = 1;
+        inst->undo_valid = !inst->undo_bad;    /* a refused snapshot: no Undo */
         int _flat = inst->flat_state == 2;
         if (_flat) { flat_swap(inst); inst->flat_state = 1; }
         apply_clip_restore(inst, inst->redo_clips,

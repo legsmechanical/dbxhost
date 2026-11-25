@@ -163,6 +163,71 @@ int main(void) {
         hx_destroy(h);
     }
 
+    /* ---- a row Undo after a grown clip's Undo restores every clip (track 1 too) ---- */
+    {
+        clip_t *cl; hx_t *h = grown(1024, &cl);      /* t1 c0 */
+        seq8_instance_t *inst = (seq8_instance_t *)h->inst;
+        hx_render(h, 1);
+        hx_set_param(h, "t1_c0_step_3_toggle", "60 100");
+        hx_set_param(h, "t1_c0_clear", "1");         /* slot 0 takes the grown clip's block */
+        hx_set_param(h, "t0_c1_step_2_toggle", "60 100");
+        hx_set_param(h, "t2_c1_step_2_toggle", "60 100");
+        hx_set_param(h, "row_clear", "1");
+        HX_ASSERT(!inst->tracks[0].clips[1].steps[2], "control: the row cleared");
+        hx_set_param(h, "undo_restore", "1");
+        HX_ASSERT(inst->tracks[0].clips[1].steps[2] && inst->tracks[2].clips[1].steps[2],
+                  "the row came back, track 1's clip too");
+        hx_destroy(h);
+    }
+
+    /* ---- a snapshot refused: the step is refused, never another clip's old one ---- */
+    {
+        clip_t *a; hx_t *h = grown(512, &a);
+        seq8_instance_t *inst = (seq8_instance_t *)h->inst;
+        hx_render(h, 1);                              /* Undo blocks at 512 */
+        hx_set_param(h, "t1_c0_step_300_toggle", "60 100");
+        hx_set_param(h, "t1_c0_clear", "1");
+        clip_t *b = &inst->tracks[2].clips[0];
+        HX_ASSERT(clip_grow(b, 1024), "control: a bigger clip, no block pass yet");
+        hx_set_param(h, "t2_c0_step_900_toggle", "60 100");
+        hx_set_param(h, "t2_c0_clear", "1");          /* its snapshot cannot be held yet */
+        hx_set_param(h, "undo_restore", "1");
+        HX_ASSERT(!b->steps[300] && !b->steps[900] && b->cap == 1024, "Undo refused: nothing of another clip written");
+        HX_ASSERT(!strcmp(inst->last_restore_info, "none"), "...and says so");
+        hx_destroy(h);
+    }
+
+    /* ---- the clip let its block go after the snapshot: refused, not half ---- */
+    {
+        clip_t *cl; hx_t *h = grown(1024, &cl);
+        seq8_instance_t *inst = (seq8_instance_t *)h->inst;
+        hx_render(h, 1);
+        hx_set_param(h, "t1_c0_step_600_toggle", "60 100");
+        hx_set_param(h, "t1_pa_set", "0 1:synth:cutoff 240 6000");
+        hx_set_param(h, "t1_c0_clear", "1");
+        hx_set_param(h, "t1_pa_clear", "0");
+        clip_release_request(inst, 1, 0);
+        char before[1024];
+        hx_get_param(h, "pa_list", before, sizeof before);
+        hx_set_param(h, "undo_restore", "1");
+        hx_get_param(h, "pa_list", b, sizeof b);
+        HX_ASSERT(!strcmp(before, b) && !cl->steps[600] && !inst->undo_valid,
+                  "Undo refused whole: the automation is not restored alone");
+        hx_destroy(h);
+    }
+
+    /* ---- the last grown clip gone: the Undo blocks are given back ---- */
+    {
+        clip_t *cl; hx_t *h = grown(2048, &cl);
+        seq8_instance_t *inst = (seq8_instance_t *)h->inst;
+        hx_render(h, 1);
+        HX_ASSERT(inst->ub_blk[0] && inst->ub_blk[1], "control: Undo blocks made");
+        clip_release_request(inst, 1, 0);
+        hx_render(h, 1);
+        HX_ASSERT(!inst->ub_blk[0] && !inst->ub_blk[1], "no grown clip left: the Undo blocks are freed");
+        hx_destroy(h);
+    }
+
     /* ---- phrase preview refuses a grown clip ---- */
     {
         clip_t *cl; hx_t *h = grown(1024, &cl);

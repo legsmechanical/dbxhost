@@ -21,7 +21,7 @@ static seq8_instance_t *g_inst_now;
  * keeps for the largest grown clip and does not give back while it runs */
 static size_t committed(void) {
     size_t n = __atomic_load_n(&g_cb_bytes, __ATOMIC_RELAXED);
-    for (int i = 0; g_inst_now && i < 4; i++)
+    for (int i = 0; g_inst_now && i < 2; i++)
         if (g_inst_now->ub_blk[i]) n -= ((cb_hdr_t *)g_inst_now->ub_blk[i])->bytes;
     return n;
 }
