@@ -193,7 +193,7 @@ int main(void) {
         hx_destroy(h);
     }
 
-    /* ---- 5. Starting partway into the content, with Iter ---- */
+    /* ---- 5. Starting more than a pass into the content, with Iter ---- */
     {
         hx_t *h = hx_create(NULL);
         seq8_instance_t *inst = (seq8_instance_t *)h->inst;
@@ -201,8 +201,8 @@ int main(void) {
         song_note(h, 1, 0, 0, 60); song_note(h, 1, 0, 4, 62); song_note(h, 1, 0, 12, 64);
         iter(inst, 1, 0, 12, 2, 1);
         region(h, 1, 40);
-        hx_set_param(h, "song_rgoff", "1 0 5");
-        check(h, 1, 40, "offset 5", 1);
+        hx_set_param(h, "song_rgoff", "1 0 21");      /* more than one pass in: the Iter count still starts at the region */
+        check(h, 1, 40, "offset 21", 1);
         hx_destroy(h);
     }
 
@@ -325,8 +325,8 @@ int main(void) {
         hx_destroy(h);
     }
 
-    /* ---- 14. A lane with its own window, under an offset ---- */
-    {
+    /* ---- 14. A lane with its own window, from its start and under an offset ---- */
+    for (int off = 0; off <= 5; off += 5) {
         hx_t *h = hx_create(NULL);
         seq8_instance_t *inst = (seq8_instance_t *)h->inst;
         HX_NO_LEAD(h);
@@ -336,8 +336,8 @@ int main(void) {
         pa_entry_t *e = lane(inst, 1, 0, "cc:23");
         e->loop_off = 0; e->loop_len = 6 * TICKS_PER_STEP;      /* its own 6-step window */
         region(h, 1, 40);
-        hx_set_param(h, "song_rgoff", "1 0 5");
-        check(h, 1, 40, "a lane with its own window, offset 5", 0);
+        if (off) hx_set_param(h, "song_rgoff", "1 0 5");
+        check(h, 1, 40, off ? "a lane with its own window, offset 5" : "a lane with its own window", 0);
         HX_ASSERT(n_ccs(g_a, g_an) > 20, "control: the lane sends its values");
         hx_destroy(h);
     }
