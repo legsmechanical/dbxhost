@@ -251,7 +251,90 @@ int main(void) {
         hx_destroy(h);
     }
 
+    /* ---- 11. a kept row goes when the copy it waited for is cancelled ---- */
+    {
+        hx_t *h = hx_create(NULL);
+        seq8_instance_t *inst = (seq8_instance_t *)h->inst;
+        long_region(h, inst, 2, 0);
+        for (int i = 0; i < 5; i++) hx_render(h, 1);
+        hx_set_param(h, "song_clr", "2 16 32");
+        hx_set_param(h, "song_rgdel", "2 0");          /* the left half: its row kept for the copy */
+        hx_set_param(h, "song_rgdel", "2 0");          /* the right half: the copy is not wanted now */
+        for (int i = 0; i < 40; i++) hx_render(h, 1);
+        HX_ASSERT(!inst->song.rg_n[2] && !jobs(inst), "control: both halves gone");
+        HX_ASSERT(!inst->song.hold[2] && !inst->song.rel_after[2] && !inst->tracks[2].clips[CLIP_HID0].ext,
+                  "the kept row was let go, its block with it");
+        hx_destroy(h);
+    }
+
+    /* ---- 12. a split of a half still waiting for its copy ---- */
+    {
+        hx_t *h = hx_create(NULL);
+        seq8_instance_t *inst = (seq8_instance_t *)h->inst;
+        long_region(h, inst, 2, 0);
+        for (int i = 0; i < 5; i++) hx_render(h, 1);
+        hx_set_param(h, "song_clr", "2 16 32");        /* [32,1024) waits for its copy */
+        hx_set_param(h, "song_clr", "2 100 116");      /* ...and is split again before it */
+        hx_set_param(h, "song_rgdel", "2 1");          /* the middle piece goes */
+        for (int i = 0; i < 60; i++) hx_render(h, 1);
+        const song_rg_t *r = rg_at(inst, 2, 116);
+        HX_ASSERT(r && inst->tracks[2].clips[CLIP_HID0 + r->row].steps[900], "the last piece holds step 900");
+        HX_ASSERT(!inst->song.hold[2] && !inst->song.rel_after[2], "nothing left held");
+        hx_destroy(h);
+    }
+
+    /* ---- 13. ...and the second split is costed from what it really copies ---- */
+    {
+        hx_t *h = hx_create(NULL);
+        seq8_instance_t *inst = (seq8_instance_t *)h->inst;
+        long_region(h, inst, 2, 0);
+        for (int i = 0; i < 40; i++) hx_render(h, 1);
+        const size_t one = song_slot_cost(inst, 2, CLIP_HID0), saved = g_cb_budget;
+        g_cb_budget = __atomic_load_n(&g_cb_bytes, __ATOMIC_RELAXED) + one + 4096;
+        hx_set_param(h, "song_clr", "2 16 32");
+        hx_set_param(h, "song_clr", "2 100 116");
+        HX_ASSERT(inst->song.job_err == SONG_JOB_FULL, "the second split is refused FULL");
+        for (int i = 0; i < 60; i++) hx_render(h, 1);
+        g_cb_budget = saved;
+        const song_rg_t *r = rg_at(inst, 2, 32);
+        HX_ASSERT(inst->song.rg_n[2] == 2 && r && r->len == 992 && inst->tracks[2].clips[CLIP_HID0 + r->row].steps[900],
+                  "two pieces, the right one whole");
+        hx_destroy(h);
+    }
+
+    /* ---- 14. a range copy's source deleted while the copy waits ---- */
+    {
+        hx_t *h = hx_create(NULL);
+        seq8_instance_t *inst = (seq8_instance_t *)h->inst;
+        long_region(h, inst, 2, 0);
+        for (int i = 0; i < 5; i++) hx_render(h, 1);
+        hx_set_param(h, "song_copy", "2 0 1024 2048 0");
+        hx_render(h, 1);                               /* the copy has its row and asked for memory */
+        hx_set_param(h, "song_rgdel", "2 0");
+        for (int i = 0; i < 60; i++) hx_render(h, 1);
+        const song_rg_t *r = rg_at(inst, 2, 2048);
+        HX_ASSERT(inst->song.rg_n[2] == 1 && r && inst->tracks[2].clips[CLIP_HID0 + r->row].steps[900],
+                  "the copy at 2,048 holds step 900");
+        HX_ASSERT(!inst->song.hold[2] && !inst->song.rel_after[2] && !inst->tracks[2].clips[CLIP_HID0].ext,
+                  "...and the source row went once copied");
+        hx_destroy(h);
+    }
+
+    /* ---- 15. a full queue whose first placement needs a split drains ---- */
+    {
+        hx_t *h = hx_create(NULL);
+        seq8_instance_t *inst = (seq8_instance_t *)h->inst;
+        hx_set_param(h, "t2_c0_step_0_toggle", "60 100");
+        hx_set_param(h, "song_put", "2 0 0 64 1");
+        for (int i = 0; i < 10; i++) hx_render(h, 1);
+        for (int k = 0; k < SONG_JOBS; k++) hx_set_param(h, "song_put", "2 0 16 16 1");
+        HX_ASSERT(jobs(inst) == SONG_JOBS, "control: the queue is full");
+        for (int i = 0; i < 2000 && jobs(inst); i++) hx_render(h, 1);
+        HX_ASSERT(!jobs(inst) && !inst->song.hold[2], "the queue drained, nothing held");
+        hx_destroy(h);
+    }
+
     printf("PASS: long region jobs (ring slot row, refusal not sticky, lane copy answered, source kept for a "
-           "waiting copy, budget promised, two long lanes, full name table, scene / split FULL, reset in flight)\n");
+           "waiting copy, budget promised, two long lanes, full name table, scene / split FULL, reset in flight, cancelled copy, chained split, range-copy source, full queue)\n");
     return 0;
 }

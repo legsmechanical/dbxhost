@@ -15,6 +15,7 @@ static void song_recur(seq8_instance_t *inst);
 static int  song_fill_push(seq8_instance_t *inst, int t, int src, int dst);
 static int  song_split_at(seq8_instance_t *inst, int t, int i, uint32_t cut);
 static int  song_fill_forget(seq8_instance_t *inst, int t, int row);
+static int  song_job_root(const song_t *s, int t, int src);
 
 static void follow_request_start(seq8_instance_t *inst, uint8_t kind);
 static void follow_request_stop(seq8_instance_t *inst);
@@ -312,7 +313,7 @@ static size_t song_split_cost(const seq8_instance_t *inst, int t0, int t1, uint3
         for (int i = 0; i < s->rg_n[t]; i++) {
             const song_rg_t *r = &s->rg[t][i];
             const int spans = b > a ? (r->start < a && song_rg_end(r) > b) : (r->start < a && song_rg_end(r) > a);
-            if (spans) need += song_slot_cost(inst, t, CLIP_HID0 + r->row);
+            if (spans) need += song_slot_cost(inst, t, song_job_root(s, t, CLIP_HID0 + r->row));
         }
     return need;
 }
@@ -426,9 +427,26 @@ static int song_shift(seq8_instance_t *inst, int t, uint32_t at, int64_t by) {
 
 /* ---- region copies (the job queue) ------------------------------------ */
 
+/* The slot a copy out of `src` should read: a song row still waiting for its
+ * own copy (a split's right half) holds nothing yet, so the copy reads what
+ * that one reads — the content is the same — and is costed and kept by it. */
+static int song_job_root(const song_t *s, int t, int src) {
+    for (int guard = 0; guard < SONG_JOBS && src >= CLIP_HID0; guard++) {
+        int found = -1;
+        for (uint8_t q = s->job_tail; q != s->job_head; q++) {
+            const song_job_t *j = &s->job[q % SONG_JOBS];
+            if (j->kind == SONG_JOB_FILL && j->t == t && j->start == (uint32_t)(src - CLIP_HID0)) { found = j->src; break; }
+        }
+        if (found < 0) break;
+        src = found;
+    }
+    return src;
+}
+
 static int song_job_push(seq8_instance_t *inst, int t, int src, uint32_t start, uint32_t len, uint32_t off, int loop) {
     song_t *s = &inst->song;
     song_job_t *j;
+    src = song_job_root(s, t, src);
     if ((uint8_t)(s->job_head - s->job_tail) >= SONG_JOBS) { s->job_err = SONG_JOB_QUEUE; s->job_seq++; return 0; }
     j = &s->job[s->job_head % SONG_JOBS];
     memset(j, 0, sizeof *j);                   /* a ring slot: the last job's row is not this one's */
@@ -445,6 +463,7 @@ static int song_fill_push(seq8_instance_t *inst, int t, int src, int dst) {
     song_t *s = &inst->song;
     song_job_t *j;
     if ((uint8_t)(s->job_head - s->job_tail) >= SONG_JOBS) return 0;
+    src = song_job_root(s, t, src);
     j = &s->job[s->job_head % SONG_JOBS];
     memset(j, 0, sizeof *j);
     j->t = (uint8_t)t; j->src = (uint8_t)src; j->kind = SONG_JOB_FILL; j->start = (uint32_t)dst;
@@ -474,6 +493,12 @@ static int song_fill_forget(seq8_instance_t *inst, int t, int row) {
             song_job_paid(s, j);
         }
     }
+    /* a placement copying out of it (a range copy of a region) cannot be made
+     * here (it needs its own row and room on the timeline): kept for it too */
+    for (uint8_t q = s->job_tail; q != s->job_head; q++) {
+        const song_job_t *j = &s->job[q % SONG_JOBS];
+        if (j->kind == SONG_JOB_PLACE && j->t == t && j->src == CLIP_HID0 + row) wait = 1;
+    }
     return wait;
 }
 
@@ -485,7 +510,7 @@ static void song_rel_after(seq8_instance_t *inst, int t) {
         int waits = 0;
         for (uint8_t q = s->job_tail; q != s->job_head && !waits; q++) {
             const song_job_t *j = &s->job[q % SONG_JOBS];
-            waits = j->kind == SONG_JOB_FILL && j->t == t && j->src == CLIP_HID0 + h;
+            waits = (j->kind == SONG_JOB_FILL || j->kind == SONG_JOB_PLACE) && j->t == t && j->src == CLIP_HID0 + h;
         }
         if (waits) continue;
         s->rel_after[t] &= ~(1ull << h);
@@ -530,14 +555,19 @@ static int song_job_run(seq8_instance_t *inst, song_job_t *j) {
             return 1;
         }
     }
-    if (!song_split_room(inst, j->t, j->t + 1, j->start, j->start + j->len)) {
-        if (s->rg_n[j->t] >= SONG_ROWS - 1 || !song_split_affordable(inst, j->t, j->t + 1, j->start, j->start + j->len)) {
-            s->hold[j->t] &= ~(1ull << h);
-            song_row_release(inst, j->t, h);
-            s->job_err = SONG_JOB_FULL;
-            return 1;
+    {
+        const int e = song_split_err(inst, j->t, j->t + 1, j->start, j->start + j->len);
+        if (e) {
+            /* out of rows, out of memory, or a queue too full to take the
+             * split's copy (this job is in it: waiting would never free it) */
+            if (e != SONG_JOB_ROWS || s->rg_n[j->t] >= SONG_ROWS - 1) {
+                s->hold[j->t] &= ~(1ull << h);
+                song_row_release(inst, j->t, h);
+                s->job_err = (uint8_t)(e == SONG_JOB_ROWS ? SONG_JOB_FULL : e);
+                return 1;
+            }
+            return 0;                           /* the split's row is not in RAM yet: next block (the row stays held) */
         }
-        return 0;                               /* the split's row is not in RAM yet: next block (the row stays held) */
     }
     (void)song_clear_range_track(inst, j->t, j->start, j->start + j->len);
     s->hold[j->t] &= ~(1ull << h);
@@ -556,8 +586,10 @@ static void song_job_step(seq8_instance_t *inst) {
     song_pa_rest_check(inst);
     if (s->job_tail == s->job_head) return;
     if (song_job_run(inst, &s->job[s->job_tail % SONG_JOBS])) {
+        const int t = s->job[s->job_tail % SONG_JOBS].t;
         song_job_paid(s, &s->job[s->job_tail % SONG_JOBS]);
         s->job_tail++;
+        if (s->rel_after[t]) song_rel_after(inst, t);   /* a copy cancelled or made: a kept row may go */
         s->job_seq++;
         song_changed(inst);
     }
@@ -568,8 +600,10 @@ static int song_job_run_all(seq8_instance_t *inst) {
     song_t *s = &inst->song;
     while (s->job_tail != s->job_head) {
         if (!song_job_run(inst, &s->job[s->job_tail % SONG_JOBS])) return 0;
+        const int t = s->job[s->job_tail % SONG_JOBS].t;
         song_job_paid(s, &s->job[s->job_tail % SONG_JOBS]);
         s->job_tail++;
+        if (s->rel_after[t]) song_rel_after(inst, t);
         s->job_seq++;
         song_changed(inst);
     }
