@@ -570,6 +570,12 @@ static void seq8_serialize_body(seq8_instance_t *inst, FILE *fp, int off_thread)
         FOR_LIVE_CLIPS(inst, c) {
             /* A phrase preview holding this clip saves the ORIGINAL. */
             const clip_t *cl = aud_saved_clip(inst, t, c, 0xFF, &inst->tracks[t].clips[c]);
+            /* A grown clip (a long song region): its size first, so a load
+             * makes room before it reads the rest. Read once: the save
+             * worker reads a clip the SPI thread may be growing. */
+            const uint16_t cl_cap = __atomic_load_n(&cl->cap, __ATOMIC_ACQUIRE) > SEQ_STEPS
+                                    ? __atomic_load_n(&cl->cap, __ATOMIC_ACQUIRE) : (uint16_t)SEQ_STEPS;
+            if (cl_cap > SEQ_STEPS) fprintf(fp, ",\"t%dc%d_cap\":%d", t, c, (int)cl_cap);
             fprintf(fp, ",\"t%dc%d_len\":%d", t, c, (int)cl->length);
             if (cl->loop_start != 0)
                 fprintf(fp, ",\"t%dc%d_ls\":%d", t, c, (int)cl->loop_start);
@@ -707,19 +713,19 @@ static void seq8_serialize_body(seq8_instance_t *inst, FILE *fp, int off_thread)
             {
                 char k[24];
                 snprintf(k, sizeof(k), "t%dc%d_si", t, c);
-                write_step_hex_arr(fp, k, cl->step_iter,    SEQ_STEPS);
+                write_step_hex_arr(fp, k, cl->step_iter,    cl_cap);
                 snprintf(k, sizeof(k), "t%dc%d_sr", t, c);
-                write_step_hex_arr(fp, k, cl->step_random,  SEQ_STEPS);
+                write_step_hex_arr(fp, k, cl->step_random,  cl_cap);
                 snprintf(k, sizeof(k), "t%dc%d_sx", t, c);
-                write_step_hex_arr(fp, k, cl->step_ratchet, SEQ_STEPS);
+                write_step_hex_arr(fp, k, cl->step_ratchet, cl_cap);
                 snprintf(k, sizeof(k), "t%dc%d_sxr", t, c);
-                write_step_hex_arr(fp, k, cl->step_xrev,  SEQ_STEPS);
+                write_step_hex_arr(fp, k, cl->step_xrev,  cl_cap);
                 snprintf(k, sizeof(k), "t%dc%d_sxs", t, c);
-                write_step_hex_arr(fp, k, cl->step_xsemi, SEQ_STEPS);
+                write_step_hex_arr(fp, k, cl->step_xsemi, cl_cap);
                 snprintf(k, sizeof(k), "t%dc%d_sxa", t, c);
-                write_step_hex_arr(fp, k, cl->step_xstart, SEQ_STEPS);
+                write_step_hex_arr(fp, k, cl->step_xstart, cl_cap);
                 snprintf(k, sizeof(k), "t%dc%d_sxl", t, c);
-                write_step_hex_arr(fp, k, cl->step_xlen, SEQ_STEPS);
+                write_step_hex_arr(fp, k, cl->step_xlen, cl_cap);
             }
         }
     }
@@ -1536,13 +1542,30 @@ static void seq8_load_state(seq8_instance_t *inst) {
         FOR_LIVE_CLIPS(inst, c) {
             clip_t *cl = &inst->tracks[t].clips[c];
 
+            /* A grown clip's size first (absent = 256). A load grows it here,
+             * synchronously, as it reads the file: loading is not on the
+             * audio path. A clip left grown by the project before goes back
+             * to 256. Refused (over the song's budget) it loads its first
+             * 256 steps and says the song is full. */
+            snprintf(key, sizeof(key), "t%dc%d_cap", t, c);
+            {
+                int want = json_get_int(buf, key, SEQ_STEPS);
+                want = want / SEQ_STEPS * SEQ_STEPS;
+                if (want > CLIP_CAP_MAX) want = CLIP_CAP_MAX;
+                if (want <= SEQ_STEPS) { if (cl->ext) clip_release_ext(cl); }
+                else if (want != (int)cl->cap) {
+                    if (cl->ext && want < (int)cl->cap) clip_release_ext(cl);
+                    if (!clip_grow(cl, (uint32_t)want)) inst->cb_full = 1;
+                }
+            }
+
             snprintf(key, sizeof(key), "t%dc%d_len", t, c);
             cl->length = (uint16_t)clamp_i(
-                json_get_int(buf, key, SEQ_STEPS_DEFAULT), 1, SEQ_STEPS);
+                json_get_int(buf, key, SEQ_STEPS_DEFAULT), 1, (int)cl->cap);
 
             snprintf(key, sizeof(key), "t%dc%d_ls", t, c);
             cl->loop_start = (uint16_t)clamp_i(
-                json_get_int(buf, key, 0), 0, SEQ_STEPS - (int)cl->length);
+                json_get_int(buf, key, 0), 0, (int)cl->cap - (int)cl->length);
 
             /* Playback direction (v=35); default 0=Forward when sparse-absent. */
             snprintf(key, sizeof(key), "t%dc%d_pd", t, c);
@@ -1582,7 +1605,7 @@ static void seq8_load_state(seq8_instance_t *inst) {
                 if (p) {
                     /* Accept any tick within storage capacity. Notes outside the
                      * loop window are preserved; clip_len bound would drop them. */
-                    uint32_t max_tick = (uint32_t)SEQ_STEPS * cl->ticks_per_step;
+                    uint32_t max_tick = (uint32_t)cl->cap * cl->ticks_per_step;
                     while (*p && *p != '"') {
                         unsigned long tick_val = 0;
                         while (*p >= '0' && *p <= '9')
@@ -1601,7 +1624,7 @@ static void seq8_load_state(seq8_instance_t *inst) {
                         while (*p >= '0' && *p <= '9') gate_val = gate_val*10 + (*p++ - '0');
                         if (*p == ';') p++;
                         if ((uint32_t)tick_val < max_tick) {
-                            int gmax_ld = SEQ_STEPS * cl->ticks_per_step; if (gmax_ld > 65535) gmax_ld = 65535;
+                            int gmax_ld = (int)cl->cap * cl->ticks_per_step; if (gmax_ld > 65535) gmax_ld = 65535;
                             clip_insert_note(cl, (uint32_t)tick_val,
                                              (uint16_t)clamp_i(gate_val, 1, gmax_ld),
                                              (uint8_t)clamp_i(pitch_val, 0, 127),
@@ -1887,20 +1910,20 @@ static void seq8_load_state(seq8_instance_t *inst) {
                 clip_t *_cl = &inst->tracks[t].clips[c];
                 char k[24];
                 snprintf(k, sizeof(k), "t%dc%d_si", t, c);
-                parse_step_hex_arr(buf, k, _cl->step_iter,    SEQ_STEPS, 255);
-                sanitize_step_iter_arr(_cl->step_iter, SEQ_STEPS);
+                parse_step_hex_arr(buf, k, _cl->step_iter,    _cl->cap, 255);
+                sanitize_step_iter_arr(_cl->step_iter, _cl->cap);
                 snprintf(k, sizeof(k), "t%dc%d_sr", t, c);
-                parse_step_hex_arr(buf, k, _cl->step_random,  SEQ_STEPS, 100);
+                parse_step_hex_arr(buf, k, _cl->step_random,  _cl->cap, 100);
                 snprintf(k, sizeof(k), "t%dc%d_sx", t, c);
-                parse_step_hex_arr(buf, k, _cl->step_ratchet, SEQ_STEPS, 4);
+                parse_step_hex_arr(buf, k, _cl->step_ratchet, _cl->cap, 4);
                 snprintf(k, sizeof(k), "t%dc%d_sxr", t, c);
-                parse_step_hex_arr(buf, k, _cl->step_xrev,  SEQ_STEPS, AU_SDIR_REV);   /* a Slicer step's Dir: Slice / Fwd / Rev */
+                parse_step_hex_arr(buf, k, _cl->step_xrev,  _cl->cap, AU_SDIR_REV);   /* a Slicer step's Dir: Slice / Fwd / Rev */
                 snprintf(k, sizeof(k), "t%dc%d_sxs", t, c);
-                parse_step_hex_arr(buf, k, _cl->step_xsemi, SEQ_STEPS, 255);   /* int8 bits */
+                parse_step_hex_arr(buf, k, _cl->step_xsemi, _cl->cap, 255);   /* int8 bits */
                 snprintf(k, sizeof(k), "t%dc%d_sxa", t, c);
-                parse_step_hex_arr(buf, k, _cl->step_xstart, SEQ_STEPS, 99);
+                parse_step_hex_arr(buf, k, _cl->step_xstart, _cl->cap, 99);
                 snprintf(k, sizeof(k), "t%dc%d_sxl", t, c);
-                parse_step_hex_arr(buf, k, _cl->step_xlen, SEQ_STEPS, 99);
+                parse_step_hex_arr(buf, k, _cl->step_xlen, _cl->cap, 99);
             }
         }
     }

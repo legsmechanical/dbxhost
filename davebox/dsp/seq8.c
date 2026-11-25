@@ -9266,8 +9266,10 @@ static void seq8_clear_state(seq8_instance_t *inst) {
         tr->step_dispatch_mask  = 0;
         tr->next_early_mask     = 0;
         tr->current_clip_tick   = 0;
-        for (c = 0; c < NUM_CLIPS; c++)
+        for (c = 0; c < NUM_CLIPS; c++) {
+            clip_release_request(inst, &tr->clips[c]);   /* a grown clip's block goes back */
             clip_init(&tr->clips[c]);
+        }
     }
     inst->master_tick_in_step = 0;
     inst->arp_master_tick     = 0;
