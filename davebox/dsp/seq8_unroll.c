@@ -183,6 +183,32 @@ static void ur_slice(song_unroll_t *u, const pa_entry_t *e, pa_entry_t *dst, int
     } else {
         lo = pa_lower_bound(e, lt_a);
     }
+    if (div > 1) {
+        /* a slower lane: playback reads each lane tick for `div` output ticks,
+         * so the value moves in steps — written where it changes, as a
+         * one-tick step (the value it held, then the new one) */
+        uint16_t held, was;
+        if (!pa_eval_from(e, lt_a, ws, wl, stepped, &held)) { u->lprev = 1; u->lprev_end = lt_b; return; }
+        if (u->lprev && lt_a == u->lprev_end && lt_a > ws && x_a > 0
+            && pa_eval_from(e, lt_a - 1u, ws, wl, stepped, &was) && was != held) {
+            /* continuing, with a change on this slice's first lane tick */
+            if (x_a - 1u > u->llast_x) ur_pt(u, dst, x_a - 1u, was);
+            ur_pt(u, dst, x_a, held);
+            u->llast_x = x_a;
+        }
+        for (uint32_t k = lt_a + 1; k < lt_b; k++) {
+            uint16_t nv;
+            if (!pa_eval_from(e, k, ws, wl, stepped, &nv) || nv == held) continue;
+            const uint32_t xk = x_a + (k - lt_a) * div;
+            if (xk - 1u > u->llast_x) ur_pt(u, dst, xk - 1u, held);
+            ur_pt(u, dst, xk, nv);
+            u->llast_x = xk;
+            held = nv;
+        }
+        u->lprev = 1;
+        u->lprev_end = lt_b;
+        return;
+    }
     const int hi = pa_lower_bound(e, lt_b);
     for (int k = lo; k < hi && k < (int)e->count; k++) {
         const uint64_t num = (uint64_t)(e->points[k].tick - lt_a) * div;
