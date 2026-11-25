@@ -146,6 +146,22 @@ int main(void) {
         hx_destroy(h);
     }
 
+    /* ---- an answer that lands while its container is swapped out (as
+     *      Flatten's Undo swaps containers) still clears the lane's pending flag ---- */
+    {
+        hx_t *h = hx_create(NULL);
+        seq8_instance_t *inst = (seq8_instance_t *)h->inst;
+        drum_lane_t *dl = setup(h);
+        drum_clip_t *mine = inst->tracks[2].drum_clips[0], *other = inst->tracks[2].drum_clips[1];
+        HX_ASSERT(lane_grow_request(inst, 2, 0, 5, 512) && dl->cb_pending, "control: asked, pending");
+        inst->tracks[2].drum_clips[0] = other;       /* swapped out while the answer comes */
+        hx_render(h, 3);
+        inst->tracks[2].drum_clips[0] = mine;
+        hx_render(h, 2);
+        HX_ASSERT(!dl->clip.ext && !dl->cb_pending, "not adopted, and not left waiting");
+        hx_destroy(h);
+    }
+
     /* ---- copies refuse a grown lane ---- */
     {
         hx_t *h = hx_create(NULL);
