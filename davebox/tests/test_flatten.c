@@ -284,6 +284,10 @@ int main(void) {
         drum_lane_t *a = inst->tracks[2].drum_clips[0]->lane_p[3];
         drum_lane_t *b = dl_w(inst, inst->tracks[2].drum_clips[1], 3);
         clip_insert_note(&b->clip, 0, 6, b->midi_note, 100); clip_build_steps_from_notes(&b->clip);
+        if (gt12 < 100) {                                /* short Gate on long notes: 40 ticks x 30 % */
+            a->clip.notes[0].gate = 40; clip_build_steps_from_notes(&a->clip);
+            b->clip.notes[0].gate = 40; clip_build_steps_from_notes(&b->clip);
+        }
         a->pfx_params.gate_time = gt12;                  /* clip 0's lane: long, or short */
         b->pfx_params.gate_time = gt12 < 100 ? gt12 : 100;
         b->pfx_params.velocity_offset = -10;            /* clip 1's: its own, so the lane is written in */
