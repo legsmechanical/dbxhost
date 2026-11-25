@@ -275,14 +275,50 @@ static int ur_notes(song_unroll_t *u, const clip_t *src, clip_t *dst) {
 /* ---- lanes -------------------------------------------------------------- */
 
 /* One point out (written when `dst` is given, else counted). */
-static void ur_pt(song_unroll_t *u, pa_entry_t *dst, uint32_t x, uint16_t v) {
-    if (u->lsc) v = pa_scaled((const pa_entry_t *)u->lsc, v);   /* Flatten: the source's Scale, written in */
+static void ur_pt_raw(song_unroll_t *u, pa_entry_t *dst, uint32_t x, uint16_t v) {
     if (dst && u->lbase + u->lpts < dst->pcap) {
         dst->points[u->lbase + u->lpts].tick = u->xo + x;
         dst->points[u->lbase + u->lpts].val = v;
     }
     u->lpts++;
     u->lval = v; u->lxw = x;
+}
+
+/* One point out. Flatten writing a source lane's Scale into the values
+ * (u->lsc): playback scales the GLIDE, clamped, so where the scaled line
+ * meets 0 or the top between two points a corner is written there too. */
+static void ur_pt(song_unroll_t *u, pa_entry_t *dst, uint32_t x, uint16_t v) {
+    if (!u->lsc) { ur_pt_raw(u, dst, x, v); return; }
+    const pa_entry_t *e = (const pa_entry_t *)u->lsc;
+    if (u->lrok && !u->lstp && x > u->lrx + 1u && v != u->lraw) {
+        const int32_t pct = pa_scale_pct(e), c = e->scale_ctr1 ? (int32_t)e->scale_ctr1 - 1 : 0;
+        if (pct > 0) {
+            /* the raw values at which the scaled line reaches the top and 0 */
+            const int32_t th[2] = { c + (int32_t)(((int64_t)(PA_VAL_MAX - c) * 100 + pct - 1) / pct),
+                                    c - (int32_t)(((int64_t)c * 100) / pct) };
+            /* the corner sits on the line's first tick at the limit going in,
+             * its last one coming out, and holds the limit */
+            int32_t xs[2]; uint16_t vs[2]; int n = 0;
+            for (int k = 0; k < 2; k++) {
+                const int32_t r0 = u->lraw, r1 = v, rt = th[k];
+                if (rt <= 0 || rt >= PA_VAL_MAX) continue;
+                const int in0 = k ? r0 <= rt : r0 >= rt, in1 = k ? r1 <= rt : r1 >= rt;   /* clamped there */
+                if (in0 == in1) continue;
+                const int64_t num = (int64_t)(rt - r0) * (int64_t)(x - u->lrx), den = r1 - r0;
+                int64_t q = num / den;                /* (num and den share their sign: q >= 0) */
+                if (in1 && q * den != num) q++;       /* going in: the first tick there */
+                const int64_t xc = (int64_t)u->lrx + q;
+                if (xc > (int64_t)u->lrx && xc < (int64_t)x) { xs[n] = (int32_t)xc; vs[n] = k ? 0 : PA_VAL_MAX; n++; }
+            }
+            if (n == 2 && xs[1] < xs[0]) {
+                const int32_t q = xs[0]; xs[0] = xs[1]; xs[1] = q;
+                const uint16_t w = vs[0]; vs[0] = vs[1]; vs[1] = w;
+            }
+            for (int k = 0; k < n; k++) if (!k || xs[k] != xs[k - 1]) ur_pt_raw(u, dst, (uint32_t)xs[k], vs[k]);
+        }
+    }
+    u->lraw = v; u->lrx = x; u->lrok = 1;
+    ur_pt_raw(u, dst, x, pa_scaled(e, v));
 }
 
 /* The lane slice [lt_a, lt_b) placed at output tick x_a, lane ticks per output

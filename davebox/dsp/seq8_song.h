@@ -110,7 +110,9 @@ typedef struct {
      * is written into the values, and the value last written (0 elsewhere) */
     uint32_t xo, lbase, lxw;              /* (lxw: the region tick of the last point written) */
     const void *lsc;
-    uint16_t lval;
+    uint16_t lval, lraw;                  /* (lraw at lrx: the last raw value, for a Scale's corners) */
+    uint32_t lrx;
+    uint8_t  lstp, lrok;
 } song_unroll_t;
 
 /* Flatten (seq8_flatten.c): one track's regions written into one fresh row,
@@ -123,6 +125,9 @@ typedef struct {
     uint8_t  ti, tn, lph, have, pend;       /* lanes: the target, targets, phase; points written; a rest due */
     uint8_t  al, an;                        /* pressure: the merged lane, lanes */
     uint8_t  restarts;
+    uint8_t  ksc;                           /* the joined lane keeps the regions' one Scale (raw values) */
+    int8_t   sco;
+    uint16_t sctr;
     uint16_t tps_out, pendv, lastv;
     uint16_t tgt[FL_TARGETS];
     uint8_t  apitch[12];                    /* pressure lanes by pitch (AT_MAX_LANES) */

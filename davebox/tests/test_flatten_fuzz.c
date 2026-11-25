@@ -6,6 +6,7 @@
 #include "unroll_fuzz.h"
 
 static long g_total;
+static int g_full_at;
 static void dump(seq8_instance_t *inst, const char *what) {
     printf("  -- %s\n", what);
     for (int i = 0; i < inst->song.rg_n[1]; i++) {
@@ -80,7 +81,13 @@ static int fuzz(int s0, int s1, int verbose) {
                     snprintf(v, sizeof v, "%d cc:%d %d %d", c, cc, i ? (int)rnd((uint32_t)(L * tps)) : 0, (int)rnd(16000));
                     hx_set_param(h, "t1_pa_set", v);
                 }
-                dn += snprintf(desc + dn, sizeof desc - dn, " cc%d", cc);
+                char tg[16]; snprintf(tg, sizeof tg, "cc:%d", cc);
+                pa_entry_t *pe = lane(inst, 1, c, tg);
+                if (pe && rnd(2)) {                   /* a Scale: kept, or written into the values */
+                    pe->scale_off = (int8_t)((int)rnd(150) - 75);
+                    if (rnd(2)) pe->scale_ctr1 = (uint16_t)(1 + rnd(16000));   /* bipolar, about a centre */
+                }
+                dn += snprintf(desc + dn, sizeof desc - dn, " cc%d s%d", cc, pe ? pe->scale_off : 0);
             }
             /* pad pressure */
             if (rnd(3) == 0) {
@@ -119,6 +126,7 @@ static int fuzz(int s0, int s1, int verbose) {
         if (getenv("FLDBG")) dump(inst, "after");
         const int err = inst->song.job_err;
         if (err == SONG_JOB_DIFFERS) { skipped++; hx_destroy(h); continue; }
+        if (err == SONG_JOB_NOTES && strstr(desc, " at")) { g_full_at++; hx_destroy(h); continue; }   /* pressure past its 512 points: refused, said */
         int bad = err != SONG_JOB_OK || inst->song.rg_n[1] != 1;
         if (!bad) {
             play(h, (uint32_t)last_end, g_b, &g_bn);
@@ -139,7 +147,7 @@ static int fuzz(int s0, int s1, int verbose) {
         }
         hx_destroy(h);
     }
-    printf("  flatten fuzz %d..%d: %d failed, %d skipped (regions written in: not built), %ld note-ons compared\n", s0, s1, fails, skipped, g_total);
+    printf("  flatten fuzz %d..%d: %d failed, %d skipped (regions written in: not built), %ld note-ons compared, %d refused (pressure past 512 points)\n", s0, s1, fails, skipped, g_total, g_full_at);
     return fails;
 }
 

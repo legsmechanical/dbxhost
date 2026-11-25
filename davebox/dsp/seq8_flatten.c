@@ -215,12 +215,45 @@ static const pa_entry_t *fl_entry(const seq8_instance_t *inst, int i, uint16_t t
     return NULL;
 }
 
-/* One point of the joined lane (written when `d` is given, else counted). */
+/* The joined lane's Scale, when it keeps the regions' one: values are stored
+ * raw, so a value that PLAYS (a rest, a give-back) is stored unscaled. */
+static pa_entry_t fl_sc_e;
+static void fl_sc_set(const song_flat_t *f) {
+    fl_sc_e.scale_off = f->ksc ? f->sco : 0;
+    fl_sc_e.scale_ctr1 = f->ksc ? f->sctr : 0;
+}
+
+/* One point of the joined lane (written when `d` is given, else counted).
+ * `v` is the value that plays: stored through the kept Scale's inverse. */
 static void fl_pt(song_flat_t *f, pa_entry_t *d, uint32_t x, uint16_t v) {
     if (f->have && x <= f->lastx) return;         /* strictly after the last */
-    if (d && f->need < d->pcap) { d->points[f->need].tick = x; d->points[f->need].val = v; }
+    const uint16_t sv = f->ksc ? pa_unscaled(&fl_sc_e, v) : v;
+    if (d && f->need < d->pcap) { d->points[f->need].tick = x; d->points[f->need].val = sv; }
     f->need++;
     f->have = 1; f->lastx = x; f->lastv = v;
+}
+
+/* Does every region's lane for the target share one Scale, through which
+ * every value that plays between them (rests, give-backs) can be stored? */
+static void fl_scale_pick(seq8_instance_t *inst) {
+    song_flat_t *f = &inst->song.fl;
+    const uint16_t tgt = f->tgt[f->ti];
+    int seen = 0;
+    f->ksc = 1;
+    for (int i = 0; i < f->rn && f->ksc; i++) {
+        const pa_entry_t *e = fl_entry(inst, i, tgt);
+        if (!e) continue;
+        if (!seen) { f->sco = e->scale_off; f->sctr = e->scale_ctr1; seen = 1; }
+        else if (e->scale_off != f->sco || e->scale_ctr1 != f->sctr) f->ksc = 0;
+    }
+    if (!f->sco && !f->sctr) f->ksc = 0;        /* 100 %: nothing to keep */
+    fl_sc_set(f);
+    for (int i = 0; i < f->rn && f->ksc; i++) {
+        const pa_entry_t *e = fl_entry(inst, i, tgt);
+        uint16_t v;
+        if (e && fl_give_back(inst, e, &v) && pa_scaled(&fl_sc_e, pa_unscaled(&fl_sc_e, v)) != v) f->ksc = 0;
+    }
+    fl_sc_set(f);
 }
 
 /* The joined lane of target f->tgt[f->ti], region by region from f->ri: its
@@ -250,7 +283,9 @@ static int fl_lane_pass(seq8_instance_t *inst, pa_entry_t *d) {
             }
             if (!fl_region_setup(inst, f->ri, 0)) { f->ri++; continue; }
             ur_lane_begin(u, &tr->clips[fl_src_slot(s, f->t, f->ri)]);
-            u->lsc = e;
+            u->lsc = f->ksc ? NULL : e;           /* its Scale written in, unless the joined lane keeps it */
+            u->lstp = (uint8_t)pa_target_stepped(inst, tgt);
+            u->lrok = 0;
             u->lbase = f->need;
             f->rin = 1;
         }
@@ -258,7 +293,8 @@ static int fl_lane_pass(seq8_instance_t *inst, pa_entry_t *d) {
         if (!ur_lane_walk(inst, u, src, e, d)) return 0;
         if (u->lpts) {
             f->need += u->lpts;
-            f->have = 1; f->lastx = u->xo + u->lxw; f->lastv = u->lval;
+            f->have = 1; f->lastx = u->xo + u->lxw;
+            f->lastv = f->ksc ? pa_scaled(&fl_sc_e, u->lval) : u->lval;   /* (lastv: the value that plays) */
         }
         {
             uint16_t gv;
@@ -467,6 +503,7 @@ static int song_flatten_run(seq8_instance_t *inst, const song_job_t *j) {
         const int dc = CLIP_HID0 + f->dst_row;
         while (f->ti < f->tn) {
             if (f->lph == FLL_COUNT) {
+                if (!f->ri && !f->rin && !f->need) fl_scale_pick(inst);
                 if (!fl_lane_pass(inst, NULL)) return 0;
                 if (f->need > PA_POINTS_MAX) { fl_abandon(inst, SONG_JOB_NOTES); return 1; }
                 f->lph = FLL_GROW;
@@ -500,7 +537,8 @@ static int song_flatten_run(seq8_instance_t *inst, const song_job_t *j) {
                 /* Reset: after its last point the last value holds (the region never
                  * comes round, and a Carry lane would glide toward its first point) */
                 d->flags = (uint8_t)(d->flags | PA_FLAG_ACTIVE | PA_FLAG_WRAP_RESET);
-                d->scale_off = 0; d->scale_ctr1 = 0;   /* each region's Scale is in the values */
+                d->scale_off = f->ksc ? f->sco : 0;    /* the regions' one Scale, kept; else each in the values */
+                d->scale_ctr1 = f->ksc ? f->sctr : 0;
                 d->last_sent_valid = 0;
                 inst->pg_want[di] = 0;
             }
