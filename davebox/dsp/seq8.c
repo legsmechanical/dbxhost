@@ -8985,6 +8985,7 @@ static void aud_apply(seq8_instance_t *inst) {
     audclip_t *a = &inst->aud;
     int p = a->pending, i, j;
     a->pending = 0;
+    if (p) inst->note_epoch_t[a->track]++;   /* the clips' notes change under the note index */
     if (!p) return;
     seq8_track_t *tr = &inst->tracks[a->track];
     if (p == 1) {
@@ -11598,8 +11599,11 @@ static int seq8_remote_snapshot(seq8_instance_t *inst, char *out, int out_len) {
                 if (dc) {
                     for (int l = 0; l < DRUM_LANES && !has; l++) {
                         const clip_t *lc = &dl_r(dc, l)->clip;
-                        for (uint16_t k = 0; k < lc->note_count; k++)
-                            if (lc->notes[k].active) { has = 1; break; }
+                        clip_view_t hv; clip_view(lc, &hv);   /* one read (a grown lane may let go) */
+                        uint16_t hn = __atomic_load_n(&lc->note_count, __ATOMIC_ACQUIRE);
+                        if (hn > hv.ncap) hn = hv.ncap;
+                        for (uint16_t k = 0; k < hn; k++)
+                            if (hv.notes[k].active) { has = 1; break; }
                     }
                 }
             } else if (trk->pad_mode == PAD_MODE_AUDIO) {
@@ -11645,8 +11649,13 @@ static int seq8_remote_snapshot(seq8_instance_t *inst, char *out, int out_len) {
         for (int l = 0; l < DRUM_LANES; l++) {
             const clip_t *lc = &dl_r(dclip, l)->clip;
             int has = 0;
-            for (uint16_t k = 0; k < lc->note_count; k++)
-                if (lc->notes[k].active) { has = 1; break; }
+            {
+                clip_view_t hv; clip_view(lc, &hv);   /* one read (a grown lane may let go) */
+                uint16_t hn = __atomic_load_n(&lc->note_count, __ATOMIC_ACQUIRE);
+                if (hn > hv.ncap) hn = hv.ncap;
+                for (uint16_t k = 0; k < hn; k++)
+                    if (hv.notes[k].active) { has = 1; break; }
+            }
             int mu = (tr->drum_lane_mute >> l) & 1, so = (tr->drum_lane_solo >> l) & 1;
             /* note,has,mute,solo,length,loop_start,tps — the loop fields let the remote
              * UI draw each lane's [ls, ls+len) window for a per-lane overview. */

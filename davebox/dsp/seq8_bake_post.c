@@ -357,6 +357,7 @@ static void bake_post_finish_drum(seq8_instance_t *inst, int t, int c, int loops
                                   const move_midi_fx_offline_ev_t *out, int n) {
     seq8_track_t *tr = &inst->tracks[t];
     drum_clip_t *dc = tr->drum_clips[c];
+    inst->note_epoch_t[t]++;                 /* every lane rewritten: the lane indexes rebuild (as bake_post_finish) */
     uint16_t len_steps, ref_tps;
     uint32_t total;
     static bake_post_note_t got[MOVE_MIDI_FX_OFFLINE_MAX_EV / 2];

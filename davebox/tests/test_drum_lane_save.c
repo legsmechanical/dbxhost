@@ -99,8 +99,35 @@ int main(void) {
     cl = &dc->lane_p[5]->clip;
     HX_ASSERT(!cl->ext && cl->length <= SEQ_STEPS && clip_bound_ok(cl), "refused: loaded at 256 steps, length clamped");
     HX_ASSERT(cl->steps[3] && inst->cb_full && inst->load_short, "its first 256 steps kept, the song full, saving off");
+    HX_ASSERT(cl->note_count == 1, "...and nothing past step 256 (the note at 900 dropped)");
     hx_destroy(h);
 
+    /* a grown lane on a song row the track has a region on */
+    {
+        static char rowblob[1 << 20];
+        h = hx_create(NULL);
+        inst = (seq8_instance_t *)h->inst;
+        hx_set_param(h, "t2_l5_note_add", "72 100 12");
+        hx_set_param(h, "song_put", "2 0 0 64 1");
+        for (int i = 0; i < 20; i++) hx_render(h, 1);
+        HX_ASSERT(inst->song.rg_n[2] == 1, "control: a region");
+        const int rc = CLIP_HID0 + inst->song.rg[2][0].row;
+        HX_ASSERT(lane_grow_request(inst, 2, rc, 5, 1024), "asked");
+        hx_render(h, 3);
+        clip_t *rl = &inst->tracks[2].drum_clips[rc]->lane_p[5]->clip;
+        rl->length = 1024;
+        clip_insert_note(rl, 700u * rl->ticks_per_step, 12, inst->tracks[2].drum_clips[rc]->lane_p[5]->midi_note, 100);
+        clip_build_steps_from_notes(rl);
+        FILE *fp = fmemopen(rowblob, sizeof rowblob, "w"); seq8_do_serialize(inst, fp); long nb = ftell(fp); fclose(fp); rowblob[nb] = 0;
+        hx_destroy(h);
+        h = hx_create(NULL);
+        inst = (seq8_instance_t *)h->inst;
+        song_load_blob(inst, rowblob);
+        const drum_clip_t *ld = inst->tracks[2].drum_clips[rc];
+        HX_ASSERT(ld && dl_owned(ld, 5) && ld->lane_p[5]->clip.ext && ld->lane_p[5]->clip.cap == 1024
+                  && ld->lane_p[5]->clip.steps[700], "the song row's grown lane came back, step 700 too");
+        hx_destroy(h);
+    }
     printf("PASS: drum lane save (size, length, step 900, conditions past 256, an empty grown lane; "
            "no key at 256; a short load turns saving off; a smaller project shrinks it back)\n");
     return 0;

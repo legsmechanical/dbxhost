@@ -41,12 +41,12 @@ int main(void) {
     b->clip.length = 1024;
     clip_insert_note(cl, 300u * tps, 6, a->midi_note, 100);
     clip_insert_note(cl, 900u * tps, 6, a->midi_note, 100);
-    for (int s = 10; s < 1000; s += 1) if (s % 300 && s != 3 && s % 2 == 0)   /* filler on the other lane: ~500 notes */
+    for (int s = 10; s < 1000; s += 1) if (s % 300 && s != 3)   /* filler on the other lane: ~990 notes, past a 256-step lane's 512 */
         clip_insert_note(&b->clip, (uint32_t)s * tps, 3, b->midi_note, 90);
     clip_build_steps_from_notes(cl);
     clip_build_steps_from_notes(&b->clip);
     const int filler = b->clip.note_count - 1;
-    HX_ASSERT(b->clip.note_count > MAX_NOTES_PER_CLIP / 2, "control: hundreds of notes on lane 6");
+    HX_ASSERT(b->clip.note_count > MAX_NOTES_PER_CLIP, "control: more notes on lane 6 than a 256-step lane holds");
 
     hx_clear_capture(h);
     hx_set_param(h, "t2_launch_clip", "0");
@@ -74,7 +74,7 @@ int main(void) {
     HX_ASSERT(ba[2] - ba[1] > 600 * bps - 3 && ba[2] - ba[1] < 600 * bps + 3, "step 900 played 600 steps after step 300");
     HX_ASSERT(a->nidx.cl == cl && !a->nidx.whole && a->nidx.nsec == CLIP_IX_SECS(1024) && a->nidx.start == cl->ix_start,
               "lane 5's own index was used, in its own block");
-    HX_ASSERT(b->nidx.cl == &b->clip && b->nidx.start == b->clip.ix_start, "lane 6 kept its own");
+    HX_ASSERT(b->nidx.cl == &b->clip && !b->nidx.whole && b->nidx.start == b->clip.ix_start, "lane 6 kept its own");
     hx_destroy(h);
     printf("PASS: drum lane play (a 1,024-step lane: steps 3 / 300 / 900 on time, hundreds of notes on another, "
            "each through its own index)\n");
