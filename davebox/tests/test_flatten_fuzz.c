@@ -123,7 +123,8 @@ static int fuzz(int s0, int s1, int verbose) {
                     p->repeat_times = 1 + (int)rnd(4); p->delay_level = 40 + (int)rnd(80);
                     p->delay_time_idx = (int)rnd(10); p->fb_note = (int)rnd(5) - 2; p->fb_velocity = (int)rnd(21) - 10;
                     p->delay_retrig = (int)rnd(2);
-                    dn += snprintf(desc + dn, sizeof desc - dn, " dly%d/%d/t%d rt%d", p->repeat_times, p->delay_level, p->delay_time_idx, p->delay_retrig);
+                    if (getenv("FLFG") && rnd(2)) p->fb_gate_time = 1 + (int)rnd(5);   /* FLFG: a fixed echo Gate too */
+                    dn += snprintf(desc + dn, sizeof desc - dn, " dly%d/%d/t%d rt%d fg%d", p->repeat_times, p->delay_level, p->delay_time_idx, p->delay_retrig, p->fb_gate_time);
                 }
                 if (g_fx & 2 && rnd(2)) {         /* an arpeggio (not the random styles) */
                     p->seq_arp_style = 1 + (int)rnd(7); p->seq_arp_rate = (int)rnd(6); p->seq_arp_gate = 20 + (int)rnd(120);
