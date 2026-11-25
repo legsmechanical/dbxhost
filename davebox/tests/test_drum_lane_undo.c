@@ -93,7 +93,12 @@ int main(void) {
     lane_release(inst, dc->lane_p[7]);
     hx_render(h, 4);
     HX_ASSERT(!c7->ext, "control: lane 7 back on its grid");
+    static clip_grid_t before;
+    memcpy(&before, &c7->grid, sizeof before);
+    const uint16_t ls7 = c7->loop_start, len7 = c7->length;
     hx_set_param(h, "redo_restore", "1");
+    HX_ASSERT(!memcmp(&before, &c7->grid, sizeof before) && c7->loop_start == ls7 && c7->length == len7,
+              "...nothing of it written (its grid exactly as it was)");
     HX_ASSERT(!inst->drum_redo_valid && !c7->ext && c7->loop_start + c7->length <= c7->cap,
               "Redo no longer fits: refused, lane 7 inside its grid");
 
