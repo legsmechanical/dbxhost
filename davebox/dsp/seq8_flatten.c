@@ -436,7 +436,12 @@ static void fl_echoes(seq8_instance_t *inst, song_flat_t *f, clip_t *d, const cl
                     : f->drum ? (GATE_TICKS * (uint32_t)fx->gate_time + 50u) / 100u   /* a drum echo: the lane's gate */
                     : n->gate;
         if (eg < 1) eg = 1;
-        if (to_arp) { fl_ev_push(et, 1, (uint8_t)pitch, (uint8_t)rep_vel); fl_ev_push(et + eg, 0, (uint8_t)pitch, 0); }
+        /* into SEQ ARP a fixed-Gate echo waits for its note's end, as
+         * playback's does (pfx_echo_waits: the arp holds notes uncounted) */
+        uint32_t ega = eg;
+        if (fx->fb_gate_time > 0 && n->tick + (uint32_t)n->gate > et && n->tick + (uint32_t)n->gate - et > ega)
+            ega = n->tick + (uint32_t)n->gate - et;
+        if (to_arp) { fl_ev_push(et, 1, (uint8_t)pitch, (uint8_t)rep_vel); fl_ev_push(et + ega, 0, (uint8_t)pitch, 0); }
         else fl_ev_push_g(et, 1, (uint8_t)pitch, (uint8_t)rep_vel, eg);   /* goes out in its turn */
         cur *= (1.0 + fx->fb_clock / 100.0);      /* as playback: each repeat's delay scaled */
         if (cur < 1.0) cur = 1.0;
