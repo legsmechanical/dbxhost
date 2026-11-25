@@ -1543,18 +1543,20 @@ static void seq8_load_state(seq8_instance_t *inst) {
             clip_t *cl = &inst->tracks[t].clips[c];
 
             /* A grown clip's size first (absent = 256). A load grows it here,
-             * synchronously, as it reads the file: loading is not on the
-             * audio path. A clip left grown by the project before goes back
-             * to 256. Refused (over the song's budget) it loads its first
-             * 256 steps and says the song is full. */
+             * synchronously, as it reads the file (a load already reads and
+             * parses files where it runs). A clip left grown by the project
+             * before lets its block go through the feeder (which may be
+             * working on it), and a size that differs takes a fresh block.
+             * Refused (over the song's budget) it loads its first 256 steps
+             * and says the song is full. */
             snprintf(key, sizeof(key), "t%dc%d_cap", t, c);
             {
                 int want = json_get_int(buf, key, SEQ_STEPS);
                 want = want / SEQ_STEPS * SEQ_STEPS;
                 if (want > CLIP_CAP_MAX) want = CLIP_CAP_MAX;
-                if (want <= SEQ_STEPS) { if (cl->ext) clip_release_ext(cl); }
+                if (want <= SEQ_STEPS) { if (cl->ext) clip_release_request(inst, t, c); }
                 else if (want != (int)cl->cap) {
-                    if (cl->ext && want < (int)cl->cap) clip_release_ext(cl);
+                    clip_release_request(inst, t, c);
                     if (!clip_grow(cl, (uint32_t)want)) inst->cb_full = 1;
                 }
             }
