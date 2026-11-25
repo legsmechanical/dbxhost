@@ -25,7 +25,9 @@ int main(void) {
     hx_set_param(h, "t4_pad_mode", "3");          /* an Audio track: its keys are live */
     snprintf(b, sizeof b, "%d", c);
     hx_set_param(h, "t4_au_wipe", b);
-    hx_set_param(h, "t4_au_chop", b);
+    hx_set_param(h, "t5_pad_mode", "4");          /* a Slicer: chop is live there */
+    snprintf(key, sizeof key, "t5_au_chop");
+    hx_set_param(h, key, b);
     HX_ASSERT(!hid_row_inited(inst, c), "an audio wipe or chop left the row unused");
 
     /* control: a used row still answers */

@@ -54,14 +54,20 @@ int main(void) {
                   "the value at point 2,500 reads from the block");
     }
 
-    /* ---- Undo holds 512 points: an edit to this lane is refused whole ---- */
+    /* ---- Undo holds 512 points per lane. A clear that wrote no automation:
+     *      the notes come back, the long lane (untouched) stays as it is ---- */
     hx_set_param(h, "t1_c0_step_7_toggle", "60 100");
     hx_set_param(h, "t1_c0_clear", "1");
-    HX_ASSERT(inst->undo_pa_partial[0], "the automation snapshot of a 3,000-point lane is partial");
-
-    /* ---- that step is refused whole: Undo brings back neither notes nor automation ---- */
+    HX_ASSERT(inst->undo_pa_partial[0] && inst->undo_pa_long, "the automation snapshot of a 3,000-point lane is partial");
     hx_set_param(h, "undo_restore", "1");
-    HX_ASSERT(!cl->steps[7] && !strcmp(inst->last_restore_info, "none"), "Undo of a step with a lane past 512: refused whole");
+    HX_ASSERT(cl->steps[7] && e->count == 3000, "no automation written since: the notes came back, the lane as it was");
+    /* ...but once automation has been written since, the step is refused whole */
+    hx_set_param(h, "t1_c0_step_8_toggle", "60 100");
+    hx_set_param(h, "t1_c0_clear", "1");
+    hx_set_param(h, "t1_pa_set", "0 cc:9 24 1");      /* the long lane changes after the snapshot */
+
+    hx_set_param(h, "undo_restore", "1");
+    HX_ASSERT(!cl->steps[8] && !strcmp(inst->last_restore_info, "none"), "automation written since: refused whole, not notes alone");
 
     /* ---- export holds the whole lane ---- */
     hx_set_param(h, "t1_c0_length", "16384");        /* the clear put the loop back to 16 steps */
@@ -144,7 +150,7 @@ int main(void) {
         pa_parse(inst, g_buf, strlen(g_buf));
         g_cb_budget = saved;
         e = find(inst, 1, 0, "cc:9");
-        HX_ASSERT(e && e->count == PA_ENTRY_POINTS && inst->cb_full && inst->awaiting_select,
+        HX_ASSERT(e && e->count == PA_ENTRY_POINTS && inst->cb_full && inst->load_short && !inst->awaiting_select,
                   "the lane loaded cut to 512, the song says it is full, saving stays off");
     }
     /* ---- ...and the feeder does not retry every pass while nothing is freed ---- */

@@ -1052,6 +1052,13 @@ static int pa_target_retrack(seq8_instance_t *inst, int target, int st, int dt) 
     return pa_target_id(inst, buf);
 }
 
+/* A step whose automation snapshot missed a long lane: may its notes come
+ * back alone? Only if nothing wrote automation since — then the lane is still
+ * exactly as it was. */
+static int pa_undo_long_ok(const seq8_instance_t *inst, uint8_t lng, uint32_t seq) {
+    return !lng || __atomic_load_n(&inst->pa_seq, __ATOMIC_ACQUIRE) == seq;
+}
+
 /* Can clip (t,c)'s lanes go where a fresh lane is made (512 points)? A lane
  * grown past them cannot be copied there in the SPI thread: the clipboard and
  * song placement refuse such a clip rather than lose its lane. */
@@ -1135,8 +1142,14 @@ static void pa_undo_capture(seq8_instance_t *inst, pa_entry_t *dst, uint8_t *cou
             /* a grown lane: Undo holds 512 points. The whole step is refused
              * (undo_bad / redo_bad), never the notes back without it. */
             *partial = 1;
-            if (dst >= &inst->redo_pa[0][0] && dst < &inst->redo_pa[0][0] + UNDO_MAX_CLIPS * PA_UNDO_ENTRIES) inst->redo_bad = 1;
-            else inst->undo_bad = 1;
+            {   /* which step: its notes may come back alone only while no
+                 * automation is written (pa_undo_long_ok) */
+                const uint32_t seq = __atomic_load_n(&inst->pa_seq, __ATOMIC_ACQUIRE);
+                if (dst >= &inst->redo_pa[0][0] && dst < &inst->redo_pa[0][0] + UNDO_MAX_CLIPS * PA_UNDO_ENTRIES) { inst->redo_pa_long = 1; inst->redo_pa_seq = seq; }
+                else if (dst == inst->drum_undo_pa) { inst->dundo_pa_long = 1; inst->dundo_pa_seq = seq; }
+                else if (dst == inst->drum_redo_pa) { inst->dredo_pa_long = 1; inst->dredo_pa_seq = seq; }
+                else { inst->undo_pa_long = 1; inst->undo_pa_seq = seq; }
+            }
             break;
         }
         n++;
@@ -2113,7 +2126,12 @@ static void pa_serialize_locked(seq8_instance_t *inst, FILE *fp) {
         fprintf(fp, ",\"p\":\"");
         {   /* read once: the SPI thread may move a lane onto its block meanwhile */
             const pa_point_t *pts = __atomic_load_n(&e->points, __ATOMIC_ACQUIRE);
-            const int lim = pts == e->pts_inl && npts > PA_ENTRY_POINTS ? PA_ENTRY_POINTS : npts;
+            int lim = npts;
+            if (pts == e->pts_inl) { if (lim > PA_ENTRY_POINTS) lim = PA_ENTRY_POINTS; }
+            else if (pts) {      /* a block: never past what it has committed */
+                const uint32_t have = __atomic_load_n(&((const cb_hdr_t *)((const char *)pts - g_cb_pg))->cap, __ATOMIC_ACQUIRE);
+                if ((uint32_t)lim > have) lim = (int)have;
+            }
             for (int j = 0; pts && j < lim; j++)
                 fprintf(fp, "%u:%u;", (unsigned)pts[j].tick, (unsigned)pts[j].val);
         }
@@ -2259,10 +2277,10 @@ static int pa_parse_locked(seq8_instance_t *inst, const char *buf, size_t blen) 
                          * insertion search per point. */
                         if (e->count >= e->pcap && e->pcap < PA_POINTS_MAX   /* a long lane: room now (a load) */
                             && !pa_entry_grow_sync(e, e->pcap * 2 > PA_POINTS_MAX ? PA_POINTS_MAX : e->pcap * 2)
-                            && !inst->awaiting_select) {
+                            && !inst->load_short) {
                             /* loaded short: saving it would lose the rest */
                             inst->cb_full = 1;
-                            inst->awaiting_select = 1;
+                            inst->load_short = 1;
                             seq8_ilog(inst, "LOAD: an automation lane did not fit the song's memory; saving stays off");
                         }
                         if (e->count < e->pcap) {
@@ -3194,7 +3212,7 @@ static void pa_grow_service(seq8_instance_t *inst) {
         const uint32_t cnt = __atomic_load_n(&e->count, __ATOMIC_RELAXED);
         const uint32_t pc = __atomic_load_n(&e->pcap, __ATOMIC_ACQUIRE);
         if (!pc || pc >= PA_POINTS_MAX || cnt * 4 < pc * 3) continue;
-        if (!cb_retry_ok()) return;          /* the budget refused lately and nothing was freed */
+        if (!cb_retry_ok(&g_memo_lane)) return;   /* the budget refused lately and nothing was freed */
         uint32_t dh = inst->pg_done_head;
         if (dh - __atomic_load_n(&inst->pg_done_tail, __ATOMIC_ACQUIRE) >= 16) return;
         const uint32_t want = pc * 2 > PA_POINTS_MAX ? PA_POINTS_MAX : pc * 2;
@@ -3204,7 +3222,7 @@ static void pa_grow_service(seq8_instance_t *inst) {
         if (fresh) b = pb_reserve();
         ok = b && pb_commit(b, want);
         if (!ok && fresh) { cb_free(b); b = NULL; }
-        cb_note_result(ok);
+        cb_note_result(&g_memo_lane, ok);
         inst->pg_done[dh % 16].i = (uint16_t)i; inst->pg_done[dh % 16].gen = gen;
         inst->pg_done[dh % 16].fresh = (uint8_t)fresh; inst->pg_done[dh % 16].ok = (uint8_t)ok;
         inst->pg_done[dh % 16].cap = want; inst->pg_done[dh % 16].blk = b;

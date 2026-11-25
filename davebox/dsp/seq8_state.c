@@ -1320,6 +1320,7 @@ static void seq8_load_state(seq8_instance_t *inst) {
      * allowed again. Cleared up front, not on success — a missing/empty state
      * file is a legitimate brand-new project, and leaving the flag set would
      * silently discard everything the user then recorded into it. */
+    inst->load_short = 0;                /* a new load: saving on until it is cut short */
     inst->awaiting_select = 0;
     /* "Too big to save" described the project being replaced, not this one. */
     inst->save_refused = 0;
@@ -1565,7 +1566,7 @@ static void seq8_load_state(seq8_instance_t *inst) {
                     if (!clip_grow(cl, (uint32_t)want)) {
                         /* loaded cut to 256 steps: saving it would lose the rest */
                         inst->cb_full = 1;
-                        inst->awaiting_select = 1;
+                        inst->load_short = 1;
                         seq8_ilog(inst, "LOAD: a long clip did not fit the song's memory; saving stays off");
                     }
                 }

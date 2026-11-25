@@ -875,6 +875,7 @@ static void bake_clip(seq8_instance_t *inst, int t, int c, int loops, int wrap,
 static void bake_drum_lane(seq8_instance_t *inst, int t, int c, int lane, int loops, int wrap) {
     seq8_track_t *tr = &inst->tracks[t];
     int ni;
+    if (!tr->drum_clips[c]) return;               /* not a drum clip: nothing to bake */
     if (dl_r(tr->drum_clips[c], lane)->clip.note_count == 0) return;
     if (loops < 1) loops = 1;
     if (loops > 4) loops = 4;

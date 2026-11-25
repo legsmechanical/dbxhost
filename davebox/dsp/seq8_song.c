@@ -258,6 +258,14 @@ static int song_clear_range_track(seq8_instance_t *inst, int t, uint32_t a, uint
  * clear (b > a) splits the one region spanning the whole range; an insert
  * (b == a) splits the one region across `a`. Each needs a row in RAM and room
  * in the store. Checked BEFORE anything changes, so an edit is all or nothing. */
+/* Can region r of track t be split or copied here? Not yet when its clip
+ * has grown past 256 steps or a lane past 512 points: the copy would need
+ * memory the SPI thread cannot take (the Flatten slice gives it a way). */
+static int song_rg_portable(const seq8_instance_t *inst, int t, const song_rg_t *r) {
+    const int c = CLIP_HID0 + r->row;
+    return !inst->tracks[t].clips[c].ext && pa_clip_fits(inst, t, c);
+}
+
 static int song_split_room(const seq8_instance_t *inst, int t0, int t1, uint32_t a, uint32_t b) {
     const song_t *s = &inst->song;
     int splits = 0;
@@ -267,6 +275,7 @@ static int song_split_room(const seq8_instance_t *inst, int t0, int t1, uint32_t
             const int spans = b > a ? (r->start < a && song_rg_end(r) > b)
                                     : (r->start < a && song_rg_end(r) > a);
             if (!spans) continue;
+            if (!song_rg_portable(inst, t, r)) return 0;   /* a long region: refused, never split short */
             if (s->rg_n[t] >= SONG_ROWS || song_free_row(inst, t, 0) < 0) return 0;
             splits++;
         }
@@ -1192,7 +1201,10 @@ static int song_set_param(seq8_instance_t *inst, const char *key, const char *va
             for (int t = a[0] < 0 ? 0 : a[0]; t < (a[0] < 0 ? NUM_TRACKS : a[0] + 1); t++) {
                 int pt = 0;
                 for (int i = 0; i < s->rg_n[t]; i++)
-                    if (s->rg[t][i].start < B && song_rg_end(&s->rg[t][i]) > A) pt++;
+                    if (s->rg[t][i].start < B && song_rg_end(&s->rg[t][i]) > A) {
+                        pt++;
+                        if (!song_rg_portable(inst, t, &s->rg[t][i])) full = 1;   /* a long region: not yet */
+                    }
                 if (s->rg_n[t] + pt + 1 > SONG_ROWS) full = 1;
                 pieces += pt;
             }

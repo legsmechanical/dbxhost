@@ -45,7 +45,7 @@ static int sp_globals_edit(sp_ctx_t *cx) {
                     return 1;
                 }
             }
-            if (src->ext || dst->ext || !pa_clip_fits(inst, srcT, srcC)) return 1;   /* a grown clip or lane: refused */
+            if (src->ext || dst->ext || !pa_clip_fits(inst, srcT, srcC) || !pa_clip_fits(inst, dstT, dstC)) return 1;   /* a grown clip or lane, either side: refused */
             undo_begin_single(inst, dstT, dstC);
             dst->length        = src->length;
             dst->loop_start    = src->loop_start;
@@ -97,7 +97,7 @@ static int sp_globals_edit(sp_ctx_t *cx) {
         if (srcRow == dstRow) return 1;
         for (t = 0; t < NUM_TRACKS; t++)              /* a grown clip in either row: refused */
             if (inst->tracks[t].clips[srcRow].ext || inst->tracks[t].clips[dstRow].ext
-                || !pa_clip_fits(inst, t, srcRow)) return 1;
+                || !pa_clip_fits(inst, t, srcRow) || !pa_clip_fits(inst, t, dstRow)) return 1;
         undo_begin_row(inst, dstRow);
         for (t = 0; t < NUM_TRACKS; t++) {
             clip_t *src = &inst->tracks[t].clips[srcRow];
@@ -182,7 +182,7 @@ static int sp_globals_edit(sp_ctx_t *cx) {
             clip_t *src = &srcTr->clips[srcC];
             clip_t *dst = &dstTr->clips[dstC];
             if (au_kind(srcTr->pad_mode) != au_kind(dstTr->pad_mode)) return 1;   /* a cut stays in its kind */
-            if (src->ext || dst->ext || !pa_clip_fits(inst, srcT, srcC)) return 1;   /* a grown clip or lane: refused */
+            if (src->ext || dst->ext || !pa_clip_fits(inst, srcT, srcC) || !pa_clip_fits(inst, dstT, dstC)) return 1;   /* a grown clip or lane, either side: refused */
             undo_begin_clip_pair(inst, srcT, srcC, dstT, dstC);
             dst->length         = src->length;
             dst->loop_start     = src->loop_start;
@@ -239,7 +239,7 @@ static int sp_globals_edit(sp_ctx_t *cx) {
         if (srcRow == dstRow) return 1;
         for (t = 0; t < NUM_TRACKS; t++)              /* a grown clip in either row: refused */
             if (inst->tracks[t].clips[srcRow].ext || inst->tracks[t].clips[dstRow].ext
-                || !pa_clip_fits(inst, t, srcRow)) return 1;
+                || !pa_clip_fits(inst, t, srcRow) || !pa_clip_fits(inst, t, dstRow)) return 1;
         undo_begin_row_pair(inst, srcRow, dstRow);
         for (t = 0; t < NUM_TRACKS; t++) {
             seq8_track_t *tr = &inst->tracks[t];
@@ -329,7 +329,7 @@ static int sp_globals_edit(sp_ctx_t *cx) {
             if (srcT == dstT && srcC == dstC) return 1;
             drum_clip_t *src = inst->tracks[srcT].drum_clips[srcC];
             drum_clip_t *dst = inst->tracks[dstT].drum_clips[dstC];
-            if (!src || !dst || !pa_clip_fits(inst, srcT, srcC)) return 1;   /* a grown lane: refused */
+            if (!src || !dst || !pa_clip_fits(inst, srcT, srcC) || !pa_clip_fits(inst, dstT, dstC)) return 1;   /* a grown lane, either side: refused */
             int l;
             undo_begin_drum_clip(inst, dstT, dstC);
             clip_copy_program(&inst->tracks[dstT].clips[dstC], &inst->tracks[srcT].clips[srcC]);
@@ -369,7 +369,7 @@ static int sp_globals_edit(sp_ctx_t *cx) {
             seq8_track_t *dstTr = &inst->tracks[dstT];
             drum_clip_t *src = srcTr->drum_clips[srcC];
             drum_clip_t *dst = dstTr->drum_clips[dstC];
-            if (!src || !dst || !pa_clip_fits(inst, srcT, srcC)) return 1;   /* a grown lane: refused */
+            if (!src || !dst || !pa_clip_fits(inst, srcT, srcC) || !pa_clip_fits(inst, dstT, dstC)) return 1;   /* a grown lane, either side: refused */
             int l;
             undo_begin_drum_clip(inst, dstT, dstC);
             clip_copy_program(&inst->tracks[dstT].clips[dstC], &inst->tracks[srcT].clips[srcC]);
@@ -462,6 +462,11 @@ static int sp_globals_edit(sp_ctx_t *cx) {
 
     if (!strcmp(key, "undo_restore")) {
         int i;
+        if (inst->drum_undo_valid && !pa_undo_long_ok(inst, inst->dundo_pa_long, inst->dundo_pa_seq)) {
+            inst->drum_undo_valid = 0;           /* a long lane changed since: refused whole */
+            snprintf(inst->last_restore_info, sizeof(inst->last_restore_info), "none");
+            return 1;
+        }
         if (inst->drum_undo_valid) {
             /* Drum recording undo */
             int t = (int)inst->drum_undo_track, c = (int)inst->drum_undo_clip;
@@ -494,6 +499,7 @@ static int sp_globals_edit(sp_ctx_t *cx) {
                 dst->playback_audio_reverse = src->playback_audio_reverse;
                 dst->pfx_params = lane->pfx_params;
             }
+            inst->dredo_pa_long = 0;
             pa_undo_capture(inst, inst->drum_redo_pa, &inst->drum_redo_pa_count,
                             &inst->drum_redo_pa_partial, t, c);
             inst->drum_redo_track = (uint8_t)t;
@@ -540,7 +546,8 @@ static int sp_globals_edit(sp_ctx_t *cx) {
         if (!inst->undo_valid) return 1;
         /* A grown clip in the step: Undo could not hold it — no half restore */
         if (undo_step_unrestorable(inst, inst->undo_bad, inst->undo_clips, inst->undo_clip_tracks,
-                                   inst->undo_clip_indices, inst->undo_clip_count)) {
+                                   inst->undo_clip_indices, inst->undo_clip_count)
+            || !pa_undo_long_ok(inst, inst->undo_pa_long, inst->undo_pa_seq)) {
             inst->undo_valid = 0;
             snprintf(inst->last_restore_info, sizeof(inst->last_restore_info), "none");
             return 1;
@@ -555,6 +562,7 @@ static int sp_globals_edit(sp_ctx_t *cx) {
         memcpy(inst->redo_clip_tracks,  inst->undo_clip_tracks,  inst->undo_clip_count);
         memcpy(inst->redo_clip_indices, inst->undo_clip_indices, inst->undo_clip_count);
         inst->redo_bad = 0;                     /* the Redo step's snapshots, fresh */
+        inst->redo_pa_long = 0;
         for (i = 0; i < (int)inst->undo_clip_count; i++) {
             int t = (int)inst->undo_clip_tracks[i], c = (int)inst->undo_clip_indices[i];
             undo_snap(inst, &inst->redo_clips[i], i == 0 ? 1 : -1, &inst->tracks[t].clips[c]);
@@ -627,6 +635,11 @@ static int sp_globals_edit(sp_ctx_t *cx) {
 
     if (!strcmp(key, "redo_restore")) {
         int i;
+        if (inst->drum_redo_valid && !pa_undo_long_ok(inst, inst->dredo_pa_long, inst->dredo_pa_seq)) {
+            inst->drum_redo_valid = 0;
+            snprintf(inst->last_restore_info, sizeof(inst->last_restore_info), "none");
+            return 1;
+        }
         if (inst->drum_redo_valid) {
             /* Drum recording redo */
             int t = (int)inst->drum_redo_track, c = (int)inst->drum_redo_clip;
@@ -659,6 +672,7 @@ static int sp_globals_edit(sp_ctx_t *cx) {
                 dst->playback_audio_reverse = src->playback_audio_reverse;
                 dst->pfx_params = lane->pfx_params;
             }
+            inst->dundo_pa_long = 0;
             pa_undo_capture(inst, inst->drum_undo_pa, &inst->drum_undo_pa_count,
                             &inst->drum_undo_pa_partial, t, c);
             inst->drum_undo_track = (uint8_t)t;
@@ -701,7 +715,8 @@ static int sp_globals_edit(sp_ctx_t *cx) {
         }
         if (!inst->redo_valid) return 1;
         if (undo_step_unrestorable(inst, inst->redo_bad, inst->redo_clips, inst->redo_clip_tracks,
-                                   inst->redo_clip_indices, inst->redo_clip_count)) {
+                                   inst->redo_clip_indices, inst->redo_clip_count)
+            || !pa_undo_long_ok(inst, inst->redo_pa_long, inst->redo_pa_seq)) {
             inst->redo_valid = 0;
             snprintf(inst->last_restore_info, sizeof(inst->last_restore_info), "none");
             return 1;
@@ -715,6 +730,7 @@ static int sp_globals_edit(sp_ctx_t *cx) {
         memcpy(inst->undo_clip_tracks,  inst->redo_clip_tracks,  inst->redo_clip_count);
         memcpy(inst->undo_clip_indices, inst->redo_clip_indices, inst->redo_clip_count);
         inst->undo_bad = 0;                     /* the Undo step's snapshots, fresh */
+        inst->undo_pa_long = 0;
         for (i = 0; i < (int)inst->redo_clip_count; i++) {
             int t = (int)inst->redo_clip_tracks[i], c = (int)inst->redo_clip_indices[i];
             undo_snap(inst, &inst->undo_clips[i], i == 0 ? 0 : -1, &inst->tracks[t].clips[c]);

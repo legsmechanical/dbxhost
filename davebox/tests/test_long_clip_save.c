@@ -135,8 +135,8 @@ int main(void) {
             const clip_t *x = &inst->tracks[r % NUM_TRACKS].clips[CLIP_HID0 + r];
             if (x->ext && x->cap == CLIP_CAP_MAX && x->note_count == 1) back++;
         }
-        if (getenv("LS_DUMP")) printf("back=%d await=%d full=%d bytes=%zu rgn0=%d\n", back, inst->awaiting_select, inst->cb_full, g_cb_bytes, inst->song.rg_n[0]);
-        HX_ASSERT(back == rows && !inst->awaiting_select, "reloaded: every region grown again, saving still on");
+        if (getenv("LS_DUMP")) printf("back=%d await=%d full=%d bytes=%zu rgn0=%d\n", back, inst->load_short, inst->cb_full, g_cb_bytes, inst->song.rg_n[0]);
+        HX_ASSERT(back == rows && !inst->load_short, "reloaded: every region grown again, saving still on");
         hx_destroy(h);
     }
     /* a load the budget cannot hold: cut to 256 steps, and saving turned off */
@@ -153,7 +153,7 @@ int main(void) {
         g_cb_budget = __atomic_load_n(&g_cb_bytes, __ATOMIC_RELAXED) + 4096;   /* nothing more fits */
         song_load_blob(inst, blob2);
         g_cb_budget = saved_budget;
-        HX_ASSERT(!inst->tracks[1].clips[0].ext && inst->cb_full && inst->awaiting_select,
+        HX_ASSERT(!inst->tracks[1].clips[0].ext && inst->cb_full && inst->load_short && !inst->awaiting_select,
                   "refused: loaded at 256 steps, the song says it is full, saving stays off");
         hx_destroy(h);
     }

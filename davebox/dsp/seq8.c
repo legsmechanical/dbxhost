@@ -1095,7 +1095,7 @@ typedef struct {
  * SPI thread). Running out OOM-kills rather than failing, so this is the guard;
  * 96 MB is ~3 % of what is free. */
 #define CLIP_POOL_BYTES     ((size_t)96 << 20)
-#define CB_REL_RING         1024              /* >= every clip slot (8 x 81): a release is never refused */
+#define CB_REL_RING         2048              /* >= every clip slot (8 x 81) + every lane (640) + answers */
 /* A block let go is unmapped this many feeder passes later (~100 ms), not at
  * once: the remote-UI snapshot reads clips on a host thread of its own. */
 #define CB_GRACE_PASSES     25
@@ -1103,18 +1103,20 @@ static size_t g_cb_off[CB_N + 1];    /* region byte offsets; [CB_N] = the whole 
 static size_t g_cb_pg;               /* the page size, read once */
 static size_t g_cb_bytes;            /* committed by all blocks (atomic) */
 static size_t g_cb_budget = CLIP_POOL_BYTES;   /* tests lower it to reach "full" */
-static size_t g_cb_fail_at;          /* committed bytes when the budget last refused */
-static int    g_cb_failed;           /* ...and whether it has refused since the last success */
-/* FEEDER: the background growth (Undo blocks, lanes) is not retried every pass
- * once the budget refused: only when something has been given back since. */
-static int cb_retry_ok(void) {
-    return !__atomic_load_n(&g_cb_failed, __ATOMIC_RELAXED)
-        || __atomic_load_n(&g_cb_bytes, __ATOMIC_RELAXED) < __atomic_load_n(&g_cb_fail_at, __ATOMIC_RELAXED);
+/* FEEDER: background growth (the Undo blocks, lanes) is not retried every
+ * pass once the budget refused it — only when something has been given back
+ * since. One memo per requester: a refused 1 MB Undo block must not stop an
+ * 8 KB lane from growing. */
+typedef struct { size_t at; int failed; } cb_memo_t;
+static cb_memo_t g_memo_ub, g_memo_lane;
+static int cb_retry_ok(const cb_memo_t *m) {
+    return !__atomic_load_n(&m->failed, __ATOMIC_RELAXED)
+        || __atomic_load_n(&g_cb_bytes, __ATOMIC_RELAXED) < __atomic_load_n(&m->at, __ATOMIC_RELAXED);
 }
 /* after the refused attempt has given back what it took (its header page) */
-static void cb_note_result(int ok) {
-    __atomic_store_n(&g_cb_fail_at, __atomic_load_n(&g_cb_bytes, __ATOMIC_RELAXED), __ATOMIC_RELAXED);
-    __atomic_store_n(&g_cb_failed, !ok, __ATOMIC_RELAXED);
+static void cb_note_result(cb_memo_t *m, int ok) {
+    __atomic_store_n(&m->at, __atomic_load_n(&g_cb_bytes, __ATOMIC_RELAXED), __ATOMIC_RELAXED);
+    __atomic_store_n(&m->failed, !ok, __ATOMIC_RELAXED);
 }
 
 /* units a region holds for `cap` steps, and the bytes of one unit */
@@ -2292,6 +2294,14 @@ typedef struct {
      * via get_param("awaiting_select") and keeps its own surfaces in step; the DSP
      * is the single source of truth for "is anything loaded". */
     uint8_t awaiting_select;
+    /* A load cut a long clip or lane short (the song's memory was full):
+     * every save refuses, so the cut project never overwrites the file. */
+    uint8_t load_short;
+    /* An Undo/Redo step whose automation snapshot missed a lane grown past 512
+     * points: its notes may come back alone only if no automation was written
+     * since (pa_seq unchanged), so the lane is still as it was. */
+    uint8_t  undo_pa_long, redo_pa_long, dundo_pa_long, dredo_pa_long;
+    uint32_t undo_pa_seq, redo_pa_seq, dundo_pa_seq, dredo_pa_seq;
     /* A PRIVATE COPY of the engine that the host runs to record an offline
      * take (move_host_ext_v1_t.offline_take_*, created with config
      * {"offline":1}): it plays a snapshot of the live project and must never
@@ -3498,12 +3508,12 @@ static void cb_service(seq8_instance_t *inst) {
                 uint32_t cap = __atomic_load_n(&x->cap, __ATOMIC_RELAXED);
                 if (cap > want) want = cap;
             }
-        for (int i = 0; i < 2 && want > SEQ_STEPS && cb_retry_ok(); i++) {
+        for (int i = 0; i < 2 && want > SEQ_STEPS && cb_retry_ok(&g_memo_ub); i++) {
             if (__atomic_load_n(&inst->ub_cap[i], __ATOMIC_RELAXED) >= want) continue;
             void *b = inst->ub_blk[i];
             if (!b && !(b = cb_reserve())) break;
-            if (!cb_commit(b, want)) { if (!inst->ub_blk[i]) cb_free(b); cb_note_result(0); break; }
-            cb_note_result(1);
+            if (!cb_commit(b, want)) { if (!inst->ub_blk[i]) cb_free(b); cb_note_result(&g_memo_ub, 0); break; }
+            cb_note_result(&g_memo_ub, 1);
             __atomic_store_n(&inst->ub_blk[i], b, __ATOMIC_RELEASE);
             __atomic_store_n(&inst->ub_cap[i], want, __ATOMIC_RELEASE);
         }
@@ -8542,7 +8552,7 @@ static void post_handback(seq8_instance_t *inst, seq8_track_t *tr, uint8_t statu
 static void slot_midi_body(void *instance, int slot, const uint8_t *msg, int len) {
     seq8_instance_t *inst = (seq8_instance_t *)instance;
     if (!inst || !msg || len < 2 || slot < 0 || slot >= SEQ8_CHAIN_SLOTS) return;
-    if (!NIDX_INERT_MSG(msg, len)) inst->note_epoch++;   /* a slot's notes may be recorded */
+    if ((msg[0] & 0xE0) == 0x80) inst->note_epoch++;   /* only a note on / off can be recorded */
     {
         int t;
         for (t = 0; t < NUM_TRACKS; t++) {
@@ -9740,7 +9750,7 @@ static void destroy_instance(void *instance) {
     seq8_instance_t *inst = (seq8_instance_t *)instance;
     if (!inst) return;
     lane_feeder_stop(inst);        /* the save worker reads what is freed below */
-    if (!inst->state_version_mismatch)
+    if (!inst->state_version_mismatch && !inst->load_short)
         seq8_save_state(inst);
     int t;
     for (t = 0; t < NUM_TRACKS; t++) {
@@ -10504,6 +10514,7 @@ static void au_undo_forget(seq8_instance_t *inst, const char *name) {
 static void undo_begin_single(seq8_instance_t *inst, int t, int c) {
     if (inst->undo_locked) return;
     inst->undo_bad = 0;                /* this step's snapshots, fresh */
+    inst->undo_pa_long = 0;
     inst->undo_clip_count    = 1;
     inst->undo_clip_tracks[0]  = (uint8_t)t;
     inst->undo_clip_indices[0] = (uint8_t)c;
@@ -10642,6 +10653,7 @@ static void drum_row_restore(seq8_instance_t *inst, int row, const drum_row_snap
 
 static void undo_begin_row(seq8_instance_t *inst, int row_c) {
     inst->undo_bad = 0;                /* this step's snapshots, fresh */
+    inst->undo_pa_long = 0;
     int t;
     inst->undo_clip_count = NUM_TRACKS;
     for (t = 0; t < NUM_TRACKS; t++) {
@@ -10668,6 +10680,7 @@ static void undo_begin_row(seq8_instance_t *inst, int row_c) {
 /* Snapshot two clips (src + dst) for cut operations — restores both on undo. */
 static void undo_begin_clip_pair(seq8_instance_t *inst, int srcT, int srcC, int dstT, int dstC) {
     inst->undo_bad = 0;                /* this step's snapshots, fresh */
+    inst->undo_pa_long = 0;
     inst->undo_clip_count      = 2;
     inst->undo_clip_tracks[0]  = (uint8_t)srcT;
     inst->undo_clip_indices[0] = (uint8_t)srcC;
@@ -10697,6 +10710,7 @@ static void undo_begin_track_clips(seq8_instance_t *inst, int t, const uint8_t *
     int i;
     if (inst->undo_locked || n < 1) return;
     inst->undo_bad = 0;                /* this step's snapshots, fresh (only once a step is taken) */
+    inst->undo_pa_long = 0;
     if (n > UNDO_MAX_CLIPS) n = UNDO_MAX_CLIPS;
     inst->undo_clip_count = (uint8_t)n;
     for (i = 0; i < n; i++) {
@@ -10737,6 +10751,7 @@ static void undo_begin_slicer(seq8_instance_t *inst, int t) {
 /* Snapshot two full rows (src + dst, 16 clips) for row cut operations. */
 static void undo_begin_row_pair(seq8_instance_t *inst, int srcRow, int dstRow) {
     inst->undo_bad = 0;                /* this step's snapshots, fresh */
+    inst->undo_pa_long = 0;
     int t;
     inst->undo_clip_count = NUM_TRACKS * 2;
     for (t = 0; t < NUM_TRACKS; t++) {
@@ -10773,6 +10788,7 @@ static void undo_begin_row_pair(seq8_instance_t *inst, int srcRow, int dstRow) {
  * Melodic clips go into undo_clips[]; drum clips via drum_row_snap. */
 static void undo_begin_scene_bake(seq8_instance_t *inst, int clip) {
     inst->undo_bad = 0;                /* this step's snapshots, fresh */
+    inst->undo_pa_long = 0;
     int t, mc = 0;
     for (t = 0; t < NUM_TRACKS; t++) {
         if (inst->tracks[t].pad_mode != PAD_MODE_DRUM) {
@@ -10800,6 +10816,7 @@ static void undo_begin_scene_bake(seq8_instance_t *inst, int clip) {
 
 static void undo_begin_drum_clip(seq8_instance_t *inst, int t, int c) {
     if (inst->undo_locked) return;
+    inst->dundo_pa_long = 0;           /* this step's automation snapshot, fresh */
     int l;
     drum_clip_t *dc = inst->tracks[t].drum_clips[c];
     if (!dc) return;
@@ -11799,7 +11816,7 @@ static int get_param(void *instance, const char *key, char *out, int out_len) {
         if (idx == 0) {
             /* Same refusals as state_full: nothing loaded, or a state we must
              * not overwrite the file with. */
-            if (!inst->state_dirty || inst->state_version_mismatch || inst->awaiting_select) {
+            if (!inst->state_dirty || inst->state_version_mismatch || inst->awaiting_select || inst->load_short) {
                 inst->state_snap_len = 0;
                 save_drop_finished(inst);
                 save_unpark(inst);
@@ -11849,7 +11866,7 @@ static int get_param(void *instance, const char *key, char *out, int out_len) {
          * empty instance that JS then writes over the boot project's file.
          * JS gates its own fetch on the same flag; this is the second belt. */
         if (!inst->state_dirty || inst->state_version_mismatch ||
-                inst->awaiting_select) {
+                inst->awaiting_select || inst->load_short) {
             out[0] = '\0';
             return 0;
         }
@@ -12073,6 +12090,8 @@ static int get_param(void *instance, const char *key, char *out, int out_len) {
     /* SELECT-BEFORE-LOAD: 1 = no project is loaded, the user has yet to choose.
      * The DSP is the authority here (it decided at create_instance), so JS asks
      * rather than re-deriving from the marker file and risking a split brain. */
+    if (!strcmp(key, "load_short"))       /* a load was cut short: saving is off */
+        return snprintf(out, out_len, "%d", inst ? (int)inst->load_short : 0);
     if (!strcmp(key, "awaiting_select"))
         return snprintf(out, out_len, "%d", inst ? (int)inst->awaiting_select : 0);
     /* ---- Per-parameter automation readback (Front 3) ----------------- */

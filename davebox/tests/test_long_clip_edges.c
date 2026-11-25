@@ -249,6 +249,76 @@ int main(void) {
         hx_destroy(h);
     }
 
+    /* ---- a refused Undo block does not stop a lane from growing ---- */
+    {
+        clip_t *cl; hx_t *h = grown(16384, &cl);       /* the Undo blocks want 1.15 MB each */
+        seq8_instance_t *inst = (seq8_instance_t *)h->inst;
+        hx_set_param(h, "t1_c0_length", "16384");
+        const size_t saved = g_cb_budget;
+        g_cb_budget = __atomic_load_n(&g_cb_bytes, __ATOMIC_RELAXED) + 256 * 1024;   /* room for lanes, not Undo */
+        char kv[64];
+        for (int k = 0; k < 700; k++) {
+            snprintf(kv, sizeof kv, "0 cc:9 %d 100", k * 24);
+            hx_set_param(h, "t1_pa_set", kv);
+            if (k % 32 == 31) hx_render(h, 1);
+        }
+        hx_render(h, 2);
+        g_cb_budget = saved;
+        int n = 0, cap = 0;
+        for (int i = 0; i < PA_MAX_ENTRIES; i++)
+            if (inst->pa_entries[i].used && inst->pa_entries[i].track == 1) { n = inst->pa_entries[i].count; cap = (int)inst->pa_entries[i].pcap; }
+        HX_ASSERT(!inst->ub_blk[0] && n == 700 && cap > 512, "the Undo block did not fit, the lane grew anyway: all 700 points");
+        hx_destroy(h);
+    }
+
+    /* ---- a copy onto a clip with a long lane is refused (it would be destroyed) ---- */
+    {
+        clip_t *cl; hx_t *h = grown(1024, &cl);
+        seq8_instance_t *inst = (seq8_instance_t *)h->inst;
+        clip_release_request(inst, 1, 0);
+        hx_set_param(h, "t1_c1_step_3_toggle", "60 100");
+        char kv[64];
+        for (int k = 0; k < 600; k++) {
+            snprintf(kv, sizeof kv, "1 cc:9 %d 100", k * 6);
+            hx_set_param(h, "t1_pa_set", kv);
+            if (k % 32 == 31) hx_render(h, 1);
+        }
+        hx_render(h, 2);
+        hx_set_param(h, "t1_c0_step_0_toggle", "62 100");
+        hx_set_param(h, "clip_copy", "1 0 1 1");
+        HX_ASSERT(inst->tracks[1].clips[1].steps[3], "a copy onto a clip with a 600-point lane is refused: its notes stay");
+        hx_destroy(h);
+    }
+
+    /* ---- a long region is not split (the right half would lose it) ---- */
+    {
+        clip_t *cl; hx_t *h = grown(256, &cl);
+        seq8_instance_t *inst = (seq8_instance_t *)h->inst;
+        hid_row_ensure(inst, 0);
+        clip_t *rc = &inst->tracks[2].clips[CLIP_HID0];
+        HX_ASSERT(clip_grow(rc, 1024), "control: a grown region clip");
+        hx_set_param(h, "t2_c17_length", "1024");
+        hx_set_param(h, "t2_c17_step_40_toggle", "60 100");
+        inst->song.rg[2][0] = (song_rg_t){ .start = 0, .len = 64, .row = 0, .loop = 0 };
+        inst->song.rg_n[2] = 1;
+        hx_set_param(h, "t2_c0_step_0_toggle", "60 100");
+        hx_set_param(h, "song_put", "2 0 16 16 1");      /* would split the region at 16 */
+        hx_render(h, 4);
+        HX_ASSERT(inst->song.rg_n[2] == 1 && inst->song.rg[2][0].len == 64 && rc->steps[40],
+                  "the placement is refused: the long region stays whole");
+        hx_destroy(h);
+    }
+
+    /* ---- bake refuses a grown clip ---- */
+    {
+        clip_t *cl; hx_t *h = grown(1024, &cl);
+        hx_set_param(h, "t1_c0_length", "1024");
+        hx_set_param(h, "t1_c0_step_700_toggle", "60 100");
+        hx_set_param(h, "bake", "1 0 0 1 0 0");
+        HX_ASSERT(cl->ext && cl->cap == 1024 && cl->length == 1024 && cl->steps[700], "bake left the grown clip as it was");
+        hx_destroy(h);
+    }
+
     /* ---- phrase preview refuses a grown clip ---- */
     {
         clip_t *cl; hx_t *h = grown(1024, &cl);

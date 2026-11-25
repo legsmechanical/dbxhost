@@ -132,7 +132,7 @@ static int sp_globals_state(sp_ctx_t *cx) {
 
     if (!strcmp(key, "save")) {
         inst->xpose_preview_active = 0;  /* defensive: never persist/leave a preview stuck on suspend */
-        if (!inst->state_version_mismatch)
+        if (!inst->state_version_mismatch && !inst->load_short)
             seq8_save_state(inst);
         return 1;
     }
