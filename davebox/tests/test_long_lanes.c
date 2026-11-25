@@ -91,7 +91,10 @@ int main(void) {
         hx_set_param(h, "t1_c1_step_0_toggle", "60 100");
         static pa_entry_t keep; memset(&keep, 0, sizeof keep);
         HX_ASSERT(clip_release_request(inst, 1, 0), "control: the clip back to 256 steps (the lane stays long)");
+        hx_set_param(h, "t1_c0_step_9_toggle", "60 100");
         hx_set_param(h, "clip_cut", "1 0 1 4");
+        HX_ASSERT(inst->tracks[1].clips[0].steps[9] && !inst->tracks[1].clips[4].steps[9],
+                  "the cut is refused whole: the notes stay with their automation");
         hx_set_param(h, "clip_copy", "1 0 1 5");
         const pa_entry_t *src = find(inst, 1, 0, "cc:9");
         HX_ASSERT(src && src->count == 3000 && !find(inst, 1, 4, "cc:9") && !find(inst, 1, 5, "cc:9"),
