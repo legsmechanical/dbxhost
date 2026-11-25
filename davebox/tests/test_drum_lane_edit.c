@@ -51,9 +51,13 @@ int main(void) {
     }
 
     /* print / bake refuse */
-    inst->print_err = 0;
-    hx_set_param(h, "t2_bake", "0 1 0");
-    HX_ASSERT(cl->ext && cl->length == 1000, "bake: refused, the lane as it was");
+    {
+        const uint16_t nc = cl->note_count;
+        hx_set_param(h, "bake", "2 0 1 2 5 0");       /* the lane, 2 loops */
+        HX_ASSERT(cl->ext && cl->length == 1000 && cl->note_count == nc, "lane bake: refused, the lane as it was");
+        hx_set_param(h, "bake", "2 0 2 2 0 0");       /* the whole drum clip */
+        HX_ASSERT(cl->ext && cl->length == 1000 && cl->note_count == nc, "clip bake: refused, the lane as it was");
+    }
 
     /* the drum clip clear clears every step it holds */
     hx_set_param(h, "t2_c0_drum_clear", "1");
