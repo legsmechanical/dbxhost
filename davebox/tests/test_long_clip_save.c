@@ -139,6 +139,50 @@ int main(void) {
         HX_ASSERT(back == rows && !inst->awaiting_select, "reloaded: every region grown again, saving still on");
         hx_destroy(h);
     }
+    /* a load the budget cannot hold: cut to 256 steps, and saving turned off */
+    {
+        static char blob2[1 << 18];
+        h = hx_create(NULL);
+        inst = (seq8_instance_t *)h->inst;
+        HX_ASSERT(clip_grow(&inst->tracks[1].clips[0], 4096), "control: grown");
+        song_save_blob(inst, blob2);
+        hx_destroy(h);
+        h = hx_create(NULL);
+        inst = (seq8_instance_t *)h->inst;
+        const size_t saved_budget = g_cb_budget;
+        g_cb_budget = __atomic_load_n(&g_cb_bytes, __ATOMIC_RELAXED) + 4096;   /* nothing more fits */
+        song_load_blob(inst, blob2);
+        g_cb_budget = saved_budget;
+        HX_ASSERT(!inst->tracks[1].clips[0].ext && inst->cb_full && inst->awaiting_select,
+                  "refused: loaded at 256 steps, the song says it is full, saving stays off");
+        hx_destroy(h);
+    }
+    /* a size key on a song row this track has no region on is not honoured */
+    {
+        static char blob3[1 << 18];
+        h = hx_create(NULL);
+        inst = (seq8_instance_t *)h->inst;
+        hid_row_ensure(inst, 1);
+        inst->song.rg[2][0] = (song_rg_t){ .start = 0, .len = 64, .row = 1, .loop = 0 };
+        inst->song.rg_n[2] = 1;
+        hx_set_param(h, "t2_c18_step_3_toggle", "60 100");   /* a region on an empty clip is dropped */
+        song_save_blob(inst, blob3);
+        if (getenv("LS_DUMP")) { const char *g = strstr(blob3, "\"sgr\""); printf("sgr=%.80s\n", g ? g : "(none)"); }
+        char *at = strstr(blob3, "\"t2c18_len\"");
+        HX_ASSERT(at, "control: the row's clip is in the file");
+        static const char key[] = "\"t0c18_cap\":1024,";
+        const size_t kl = sizeof key - 1;
+        memmove(at + kl, at, strlen(at) + 1);          /* splice a foreign size key in before it */
+        memcpy(at, key, kl);
+        hx_destroy(h);
+        h = hx_create(NULL);
+        inst = (seq8_instance_t *)h->inst;
+        song_load_blob(inst, blob3);
+        if (getenv("LS_DUMP")) printf("inited=%d ext=%p rg_n2=%d found=%d\n", hid_row_inited(inst, CLIP_HID0 + 1), inst->tracks[0].clips[CLIP_HID0 + 1].ext, inst->song.rg_n[2], strstr(blob3, "t0c18_cap") != NULL);
+        HX_ASSERT(hid_row_inited(inst, CLIP_HID0 + 1) && !inst->tracks[0].clips[CLIP_HID0 + 1].ext,
+                  "track 1 owns no region on row 2: its size key there is ignored");
+        hx_destroy(h);
+    }
     printf("PASS: long clip save (size, window, notes past 256 / 512, conditions, a song row's clip; "
            "no size key at 256; a smaller project shrinks it back)\n");
     return 0;

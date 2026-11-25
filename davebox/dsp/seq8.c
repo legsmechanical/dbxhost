@@ -1098,6 +1098,7 @@ typedef struct {
 static size_t g_cb_off[CB_N + 1];    /* region byte offsets; [CB_N] = the whole range */
 static size_t g_cb_pg;               /* the page size, read once */
 static size_t g_cb_bytes;            /* committed by all blocks (atomic) */
+static size_t g_cb_budget = CLIP_POOL_BYTES;   /* tests lower it to reach "full" */
 
 /* units a region holds for `cap` steps, and the bytes of one unit */
 static size_t cb_units(int r, uint32_t cap) {
@@ -1323,7 +1324,7 @@ static int cb_commit(void *blk, uint32_t cap) {
     for (int r = CB_HDR + 1; r < CB_N; r++) add += cb_have(r, cap) - cb_have(r, h->cap);
     {   /* reserve the bytes first: a load and the feeder may commit at the same time */
         size_t cur = __atomic_load_n(&g_cb_bytes, __ATOMIC_RELAXED);
-        do { if (cur + add > CLIP_POOL_BYTES) return 0; }
+        do { if (cur + add > g_cb_budget) return 0; }
         while (!__atomic_compare_exchange_n(&g_cb_bytes, &cur, cur + add, 1, __ATOMIC_RELAXED, __ATOMIC_RELAXED));
     }
     for (int r = CB_HDR + 1; r < CB_N; r++) {
@@ -1369,7 +1370,7 @@ static int pb_commit(void *blk, uint32_t cap) {
     size_t had = cb_round((size_t)h->cap * sizeof(pa_point_t)), need = cb_round((size_t)cap * sizeof(pa_point_t));
     size_t add = need - had;
     size_t cur = __atomic_load_n(&g_cb_bytes, __ATOMIC_RELAXED);
-    do { if (cur + add > CLIP_POOL_BYTES) return 0; }
+    do { if (cur + add > g_cb_budget) return 0; }
     while (!__atomic_compare_exchange_n(&g_cb_bytes, &cur, cur + add, 1, __ATOMIC_RELAXED, __ATOMIC_RELAXED));
     if (add && mprotect((char *)blk + g_cb_pg + had, add, PROT_READ | PROT_WRITE) != 0) {
         __atomic_sub_fetch(&g_cb_bytes, add, __ATOMIC_RELAXED);
