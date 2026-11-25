@@ -141,6 +141,28 @@ int main(void) {
         hx_destroy(h);
     }
 
+    /* ---- Undo with two grown clips of different sizes, then a 256-step clip ---- */
+    {
+        clip_t *cl; hx_t *h = grown(4096, &cl);      /* the big one sets the Undo blocks' size */
+        seq8_instance_t *inst = (seq8_instance_t *)h->inst;
+        clip_t *sm = &inst->tracks[2].clips[0];
+        HX_ASSERT(clip_grow(sm, 1024), "control: a smaller grown clip");
+        hx_render(h, 1);
+        HX_ASSERT(inst->ub_cap[0] >= 4096, "control: the Undo block is sized to the largest");
+        hx_set_param(h, "t2_c0_step_700_toggle", "60 100");
+        hx_set_param(h, "t2_c0_clear", "1");
+        hx_set_param(h, "undo_restore", "1");
+        HX_ASSERT(sm->ext && sm->cap == 1024 && sm->steps[700], "Undo restored the smaller grown clip");
+        /* a 256-step clip next: the slot goes back to its own grid */
+        clip_t *n = &inst->tracks[3].clips[0];
+        hx_set_param(h, "t3_c0_step_9_toggle", "60 100");
+        hx_set_param(h, "t3_c0_clear", "1");
+        HX_ASSERT(!inst->undo_clips[0].ext, "a 256-step clip's snapshot is on the slot's own grid");
+        hx_set_param(h, "undo_restore", "1");
+        HX_ASSERT(!n->ext && n->steps[9], "Undo restored the 256-step clip after a grown one");
+        hx_destroy(h);
+    }
+
     /* ---- phrase preview refuses a grown clip ---- */
     {
         clip_t *cl; hx_t *h = grown(1024, &cl);
