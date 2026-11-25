@@ -70,7 +70,9 @@ static void one(hx_t *h, int where, uint8_t flags, int rest, int scale, int bipo
     uint32_t ws, wl, st;
     HX_ASSERT(pa_export_window(&in->tracks[track], e, &ws, &wl, &st) && ws == base && wl == span, "setup: the window");
     const uint16_t r = rest < 0 ? PA_VAL_UNSET : (uint16_t)rest;
-    pa_entry_t old = *e;
+    static pa_entry_t old;
+    memset(&old, 0, sizeof old);
+    pa_entry_copy(&old, e);
     const int tol = 1 + scale / 100;
     HX_ASSERT(pa_migrate_v1_entry(in, e, r), "the converted lane fits");
     e->flags &= (uint8_t)~(PA_FLAG_SMOOTH | PA_FLAG_PUNCH);

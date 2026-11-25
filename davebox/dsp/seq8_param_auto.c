@@ -67,6 +67,53 @@ static void pa_unlock(seq8_instance_t *inst) {
     __atomic_store_n(&inst->pa_wlock, 0, __ATOMIC_RELEASE);
 }
 
+/* ---- a lane's points: its own, or its block ---- */
+static inline void pa_entry_inline(pa_entry_t *e) {
+    e->pblk = NULL; e->points = e->pts_inl; e->pcap = PA_ENTRY_POINTS;
+}
+/* Copy lane src into dst, dst keeping its own points storage (an unbound dst
+ * — a zeroed Undo slot — takes its own inline points). 0 = dst cannot hold
+ * src's points: nothing copied. */
+static int pa_entry_copy(pa_entry_t *dst, const pa_entry_t *src) {
+    if (!dst->points) pa_entry_inline(dst);
+    if (src->count > dst->pcap) return 0;
+    pa_point_t *dp = dst->points; void *db = dst->pblk; uint32_t dc = dst->pcap;
+    memcpy(dst, src, offsetof(pa_entry_t, points));
+    dst->points = dp; dst->pblk = db; dst->pcap = dc;
+    memcpy(dst->points, src->points, (size_t)src->count * sizeof(pa_point_t));
+    return 1;
+}
+/* SPI thread: lane e (index i) lets its block go to the feeder; it is back on
+ * its own points (the caller wipes or refills it). A growth on its way is
+ * dropped (pg_gen). */
+static void pa_entry_drop_block(seq8_instance_t *inst, pa_entry_t *e) {
+    const int i = (int)(e - inst->pa_entries);
+    if (i >= 0 && i < PA_MAX_ENTRIES) { inst->pg_gen[i]++; inst->pg_pending[i] = 0; }
+    if (!e->pblk) return;
+    uint32_t h = inst->cb_rel_head;
+    if (h - __atomic_load_n(&inst->cb_rel_tail, __ATOMIC_ACQUIRE) < CB_REL_RING) {
+        inst->cb_rel[h % CB_REL_RING] = e->pblk;
+        __atomic_store_n(&inst->cb_rel_head, h + 1, __ATOMIC_RELEASE);
+    }
+    pa_entry_inline(e);
+}
+/* NOT the SPI thread (a load): grow lane e to hold `cap` points now. */
+static int pa_entry_grow_sync(pa_entry_t *e, uint32_t cap) {
+    if (cap <= e->pcap) return 1;
+    if (cap > PA_POINTS_MAX) return 0;
+    void *b = e->pblk;
+    int fresh = !b;
+    if (fresh && !(b = pb_reserve())) return 0;
+    if (!pb_commit(b, cap)) { if (fresh) cb_free(b); return 0; }
+    if (fresh) {
+        pa_point_t *np = (pa_point_t *)((char *)b + g_cb_pg);
+        memcpy(np, e->points, (size_t)e->count * sizeof(pa_point_t));
+        e->pblk = b; e->points = np;
+    }
+    e->pcap = cap;
+    return 1;
+}
+
 /* The reader's closing sample. An acquire LOAD only orders what follows it;
  * the data loads before it may still be in flight on ARM when it completes,
  * so the fence is what makes "same count after" mean "same data". */
@@ -862,7 +909,8 @@ static pa_entry_t *pa_get(seq8_instance_t *inst, int track, int clip, int target
         for (int i = 0; i < PA_MAX_ENTRIES; i++) {
             e = &inst->pa_entries[i];
             if (e->used) continue;
-            memset(e, 0, sizeof(*e));
+            memset(e, 0, sizeof(*e));      /* a free lane holds no block (pa_entry_free) */
+            pa_entry_inline(e);
             e->used   = 1;
             e->track  = (uint8_t)track;
             e->clip   = (uint8_t)clip;
@@ -892,7 +940,9 @@ static void pa_mark_dirty(seq8_instance_t *inst) {
 
 static void pa_entry_free(seq8_instance_t *inst, pa_entry_t *e) {
     if (!e) return;
+    pa_entry_drop_block(inst, e);
     memset(e, 0, sizeof(*e));
+    pa_entry_inline(e);
     pa_key_sync(inst, e);
 }
 
@@ -947,7 +997,9 @@ static void pa_clear_track_clip(seq8_instance_t *inst, int track, int clip) {
 
 /* Caller holds the seqlock. */
 static void pa_reset_all_locked(seq8_instance_t *inst) {
+    for (int i = 0; i < PA_MAX_ENTRIES; i++) pa_entry_drop_block(inst, &inst->pa_entries[i]);
     memset(inst->pa_entries, 0, sizeof(inst->pa_entries));
+    for (int i = 0; i < PA_MAX_ENTRIES; i++) pa_entry_inline(&inst->pa_entries[i]);
     memset(inst->pa_keys, 0, sizeof(inst->pa_keys));
     memset(inst->pa_targets, 0, sizeof(inst->pa_targets));
     memset(inst->pa_res, 0, sizeof(inst->pa_res));   /* another project's parameters */
@@ -1008,7 +1060,7 @@ static void pa_copy_clip(seq8_instance_t *inst, int st, int sc, int dt, int dc) 
         if (tgt < 0) { inst->pa_store_full = PA_FULL_TARGETS; break; }
         pa_entry_t *n = pa_get(inst, dt, dc, tgt);
         if (!n) { inst->pa_store_full = PA_FULL_ENTRIES; break; }   /* pool exhausted: say so */
-        *n = *e;                                      /* points, flags, rest, window */
+        if (!pa_entry_copy(n, e)) { inst->pa_store_full = PA_FULL_POINTS; break; }   /* points, flags, rest, window */
         n->track  = (uint8_t)dt;
         n->clip   = (uint8_t)dc;
         n->target = (uint16_t)tgt;                    /* re-pointed across tracks */
@@ -1056,7 +1108,8 @@ static void pa_undo_capture(seq8_instance_t *inst, pa_entry_t *dst, uint8_t *cou
         pa_entry_t *e = &inst->pa_entries[i];
         if (!e->used || e->track != t || e->clip != c) continue;
         if (n >= PA_UNDO_ENTRIES) { *partial = 1; break; }
-        dst[n++] = *e;
+        if (!pa_entry_copy(&dst[n], e)) { *partial = 1; break; }   /* a grown lane: Undo holds 512 */
+        n++;
     }
     pa_unlock(inst);
     *count = (uint8_t)(*partial ? 0 : n);
@@ -1077,7 +1130,7 @@ static void pa_undo_restore(seq8_instance_t *inst, const pa_entry_t *src, uint8_
     for (int i = 0; i < count; i++) {
         pa_entry_t *n = pa_get(inst, t, c, src[i].target);
         if (!n) { inst->pa_store_full = PA_FULL_ENTRIES; break; }
-        *n = src[i];
+        if (!pa_entry_copy(n, &src[i])) { inst->pa_store_full = PA_FULL_POINTS; break; }
         n->track = (uint8_t)t;
         n->clip  = (uint8_t)c;
         n->last_sent_valid = 0;   /* snapshot-time "sent" says nothing about now */
@@ -1118,7 +1171,7 @@ static int pa_at(const pa_entry_t *e, uint32_t t, int *i0) {
 }
 
 static int pa_insert_at(pa_entry_t *e, int i, uint32_t tick, uint16_t val) {
-    if (e->count >= PA_ENTRY_POINTS) return 0;
+    if (e->count >= e->pcap) return 0;
     memmove(&e->points[i + 1], &e->points[i], (size_t)(e->count - i) * sizeof(pa_point_t));
     e->points[i].tick = tick;
     e->points[i].val  = val > PA_VAL_MAX ? PA_VAL_MAX : val;
@@ -1150,7 +1203,7 @@ static int pa_set_pair(pa_entry_t *e, uint32_t tick, uint16_t before, uint16_t f
     if (from > PA_VAL_MAX) from = PA_VAL_MAX;
     if (before == from) return pa_set_point(e, tick, from);
     int i0, n = pa_at(e, tick, &i0);
-    if (n == 0 && e->count + 2 > PA_ENTRY_POINTS) return 0;
+    if (n == 0 && e->count + 2 > e->pcap) return 0;
     if (n == 0) { pa_insert_at(e, i0, tick, from); return pa_insert_at(e, i0, tick, before); }
     if (n == 1 && !pa_insert_at(e, i0 + 1, tick, from)) return 0;
     e->points[i0].val = before;
@@ -1554,7 +1607,7 @@ static uint32_t pa_scale_ticks(uint32_t v, uint32_t num, uint32_t den) {
  * from its start — a Reset lane held, then jumps; a Carry lane arrives where it
  * glided to anyway (the pair collapses to the copied start point). */
 static int pa_link_entry(pa_entry_t *e, const pa_link_op_t *op, int stepped) {
-    pa_point_t tmp[PA_ENTRY_POINTS];
+    static pa_point_t tmp[PA_POINTS_MAX];          /* SPI thread only (set_param) */
     int n = 0, room = 1;
     uint16_t seam_in = 0, seam_out = 0;
     const int seam = op->op == PA_LINK_COPY && op->span && op->dst <= PA_TICK_MAX &&
@@ -1584,7 +1637,7 @@ static int pa_link_entry(pa_entry_t *e, const pa_link_op_t *op, int stepped) {
             if (t < op->src || t >= op->src + op->span) continue;
             t = t - op->src + op->dst;
             if (t > PA_TICK_MAX) continue;
-            if (n >= PA_ENTRY_POINTS) { room = 0; break; }
+            if (n >= (int)e->pcap) { room = 0; break; }
             tmp[n] = (pa_point_t){ .tick = t, .val = e->points[i].val };
             n++;
         }
@@ -2005,7 +2058,8 @@ static void pa_serialize_locked(seq8_instance_t *inst, FILE *fp) {
         const uint16_t tg = __atomic_load_n(&e->target, __ATOMIC_RELAXED);
         if (tg >= PA_MAX_TARGETS) continue;
         int npts = __atomic_load_n(&e->count, __ATOMIC_RELAXED);
-        if (npts > PA_ENTRY_POINTS) npts = PA_ENTRY_POINTS;
+        const int pcap = (int)__atomic_load_n(&e->pcap, __ATOMIC_ACQUIRE);
+        if (npts > pcap) npts = pcap;
         if (!first) fputc(',', fp);
         first = 0;
         fprintf(fp, "{\"t\":%d,\"c\":%d,\"k\":\"%.*s\",\"f\":%d",
@@ -2159,7 +2213,9 @@ static int pa_parse_locked(seq8_instance_t *inst, const char *buf, size_t blen) 
                         }
                         /* Written in order, so append rather than pay the
                          * insertion search per point. */
-                        if (e->count < PA_ENTRY_POINTS) {
+                        if (e->count >= e->pcap && e->pcap < PA_POINTS_MAX)   /* a long lane: room now (a load) */
+                            pa_entry_grow_sync(e, e->pcap * 2 > PA_POINTS_MAX ? PA_POINTS_MAX : e->pcap * 2);
+                        if (e->count < e->pcap) {
                             e->points[e->count].tick = tick > PA_TICK_MAX ? PA_TICK_MAX : tick;
                             e->points[e->count].val  = (uint16_t)(val > PA_VAL_MAX ? PA_VAL_MAX : val);
                             e->count++;
@@ -2247,7 +2303,7 @@ static int pa_migrate_v1_entry(const seq8_instance_t *inst, pa_entry_t *e, uint1
      * or rested there — so it is rebuilt below, from the window start alone. */
     if ((fi >= e->count || li < fi) && glides) return 1;
     static pa_entry_t q;
-    q = *e;
+    if (!pa_entry_copy(&q, e)) return 0;          /* a v1 lane never passes 512 */
     q.count = 0;
     int ok = 1;
     for (int i = 0; i < e->count; i++)                    /* outside the window: as they were */
@@ -2763,7 +2819,7 @@ static void pa_playback_scan_lead(seq8_instance_t *inst, seq8_track_t *tr, int t
         /* Clamp everything taken from the store: this may be a torn read that
          * only the seqlock check at the end will reveal. */
         uint16_t count = e->count;
-        if (count > PA_ENTRY_POINTS) continue;
+        if (count > e->pcap) continue;
         uint16_t tgt = e->target;
         if (tgt >= PA_MAX_TARGETS) continue;
         if (pa_live_has(inst, track, tgt)) continue;          /* touch wins */
@@ -3073,4 +3129,73 @@ static void pa_release_service(seq8_instance_t *inst) {
             pa_assert_scan(inst, t, (int)inst->pa_assert_clip[t]);
         }
     }
+}
+
+
+/* ---- automation lanes that grow (a long song region) ---- */
+
+/* FEEDER: a lane three quarters full gets room for twice its points, up to
+ * PA_POINTS_MAX: a block made (or more of it committed) here, adopted by the
+ * SPI thread (pa_grow_apply). One answer per lane at a time. */
+static void pa_grow_service(seq8_instance_t *inst) {
+    for (int i = 0; i < PA_MAX_ENTRIES; i++) {
+        const pa_entry_t *e = &inst->pa_entries[i];
+        if (!__atomic_load_n(&e->used, __ATOMIC_ACQUIRE) || __atomic_load_n(&inst->pg_pending[i], __ATOMIC_ACQUIRE)) continue;
+        const uint32_t cnt = __atomic_load_n(&e->count, __ATOMIC_RELAXED);
+        const uint32_t pc = __atomic_load_n(&e->pcap, __ATOMIC_ACQUIRE);
+        if (!pc || pc >= PA_POINTS_MAX || cnt * 4 < pc * 3) continue;
+        uint32_t dh = inst->pg_done_head;
+        if (dh - __atomic_load_n(&inst->pg_done_tail, __ATOMIC_ACQUIRE) >= 16) return;
+        const uint32_t want = pc * 2 > PA_POINTS_MAX ? PA_POINTS_MAX : pc * 2;
+        const uint8_t gen = __atomic_load_n(&inst->pg_gen[i], __ATOMIC_ACQUIRE);
+        void *b = __atomic_load_n(&e->pblk, __ATOMIC_ACQUIRE);
+        int fresh = !b, ok;
+        if (fresh) b = pb_reserve();
+        ok = b && pb_commit(b, want);
+        if (!ok && fresh) { cb_free(b); b = NULL; }
+        inst->pg_done[dh % 16].i = (uint16_t)i; inst->pg_done[dh % 16].gen = gen;
+        inst->pg_done[dh % 16].fresh = (uint8_t)fresh; inst->pg_done[dh % 16].ok = (uint8_t)ok;
+        inst->pg_done[dh % 16].cap = want; inst->pg_done[dh % 16].blk = b;
+        __atomic_store_n(&inst->pg_pending[i], 1, __ATOMIC_RELEASE);
+        __atomic_store_n(&inst->pg_done_head, dh + 1, __ATOMIC_RELEASE);
+    }
+}
+
+/* SPI thread, each block: adopt the lanes' new room, under the writer lock
+ * (TRYLOCK: refused, it waits for the next block). A fresh block takes the
+ * lane's points across; an answer for a lane freed since goes back. */
+static void pa_grow_apply(seq8_instance_t *inst) {
+    if (inst->pg_done_tail == __atomic_load_n(&inst->pg_done_head, __ATOMIC_ACQUIRE)) return;
+    if (!pa_trylock(inst)) return;
+    pa_write_begin(inst);
+    for (;;) {
+        uint32_t t = inst->pg_done_tail;
+        if (t == __atomic_load_n(&inst->pg_done_head, __ATOMIC_ACQUIRE)) break;
+        const int i = inst->pg_done[t % 16].i;
+        const int fresh = inst->pg_done[t % 16].fresh, ok = inst->pg_done[t % 16].ok;
+        const uint32_t cap = inst->pg_done[t % 16].cap;
+        void *b = inst->pg_done[t % 16].blk;
+        pa_entry_t *e = &inst->pa_entries[i];
+        const int current = inst->pg_done[t % 16].gen == inst->pg_gen[i] && e->used;
+        if (ok && fresh && !(current && !e->pblk)) {      /* not adopted: give it back first */
+            uint32_t h = inst->cb_rel_head;
+            if (h - __atomic_load_n(&inst->cb_rel_tail, __ATOMIC_ACQUIRE) >= CB_REL_RING) break;
+            inst->cb_rel[h % CB_REL_RING] = b;
+            __atomic_store_n(&inst->cb_rel_head, h + 1, __ATOMIC_RELEASE);
+        } else if (ok && fresh) {
+            pa_point_t *np = (pa_point_t *)((char *)b + g_cb_pg);
+            memcpy(np, e->points, (size_t)e->count * sizeof(pa_point_t));
+            e->pblk = b;
+            __atomic_store_n(&e->points, np, __ATOMIC_RELEASE);
+            __atomic_store_n(&e->pcap, cap, __ATOMIC_RELEASE);
+        } else if (ok && current && e->pblk == b && cap > e->pcap) {
+            __atomic_store_n(&e->pcap, cap, __ATOMIC_RELEASE);   /* the points are already there */
+        } else if (!ok && current) {
+            inst->cb_full = 1;
+        }
+        if (current) __atomic_store_n(&inst->pg_pending[i], 0, __ATOMIC_RELEASE);
+        __atomic_store_n(&inst->pg_done_tail, t + 1, __ATOMIC_RELEASE);
+    }
+    pa_write_end(inst);
+    pa_unlock(inst);
 }

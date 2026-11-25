@@ -1309,10 +1309,43 @@ static int cb_commit(void *blk, uint32_t cap) {
     __atomic_store_n(&h->cap, cap, __ATOMIC_RELEASE);
     return 1;
 }
+/* An automation lane's block: a header page, then up to PA_POINTS_MAX points,
+ * the same reserve-and-commit as a clip's. */
+#define PB_MAGIC            0x50424c4bu
+static size_t pb_total(void) { return g_cb_pg + cb_round(PA_POINTS_MAX * sizeof(pa_point_t)); }
+static void *pb_reserve(void) {
+    cb_layout_init();
+    void *m = mmap(NULL, pb_total(), PROT_NONE, MAP_PRIVATE | MAP_ANON | MAP_NORESERVE, -1, 0);
+    if (m == MAP_FAILED) return NULL;
+    if (mprotect(m, g_cb_pg, PROT_READ | PROT_WRITE) != 0) { munmap(m, pb_total()); return NULL; }
+    cb_hdr_t *h = (cb_hdr_t *)m;
+    h->cap = 0; h->magic = PB_MAGIC; h->bytes = g_cb_pg;
+    __atomic_add_fetch(&g_cb_bytes, g_cb_pg, __ATOMIC_RELAXED);
+    return m;
+}
+/* `cap` points usable; within the song's budget, else 0 and unchanged. */
+static int pb_commit(void *blk, uint32_t cap) {
+    cb_hdr_t *h = (cb_hdr_t *)blk;
+    if (cap <= h->cap) return 1;
+    if (cap > PA_POINTS_MAX) return 0;
+    size_t had = cb_round((size_t)h->cap * sizeof(pa_point_t)), need = cb_round((size_t)cap * sizeof(pa_point_t));
+    size_t add = need - had;
+    size_t cur = __atomic_load_n(&g_cb_bytes, __ATOMIC_RELAXED);
+    do { if (cur + add > CLIP_POOL_BYTES) return 0; }
+    while (!__atomic_compare_exchange_n(&g_cb_bytes, &cur, cur + add, 1, __ATOMIC_RELAXED, __ATOMIC_RELAXED));
+    if (add && mprotect((char *)blk + g_cb_pg + had, add, PROT_READ | PROT_WRITE) != 0) {
+        __atomic_sub_fetch(&g_cb_bytes, add, __ATOMIC_RELAXED);
+        return 0;
+    }
+    h->bytes += add;
+    __atomic_store_n(&h->cap, cap, __ATOMIC_RELEASE);
+    return 1;
+}
 static void cb_free(void *blk) {
     if (!blk) return;
-    __atomic_sub_fetch(&g_cb_bytes, ((cb_hdr_t *)blk)->bytes, __ATOMIC_RELAXED);
-    munmap(blk, g_cb_off[CB_N]);
+    const cb_hdr_t *h = (const cb_hdr_t *)blk;
+    __atomic_sub_fetch(&g_cb_bytes, h->bytes, __ATOMIC_RELAXED);
+    munmap(blk, h->magic == PB_MAGIC ? pb_total() : g_cb_off[CB_N]);
 }
 
 /* A clip onto block `blk` (committed for `cap`): its 256 steps and notes go
@@ -2743,6 +2776,12 @@ typedef struct {
      * keeps committed to the largest grown clip. ub_cap is what is committed. */
     void       *ub_blk[4];                        /* undo_clips[0], [1], redo_clips[0], [1] */
     uint32_t    ub_cap[4];
+    /* Automation lanes that grow: the feeder sees a lane nearly full and makes
+     * (or extends) its block; the SPI thread adopts it under the writer lock. */
+    struct { uint16_t i; uint8_t gen, fresh, ok; uint32_t cap; void *blk; } pg_done[16];
+    uint32_t    pg_done_head, pg_done_tail;
+    uint8_t     pg_gen[PA_MAX_ENTRIES];           /* bumped when a lane is freed */
+    uint8_t     pg_pending[PA_MAX_ENTRIES];       /* the feeder has answered; not adopted yet */
     song_t      song;                             /* Song mode: sections, lengths, loop (seq8_song.c) */
 } seq8_instance_t;
 
@@ -3292,6 +3331,8 @@ static drum_clip_t *dc_ring_take(seq8_instance_t *inst) {
 }
 
 /* ---- clip blocks: the SPI thread asks, the feeder makes, the SPI thread adopts ---- */
+static void pa_grow_service(seq8_instance_t *inst);   /* seq8_param_auto.c: feeder */
+static void pa_grow_apply(seq8_instance_t *inst);     /* ...and the SPI thread */
 
 /* SPI thread: ask for clip (t,c) to hold `cap` steps. It grows a few blocks
  * later (clip_grow_apply). 0 = a bad size or too many requests waiting. */
@@ -3372,6 +3413,7 @@ static void cb_service(seq8_instance_t *inst) {
             __atomic_store_n(&inst->ub_cap[i], want, __ATOMIC_RELEASE);
         }
     }
+    pa_grow_service(inst);
 }
 
 /* SPI thread: snapshot clip `src` into Undo/Redo slot `dst` (slot index
@@ -9595,6 +9637,9 @@ static void destroy_instance(void *instance) {
     { uint32_t k; for (k = inst->dc_ring_tail; k != inst->dc_ring_head; k++) free(inst->dc_ring[k % NUM_TRACKS]); }
     for (uint32_t k = inst->cb_rel_tail; k != inst->cb_rel_head; k++) cb_free(inst->cb_rel[k % CB_REL_RING]);
     for (int k = 0; k < 4; k++) cb_free(inst->ub_blk[k]);    /* the Undo / Redo blocks */
+    for (uint32_t k = inst->pg_done_tail; k != inst->pg_done_head; k++)   /* lane blocks made, not adopted */
+        if (inst->pg_done[k % 16].fresh && inst->pg_done[k % 16].ok) cb_free(inst->pg_done[k % 16].blk);
+    for (int k = 0; k < PA_MAX_ENTRIES; k++) cb_free(inst->pa_entries[k].pblk);
     for (uint32_t k = inst->cb_done_tail; k != inst->cb_done_head; k++)   /* made, never adopted */
         if (inst->cb_done[k % 16].fresh && inst->cb_done[k % 16].ok) cb_free(inst->cb_done[k % 16].blk);
     for (int t = 0; t < NUM_TRACKS; t++)             /* grown clips' outside blocks */
@@ -11451,7 +11496,7 @@ static int pa_export_points(const seq8_track_t *tr, const pa_entry_t *e, int ste
         pts[n].val  = pa_scaled(e, v);
         n++;
     }
-    for (int k = lo; k <= hi && k < PA_ENTRY_POINTS && n < cap; k++) {
+    for (int k = lo; k <= hi && k < (int)e->pcap && n < cap; k++) {
         const uint16_t sv = pa_scaled(e, e->points[k].val);
         if (stepped && n > 0 && pts[n - 1].tick < e->points[k].tick && pts[n - 1].val != sv) {
             pts[n].tick = e->points[k].tick;
@@ -12690,7 +12735,7 @@ static int get_param(void *instance, const char *key, char *out, int out_len) {
                      * the AUTOMATION bank shows it on. */
                     const uint32_t etps = pa_lane_step(tr, e, tps);
                     memset(mask, '0', SEQ_STEPS);
-                    for (int k = 0; k < (int)e->count && k < PA_ENTRY_POINTS; k++) {
+                    for (int k = 0; k < (int)e->count && k < (int)e->pcap; k++) {
                         uint32_t s = (uint32_t)e->points[k].tick / etps;
                         if (s >= SEQ_STEPS) continue;
                         mask[s] = '1';
@@ -13634,6 +13679,7 @@ static void render_block_audio(void *instance, int16_t *out_lr, int frames) {
     if (instance && ((seq8_instance_t *)instance)->offline) au_offline_pump((seq8_instance_t *)instance);
     if (instance) lane_pool_pump((seq8_instance_t *)instance);   /* offline / tests only: no feeder */
     if (instance) clip_grow_apply((seq8_instance_t *)instance);   /* blocks the feeder made */
+    if (instance) pa_grow_apply((seq8_instance_t *)instance);     /* ...for automation lanes */
     if (instance) song_job_step((seq8_instance_t *)instance);
     render_block(instance, out_lr, frames);
     if (instance) au_render((seq8_instance_t *)instance, frames);

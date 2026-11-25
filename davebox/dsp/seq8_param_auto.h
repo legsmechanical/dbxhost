@@ -35,7 +35,8 @@
 /* The furthest tick a lane can hold: well past the longest clip (16,384
  * steps at 384 ticks a step), and safe to add a span to without wrapping. */
 #define PA_TICK_MAX        0x7FFFFFFFu
-#define PA_ENTRY_POINTS    512   /* points per entry: 16 bars at 1/32, or a dense recorded sweep */
+#define PA_ENTRY_POINTS    512   /* points a lane holds in itself */
+#define PA_POINTS_MAX      (PA_ENTRY_POINTS * 64)   /* ...and grown (a long song region), at most */   /* points per entry: 16 bars at 1/32, or a dense recorded sweep */
 #define PA_MAX_TARGETS      64   /* distinct parameters automated anywhere in the project */
 #define PA_TARGET_LEN       64   /* "<slot>:<comp>:<key>" — longest real target seen is 37 (a JV-880 nvram key) */
 #define PA_SHAPE_MAX_SAMPLES 1024 /* tN_cC_pa_shape_<n>: the most samples a lane's shape may ask for */
@@ -239,7 +240,14 @@ typedef struct {
      * with the scale as an optional 4th token of pa_scale. Stored as centre+1
      * so a zeroed entry — every fresh one, every v1 file — reads as UNIPOLAR. */
     uint16_t scale_ctr1;
-    pa_point_t points[PA_ENTRY_POINTS];
+    /* The points: the lane's own (pts_inl), or its block once it has grown
+     * past PA_ENTRY_POINTS (pblk, made by the feeder; pcap points usable).
+     * Never copy a lane with = or memcpy: pa_entry_copy keeps each lane's
+     * points in its own storage. */
+    pa_point_t *points;
+    void      *pblk;
+    uint32_t   pcap;
+    pa_point_t pts_inl[PA_ENTRY_POINTS];
 } pa_entry_t;
 
 /* A lane the user can see: it has points, or it was cleared and kept. */

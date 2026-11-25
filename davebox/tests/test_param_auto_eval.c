@@ -23,6 +23,7 @@ static pa_entry_t *lane(uint8_t flags) {
     static int next = 0;
     pa_entry_t *e = &pool[next++ % 16];
     memset(e, 0, sizeof(*e));
+    pa_entry_inline(e);
     e->used = 1; e->flags = (uint8_t)(PA_FLAG_ACTIVE | flags);
     return e;
 }
@@ -41,6 +42,7 @@ static uint16_t before_(const pa_entry_t *e, uint32_t t, uint32_t ws, uint32_t w
 int main(void) {
     pa_entry_t e;
     memset(&e, 0, sizeof(e));
+    pa_entry_inline(&e);
     e.used = 1; e.flags = PA_FLAG_ACTIVE;
 
     /* An entry with no points defines nothing — the parameter is simply not
@@ -166,7 +168,7 @@ int main(void) {
         /* Which window: the clip's loop for a plain lane, the lane's OWN window
          * when it has a Loop or a Rate — what pa_entry_tick wraps inside. */
         uint32_t ws = 9, wl = 9;
-        pa_entry_t k; memset(&k, 0, sizeof(k)); k.used = 1;
+        pa_entry_t k; memset(&k, 0, sizeof(k)); pa_entry_inline(&k); k.used = 1;
         pa_entry_window(&k, 96, 384, &ws, &wl);
         HX_ASSERT(ws == 96 && wl == 384, "plain lane: the clip's loop window (start 96, 384 long)");
         k.loop_len = 48; k.loop_off = 0;
@@ -219,7 +221,7 @@ int main(void) {
     /* The loop window: absent in v1 (every entry follows its clip), but the
      * evaluator already honours it, so restoring per-parameter polymetric
      * automation later is UI work rather than a storage or playback change. */
-    { pa_entry_t w; memset(&w, 0, sizeof(w)); w.used = 1; w.flags = PA_FLAG_ACTIVE;
+    { pa_entry_t w; memset(&w, 0, sizeof(w)); pa_entry_inline(&w); w.used = 1; w.flags = PA_FLAG_ACTIVE;
       HX_ASSERT(pa_entry_tick(&w, 500, 384, 0) == 500, "loop_len 0 means follow the clip");
       w.loop_len = 96;
       HX_ASSERT(pa_entry_tick(&w, 100, 384, 0) == 4,   "a shorter window wraps inside itself");
@@ -232,7 +234,7 @@ int main(void) {
      * two, /16 (1) to x16 (9). The lane clock is the clip clock scaled, the
      * window in lane ticks — so a slow lane spans several clip cycles (the
      * cycle count is what carries it past the wrapped clip tick). */
-    { pa_entry_t w; memset(&w, 0, sizeof(w)); w.used = 1; w.flags = PA_FLAG_ACTIVE;
+    { pa_entry_t w; memset(&w, 0, sizeof(w)); pa_entry_inline(&w); w.used = 1; w.flags = PA_FLAG_ACTIVE;
       w.resolution = 5;
       HX_ASSERT(pa_entry_tick(&w, 100, 384, 0) == 100, "x1 with no window is the clip tick");
       HX_ASSERT(pa_entry_tick(&w, 100, 384, 3) == 100, "…on every cycle");

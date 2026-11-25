@@ -58,7 +58,7 @@ static int listed_scale(hx_t *h) {
 int main(void) {
     /* ---- the arithmetic, on an entry ---------------------------------- */
     {
-        pa_entry_t e; memset(&e, 0, sizeof(e));
+        pa_entry_t e; memset(&e, 0, sizeof(e)); pa_entry_inline(&e);
         HX_ASSERT(pa_scale_pct(&e) == 100, "a zeroed entry is 100 %% — the v1 layout is the identity");
         HX_ASSERT(pa_scaled(&e, 0) == 0 && pa_scaled(&e, 8191) == 8191 && pa_scaled(&e, PA_VAL_MAX) == PA_VAL_MAX,
                   "100 %% is bit-identical");
