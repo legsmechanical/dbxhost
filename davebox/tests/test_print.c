@@ -330,11 +330,35 @@ int main(void) {
         hx_destroy(h);
     }
 
+    /* ---- a lane at /2 over a printed Backward clip: the pattern covers its period ---- */
+    for (int pass = 0; pass < 2; pass++) {
+        hx_t *h = hx_create(NULL);
+        seq8_instance_t *inst = (seq8_instance_t *)h->inst;
+        HX_NO_LEAD(h);
+        clip_t *cl = &inst->tracks[1].clips[0];
+        hx_set_param(h, "t1_c0_step_0_toggle", "60 100");
+        cl->length = 6;
+        cl->playback_dir = 1;
+        hx_set_param(h, "t1_pa_set", "0 cc:21 0 1000");
+        hx_set_param(h, "t1_pa_set", "0 cc:21 70 15000");
+        hx_set_param(h, "t1_pa_set", "0 cc:21 143 4000");
+        pa_entry_t *e = lane(inst, 1, 0, "cc:21");
+        HX_ASSERT(e, "control: the lane");
+        e->resolution = (uint16_t)(PA_RATE_UNITY - 1);      /* half speed: two passes of the clip per lane pass */
+        place(h, pass == 0, 60, 0, 1);
+        if (pass == 0) { play(h, 60, g_a, &g_an); hx_destroy(h); continue; }
+        const clip_t *pc = &inst->tracks[1].clips[CLIP_HID0 + inst->song.rg[1][0].row];
+        HX_ASSERT(pc->playback_dir == 0 && pc->length == 12, "printed over the lane's period: two passes of 6");
+        play(h, 60, g_b, &g_bn);
+        HX_ASSERT(cmp_cc(21, ST(60) - 1, 1) == 0, "...and the lane plays the same values");
+        hx_destroy(h);
+    }
+
     int f = fuzz_print(1, 160);
     HX_ASSERT(f == 0, "fuzz: every printed placement plays its clip's notes exactly");
     f = fuzz_print_lanes(1, 80);
     HX_ASSERT(f == 0, "fuzz: an automation lane over a printed clip plays the same values");
     printf("PASS: print on assignment (no print when nothing breaks, Iter 1:2 pattern, scene, cut at 64, "
-           "edit mid-print, deleted mid-print, Unroll behind a print; fuzz: 160 clips, 80 lanes)\n");
+           "edit mid-print, deleted mid-print, Unroll behind a print, a /2 lane's period; fuzz: 160 clips, 80 lanes)\n");
     return 0;
 }
