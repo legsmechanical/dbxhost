@@ -90,11 +90,7 @@ static void pa_entry_drop_block(seq8_instance_t *inst, pa_entry_t *e) {
     const int i = (int)(e - inst->pa_entries);
     if (i >= 0 && i < PA_MAX_ENTRIES) { inst->pg_gen[i]++; inst->pg_pending[i] = 0; }
     if (!e->pblk) return;
-    uint32_t h = inst->cb_rel_head;
-    if (h - __atomic_load_n(&inst->cb_rel_tail, __ATOMIC_ACQUIRE) < CB_REL_RING) {
-        inst->cb_rel[h % CB_REL_RING] = e->pblk;
-        __atomic_store_n(&inst->cb_rel_head, h + 1, __ATOMIC_RELEASE);
-    }
+    cb_rel_push(inst, e->pblk);           /* the ring holds every block there can be */
     pa_entry_inline(e);
 }
 /* NOT the SPI thread (a load): grow lane e to hold `cap` points now. */
@@ -3178,10 +3174,7 @@ static void pa_grow_apply(seq8_instance_t *inst) {
         pa_entry_t *e = &inst->pa_entries[i];
         const int current = inst->pg_done[t % 16].gen == inst->pg_gen[i] && e->used;
         if (ok && fresh && !(current && !e->pblk)) {      /* not adopted: give it back first */
-            uint32_t h = inst->cb_rel_head;
-            if (h - __atomic_load_n(&inst->cb_rel_tail, __ATOMIC_ACQUIRE) >= CB_REL_RING) break;
-            inst->cb_rel[h % CB_REL_RING] = b;
-            __atomic_store_n(&inst->cb_rel_head, h + 1, __ATOMIC_RELEASE);
+            if (!cb_rel_push(inst, b)) break;
         } else if (ok && fresh) {
             pa_point_t *np = (pa_point_t *)((char *)b + g_cb_pg);
             memcpy(np, e->points, (size_t)e->count * sizeof(pa_point_t));

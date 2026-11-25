@@ -1092,6 +1092,9 @@ typedef struct {
  * grown and the song says it is full. (A max-length clip commits ~1.2 MB.) */
 #define CLIP_POOL_BYTES     ((size_t)96 << 20)
 #define CB_REL_RING         1024              /* >= every clip slot (8 x 81): a release is never refused */
+/* A block let go is unmapped this many feeder passes later (~100 ms), not at
+ * once: the remote-UI snapshot reads clips on a host thread of its own. */
+#define CB_GRACE_PASSES     25
 static size_t g_cb_off[CB_N + 1];    /* region byte offsets; [CB_N] = the whole range */
 static size_t g_cb_pg;               /* the page size, read once */
 static size_t g_cb_bytes;            /* committed by all blocks (atomic) */
@@ -1169,6 +1172,41 @@ static inline void clip_bind(clip_t *cl) {
     cl->step_xsemi       = (uint8_t *)(b + g_cb_off[CB_XSEMI]);
     cl->step_xstart      = (uint8_t *)(b + g_cb_off[CB_XSTART]);
     cl->step_xlen        = (uint8_t *)(b + g_cb_off[CB_XLEN]);
+}
+
+/* A clip's storage as one read sees it: everything from ONE read of `ext`,
+ * so a reader on another thread (the save worker) never mixes a block's
+ * size with the grid's arrays when the SPI thread grows or lets go of the
+ * clip mid-read. The block cannot be freed under the save worker: the feeder
+ * frees blocks, on the same thread, between passes. */
+typedef struct {
+    uint16_t cap, ncap;
+    const note_t *notes;
+    const uint8_t *iter, *rnd, *ratch, *xrev, *xsemi, *xstart, *xlen;
+} clip_view_t;
+static void clip_view(const clip_t *cl, clip_view_t *v) {
+    const char *b = (const char *)__atomic_load_n(&cl->ext, __ATOMIC_ACQUIRE);
+    if (!b) {
+        const clip_grid_t *g = &cl->grid;
+        v->cap = SEQ_STEPS; v->ncap = MAX_NOTES_PER_CLIP; v->notes = g->notes;
+        v->iter = g->step_iter; v->rnd = g->step_random; v->ratch = g->step_ratchet;
+        v->xrev = g->step_xrev; v->xsemi = g->step_xsemi; v->xstart = g->step_xstart; v->xlen = g->step_xlen;
+        return;
+    }
+    uint32_t cap = __atomic_load_n(&cl->cap, __ATOMIC_ACQUIRE);
+    const uint32_t have = __atomic_load_n(&((const cb_hdr_t *)b)->cap, __ATOMIC_ACQUIRE);
+    if (cap > have) cap = have;                     /* never past what is committed */
+    cap = cap / SEQ_STEPS * SEQ_STEPS;
+    if (cap < SEQ_STEPS) cap = SEQ_STEPS;
+    v->cap = (uint16_t)cap; v->ncap = (uint16_t)CLIP_NOTE_CAP(cap);
+    v->notes  = (const note_t *)(b + g_cb_off[CB_NOTES]);
+    v->iter   = (const uint8_t *)(b + g_cb_off[CB_ITER]);
+    v->rnd    = (const uint8_t *)(b + g_cb_off[CB_RAND]);
+    v->ratch  = (const uint8_t *)(b + g_cb_off[CB_RATCH]);
+    v->xrev   = (const uint8_t *)(b + g_cb_off[CB_XREV]);
+    v->xsemi  = (const uint8_t *)(b + g_cb_off[CB_XSEMI]);
+    v->xstart = (const uint8_t *)(b + g_cb_off[CB_XSTART]);
+    v->xlen   = (const uint8_t *)(b + g_cb_off[CB_XLEN]);
 }
 
 /* Is the clip's every array pointing into its own storage? */
@@ -1305,7 +1343,7 @@ static int cb_commit(void *blk, uint32_t cap) {
         memset(vel + h->cap, SEQ_VEL, cap - h->cap);
         for (uint32_t s = h->cap; s < cap; s++) gate[s] = GATE_TICKS;
     }
-    h->bytes += add;                    /* g_cb_bytes was reserved above */
+    __atomic_add_fetch(&h->bytes, add, __ATOMIC_ACQ_REL);   /* g_cb_bytes was reserved above */
     __atomic_store_n(&h->cap, cap, __ATOMIC_RELEASE);
     return 1;
 }
@@ -1337,14 +1375,14 @@ static int pb_commit(void *blk, uint32_t cap) {
         __atomic_sub_fetch(&g_cb_bytes, add, __ATOMIC_RELAXED);
         return 0;
     }
-    h->bytes += add;
+    __atomic_add_fetch(&h->bytes, add, __ATOMIC_ACQ_REL);
     __atomic_store_n(&h->cap, cap, __ATOMIC_RELEASE);
     return 1;
 }
 static void cb_free(void *blk) {
     if (!blk) return;
     const cb_hdr_t *h = (const cb_hdr_t *)blk;
-    __atomic_sub_fetch(&g_cb_bytes, h->bytes, __ATOMIC_RELAXED);
+    __atomic_sub_fetch(&g_cb_bytes, __atomic_load_n(&h->bytes, __ATOMIC_ACQUIRE), __ATOMIC_RELAXED);
     munmap(blk, h->magic == PB_MAGIC ? pb_total() : g_cb_off[CB_N]);
 }
 
@@ -2769,6 +2807,8 @@ typedef struct {
                                                    * an answer asked for before is dropped */
     uint32_t    cb_done_head, cb_done_tail;
     void       *cb_rel[CB_REL_RING];             /* every clip slot can wait here at once */
+    uint32_t    cb_rel_at[CB_REL_RING];          /* the feeder pass it was queued at (the grace) */
+    uint32_t    cb_pass;                          /* feeder passes, for the grace before unmapping */
     uint32_t    cb_rel_head, cb_rel_tail;
     uint8_t     cb_full;                          /* a growth was refused: the song is full */
     /* Undo / Redo for grown clips: the first two Undo and Redo slots (the
@@ -3354,16 +3394,30 @@ static int clip_grow_request(seq8_instance_t *inst, int t, int c, uint32_t cap) 
  * the block queued for the feeder to free. A growth asked for before is not
  * wanted now, grown or not (its answer is dropped). 0 = the queue is full
  * (it is sized so that cannot happen; the clip would stay grown). */
+/* SPI thread: queue a block let go for the feeder to unmap (after the grace).
+ * Its bytes go back to the budget NOW, so a load that lets old blocks go and
+ * takes new ones at once is never refused for the old project's. 0 = full. */
+static int cb_rel_push(seq8_instance_t *inst, void *blk) {
+    if (!blk) return 1;
+    uint32_t h = inst->cb_rel_head;
+    if (h - __atomic_load_n(&inst->cb_rel_tail, __ATOMIC_ACQUIRE) >= CB_REL_RING) return 0;
+    cb_hdr_t *hd = (cb_hdr_t *)blk;
+    /* exchange: the feeder may be adding to it (a commit for a stale request) */
+    __atomic_sub_fetch(&g_cb_bytes, __atomic_exchange_n(&hd->bytes, 0, __ATOMIC_ACQ_REL), __ATOMIC_RELAXED);
+    inst->cb_rel[h % CB_REL_RING] = blk;
+    inst->cb_rel_at[h % CB_REL_RING] = __atomic_load_n(&inst->cb_pass, __ATOMIC_ACQUIRE);
+    __atomic_store_n(&inst->cb_rel_head, h + 1, __ATOMIC_RELEASE);
+    return 1;
+}
+
 static void undo_blocks_drop(seq8_instance_t *inst);
 static int clip_release_request(seq8_instance_t *inst, int t, int c) {
     if (t < 0 || t >= NUM_TRACKS || !clip_idx_ok(c)) return 0;
     clip_t *cl = &inst->tracks[t].clips[c];
     inst->cb_gen[t][c]++;
     if (!cl->ext) return 1;
-    uint32_t h = inst->cb_rel_head;
-    if (h - __atomic_load_n(&inst->cb_rel_tail, __ATOMIC_ACQUIRE) >= CB_REL_RING) return 0;
-    inst->cb_rel[h % CB_REL_RING] = clip_leave_block(cl);
-    __atomic_store_n(&inst->cb_rel_head, h + 1, __ATOMIC_RELEASE);
+    if (inst->cb_rel_head - __atomic_load_n(&inst->cb_rel_tail, __ATOMIC_ACQUIRE) >= CB_REL_RING) return 0;
+    cb_rel_push(inst, clip_leave_block(cl));
     {   /* the last grown clip gone: the Undo blocks can go too */
         int any = 0;
         for (int tt = 0; tt < NUM_TRACKS && !any; tt++)
@@ -3379,9 +3433,11 @@ static int clip_release_request(seq8_instance_t *inst, int t, int c) {
  * `ext` is read once: if the SPI thread lets it go meanwhile, the answer
  * names a block the clip no longer has and is dropped (clip_grow_apply). */
 static void cb_service(seq8_instance_t *inst) {
+    const uint32_t pass = __atomic_add_fetch(&inst->cb_pass, 1, __ATOMIC_ACQ_REL);
     for (;;) {
         uint32_t t = inst->cb_rel_tail;
         if (t == __atomic_load_n(&inst->cb_rel_head, __ATOMIC_ACQUIRE)) break;
+        if (pass - inst->cb_rel_at[t % CB_REL_RING] < CB_GRACE_PASSES) break;   /* in order: the rest are newer */
         cb_free(inst->cb_rel[t % CB_REL_RING]);
         __atomic_store_n(&inst->cb_rel_tail, t + 1, __ATOMIC_RELEASE);
     }
@@ -3502,10 +3558,7 @@ static void clip_grow_apply(seq8_instance_t *inst) {
         if (ok && fresh && !(current && !cl->ext && hid_row_inited(inst, c) && cap > SEQ_STEPS)) {
             /* not adopted: give the block back — the answer stays until there
              * is room, so the block is never lost */
-            uint32_t h = inst->cb_rel_head;
-            if (h - __atomic_load_n(&inst->cb_rel_tail, __ATOMIC_ACQUIRE) >= CB_REL_RING) break;
-            inst->cb_rel[h % CB_REL_RING] = blk;
-            __atomic_store_n(&inst->cb_rel_head, h + 1, __ATOMIC_RELEASE);
+            if (!cb_rel_push(inst, blk)) break;
             /* the clip grew from an earlier answer: ask again for this size */
             if (current && cl->ext && cap > cl->cap) clip_grow_request(inst, tr, c, cap);
             __atomic_store_n(&inst->cb_done_tail, t + 1, __ATOMIC_RELEASE);

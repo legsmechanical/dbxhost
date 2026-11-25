@@ -95,10 +95,13 @@ int main(void) {
         clip_t *x = &inst->tracks[0].clips[1];
         HX_ASSERT(x->ext, "control: track 1 clip 2 grew");
         const size_t before = committed();
+        const uint32_t queued = inst->cb_rel_head;
         HX_ASSERT(clip_release_request(inst, 0, 1) && !x->ext && clip_bound_ok(x), "let go: back on its grid at once");
-        HX_ASSERT(committed() == before, "control: freed by the feeder, not here");
+        HX_ASSERT(committed() < before, "its bytes are back in the budget at once (a load can reuse them)");
         hx_render(h, 1);
-        HX_ASSERT(committed() < before, "freed on the feeder's next pass");
+        HX_ASSERT(inst->cb_rel_tail <= queued, "...but the block is not unmapped yet (a snapshot thread may read it)");
+        hx_render(h, CB_GRACE_PASSES + 1);
+        HX_ASSERT(inst->cb_rel_tail > queued, "unmapped after the grace");
     }
     for (int t = 0; t < NUM_TRACKS; t++)              /* the rest; a full queue says so and waits */
         for (int c = 1; c < NUM_CLIPS; c++) {
@@ -163,7 +166,7 @@ int main(void) {
         HX_ASSERT(!cl->ext && cl->cap == SEQ_STEPS && clip_bound_ok(cl), "an answer for a block let go is dropped");
     }
     clip_release_request(inst, 1, 0);
-    hx_render(h, 2);
+    hx_render(h, CB_GRACE_PASSES + 2);
     HX_ASSERT(committed() == base, "everything given back: the committed total is where it began");
     hx_destroy(h);
 

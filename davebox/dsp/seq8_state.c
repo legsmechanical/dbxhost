@@ -571,10 +571,11 @@ static void seq8_serialize_body(seq8_instance_t *inst, FILE *fp, int off_thread)
             /* A phrase preview holding this clip saves the ORIGINAL. */
             const clip_t *cl = aud_saved_clip(inst, t, c, 0xFF, &inst->tracks[t].clips[c]);
             /* A grown clip (a long song region): its size first, so a load
-             * makes room before it reads the rest. Read once: the save
-             * worker reads a clip the SPI thread may be growing. */
-            const uint16_t cl_cap = __atomic_load_n(&cl->cap, __ATOMIC_ACQUIRE) > SEQ_STEPS
-                                    ? __atomic_load_n(&cl->cap, __ATOMIC_ACQUIRE) : (uint16_t)SEQ_STEPS;
+             * makes room before it reads the rest. Its storage read ONCE (the
+             * save worker reads a clip the SPI thread may grow or let go). */
+            clip_view_t cv;
+            clip_view(cl, &cv);
+            const uint16_t cl_cap = cv.cap;
             if (cl_cap > SEQ_STEPS) fprintf(fp, ",\"t%dc%d_cap\":%d", t, c, (int)cl_cap);
             fprintf(fp, ",\"t%dc%d_len\":%d", t, c, (int)cl->length);
             if (cl->loop_start != 0)
@@ -687,12 +688,13 @@ static void seq8_serialize_body(seq8_instance_t *inst, FILE *fp, int off_thread)
                 if (p2->rmx_bdep != 100) fprintf(fp, ",\"t%dc%d_rxbd\":%d", t, c, (int)p2->rmx_bdep);
             }
             /* note list: "tick:pitch:vel:gate;" for each active note */
-            const uint16_t saved_nc = clip_saved_note_count(cl);
+            uint16_t saved_nc = clip_saved_note_count(cl);
+            if (saved_nc > cv.ncap) saved_nc = cv.ncap;   /* bounded by the storage read above */
             if (saved_nc > 0) {
                 uint16_t ni;
                 int wrote = 0;
                 for (ni = 0; ni < saved_nc; ni++) {
-                    const note_t *n = &cl->notes[ni];
+                    const note_t *n = &cv.notes[ni];
                     if (!n->active) continue;
                     if (!wrote) {
                         fprintf(fp, ",\"t%dc%d_n\":\"", t, c);
@@ -713,19 +715,19 @@ static void seq8_serialize_body(seq8_instance_t *inst, FILE *fp, int off_thread)
             {
                 char k[24];
                 snprintf(k, sizeof(k), "t%dc%d_si", t, c);
-                write_step_hex_arr(fp, k, cl->step_iter,    cl_cap);
+                write_step_hex_arr(fp, k, cv.iter,    cl_cap);
                 snprintf(k, sizeof(k), "t%dc%d_sr", t, c);
-                write_step_hex_arr(fp, k, cl->step_random,  cl_cap);
+                write_step_hex_arr(fp, k, cv.rnd,  cl_cap);
                 snprintf(k, sizeof(k), "t%dc%d_sx", t, c);
-                write_step_hex_arr(fp, k, cl->step_ratchet, cl_cap);
+                write_step_hex_arr(fp, k, cv.ratch, cl_cap);
                 snprintf(k, sizeof(k), "t%dc%d_sxr", t, c);
-                write_step_hex_arr(fp, k, cl->step_xrev,  cl_cap);
+                write_step_hex_arr(fp, k, cv.xrev,  cl_cap);
                 snprintf(k, sizeof(k), "t%dc%d_sxs", t, c);
-                write_step_hex_arr(fp, k, cl->step_xsemi, cl_cap);
+                write_step_hex_arr(fp, k, cv.xsemi, cl_cap);
                 snprintf(k, sizeof(k), "t%dc%d_sxa", t, c);
-                write_step_hex_arr(fp, k, cl->step_xstart, cl_cap);
+                write_step_hex_arr(fp, k, cv.xstart, cl_cap);
                 snprintf(k, sizeof(k), "t%dc%d_sxl", t, c);
-                write_step_hex_arr(fp, k, cl->step_xlen, cl_cap);
+                write_step_hex_arr(fp, k, cv.xlen, cl_cap);
             }
         }
     }
@@ -1554,10 +1556,18 @@ static void seq8_load_state(seq8_instance_t *inst) {
                 int want = json_get_int(buf, key, SEQ_STEPS);
                 want = want / SEQ_STEPS * SEQ_STEPS;
                 if (want > CLIP_CAP_MAX) want = CLIP_CAP_MAX;
+                /* a song row's clip only where this track has a region on it */
+                if (c >= CLIP_HID0 && !(song_track_rows(&inst->song, t) & (1ull << (c - CLIP_HID0))))
+                    want = SEQ_STEPS;
                 if (want <= SEQ_STEPS) { if (cl->ext) clip_release_request(inst, t, c); }
                 else if (want != (int)cl->cap) {
                     clip_release_request(inst, t, c);
-                    if (!clip_grow(cl, (uint32_t)want)) inst->cb_full = 1;
+                    if (!clip_grow(cl, (uint32_t)want)) {
+                        /* loaded cut to 256 steps: saving it would lose the rest */
+                        inst->cb_full = 1;
+                        inst->awaiting_select = 1;
+                        seq8_ilog(inst, "LOAD: a long clip did not fit the song's memory; saving stays off");
+                    }
                 }
             }
 

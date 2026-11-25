@@ -291,8 +291,12 @@ static int sp_globals_state(sp_ctx_t *cx) {
                     tr2->drum_lane_pfx[_rl].slot    = tr2->pfx.slot;
                     tr2->drum_lane_pfx[_rl].midi_to = 0;
                 } }
-                for (c2 = 0; c2 < NUM_CLIPS; c2++)
+                for (c2 = 0; c2 < NUM_CLIPS; c2++) {
+                    clip_release_request(inst, t2, c2);   /* a grown clip's block goes back */
                     clip_init(&tr2->clips[c2]);
+                }
+                for (c2 = 0; c2 < CLIP_SLOTS; c2++)      /* growth asked for by the old project: not wanted */
+                    inst->cb_gen[t2][c2]++;
                 /* AT automation isn't part of clip_t — reset it explicitly so
                  * points don't accumulate (the loader appends) across set
                  * switches. */

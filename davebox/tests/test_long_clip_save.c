@@ -97,7 +97,48 @@ int main(void) {
         song_load_blob(inst, small2);                  /* no reset first */
         HX_ASSERT(!x->ext && x->cap == SEQ_STEPS && clip_bound_ok(x), "a load where the clip is 256 steps shrinks it");
     }
+    /* the real state_load (a new project: no file) lets a grown Session clip go */
+    {
+        clip_t *x = &inst->tracks[3].clips[1];
+        HX_ASSERT(clip_grow(x, 4096), "control: grown");
+        hx_set_param(h, "state_load", "0b0b0b0b-0000-4000-8000-00000000c0de");
+        hx_render(h, 1);
+        HX_ASSERT(!x->ext && x->cap == SEQ_STEPS && clip_bound_ok(x), "a new project: the grown clip is back on its grid");
+        static char fresh[1 << 16];
+        song_save_blob(inst, fresh);
+        HX_ASSERT(!strstr(fresh, "_cap\""), "...and the new project saves no size key");
+    }
     hx_destroy(h);
+
+    /* reloading a project whose regions take more than half the budget: every one grows */
+    {
+        static char big[1 << 22];
+        h = hx_create(NULL);
+        inst = (seq8_instance_t *)h->inst;
+        const int rows = 50;                       /* ~1.1 MB each: ~57 MB of the 96 */
+        for (int r = 0; r < rows; r++) hid_row_ensure(inst, r);
+        for (int r = 0; r < rows; r++)
+            inst->song.rg[r % NUM_TRACKS][r / NUM_TRACKS] = (song_rg_t){ .start = (uint32_t)(r / NUM_TRACKS) * 1024u,
+                                                                          .len = 1024, .row = (uint8_t)r, .loop = 0 };
+        for (int t = 0; t < NUM_TRACKS; t++) inst->song.rg_n[t] = (uint8_t)((rows - t + NUM_TRACKS - 1) / NUM_TRACKS);
+        int grown = 0;
+        for (int r = 0; r < rows; r++) {
+            clip_t *x = &inst->tracks[r % NUM_TRACKS].clips[CLIP_HID0 + r];
+            if (clip_grow(x, CLIP_CAP_MAX)) { grown++; x->length = CLIP_CAP_MAX; clip_insert_note(x, 16000u * x->ticks_per_step, 6, 60, 100); }
+        }
+        HX_ASSERT(grown == rows, "control: all 50 grown");
+        song_save_blob(inst, big);
+        song_reset(inst);                          /* a reload: the old rows let go first */
+        song_load_blob(inst, big);
+        int back = 0;
+        for (int r = 0; r < rows; r++) {
+            const clip_t *x = &inst->tracks[r % NUM_TRACKS].clips[CLIP_HID0 + r];
+            if (x->ext && x->cap == CLIP_CAP_MAX && x->note_count == 1) back++;
+        }
+        if (getenv("LS_DUMP")) printf("back=%d await=%d full=%d bytes=%zu rgn0=%d\n", back, inst->awaiting_select, inst->cb_full, g_cb_bytes, inst->song.rg_n[0]);
+        HX_ASSERT(back == rows && !inst->awaiting_select, "reloaded: every region grown again, saving still on");
+        hx_destroy(h);
+    }
     printf("PASS: long clip save (size, window, notes past 256 / 512, conditions, a song row's clip; "
            "no size key at 256; a smaller project shrinks it back)\n");
     return 0;
