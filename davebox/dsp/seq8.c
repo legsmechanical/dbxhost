@@ -3449,6 +3449,7 @@ static int clip_release_request(seq8_instance_t *inst, int t, int c) {
     if (t < 0 || t >= NUM_TRACKS || !clip_idx_ok(c)) return 0;
     clip_t *cl = &inst->tracks[t].clips[c];
     inst->cb_gen[t][c]++;
+    inst->cb_refused[t][c] = 0;          /* a refusal was for what the slot held: it holds nothing now */
     if (!cl->ext) return 1;
     if (inst->cb_rel_head - __atomic_load_n(&inst->cb_rel_tail, __ATOMIC_ACQUIRE) >= CB_REL_RING) return 0;
     cb_rel_push(inst, clip_leave_block(cl));

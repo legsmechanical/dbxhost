@@ -896,6 +896,7 @@ static pa_entry_t *pa_evict_zombie(seq8_instance_t *inst, int keep) {
         pa_entry_t *e = &inst->pa_entries[i];
         if (!e->used || e->count || (e->flags & PA_FLAG_KEEP)) continue;   /* a kept lane is not a zombie */
         if (__atomic_load_n(&e->release, __ATOMIC_ACQUIRE)) continue;   /* rest not yet re-asserted */
+        if (inst->pg_want[i]) continue;      /* empty because a copy is growing it, not abandoned */
         if (pa_target_in_hand(inst, e->target)) continue;
         int zt = e->target;
         pa_entry_free(inst, e);
@@ -1116,6 +1117,7 @@ static void pa_copy_clip(seq8_instance_t *inst, int st, int sc, int dt, int dc) 
         }
         if (!keep) pa_entry_free(inst, d);
     }
+    pa_targets_gc(inst);                             /* the freed lanes' names: room for the copy's */
     for (int i = 0; i < PA_MAX_ENTRIES; i++) {
         pa_entry_t *e = &inst->pa_entries[i];
         if (!e->used || e->track != st || e->clip != sc) continue;
@@ -1147,11 +1149,12 @@ static void pa_move_clip(seq8_instance_t *inst, int st, int sc, int dt, int dc) 
     pa_copy_clip(inst, st, sc, dt, dc);
     pa_lock(inst);
     pa_write_begin(inst);
-    for (int i = 0; i < PA_MAX_ENTRIES; i++) {   /* the source's lanes go — but one that was not copied stays */
+    /* The source's lanes go, copied or not: the callers empty the source clip,
+     * and a lane left behind would play under whatever is written there next.
+     * (A clip with a lane too long to copy is refused before it gets here.) */
+    for (int i = 0; i < PA_MAX_ENTRIES; i++) {
         pa_entry_t *e = &inst->pa_entries[i];
-        if (!e->used || e->track != st || e->clip != sc) continue;
-        const pa_entry_t *n = pa_find(inst, dt, dc, pa_target_retrack(inst, e->target, st, dt));
-        if (n && n->count == e->count) pa_entry_free(inst, e);
+        if (e->used && e->track == st && e->clip == sc) pa_entry_free(inst, e);
     }
     pa_targets_gc(inst);
     pa_write_end(inst);
@@ -3258,7 +3261,11 @@ static void pa_grow_service(seq8_instance_t *inst) {
         const uint32_t pc = __atomic_load_n(&e->pcap, __ATOMIC_ACQUIRE);
         const uint32_t need = __atomic_load_n(&inst->pg_want[i], __ATOMIC_ACQUIRE);   /* a copy waiting on it */
         if (!pc || pc >= PA_POINTS_MAX || (cnt * 4 < pc * 3 && need <= pc)) continue;
-        if (!cb_retry_ok(&g_memo_lane)) return;   /* the budget refused lately and nothing was freed */
+        /* A copy waiting on this lane is always answered (once): the memo of a
+         * larger refusal elsewhere must not leave it waiting forever. Growth
+         * as a lane fills is not retried while the budget refused lately. */
+        if (need > pc) { if (__atomic_load_n(&inst->pg_refused[i], __ATOMIC_ACQUIRE)) continue; }
+        else if (!cb_retry_ok(&g_memo_lane)) continue;
         uint32_t dh = inst->pg_done_head;
         if (dh - __atomic_load_n(&inst->pg_done_tail, __ATOMIC_ACQUIRE) >= 16) return;
         uint32_t want = pc * 2;

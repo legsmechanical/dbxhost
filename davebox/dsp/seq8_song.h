@@ -70,6 +70,7 @@ typedef struct {
     uint8_t  t, src, loop, kind;   /* src: the clip slot copied */
     uint32_t start, len, off;
     uint8_t  row, row_set;         /* PLACE: the row it took, kept while a copy waits for memory */
+    uint32_t cost;                 /* bytes of the song's budget promised to its copy (song_t.promised) */
 } song_job_t;
 
 typedef struct {
@@ -113,6 +114,13 @@ typedef struct {
     /* rows a placement or a move is about to give a region that is not in the
      * store yet: a split made meanwhile must not take them (bit row, per track) */
     uint64_t       hold[SONG_TRACKS];
+    /* rows let go of while a copy OUT of them still waits for memory: kept
+     * (and held) until that copy is made, then released (song_rel_after) */
+    uint64_t       rel_after[SONG_TRACKS];
+    /* bytes queued jobs will take when their copies are made: an edit checks
+     * the budget against them too, so two edits cannot both pass and the
+     * second half-apply */
+    size_t         promised;
     /* region copies */
     song_job_t     job[SONG_JOBS];
     uint8_t        job_head, job_tail;
