@@ -305,8 +305,42 @@ int main(void) {
         HX_ASSERT(!cmp_notes(1), "...its note-ons too");
         hx_destroy(h);
     }
+    /* ---- 13. a drum lane with echoes, written in, flattened while the song
+     * plays: playback's queued echoes do not sound twice ---- */
+    for (int at = 500; at <= 800; at += 300) {
+        hx_t *h = hx_create(NULL);
+        seq8_instance_t *inst = (seq8_instance_t *)h->inst;
+        HX_NO_LEAD(h);
+        hx_set_param(h, "bpm", "120");
+        hx_set_param(h, "t2_l3_note_add", "0 100 6");
+        drum_lane_t *a = inst->tracks[2].drum_clips[0]->lane_p[3];
+        drum_lane_t *b = dl_w(inst, inst->tracks[2].drum_clips[1], 3);
+        clip_insert_note(&b->clip, 0, 6, b->midi_note, 100); clip_build_steps_from_notes(&b->clip);
+        for (drum_lane_t *x = a; x; x = x == a ? b : NULL) {
+            x->pfx_params.repeat_times = 3; x->pfx_params.delay_level = 100; x->pfx_params.delay_time_idx = 10;
+        }
+        b->pfx_params.velocity_offset = -10;          /* written in */
+        song_put_live(h, 2, 0, 0, 32, 1);
+        song_put_live(h, 2, 1, 32, 32, 1);
+        song_put(h, 7, 0, 64, 1, 1);
+        play(h, 64, g_a, &g_an);
+        hx_clear_capture(h);
+        g_seen = 0; g_bn = 0;
+        song_play_from(h, 0);
+        int asked = 0;
+        while (inst->playing && song_now(h) < ST(64)) {
+            hx_render(h, 1); drain(g_b, &g_bn, song_now(h) ? song_now(h) - 1 : 0);
+            if (!asked && song_now(h) >= (uint32_t)at) { hx_set_param(h, "song_flatten", "2"); asked = 1; }
+        }
+        hx_set_param(h, "transport", "stop");
+        for (int i = 0; i < 64; i++) hx_render(h, 1);
+        HX_ASSERT(inst->song.rg_n[2] == 1, "flattened while playing");
+        char m[80]; snprintf(m, sizeof m, "drum echoes across a swap at tick %d: as played (%d / %d)", at, ons(g_a, g_an), ons(g_b, g_bn));
+        HX_ASSERT(ons(g_a, g_an) == ons(g_b, g_bn), m);
+        hx_destroy(h);
+    }
     printf("PASS: flatten (one region from many; Flatten Song; while playing; an edit restarts it; refusals; "
            "a harmony on a sounding pitch; save / load; a reset mid-flatten; "
-           "echoes across regions under each Retrig; a late Program refused; Flatten Song's answer; a drum note's end)\n");
+           "echoes across regions under each Retrig; a late Program refused; Flatten Song's answer; a drum note's end; drum echoes across a swap)\n");
     return 0;
 }
