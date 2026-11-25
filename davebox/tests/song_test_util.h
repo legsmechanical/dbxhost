@@ -41,6 +41,37 @@ static void song_put(hx_t *h, int t, int src, int start, int len, int loop) {
     hx_set_param(h, "song_put", v);
     hx_render(h, 24);
 }
+/* The same, but the region's row then holds the Session clip as it is — its
+ * Iter and direction unprinted — so a test can play what the clip plays live
+ * (the reference a print or an Unroll must sound like). */
+static void song_put_live(hx_t *h, int t, int src, int start, int len, int loop) {
+    seq8_instance_t *inst = (seq8_instance_t *)h->inst;
+    song_put(h, t, src, start, len, loop);
+    for (int k = 0; k < 4000 && (inst->song.ur.busy || inst->song.job_head != inst->song.job_tail); k++) hx_render(h, 1);
+    int i = -1;
+    for (int q = 0; q < inst->song.rg_n[t]; q++) if (inst->song.rg[t][q].start == (uint32_t)start) i = q;
+    HX_ASSERT(i >= 0, "song_put_live: the region");
+    const song_rg_t keep = inst->song.rg[t][i];
+    int r = 0;
+    for (int k = 0; k < 4000 && (r = song_copy_slot(inst, t, src, keep.row)) == 0; k++) hx_render(h, 1);
+    HX_ASSERT(r == 1, "song_put_live: the clip copied in");
+    inst->song.rg[t][i].off = (uint32_t)0;   /* a print may have moved it: the region as placed */
+    inst->song.rg[t][i].loop = (uint8_t)loop;
+    inst->tracks[t].clips[CLIP_HID0 + keep.row].loop_cycle = 0;
+}
+/* Queue a print of region i of track t, as a placement does, and run it out. */
+static int song_print_now(hx_t *h, int t, int i) {
+    seq8_instance_t *inst = (seq8_instance_t *)h->inst;
+    song_t *s = &inst->song;
+    song_job_t *j = &s->job[s->job_head % SONG_JOBS];
+    memset(j, 0, sizeof *j);
+    j->t = (uint8_t)t; j->kind = SONG_JOB_PRINT; j->src = (uint8_t)(CLIP_HID0 + s->rg[t][i].row);
+    j->start = s->rg[t][i].start; j->len = s->rg[t][i].len; j->off = s->rg[t][i].off; j->loop = s->rg[t][i].loop;
+    s->job_head++;
+    int k;
+    for (k = 0; k < 20000 && (s->ur.busy || s->job_head != s->job_tail); k++) hx_render(h, 1);
+    return k;
+}
 /* ---- playback: every note-on with the master tick it played on ---------- */
 typedef struct { uint32_t tick; uint8_t note; } song_on_t;
 static song_on_t song_ons[1024];

@@ -113,7 +113,7 @@ static void iter(seq8_instance_t *inst, int t, int c, int step, int len, int idx
 static void region(hx_t *h, int t, int len) {
     char k[48];
     snprintf(k, sizeof k, "t7_c1_step_0_toggle"); hx_set_param(h, k, "40 1");
-    song_put(h, t, 0, 0, len, 1);
+    song_put_live(h, t, 0, 0, len, 1);   /* the clip as it plays live: Unroll from a directional row */
     song_put(h, 7, 1, len, 1, 1);
 }
 /* the whole check: play, unroll, play, compare */
@@ -342,7 +342,7 @@ int main(void) {
         hx_destroy(h);
     }
 
-    /* ---- 15. Quantize 60 %, notes early and late, Backward: quantize is baked ---- */
+    /* ---- 15. Quantize 60 %, notes early and late, Backward: quantize stays live ---- */
     {
         hx_t *h = hx_create(NULL);
         seq8_instance_t *inst = (seq8_instance_t *)h->inst;
@@ -359,7 +359,13 @@ int main(void) {
         region(h, 1, 48);
         check(h, 1, 48, "quantize 60, backward", 1);
         const clip_t *dc = &inst->tracks[1].clips[CLIP_HID0 + inst->song.rg[1][0].row];
-        HX_ASSERT(dc->pfx_params.quantize == 0, "the written clip has no quantize: it is in the positions");
+        HX_ASSERT(dc->pfx_params.quantize == 60, "the written clip keeps its quantize: live");
+        {   /* the early note keeps its 9 ticks of micro-timing in the written clip */
+            int early = 0;
+            for (int i = 0; i < dc->note_count; i++)
+                if (dc->notes[i].pitch == 61 && dc->notes[i].tick % 24 == 24 - 9) early++;
+            HX_ASSERT(early > 0, "...and the notes keep their raw micro-timing");
+        }
         hx_destroy(h);
     }
 

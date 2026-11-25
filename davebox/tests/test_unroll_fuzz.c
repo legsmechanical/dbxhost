@@ -39,6 +39,11 @@ static int fuzz_notes(int s0, int s1) {
             dn += snprintf(desc + dn, sizeof desc - dn, " n%d@%d(st%d%+d,g%d)", 40 + i, tk, st, mi, gate);
         }
         clip_build_steps_from_notes(cl);
+        {   /* quantize: off, full, or partway (kept live in the written clip) */
+            const int qq = (int)rnd(4), q = qq == 0 ? 0 : qq == 1 ? 100 : (int)rnd(99) + 1;
+            cl->pfx_params.quantize = q;
+            dn += snprintf(desc + dn, sizeof desc - dn, " q%d", q);
+        }
         for (int i = 0; i < 3; i++) if (rnd(2)) {
             int st = ls + rnd(L), len = 1 + rnd(4), idx = 1 + rnd(len);
             cl->step_iter[st] = len << 4 | idx;

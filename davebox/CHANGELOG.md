@@ -15,7 +15,8 @@ the section into a versioned heading at release time.
 - **Song Mode**: [Shift] + [Note/Session] opens a song arranged on a timeline, one lane per
   track, with the same two views as your clips: Song Overview (every track) and Song Track View
   (one track), switched with [Note/Session]. Hold a step and press a side button or tap a pad to
-  copy a scene or clip into the song as a region; the song keeps its own copy. Regions loop or
+  copy a scene or clip into the song as a region; the song keeps its own copy, written out as it
+  sounds where Iter or a playback direction would change on a timeline. Regions loop or
   play once, can be moved, resized and started partway in, and [Shift] + a step opens one in Track
   View. Copy, clear, insert and remove bars on one track or all of them, zoom the steps from 1 to 8
   bars, loop part of the song, and record mutes, solos and Master / Send FX moves into it. Launching

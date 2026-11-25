@@ -113,7 +113,7 @@ static pa_entry_t *lane(seq8_instance_t *inst, int t, int c, const char *tgt) {
 }
 static void region(hx_t *h, int t, int len) {
     hx_set_param(h, "t7_c1_step_0_toggle", "40 1");
-    song_put(h, t, 0, 0, len, 1);
+    song_put_live(h, t, 0, 0, len, 1);    /* the clip as it plays live */
     song_put(h, 7, 1, len, 1, 1);
 }
 

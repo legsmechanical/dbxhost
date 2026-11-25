@@ -2716,6 +2716,7 @@ Song Mode has the same two views as the clips:
 - In Song Track View, hold a step and press a side button to place this track's clip from that row.
 - Hold a step and tap a second one to place over exactly those bars. Otherwise the scene lasts its length and a clip lasts its own length.
 - A placed region loops, as the clip did in Session. Placing over a region replaces those bars of it.
+- A placed clip goes in as it sounds. When its sound depends on looping (Iter conditions, Backward, Pingpong, Audio style), the song's copy is written out forward over one whole pattern, every pass until it repeats, so it sounds the same wherever the region starts, stops or loops. Quantize, ratchet, random and play effects stay settings you can change. A pattern longer than 64 passes is cut at 64, and the screen says so.
 
 **Regions**
 

@@ -66,7 +66,8 @@ typedef struct {
  *                   right half of a split, already in the store, gets its copy
  *   SONG_JOB_DONE   nothing left to do (a fill whose rows were let go) */
 enum { SONG_JOB_PLACE = 0, SONG_JOB_FILL = 1, SONG_JOB_DONE = 2,
-       SONG_JOB_UNROLL = 3 };             /* a looping region written out (seq8_unroll.c; its state is song_t.ur) */
+       SONG_JOB_UNROLL = 3,               /* a looping region written out (seq8_unroll.c; its state is song_t.ur) */
+       SONG_JOB_PRINT = 4 };              /* a placed region's Iter and direction printed (seq8_unroll.c) */
 typedef struct {
     uint8_t  t, src, loop, kind;   /* src: the clip slot copied */
     uint32_t start, len, off;
@@ -76,10 +77,14 @@ typedef struct {
                                     * src reads what that copy reads until it is made, then this again */
 } song_job_t;
 
-/* One Unroll at a time (seq8_unroll.c): the region it was asked for, the row
- * it builds into, and where each phase has got to. Runtime only. */
+/* The Unroll or print at the head of the queue (seq8_unroll.c): the region it
+ * was asked for, the row it builds into, and where each phase has got to.
+ * Set up from its job when that job reaches the head. Runtime only. */
 typedef struct {
     uint8_t  busy, phase, t, src_row, dst_row, dst_set, dir, aud, lphase, lprev, q, al, at_def, at_v;
+    uint8_t  mode, rloop, cut;           /* 0 Unroll, 1 print; the region's loop as set up; print: pattern cut short */
+    uint8_t  qo;                         /* the written clip's quantize: the clip's, or 0 when it is written into the positions */
+    uint32_t passes, approx;             /* print: playback cycles in the pattern; notes placed nearest, not exact */
     int8_t   lpp;
     uint16_t tps, L, ls, tps_out, li, lstep, ltis;
     uint16_t src_len, src_ls, src_tps, src_nc;      /* the source as measured: a change abandons */
@@ -150,7 +155,8 @@ typedef struct {
 } song_t;
 
 enum { SONG_JOB_OK = 0, SONG_JOB_FULL, SONG_JOB_ROWS, SONG_JOB_QUEUE, SONG_JOB_EMPTY,
-       SONG_JOB_NOTES };                   /* Unroll: more notes or points than a region holds */
+       SONG_JOB_NOTES,                     /* Unroll: more notes or points than a region holds */
+       SONG_JOB_LONG };                    /* printed, but its pattern was longer than a print holds: cut */
 
 /* The hidden rows any track's regions use, one bit per row. */
 static inline uint64_t song_hid_mask(const song_t *s) {
