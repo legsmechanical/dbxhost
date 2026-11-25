@@ -2831,6 +2831,8 @@ typedef struct {
     struct { uint8_t t, c, gen; uint16_t cap; } cb_req[16];
     uint32_t    cb_req_head, cb_req_tail;
     struct { uint8_t t, c, gen, fresh, ok; uint16_t cap; void *blk; } cb_done[16];
+    uint8_t     cb_pending[NUM_TRACKS][CLIP_SLOTS];  /* a growth asked for, not answered yet */
+    uint8_t     cb_refused[NUM_TRACKS][CLIP_SLOTS];  /* the last growth asked for was refused */
     uint8_t     cb_gen[NUM_TRACKS][CLIP_SLOTS];   /* bumped when a clip lets its block go:
                                                    * an answer asked for before is dropped */
     uint32_t    cb_done_head, cb_done_tail;
@@ -2852,6 +2854,8 @@ typedef struct {
     uint32_t    pg_done_head, pg_done_tail;
     uint8_t     pg_gen[PA_MAX_ENTRIES];           /* bumped when a lane is freed */
     uint8_t     pg_pending[PA_MAX_ENTRIES];       /* the feeder has answered; not adopted yet */
+    uint32_t    pg_want[PA_MAX_ENTRIES];          /* points a copy needs this lane to hold (0 = none) */
+    uint8_t     pg_refused[PA_MAX_ENTRIES];       /* the last growth of this lane was refused */
     song_t      song;                             /* Song mode: sections, lengths, loop (seq8_song.c) */
 } seq8_instance_t;
 
@@ -3414,6 +3418,8 @@ static int clip_grow_request(seq8_instance_t *inst, int t, int c, uint32_t cap) 
     inst->cb_req[h % 16].t = (uint8_t)t; inst->cb_req[h % 16].c = (uint8_t)c;
     inst->cb_req[h % 16].cap = (uint16_t)cap;
     inst->cb_req[h % 16].gen = inst->cb_gen[t][c];
+    inst->cb_pending[t][c] = 1;
+    inst->cb_refused[t][c] = 0;
     __atomic_store_n(&inst->cb_req_head, h + 1, __ATOMIC_RELEASE);
     return 1;
 }
@@ -3583,6 +3589,8 @@ static void clip_grow_apply(seq8_instance_t *inst) {
         const int fresh = inst->cb_done[t % 16].fresh, ok = inst->cb_done[t % 16].ok;
         const int current = inst->cb_done[t % 16].gen == inst->cb_gen[tr][c];
         clip_t *cl = &inst->tracks[tr].clips[c];
+        inst->cb_pending[tr][c] = 0;
+        if (!ok && current) inst->cb_refused[tr][c] = 1;
         if (ok && fresh && !(current && !cl->ext && hid_row_inited(inst, c) && cap > SEQ_STEPS)) {
             /* not adopted: give the block back — the answer stays until there
              * is room, so the block is never lost */

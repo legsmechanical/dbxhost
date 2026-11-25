@@ -69,6 +69,7 @@ enum { SONG_JOB_PLACE = 0, SONG_JOB_FILL = 1, SONG_JOB_DONE = 2 };
 typedef struct {
     uint8_t  t, src, loop, kind;   /* src: the clip slot copied */
     uint32_t start, len, off;
+    uint8_t  row, row_set;         /* PLACE: the row it took, kept while a copy waits for memory */
 } song_job_t;
 
 typedef struct {

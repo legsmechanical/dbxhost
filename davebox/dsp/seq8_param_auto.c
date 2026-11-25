@@ -95,7 +95,7 @@ static int pa_entry_copy(pa_entry_t *dst, const pa_entry_t *src) {
  * dropped (pg_gen). */
 static void pa_entry_drop_block(seq8_instance_t *inst, pa_entry_t *e) {
     const int i = (int)(e - inst->pa_entries);
-    if (i >= 0 && i < PA_MAX_ENTRIES) { inst->pg_gen[i]++; inst->pg_pending[i] = 0; }
+    if (i >= 0 && i < PA_MAX_ENTRIES) { inst->pg_gen[i]++; inst->pg_pending[i] = 0; inst->pg_want[i] = 0; inst->pg_refused[i] = 0; }
     if (!e->pblk) return;
     if (!cb_rel_push(inst, e->pblk)) return;   /* the ring full: the lane keeps its block */
     __atomic_store_n(&e->pcap, (uint32_t)PA_ENTRY_POINTS, __ATOMIC_RELEASE);   /* bound first */
@@ -1070,23 +1070,65 @@ static int pa_clip_fits(const seq8_instance_t *inst, int t, int c) {
     return 1;
 }
 
+/* Can (st,sc)'s lanes be copied onto (dt,dc) now? A lane past 512 points
+ * needs its destination lane grown to hold it first: the lane is made here
+ * (empty) and the feeder asked to grow it (pg_want). 1 = ready; 0 = not yet;
+ * -1 = a growth was refused (the song's memory). SPI thread. */
+static int pa_copy_ready(seq8_instance_t *inst, int st, int sc, int dt, int dc) {
+    if (st == dt && sc == dc) return 1;
+    int ready = 1;
+    pa_lock(inst);
+    pa_write_begin(inst);
+    for (int i = 0; i < PA_MAX_ENTRIES; i++) {
+        const pa_entry_t *e = &inst->pa_entries[i];
+        if (!e->used || e->track != st || e->clip != sc || e->count <= PA_ENTRY_POINTS) continue;
+        int tgt = pa_target_retrack(inst, e->target, st, dt);
+        if (tgt < 0) continue;                       /* the copy says so (PA_FULL_TARGETS) */
+        pa_entry_t *n = pa_get(inst, dt, dc, tgt);
+        if (!n) continue;                            /* ...and PA_FULL_ENTRIES */
+        const int ni = (int)(n - inst->pa_entries);
+        if (n->pcap >= e->count) continue;
+        if (inst->pg_refused[ni]) { ready = -1; break; }
+        if (inst->pg_want[ni] < e->count) inst->pg_want[ni] = e->count;
+        ready = 0;
+    }
+    pa_write_end(inst);
+    pa_unlock(inst);
+    return ready;
+}
+
+/* Copy (st,sc)'s lanes onto (dt,dc), replacing its lanes. A destination lane
+ * of the same target is reused (it may have been grown for this copy); the
+ * others go. A lane that does not fit its destination is not copied (and
+ * pa_move_clip leaves it on the source); song copies wait for room first
+ * (pa_copy_ready), the clipboard refuses a clip with a long lane up front. */
 static void pa_copy_clip(seq8_instance_t *inst, int st, int sc, int dt, int dc) {
     if (st == dt && sc == dc) return;
     pa_lock(inst);
     pa_write_begin(inst);
-    pa_clear_track_clip(inst, dt, dc);
+    for (int i = 0; i < PA_MAX_ENTRIES; i++) {      /* the destination's lanes no source lane replaces */
+        pa_entry_t *d = &inst->pa_entries[i];
+        if (!d->used || d->track != dt || d->clip != dc) continue;
+        int keep = 0;
+        for (int k = 0; k < PA_MAX_ENTRIES && !keep; k++) {
+            const pa_entry_t *e = &inst->pa_entries[k];
+            if (e->used && e->track == st && e->clip == sc && pa_target_retrack(inst, e->target, st, dt) == d->target) keep = 1;
+        }
+        if (!keep) pa_entry_free(inst, d);
+    }
     for (int i = 0; i < PA_MAX_ENTRIES; i++) {
         pa_entry_t *e = &inst->pa_entries[i];
         if (!e->used || e->track != st || e->clip != sc) continue;
         int tgt = pa_target_retrack(inst, e->target, st, dt);
         if (tgt < 0) { inst->pa_store_full = PA_FULL_TARGETS; break; }
-        /* A lane grown past 512 points does not fit a fresh lane: it is left
-         * where it is (pa_move_clip keeps it on the source), never emptied. The
-         * clipboard and song placement refuse such a clip up front. */
-        if (e->count > PA_ENTRY_POINTS) { inst->pa_store_full = PA_FULL_POINTS; continue; }
         pa_entry_t *n = pa_get(inst, dt, dc, tgt);
         if (!n) { inst->pa_store_full = PA_FULL_ENTRIES; break; }   /* pool exhausted: say so */
-        if (!pa_entry_copy(n, e)) { inst->pa_store_full = PA_FULL_POINTS; pa_entry_free(inst, n); continue; }
+        if (!pa_entry_copy(n, e)) {                  /* a long lane, its destination not grown */
+            inst->pa_store_full = PA_FULL_POINTS;
+            if (!n->count) pa_entry_free(inst, n);
+            continue;
+        }
+        inst->pg_want[n - inst->pa_entries] = 0;
         n->track  = (uint8_t)dt;
         n->clip   = (uint8_t)dc;
         n->target = (uint16_t)tgt;                    /* re-pointed across tracks */
@@ -1094,6 +1136,7 @@ static void pa_copy_clip(seq8_instance_t *inst, int st, int sc, int dt, int dc) 
         /* A new entry allocated here carries track dt, so the loop's own filter
          * excludes it — the copy cannot feed on itself. */
     }
+    pa_targets_gc(inst);
     pa_write_end(inst);
     pa_unlock(inst);
     pa_mark_dirty(inst);
@@ -1104,9 +1147,11 @@ static void pa_move_clip(seq8_instance_t *inst, int st, int sc, int dt, int dc) 
     pa_copy_clip(inst, st, sc, dt, dc);
     pa_lock(inst);
     pa_write_begin(inst);
-    for (int i = 0; i < PA_MAX_ENTRIES; i++) {   /* the source's lanes go, but one that did not fit stays */
+    for (int i = 0; i < PA_MAX_ENTRIES; i++) {   /* the source's lanes go — but one that was not copied stays */
         pa_entry_t *e = &inst->pa_entries[i];
-        if (e->used && e->track == st && e->clip == sc && e->count <= PA_ENTRY_POINTS) pa_entry_free(inst, e);
+        if (!e->used || e->track != st || e->clip != sc) continue;
+        const pa_entry_t *n = pa_find(inst, dt, dc, pa_target_retrack(inst, e->target, st, dt));
+        if (n && n->count == e->count) pa_entry_free(inst, e);
     }
     pa_targets_gc(inst);
     pa_write_end(inst);
@@ -3211,11 +3256,14 @@ static void pa_grow_service(seq8_instance_t *inst) {
         if (!__atomic_load_n(&e->used, __ATOMIC_ACQUIRE) || __atomic_load_n(&inst->pg_pending[i], __ATOMIC_ACQUIRE)) continue;
         const uint32_t cnt = __atomic_load_n(&e->count, __ATOMIC_RELAXED);
         const uint32_t pc = __atomic_load_n(&e->pcap, __ATOMIC_ACQUIRE);
-        if (!pc || pc >= PA_POINTS_MAX || cnt * 4 < pc * 3) continue;
+        const uint32_t need = __atomic_load_n(&inst->pg_want[i], __ATOMIC_ACQUIRE);   /* a copy waiting on it */
+        if (!pc || pc >= PA_POINTS_MAX || (cnt * 4 < pc * 3 && need <= pc)) continue;
         if (!cb_retry_ok(&g_memo_lane)) return;   /* the budget refused lately and nothing was freed */
         uint32_t dh = inst->pg_done_head;
         if (dh - __atomic_load_n(&inst->pg_done_tail, __ATOMIC_ACQUIRE) >= 16) return;
-        const uint32_t want = pc * 2 > PA_POINTS_MAX ? PA_POINTS_MAX : pc * 2;
+        uint32_t want = pc * 2;
+        while (want < need) want *= 2;
+        if (want > PA_POINTS_MAX) want = PA_POINTS_MAX;
         const uint8_t gen = __atomic_load_n(&inst->pg_gen[i], __ATOMIC_ACQUIRE);
         void *b = __atomic_load_n(&e->pblk, __ATOMIC_ACQUIRE);
         int fresh = !b, ok;
@@ -3259,6 +3307,7 @@ static void pa_grow_apply(seq8_instance_t *inst) {
             __atomic_store_n(&e->pcap, cap, __ATOMIC_RELEASE);   /* the points are already there */
         } else if (!ok && current) {
             inst->cb_full = 1;
+            inst->pg_refused[i] = 1;
         }
         /* every answer naming this lane clears it: a stale one too (the lane
          * freed and reused meanwhile), or the slot would never grow again */

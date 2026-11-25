@@ -290,7 +290,7 @@ int main(void) {
         hx_destroy(h);
     }
 
-    /* ---- a long region is not split (the right half would lose it) ---- */
+    /* ---- a long region splits whole (its right half grown by the feeder) ---- */
     {
         clip_t *cl; hx_t *h = grown(256, &cl);
         seq8_instance_t *inst = (seq8_instance_t *)h->inst;
@@ -302,10 +302,12 @@ int main(void) {
         inst->song.rg[2][0] = (song_rg_t){ .start = 0, .len = 64, .row = 0, .loop = 0 };
         inst->song.rg_n[2] = 1;
         hx_set_param(h, "t2_c0_step_0_toggle", "60 100");
-        hx_set_param(h, "song_put", "2 0 16 16 1");      /* would split the region at 16 */
-        hx_render(h, 4);
-        HX_ASSERT(inst->song.rg_n[2] == 1 && inst->song.rg[2][0].len == 64 && rc->steps[40],
-                  "the placement is refused: the long region stays whole");
+        hx_set_param(h, "song_put", "2 0 16 16 1");      /* splits the region at 16 and 32 */
+        for (int i = 0; i < 20; i++) hx_render(h, 1);
+        int right = -1;
+        for (int i = 0; i < inst->song.rg_n[2]; i++) if (inst->song.rg[2][i].start == 32) right = inst->song.rg[2][i].row;
+        HX_ASSERT(inst->song.rg_n[2] == 3 && right >= 0 && inst->tracks[2].clips[CLIP_HID0 + right].steps[40],
+                  "the long region splits, its right half whole (test_long_region_split has the rest)");
         hx_destroy(h);
     }
 

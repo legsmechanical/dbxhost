@@ -134,10 +134,26 @@ static int song_free_row(const seq8_instance_t *inst, int t, uint64_t also) {
 
 /* Copy clip slot src of track t into row h of the same track. 0 = not yet (a
  * drum clip found too few spare lanes this block). */
+/* Copy clip slot src of track t into row h. 1 = done; 0 = not yet (memory
+ * on its way, or drum lanes): call again next block; -1 = the song's memory
+ * refused it (nothing copied). A grown clip, or a lane past 512 points, needs
+ * the destination grown first: asked of the feeder here, never taken on the
+ * SPI thread. */
 static int song_copy_slot(seq8_instance_t *inst, int t, int src, int h) {
     seq8_track_t *tr = &inst->tracks[t];
     const int c = CLIP_HID0 + h;
     if (src == c) return 1;
+    hid_row_ensure(inst, h);
+    {
+        const clip_t *sc = &tr->clips[src];
+        if (sc->ext && tr->clips[c].cap < sc->cap) {
+            if (inst->cb_refused[t][c]) return -1;
+            if (!inst->cb_pending[t][c]) clip_grow_request(inst, t, c, sc->cap);
+            return 0;
+        }
+        const int pr = pa_copy_ready(inst, t, src, t, c);
+        if (pr <= 0) return pr;
+    }
     if (tr->pad_mode == PAD_MODE_DRUM && tr->drum_clips[src]) {
         drum_clip_t *sdc = tr->drum_clips[src], *dst = tr->drum_clips[c];
         uint32_t have = inst->lane_ring_head - inst->lane_ring_tail, want = 0;
@@ -258,12 +274,36 @@ static int song_clear_range_track(seq8_instance_t *inst, int t, uint32_t a, uint
  * clear (b > a) splits the one region spanning the whole range; an insert
  * (b == a) splits the one region across `a`. Each needs a row in RAM and room
  * in the store. Checked BEFORE anything changes, so an edit is all or nothing. */
-/* Can region r of track t be split or copied here? Not yet when its clip
- * has grown past 256 steps or a lane past 512 points: the copy would need
- * memory the SPI thread cannot take (the Flatten slice gives it a way). */
-static int song_rg_portable(const seq8_instance_t *inst, int t, const song_rg_t *r) {
-    const int c = CLIP_HID0 + r->row;
-    return !inst->tracks[t].clips[c].ext && pa_clip_fits(inst, t, c);
+/* The memory a copy of clip slot c of track t takes from the song's budget:
+ * its block if it has grown, and the blocks of its lanes past 512 points. */
+static size_t song_slot_cost(const seq8_instance_t *inst, int t, int c) {
+    size_t n = 0;
+    const clip_t *cl = &inst->tracks[t].clips[c];
+    if (cl->ext) n += ((const cb_hdr_t *)cl->ext)->bytes;
+    for (int i = 0; i < PA_MAX_ENTRIES; i++) {
+        const pa_entry_t *e = &inst->pa_entries[i];
+        if (e->used && e->track == t && e->clip == c && e->pblk && e->count > PA_ENTRY_POINTS)
+            n += ((const cb_hdr_t *)e->pblk)->bytes;
+    }
+    return n;
+}
+static int song_affords(size_t bytes) {
+    return !bytes || __atomic_load_n(&g_cb_bytes, __ATOMIC_RELAXED) + bytes <= g_cb_budget;
+}
+
+/* Can the splits [a, b) makes on tracks t0..t1 be paid for? A long region's
+ * right half takes as much memory as the left: refused whole, before
+ * anything changes, rather than split with an empty half. */
+static int song_split_affordable(const seq8_instance_t *inst, int t0, int t1, uint32_t a, uint32_t b) {
+    const song_t *s = &inst->song;
+    size_t need = 0;
+    for (int t = t0; t < t1; t++)
+        for (int i = 0; i < s->rg_n[t]; i++) {
+            const song_rg_t *r = &s->rg[t][i];
+            const int spans = b > a ? (r->start < a && song_rg_end(r) > b) : (r->start < a && song_rg_end(r) > a);
+            if (spans) need += song_slot_cost(inst, t, CLIP_HID0 + r->row);
+        }
+    return song_affords(need);
 }
 
 static int song_split_room(const seq8_instance_t *inst, int t0, int t1, uint32_t a, uint32_t b) {
@@ -275,12 +315,12 @@ static int song_split_room(const seq8_instance_t *inst, int t0, int t1, uint32_t
             const int spans = b > a ? (r->start < a && song_rg_end(r) > b)
                                     : (r->start < a && song_rg_end(r) > a);
             if (!spans) continue;
-            if (!song_rg_portable(inst, t, r)) return 0;   /* a long region: refused, never split short */
             if (s->rg_n[t] >= SONG_ROWS || song_free_row(inst, t, 0) < 0) return 0;
             splits++;
         }
-    /* each split's copy is a job */
-    return splits <= SONG_JOBS - (int)(uint8_t)(s->job_head - s->job_tail);
+    /* each split's copy is a job, and the song's memory pays for it */
+    return splits <= SONG_JOBS - (int)(uint8_t)(s->job_head - s->job_tail)
+        && song_split_affordable(inst, t0, t1, a, b);
 }
 
 static void song_refuse(song_t *s, int err) {
@@ -401,23 +441,44 @@ static void song_fill_forget(seq8_instance_t *inst, int t, int row) {
 }
 
 /* One job: room on the timeline, a row, the copy, the region. 0 = not yet. */
-static int song_job_run(seq8_instance_t *inst, const song_job_t *j) {
+static int song_job_run(seq8_instance_t *inst, song_job_t *j) {
     song_t *s = &inst->song;
     song_rg_t r;
     int h;
     inst->note_epoch_t[j->t]++;      /* a job rewrites one of this track's hidden clips */
     if (j->kind == SONG_JOB_DONE) return 1;
-    if (j->kind == SONG_JOB_FILL) return song_copy_slot(inst, j->t, j->src, (int)j->start);
-    if (s->rg_n[j->t] >= SONG_ROWS - 1) { s->job_err = SONG_JOB_FULL; return 1; }
-    if ((h = song_free_row(inst, j->t, 0)) < 0) return 0;
-    hid_row_ensure(inst, h);
-    song_row_release(inst, j->t, h);
-    if (!song_copy_slot(inst, j->t, j->src, h)) return 0;
-    s->hold[j->t] |= 1ull << h;                 /* not in the store yet: no split may take it */
+    if (j->kind == SONG_JOB_FILL) {
+        const int r = song_copy_slot(inst, j->t, j->src, (int)j->start);
+        if (r < 0) { s->job_err = SONG_JOB_FULL; return 1; }   /* the song's memory: the half stays empty */
+        return r;
+    }
+    if (!j->row_set) {                          /* the row, taken once: a copy may wait for memory */
+        if (s->rg_n[j->t] >= SONG_ROWS - 1) { s->job_err = SONG_JOB_FULL; return 1; }
+        if ((h = song_free_row(inst, j->t, 0)) < 0) return 0;
+        hid_row_ensure(inst, h);
+        song_row_release(inst, j->t, h);
+        j->row = (uint8_t)h; j->row_set = 1;
+        s->hold[j->t] |= 1ull << h;             /* not in the store yet: no other job or split takes it */
+    }
+    h = j->row;
+    {
+        const int r = song_copy_slot(inst, j->t, j->src, h);
+        if (r == 0) return 0;
+        if (r < 0) {                            /* refused: nothing placed */
+            s->hold[j->t] &= ~(1ull << h);
+            song_row_release(inst, j->t, h);
+            s->job_err = SONG_JOB_FULL;
+            return 1;
+        }
+    }
     if (!song_split_room(inst, j->t, j->t + 1, j->start, j->start + j->len)) {
-        s->hold[j->t] &= ~(1ull << h);
-        if (s->rg_n[j->t] >= SONG_ROWS - 1) { song_row_release(inst, j->t, h); s->job_err = SONG_JOB_FULL; return 1; }
-        return 0;                               /* the split's row is not in RAM yet: next block */
+        if (s->rg_n[j->t] >= SONG_ROWS - 1 || !song_split_affordable(inst, j->t, j->t + 1, j->start, j->start + j->len)) {
+            s->hold[j->t] &= ~(1ull << h);
+            song_row_release(inst, j->t, h);
+            s->job_err = SONG_JOB_FULL;
+            return 1;
+        }
+        return 0;                               /* the split's row is not in RAM yet: next block (the row stays held) */
     }
     (void)song_clear_range_track(inst, j->t, j->start, j->start + j->len);
     s->hold[j->t] &= ~(1ull << h);
@@ -1049,8 +1110,9 @@ static int song_set_param(seq8_instance_t *inst, const char *key, const char *va
         if (a[0] < 0 || a[0] >= NUM_TRACKS || a[1] < 0 || a[1] >= CLIP_SLOTS || a[2] < 0) return 1;
         /* an empty Session clip places nothing (it would only cut a gap) */
         if (a[1] < NUM_CLIPS && !song_slot_has_content(inst, a[0], a[1])) { song_refuse(s, SONG_JOB_EMPTY); return 1; }
-        /* a lane grown past 512 points cannot be copied onto a row here: refused, not lost */
-        if (!pa_clip_fits(inst, a[0], a[1])) { song_refuse(s, SONG_JOB_FULL); return 1; }
+        /* a long lane is copied onto the row once the feeder has grown its
+         * destination: refused up front only if the song cannot afford it */
+        if (!song_affords(song_slot_cost(inst, a[0], a[1]))) { song_refuse(s, SONG_JOB_FULL); return 1; }
         {
             const uint32_t len = a[3] > 0 ? (uint32_t)a[3] : song_content_steps(&inst->tracks[a[0]], a[1]);
             if ((uint32_t)a[2] + len > SONG_MAX_STEPS) return 1;
@@ -1198,17 +1260,18 @@ static int song_set_param(seq8_instance_t *inst, const char *key, const char *va
             /* the whole copy fits, or none of it happens: queue room, and room
              * in each track's store */
             int pieces = 0, full = 0;
+            size_t cost = 0;
             for (int t = a[0] < 0 ? 0 : a[0]; t < (a[0] < 0 ? NUM_TRACKS : a[0] + 1); t++) {
                 int pt = 0;
                 for (int i = 0; i < s->rg_n[t]; i++)
                     if (s->rg[t][i].start < B && song_rg_end(&s->rg[t][i]) > A) {
                         pt++;
-                        if (!song_rg_portable(inst, t, &s->rg[t][i])) full = 1;   /* a long region: not yet */
+                        cost += song_slot_cost(inst, t, CLIP_HID0 + s->rg[t][i].row);
                     }
                 if (s->rg_n[t] + pt + 1 > SONG_ROWS) full = 1;
                 pieces += pt;
             }
-            if (full) { song_refuse(s, SONG_JOB_FULL); return 1; }
+            if (full || !song_affords(cost)) { song_refuse(s, SONG_JOB_FULL); return 1; }
             if (pieces > SONG_JOBS - (int)(uint8_t)(s->job_head - s->job_tail)) { song_refuse(s, SONG_JOB_QUEUE); return 1; }
         }
         if (a[4] == 1) {
