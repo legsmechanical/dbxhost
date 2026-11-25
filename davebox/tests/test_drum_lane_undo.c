@@ -61,6 +61,42 @@ int main(void) {
     hx_set_param(h, "undo_restore", "1");
     HX_ASSERT(cl->steps[900] && c7->steps[450], "control: back");
 
+    /* a lane on its grid when the image was taken, grown since: storage past
+     * what the image held is cleared */
+    hx_set_param(h, "t2_drum_undo_checkpoint", "1");
+    HX_ASSERT(lane_grow_request(inst, 2, 0, 6, 512), "asked");
+    hx_render(h, 4);
+    HX_ASSERT(sm->ext && sm->cap == 512, "control: lane 6 grown since the image");
+    sm->steps[400] = 1; sm->step_note_count[400] = 1; sm->step_notes[400][0] = dc->lane_p[6]->midi_note; sm->step_vel[400] = 90;
+    hx_set_param(h, "undo_restore", "1");
+    HX_ASSERT(!sm->steps[400] && !sm->step_note_count[400] && !has_note_at(sm, 400), "Undo: lane 6's step 400 cleared (the image held 256 steps)");
+
+    /* no block ready for a grown lane when the image is taken: refused whole */
+    {
+        const uint32_t keep = inst->dub_cap[0][1];
+        inst->dub_cap[0][1] = 0;                      /* (as if the feeder had not committed it yet) */
+        hx_set_param(h, "t2_drum_undo_checkpoint", "1");
+        inst->dub_cap[0][1] = keep;
+        HX_ASSERT(inst->dsnap_bad[0], "control: the image is short of a block");
+        hx_set_param(h, "t2_l5_step_901_toggle", "100");
+        HX_ASSERT(cl->steps[901], "control: step 901 on");
+        hx_set_param(h, "undo_restore", "1");
+        HX_ASSERT(cl->steps[901] && !inst->drum_undo_valid, "refused whole: step 901 stays, nothing half restored");
+    }
+
+    /* Redo, after the lane let its storage go: refused whole (lane 7) */
+    hx_set_param(h, "t2_drum_undo_checkpoint", "1");
+    hx_set_param(h, "t2_l7_step_460_toggle", "100");
+    HX_ASSERT(c7->steps[460], "control: lane 7 step 460 on");
+    hx_set_param(h, "undo_restore", "1");
+    HX_ASSERT(!c7->steps[460] && inst->drum_redo_valid, "control: undone, Redo ready");
+    lane_release(inst, dc->lane_p[7]);
+    hx_render(h, 4);
+    HX_ASSERT(!c7->ext, "control: lane 7 back on its grid");
+    hx_set_param(h, "redo_restore", "1");
+    HX_ASSERT(!inst->drum_redo_valid && !c7->ext && c7->loop_start + c7->length <= c7->cap,
+              "Redo no longer fits: refused, lane 7 inside its grid");
+
     /* the lane let go of its storage since the edit: refused whole */
     hx_set_param(h, "t2_drum_undo_checkpoint", "1");
     hx_set_param(h, "t2_l5_step_900_toggle", "100");    /* off; Undo would put it back on */
@@ -71,7 +107,7 @@ int main(void) {
     const int had3 = cl->steps[3];
     hx_set_param(h, "undo_restore", "1");
     HX_ASSERT(!inst->drum_undo_valid && cl->steps[3] == had3 && !cl->ext, "the Undo no longer fits: refused, the lane as it is");
-    HX_ASSERT(c7->steps[450], "...and the other lanes untouched (nothing half restored)");
+    HX_ASSERT(sm->ext && sm->cap == 512, "...and the other lanes untouched (nothing half restored)");
     hx_destroy(h);
     printf("PASS: drum lane undo (a toggle at 900 and a clear: Undo / Redo past 256, two grown lanes and one on its grid; "
            "a lane that let go of its storage refuses whole)\n");

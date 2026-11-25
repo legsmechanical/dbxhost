@@ -515,8 +515,10 @@ static int song_fill_forget(seq8_instance_t *inst, int t, int row) {
             const int r = song_copy_slot(inst, t, j->src, (int)j->start);
             if (r == 0) { wait = 1; continue; }
             song_job_paid(s, j);
-            if (r > 0 && song_needs_print(inst, t, CLIP_HID0 + (int)j->start)) {
-                /* copied out of a row not printed yet: the half is printed in its turn */
+            if (r > 0 && s->ur.busy && s->ur.mode == 1 && s->ur.t == t && s->ur.src_row == row
+                && song_needs_print(inst, t, CLIP_HID0 + (int)j->start)) {
+                /* a split's half copied out of the row being printed: it is
+                 * printed in its turn (the print itself covers the other half) */
                 j->kind = SONG_JOB_PRINT; j->src = (uint8_t)(CLIP_HID0 + j->start); j->orig = 0;
                 continue;
             }
@@ -590,11 +592,6 @@ static int song_job_run(seq8_instance_t *inst, song_job_t *j) {
         j->kind = SONG_JOB_DONE;                 /* ...and a row kept for this copy can go */
         song_job_paid(s, j);
         if (s->rel_after[j->t]) song_rel_after(inst, j->t);
-        if (r > 0 && song_needs_print(inst, j->t, CLIP_HID0 + (int)j->start)) {
-            /* the half came from a row not printed yet (cut while it printed) */
-            j->kind = SONG_JOB_PRINT; j->src = (uint8_t)(CLIP_HID0 + j->start); j->orig = 0;
-            return 0;
-        }
         return 1;
     }
     if (!j->row_set) {                          /* the row, taken once: a copy may wait for memory */

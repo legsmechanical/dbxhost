@@ -376,6 +376,29 @@ int main(void) {
         hx_destroy(h);
     }
 
+    /* ---- a x4 lane whose point falls between two output ticks, the later
+     * one on a step's end: the value read there is written (Fable's seed) ---- */
+    for (int pass = 0; pass < 2; pass++) {
+        hx_t *h = hx_create(NULL);
+        seq8_instance_t *inst = (seq8_instance_t *)h->inst;
+        HX_NO_LEAD(h);
+        clip_t *cl = &inst->tracks[1].clips[0];
+        hx_set_param(h, "t1_c0_step_0_toggle", "60 100");
+        cl->ticks_per_step = 12; cl->length = 12; cl->playback_dir = 1; cl->playback_audio_reverse = 1;
+        cl->pp_dir_state = initial_pp_dir(1);
+        cl->note_count = 0; clip_insert_note(cl, 0, 10, 60, 100); clip_build_steps_from_notes(cl);
+        hx_set_param(h, "t1_pa_set", "0 cc:22 141 2000");
+        hx_set_param(h, "t1_pa_set", "0 cc:22 143 14000");
+        pa_entry_t *e = lane(inst, 1, 0, "cc:22");
+        HX_ASSERT(e, "control: the lane");
+        e->loop_off = 0; e->loop_len = 300; e->resolution = (uint16_t)(PA_RATE_UNITY + 2);
+        place(h, pass == 0, 90, 0, 1);
+        if (pass == 0) { play(h, 90, g_a, &g_an); hx_destroy(h); continue; }
+        play(h, 90, g_b, &g_bn);
+        HX_ASSERT(cmp_cc(22, ST(90) - 1, 1) == 0, "a x4 lane's point at a step's end: the same values");
+        hx_destroy(h);
+    }
+
     /* ---- a written length that is a whole 256 steps, quantize 50: a note
      * early for the step after the last fires where it played (stored on a
      * step of its own, not wrapped to step 0) — print and Unroll ---- */

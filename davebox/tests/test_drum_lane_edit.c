@@ -75,6 +75,32 @@ int main(void) {
         HX_ASSERT(!left && cl->note_count == 0, "drum clear: no step left, past 256 too");
     }
     hx_destroy(h);
+    /* all-lanes double: its automation doubles only if the WINDOW lane (the
+     * longest playing one) fits doubled in its own storage — not because
+     * another lane is grown */
+    {
+        hx_t *h2 = hx_create(NULL);
+        seq8_instance_t *i2 = (seq8_instance_t *)h2->inst;
+        hx_set_param(h2, "t2_l5_note_add", "72 100 12");
+        hx_set_param(h2, "t2_l6_note_add", "0 100 12");
+        drum_clip_t *d2 = i2->tracks[2].drum_clips[0];
+        HX_ASSERT(lane_grow_request(i2, 2, 0, 5, 1024), "asked");
+        hx_render(h2, 3);
+        hx_set_param(h2, "t2_l6_clip_length", "256");     /* lane 6: the window, full */
+        hx_set_param(h2, "t2_l5_clip_length", "16");
+        hx_set_param(h2, "t2_pa_set", "0 cc:20 0 1000");
+        hx_set_param(h2, "t2_pa_set", "0 cc:20 200 9000");
+        const pa_entry_t *e = NULL;
+        for (int i = 0; i < PA_MAX_ENTRIES; i++)
+            if (i2->pa_entries[i].used && i2->pa_entries[i].track == 2 && i2->pa_entries[i].clip == 0) e = &i2->pa_entries[i];
+        HX_ASSERT(e && e->count == 2 && d2->lane_p[5]->clip.ext, "control: a lane of automation, lane 5 grown");
+        const uint32_t ll = e->loop_len;
+        hx_set_param(h2, "t2_all_lanes_double_fill", "1");
+        HX_ASSERT(d2->lane_p[6]->clip.length == 256, "control: the window lane could not double");
+        HX_ASSERT(e->count == 2 && e->loop_len == ll, "...so its automation did not double either");
+        hx_destroy(h2);
+    }
+
     printf("PASS: drum lane edit (length / window / step / double past 256 within its size; all lanes each "
            "in its own; Euclid over 1,000; clear past 256; bake refused)\n");
     return 0;
