@@ -125,7 +125,7 @@ static int fuzz_print(int s0, int s1) {
 }
 
 /* an automation lane at x1 over a printed clip */
-static int fuzz_print_lanes(int s0, int s1) {
+static int fuzz_print_lanes(int s0, int s1, int rates) {
     int fails = 0;
     static const int TPS[] = { 12, 24, 48, 96, 192, 384 };
     for (int seed = s0; seed <= s1; seed++) {
@@ -163,6 +163,11 @@ static int fuzz_print_lanes(int s0, int s1) {
             if (!e) { hx_destroy(h); break; }
             e->loop_len = ll; e->loop_off = lo;
             if (rnd(2)) { e->flags |= PA_FLAG_WRAP_RESET; dn += snprintf(desc + dn, sizeof desc - dn, " RESET"); }
+            if (rates) {        /* /4 .. x4 */
+                const int rr = (int)rnd(5) - 2;
+                e->resolution = rr ? (uint16_t)(PA_RATE_UNITY + rr) : 0;
+                dn += snprintf(desc + dn, sizeof desc - dn, " res%+d", rr);
+            }
             len = 8 + rnd(120);
             loop = rnd(4) != 0;
             snprintf(desc + dn, sizeof desc - dn, " len %d loop %d", len, loop);
@@ -371,11 +376,83 @@ int main(void) {
         hx_destroy(h);
     }
 
+    /* ---- a written length that is a whole 256 steps, quantize 50: a note
+     * early for the step after the last fires where it played (stored on a
+     * step of its own, not wrapped to step 0) — print and Unroll ---- */
+    for (int pass = 0; pass < 2; pass++) {
+        hx_t *h = hx_create(NULL);
+        seq8_instance_t *inst = (seq8_instance_t *)h->inst;
+        HX_NO_LEAD(h);
+        hx_set_param(h, "t1_c0_step_0_toggle", "60 100");
+        clip_t *cl = &inst->tracks[1].clips[0];
+        cl->note_count = 0; cl->length = 16; cl->playback_dir = 1; cl->pp_dir_state = initial_pp_dir(1);
+        clip_insert_note(cl, 24 - 10, 12, 61, 100);      /* 10 early for step 1 */
+        clip_insert_note(cl, 5 * 24, 12, 62, 100);
+        clip_build_steps_from_notes(cl);
+        cl->pfx_params.quantize = 50;
+        place(h, pass == 0, 256, 0, 1);
+        if (pass == 0) { play(h, 256, g_a, &g_an); hx_destroy(h); continue; }
+        play(h, 256, g_b, &g_bn);
+        HX_ASSERT(cmp_notes(1) == 0, "a whole 256 steps, quantize 50: printed as it played");
+        hx_set_param(h, "song_unroll", "1 0");
+        wait_jobs(h);
+        HX_ASSERT(inst->song.job_err == SONG_JOB_OK && inst->tracks[1].clips[CLIP_HID0 + inst->song.rg[1][0].row].length == 256,
+                  "control: unrolled to 256 steps");
+        play(h, 256, g_b, &g_bn);
+        HX_ASSERT(cmp_notes(1) == 0, "...and unrolled as it played");
+        hx_destroy(h);
+    }
+
+    /* ---- a region deleted while it prints, and its row let go: a region
+     * split in the same moment that takes a row keeps its content ---- */
+    {
+        hx_t *h = hx_create(NULL);
+        seq8_instance_t *inst = (seq8_instance_t *)h->inst;
+        hx_set_param(h, "t1_c1_step_0_toggle", "70 100");
+        hx_set_param(h, "t1_c1_step_3_toggle", "71 100");
+        song_put(h, 1, 1, 100, 64, 1);
+        wait_jobs(h);
+        hx_set_param(h, "t1_c0_step_0_toggle", "60 100");
+        inst->tracks[1].clips[0].playback_dir = 1;
+        hx_set_param(h, "song_put", "1 0 0 32 1");
+        for (int k = 0; k < 200 && !inst->song.ur.busy; k++) hx_render(h, 1);
+        HX_ASSERT(inst->song.ur.busy, "control: printing");
+        hx_set_param(h, "song_rgdel", "1 0");
+        hx_set_param(h, "song_clr", "1 120 130");
+        wait_jobs(h);
+        HX_ASSERT(inst->song.rg_n[1] == 2, "control: the other region, split");
+        for (int i = 0; i < 2; i++) {
+            const song_rg_t *r = &inst->song.rg[1][i];
+            HX_ASSERT(inst->tracks[1].clips[CLIP_HID0 + r->row].note_count == 2, "...each half keeps its notes");
+        }
+        HX_ASSERT(inst->song.rg[1][1].off == 30 && !inst->song.hold[1] && !inst->song.ur.busy, "...its offset; no row held");
+        hx_destroy(h);
+    }
+
+    /* ---- the printing region split: both halves printed ---- */
+    {
+        hx_t *h = hx_create(NULL);
+        seq8_instance_t *inst = (seq8_instance_t *)h->inst;
+        hx_set_param(h, "t1_c0_step_0_toggle", "60 100");
+        inst->tracks[1].clips[0].playback_dir = 1;
+        hx_set_param(h, "song_put", "1 0 0 64 1");
+        for (int k = 0; k < 200 && !inst->song.ur.busy; k++) hx_render(h, 1);
+        HX_ASSERT(inst->song.ur.busy, "control: printing");
+        hx_set_param(h, "song_clr", "1 20 30");
+        wait_jobs(h);
+        HX_ASSERT(inst->song.rg_n[1] == 2, "control: split in two");
+        for (int i = 0; i < 2; i++)
+            HX_ASSERT(inst->tracks[1].clips[CLIP_HID0 + inst->song.rg[1][i].row].playback_dir == 0, "each half printed forward");
+        hx_destroy(h);
+    }
+
     int f = fuzz_print(1, 160);
     HX_ASSERT(f == 0, "fuzz: every printed placement plays its clip's notes exactly");
-    f = fuzz_print_lanes(1, 80);
+    f = fuzz_print_lanes(1, 80, 0);
     HX_ASSERT(f == 0, "fuzz: an automation lane over a printed clip plays the same values");
+    f = fuzz_print_lanes(241, 300, 1);      /* (243: a x4 point between two output ticks at a step's end) */
+    HX_ASSERT(f == 0, "fuzz: ...at /4 to x4 too");
     printf("PASS: print on assignment (no print when nothing breaks, Iter 1:2 pattern, scene, cut at 64, "
-           "edit mid-print, deleted mid-print, Unroll behind a print, a /2 lane's period; fuzz: 160 clips, 80 lanes)\n");
+           "edit mid-print, deleted mid-print, Unroll behind a print, a /2 lane's period, 256 steps at quantize 50, row reuse, a split mid-print; fuzz: 160 clips, 80 lanes, 60 lanes at other rates)\n");
     return 0;
 }

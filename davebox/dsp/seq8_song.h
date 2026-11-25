@@ -84,6 +84,7 @@ typedef struct {
     uint8_t  busy, phase, t, src_row, dst_row, dst_set, dir, aud, lphase, lprev, q, al, at_def, at_v;
     uint8_t  mode, rloop, cut;           /* 0 Unroll, 1 print; the region's loop as set up; print: pattern cut short */
     uint8_t  qo;                         /* the written clip's quantize: the clip's, or 0 when it is written into the positions */
+    uint8_t  lpend;                      /* a fast lane's value due on the next slice's first tick (it read there) */
     uint32_t passes, approx;             /* print: playback cycles in the pattern; notes placed nearest, not exact */
     int8_t   lpp;
     uint16_t tps, L, ls, tps_out, li, lstep, ltis;

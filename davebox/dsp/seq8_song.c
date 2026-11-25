@@ -15,6 +15,7 @@ static void song_recur(seq8_instance_t *inst);
 static int  song_fill_push(seq8_instance_t *inst, int t, int src, int dst);
 static int  song_split_at(seq8_instance_t *inst, int t, int i, uint32_t cut);
 static int  song_fill_forget(seq8_instance_t *inst, int t, int row);
+static int  song_needs_print(const seq8_instance_t *inst, int t, int c);
 static int  song_job_root(const song_t *s, int t, int src);
 static int  song_unroll_run(seq8_instance_t *inst, const song_job_t *j);   /* seq8_unroll.c */
 
@@ -511,9 +512,15 @@ static int song_fill_forget(seq8_instance_t *inst, int t, int row) {
         if (j->kind != SONG_JOB_FILL || j->t != t) continue;
         if (j->start == (uint32_t)row) { j->kind = SONG_JOB_DONE; song_job_paid(s, j); continue; }
         if (j->src == CLIP_HID0 + row) {
-            if (song_copy_slot(inst, t, j->src, (int)j->start) == 0) { wait = 1; continue; }
-            j->kind = SONG_JOB_DONE;
+            const int r = song_copy_slot(inst, t, j->src, (int)j->start);
+            if (r == 0) { wait = 1; continue; }
             song_job_paid(s, j);
+            if (r > 0 && song_needs_print(inst, t, CLIP_HID0 + (int)j->start)) {
+                /* copied out of a row not printed yet: the half is printed in its turn */
+                j->kind = SONG_JOB_PRINT; j->src = (uint8_t)(CLIP_HID0 + j->start); j->orig = 0;
+                continue;
+            }
+            j->kind = SONG_JOB_DONE;
         }
     }
     /* a placement copying out of it (a range copy of a region) cannot be made
@@ -583,6 +590,11 @@ static int song_job_run(seq8_instance_t *inst, song_job_t *j) {
         j->kind = SONG_JOB_DONE;                 /* ...and a row kept for this copy can go */
         song_job_paid(s, j);
         if (s->rel_after[j->t]) song_rel_after(inst, j->t);
+        if (r > 0 && song_needs_print(inst, j->t, CLIP_HID0 + (int)j->start)) {
+            /* the half came from a row not printed yet (cut while it printed) */
+            j->kind = SONG_JOB_PRINT; j->src = (uint8_t)(CLIP_HID0 + j->start); j->orig = 0;
+            return 0;
+        }
         return 1;
     }
     if (!j->row_set) {                          /* the row, taken once: a copy may wait for memory */
