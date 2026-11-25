@@ -22,7 +22,13 @@ static drum_lane_t *grown_lane(hx_t *h, int l, uint32_t cap) {
 }
 
 int main(void) {
-    static char small[1 << 16];
+    static char small[1 << 16], other[1 << 16];
+    {   /* a drum project with nothing on lane 5 (lane 3 only) */
+        hx_t *h = hx_create(NULL);
+        hx_set_param(h, "t2_l3_note_add", "0 100 12");
+        song_save_blob((seq8_instance_t *)h->inst, other);
+        hx_destroy(h);
+    }
     {   /* a 256-step drum project: no lane size key */
         hx_t *h = hx_create(NULL);
         seq8_instance_t *inst = (seq8_instance_t *)h->inst;
@@ -64,6 +70,16 @@ int main(void) {
     HX_ASSERT(dl_owned(dc, 6) && dc->lane_p[6]->clip.ext && dc->lane_p[6]->clip.cap == 512, "the empty grown lane kept its size");
     HX_ASSERT(!inst->load_short, "saving stays on");
 
+    /* a project with nothing saved for lane 5, loaded over it: back on its grid */
+    {
+        drum_lane_t *e6 = dc->lane_p[6];
+        song_load_blob(inst, other);
+        hx_render(h, 2);
+        HX_ASSERT(!cl->ext && clip_bound_ok(cl) && !e6->clip.ext, "a lane with nothing saved: back on its grid");
+        song_load_blob(inst, song_blob);              /* grown again for the next check */
+        cl = &inst->tracks[2].drum_clips[0]->lane_p[5]->clip;
+        HX_ASSERT(cl->ext, "control: grown again");
+    }
     /* a 256-step project over it: back on its grid */
     song_load_blob(inst, small);
     hx_render(h, 2);
