@@ -55,6 +55,14 @@ static void dump(seq8_instance_t *inst, const char *what) {
         const song_rg_t *r = &inst->song.rg[1][i];
         const int c = CLIP_HID0 + r->row;
         printf("   rg %d: start %u len %u off %u loop %u row %u\n", i, r->start, r->len, r->off, r->loop, r->row);
+        {
+            const clip_t *cl = &inst->tracks[1].clips[c];
+            printf("     clip L%u ls%u tps%u dir%u q%d gt%d arp%d/r%d/g%d sync%d rt%d:", cl->length, cl->loop_start, cl->ticks_per_step, cl->playback_dir,
+                   cl->pfx_params.quantize, cl->pfx_params.gate_time, cl->pfx_params.seq_arp_style, cl->pfx_params.seq_arp_rate,
+                   cl->pfx_params.seq_arp_gate, cl->pfx_params.seq_arp_sync, cl->pfx_params.seq_arp_retrigger);
+            for (int q = 0; q < cl->note_count; q++) printf(" %u/g%u/p%u", cl->notes[q].tick, cl->notes[q].gate, cl->notes[q].pitch);
+            printf("\n");
+        }
         for (int k = 0; k < PA_MAX_ENTRIES; k++) {
             const pa_entry_t *e = &inst->pa_entries[k];
             if (!e->used || e->track != 1 || e->clip != c) continue;

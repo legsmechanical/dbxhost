@@ -358,7 +358,12 @@ static void fl_out_flush(song_flat_t *f, clip_t *d) {
 }
 
 static void fl_pend_flush(song_flat_t *f, clip_t *d) {
-    for (int k = 0; k < 2; k++) if (fl_pend[k].used) { fl_out(f, d, fl_pend[k].t, fl_pend[k].g, fl_pend[k].p, fl_pend[k].v); fl_pend[k].used = 0; }
+    /* in time order: the output counts each pitch's sources as they start */
+    const int first = fl_pend[0].used && fl_pend[1].used && fl_pend[1].t < fl_pend[0].t ? 1 : 0;
+    for (int n = 0; n < 2; n++) {
+        const int k = n ? 1 - first : first;
+        if (fl_pend[k].used) { fl_out(f, d, fl_pend[k].t, fl_pend[k].g, fl_pend[k].p, fl_pend[k].v); fl_pend[k].used = 0; }
+    }
 }
 
 /* A note-on under Retrig (its region's): the echoes queued go, and those
@@ -547,7 +552,12 @@ static int fl_walk(seq8_instance_t *inst, const clip_t *T, clip_t *d) {
                     continue;
                 }
                 if (a->pending_first_note) {
-                    if ((mt - a->master_anchor) % fl_rate) continue;
+                    /* a phrase begins, as arp_tick starts one: Sync waits for the
+                     * clock's boundary (the clock restarts at Play: the song's
+                     * top), free starts on the note; the Arp Steps column
+                     * re-anchors there */
+                    if (fl_fx.seq_arp_sync && (f->a0 * (uint32_t)TICKS_PER_STEP + tk) % fl_rate) continue;
+                    a->master_anchor = mt;
                     a->pending_first_note = 0;
                 } else {
                     a->ticks_until_next--;

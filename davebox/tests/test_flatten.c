@@ -343,8 +343,36 @@ int main(void) {
         HX_ASSERT(ons(g_a, g_an) == ons(g_b, g_bn), m);
         hx_destroy(h);
     }
+    /* ---- 14. arpeggios written in play as playback plays them: a phrase
+     * starts on the note (Sync off) or the boundary (on), and the arpeggio's
+     * held-back notes go out in order at a region's end ---- */
+    for (int sync = 0; sync <= 1; sync++) {
+        hx_t *h = hx_create(NULL);
+        seq8_instance_t *inst = (seq8_instance_t *)h->inst;
+        HX_NO_LEAD(h);
+        for (int c = 0; c < 2; c++) {
+            char k[48]; snprintf(k, sizeof k, "t1_c%d_step_0_toggle", c); hx_set_param(h, k, "60 100");
+            clip_t *cl = &inst->tracks[1].clips[c];
+            cl->note_count = 0; cl->length = 5; cl->ticks_per_step = 12; cl->pfx_params.gate_time = 171;
+            clip_insert_note(cl, 30, 30, 60, 100); clip_insert_note(cl, 56, 7, 64, 100);
+            clip_build_steps_from_notes(cl);
+            cl->pfx_params.seq_arp_style = 1; cl->pfx_params.seq_arp_rate = 1; cl->pfx_params.seq_arp_gate = 41;
+            cl->pfx_params.seq_arp_sync = sync;
+            if (c) cl->pfx_params.velocity_offset = -10;   /* written in */
+        }
+        song_put_live(h, 1, 0, 0, 16, 1);
+        song_put_live(h, 1, 1, 16, 8, 1);
+        song_put(h, 7, 0, 24, 1, 1);
+        play(h, 24, g_a, &g_an);
+        flatten(h, 1);
+        HX_ASSERT(inst->song.job_err == SONG_JOB_OK, "flattened");
+        play(h, 24, g_b, &g_bn);
+        char m[80]; snprintf(m, sizeof m, "arpeggio written in, Sync %d: as played", sync);
+        HX_ASSERT(ons(g_a, g_an) > 8 && !cmp_notes(1), m);
+        hx_destroy(h);
+    }
     printf("PASS: flatten (one region from many; Flatten Song; while playing; an edit restarts it; refusals; "
            "a harmony on a sounding pitch; save / load; a reset mid-flatten; "
-           "echoes across regions under each Retrig; a late Program refused; Flatten Song's answer; a drum note's end; drum echoes across a swap)\n");
+           "echoes across regions under each Retrig; a late Program refused; Flatten Song's answer; a drum note's end; drum echoes across a swap; arpeggios written in)\n");
     return 0;
 }
