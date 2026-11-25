@@ -40,6 +40,14 @@ int main(void) {
     /* all lanes */
     hx_set_param(h, "t2_all_lanes_length", "800");
     HX_ASSERT(cl->length == 800 && sm->length == 256, "all lanes: 800 on the grown lane, 256 on the other");
+    {
+        char v[32]; snprintf(v, sizeof v, "%ld", (long)(300L << 16 | 500L));
+        hx_set_param(h, "t2_all_lanes_loop_set", v);
+        HX_ASSERT(cl->loop_start == 300 && cl->length == 500, "all lanes loop: the grown lane at 300 for 500");
+        HX_ASSERT(sm->loop_start + sm->length <= 256, "...the 256-step lane inside its own");
+        snprintf(v, sizeof v, "%ld", (long)(0L << 16 | 800L));
+        hx_set_param(h, "t2_all_lanes_loop_set", v);   /* back to the top for what follows */
+    }
 
     /* a Euclid stamp over 1,000 steps */
     hx_set_param(h, "t2_l5_clip_length", "1000");
