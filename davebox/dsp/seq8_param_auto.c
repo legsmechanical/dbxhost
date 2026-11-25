@@ -1944,7 +1944,7 @@ static uint32_t pa_drum_clip_tick(const seq8_instance_t *inst, const seq8_track_
     pa_drum_window(tr, clip, &start, len, tps);
     uint32_t abs = (uint32_t)inst->global_tick * (uint32_t)TICKS_PER_STEP
                  + (uint32_t)inst->master_tick_in_step;
-    if (abs >= SONG_ORIGIN_TICKS(inst, tr)) abs -= SONG_ORIGIN_TICKS(inst, tr);
+    abs -= SONG_ORIGIN_TICKS(inst, tr);      /* modulo 2^32, as pa_lane_abs: an origin "before" 0 still counts */
     return start + (*len ? (abs % *len) : 0);
 }
 

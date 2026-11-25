@@ -1378,7 +1378,7 @@ static void render_block_body(void *instance, int16_t *out_lr, int frames) {
                         uint8_t _ak = _at->pitch[_al];
                         if (_ak == AT_LANE_FREE) continue;
                         int _adef;
-                        int _av = at_auto_eval(_at, _al, _ct, &_adef);
+                        int _av = at_auto_eval(_at, _al, _at->loop_len ? _ct % _at->loop_len : _ct, &_adef);
                         if (!_adef) continue;
                         if ((uint8_t)_av == tr->at_last_sent[_al]) continue;
                         tr->at_last_sent[_al] = (uint8_t)_av;

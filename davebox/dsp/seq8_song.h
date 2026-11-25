@@ -79,9 +79,11 @@ typedef struct {
 /* One Unroll at a time (seq8_unroll.c): the region it was asked for, the row
  * it builds into, and where each phase has got to. Runtime only. */
 typedef struct {
-    uint8_t  busy, phase, t, src_row, dst_row, dst_set, dir, aud, lphase, lprev;
+    uint8_t  busy, phase, t, src_row, dst_row, dst_set, dir, aud, lphase, lprev, q, al, at_def, at_v;
     int8_t   lpp;
     uint16_t tps, L, ls, tps_out, li, lstep, ltis;
+    uint16_t src_len, src_ls, src_tps, src_nc;      /* the source as measured: a change abandons */
+    uint32_t llast_x, llast_lt;          /* the last tick written, the lane tick read on the walk's last tick */
     uint32_t start, len, off;             /* the region as asked: a change abandons the Unroll */
     uint32_t cyc, el0, R, k0, kN, k;      /* ticks of a playback cycle, offset, region; passes */
     uint32_t len_out, cap, notes, cyc_decr;

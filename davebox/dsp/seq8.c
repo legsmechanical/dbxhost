@@ -618,6 +618,10 @@ typedef struct {
     uint16_t count[AT_MAX_LANES];
     uint32_t ticks[AT_MAX_LANES][AT_MAX_POINTS];   /* clip ticks: a long region passes 65,535 */
     uint8_t  vals [AT_MAX_LANES][AT_MAX_POINTS];
+    /* 0, or the ticks after which the pressure comes round (Unroll writes one
+     * playback cycle of it): it plays at clip tick mod loop_len, and a
+     * recording into it writes into the loop, as a lane with its own window. */
+    uint32_t loop_len;
 } at_auto_t;
 
 /* Retrospective Capture (Move-style Capture MIDI): a rolling ring of live
@@ -11091,6 +11095,7 @@ static int at_auto_alloc_lane(at_auto_t *a, uint8_t key) {
 /* Insert/update a sorted breakpoint in a lane. Drops silently when full. */
 static void at_auto_set_point(at_auto_t *a, int lane, uint32_t tick, uint8_t val) {
     int i, n = (int)a->count[lane];
+    if (a->loop_len) tick %= a->loop_len;
     for (i = 0; i < n; i++)
         if (a->ticks[lane][i] == tick) { a->vals[lane][i] = val; return; }
     if (n >= AT_MAX_POINTS) return;

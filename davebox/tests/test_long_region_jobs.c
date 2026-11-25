@@ -328,8 +328,8 @@ int main(void) {
         hx_set_param(h, "song_put", "2 0 0 64 1");
         for (int i = 0; i < 10; i++) hx_render(h, 1);
         for (int k = 0; k < SONG_JOBS; k++) hx_set_param(h, "song_put", "2 0 16 16 1");
-        HX_ASSERT(jobs(inst) == SONG_JOBS - 1 && inst->song.job_err == SONG_JOB_QUEUE,
-                  "a placement keeps room for its split: the last one is refused QUEUE");
+        HX_ASSERT(jobs(inst) == SONG_JOBS / 2 && inst->song.job_err == SONG_JOB_QUEUE,
+                  "each placement keeps a slot for its split: half the queue, the rest refused QUEUE");
         for (int i = 0; i < 2000 && jobs(inst); i++) hx_render(h, 1);
         HX_ASSERT(!jobs(inst) && !inst->song.hold[2], "the queue drained, nothing held");
         hx_destroy(h);

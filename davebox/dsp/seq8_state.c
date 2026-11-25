@@ -929,6 +929,8 @@ static void seq8_serialize_body(seq8_instance_t *inst, FILE *fp, int off_thread)
                               (int)_ata->ticks[_la][_ia], (int)_ata->vals[_la][_ia]);
                   fputc('"', fp);
               }
+              const uint32_t _atw = __atomic_load_n(&_ata->loop_len, __ATOMIC_RELAXED);
+              if (_atw && at_auto_has_data(_ata)) fprintf(fp, ",\"t%dc%datw\":%u", _ta, _ca2, (unsigned)_atw);
           }
     }
     /* Global settings */
@@ -1821,6 +1823,11 @@ static void seq8_load_state(seq8_instance_t *inst) {
                       _ata->ticks[_la][_idx] = (uint32_t)clamp_i(_tv, 0, 0x7FFFFFFF);
                       _ata->vals[_la][_idx]  = (uint8_t)clamp_i(_vv, 0, 127);
                   }
+              }
+              if (_ata) {   /* its window (written by Unroll) */
+                  char _atk[40];
+                  snprintf(_atk, sizeof _atk, "t%dc%datw", _ta, _ca2);
+                  _ata->loop_len = (uint32_t)clamp_i(json_get_int(buf, _atk, 0), 0, 0x7FFFFFFF);
               }
           }
     }
