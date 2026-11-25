@@ -84,6 +84,19 @@ int main(void) {
         HX_ASSERT(!cl->ext && cl->cap == SEQ_STEPS && clip_bound_ok(cl) && cl->steps[2] && !cl->steps[5],
                   "loading a 256-step project put the clip back on its grid");
     }
+    /* each on its own: the reset lets a grown clip go; so does a load without it */
+    {
+        clip_t *x = &inst->tracks[4].clips[3];
+        HX_ASSERT(clip_grow(x, 1024), "control: grown");
+        seq8_clear_state(inst);
+        hx_render(h, 1);
+        HX_ASSERT(!x->ext && x->cap == SEQ_STEPS && clip_bound_ok(x), "Clear lets a grown clip's block go");
+        static char small2[1 << 16];
+        song_save_blob(inst, small2);
+        HX_ASSERT(clip_grow(x, 1024), "control: grown again");
+        song_load_blob(inst, small2);                  /* no reset first */
+        HX_ASSERT(!x->ext && x->cap == SEQ_STEPS && clip_bound_ok(x), "a load where the clip is 256 steps shrinks it");
+    }
     hx_destroy(h);
     printf("PASS: long clip save (size, window, notes past 256 / 512, conditions, a song row's clip; "
            "no size key at 256; a smaller project shrinks it back)\n");
