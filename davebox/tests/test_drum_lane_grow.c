@@ -268,6 +268,32 @@ int main(void) {
         hx_destroy(h);
     }
 
+    /* ---- a copy refused while another lane's growth is still on its way: that
+     * answer is not adopted (the lane let go too) ---- */
+    {
+        hx_t *h = hx_create(NULL);
+        seq8_instance_t *inst = (seq8_instance_t *)h->inst;
+        seq8_track_t *tr = &inst->tracks[2];
+        hx_set_param(h, "t2_l1_note_add", "0 100 6");
+        hx_set_param(h, "t2_l3_note_add", "24 100 6");
+        grow(h, 2, 0, 1, 512);
+        grow(h, 2, 0, 3, 512);
+        hx_set_param(h, "song_put", "2 0 0 32 1");
+        hx_render(h, 60);
+        const int hrow = inst->song.rg[2][0].row, c = CLIP_HID0 + hrow;
+        lane_release(inst, tr->drum_clips[c]->lane_p[1]);       /* the half as a split leaves it, to copy into again */
+        lane_release(inst, tr->drum_clips[c]->lane_p[3]);
+        hx_render(h, 20);
+        HX_ASSERT(song_copy_slot(inst, 2, 0, hrow) == 0, "control: the copy waits for both lanes");
+        drum_clip_t *d = tr->drum_clips[c];
+        HX_ASSERT(d->lane_p[1]->cb_pending && d->lane_p[3]->cb_pending, "control: both asked");
+        d->lane_p[1]->cb_refused = 1; d->lane_p[1]->cb_pending = 0;   /* lane 1's answer: refused */
+        HX_ASSERT(song_copy_slot(inst, 2, 0, hrow) == -1, "control: refused");
+        hx_render(h, 20);
+        HX_ASSERT(!d->lane_p[3]->clip.ext && !d->lane_p[3]->cb_pending, "lane 3's late answer is not adopted");
+        hx_destroy(h);
+    }
+
     /* ---- an unowned lane is never grown ---- */
     {
         hx_t *h = hx_create(NULL);

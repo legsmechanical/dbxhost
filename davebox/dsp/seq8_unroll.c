@@ -245,15 +245,8 @@ static int ur_notes(song_unroll_t *u, const clip_t *src, clip_t *dst) {
                     if (oc < 0 || (oc & 1) != m) continue;
                     const uint32_t in = e % u->tps;
                     const uint32_t off = (m && u->aud) ? u->tps - 1u - in : in;   /* the audible tick runs backwards */
-                    int64_t out = base + (int64_t)(oc >> 1) * u->tps + off;
+                    const int64_t out = base + (int64_t)(oc >> 1) * u->tps + off;
                     if (out < 0 || out >= (int64_t)u->R) continue;
-                    if (u->wrap && out >= (int64_t)u->wrap) {
-                        /* past a play-once lane's last whole step: it plays its
-                         * start again there — written on its start, where the
-                         * region (launched past it) never plays it itself */
-                        out -= u->wrap;
-                        if (out >= (int64_t)u->el0) continue;
-                    }
                     if (!dst) { u->notes++; continue; }
                     /* written where the clip's own quantize fires it on `out` */
                     const uint32_t w = ur_place(u, dst, (uint32_t)out, !(m && u->aud), out - ed + dl, dl);
@@ -576,6 +569,22 @@ static int ur_at_tail(song_unroll_t *u, at_auto_t *da, int al) {
 
 /* ---- drum regions ------------------------------------------------------- */
 
+/* Every lane of a drum clip, folded into one number: which are owned, and
+ * each owned lane's notes, length, window, step and direction. An edit to a
+ * lane already written changes it (as ur_src_same notices one to the lane
+ * being written). */
+static uint32_t ur_drum_sig(const drum_clip_t *dc) {
+    uint32_t h = 2166136261u;
+    for (int l = 0; l < DRUM_LANES; l++) {
+        if (!dc || !dl_owned(dc, l)) continue;
+        const clip_t *c = &dc->lane_p[l]->clip;
+        const uint32_t v[6] = { (uint32_t)l, c->note_count, c->length, c->loop_start, c->ticks_per_step,
+                                (uint32_t)c->playback_dir << 8 | c->playback_audio_reverse };
+        for (int i = 0; i < 6; i++) { h ^= v[i]; h *= 16777619u; }
+    }
+    return h;
+}
+
 /* The next owned lane of the source drum clip from `from`, or DRUM_LANES. */
 static int ur_next_dlane(const drum_clip_t *dc, int from) {
     for (int l = from; l < DRUM_LANES; l++) if (dc && dl_owned(dc, l)) return l;
@@ -599,13 +608,20 @@ static void ur_lane_setup(song_unroll_t *u, const drum_lane_t *ln) {
     u->kN = (u->pos0 + u->R - 1) / u->cyc + 1;
     u->k = u->k0;
     u->tps_out = u->tps;
-    /* a play-once print ends where the content ended: a lane whose step
-     * does not divide that stops on its last whole step */
-    u->len_out = (u->mode == UR_PRINT && !u->rloop) ? u->R / u->tps : (u->R + u->tps - 1u) / u->tps;
-    if (u->len_out < 1) u->len_out = 1;
-    u->wrap = (u->mode == UR_PRINT && !u->rloop && u->len_out * u->tps < u->R) ? u->len_out * u->tps : 0;
     u->q = (uint8_t)clamp_i(ln->pfx_params.quantize, 0, 100);
     u->qo = (u->aud && u->dir) ? 0 : u->q;
+    if (u->mode == UR_PRINT && !u->rloop && u->R % u->tps) {
+        /* a play-once print ends where the content ended, and a lane whose
+         * step does not divide that end cannot end there: it is written on
+         * the largest step that divides both (12 always does), its quantize
+         * in the positions (on a finer grid a live quantize would snap
+         * differently) */
+        for (int i = 5; i >= 0; i--)
+            if (u->tps % TPS_VALUES[i] == 0 && u->R % TPS_VALUES[i] == 0) { u->tps_out = TPS_VALUES[i]; break; }
+        u->qo = 0;
+    }
+    u->len_out = (u->R + u->tps_out - 1u) / u->tps_out;
+    if (u->len_out < 1) u->len_out = 1;
     u->notes = 0;
 }
 
@@ -678,6 +694,7 @@ static int ur_drum_setup(seq8_instance_t *inst, song_unroll_t *u) {
         }
     }
     u->lane = (uint8_t)first;
+    u->dsig = ur_drum_sig(sdc);
     return 0;
 }
 
@@ -703,7 +720,8 @@ static int song_unroll_run(seq8_instance_t *inst, const song_job_t *j) {
     const int sc = CLIP_HID0 + u->src_row;
     if (u->drum && !tr->drum_clips[sc]) { ur_abandon(inst, SONG_JOB_EMPTY); return 1; }
     const clip_t *src = u->drum ? &dl_r(tr->drum_clips[sc], u->lane)->clip : &tr->clips[sc];
-    if (u->phase != UR_SETUP && u->phase != UR_LSETUP && (ur_region(s, u) < 0 || !ur_src_same(u, src))) {
+    if (u->phase != UR_SETUP && ((u->phase != UR_LSETUP && (ur_region(s, u) < 0 || !ur_src_same(u, src)))
+                                 || (u->drum && ur_drum_sig(tr->drum_clips[sc]) != u->dsig))) {
         /* a print follows its region and its row through an edit; an Unroll
          * was asked of the region as it was */
         if (u->mode == UR_PRINT && ur_region_row(s, u) >= 0) { ur_restart(inst); return 0; }
@@ -850,6 +868,11 @@ static int song_unroll_run(seq8_instance_t *inst, const song_job_t *j) {
                 __atomic_store_n(&tr->drum_clips[dc], ddc, __ATOMIC_RELEASE);
             }
             if (!u->dinit) { clip_copy(&tr->clips[dc], &tr->clips[sc]); u->dinit = 1; }   /* the clip's own settings */
+            if (!dl_owned(ddc, u->lane)) {       /* a lane block only when one is spare (never taken on this thread) */
+                uint32_t have = inst->lane_ring_head - inst->lane_ring_tail;
+                for (lane_blk_t *b = inst->lane_free; b && have < 1; b = b->free_next) have++;
+                if (have < 1) return 0;
+            }
             drum_lane_t *dl = dl_w(inst, ddc, u->lane);
             if (!dl) return 0;                    /* a lane block next block */
             if (u->cap > SEQ_STEPS && (!dl->clip.ext || dl->clip.cap < u->cap)) {

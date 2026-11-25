@@ -227,6 +227,34 @@ int main(void) {
         HX_ASSERT(rd && dl_owned(rd, 3) && rd->lane_p[3]->midi_note == 77, "a song copy keeps the lane's own note");
         hx_destroy(h);
     }
+    /* ---- an edit to a lane the print has already written: begun again, the edit kept ---- */
+    for (int which = 0; which < 2; which++) {
+        hx_t *h = hx_create(NULL);
+        seq8_instance_t *inst = (seq8_instance_t *)h->inst;
+        HX_NO_LEAD(h);
+        hx_set_param(h, "t2_l1_note_add", "0 100 6");
+        hx_set_param(h, "t2_l3_note_add", "24 100 6");
+        drum_clip_t *dc = inst->tracks[2].drum_clips[0];
+        dc->lane_p[1]->clip.playback_dir = 1; dc->lane_p[3]->clip.playback_dir = 1;
+        hx_set_param(h, "song_put", "2 0 0 32 1");
+        song_t *s = &inst->song;
+        int edited = 0;
+        for (int k = 0; k < 4000; k++) {
+            hx_render(h, 1);
+            if (!edited && s->ur.busy && s->ur.drum && s->ur.lane == 3 && s->ur.phase >= UR_COUNT) {
+                drum_lane_t *ln = inst->tracks[2].drum_clips[CLIP_HID0 + s->ur.src_row]->lane_p[which ? 3 : 1];
+                clip_insert_note(&ln->clip, 5 * 24, 6, ln->midi_note, 100);
+                clip_build_steps_from_notes(&ln->clip);
+                edited = 1;
+            }
+            if (k > 2 && edited && !s->ur.busy && s->job_head == s->job_tail) break;
+        }
+        const drum_clip_t *pd = inst->tracks[2].drum_clips[CLIP_HID0 + s->rg[2][0].row];
+        HX_ASSERT(edited && s->job_err == SONG_JOB_OK && pd->lane_p[which ? 3 : 1]->clip.note_count == 2,
+                  which ? "an edit to the lane being written: kept" : "an edit to a lane already written: kept");
+        hx_destroy(h);
+    }
+    HX_ASSERT(fuzz(3030, 3030) == 0 && fuzz(5779, 5779) == 0, "play-once lanes whose step does not divide the content end");
     HX_ASSERT(fuzz(342, 342) == 0, "a play-once lane whose step does not divide the content: its tail written on its start");
     const int f = fuzz(FZ0, FZ1);
     HX_ASSERT(f == 0, "fuzz: every printed (and unrolled) drum region plays its lanes' notes exactly");

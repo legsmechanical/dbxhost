@@ -186,8 +186,8 @@ static int song_copy_slot(seq8_instance_t *inst, int t, int src, int h) {
                     /* the song's memory: refused, nothing half copied — and
                      * the lanes already grown for it let go (a split's half
                      * stays in the store empty, holding nothing) */
-                    for (int q = 0; q < DRUM_LANES; q++)
-                        if (dl_owned(dst, q) && dst->lane_p[q]->clip.ext) lane_release(inst, dst->lane_p[q]);
+                    for (int q = 0; q < DRUM_LANES; q++)        /* (a lane still waiting: its answer is dropped) */
+                        if (dl_owned(dst, q)) lane_release(inst, dst->lane_p[q]);
                     return -1;
                 }
                 if (!dl->cb_pending && !lane_grow_request(inst, t, c, l, cap)) return 0;

@@ -91,7 +91,8 @@ typedef struct {
     uint32_t tpsx, Rr;                   /* the largest lane step (the offset's grid); the region's R (Unroll, play once) */
     uint32_t dws, dwl;                   /* the drum window the clip's master-clock automation and pressure read */
     uint32_t lP[32];                     /* a looping print: each lane's pattern, in ticks */
-    uint32_t pos0, offn, kp, wrap;       /* wrap: a play-once drum lane cut short of the content: what plays past it */                 /* content time the written clip starts at; the region's offset after (steps) */
+    uint32_t pos0, offn, kp;
+    uint32_t dsig;                       /* a drum clip's lanes as measured (owned, counts, windows): a change mid-job is noticed */                 /* content time the written clip starts at; the region's offset after (steps) */
     uint32_t passes, approx;             /* print: playback cycles in the pattern; notes placed nearest, not exact */
     int8_t   lpp;
     uint16_t tps, L, ls, tps_out, li, lstep, ltis;
