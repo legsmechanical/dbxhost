@@ -18,6 +18,7 @@ static void drain(ev_t *out, int *n, uint32_t tick) {
         if (st == 0x90 && e->bytes[3] > 0) out[(*n)++] = (ev_t){ tick, 0, e->bytes[2], e->bytes[3] };
         else if (st == 0xB0) out[(*n)++] = (ev_t){ tick, 1, e->bytes[2], e->bytes[3] };
         else if (st == 0xD0) out[(*n)++] = (ev_t){ tick, 2, e->bytes[2], 0 };   /* channel pressure: kind 2, value in a */
+        else if (st == 0x80 || st == 0x90) out[(*n)++] = (ev_t){ tick, 3, e->bytes[2], 0 };   /* note-off: kind 3 */
     }
 }
 static void play(hx_t *h, uint32_t end, ev_t *out, int *n) {

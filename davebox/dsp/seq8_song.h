@@ -113,6 +113,8 @@ typedef struct {
     uint16_t lval, lraw;                  /* (lraw at lrx: the last raw value, for a Scale's corners) */
     uint32_t lrx;
     uint8_t  lstp, lrok;
+    uint8_t  wi;                          /* Flatten writing the region's effects in: each note through fl_wi_note */
+    uint8_t  flc, rcross;                 /* Flatten counting with effects live: a ratchet's hits past the region's end */
 } song_unroll_t;
 
 /* Flatten (seq8_flatten.c): one track's regions written into one fresh row,
@@ -132,6 +134,12 @@ typedef struct {
     uint16_t tgt[FL_TARGETS];
     uint8_t  apitch[12];                    /* pressure lanes by pitch (AT_MAX_LANES) */
     uint32_t a0, span, len_out, cap, notes, sig, need, lastx;
+    /* effects written in, in time order (echoes, arpeggios): the notes are
+     * written first into the row above, sorted, then each region's walked in
+     * order into a second row (fx_row), which becomes the region's */
+    uint8_t  ord, fx_row, fx_set, sorted;
+    uint32_t hn, hi, he;                    /* the sort: notes, build index, end */
+    uint32_t p2, tk, rend, made, fcap;      /* the walk: the next note, the tick, the region's end; notes made; their row's size */
 } song_flat_t;
 
 typedef struct {

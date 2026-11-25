@@ -148,6 +148,8 @@ static void ur_restart(seq8_instance_t *inst) {
 
 /* ---- notes -------------------------------------------------------------- */
 
+static int fl_wi_note(song_unroll_t *u, const clip_t *src, clip_t *dst, uint32_t F, const note_t *n, uint16_t sidx);   /* seq8_flatten.c */
+
 /* Map one playback cycle: where each step of the window plays, and which way
  * the playhead is moving there (from the top: clip_anchor_pos at 0). */
 static void ur_map_cycle(song_unroll_t *u, const clip_t *src) {
@@ -247,12 +249,19 @@ static int ur_notes(song_unroll_t *u, const clip_t *src, clip_t *dst) {
                     const uint32_t off = (m && u->aud) ? u->tps - 1u - in : in;   /* the audible tick runs backwards */
                     const int64_t out = base + (int64_t)(oc >> 1) * u->tps + off;
                     if (out < 0 || out >= (int64_t)u->R) continue;
-                    if (!dst) { u->notes++; continue; }
+                    if (!dst) {
+                        u->notes += u->wi ? (uint32_t)fl_wi_note(u, src, NULL, (uint32_t)((int64_t)u->xo + out), n, sidx) : 1u;
+                        /* Flatten, the ratchet live: a hit past the region's end, where playback stopped */
+                        if (u->flc && src->step_ratchet[sidx] >= 2
+                            && out + (int64_t)(src->step_ratchet[sidx] - 1) * (u->tps / src->step_ratchet[sidx]) >= (int64_t)u->R) u->rcross = 1;
+                        continue;
+                    }
                     /* written where the clip's own quantize fires it on `out`
                      * (Flatten: the region's tick 0 is the written clip's xo) */
                     const int64_t F = (int64_t)u->xo + out;
                     const uint32_t w = ur_place(u, dst, (uint32_t)F, !(m && u->aud), F - ed + dl, dl);
                     spent += 4u;
+                    if (u->wi) { (void)fl_wi_note(u, src, dst, w, n, sidx); continue; }   /* Flatten: its effects written in */
                     if (clip_insert_note(dst, w, n->gate, n->pitch, n->vel) < 0) continue;
                     const uint16_t d = note_step(w, dst->cap, u->tps_out);
                     const uint8_t mine = w >= (uint32_t)d * u->tps_out ? 2 : 1;

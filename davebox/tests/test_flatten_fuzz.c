@@ -5,7 +5,49 @@
  * flattened, plays again, and must sound the same — note-ons exact. */
 #include "unroll_fuzz.h"
 
-static long g_total;
+static long g_total, g_restrike, g_jitter;
+static int g_fx;
+static uint32_t g_w0, g_w1 = UINT32_MAX;
+/* Live, a pitch already sounding is not struck again (pfx_emit's count); a
+ * note written in is its own note, so it is — as Bake writes it. A note-on
+ * only in the flattened play, of a pitch the live play had sounding then, is
+ * that and nothing else: counted, not failed. Returns the other differences. */
+static int sounding(const ev_t *e, int n, uint8_t p, uint32_t t) {
+    int c = 0;
+    for (int i = 0; i < n && e[i].tick <= t; i++) {
+        if (e[i].a != p) continue;
+        if (e[i].kind == 0 && e[i].tick < t) c++;
+        else if (e[i].kind == 3 && e[i].tick < t && c > 0) c--;
+    }
+    return c > 0;
+}
+static int cmp_live(int verbose) {
+    static ev_t A[EV_MAX], B[EV_MAX]; int an = 0, bn = 0, bad = 0;
+    for (int i = 0; i < g_an; i++) if (!g_a[i].kind) A[an++] = g_a[i];
+    for (int i = 0; i < g_bn; i++) if (!g_b[i].kind) B[bn++] = g_b[i];
+    qsort(A, an, sizeof *A, evcmp); qsort(B, bn, sizeof *B, evcmp);
+    int i = 0, j = 0;
+    while (i < an || j < bn) {
+        int c = i >= an ? 1 : j >= bn ? -1 : evcmp(&A[i], &B[j]);
+        if (c == 0) { i++; j++; continue; }
+        if (c > 0 && sounding(g_a, g_an, B[j].a, B[j].tick)) { g_restrike++; j++; continue; }
+        /* an echo: playback times it in samples, so it lands within a tick of its tick */
+        if (g_fx && c > 0) {
+            int k = -1;
+            for (int q = i; q < an && A[q].tick <= B[j].tick + 1; q++)
+                if (A[q].a == B[j].a && A[q].b == B[j].b && A[q].tick + 1 >= B[j].tick && !A[q].kind) { k = q; break; }
+            if (k >= 0) { A[k].kind = 9; g_jitter++; j++; continue; }
+        }
+        if (c < 0 && A[i].kind == 9) { i++; continue; }
+        bad++;
+        if (verbose && bad <= 6) {
+            if (c < 0) printf("    only looping: pitch %u @%u\n", A[i].a, A[i].tick);
+            else       printf("    only flattened: pitch %u @%u\n", B[j].a, B[j].tick);
+        }
+        if (c < 0) i++; else j++;
+    }
+    return bad;
+}
 static int g_full_at;
 static void dump(seq8_instance_t *inst, const char *what) {
     printf("  -- %s\n", what);
@@ -46,14 +88,15 @@ static int fuzz(int s0, int s1, int verbose) {
         hx_t *h = hx_create(NULL);
         seq8_instance_t *inst = (seq8_instance_t *)h->inst;
         HX_NO_LEAD(h);
-        const int tps = TPS[rnd(4)];
+        const int tps0 = TPS[rnd(4)], differ = rnd(2);   /* differ: the second clip its own effects and step */
         const int qq = (int)rnd(4), q = qq == 0 ? 0 : qq == 1 ? 100 : (int)rnd(99) + 1;
-        char desc[1024]; int dn = snprintf(desc, sizeof desc, "tps%d q%d", tps, q);
+        char desc[1024]; int dn = snprintf(desc, sizeof desc, "tps%d q%d%s", tps0, q, differ ? " differ" : "");
         for (int c = 0; c < 2; c++) {
             char k[48];
             snprintf(k, sizeof k, "t1_c%d_step_0_toggle", c);
             hx_set_param(h, k, "60 100");
             clip_t *cl = &inst->tracks[1].clips[c];
+            const int tps = c && differ && rnd(2) ? TPS[rnd(4)] : tps0;
             const int L = 1 + rnd(tps >= 96 ? 6 : 14), ls = rnd(3) ? 0 : rnd(6);
             const int dir = rnd(3) ? 0 : rnd(4), aud = rnd(2);
             cl->note_count = 0;
@@ -61,6 +104,26 @@ static int fuzz(int s0, int s1, int verbose) {
             cl->playback_dir = dir; cl->playback_audio_reverse = aud;
             cl->pp_dir_state = initial_pp_dir(dir);
             cl->pfx_params.quantize = q;
+            if (c && differ) {                    /* effects that play the same every time */
+                clip_pfx_params_t *p = &cl->pfx_params;
+                p->quantize = rnd(2) ? q : (int)rnd(101);
+                p->octave_shift = (int)rnd(3) - 1; p->note_offset = (int)rnd(9) - 4;
+                p->velocity_offset = (int)rnd(61) - 30; p->gate_time = 20 + (int)rnd(200);
+                p->note_length_mode = rnd(3) ? 0 : (uint8_t)(1 + rnd(8));
+                if (rnd(2)) { p->harmonize_1 = (int)rnd(13) - 6; p->octaver = (int)rnd(3) - 1; }
+                if (g_fx & 1 && rnd(2)) {         /* echoes */
+                    p->repeat_times = 1 + (int)rnd(4); p->delay_level = 40 + (int)rnd(80);
+                    p->delay_time_idx = (int)rnd(10); p->fb_note = (int)rnd(5) - 2; p->fb_velocity = (int)rnd(21) - 10;
+                    p->delay_retrig = (int)rnd(2);
+                    dn += snprintf(desc + dn, sizeof desc - dn, " dly%d/%d/t%d rt%d", p->repeat_times, p->delay_level, p->delay_time_idx, p->delay_retrig);
+                }
+                if (g_fx & 2 && rnd(2)) {         /* an arpeggio (not the random styles) */
+                    p->seq_arp_style = 1 + (int)rnd(7); p->seq_arp_rate = (int)rnd(6); p->seq_arp_gate = 20 + (int)rnd(120);
+                    dn += snprintf(desc + dn, sizeof desc - dn, " arp%d/r%d/g%d", p->seq_arp_style, p->seq_arp_rate, p->seq_arp_gate);
+                }
+                dn += snprintf(desc + dn, sizeof desc - dn, " | fx q%d o%d n%d v%d g%d len%d h%d", p->quantize, p->octave_shift,
+                               p->note_offset, p->velocity_offset, p->gate_time, p->note_length_mode, p->harmonize_1);
+            }
             const int nn = 1 + rnd(5);
             for (int i = 0; i < nn; i++) {
                 const int st = ls + rnd(L), mi = (int)rnd(tps) - tps / 2;
@@ -72,6 +135,7 @@ static int fuzz(int s0, int s1, int verbose) {
                 const int st = ls + rnd(L), len = 1 + rnd(4), idx = 1 + rnd(len);
                 cl->step_iter[st] = len << 4 | idx;
             }
+            if (rnd(3) == 0) cl->step_ratchet[ls + rnd(L)] = (uint8_t)(2 + rnd(3));   /* a ratchet */
             dn += snprintf(desc + dn, sizeof desc - dn, " | c%d L%d ls%d dir%d aud%d n%d", c, L, ls, dir, aud, nn);
             /* an automation lane: cc 20 on both clips (joined), or cc 21 on one (gaps) */
             if (rnd(2)) {
@@ -103,7 +167,7 @@ static int fuzz(int s0, int s1, int verbose) {
             }
         }
         /* the regions: starts on the clips' grid, gaps between some */
-        const int nr = 2 + rnd(3), grid = tps > 24 ? tps / 24 : 1;
+        const int nr = 2 + rnd(3), grid = tps0 > 24 ? tps0 / 24 : 1;
         int at = rnd(3) * grid * (int)rnd(4), last_end = 0;
         for (int i = 0; i < nr; i++) {
             const int len = (1 + rnd(24)) * grid, src = rnd(2), loop = rnd(3) != 0;
@@ -130,7 +194,7 @@ static int fuzz(int s0, int s1, int verbose) {
         int bad = err != SONG_JOB_OK || inst->song.rg_n[1] != 1;
         if (!bad) {
             play(h, (uint32_t)last_end, g_b, &g_bn);
-            bad = cmp_notes(0) != 0;
+            bad = cmp_live(0) != 0;
             for (int cc = 20; cc <= 22 && !bad; cc++) bad = cmp_cc((uint8_t)cc, ST(last_end), 0) != 0;
             if (!bad) bad = cmp_cc(255, ST(last_end), 0) != 0;
         }
@@ -139,7 +203,12 @@ static int fuzz(int s0, int s1, int verbose) {
             if (verbose) {
                 printf("  seed %d: err %d regions %d — %s\n", seed, err, inst->song.rg_n[1], desc);
                 if (err == SONG_JOB_OK) {
-                    cmp_notes(1);
+                    if (getenv("FLONS")) {
+                        printf("   looping:"); for (int i = 0, k = 0; i < g_an && k < 400; i++) if (g_a[i].tick >= g_w0 && g_a[i].tick <= g_w1) if (g_a[i].kind == 0 || g_a[i].kind == 3) { printf(g_a[i].kind ? " -%u@%u" : " %u/%u@%u", g_a[i].a, g_a[i].kind ? g_a[i].tick : g_a[i].b, g_a[i].tick); k++; }
+                        printf("\n   flat:   "); for (int i = 0, k = 0; i < g_bn && k < 400; i++) if (g_b[i].tick >= g_w0 && g_b[i].tick <= g_w1) if (g_b[i].kind == 0 || g_b[i].kind == 3) { printf(g_b[i].kind ? " -%u@%u" : " %u/%u@%u", g_b[i].a, g_b[i].kind ? g_b[i].tick : g_b[i].b, g_b[i].tick); k++; }
+                        printf("\n");
+                    }
+                    cmp_live(1);
                     for (int cc = 20; cc <= 22; cc++) cmp_cc((uint8_t)cc, ST(last_end), 1);
                     cmp_cc(255, ST(last_end), 1);
                 }
@@ -147,13 +216,15 @@ static int fuzz(int s0, int s1, int verbose) {
         }
         hx_destroy(h);
     }
-    printf("  flatten fuzz %d..%d: %d failed, %d skipped (regions written in: not built), %ld note-ons compared, %d refused (pressure past 512 points)\n", s0, s1, fails, skipped, g_total, g_full_at);
+    printf("  flatten fuzz %d..%d: %d failed, %d skipped (regions written in: not built), %ld note-ons compared, %d refused (pressure past 512 points), %ld re-strikes of a sounding pitch, %ld echoes a tick off\n", s0, s1, fails, skipped, g_total, g_full_at, g_restrike, g_jitter);
     return fails;
 }
 
 int main(int argc, char **argv) {
     const int s0 = argc > 1 ? atoi(argv[1]) : 1, s1 = argc > 2 ? atoi(argv[2]) : 150;
     g_cc_unsent_ok = 1;
+    g_fx = getenv("FLFX") ? atoi(getenv("FLFX")) : 0;
+    if (getenv("FLWIN")) sscanf(getenv("FLWIN"), "%u,%u", &g_w0, &g_w1);
     const int fails = fuzz(s0, s1, 1);
     HX_ASSERT(fails == 0, "flatten fuzz: every song sounds the same flattened");
     printf("PASS: flatten fuzz (seeds %d..%d)\n", s0, s1);

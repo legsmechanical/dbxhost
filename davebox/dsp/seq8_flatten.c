@@ -29,7 +29,8 @@
 _Static_assert(FL_TARGETS == PA_MAX_TARGETS, "song_flat_t.tgt holds every target");
 _Static_assert(sizeof(((song_flat_t *)0)->apitch) == AT_MAX_LANES, "song_flat_t.apitch holds every pressure lane");
 
-enum { FL_SETUP = 0, FL_COUNT, FL_ROW, FL_GROW, FL_WRITE, FL_LANES, FL_AT, FL_SWAP };
+enum { FL_SETUP = 0, FL_COUNT, FL_ROW, FL_GROW, FL_WRITE, FL_LANES, FL_AT, FL_SWAP,
+       FL_SORT, FL_FXC, FL_FXROW, FL_FXW };
 enum { FLL_COUNT = 0, FLL_GROW, FLL_WRITE };
 
 /* The slot a region's content is read from: its row, or — a split's right
@@ -73,9 +74,456 @@ static uint32_t fl_sig(const seq8_instance_t *inst, int t) {
     return h;
 }
 
+/* ---- effects written in ------------------------------------------------ */
+
+/* The region being walked, when its effects are written in: its play effects
+ * as its track plays them, and the instance (the engine's note writer has
+ * neither). SPI thread, one Flatten at a time. */
+static play_fx_t fl_fx;
+static seq8_instance_t *fl_inst;
+
+/* Does a clip's sound need its notes walked in time order (an echo or an
+ * arpeggio depends on the notes around it)? */
+static int fl_needs_order(const clip_pfx_params_t *p) {
+    return (p->repeat_times > 0 && p->delay_level > 0) || p->seq_arp_style != 0;
+}
+
+/* Note n of the source, firing on F of the one clip, written as it sounds
+ * (dst NULL: counted): Random rolled, NOTE FX (gate, Len, velocity, octave,
+ * offset, note random, octaver, harmonies), the ratchet as its hits (each a
+ * 1/r step apart, as long as one), cut at the region's end; a Slicer step's
+ * sound with it. Returns the notes it makes. */
+static int fl_wi_note(song_unroll_t *u, const clip_t *src, clip_t *dst, uint32_t F, const note_t *n, uint16_t sidx) {
+    seq8_instance_t *inst = fl_inst;
+    play_fx_t *fx = &fl_fx;
+    fx->rng = fx->rng * 1664525u + 1013904223u;       /* as step_trig_pass rolls */
+    const uint8_t rp = src->step_random[sidx];
+    if (rp && rp < 100 && ((fx->rng >> 8) % 100u) >= rp) return 0;
+    const seq8_track_t *tr = &inst->tracks[u->t];
+    const uint32_t gate = compute_effective_gate_ticks(u->tps, n->gate, src->pfx_params.note_length_mode, fx->gate_time);
+    const int vel = clamp_i((int)n->vel + fx->velocity_offset, 1, 127);
+    const int sa = inst->scale_aware && (tr->pad_mode == PAD_MODE_MELODIC_SCALE || tr->pad_mode == PAD_MODE_CONDUCT);
+    uint8_t gen[MAX_GEN_NOTES];
+    const int gc = pfx_build_gen_notes(inst, sa, fx, (int)n->pitch, 0 /* the track's transpose stays live */, gen);
+    const uint32_t r = src->step_ratchet[sidx] < 2 ? 1u : src->step_ratchet[sidx];
+    const uint32_t sub = r > 1 ? u->tps / r : 0;
+    uint32_t g = r > 1 ? (sub ? sub : 1u) : gate;
+    if (g > 65535u) g = 65535u;
+    const uint32_t end = u->xo + u->R;
+    int made = 0;
+    for (uint32_t k = 0; k < r; k++) {
+        const uint32_t tk = F + k * sub;
+        if (k && tk >= end) break;
+        for (int gi = 0; gi < gc; gi++) {
+            made++;
+            int ni;
+            if (!dst || (ni = clip_insert_note(dst, tk, (uint16_t)g, gen[gi], (uint8_t)vel)) < 0) continue;
+            dst->notes[ni].pad[0] = gen[0];        /* its primary: a scale-aware echo moves every copy by the primary's degrees */
+            dst->notes[ni].pad[1] = n->pitch;      /* its source's key (playback's retrigger guard) */
+            const uint16_t d = note_step(tk, dst->cap, u->tps_out);
+            if (ur_own[d]) continue;
+            ur_own[d] = 2;
+            dst->step_xrev[d] = src->step_xrev[sidx]; dst->step_xsemi[d] = src->step_xsemi[sidx];
+            dst->step_xstart[d] = src->step_xstart[sidx]; dst->step_xlen[d] = src->step_xlen[sidx];
+        }
+    }
+    return made;
+}
+
+static int fl_launches(const seq8_instance_t *inst, int i);
+static int fl_region_setup(seq8_instance_t *inst, int i, int notes);
+
+/* ---- echoes and arpeggios, in time order ---------------------------------- */
+
+/* The notes written so far, sorted by tick: an index into their row, built a
+ * bounded number of steps per block (a heapsort: it resumes anywhere). */
+static uint16_t fl_ix[CLIP_NOTE_CAP(CLIP_CAP_MAX)];
+_Static_assert(CLIP_NOTE_CAP(CLIP_CAP_MAX) <= 65536, "fl_ix holds note indices in 16 bits");
+
+static void fl_sift(const note_t *nt, uint32_t i, uint32_t n) {
+    for (;;) {
+        uint32_t c = 2 * i + 1;
+        if (c >= n) return;
+        if (c + 1 < n && nt[fl_ix[c + 1]].tick > nt[fl_ix[c]].tick) c++;
+        if (nt[fl_ix[c]].tick <= nt[fl_ix[i]].tick) return;
+        const uint16_t q = fl_ix[c]; fl_ix[c] = fl_ix[i]; fl_ix[i] = q;
+        i = c;
+    }
+}
+
+/* 1 = sorted. */
+static int fl_sort_step(song_flat_t *f, const clip_t *T) {
+    uint32_t b = 0;
+    if (!f->sorted) {
+        f->hn = T->note_count;
+        for (uint32_t k = 0; k < f->hn; k++) fl_ix[k] = (uint16_t)k;
+        f->hi = f->hn / 2; f->he = f->hn;
+        f->sorted = 1;
+        return 0;
+    }
+    while (f->hi > 0 && b < 2048) { f->hi--; fl_sift(T->notes, f->hi, f->hn); b++; }
+    while (!f->hi && f->he > 1 && b < 2048) {
+        const uint16_t q = fl_ix[0]; fl_ix[0] = fl_ix[f->he - 1]; fl_ix[f->he - 1] = q;
+        f->he--;
+        fl_sift(T->notes, 0, f->he);
+        b++;
+    }
+    return !f->hi && f->he <= 1;
+}
+
+/* The walk's events (an arpeggio's input: notes and echoes, on and off), a
+ * min-heap by tick, ons before offs on one tick (as the bake reads them). */
+typedef struct { uint32_t key; uint16_t gate; uint8_t pitch, vel; } fl_ev_t;
+#define FL_EVQ 8192
+static fl_ev_t fl_evq[FL_EVQ];
+static uint32_t fl_evn, fl_evlost;
+static arp_engine_t fl_arp;
+static uint16_t fl_rate;
+/* the arpeggio's last two notes, held back: one still ringing past 100 % is
+ * cut where the next of its pitch starts (arp_fire_step's hand-over) */
+static struct { uint32_t t; uint32_t g; uint8_t p, v, used; } fl_pend[2];
+
+static void fl_ev_push_g(uint32_t t, int on, uint8_t pitch, uint8_t vel, uint32_t gate) {
+    if (fl_evn >= FL_EVQ) { fl_evlost++; return; }
+    uint32_t i = fl_evn++;
+    const uint32_t key = t * 2u + (on ? 0u : 1u);
+    while (i && fl_evq[(i - 1) / 2].key > key) { fl_evq[i] = fl_evq[(i - 1) / 2]; i = (i - 1) / 2; }
+    fl_evq[i] = (fl_ev_t){ key, (uint16_t)(gate > 65535u ? 65535u : gate), pitch, vel };
+}
+static void fl_ev_push(uint32_t t, int on, uint8_t pitch, uint8_t vel) { fl_ev_push_g(t, on, pitch, vel, 0); }
+static fl_ev_t fl_ev_pop(void) {
+    const fl_ev_t top = fl_evq[0], last = fl_evq[--fl_evn];
+    uint32_t i = 0;
+    for (;;) {
+        uint32_t c = 2 * i + 1;
+        if (c >= fl_evn) break;
+        if (c + 1 < fl_evn && fl_evq[c + 1].key < fl_evq[c].key) c++;
+        if (fl_evq[c].key >= last.key) break;
+        fl_evq[i] = fl_evq[c]; i = c;
+    }
+    if (fl_evn) fl_evq[i] = last;
+    return top;
+}
+
+/* What goes out, as playback sends it (pfx_note_on / pfx_emit): each pitch
+ * counts the sources sounding it, and goes out when the first starts and ends
+ * when the last stops — a pitch already sounding is not struck again. A note
+ * of the clip is a source keyed by its own pitch (before NOTE FX), sounding
+ * all its copies; the same key struck again ends its copies first (the
+ * retrigger guard). An echo or an arpeggio's note is a source of its own.
+ * Sources start in time order; their ends wait in a heap, and an end on a
+ * tick goes before a start on it. */
+static uint32_t fl_on_t[128];
+static uint8_t fl_ref[128], fl_on_v[128];
+static struct { uint32_t t, id; uint8_t g[MAX_GEN_NOTES], n, live; } fl_src[128];
+static uint32_t fl_src_id;
+typedef struct { uint32_t t, id; uint8_t key, kind; } fl_off_t;   /* kind 0: source key's end (id), 1: a pitch's own */
+#define FL_OFFQ 8192
+static fl_off_t fl_offq[FL_OFFQ];
+static uint32_t fl_offn;
+
+static void fl_write(song_flat_t *f, clip_t *d, uint32_t t, uint32_t g, uint8_t p, uint8_t v) {
+    f->made++;
+    if (!d) return;
+    if (g < 1) g = 1;
+    if (g > 65535u) g = 65535u;
+    (void)clip_insert_note(d, t, (uint16_t)g, p, v);
+}
+static void fl_inc(uint8_t p, uint32_t t, uint8_t v) {
+    if (fl_ref[p]++ == 0) { fl_on_t[p] = t; fl_on_v[p] = v; }
+}
+static void fl_dec(song_flat_t *f, clip_t *d, uint8_t p, uint32_t t) {
+    if (!fl_ref[p]) return;
+    if (--fl_ref[p] == 0) fl_write(f, d, fl_on_t[p], t > fl_on_t[p] ? t - fl_on_t[p] : 1u, p, fl_on_v[p]);
+}
+static void fl_off_push(uint32_t t, uint8_t key, uint8_t kind, uint32_t id) {
+    if (fl_offn >= FL_OFFQ) { fl_evlost++; return; }
+    uint32_t i = fl_offn++;
+    while (i && fl_offq[(i - 1) / 2].t > t) { fl_offq[i] = fl_offq[(i - 1) / 2]; i = (i - 1) / 2; }
+    fl_offq[i] = (fl_off_t){ t, id, key, kind };
+}
+static fl_off_t fl_off_pop(void) {
+    const fl_off_t top = fl_offq[0], last = fl_offq[--fl_offn];
+    uint32_t i = 0;
+    for (;;) {
+        uint32_t c = 2 * i + 1;
+        if (c >= fl_offn) break;
+        if (c + 1 < fl_offn && fl_offq[c + 1].t < fl_offq[c].t) c++;
+        if (fl_offq[c].t >= last.t) break;
+        fl_offq[i] = fl_offq[c]; i = c;
+    }
+    if (fl_offn) fl_offq[i] = last;
+    return top;
+}
+/* every end up to and including tick t */
+static void fl_settle(song_flat_t *f, clip_t *d, uint32_t t) {
+    while (fl_offn && fl_offq[0].t <= t) {
+        const fl_off_t o = fl_off_pop();
+        if (o.kind) { fl_dec(f, d, o.key, o.t); continue; }
+        if (!fl_src[o.key].live || fl_src[o.key].id != o.id) continue;   /* struck again since: already ended */
+        for (int k = 0; k < fl_src[o.key].n; k++) fl_dec(f, d, fl_src[o.key].g[k], o.t);
+        fl_src[o.key].live = 0;
+    }
+}
+/* a copy p of the clip's note keyed `key`, struck on t for g */
+static void fl_src_on(song_flat_t *f, clip_t *d, uint32_t t, uint8_t key, uint8_t p, uint8_t v, uint32_t g) {
+    if (p > 127 || key > 127) return;
+    fl_settle(f, d, t);
+    if (fl_src[key].live && fl_src[key].t != t) {      /* the same key again: its copies end first */
+        for (int k = 0; k < fl_src[key].n; k++) fl_dec(f, d, fl_src[key].g[k], t);
+        fl_src[key].live = 0;
+    }
+    if (!fl_src[key].live) {
+        fl_src[key].live = 1; fl_src[key].t = t; fl_src[key].n = 0; fl_src[key].id = ++fl_src_id;
+        fl_off_push(t + (g ? g : 1u), key, 0, fl_src[key].id);
+    }
+    if (fl_src[key].n < MAX_GEN_NOTES) fl_src[key].g[fl_src[key].n++] = p;
+    fl_inc(p, t, v);
+}
+/* a source of its own (an echo, an arpeggio's note) */
+static void fl_out(song_flat_t *f, clip_t *d, uint32_t t, uint32_t g, uint8_t p, uint8_t v) {
+    if (p > 127) return;
+    fl_settle(f, d, t);
+    fl_inc(p, t, v);
+    fl_off_push(t + (g ? g : 1u), p, 1, 0);
+}
+static void fl_out_flush(song_flat_t *f, clip_t *d) {
+    fl_settle(f, d, UINT32_MAX);
+    for (int p = 0; p < 128; p++) if (fl_ref[p]) { fl_ref[p] = 1; fl_dec(f, d, (uint8_t)p, fl_on_t[p] + 1u); }
+}
+
+static void fl_pend_flush(song_flat_t *f, clip_t *d) {
+    for (int k = 0; k < 2; k++) if (fl_pend[k].used) { fl_out(f, d, fl_pend[k].t, fl_pend[k].g, fl_pend[k].p, fl_pend[k].v); fl_pend[k].used = 0; }
+}
+
+/* Note n's echoes (MIDI DLY: each repeat delay_time later, scaled by the
+ * feedback clock, its level, feedback velocity and pitch; its gate the fixed
+ * one or the note's): as playback queues them, they ring on past the region
+ * (to the one clip's end); with Retrig the next note-on on the track drops
+ * the rest and cuts what sounds (one due on that very tick still sounds,
+ * for a tick). Written in their turn, or (arp) queued. */
+static void fl_echoes(seq8_instance_t *inst, song_flat_t *f, clip_t *d, const clip_t *T, uint32_t q, int to_arp) {
+    play_fx_t *fx = &fl_fx;
+    const note_t *n = &T->notes[fl_ix[q]];
+    if (fx->repeat_times <= 0 || fx->delay_level <= 0) return;
+    const int dclk = CLOCK_VALUES[fx->delay_time_idx] / 5;   /* 480 -> 96 PPQN */
+    if (dclk <= 0) return;
+    uint32_t limit = f->len_out * f->tps_out;
+    if (fx->delay_retrig) {
+        /* each note-on drops the echoes queued before it, on its own tick
+         * too: of a chord, only the source struck last keeps its echoes */
+        uint32_t lo = q, hi = q, last = fl_ix[q];
+        while (lo > 0 && T->notes[fl_ix[lo - 1]].tick == n->tick) lo--;
+        while (hi + 1 < f->hn && T->notes[fl_ix[hi + 1]].tick == n->tick) hi++;
+        for (uint32_t k = lo; k <= hi; k++) if (fl_ix[k] > last) last = fl_ix[k];
+        if (T->notes[last].pad[1] != n->pad[1]) return;
+    }
+    if (fx->delay_retrig)
+        for (uint32_t k = q + 1; k < f->hn; k++) {
+            const uint32_t tk = T->notes[fl_ix[k]].tick;
+            if (tk == n->tick) continue;
+            if (tk < limit) limit = tk;
+            break;
+        }
+    const seq8_track_t *tr = &inst->tracks[f->t];
+    const int sa = inst->scale_aware && (tr->pad_mode == PAD_MODE_MELODIC_SCALE || tr->pad_mode == PAD_MODE_CONDUCT);
+    const int sampled = pad_mode_sampled(tr->pad_mode);
+    int rep_vel = (int)n->vel * fx->delay_level / 127, cumul_pitch = 0, cumul_deg = 0, walk = 0;
+    double cur = (double)dclk, cumul = 0.0;
+    for (int rep = 0; rep < fx->repeat_times; rep++) {
+        cumul += cur;
+        const uint32_t et = n->tick + (uint32_t)(cumul + 0.5);
+        if (et > limit || (!fx->delay_retrig && et >= limit)) break;
+        if (fx->fb_note_random > 0) {
+            const int rng = fx->fb_note_random;
+            int lim = rng;
+            if (sa) { const int sc = (int)SCALE_SIZES[eff_pad_scale(inst)]; if (lim > sc) lim = sc; }
+            int g;
+            switch (fx->fb_note_random_mode) {
+            default:
+            case 0: g = sa ? pfx_rand(fx, -lim, lim) : pfx_rand(fx, -rng, rng); break;
+            case 1: { const int sm = pfx_rand(fx, -lim, lim) + pfx_rand(fx, -lim, lim) + pfx_rand(fx, -lim, lim);
+                      g = (sm < 0 ? sm - 1 : sm + 1) / 3; break; }
+            case 2: walk = clamp_i(walk + pfx_rand(fx, -2, 2), -lim, lim); g = walk; break;
+            }
+            if (sa) cumul_deg = g; else cumul_pitch = g;
+        } else {
+            if (sa) cumul_deg += fx->fb_note; else cumul_pitch += fx->fb_note;
+        }
+        if (sampled) { cumul_pitch = 0; cumul_deg = 0; }   /* an echo replays its slice */
+        int pitch;
+        if (sa) {
+            const int prim = (int)n->pad[0];
+            pitch = clamp_i((int)n->pitch + scale_transpose(inst, prim, cumul_deg) - prim, 0, 127);
+        } else pitch = clamp_i((int)n->pitch + cumul_pitch, 0, 127);
+        if (rep > 0) rep_vel += fx->fb_velocity;
+        rep_vel = clamp_i(rep_vel, 1, 127);
+        /* its gate: the fixed one, or its note's own (pfx_sched_delay_offs: the
+         * note's gate times 1) */
+        uint32_t eg = fx->fb_gate_time > 0 ? (uint32_t)GATE_FIXED_TICKS[fx->fb_gate_time - 1] : n->gate;
+        if (fx->delay_retrig && et + eg > limit) eg = limit > et ? limit - et : 1u;   /* cut by the next note-on */
+        if (eg < 1) eg = 1;
+        if (to_arp) { fl_ev_push(et, 1, (uint8_t)pitch, (uint8_t)rep_vel); fl_ev_push(et + eg, 0, (uint8_t)pitch, 0); }
+        else fl_ev_push_g(et, 1, (uint8_t)pitch, (uint8_t)rep_vel, eg);   /* goes out in its turn */
+        cur *= (1.0 + fx->fb_clock / 100.0);      /* as playback: each repeat's delay scaled */
+        if (cur < 1.0) cur = 1.0;
+    }
+}
+
+/* Region f->ri's walk begins: its effects, its notes from its start. 0 = it
+ * plays nothing. */
+static int fl_walk_begin(seq8_instance_t *inst, const clip_t *T) {
+    song_t *s = &inst->song;
+    song_flat_t *f = &s->fl;
+    if (!fl_launches(inst, f->ri) || !fl_region_setup(inst, f->ri, 0)) return 0;
+    const uint32_t xo = s->ur.xo;
+    f->rend = xo + s->ur.R;
+    const clip_t *src = &inst->tracks[f->t].clips[fl_src_slot(s, f->t, f->ri)];
+    pfx_init_defaults(&fl_fx);
+    pfx_apply_params(&fl_fx, &src->pfx_params);
+    fl_fx.track_idx = (uint8_t)f->t;
+    fl_fx.route = ROUTE_SCHWUNG;
+    fl_fx.rng = 0xDE1A7EC5u ^ ((uint32_t)f->ri * 2654435761u);
+    memset(&fl_arp, 0, sizeof fl_arp);
+    if (!pad_mode_sampled(inst->tracks[f->t].pad_mode) && fl_fx.arp.style) {   /* no SEQ ARP on Audio */
+        play_fx_t *fx = &fl_fx;
+        fl_arp.style = fx->arp.style; fl_arp.rate_idx = fx->arp.rate_idx; fl_arp.octaves = fx->arp.octaves;
+        fl_arp.gate_pct = fx->arp.gate_pct; fl_arp.steps_mode = fx->arp.steps_mode;
+        fl_arp.retrigger = fx->arp.retrigger ? 1 : 0;
+        memcpy(fl_arp.step_vel, fx->arp.step_vel, sizeof fl_arp.step_vel);
+        memcpy(fl_arp.step_int, fx->arp.step_int, sizeof fl_arp.step_int);
+        fl_arp.step_loop_len = fx->arp.step_loop_len ? fx->arp.step_loop_len : 8;
+        if (fl_arp.step_loop_len > 8) fl_arp.step_loop_len = 8;
+        fl_rate = ARP_RATE_TICKS[fl_arp.rate_idx];
+        if (!fl_rate) fl_rate = 24;
+    }
+    fl_evn = 0;
+    memset(fl_pend, 0, sizeof fl_pend);
+    /* its first note */
+    uint32_t lo = 0, hi = f->hn;
+    while (lo < hi) { const uint32_t m = (lo + hi) / 2; if (T->notes[fl_ix[m]].tick < xo) lo = m + 1; else hi = m; }
+    f->p2 = lo;
+    f->tk = xo;
+    return 1;
+}
+
+/* Every region, in order, from f->ri: its notes, echoes and arpeggio into d
+ * (NULL: counted). 1 = done. */
+static int fl_walk(seq8_instance_t *inst, const clip_t *T, clip_t *d) {
+    song_t *s = &inst->song;
+    song_flat_t *f = &s->fl;
+    uint32_t b = 0;
+    if (!f->ri && !f->rin && !f->made) {         /* (a pass begins) */
+        memset(fl_ref, 0, sizeof fl_ref); memset(fl_src, 0, sizeof fl_src); fl_offn = 0;
+    }
+    while (f->ri < f->rn) {
+        if (!f->rin) {
+            if (!fl_walk_begin(inst, T)) { f->ri++; continue; }
+            f->rin = 1;
+        }
+        const uint32_t xo = s->ur.xo;
+        if (!fl_arp.style) {
+            /* the notes and their echoes, in time order */
+            for (;;) {
+                const int in = f->p2 < f->hn && T->notes[fl_ix[f->p2]].tick < f->rend;
+                if (!in && !fl_evn) break;
+                if (b++ >= 1024) return 0;
+                if (fl_evn && (!in || fl_evq[0].key / 2u <= T->notes[fl_ix[f->p2]].tick)) {
+                    const fl_ev_t e = fl_ev_pop();
+                    fl_out(f, d, e.key / 2u, e.gate, e.pitch, e.vel);
+                    continue;
+                }
+                const note_t *n = &T->notes[fl_ix[f->p2]];
+                fl_src_on(f, d, n->tick, n->pad[1], n->pitch, n->vel, n->gate);
+                fl_echoes(inst, f, d, T, f->p2, 0);
+                f->p2++;
+            }
+        } else {
+            arp_engine_t *a = &fl_arp;
+            while (f->tk < f->rend) {
+                if (b++ >= 8192) return 0;
+                const uint32_t tk = f->tk;
+                /* this tick's notes: on now, off at their gate's end; their echoes */
+                while (f->p2 < f->hn && T->notes[fl_ix[f->p2]].tick == tk) {
+                    const note_t *n = &T->notes[fl_ix[f->p2]];
+                    fl_ev_push(tk, 1, n->pitch, n->vel);
+                    fl_ev_push(tk + n->gate, 0, n->pitch, 0);
+                    fl_echoes(inst, f, d, T, f->p2, 1);
+                    f->p2++;
+                }
+                const uint32_t mt = tk - xo;          /* the arpeggio's clock: from the region's launch */
+                while (fl_evn && fl_evq[0].key == tk * 2u) {
+                    const fl_ev_t e = fl_ev_pop();
+                    const int was_empty = a->held_count == 0;
+                    arp_add_note(a, e.pitch, e.vel);
+                    if (was_empty || a->retrigger) arp_retrigger(a, mt);
+                }
+                while (fl_evn && fl_evq[0].key == tk * 2u + 1u) { const fl_ev_t e = fl_ev_pop(); arp_remove_note(a, e.pitch); }
+                while (fl_evn && fl_evq[0].key < tk * 2u) (void)fl_ev_pop();   /* (none: kept in order) */
+                f->tk++;
+                if (a->held_count == 0) {
+                    /* nothing held: the clock waits for the next event (the bake skips these ticks) */
+                    uint32_t nx = f->rend;
+                    if (f->p2 < f->hn && T->notes[fl_ix[f->p2]].tick < nx) nx = T->notes[fl_ix[f->p2]].tick;
+                    if (fl_evn && fl_evq[0].key / 2u < nx) nx = fl_evq[0].key / 2u;
+                    if (nx > f->tk) f->tk = nx;
+                    continue;
+                }
+                if (a->pending_first_note) {
+                    if ((mt - a->master_anchor) % fl_rate) continue;
+                    a->pending_first_note = 0;
+                } else {
+                    a->ticks_until_next--;
+                    if (a->ticks_until_next > 0) continue;
+                }
+                const uint32_t mp = mt - a->master_anchor;
+                a->step_pos = (uint8_t)((mp / fl_rate) % a->step_loop_len);
+                uint8_t slevel = a->step_vel[a->step_pos];
+                if (a->steps_mode == 0) slevel = 255;
+                const int step_off = a->steps_mode != 0 && slevel == 0;
+                if (step_off && a->steps_mode == 2) { a->ticks_until_next = (int32_t)fl_rate; continue; }
+                uint8_t pitch, vel;
+                if (!step_off && arp_compute_step(a, &fl_fx, &pitch, &vel)) {
+                    int v = (int)vel;
+                    if (a->steps_mode != 0 && slevel >= 1 && slevel <= 127) v = (int)slevel;
+                    v = clamp_i(v, 1, 127);
+                    if (a->step_int[a->step_pos]) pitch = (uint8_t)scale_transpose(inst, (int)pitch, (int)a->step_int[a->step_pos]);
+                    uint32_t gate = ((uint32_t)fl_rate * a->gate_pct) / 100u;
+                    if (gate < 1) gate = 1;
+                    if (a->gate_pct <= 100 && gate >= fl_rate) gate = fl_rate - 1u;
+                    for (int k = 0; k < 2; k++)          /* a note of this pitch still ringing ends here */
+                        if (fl_pend[k].used && fl_pend[k].p == pitch && fl_pend[k].t + fl_pend[k].g > tk) fl_pend[k].g = tk - fl_pend[k].t;
+                    if (fl_pend[0].used && fl_pend[1].used) {   /* the older goes out */
+                        const int o = fl_pend[0].t <= fl_pend[1].t ? 0 : 1;
+                        fl_out(f, d, fl_pend[o].t, fl_pend[o].g, fl_pend[o].p, fl_pend[o].v);
+                        fl_pend[o].used = 0;
+                    }
+                    const int k = fl_pend[0].used ? 1 : 0;
+                    fl_pend[k].t = tk; fl_pend[k].g = gate; fl_pend[k].p = pitch; fl_pend[k].v = (uint8_t)v; fl_pend[k].used = 1;
+                } else if (step_off) {
+                    uint8_t dp, dv;
+                    arp_compute_step(a, &fl_fx, &dp, &dv);
+                }
+                a->cycle_step_count++;
+                a->ticks_until_next = (int32_t)fl_rate;
+            }
+            fl_pend_flush(f, d);
+        }
+        f->rin = 0;
+        f->ri++;
+    }
+    fl_out_flush(f, d);
+    return 1;
+}
+
 static void fl_release_dst(seq8_instance_t *inst) {
     song_t *s = &inst->song;
     song_flat_t *f = &s->fl;
+    if (f->fx_set) {
+        s->hold[f->t] &= ~(1ull << f->fx_row);
+        song_row_release(inst, f->t, f->fx_row);
+        f->fx_set = 0;
+    }
     if (!f->dst_set) return;
     s->hold[f->t] &= ~(1ull << f->dst_row);
     song_row_release(inst, f->t, f->dst_row);
@@ -129,8 +577,21 @@ static int fl_region_setup(seq8_instance_t *inst, int i, int notes) {
         pfx_apply_params(&fx, &src->pfx_params);
         u->q = (uint8_t)clamp_i(fx.quantize, 0, 100);
     }
-    u->qo = f->wi ? 0 : u->q;
+    u->qo = f->wi ? 0 : u->q;                     /* written in: quantize in the positions */
     u->xo = (r->start - f->a0) * (uint32_t)TICKS_PER_STEP;
+    u->wi = f->wi && notes;
+    u->flc = !f->wi && notes;
+    if (u->wi) {
+        /* its effects, as its track plays them; its rolls from the same seed
+         * each time it is walked (counted, then written: the same notes) */
+        fl_inst = inst;
+        pfx_init_defaults(&fl_fx);
+        pfx_apply_params(&fl_fx, &src->pfx_params);
+        fl_fx.track_idx = (uint8_t)f->t;
+        fl_fx.route = ROUTE_SCHWUNG;
+        fl_fx.rng = 0xF1A77E2Du ^ ((uint32_t)i * 2654435761u);
+        fl_fx.note_random_walk = 0;
+    }
     u->W = u->R;
     if (notes) ur_map_cycle(u, src);
     return 1;
@@ -359,6 +820,62 @@ static int fl_at_pass(seq8_instance_t *inst, at_auto_t *da) {
     return 1;
 }
 
+/* The notes are in: the lanes next, every target any region automates. */
+static void fl_lanes_begin(seq8_instance_t *inst) {
+    song_t *s = &inst->song;
+    song_flat_t *f = &s->fl;
+    /* the targets any region automates */
+    f->tn = 0;
+    for (int i = 0; i < f->rn; i++) {
+        const int sc = fl_src_slot(s, f->t, i);
+        for (int k = 0; k < PA_MAX_ENTRIES; k++) {
+            const pa_entry_t *e = &inst->pa_entries[k];
+            if (!(e->used && e->track == f->t && e->clip == sc && e->count && (e->flags & PA_FLAG_ACTIVE))) continue;
+            int dup = 0;
+            for (int q = 0; q < f->tn; q++) dup |= f->tgt[q] == e->target;
+            if (!dup && f->tn < FL_TARGETS) f->tgt[f->tn++] = e->target;
+        }
+    }
+    f->ti = 0; f->lph = FLL_COUNT;
+    f->ri = 0; f->rin = 0; f->have = 0; f->pend = 0; f->need = 0;
+    f->phase = FL_LANES;
+}
+
+/* Every region's effects written in: which need the ordered walk, and the
+ * one clip's step. 0 = refused (abandoned). */
+static int fl_wi_setup(seq8_instance_t *inst) {
+    song_t *s = &inst->song;
+    song_flat_t *f = &s->fl;
+    const seq8_track_t *tr = &inst->tracks[f->t];
+    f->wi = 1;
+    for (int i = 0; i < f->rn; i++) {     /* (echoes, arpeggios and REMIX: not built yet) */
+        const clip_t *c = &tr->clips[fl_src_slot(s, f->t, i)];
+        if (c->pfx_params.rmx_on) { fl_abandon(inst, SONG_JOB_DIFFERS); return 0; }   /* (REMIX: not built yet) */
+        (void)fl_needs_order;
+        f->ord = 1;                               /* written in: always walked in time order (what sounds, as pfx_emit sends it) */
+    }
+    /* the step: the largest that divides every region's and puts each
+     * one's steps on the clip's (where a Slicer step's sound sits);
+     * coarser if the span needs it (the notes are where they play) */
+    f->tps_out = TPS_VALUES[0];
+    for (int k = 5; k >= 0; k--) {
+        const uint32_t T = TPS_VALUES[k];
+        int ok = 1;
+        for (int i = 0; i < f->rn && ok; i++) {
+            const song_rg_t *r = &s->rg[f->t][i];
+            const clip_t *c = &tr->clips[fl_src_slot(s, f->t, i)];
+            const uint32_t tc = c->ticks_per_step ? c->ticks_per_step : TICKS_PER_STEP;
+            const uint32_t xo = (r->start - f->a0) * (uint32_t)TICKS_PER_STEP, el = r->off * (uint32_t)TICKS_PER_STEP;
+            ok = tc % T == 0 && (xo + T * 64u - el % (T * 64u)) % T == 0;
+        }
+        if (ok) { f->tps_out = (uint16_t)T; break; }
+    }
+    for (int k = 0; k < 6 && (f->span + f->tps_out - 1u) / f->tps_out > CLIP_CAP_MAX; k++)
+        if (TPS_VALUES[k] > f->tps_out) f->tps_out = TPS_VALUES[k];
+    f->len_out = (f->span + f->tps_out - 1u) / f->tps_out;
+    return 1;
+}
+
 /* ---- the job ------------------------------------------------------------ */
 
 /* Flatten at the head of the queue. 1 = finished (done or abandoned), 0 =
@@ -400,7 +917,7 @@ static int song_flatten_run(seq8_instance_t *inst, const song_job_t *j) {
         f->tps_out = c0->ticks_per_step ? c0->ticks_per_step : TICKS_PER_STEP;
         f->len_out = (f->span + f->tps_out - 1u) / f->tps_out;
         f->wi = !fl_same(inst, f->t) || f->len_out > CLIP_CAP_MAX;
-        if (f->wi) { fl_abandon(inst, SONG_JOB_DIFFERS); return 1; }   /* written in: not built yet */
+        if (f->wi && !fl_wi_setup(inst)) return 1;
         f->sig = fl_sig(inst, f->t);
         f->ri = 0; f->rin = 0; f->notes = 0;
         f->phase = FL_COUNT;
@@ -415,6 +932,11 @@ static int song_flatten_run(seq8_instance_t *inst, const song_job_t *j) {
             }
             if (!ur_notes(u, &tr->clips[fl_src_slot(s, f->t, f->ri)], NULL)) return 0;
             f->notes += u->notes;
+            if (u->rcross) {                      /* a ratchet live would play past where its region stopped: written in */
+                if (!fl_wi_setup(inst)) return 1;
+                f->ri = 0; f->rin = 0; f->notes = 0;
+                return 0;
+            }
             f->rin = 0;
             f->ri++;
             return 0;
@@ -454,7 +976,8 @@ static int song_flatten_run(seq8_instance_t *inst, const song_job_t *j) {
         const clip_t *c0 = &tr->clips[fl_src_slot(s, f->t, 0)];
         int16_t pb[3];
         (void)fl_agree(inst, f->t, pb);
-        dst->pfx_params = c0->pfx_params;         /* the same on every region: live, as it was */
+        if (f->wi) clip_pfx_params_init(&dst->pfx_params);   /* every region's effects are in the notes */
+        else dst->pfx_params = c0->pfx_params;    /* the same on every region: live, as it was */
         dst->program = pb[0]; dst->bank_msb = pb[1]; dst->bank_lsb = pb[2];
         clip_copy_cond_fields(dst, c0);
         dst->ticks_per_step = f->tps_out;
@@ -480,23 +1003,80 @@ static int song_flatten_run(seq8_instance_t *inst, const song_job_t *j) {
             f->ri++;
             return 0;
         }
+        if (f->ord) {                             /* echoes and arpeggios: in time order, into a row of their own */
+            f->sorted = 0;
+            f->phase = FL_SORT;
+            return 0;
+        }
         clip_build_steps_from_notes(dst);
         inst->note_epoch_t[f->t]++;
-        /* the targets any region automates */
-        f->tn = 0;
-        for (int i = 0; i < f->rn; i++) {
-            const int sc = fl_src_slot(s, f->t, i);
-            for (int k = 0; k < PA_MAX_ENTRIES; k++) {
-                const pa_entry_t *e = &inst->pa_entries[k];
-                if (!(e->used && e->track == f->t && e->clip == sc && e->count && (e->flags & PA_FLAG_ACTIVE))) continue;
-                int dup = 0;
-                for (int q = 0; q < f->tn; q++) dup |= f->tgt[q] == e->target;
-                if (!dup && f->tn < FL_TARGETS) f->tgt[f->tn++] = e->target;
-            }
-        }
-        f->ti = 0; f->lph = FLL_COUNT;
-        f->ri = 0; f->rin = 0; f->have = 0; f->pend = 0; f->need = 0;
+        fl_lanes_begin(inst);
         f->phase = FL_LANES;
+        return 0;
+    }
+    case FL_SORT: {
+        if (!fl_sort_step(f, &tr->clips[CLIP_HID0 + f->dst_row])) return 0;
+        f->ri = 0; f->rin = 0; f->made = 0; fl_evlost = 0;
+        f->phase = FL_FXC;
+        return 0;
+    }
+    case FL_FXC: {
+        if (!fl_walk(inst, &tr->clips[CLIP_HID0 + f->dst_row], NULL)) return 0;
+        if (fl_evlost) { fl_abandon(inst, SONG_JOB_NOTES); return 1; }   /* more echoes in flight than the walk holds */
+        {
+            const uint32_t need = f->len_out < CLIP_CAP_MAX ? f->len_out + 1u : f->len_out;
+            const uint32_t by_len = (need + SEQ_STEPS - 1) / SEQ_STEPS * SEQ_STEPS;
+            const uint32_t by_notes = (f->made + MAX_NOTES_PER_CLIP - 1) / MAX_NOTES_PER_CLIP * SEQ_STEPS;
+            f->fcap = by_len > by_notes ? by_len : by_notes;
+            if (f->fcap < SEQ_STEPS) f->fcap = SEQ_STEPS;
+            if (f->fcap > CLIP_CAP_MAX) { fl_abandon(inst, SONG_JOB_NOTES); return 1; }
+        }
+        f->phase = FL_FXROW;
+    }
+    /* fall through */
+    case FL_FXROW: {
+        if (!f->fx_set) {
+            if (s->rg_n[f->t] + __builtin_popcountll(s->hold[f->t]) >= SONG_ROWS) { fl_abandon(inst, SONG_JOB_ROWS); return 1; }
+            const int h = song_free_row(inst, f->t, 0);
+            if (h < 0) return 0;
+            hid_row_ensure(inst, h);
+            song_row_release(inst, f->t, h);
+            f->fx_row = (uint8_t)h; f->fx_set = 1;
+            s->hold[f->t] |= 1ull << h;
+        }
+        const int dc = CLIP_HID0 + f->fx_row;
+        clip_t *D = &tr->clips[dc];
+        if (f->fcap > SEQ_STEPS && (!D->ext || D->cap < f->fcap)) {
+            if (inst->cb_refused[f->t][dc]) { fl_abandon(inst, SONG_JOB_FULL); return 1; }
+            if (!inst->cb_pending[f->t][dc]) clip_grow_request(inst, f->t, dc, f->fcap);
+            return 0;
+        }
+        const clip_t *T = &tr->clips[CLIP_HID0 + f->dst_row];
+        D->pfx_params = T->pfx_params;
+        clip_copy_program(D, T);
+        clip_copy_cond_fields(D, T);
+        D->ticks_per_step = T->ticks_per_step;
+        D->length = T->length;
+        D->loop_start = 0; D->playback_dir = 0; D->playback_audio_reverse = 0; D->pp_dir_state = +1;
+        /* a Slicer step's sound, where the notes were written */
+        memcpy(D->step_xrev, T->step_xrev, T->cap < D->cap ? T->cap : D->cap);
+        memcpy(D->step_xsemi, T->step_xsemi, T->cap < D->cap ? T->cap : D->cap);
+        memcpy(D->step_xstart, T->step_xstart, T->cap < D->cap ? T->cap : D->cap);
+        memcpy(D->step_xlen, T->step_xlen, T->cap < D->cap ? T->cap : D->cap);
+        f->ri = 0; f->rin = 0; f->made = 0;
+        f->phase = FL_FXW;
+        return 0;
+    }
+    case FL_FXW: {
+        clip_t *D = &tr->clips[CLIP_HID0 + f->fx_row];
+        if (!fl_walk(inst, &tr->clips[CLIP_HID0 + f->dst_row], D)) return 0;
+        /* the row written first goes; this one is the region's */
+        s->hold[f->t] &= ~(1ull << f->dst_row);
+        song_row_release(inst, f->t, f->dst_row);
+        f->dst_row = f->fx_row; f->fx_set = 0;
+        clip_build_steps_from_notes(D);
+        inst->note_epoch_t[f->t]++;
+        fl_lanes_begin(inst);
         return 0;
     }
     case FL_LANES: {
