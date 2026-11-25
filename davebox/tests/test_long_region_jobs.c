@@ -152,7 +152,7 @@ int main(void) {
         hx_destroy(h);
     }
 
-    /* ---- 6. two long lanes, one free entry: the copy finishes ---- */
+    /* ---- 6. two long lanes, one free entry: the copy ends (no livelock) ---- */
     {
         hx_t *h = hx_create(NULL);
         seq8_instance_t *inst = (seq8_instance_t *)h->inst;
@@ -161,20 +161,21 @@ int main(void) {
         fill_lane(h, 3, 0, 10, 0, 600);
         int used = 0;
         for (int i = 0; i < PA_MAX_ENTRIES; i++) used += inst->pa_entries[i].used;
-        for (int k = 0; used < PA_MAX_ENTRIES - 2; k++) {   /* a busy project: two entries left */
+        for (int k = 0; used < PA_MAX_ENTRIES - 1; k++) {   /* a busy project: one entry left */
             char nm[16]; snprintf(nm, sizeof nm, "cc:%d", 20 + k % 40);
-            pa_entry_t *e = pa_get(inst, 4 + k / 640, k % 16 + 0 * (k / 40), pa_target_id(inst, nm));
+            pa_entry_t *e = pa_get(inst, 4 + k / 640, k % 16, pa_target_id(inst, nm));
             if (!e) break;
             if (!e->count) { e->count = 1; e->points[0].tick = 0; e->points[0].val = 1; e->flags |= PA_FLAG_ACTIVE; }
             used = 0; for (int i = 0; i < PA_MAX_ENTRIES; i++) used += inst->pa_entries[i].used;
         }
-        HX_ASSERT(used == PA_MAX_ENTRIES - 2, "control: two entries free");
+        HX_ASSERT(used == PA_MAX_ENTRIES - 1, "control: one entry free");
         hx_set_param(h, "song_put", "3 0 0 16 1");
         for (int i = 0; i < 400; i++) hx_render(h, 1);
         HX_ASSERT(inst->song.rg_n[3] == 1 && !jobs(inst), "placed, nothing waiting");
         const int c = CLIP_HID0 + inst->song.rg[3][0].row;
         const pa_entry_t *a = lane_of(inst, 3, c, "cc:9"), *b = lane_of(inst, 3, c, "cc:10");
-        HX_ASSERT(a && b && a->count == 600 && b->count == 600, "both lanes copied whole");
+        HX_ASSERT(((a && a->count == 600) != (b && b->count == 600)) && inst->pa_store_full == PA_FULL_ENTRIES,
+                  "the lane that had room copied whole, the other refused with the reason");
         hx_destroy(h);
     }
 
