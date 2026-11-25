@@ -5846,10 +5846,13 @@ static inline uint16_t playback_cycle_steps(uint8_t pdir, uint8_t audio_reverse,
  * Audio reverse style fires note-on at the note's END position with reversed
  * within-step micro-timing, so a note's audible "head" in reverse motion
  * lands at (note_end_step + reversed_micro_offset). */
-static int compute_bake_emit_positions(uint8_t pdir, uint8_t audio_reverse,
-                                       uint16_t length, uint16_t tps,
-                                       uint32_t rel_tick, uint32_t gate,
-                                       uint32_t positions_out[2]) {
+/* `cap`: the steps a note's tick is read against (note_step's wrap). The bake
+ * passes SEQ_STEPS, as it always has; Unroll passes the clip's own storage, so
+ * a loop longer than 256 steps keeps its steps past 256. */
+static int compute_emit_positions_cap(uint8_t pdir, uint8_t audio_reverse,
+                                      uint16_t length, uint16_t tps, uint16_t cap,
+                                      uint32_t rel_tick, uint32_t gate,
+                                      uint32_t positions_out[2]) {
     if (length == 0 || tps == 0) return 0;
     /* Step index uses note_step-style rounding so a note recorded just below
      * a step boundary (e.g. tick 335 with tps=24, intended for step 14) maps
@@ -5857,12 +5860,12 @@ static int compute_bake_emit_positions(uint8_t pdir, uint8_t audio_reverse,
      * descending-position math (2L-2-S, etc.) collides with the next-lower
      * step and the baked output ends up with two notes piled on the wrong
      * cycle slot. micro can be negative when the source tick rounded up. */
-    uint16_t S      = note_step(rel_tick, SEQ_STEPS, tps);
+    uint16_t S      = note_step(rel_tick, cap, tps);
     int32_t  micro  = (int32_t)rel_tick - (int32_t)S * (int32_t)tps;
     uint32_t end_tick = rel_tick + gate;
     uint32_t win_end  = (uint32_t)length * tps;
     if (end_tick >= win_end) end_tick = win_end - 1u;
-    uint16_t S_end   = note_step(end_tick, SEQ_STEPS, tps);
+    uint16_t S_end   = note_step(end_tick, cap, tps);
     int32_t  micro_e = (int32_t)end_tick - (int32_t)S_end * (int32_t)tps;
 
     int count = 0;
@@ -5913,6 +5916,12 @@ static int compute_bake_emit_positions(uint8_t pdir, uint8_t audio_reverse,
     #undef _POS_FWD
     #undef _POS_REV
     return count;
+}
+static int compute_bake_emit_positions(uint8_t pdir, uint8_t audio_reverse,
+                                       uint16_t length, uint16_t tps,
+                                       uint32_t rel_tick, uint32_t gate,
+                                       uint32_t positions_out[2]) {
+    return compute_emit_positions_cap(pdir, audio_reverse, length, tps, SEQ_STEPS, rel_tick, gate, positions_out);
 }
 
 /* ------------------------------------------------------------------ */
@@ -7946,7 +7955,11 @@ static inline void melodic_anchor_playhead(seq8_instance_t *inst,
                                + (uint32_t)inst->master_tick_in_step);
 }
 /* The same, `elapsed` ticks into the clip, whatever the master clock says. */
-static inline void melodic_anchor_at(seq8_track_t *tr, clip_t *ncl, uint32_t elapsed) {
+/* Where a clip's playhead is `elapsed` ticks after it started from its top:
+ * its step, its pingpong direction and the tick within the step. Pure — the
+ * song launch (melodic_anchor_at) and Unroll (seq8_unroll.c) both use it. */
+static inline void clip_anchor_pos(const clip_t *ncl, uint32_t elapsed,
+                                   uint16_t *out_step, int8_t *out_pp, uint16_t *out_tis) {
     uint16_t ls  = ncl->loop_start;
     uint16_t len = ncl->length > 0 ? ncl->length : 1;
     uint16_t tps = ncl->ticks_per_step > 0 ? ncl->ticks_per_step
@@ -7989,9 +8002,16 @@ static inline void melodic_anchor_at(seq8_track_t *tr, clip_t *ncl, uint32_t ela
         target = (uint16_t)(ls + (steps % len));
         break;
     }
-    tr->current_step  = target;
-    ncl->pp_dir_state = target_pp;
-    tr->tick_in_step  = elapsed % tps;
+    *out_step = target;
+    *out_pp   = target_pp;
+    *out_tis  = (uint16_t)(elapsed % tps);
+}
+static inline void melodic_anchor_at(seq8_track_t *tr, clip_t *ncl, uint32_t elapsed) {
+    uint16_t st, tis; int8_t pp;
+    clip_anchor_pos(ncl, elapsed, &st, &pp, &tis);
+    tr->current_step  = st;
+    ncl->pp_dir_state = pp;
+    tr->tick_in_step  = tis;
 }
 
 static void clip_init(clip_t *cl) {
