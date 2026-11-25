@@ -11,7 +11,7 @@
  *   - a transform of a window over 256 steps refuses (not yet); one of a
  *     short window past step 256 works
  *   - a copy into a 256-step clip refuses; into a grown one it is exact
- *   - Undo will not write its 256-step snapshot over the grown clip
+ *   - Undo and Redo hold it whole (once the feeder has its Undo block ready)
  *   - giving the block back returns it to its own 256 steps */
 #include "harness.h"
 
@@ -139,12 +139,17 @@ int main(void) {
     hx_set_param(h, "t1_c0_step_100_toggle", "50 100");
     hx_set_param(h, "t1_c0_step_5_toggle", "60 100");    /* step 5 off */
     HX_ASSERT(cl->steps[100] && !cl->steps[5], "control: the edits landed");
-    undo_begin_single(inst, 1, 0);       /* cannot hold the grown clip: the old snapshot stays */
-    HX_ASSERT(inst->undo_valid && inst->undo_clips[0].steps[5] && !inst->undo_clips[0].ext,
-              "control: what Undo holds is the old 256-step clip");
+    hx_render(h, 1);                     /* the feeder readies the Undo blocks */
+    hx_set_param(h, "t1_c0_clear", "1"); /* an Undo step: the grown clip is snapshot whole */
+    HX_ASSERT(inst->undo_valid && inst->undo_clips[0].ext && inst->undo_clips[0].cap == 4096
+              && !cl->steps[100] && !cl->steps[3001], "control: cleared, and Undo holds the grown clip");
     hx_set_param(h, "undo_restore", "1");
-    HX_ASSERT(cl->ext && cl->cap == 4096 && cl->steps[100] && !cl->steps[5] && cl->steps[3001],
-              "Undo did not write the old 256-step snapshot over the grown clip");
+    HX_ASSERT(cl->ext && cl->cap == 4096 && cl->steps[100] && !cl->steps[5] && cl->steps[3001]
+              && cl->step_notes[3001][0] == 64, "Undo brought the whole grown clip back, step 3,001 too");
+    hx_set_param(h, "redo_restore", "1");
+    HX_ASSERT(cl->ext && !cl->steps[100] && !cl->steps[3001], "...and Redo clears it again");
+    hx_set_param(h, "undo_restore", "1");
+    HX_ASSERT(cl->steps[100] && cl->steps[3001], "...and Undo once more");
 
     /* ---- give the block back ---- */
     clip_release_ext(cl);
@@ -156,6 +161,6 @@ int main(void) {
     hx_destroy(h);
     printf("PASS: long clip (grown to 4,096 steps: kept its content, edits past 256 by key, plays "
            "notes past bar 16 on time, holds and plays more than 512 notes, index in use; long "
-           "transforms refuse, copies refuse or are exact, Undo refuses; given back)\n");
+           "transforms refuse, copies refuse or are exact, Undo and Redo restore it whole; given back)\n");
     return 0;
 }

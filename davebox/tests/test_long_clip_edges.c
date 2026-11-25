@@ -109,9 +109,9 @@ int main(void) {
         hx_destroy(h);
     }
 
-    /* ---- Undo of a grown clip's step: nothing, not half ---- */
+    /* ---- Undo of a grown clip's step before its Undo block is ready: nothing, not half ---- */
     {
-        clip_t *cl; hx_t *h = grown(1024, &cl);
+        clip_t *cl; hx_t *h = grown(1024, &cl);      /* no block has passed: the feeder has not run */
         seq8_instance_t *inst = (seq8_instance_t *)h->inst;
         hx_set_param(h, "t1_c0_step_4_toggle", "60 100");
         hx_set_param(h, "t1_pa_set", "0 1:synth:cutoff 240 6000");
@@ -123,6 +123,21 @@ int main(void) {
         hx_get_param(h, "pa_list", b, sizeof b);
         HX_ASSERT(!strcmp(before, b) && !cl->steps[4] && cl->ext, "Undo restored nothing: not the automation alone");
         HX_ASSERT(!strcmp(inst->last_restore_info, "none"), "...and says so");
+        hx_destroy(h);
+    }
+    /* ---- ...and once it is ready: notes and automation both come back ---- */
+    {
+        clip_t *cl; hx_t *h = grown(1024, &cl);
+        hx_render(h, 1);                             /* the feeder readies the Undo blocks */
+        hx_set_param(h, "t1_c0_step_600_toggle", "60 100");
+        hx_set_param(h, "t1_pa_set", "0 1:synth:cutoff 240 6000");
+        char before[1024];
+        hx_get_param(h, "pa_list", before, sizeof before);
+        hx_set_param(h, "t1_c0_clear", "1");
+        HX_ASSERT(!cl->steps[600], "control: cleared");
+        hx_set_param(h, "undo_restore", "1");
+        hx_get_param(h, "pa_list", b, sizeof b);
+        HX_ASSERT(cl->ext && cl->steps[600] && !strcmp(before, b), "Undo restored the grown clip's step 600 and its automation");
         hx_destroy(h);
     }
 

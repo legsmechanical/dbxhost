@@ -2738,6 +2738,11 @@ typedef struct {
     void       *cb_rel[CB_REL_RING];             /* every clip slot can wait here at once */
     uint32_t    cb_rel_head, cb_rel_tail;
     uint8_t     cb_full;                          /* a growth was refused: the song is full */
+    /* Undo / Redo for grown clips: the first two Undo and Redo slots (the
+     * ones a one- or two-clip edit uses) borrow these blocks, which the feeder
+     * keeps committed to the largest grown clip. ub_cap is what is committed. */
+    void       *ub_blk[4];                        /* undo_clips[0], [1], redo_clips[0], [1] */
+    uint32_t    ub_cap[4];
     song_t      song;                             /* Song mode: sections, lengths, loop (seq8_song.c) */
 } seq8_instance_t;
 
@@ -3347,6 +3352,45 @@ static void cb_service(seq8_instance_t *inst) {
         __atomic_store_n(&inst->cb_done_head, dh + 1, __ATOMIC_RELEASE);
         __atomic_store_n(&inst->cb_req_tail, t + 1, __ATOMIC_RELEASE);
     }
+    {   /* the Undo / Redo blocks: committed to the largest grown clip. They
+         * only grow (a block in use is never shrunk under it). */
+        uint32_t want = 0;
+        for (int tr = 0; tr < NUM_TRACKS; tr++)
+            for (int c = 0; c < CLIP_SLOTS; c++) {
+                if (!clip_idx_ok(c) || !hid_row_inited(inst, c)) continue;
+                const clip_t *x = &inst->tracks[tr].clips[c];
+                if (!__atomic_load_n(&x->ext, __ATOMIC_ACQUIRE)) continue;
+                uint32_t cap = __atomic_load_n(&x->cap, __ATOMIC_RELAXED);
+                if (cap > want) want = cap;
+            }
+        for (int i = 0; i < 4 && want > SEQ_STEPS; i++) {
+            if (__atomic_load_n(&inst->ub_cap[i], __ATOMIC_RELAXED) >= want) continue;
+            void *b = inst->ub_blk[i];
+            if (!b && !(b = cb_reserve())) break;
+            if (!cb_commit(b, want)) { if (!inst->ub_blk[i]) cb_free(b); break; }
+            __atomic_store_n(&inst->ub_blk[i], b, __ATOMIC_RELEASE);
+            __atomic_store_n(&inst->ub_cap[i], want, __ATOMIC_RELEASE);
+        }
+    }
+}
+
+/* SPI thread: snapshot clip `src` into Undo/Redo slot `dst` (slot index
+ * `ub` 0..3 for the four that can hold a grown clip, -1 otherwise). A grown
+ * clip borrows the slot's block, sized to it; a 256-step clip puts the slot
+ * back on its own grid. 0 = refused (no block ready, or not one of the four):
+ * the slot then still holds what it held, and undo_holds_grown refuses it. */
+static int undo_snap(seq8_instance_t *inst, clip_t *dst, int ub, const clip_t *src) {
+    if (!src->ext) {
+        if (dst->ext) { dst->ext = NULL; clip_bind(dst); }    /* its own grid again */
+        return clip_copy(dst, src);
+    }
+    if (ub < 0) return clip_copy(dst, src);                   /* refuses */
+    void *b = __atomic_load_n(&inst->ub_blk[ub], __ATOMIC_ACQUIRE);
+    uint32_t have = __atomic_load_n(&inst->ub_cap[ub], __ATOMIC_ACQUIRE);
+    if (!b || have < src->cap) return clip_copy(dst, src);   /* not ready: refuses */
+    dst->ext = b; dst->cap = src->cap;                        /* sized to the clip it holds */
+    clip_bind(dst);
+    return clip_copy(dst, src);
 }
 
 /* SPI thread, each block: take the feeder's answers. A fresh block is adopted
@@ -9550,6 +9594,7 @@ static void destroy_instance(void *instance) {
     au_shutdown(inst);             /* joins the loader; frees every sample */
     { uint32_t k; for (k = inst->dc_ring_tail; k != inst->dc_ring_head; k++) free(inst->dc_ring[k % NUM_TRACKS]); }
     for (uint32_t k = inst->cb_rel_tail; k != inst->cb_rel_head; k++) cb_free(inst->cb_rel[k % CB_REL_RING]);
+    for (int k = 0; k < 4; k++) cb_free(inst->ub_blk[k]);    /* the Undo / Redo blocks */
     for (uint32_t k = inst->cb_done_tail; k != inst->cb_done_head; k++)   /* made, never adopted */
         if (inst->cb_done[k % 16].fresh && inst->cb_done[k % 16].ok) cb_free(inst->cb_done[k % 16].blk);
     for (int t = 0; t < NUM_TRACKS; t++)             /* grown clips' outside blocks */
@@ -10294,7 +10339,7 @@ static void undo_begin_single(seq8_instance_t *inst, int t, int c) {
     inst->undo_clip_count    = 1;
     inst->undo_clip_tracks[0]  = (uint8_t)t;
     inst->undo_clip_indices[0] = (uint8_t)c;
-    clip_copy(&inst->undo_clips[0], &inst->tracks[t].clips[c]);
+    undo_snap(inst, &inst->undo_clips[0], 0, &inst->tracks[t].clips[c]);
     pa_undo_capture(inst, inst->undo_pa[0], &inst->undo_pa_count[0],
                     &inst->undo_pa_partial[0], t, c);
     memcpy(&inst->undo_auto_at[0], at_r(&inst->tracks[t], c), sizeof(at_auto_t));
@@ -10456,14 +10501,14 @@ static void undo_begin_clip_pair(seq8_instance_t *inst, int srcT, int srcC, int 
     inst->undo_clip_count      = 2;
     inst->undo_clip_tracks[0]  = (uint8_t)srcT;
     inst->undo_clip_indices[0] = (uint8_t)srcC;
-    clip_copy(&inst->undo_clips[0], &inst->tracks[srcT].clips[srcC]);
+    undo_snap(inst, &inst->undo_clips[0], 0, &inst->tracks[srcT].clips[srcC]);
     pa_undo_capture(inst, inst->undo_pa[0], &inst->undo_pa_count[0],
                     &inst->undo_pa_partial[0], srcT, srcC);
     memcpy(&inst->undo_auto_at[0], at_r(&inst->tracks[srcT], srcC), sizeof(at_auto_t));
     au_undo_snap(inst, &inst->undo_au[0], &inst->undo_au_on[0], srcT, srcC);
     inst->undo_clip_tracks[1]  = (uint8_t)dstT;
     inst->undo_clip_indices[1] = (uint8_t)dstC;
-    clip_copy(&inst->undo_clips[1], &inst->tracks[dstT].clips[dstC]);
+    undo_snap(inst, &inst->undo_clips[1], 1, &inst->tracks[dstT].clips[dstC]);
     pa_undo_capture(inst, inst->undo_pa[1], &inst->undo_pa_count[1],
                     &inst->undo_pa_partial[1], dstT, dstC);
     memcpy(&inst->undo_auto_at[1], at_r(&inst->tracks[dstT], dstC), sizeof(at_auto_t));

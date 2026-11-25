@@ -16,12 +16,21 @@
  *   - with the real feeder thread running, a request is answered */
 #include "harness.h"
 
-static size_t committed(void) { return __atomic_load_n(&g_cb_bytes, __ATOMIC_RELAXED); }
+static seq8_instance_t *g_inst_now;
+/* committed by clips: the total less the Undo / Redo blocks, which the feeder
+ * keeps for the largest grown clip and does not give back while it runs */
+static size_t committed(void) {
+    size_t n = __atomic_load_n(&g_cb_bytes, __ATOMIC_RELAXED);
+    for (int i = 0; g_inst_now && i < 4; i++)
+        if (g_inst_now->ub_blk[i]) n -= ((cb_hdr_t *)g_inst_now->ub_blk[i])->bytes;
+    return n;
+}
 
 int main(void) {
     hx_t *h = hx_create(NULL);
     HX_ASSERT(h, "create failed");
     seq8_instance_t *inst = (seq8_instance_t *)h->inst;
+    g_inst_now = inst;
     clip_t *cl = &inst->tracks[1].clips[0];
     const size_t base = committed();
 
@@ -162,6 +171,7 @@ int main(void) {
     g_lane_test_feeder = 1;
     h = hx_create(NULL);
     inst = (seq8_instance_t *)h->inst;
+    g_inst_now = inst;
     cl = &inst->tracks[3].clips[2];
     HX_ASSERT(inst->lane_feeder_started, "control: the feeder thread runs");
     HX_ASSERT(clip_grow_request(inst, 3, 2, 2048), "asked");

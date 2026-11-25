@@ -552,7 +552,7 @@ static int sp_globals_edit(sp_ctx_t *cx) {
         memcpy(inst->redo_clip_indices, inst->undo_clip_indices, inst->undo_clip_count);
         for (i = 0; i < (int)inst->undo_clip_count; i++) {
             int t = (int)inst->undo_clip_tracks[i], c = (int)inst->undo_clip_indices[i];
-            clip_copy(&inst->redo_clips[i], &inst->tracks[t].clips[c]);
+            undo_snap(inst, &inst->redo_clips[i], i < 2 ? 2 + i : -1, &inst->tracks[t].clips[c]);
             pa_undo_capture(inst, inst->redo_pa[i], &inst->redo_pa_count[i],
                             &inst->redo_pa_partial[i], t, c);
             memcpy(&inst->redo_auto_at[i], at_r(&inst->tracks[t], c), sizeof(at_auto_t));
@@ -711,7 +711,7 @@ static int sp_globals_edit(sp_ctx_t *cx) {
         memcpy(inst->undo_clip_indices, inst->redo_clip_indices, inst->redo_clip_count);
         for (i = 0; i < (int)inst->redo_clip_count; i++) {
             int t = (int)inst->redo_clip_tracks[i], c = (int)inst->redo_clip_indices[i];
-            clip_copy(&inst->undo_clips[i], &inst->tracks[t].clips[c]);
+            undo_snap(inst, &inst->undo_clips[i], i < 2 ? i : -1, &inst->tracks[t].clips[c]);
             pa_undo_capture(inst, inst->undo_pa[i], &inst->undo_pa_count[i],
                             &inst->undo_pa_partial[i], t, c);
             memcpy(&inst->undo_auto_at[i], at_r(&inst->tracks[t], c), sizeof(at_auto_t));
