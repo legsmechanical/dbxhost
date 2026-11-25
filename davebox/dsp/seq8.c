@@ -1070,18 +1070,71 @@ typedef struct {
 } clip_t;
 
 #define CLIP_NOTE_CAP(cap)  ((size_t)MAX_NOTES_PER_CLIP * ((cap) / SEQ_STEPS))
-/* Bytes per step of the step arrays, and of a grown clip's outside block:
- * its notes, then its note index (one start per section, two entries per
- * note), then the arrays widest first so each stays aligned. */
-#define CLIP_STEP_BYTES     ((sizeof(clip_grid_t) - sizeof(note_t) * MAX_NOTES_PER_CLIP) / SEQ_STEPS)
 #define CLIP_IX_SECS(cap)   (((size_t)(cap) + SEQ_NB_STEPS - 1) / SEQ_NB_STEPS)
 #define CLIP_IX_CAP(cap)    (CLIP_NOTE_CAP(cap) * 2)
-#define CLIP_EXT_BYTES(cap) (CLIP_NOTE_CAP(cap) * sizeof(note_t) \
-                             + (CLIP_IX_SECS(cap) + 1) * sizeof(uint32_t) \
-                             + (size_t)(cap) * CLIP_STEP_BYTES + CLIP_IX_CAP(cap) * sizeof(uint16_t))
 
-/* Point a clip's step arrays at its storage: `grid`, or `ext` laid out as the
- * same arrays, each `cap` long. */
+/* A grown clip's BLOCK. One address range, reserved (no memory) for the
+ * longest clip and laid out for it: a header, then each array in its own
+ * page-aligned region at a fixed place. Growing a clip makes more of each
+ * region usable (cb_commit: memory is taken then, and locked) without moving
+ * anything, so the arrays' pointers never change and nothing is copied. The
+ * SPI thread never reserves, commits or frees: the feeder thread does (or a
+ * load / test, synchronously). */
+enum { CB_HDR, CB_NOTES, CB_IXS, CB_TOFF, CB_GATE, CB_SNOTES, CB_STEPS, CB_NC, CB_VEL,
+       CB_ITER, CB_RAND, CB_RATCH, CB_XREV, CB_XSEMI, CB_XSTART, CB_XLEN, CB_IXI, CB_N };
+typedef struct {
+    uint32_t cap;                /* steps committed */
+    uint32_t magic;
+    size_t   bytes;              /* bytes committed, the header's page included */
+} cb_hdr_t;
+#define CB_MAGIC            0x43424c4bu
+/* What every block in the song may commit, together: past it a clip is not
+ * grown and the song says it is full. (A max-length clip commits ~1.2 MB.) */
+#define CLIP_POOL_BYTES     ((size_t)96 << 20)
+static size_t g_cb_off[CB_N + 1];    /* region byte offsets; [CB_N] = the whole range */
+static size_t g_cb_pg;               /* the page size, read once */
+static size_t g_cb_bytes;            /* committed by all blocks (atomic) */
+
+/* units a region holds for `cap` steps, and the bytes of one unit */
+static size_t cb_units(int r, uint32_t cap) {
+    switch (r) {
+    case CB_HDR:   return 1;
+    case CB_NOTES: return CLIP_NOTE_CAP(cap);
+    case CB_IXS:   return CLIP_IX_SECS(cap) + 1;
+    case CB_IXI:   return CLIP_IX_CAP(cap);
+    default:       return cap;
+    }
+}
+static size_t cb_elem(int r) {
+    switch (r) {
+    case CB_HDR:   return sizeof(cb_hdr_t);
+    case CB_NOTES: return sizeof(note_t);
+    case CB_IXS:   return sizeof(uint32_t);
+    case CB_IXI:   return sizeof(uint16_t);
+    case CB_TOFF:  return 8 * sizeof(int16_t);
+    case CB_GATE:  return sizeof(uint16_t);
+    case CB_SNOTES: return 8;
+    default:       return 1;
+    }
+}
+static size_t cb_round(size_t n) { return (n + g_cb_pg - 1) / g_cb_pg * g_cb_pg; }
+static void cb_layout_init(void) {
+    if (g_cb_pg) return;
+    long pg = sysconf(_SC_PAGESIZE);
+    g_cb_pg = pg > 0 ? (size_t)pg : 4096;
+    size_t off = 0;
+    for (int r = 0; r < CB_N; r++) {
+        g_cb_off[r] = off;
+        off += cb_round(cb_units(r, CLIP_CAP_MAX) * cb_elem(r));
+    }
+    g_cb_off[CB_N] = off;
+}
+/* bytes of region r committed for `cap` steps (whole pages) */
+static size_t cb_have(int r, uint32_t cap) {
+    return r == CB_HDR ? g_cb_pg : (cap ? cb_round(cb_units(r, cap) * cb_elem(r)) : 0);
+}
+
+/* Point a clip's step arrays at its storage: `grid`, or its block. */
 static inline void clip_bind(clip_t *cl) {
     if (!cl->ext) {
         cl->cap = SEQ_STEPS;
@@ -1097,25 +1150,24 @@ static inline void clip_bind(clip_t *cl) {
         cl->ix_start = NULL; cl->ix_idx = NULL;
         return;
     }
-    char *p = (char *)cl->ext;
-    size_t n = cl->cap;
-    cl->note_cap = (uint16_t)CLIP_NOTE_CAP(n);
-    cl->notes = (note_t *)p;                  p += CLIP_NOTE_CAP(n) * sizeof(note_t);
-    cl->ix_start = (uint32_t *)p;             p += (CLIP_IX_SECS(n) + 1) * sizeof(uint32_t);
-    cl->note_tick_offset = (int16_t (*)[8])p; p += n * 8 * sizeof(int16_t);
-    cl->step_gate = (uint16_t *)p;            p += n * sizeof(uint16_t);
-    cl->step_notes = (uint8_t (*)[8])p;       p += n * 8;
-    cl->steps = (uint8_t *)p;           p += n;
-    cl->step_note_count = (uint8_t *)p; p += n;
-    cl->step_vel = (uint8_t *)p;        p += n;
-    cl->step_iter = (uint8_t *)p;       p += n;
-    cl->step_random = (uint8_t *)p;     p += n;
-    cl->step_ratchet = (uint8_t *)p;    p += n;
-    cl->step_xrev = (uint8_t *)p;       p += n;
-    cl->step_xsemi = (uint8_t *)p;      p += n;
-    cl->step_xstart = (uint8_t *)p;     p += n;
-    cl->step_xlen = (uint8_t *)p;       p += n;
-    cl->ix_idx = (uint16_t *)p;
+    char *b = (char *)cl->ext;
+    cl->note_cap = (uint16_t)CLIP_NOTE_CAP(cl->cap);
+    cl->notes            = (note_t *)(b + g_cb_off[CB_NOTES]);
+    cl->ix_start         = (uint32_t *)(b + g_cb_off[CB_IXS]);
+    cl->ix_idx           = (uint16_t *)(b + g_cb_off[CB_IXI]);
+    cl->note_tick_offset = (int16_t (*)[8])(b + g_cb_off[CB_TOFF]);
+    cl->step_gate        = (uint16_t *)(b + g_cb_off[CB_GATE]);
+    cl->step_notes       = (uint8_t (*)[8])(b + g_cb_off[CB_SNOTES]);
+    cl->steps            = (uint8_t *)(b + g_cb_off[CB_STEPS]);
+    cl->step_note_count  = (uint8_t *)(b + g_cb_off[CB_NC]);
+    cl->step_vel         = (uint8_t *)(b + g_cb_off[CB_VEL]);
+    cl->step_iter        = (uint8_t *)(b + g_cb_off[CB_ITER]);
+    cl->step_random      = (uint8_t *)(b + g_cb_off[CB_RAND]);
+    cl->step_ratchet     = (uint8_t *)(b + g_cb_off[CB_RATCH]);
+    cl->step_xrev        = (uint8_t *)(b + g_cb_off[CB_XREV]);
+    cl->step_xsemi       = (uint8_t *)(b + g_cb_off[CB_XSEMI]);
+    cl->step_xstart      = (uint8_t *)(b + g_cb_off[CB_XSTART]);
+    cl->step_xlen        = (uint8_t *)(b + g_cb_off[CB_XLEN]);
 }
 
 /* Is the clip's every array pointing into its own storage? */
@@ -1123,7 +1175,8 @@ static inline int clip_bound_ok(const clip_t *cl) {
     if (!cl->ext) return cl->steps == cl->grid.steps && cl->step_xlen == cl->grid.step_xlen
                          && cl->note_tick_offset == cl->grid.note_tick_offset && cl->cap == SEQ_STEPS
                          && cl->notes == cl->grid.notes;
-    return (void *)cl->notes == cl->ext && cl->cap > 0 && cl->cap % SEQ_STEPS == 0;
+    return (char *)cl->notes == (char *)cl->ext + g_cb_off[CB_NOTES] && cl->cap > 0
+        && cl->cap % SEQ_STEPS == 0 && cl->cap <= ((const cb_hdr_t *)cl->ext)->cap;
 }
 
 /* Copy every array of steps [0, n) from one clip to another. */
@@ -1209,44 +1262,108 @@ static int clip_copy(clip_t *dst, const clip_t *src) {
     return 1;
 }
 
-/* Give a clip room for `cap` steps (a multiple of 256, up to CLIP_CAP_MAX),
- * keeping everything it holds. It allocates, so NEVER on the SPI thread:
- * a load, a test, or (slice 2d) the song pool's feeder. 0 = no memory or a
- * bad size, nothing changed. Shrinking is not done here. */
+/* ---- blocks: reserve, commit, free. NEVER on the SPI thread. ---- */
+/* A new block: the range reserved, only its header usable. NULL = no address space. */
+static void *cb_reserve(void) {
+    cb_layout_init();
+    void *m = mmap(NULL, g_cb_off[CB_N], PROT_NONE, MAP_PRIVATE | MAP_ANON | MAP_NORESERVE, -1, 0);
+    if (m == MAP_FAILED) return NULL;
+    if (mprotect(m, g_cb_pg, PROT_READ | PROT_WRITE) != 0) { munmap(m, g_cb_off[CB_N]); return NULL; }
+    cb_hdr_t *h = (cb_hdr_t *)m;
+    h->cap = 0; h->magic = CB_MAGIC; h->bytes = g_cb_pg;
+    __atomic_add_fetch(&g_cb_bytes, g_cb_pg, __ATOMIC_RELAXED);
+    return m;
+}
+/* Make `cap` steps of the block usable (more of each region; nothing moves),
+ * the new steps empty steps. Within the song's budget, else 0 and the block
+ * is as it was. */
+static int cb_commit(void *blk, uint32_t cap) {
+    cb_hdr_t *h = (cb_hdr_t *)blk;
+    if (cap <= h->cap) return 1;
+    size_t add = 0;
+    for (int r = CB_HDR + 1; r < CB_N; r++) add += cb_have(r, cap) - cb_have(r, h->cap);
+    if (__atomic_load_n(&g_cb_bytes, __ATOMIC_RELAXED) + add > CLIP_POOL_BYTES) return 0;
+    for (int r = CB_HDR + 1; r < CB_N; r++) {
+        size_t had = cb_have(r, h->cap), need = cb_have(r, cap);
+        if (need > had && mprotect((char *)blk + g_cb_off[r] + had, need - had, PROT_READ | PROT_WRITE) != 0) {
+            for (int q = CB_HDR + 1; q < r; q++) {      /* back to as it was */
+                size_t qh = cb_have(q, h->cap), qn = cb_have(q, cap);
+                if (qn > qh) mprotect((char *)blk + g_cb_off[q] + qh, qn - qh, PROT_NONE);
+            }
+            return 0;
+        }
+    }
+    {   /* fresh pages are zero; an empty step's velocity and gate are not */
+        uint8_t  *vel  = (uint8_t *)((char *)blk + g_cb_off[CB_VEL]);
+        uint16_t *gate = (uint16_t *)((char *)blk + g_cb_off[CB_GATE]);
+        memset(vel + h->cap, SEQ_VEL, cap - h->cap);
+        for (uint32_t s = h->cap; s < cap; s++) gate[s] = GATE_TICKS;
+    }
+    __atomic_add_fetch(&g_cb_bytes, add, __ATOMIC_RELAXED);
+    h->bytes += add;
+    __atomic_store_n(&h->cap, cap, __ATOMIC_RELEASE);
+    return 1;
+}
+static void cb_free(void *blk) {
+    if (!blk) return;
+    __atomic_sub_fetch(&g_cb_bytes, ((cb_hdr_t *)blk)->bytes, __ATOMIC_RELAXED);
+    munmap(blk, g_cb_off[CB_N]);
+}
+
+/* A clip onto block `blk` (committed for `cap`): its 256 steps and notes go
+ * across. SPI-thread safe: no allocation, ~22 KB copied. */
 static uint32_t g_ext_gen;           /* bumped by every grow / release: a note index built
                                       * on a block at a reused address is not reused */
-static int clip_grow(clip_t *cl, uint32_t cap) {
-    if (cap % SEQ_STEPS || cap > CLIP_CAP_MAX || cap <= cl->cap) return cap == cl->cap;
-    void *mem = calloc(1, CLIP_EXT_BYTES(cap));
-    if (!mem) return 0;
-    clip_t old = *cl;                    /* only its pointers are read below */
-    cl->ext = mem; cl->cap = (uint16_t)cap;
+static void clip_adopt_block(clip_t *cl, void *blk, uint32_t cap) {
+    const clip_t old = *cl;              /* pointers into cl->grid, which stays put */
+    cl->ext = blk; cl->cap = (uint16_t)cap;
     clip_bind(cl);
     clip_steps_copy(cl, &old, old.cap);
-    clip_steps_reset(cl, old.cap, cap);
     memcpy(cl->notes, old.notes, (size_t)old.note_cap * sizeof(note_t));
-    if (old.ext) free(old.ext);
     g_ext_gen++;
+}
+
+/* Give a clip room for `cap` steps (a multiple of 256, up to CLIP_CAP_MAX),
+ * keeping everything it holds. Synchronous, so NEVER on the SPI thread: a
+ * load or a test (the SPI thread asks the feeder: clip_grow_request).
+ * 0 = no memory / over the song's budget / a bad size, nothing changed. */
+static int clip_grow(clip_t *cl, uint32_t cap) {
+    if (cap % SEQ_STEPS || cap > CLIP_CAP_MAX || cap <= cl->cap) return cap == cl->cap;
+    if (cl->ext) {
+        if (!cb_commit(cl->ext, cap)) return 0;
+        cl->cap = (uint16_t)cap;
+        clip_bind(cl);
+        g_ext_gen++;
+        return 1;
+    }
+    void *blk = cb_reserve();
+    if (!blk) return 0;
+    if (!cb_commit(blk, cap)) { cb_free(blk); return 0; }
+    clip_adopt_block(cl, blk, cap);
     return 1;
 }
 
-/* Give back a grown clip's outside block: it returns to its grid, emptied
- * past 256 steps. NOT on the SPI thread. */
+/* A grown clip back onto its grid: its first 256 steps kept, the notes
+ * rebuilt from them. Returns the block, for the caller to free (off the SPI
+ * thread). SPI-thread safe itself. */
 static void clip_migrate_to_notes(clip_t *cl);
-static void clip_release_ext(clip_t *cl) {
-    if (!cl->ext) return;
-    void *mem = cl->ext;
-    clip_t old = *cl;
+static void *clip_leave_block(clip_t *cl) {
+    if (!cl->ext) return NULL;
+    void *blk = cl->ext;
+    const clip_t old = *cl;
     cl->ext = NULL;
     clip_bind(cl);
     clip_steps_copy(cl, &old, SEQ_STEPS);
     memcpy(cl->notes, old.notes, sizeof(note_t) * MAX_NOTES_PER_CLIP);
     if (cl->note_count > MAX_NOTES_PER_CLIP) cl->note_count = MAX_NOTES_PER_CLIP;
     if (cl->length + cl->loop_start > SEQ_STEPS) { cl->loop_start = 0; if (cl->length > SEQ_STEPS) cl->length = SEQ_STEPS; }
-    free(mem);
     clip_migrate_to_notes(cl);          /* the notes, from the 256 steps it kept: none left past them */
     g_ext_gen++;
+    return blk;
 }
+
+/* Give back a grown clip's block, synchronously: NOT on the SPI thread. */
+static void clip_release_ext(clip_t *cl) { cb_free(clip_leave_block(cl)); }
 
 /* ------------------------------------------------------------------ */
 /* Drum mode data model                                                */
@@ -2600,6 +2717,16 @@ typedef struct {
     drum_clip_t *dc_ring[NUM_TRACKS];             /* containers for a unique row: feeder -> SPI */
     uint32_t    dc_ring_head, dc_ring_tail;
     uint64_t    hid_locked, hid_inited;
+    /* Clip blocks (a grown clip's storage), made on the feeder thread. The
+     * SPI thread asks (cb_req), the feeder answers (cb_done); a block the SPI
+     * thread has let go of waits in cb_rel for the feeder to free it. */
+    struct { uint8_t t, c; uint16_t cap; } cb_req[16];
+    uint32_t    cb_req_head, cb_req_tail;
+    struct { uint8_t t, c, fresh, ok; uint16_t cap; void *blk; } cb_done[16];
+    uint32_t    cb_done_head, cb_done_tail;
+    void       *cb_rel[64];
+    uint32_t    cb_rel_head, cb_rel_tail;
+    uint8_t     cb_full;                          /* a growth was refused: the song is full */
     song_t      song;                             /* Song mode: sections, lengths, loop (seq8_song.c) */
 } seq8_instance_t;
 
@@ -3148,7 +3275,98 @@ static drum_clip_t *dc_ring_take(seq8_instance_t *inst) {
     return dc;
 }
 
+/* ---- clip blocks: the SPI thread asks, the feeder makes, the SPI thread adopts ---- */
+
+/* SPI thread: ask for clip (t,c) to hold `cap` steps. It grows a few blocks
+ * later (clip_grow_apply). 0 = a bad size or too many requests waiting. */
+static int clip_grow_request(seq8_instance_t *inst, int t, int c, uint32_t cap) {
+    if (t < 0 || t >= NUM_TRACKS || !clip_idx_ok(c) || cap % SEQ_STEPS || cap > CLIP_CAP_MAX) return 0;
+    uint32_t h = inst->cb_req_head;
+    if (h - __atomic_load_n(&inst->cb_req_tail, __ATOMIC_ACQUIRE) >= 16) return 0;
+    inst->cb_req[h % 16].t = (uint8_t)t; inst->cb_req[h % 16].c = (uint8_t)c;
+    inst->cb_req[h % 16].cap = (uint16_t)cap;
+    __atomic_store_n(&inst->cb_req_head, h + 1, __ATOMIC_RELEASE);
+    return 1;
+}
+
+/* SPI thread: a grown clip back onto its grid; its block goes to the feeder
+ * to be freed. 0 = the queue is full (the clip stays grown). */
+static int clip_release_request(seq8_instance_t *inst, clip_t *cl) {
+    if (!cl->ext) return 1;
+    uint32_t h = inst->cb_rel_head;
+    if (h - __atomic_load_n(&inst->cb_rel_tail, __ATOMIC_ACQUIRE) >= 64) return 0;
+    inst->cb_rel[h % 64] = clip_leave_block(cl);
+    __atomic_store_n(&inst->cb_rel_head, h + 1, __ATOMIC_RELEASE);
+    return 1;
+}
+
+/* FEEDER: answer the requests and free what was let go. The save worker runs
+ * on this thread too, so a block is never freed under a save pass. A clip's
+ * `ext` is read once: if the SPI thread lets it go meanwhile, the answer
+ * names a block the clip no longer has and is dropped (clip_grow_apply). */
+static void cb_service(seq8_instance_t *inst) {
+    for (;;) {
+        uint32_t t = inst->cb_rel_tail;
+        if (t == __atomic_load_n(&inst->cb_rel_head, __ATOMIC_ACQUIRE)) break;
+        cb_free(inst->cb_rel[t % 64]);
+        __atomic_store_n(&inst->cb_rel_tail, t + 1, __ATOMIC_RELEASE);
+    }
+    for (;;) {
+        uint32_t t = inst->cb_req_tail;
+        if (t == __atomic_load_n(&inst->cb_req_head, __ATOMIC_ACQUIRE)) break;
+        uint32_t dh = inst->cb_done_head;
+        if (dh - __atomic_load_n(&inst->cb_done_tail, __ATOMIC_ACQUIRE) >= 16) break;   /* next time */
+        const int tr = inst->cb_req[t % 16].t, c = inst->cb_req[t % 16].c;
+        const uint32_t cap = inst->cb_req[t % 16].cap;
+        void *blk = __atomic_load_n(&inst->tracks[tr].clips[c].ext, __ATOMIC_ACQUIRE);
+        int fresh = 0, ok;
+        if (!blk) { blk = cb_reserve(); fresh = 1; }
+        ok = blk && cb_commit(blk, cap);
+        if (!ok && fresh) { cb_free(blk); blk = NULL; }
+        inst->cb_done[dh % 16].t = (uint8_t)tr; inst->cb_done[dh % 16].c = (uint8_t)c;
+        inst->cb_done[dh % 16].cap = (uint16_t)cap; inst->cb_done[dh % 16].blk = blk;
+        inst->cb_done[dh % 16].fresh = (uint8_t)fresh; inst->cb_done[dh % 16].ok = (uint8_t)ok;
+        __atomic_store_n(&inst->cb_done_head, dh + 1, __ATOMIC_RELEASE);
+        __atomic_store_n(&inst->cb_req_tail, t + 1, __ATOMIC_RELEASE);
+    }
+}
+
+/* SPI thread, each block: take the feeder's answers. A fresh block is adopted
+ * if the clip is still on its grid; a grown one gets the steps committed
+ * for it. An answer the clip has moved past is let go again. */
+static void clip_grow_apply(seq8_instance_t *inst) {
+    for (;;) {
+        uint32_t t = inst->cb_done_tail;
+        if (t == __atomic_load_n(&inst->cb_done_head, __ATOMIC_ACQUIRE)) break;
+        const int tr = inst->cb_done[t % 16].t, c = inst->cb_done[t % 16].c;
+        const uint32_t cap = inst->cb_done[t % 16].cap;
+        void *blk = inst->cb_done[t % 16].blk;
+        const int fresh = inst->cb_done[t % 16].fresh, ok = inst->cb_done[t % 16].ok;
+        __atomic_store_n(&inst->cb_done_tail, t + 1, __ATOMIC_RELEASE);
+        clip_t *cl = &inst->tracks[tr].clips[c];
+        if (!ok) { inst->cb_full = 1; continue; }
+        if (fresh) {
+            if (!cl->ext && hid_row_inited(inst, c)) {
+                clip_adopt_block(cl, blk, cap);
+                inst->note_epoch_t[tr]++;
+            } else {                              /* grown meanwhile, or the row went: give it back */
+                uint32_t h = inst->cb_rel_head;
+                if (h - __atomic_load_n(&inst->cb_rel_tail, __ATOMIC_ACQUIRE) < 64) {
+                    inst->cb_rel[h % 64] = blk;
+                    __atomic_store_n(&inst->cb_rel_head, h + 1, __ATOMIC_RELEASE);
+                }
+            }
+        } else if (cl->ext == blk && cap > cl->cap) {
+            cl->cap = (uint16_t)cap;          /* the new steps are committed and empty */
+            clip_bind(cl);
+            g_ext_gen++;
+            inst->note_epoch_t[tr]++;
+        }
+    }
+}
+
 static void lane_pool_refill(seq8_instance_t *inst) {
+    cb_service(inst);
     at_pool_refill(inst);
     hid_pool_refill(inst);
     snap_pool_refill(inst);
@@ -9305,10 +9523,13 @@ static void destroy_instance(void *instance) {
     lane_pool_shutdown(inst);      /* joins the feeder; frees every drum lane */
     au_shutdown(inst);             /* joins the loader; frees every sample */
     { uint32_t k; for (k = inst->dc_ring_tail; k != inst->dc_ring_head; k++) free(inst->dc_ring[k % NUM_TRACKS]); }
+    for (uint32_t k = inst->cb_rel_tail; k != inst->cb_rel_head; k++) cb_free(inst->cb_rel[k % 64]);
+    for (uint32_t k = inst->cb_done_tail; k != inst->cb_done_head; k++)   /* made, never adopted */
+        if (inst->cb_done[k % 16].fresh && inst->cb_done[k % 16].ok) cb_free(inst->cb_done[k % 16].blk);
     for (int t = 0; t < NUM_TRACKS; t++)             /* grown clips' outside blocks */
         for (int c = 0; c < CLIP_SLOTS; c++)
             if (clip_idx_ok(c) && hid_row_inited(inst, c) && inst->tracks[t].clips[c].ext)
-                free(inst->tracks[t].clips[c].ext);
+                cb_free(inst->tracks[t].clips[c].ext);
     hid_storage_free(inst);
     seq8_ilog(inst, "SEQ8 instance destroyed");
     if (inst->log_fp) fclose(inst->log_fp);
@@ -13341,6 +13562,7 @@ static void render_block_audio(void *instance, int16_t *out_lr, int frames) {
     if (instance) ((seq8_instance_t *)instance)->lead_rendering = 1;
     if (instance && ((seq8_instance_t *)instance)->offline) au_offline_pump((seq8_instance_t *)instance);
     if (instance) lane_pool_pump((seq8_instance_t *)instance);   /* offline / tests only: no feeder */
+    if (instance) clip_grow_apply((seq8_instance_t *)instance);   /* blocks the feeder made */
     if (instance) song_job_step((seq8_instance_t *)instance);
     render_block(instance, out_lr, frames);
     if (instance) au_render((seq8_instance_t *)instance, frames);

@@ -115,6 +115,7 @@ static void song_row_release(seq8_instance_t *inst, int t, int h) {
     }
     if (tr->queued_clip == c) tr->queued_clip = -1;
     pa_clear_track_clip(inst, t, c);
+    clip_release_request(inst, &tr->clips[c]);   /* a grown region's block goes back */
     if (tr->drum_clips[c]) { song_dc_release(inst, tr->drum_clips[c]); drum_lanes_init(tr->drum_clips[c]); }
     clip_init(&tr->clips[c]);
     at_clear(tr, c);
