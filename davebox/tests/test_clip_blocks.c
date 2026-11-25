@@ -98,8 +98,22 @@ int main(void) {
                   "the row released: its clip is back on its grid");
         hx_render(h, 1);
     }
+    /* ---- let go while a growth is on its way: it stays let go ---- */
+    {
+        HX_ASSERT(cl->ext && cl->cap == 4096, "control: still grown");
+        clip_grow_request(inst, 1, 0, 8192);
+        clip_release_request(inst, cl);                /* before the feeder has seen the request */
+        hx_render(h, 2);
+        HX_ASSERT(!cl->ext && clip_bound_ok(cl), "asked, then let go: not grown again");
+        HX_ASSERT(clip_grow(cl, 1024), "control: grown again on purpose");
+        clip_grow_request(inst, 1, 0, 2048);
+        cb_service(inst);                              /* the feeder answers... */
+        clip_release_request(inst, cl);                /* ...the clip lets go before the answer is taken */
+        hx_render(h, 2);
+        HX_ASSERT(!cl->ext && cl->cap == SEQ_STEPS && clip_bound_ok(cl), "an answer for a block let go is dropped");
+    }
     clip_release_request(inst, cl);
-    hx_render(h, 1);
+    hx_render(h, 2);
     HX_ASSERT(committed() == base, "everything given back: the committed total is where it began");
     hx_destroy(h);
 

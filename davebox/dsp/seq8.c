@@ -2720,9 +2720,11 @@ typedef struct {
     /* Clip blocks (a grown clip's storage), made on the feeder thread. The
      * SPI thread asks (cb_req), the feeder answers (cb_done); a block the SPI
      * thread has let go of waits in cb_rel for the feeder to free it. */
-    struct { uint8_t t, c; uint16_t cap; } cb_req[16];
+    struct { uint8_t t, c, gen; uint16_t cap; } cb_req[16];
     uint32_t    cb_req_head, cb_req_tail;
-    struct { uint8_t t, c, fresh, ok; uint16_t cap; void *blk; } cb_done[16];
+    struct { uint8_t t, c, gen, fresh, ok; uint16_t cap; void *blk; } cb_done[16];
+    uint8_t     cb_gen[NUM_TRACKS][CLIP_SLOTS];   /* bumped when a clip lets its block go:
+                                                   * an answer asked for before is dropped */
     uint32_t    cb_done_head, cb_done_tail;
     void       *cb_rel[64];
     uint32_t    cb_rel_head, cb_rel_tail;
@@ -3285,6 +3287,7 @@ static int clip_grow_request(seq8_instance_t *inst, int t, int c, uint32_t cap) 
     if (h - __atomic_load_n(&inst->cb_req_tail, __ATOMIC_ACQUIRE) >= 16) return 0;
     inst->cb_req[h % 16].t = (uint8_t)t; inst->cb_req[h % 16].c = (uint8_t)c;
     inst->cb_req[h % 16].cap = (uint16_t)cap;
+    inst->cb_req[h % 16].gen = inst->cb_gen[t][c];
     __atomic_store_n(&inst->cb_req_head, h + 1, __ATOMIC_RELEASE);
     return 1;
 }
@@ -3297,6 +3300,10 @@ static int clip_release_request(seq8_instance_t *inst, clip_t *cl) {
     if (h - __atomic_load_n(&inst->cb_rel_tail, __ATOMIC_ACQUIRE) >= 64) return 0;
     inst->cb_rel[h % 64] = clip_leave_block(cl);
     __atomic_store_n(&inst->cb_rel_head, h + 1, __ATOMIC_RELEASE);
+    {   /* a growth asked for before this is not wanted now */
+        const int t = (int)(cl - inst->clip_map) / CLIP_SLOTS, c = (int)(cl - inst->clip_map) % CLIP_SLOTS;
+        if (cl >= inst->clip_map && t < NUM_TRACKS) inst->cb_gen[t][c]++;
+    }
     return 1;
 }
 
@@ -3326,6 +3333,7 @@ static void cb_service(seq8_instance_t *inst) {
         inst->cb_done[dh % 16].t = (uint8_t)tr; inst->cb_done[dh % 16].c = (uint8_t)c;
         inst->cb_done[dh % 16].cap = (uint16_t)cap; inst->cb_done[dh % 16].blk = blk;
         inst->cb_done[dh % 16].fresh = (uint8_t)fresh; inst->cb_done[dh % 16].ok = (uint8_t)ok;
+        inst->cb_done[dh % 16].gen = inst->cb_req[t % 16].gen;
         __atomic_store_n(&inst->cb_done_head, dh + 1, __ATOMIC_RELEASE);
         __atomic_store_n(&inst->cb_req_tail, t + 1, __ATOMIC_RELEASE);
     }
@@ -3342,11 +3350,12 @@ static void clip_grow_apply(seq8_instance_t *inst) {
         const uint32_t cap = inst->cb_done[t % 16].cap;
         void *blk = inst->cb_done[t % 16].blk;
         const int fresh = inst->cb_done[t % 16].fresh, ok = inst->cb_done[t % 16].ok;
+        const int current = inst->cb_done[t % 16].gen == inst->cb_gen[tr][c];
         __atomic_store_n(&inst->cb_done_tail, t + 1, __ATOMIC_RELEASE);
         clip_t *cl = &inst->tracks[tr].clips[c];
-        if (!ok) { inst->cb_full = 1; continue; }
+        if (!ok) { if (current) inst->cb_full = 1; continue; }
         if (fresh) {
-            if (!cl->ext && hid_row_inited(inst, c)) {
+            if (current && !cl->ext && hid_row_inited(inst, c)) {
                 clip_adopt_block(cl, blk, cap);
                 inst->note_epoch_t[tr]++;
             } else {                              /* grown meanwhile, or the row went: give it back */
@@ -3356,7 +3365,7 @@ static void clip_grow_apply(seq8_instance_t *inst) {
                     __atomic_store_n(&inst->cb_rel_head, h + 1, __ATOMIC_RELEASE);
                 }
             }
-        } else if (cl->ext == blk && cap > cl->cap) {
+        } else if (current && cl->ext == blk && cap > cl->cap) {
             cl->cap = (uint16_t)cap;          /* the new steps are committed and empty */
             clip_bind(cl);
             g_ext_gen++;
