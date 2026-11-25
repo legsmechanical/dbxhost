@@ -1982,8 +1982,11 @@ static uint32_t pa_master_abs(const seq8_instance_t *inst) {
 /* ...counted from the track's lane origin: the song, or a Launch 1-bar launch
  * (tr->pa_origin, PA_LANE_ORIGIN_AT_LAUNCH). */
 static uint32_t pa_lane_abs(const seq8_instance_t *inst, const seq8_track_t *tr) {
-    uint32_t a = pa_master_abs(inst);
-    return (tr && a >= tr->pa_origin) ? a - tr->pa_origin : a;
+    /* modulo 2^32: a song region entered `elapsed` ticks into its content
+     * right at the clock's start has an origin "before" 0 (it wraps), and must
+     * still count from there — not fall back to the master clock, which put a
+     * lane with its own window back at its start, ignoring the region's offset */
+    return tr ? pa_master_abs(inst) - tr->pa_origin : pa_master_abs(inst);
 }
 
 /* The active pad's geometry in `clip`, as a cycle. 0 when the clip has no

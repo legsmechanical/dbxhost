@@ -1,0 +1,445 @@
+/* seq8_unroll.c — Unroll: a looping song region written out as it plays.
+ * Part of the seq8.c single translation unit (included after seq8_song.c);
+ * never compiled on its own. Runs on the SPI thread as a song job, a bounded
+ * amount per audio block: no allocation, no file I/O, no logging.
+ *
+ * What plays (song_place_track → track_launch_at): a looping region launches
+ * its row's clip `off` steps into its content; the playhead is placed by
+ * clip_anchor_pos, the Iter count (loop_cycle) starts at 0 and counts each
+ * wrap of the playback cycle (playback_cycle_steps: L, or 2L-2 / 2L under
+ * pingpong). So at region tick x the content time is T = off*TPS + x, the
+ * pass is floor(T / cyc) - floor(off*TPS / cyc), and the place in the cycle
+ * is T mod cyc. Unroll writes, for every pass, each note in the loop window
+ * whose Iter condition passes for that pass, where compute_emit_positions_cap
+ * puts it (the direction and the audio-reverse style baked in). Random and
+ * ratchet stay step settings on the step the note lands on, as does a
+ * Slicer step's own sound. The result: one region, loop off, from its top.
+ *
+ * Automation lanes that follow the clip are written out the same way: the
+ * playhead is walked a step at a time, each step reading its slice of the
+ * lane exactly as pa_playback_scan would (pa_entry_tick with the track's lane
+ * pass count, which counts every time the clip tick goes backwards), with a
+ * jump pair wherever the slice does not continue the one before. The lane
+ * repeats after m playback cycles (m = 1 at x1; a power of two at other
+ * rates), so it is written over that period and given it as its own window.
+ * A lane with its own window runs on the song clock from the region's origin:
+ * it is written out the same way, walked from the region's old offset, so its
+ * wraps (and a Reset lane's hold) land where they played.
+ *
+ * Built into a FRESH row while the region keeps playing its old one; the swap
+ * (row, loop off, offset 0) is one change on this thread, then the old row is
+ * let go. A region changed meanwhile (moved, cut, deleted, loop turned off)
+ * abandons the Unroll. */
+
+#define UR_NOTE_BUDGET   8192u   /* note evaluations per block */
+#define UR_SEG_BUDGET    2048u   /* lane steps per block */
+
+enum { UR_SETUP = 0, UR_COUNT, UR_GROW, UR_WRITE, UR_LANES_COPY, UR_LANES, UR_SWAP };
+enum { URL_COUNT = 0, URL_GROW, URL_WRITE };
+
+/* Does step sidx's Iter condition let it play on pass p? (step_trig_pass
+ * without the random roll: Random stays a step setting.) */
+static int ur_iter_pass(const clip_t *cl, uint16_t sidx, uint32_t p) {
+    const uint8_t iter = cl->step_iter[sidx];
+    if (!iter) return 1;
+    const int len = (iter >> 4) & 0xF, idx = iter & 0xF;
+    if (len < 1 || idx < 1) return 1;
+    return (p % (uint32_t)len) == (uint32_t)(idx - 1);
+}
+
+/* The region this Unroll was asked for, still as it was: its index, or -1. */
+static int ur_region(const song_t *s, const song_unroll_t *u) {
+    for (int i = 0; i < s->rg_n[u->t]; i++) {
+        const song_rg_t *r = &s->rg[u->t][i];
+        if (r->start == u->start && r->row == u->src_row && r->len == u->len && r->off == u->off && r->loop) return i;
+    }
+    return -1;
+}
+
+static void ur_abandon(seq8_instance_t *inst, int err) {
+    song_t *s = &inst->song;
+    song_unroll_t *u = &s->ur;
+    if (u->dst_set) {
+        s->hold[u->t] &= ~(1ull << u->dst_row);
+        song_row_release(inst, u->t, u->dst_row);
+    }
+    s->job_err = (uint8_t)err;
+    memset(u, 0, sizeof *u);
+}
+
+/* ---- notes -------------------------------------------------------------- */
+
+/* Passes [u->k, ...) until the budget runs out: count the notes (dst NULL) or
+ * write them. 1 = every pass done. */
+static int ur_notes(song_unroll_t *u, const clip_t *src, clip_t *dst) {
+    const uint32_t ws = (uint32_t)u->ls * u->tps, we = ws + (uint32_t)u->L * u->tps;
+    uint32_t spent = 0;
+    while (u->k < u->kN) {
+        const int64_t base = (int64_t)u->k * u->cyc - (int64_t)u->el0;
+        const uint32_t p = u->k - u->k0;
+        for (uint16_t ni = 0; ni < src->note_count; ni++) {
+            const note_t *n = &src->notes[ni];
+            if (!n->active || n->tick < ws || n->tick >= we) continue;
+            const uint16_t sidx = note_step(n->tick, src->cap, u->tps);
+            if (!ur_iter_pass(src, sidx, p)) continue;
+            uint32_t pos[2];
+            const int np = compute_emit_positions_cap(u->dir, u->aud, u->L, u->tps, src->cap,
+                                                      n->tick - ws, n->gate, pos);
+            for (int q = 0; q < np; q++) {
+                const int64_t out = base + (int64_t)pos[q];
+                if (out < 0 || out >= (int64_t)u->R) continue;
+                if (!dst) { u->notes++; continue; }
+                if (clip_insert_note(dst, (uint32_t)out, n->gate, n->pitch, n->vel) < 0) continue;
+                const uint16_t d = note_step((uint32_t)out, dst->cap, u->tps_out);
+                dst->step_random[d] = src->step_random[sidx];
+                dst->step_ratchet[d] = src->step_ratchet[sidx];
+                dst->step_xrev[d] = src->step_xrev[sidx]; dst->step_xsemi[d] = src->step_xsemi[sidx];
+                dst->step_xstart[d] = src->step_xstart[sidx]; dst->step_xlen[d] = src->step_xlen[sidx];
+            }
+        }
+        spent += src->note_count + 1u;
+        u->k++;
+        if (spent >= UR_NOTE_BUDGET) break;
+    }
+    return u->k >= u->kN;
+}
+
+/* ---- lanes -------------------------------------------------------------- */
+
+/* One point out (written when `dst` is given, else counted). */
+static void ur_pt(song_unroll_t *u, pa_entry_t *dst, uint32_t x, uint16_t v) {
+    if (dst && u->lpts < dst->pcap) { dst->points[u->lpts].tick = x; dst->points[u->lpts].val = v; }
+    u->lpts++;
+}
+
+/* The lane slice [lt_a, lt_b) placed at output tick x_a, lane ticks per output
+ * tick mul/div. A slice that does not continue the last one starts with a
+ * jump pair: what played just before, then what plays from here. */
+static void ur_slice(song_unroll_t *u, const pa_entry_t *e, pa_entry_t *dst, int stepped,
+                     uint32_t ws, uint32_t wl, uint32_t lt_a, uint32_t lt_b, uint32_t x_a,
+                     uint32_t mul, uint32_t div) {
+    uint16_t v;
+    int lo;
+    if (!u->lprev || lt_a != u->lprev_end) {
+        if (u->lprev && pa_eval_before(e, u->lprev_end, ws, wl, stepped, &v)) ur_pt(u, dst, x_a, v);
+        if (pa_eval_from(e, lt_a, ws, wl, stepped, &v)) ur_pt(u, dst, x_a, v);
+        lo = pa_lower_bound(e, lt_a + 1);
+    } else {
+        lo = pa_lower_bound(e, lt_a);
+    }
+    const int hi = pa_lower_bound(e, lt_b);
+    for (int k = lo; k < hi && k < (int)e->count; k++)
+        ur_pt(u, dst, x_a + (uint32_t)(((uint64_t)(e->points[k].tick - lt_a) * div) / mul), e->points[k].val);
+    u->lprev = 1;
+    u->lprev_end = lt_b;
+}
+
+/* Start walking lane e from the region's top. */
+static void ur_lane_begin(song_unroll_t *u, const clip_t *src) {
+    clip_anchor_pos(src, u->el0, &u->lstep, &u->lpp, &u->ltis);
+    u->lx = 0; u->lcyc = 0; u->llast_ct = 0; u->lprev = 0; u->lprev_end = 0; u->lpts = 0;
+}
+
+/* Walk lane e over [0, W) a step at a time. 1 = done. */
+static int ur_lane_walk(seq8_instance_t *inst, song_unroll_t *u, const clip_t *src,
+                        const pa_entry_t *e, pa_entry_t *dst) {
+    const seq8_track_t *tr = &inst->tracks[u->t];
+    const uint32_t CT = (uint32_t)u->L * u->tps, clip_start = (uint32_t)u->ls * u->tps;
+    const int stepped = pa_target_stepped(inst, e->target);
+    uint32_t ws, wl, mul = 1, div = 1;
+    pa_lane_window(tr, e, clip_start, CT, &ws, &wl);
+    if (e->resolution) pa_rate(e->resolution, &mul, &div);
+    uint32_t spent = 0;
+    if (pa_lane_cycled(tr, e)) {
+        /* its own window, on the song clock from the region's origin: lane
+         * tick = loop_off + ((offset + x) * rate) mod loop_len, no direction */
+        while (u->lx < u->W && spent++ < UR_SEG_BUDGET && wl) {
+            uint32_t n = u->tps;
+            if (n > u->W - u->lx) n = u->W - u->lx;
+            const uint64_t a0 = ((uint64_t)u->el0 + u->lx) * mul / div;
+            const uint64_t a1 = ((uint64_t)u->el0 + u->lx + n) * mul / div;
+            for (uint64_t a = a0; a < a1; ) {
+                const uint64_t wrap = (a / wl + 1) * wl, b = a1 < wrap ? a1 : wrap;
+                ur_slice(u, e, dst, stepped, ws, wl, ws + (uint32_t)(a % wl), ws + (uint32_t)((b - 1) % wl) + 1u,
+                         u->lx + (uint32_t)((a - a0) * div / mul), mul, div);
+                a = b;
+            }
+            u->lx += n;
+        }
+        if (u->lx < u->W) return 0;
+        if (u->W < u->R && u->lprev && wl) {
+            const uint32_t ltn = ws + (uint32_t)((((uint64_t)u->el0 + u->W) * mul / div) % wl);
+            const uint32_t back = mul > div ? mul / div : 1u;
+            uint16_t v;
+            if (ltn != u->lprev_end && u->W > 1 && u->lprev_end >= back
+                && pa_eval_from(e, u->lprev_end - back, ws, wl, stepped, &v))
+                ur_pt(u, dst, u->W - 1, v);
+        }
+        return 1;
+    }
+    while (u->lx < u->W && spent++ < UR_SEG_BUDGET) {
+        const uint32_t ct0 = (uint32_t)u->lstep * u->tps + u->ltis;
+        uint32_t n = u->tps - u->ltis;
+        if (n > u->W - u->lx) n = u->W - u->lx;
+        if (ct0 < u->llast_ct) u->lcyc++;              /* pa_playback_scan_lead's count */
+        if (!e->resolution) {
+            ur_slice(u, e, dst, stepped, ws, wl, ct0, ct0 + n, u->lx, 1, 1);
+        } else {
+            /* lane ticks run mul/div per output tick, wrapping at the window */
+            const uint64_t a0 = ((uint64_t)u->lcyc * CT + ct0) * mul / div;
+            const uint64_t a1 = ((uint64_t)u->lcyc * CT + ct0 + n) * mul / div;
+            uint64_t a = a0;
+            while (a < a1 && wl) {
+                const uint64_t wrap = (a / wl + 1) * wl, b = a1 < wrap ? a1 : wrap;
+                const uint32_t x_a = u->lx + (uint32_t)((a - a0) * div / mul);
+                ur_slice(u, e, dst, stepped, ws, wl, ws + (uint32_t)(a % wl), ws + (uint32_t)((b - 1) % wl) + 1u,
+                         x_a, mul, div);
+                a = b;
+            }
+        }
+        u->llast_ct = ct0 + n - 1;
+        u->lx += n;
+        u->ltis = 0;
+        {
+            uint16_t ns; int8_t pp; uint8_t wr;
+            advance_clip_step(u->lstep, u->ls, u->L, u->dir, u->aud, u->lpp, &ns, &pp, &wr);
+            u->lstep = ns; u->lpp = pp;
+        }
+    }
+    if (u->lx < u->W) return 0;
+    /* the window comes round: a period that does not continue into its own
+     * start gets a point on its last tick (the lane's own wrap would otherwise
+     * glide from the last point into the first across the seam) */
+    if (u->W < u->R && u->lprev) {
+        /* where the walk would go on from: the next step, with its count */
+        const uint32_t ctn = (uint32_t)u->lstep * u->tps + u->ltis;
+        const uint32_t cn = u->lcyc + (ctn < u->llast_ct ? 1u : 0u);
+        const uint32_t ltn = e->resolution && wl ? ws + (uint32_t)((((uint64_t)cn * CT + ctn) * mul / div) % wl) : ctn;
+        /* the value one output tick before the seam (what that tick reads),
+         * so the glide up to it is unchanged and the jump takes one tick */
+        const uint32_t back = mul > div ? mul / div : 1u;
+        uint16_t v;
+        if (ltn != u->lprev_end && u->W > 1 && u->lprev_end >= back
+            && pa_eval_from(e, u->lprev_end - back, ws, wl, stepped, &v))
+            ur_pt(u, dst, u->W - 1, v);
+    }
+    return 1;
+}
+
+/* The lane pass counts per playback cycle, and so the period (in playback
+ * cycles) after which lane e plays the same again. */
+static uint32_t ur_lane_period(const song_unroll_t *u, const pa_entry_t *e) {
+    if (!e->resolution) return 1;
+    uint32_t mul, div;
+    pa_rate(e->resolution, &mul, &div);
+    uint64_t d = u->cyc_decr;                         /* lane-count bumps per cycle */
+    uint64_t num = d * mul % div;
+    if (!num) return 1;
+    /* smallest m with m * num ≡ 0 (mod div); div is a power of two */
+    uint32_t m = 1;
+    while ((m * num) % div && m < div) m <<= 1;
+    return m;
+}
+
+/* The next lane of the source to write out, from index u->li: 1 = found. */
+static int ur_next_lane(seq8_instance_t *inst, song_unroll_t *u) {
+    for (; u->li < PA_MAX_ENTRIES; u->li++) {
+        const pa_entry_t *e = &inst->pa_entries[u->li];
+        if (e->used && e->track == u->t && e->clip == CLIP_HID0 + u->src_row && e->count) return 1;
+    }
+    return 0;
+}
+
+/* ---- the job ------------------------------------------------------------ */
+
+/* 1 = finished (done or abandoned), 0 = more next block. */
+static int song_unroll_run(seq8_instance_t *inst) {
+    song_t *s = &inst->song;
+    song_unroll_t *u = &s->ur;
+    seq8_track_t *tr = &inst->tracks[u->t];
+    const int sc = CLIP_HID0 + u->src_row;
+    if (u->phase != UR_SETUP && ur_region(s, u) < 0) { ur_abandon(inst, SONG_JOB_EMPTY); return 1; }
+    const clip_t *src = &tr->clips[sc];
+
+    switch (u->phase) {
+    case UR_SETUP: {
+        if (ur_region(s, u) < 0) { ur_abandon(inst, SONG_JOB_EMPTY); return 1; }
+        u->tps = src->ticks_per_step ? src->ticks_per_step : TICKS_PER_STEP;
+        u->L = src->length ? src->length : 1;
+        u->ls = src->loop_start;
+        u->dir = src->playback_dir; u->aud = src->playback_audio_reverse;
+        u->cyc = (uint32_t)playback_cycle_steps(u->dir, u->aud, u->L) * u->tps;
+        if (!u->cyc) { ur_abandon(inst, SONG_JOB_EMPTY); return 1; }
+        u->el0 = u->off * (uint32_t)TICKS_PER_STEP;
+        u->R = u->len * (uint32_t)TICKS_PER_STEP;
+        u->k0 = u->el0 / u->cyc;
+        u->kN = (u->el0 + u->R - 1) / u->cyc + 1;
+        u->k = u->k0;
+        u->tps_out = (u->R % u->tps == 0 && u->R / u->tps <= CLIP_CAP_MAX) ? u->tps : (uint16_t)TICKS_PER_STEP;
+        u->len_out = u->R / u->tps_out;
+        {   /* the lane pass count's bumps in one playback cycle */
+            uint16_t st, tis; int8_t pp; uint32_t last = 0, d = 0;
+            clip_anchor_pos(src, 0, &st, &pp, &tis);
+            const uint32_t steps = u->cyc / u->tps;
+            for (uint32_t i = 0; i <= steps; i++) {
+                const uint32_t ct = (uint32_t)st * u->tps;
+                if (i && ct < last) d++;
+                last = ct + u->tps - 1;
+                uint16_t ns; int8_t np; uint8_t wr;
+                advance_clip_step(st, u->ls, u->L, u->dir, u->aud, pp, &ns, &np, &wr);
+                st = ns; pp = np;
+            }
+            u->cyc_decr = d;
+        }
+        u->phase = UR_COUNT;
+        return 0;
+    }
+    case UR_COUNT:
+        if (!ur_notes(u, src, NULL)) return 0;
+        {
+            const uint32_t by_len = (u->len_out + SEQ_STEPS - 1) / SEQ_STEPS * SEQ_STEPS;
+            const uint32_t by_notes = (u->notes + MAX_NOTES_PER_CLIP - 1) / MAX_NOTES_PER_CLIP * SEQ_STEPS;
+            u->cap = by_len > by_notes ? by_len : by_notes;
+            if (u->cap < SEQ_STEPS) u->cap = SEQ_STEPS;
+            if (u->cap > CLIP_CAP_MAX) { ur_abandon(inst, SONG_JOB_NOTES); return 1; }
+        }
+        /* a row of its own, held while it is built */
+        {
+            const int h = song_free_row(inst, u->t, 0);
+            if (h < 0) return 0;                      /* the feeder has not locked one yet */
+            hid_row_ensure(inst, h);
+            song_row_release(inst, u->t, h);
+            u->dst_row = (uint8_t)h; u->dst_set = 1;
+            s->hold[u->t] |= 1ull << h;
+        }
+        u->phase = UR_GROW;
+        /* fall through */
+    case UR_GROW: {
+        const int dc = CLIP_HID0 + u->dst_row;
+        clip_t *dst = &tr->clips[dc];
+        if (u->cap > SEQ_STEPS && (!dst->ext || dst->cap < u->cap)) {
+            if (inst->cb_refused[u->t][dc]) { ur_abandon(inst, SONG_JOB_FULL); return 1; }
+            if (!inst->cb_pending[u->t][dc]) clip_grow_request(inst, u->t, dc, u->cap);
+            return 0;
+        }
+        /* the clip's settings: what is not its notes travels; it plays forward from its top */
+        dst->pfx_params = src->pfx_params;
+        clip_copy_program(dst, src);
+        clip_copy_cond_fields(dst, src);
+        dst->ticks_per_step = u->tps_out;
+        dst->length = u->len_out;
+        dst->loop_start = 0;
+        dst->playback_dir = 0;
+        dst->playback_audio_reverse = 0;
+        dst->pp_dir_state = +1;
+        u->k = u->k0;
+        u->phase = UR_WRITE;
+        return 0;
+    }
+    case UR_WRITE: {
+        clip_t *dst = &tr->clips[CLIP_HID0 + u->dst_row];
+        if (!ur_notes(u, src, dst)) return 0;
+        clip_build_steps_from_notes(dst);
+        inst->note_epoch_t[u->t]++;
+        u->phase = UR_LANES_COPY;
+        return 0;
+    }
+    case UR_LANES_COPY: {
+        const int dc = CLIP_HID0 + u->dst_row;
+        const int r = pa_copy_ready(inst, u->t, sc, u->t, dc);
+        if (r == 0) return 0;
+        if (r < 0) { ur_abandon(inst, SONG_JOB_FULL); return 1; }
+        pa_copy_clip(inst, u->t, sc, u->t, dc);
+        if (tr->pad_mode == PAD_MODE_AUDIO) au_copy_clip(inst, u->t, sc, u->t, dc, 0);
+        at_put(inst, tr, dc, at_r(tr, sc));
+        u->li = 0;
+        u->lphase = URL_COUNT;
+        u->phase = UR_LANES;
+        if (ur_next_lane(inst, u)) ur_lane_begin(u, src);
+        return 0;
+    }
+    case UR_LANES: {
+        const int dc = CLIP_HID0 + u->dst_row;
+        while (u->li < PA_MAX_ENTRIES) {
+            const pa_entry_t *e = &inst->pa_entries[u->li];
+            if (!(e->used && e->track == u->t && e->clip == sc && e->count)) {
+                u->li++;
+                if (ur_next_lane(inst, u)) { u->lphase = URL_COUNT; ur_lane_begin(u, src); }
+                continue;
+            }
+            pa_entry_t *d = pa_find(inst, u->t, dc, e->target);
+            if (!d) { u->li++; if (ur_next_lane(inst, u)) { u->lphase = URL_COUNT; ur_lane_begin(u, src); } continue; }
+            if (u->lphase == URL_COUNT) {
+                if (u->lx == 0 && u->lpts == 0) {
+                    uint64_t w;
+                    if (pa_lane_cycled(tr, e)) {
+                        /* the output ticks after which its window comes round
+                         * on a whole tick (rates are powers of two) */
+                        uint32_t mul = 1, div = 1;
+                        if (e->resolution) pa_rate(e->resolution, &mul, &div);
+                        w = (uint64_t)(e->loop_len % mul ? e->loop_len : e->loop_len / mul) * div;
+                    } else {
+                        w = (uint64_t)ur_lane_period(u, e) * u->cyc;
+                    }
+                    u->W = w && w < u->R ? (uint32_t)w : u->R;
+                }
+                if (!ur_lane_walk(inst, u, src, e, NULL)) return 0;
+                if (u->lpts > PA_POINTS_MAX) { ur_abandon(inst, SONG_JOB_NOTES); return 1; }
+                u->lneed = u->lpts;
+                u->lphase = URL_GROW;
+            }
+            const int di = (int)(d - inst->pa_entries);
+            if (u->lphase == URL_GROW) {
+                if (d->pcap < u->lneed) {
+                    if (inst->pg_refused[di]) { ur_abandon(inst, SONG_JOB_FULL); return 1; }
+                    if (inst->pg_want[di] < u->lneed) inst->pg_want[di] = u->lneed;
+                    return 0;
+                }
+                inst->pg_want[di] = 0;
+                const uint32_t W = u->W;
+                ur_lane_begin(u, src);
+                u->W = W;
+                pa_lock(inst); pa_write_begin(inst);
+                d->count = 0;                         /* readers see an empty lane while it is written */
+                pa_write_end(inst); pa_unlock(inst);
+                u->lphase = URL_WRITE;
+            }
+            /* URL_WRITE */
+            pa_lock(inst); pa_write_begin(inst);
+            const int done = ur_lane_walk(inst, u, src, e, d);
+            if (done) {
+                d->count = (uint16_t)(u->lpts < d->pcap ? u->lpts : d->pcap);
+                d->loop_off = 0;
+                d->loop_len = u->W;
+                d->resolution = 0;
+                d->step_ticks = 0;
+                d->flags &= (uint8_t)~PA_FLAG_WRAP_RESET;   /* its own wrap is a period's seam: carry */
+                d->last_sent_valid = 0;
+            }
+            pa_write_end(inst); pa_unlock(inst);
+            if (!done) return 0;
+            pa_mark_dirty(inst);
+            u->li++;
+            if (ur_next_lane(inst, u)) { u->lphase = URL_COUNT; ur_lane_begin(u, src); }
+        }
+        u->phase = UR_SWAP;
+    }
+    /* fall through */
+    case UR_SWAP: {
+        const int i = ur_region(s, u);
+        if (i < 0) { ur_abandon(inst, SONG_JOB_EMPTY); return 1; }
+        const int old = u->src_row;
+        s->rg[u->t][i].row = u->dst_row;
+        s->rg[u->t][i].loop = 0;
+        s->rg[u->t][i].off = 0;
+        s->hold[u->t] &= ~(1ull << u->dst_row);
+        song_row_release(inst, u->t, old);
+        s->done &= (uint8_t)~(1u << u->t);
+        if (s->run == SONG_RUNNING) s->cur[u->t] = SONG_RG_NONE;   /* re-placed from its new row */
+        s->job_err = SONG_JOB_OK;
+        memset(u, 0, sizeof *u);
+        return 1;
+    }
+    }
+    return 1;
+}

@@ -65,13 +65,26 @@ typedef struct {
  *   SONG_JOB_FILL   the content of slot src into row `start` of track t: the
  *                   right half of a split, already in the store, gets its copy
  *   SONG_JOB_DONE   nothing left to do (a fill whose rows were let go) */
-enum { SONG_JOB_PLACE = 0, SONG_JOB_FILL = 1, SONG_JOB_DONE = 2 };
+enum { SONG_JOB_PLACE = 0, SONG_JOB_FILL = 1, SONG_JOB_DONE = 2,
+       SONG_JOB_UNROLL = 3 };             /* a looping region written out (seq8_unroll.c; its state is song_t.ur) */
 typedef struct {
     uint8_t  t, src, loop, kind;   /* src: the clip slot copied */
     uint32_t start, len, off;
     uint8_t  row, row_set;         /* PLACE: the row it took, kept while a copy waits for memory */
     uint32_t cost;                 /* bytes of the song's budget promised to its copy (song_t.promised) */
 } song_job_t;
+
+/* One Unroll at a time (seq8_unroll.c): the region it was asked for, the row
+ * it builds into, and where each phase has got to. Runtime only. */
+typedef struct {
+    uint8_t  busy, phase, t, src_row, dst_row, dst_set, dir, aud, lphase, lprev;
+    int8_t   lpp;
+    uint16_t tps, L, ls, tps_out, li, lstep, ltis;
+    uint32_t start, len, off;             /* the region as asked: a change abandons the Unroll */
+    uint32_t cyc, el0, R, k0, kN, k;      /* ticks of a playback cycle, offset, region; passes */
+    uint32_t len_out, cap, notes, cyc_decr;
+    uint32_t W, lneed, lx, lcyc, llast_ct, lprev_end, lpts;   /* the lane being written */
+} song_unroll_t;
 
 typedef struct {
     /* saved */
@@ -121,6 +134,7 @@ typedef struct {
      * the budget against them too, so two edits cannot both pass and the
      * second half-apply */
     size_t         promised;
+    song_unroll_t  ur;
     /* region copies */
     song_job_t     job[SONG_JOBS];
     uint8_t        job_head, job_tail;
@@ -130,7 +144,8 @@ typedef struct {
     uint32_t       rec_seq;
 } song_t;
 
-enum { SONG_JOB_OK = 0, SONG_JOB_FULL, SONG_JOB_ROWS, SONG_JOB_QUEUE, SONG_JOB_EMPTY };
+enum { SONG_JOB_OK = 0, SONG_JOB_FULL, SONG_JOB_ROWS, SONG_JOB_QUEUE, SONG_JOB_EMPTY,
+       SONG_JOB_NOTES };                   /* Unroll: more notes or points than a region holds */
 
 /* The hidden rows any track's regions use, one bit per row. */
 static inline uint64_t song_hid_mask(const song_t *s) {
