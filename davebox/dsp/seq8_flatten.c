@@ -545,7 +545,7 @@ static int fl_walk(seq8_instance_t *inst, const clip_t *T, clip_t *d) {
                     arp_add_note(a, e.pitch, e.vel);
                     if (was_empty || a->retrigger) arp_retrigger(a, mt);
                 }
-                while (fl_evn && fl_evq[0].key == tk * 2u + 1u) { const fl_ev_t e = fl_ev_pop(); arp_remove_note(a, e.pitch); }
+                while (fl_evn && fl_evq[0].key == tk * 2u + 1u) { const fl_ev_t e = fl_ev_pop(); arp_release_note(a, e.pitch); }
                 while (fl_evn && fl_evq[0].key < tk * 2u) (void)fl_ev_pop();   /* (none: kept in order) */
                 f->tk++;
                 if (a->held_count == 0) {
