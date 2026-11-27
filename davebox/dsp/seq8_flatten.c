@@ -437,7 +437,7 @@ static void fl_echoes(seq8_instance_t *inst, song_flat_t *f, clip_t *d, const cl
                     : n->gate;
         if (eg < 1) eg = 1;
         /* into SEQ ARP a fixed-Gate echo waits for its note's end, as
-         * playback's does (pfx_echo_waits: the arp holds notes uncounted) */
+         * playback's does (pfx_echo_waits: so the arp's steps reach it) */
         uint32_t ega = eg;
         if (fx->fb_gate_time > 0 && n->tick + (uint32_t)n->gate > et && n->tick + (uint32_t)n->gate - et > ega)
             ega = n->tick + (uint32_t)n->gate - et;
