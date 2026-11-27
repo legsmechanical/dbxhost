@@ -862,6 +862,8 @@ typedef struct {
     uint32_t epoch;              /* note_epoch (+ the track's) when built */
     uint32_t gen;                /* g_ext_gen when built */
     uint32_t win_end;            /* loop window end tick, when audio reverse */
+    uint32_t win_start;          /* loop window start tick, and its length in steps: a note in */
+    uint16_t win_len;            /* the window's last step is filed at its start too */
     uint16_t tps;
     uint16_t n;                  /* note_count when built: an added note rebuilds it */
     uint8_t  arev;               /* built with audio reverse on */
@@ -5991,7 +5993,7 @@ static inline uint32_t note_audio_reverse_cmp_tick(const note_t *n, const clip_t
  * everywhere. With audio reverse an end past the loop window plays on the
  * window's last tick, so that section too. */
 static int nidx_sections(const note_t *n, uint32_t tps, uint32_t cap, uint32_t nsec,
-                         int arev, uint32_t win_end, uint16_t *out) {
+                         int arev, uint32_t win_end, uint32_t ws, uint32_t we, uint16_t *out) {
     const int64_t bt = (int64_t)SEQ_NB_STEPS * tps, ext = (int64_t)cap * tps;
     int64_t lo = (int64_t)n->tick;
     int64_t hi = (int64_t)n->tick + (int64_t)n->gate + (int64_t)tps;
@@ -6012,10 +6014,17 @@ static int nidx_sections(const note_t *n, uint32_t tps, uint32_t cap, uint32_t n
         for (k = 0; k < c && out[k] != eb; k++) ;
         if (k == c) out[c++] = eb;
     }
+    /* in the window's last step: quantize can carry it to the window's start
+     * (effective_note_tick), so that section too */
+    if (we > ws && n->tick >= ws && n->tick < we && (int64_t)n->tick + (int64_t)tps >= (int64_t)we) {
+        uint16_t sb = (uint16_t)(((int64_t)ws / bt) % (int64_t)nsec);
+        for (k = 0; k < c && out[k] != sb; k++) ;
+        if (k == c) out[c++] = sb;
+    }
     return c;
 }
 
-static void nidx_build(note_index_t *x, const clip_t *cl, uint32_t epoch, int arev, uint32_t win_end) {
+static void nidx_build(note_index_t *x, const clip_t *cl, uint32_t epoch, int arev, uint32_t win_end, uint32_t ws) {
     uint32_t cnt[NB_SECS_MAX], pos[NB_SECS_MAX];
     uint16_t b[NB_SECS_MAX + 1];
     uint32_t tot = 0, tps = cl->ticks_per_step;
@@ -6023,12 +6032,12 @@ static void nidx_build(note_index_t *x, const clip_t *cl, uint32_t epoch, int ar
     memset(cnt, 0, sizeof(uint32_t) * x->nsec);
     for (i = 0; i < (int)cl->note_count; i++) {
         if (!cl->notes[i].active) continue;
-        m = nidx_sections(&cl->notes[i], tps, cl->cap, x->nsec, arev, win_end, b);
+        m = nidx_sections(&cl->notes[i], tps, cl->cap, x->nsec, arev, win_end, ws, ws + (uint32_t)cl->length * tps, b);
         for (k = 0; k < m; k++) cnt[b[k]]++;
         tot += (uint32_t)m;
     }
     x->cl = cl; x->epoch = epoch; x->tps = (uint16_t)tps;
-    x->arev = (uint8_t)arev; x->win_end = win_end; x->n = cl->note_count;
+    x->arev = (uint8_t)arev; x->win_end = win_end; x->win_start = ws; x->n = cl->note_count;
     x->whole = tot > x->icap;
     if (x->whole) return;
     x->start[0] = 0;
@@ -6036,7 +6045,7 @@ static void nidx_build(note_index_t *x, const clip_t *cl, uint32_t epoch, int ar
     memcpy(pos, x->start, sizeof(uint32_t) * x->nsec);
     for (i = 0; i < (int)cl->note_count; i++) {          /* ascending: the order a whole scan plays them */
         if (!cl->notes[i].active) continue;
-        m = nidx_sections(&cl->notes[i], tps, cl->cap, x->nsec, arev, win_end, b);
+        m = nidx_sections(&cl->notes[i], tps, cl->cap, x->nsec, arev, win_end, ws, ws + (uint32_t)cl->length * tps, b);
         for (k = 0; k < m; k++) x->idx[pos[b[k]]++] = (uint16_t)i;
     }
 }
@@ -6065,10 +6074,13 @@ static inline const uint16_t *nidx_for_x(note_index_t *x, const clip_t *cl, uint
     }
     int arev = cl->playback_audio_reverse ? 1 : 0;
     uint32_t win_end = arev ? (uint32_t)(cl->loop_start + cl->length) * tps : 0;
+    uint32_t ws = (uint32_t)cl->loop_start * tps;
     if (x->cl != cl || x->start != st || x->gen != g_ext_gen || x->epoch != ep || x->tps != tps
-            || x->arev != arev || x->win_end != win_end || x->n != cl->note_count) {
+            || x->arev != arev || x->win_end != win_end || x->n != cl->note_count
+            || x->win_start != ws || x->win_len != cl->length) {
         x->start = st; x->idx = ix; x->nsec = nsec; x->icap = icap; x->gen = g_ext_gen;
-        nidx_build(x, cl, ep, arev, win_end);
+        x->win_len = cl->length;
+        nidx_build(x, cl, ep, arev, win_end, ws);
     }
     if (x->whole) return NULL;
     uint32_t b = cct / ((uint32_t)SEQ_NB_STEPS * tps);
@@ -13984,6 +13996,16 @@ static uint32_t effective_note_tick(const note_t *n, const clip_t *cl, int quant
     int32_t delta = (int32_t)n->tick - step_grid;
     int32_t eff_delta = (quantize >= 100) ? 0 : delta * (100 - quantize) / 100;
     int32_t eff_tick = step_grid + eff_delta;
+    /* A note in the loop window's last half step rounds to the window's end,
+     * which the playhead never reaches (it wraps to the start): it plays at
+     * the window's start, as the next pass's first step — as Bake writes it.
+     * It used to point past the window and never play. */
+    {
+        const int32_t ws = (int32_t)cl->loop_start * cl->ticks_per_step;
+        const int32_t wl = (int32_t)cl->length * cl->ticks_per_step;
+        if (wl > 0 && (int32_t)n->tick >= ws && (int32_t)n->tick < ws + wl && eff_tick >= ws + wl)
+            eff_tick -= wl;
+    }
     /* Wrap against storage extent, not window: n->tick is absolute within
      * [0, cap*tps), and cct (the comparison value at fire time) is
      * also absolute. A length-bound wrap maps in-window notes at high
