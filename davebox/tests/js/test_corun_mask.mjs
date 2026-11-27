@@ -33,8 +33,6 @@ globalThis.host_ui_publish = () => false;   /* the Screen view: nobody watching 
  * hardware buffer before routing) — what dAVEBOx follows in co-run. */
 let physShift = 0;
 globalThis.shadow_get_shift_held = () => physShift;
-let physVol = 0;
-globalThis.shadow_get_volume_touched = () => physVol;
 globalThis.host_open_service = (id, opts) => { opened = { id, opts }; return true; };
 globalThis.host_close_service = () => true;
 globalThis.move_midi_inject_to_move = () => {};
@@ -398,26 +396,15 @@ const pad = (d1) => { globalThis.onMidiMessageInternal(new Uint8Array([0x90, d1,
 
 step('⭑ co-run: dAVEBOx follows the PHYSICAL Shift (no CC 49 arrives)', () => {
     S.sessionView = false; S.globalMenuOpen = false; S.awaitingProjectSelect = false;
-    S.moveCoRunTrack = 2; S.shiftHeld = false; physShift = 1; physVol = 1;   /* Shift + Vol + Step 2 */
+    S.moveCoRunTrack = 2; S.shiftHeld = false; physShift = 1;
     globalThis.onMidiMessageInternal(new Uint8Array([0x90, 17, 127]));   /* Step 2 */
     globalThis.onMidiMessageInternal(new Uint8Array([0x80, 17, 0]));
     const opened = S.globalMenuOpen;
-    physShift = 0; physVol = 0; ticks(1);
+    physShift = 0; ticks(1);
     if (!opened) throw new Error('Shift+Step 2 did not open Project Settings in co-run — ' +
                                  'dAVEBOx did not see the hardware Shift');
     if (S.shiftHeld) throw new Error('Shift stayed held after the hardware released it');
     S.globalMenuOpen = false; S.moveCoRunTrack = -1;
-});
-
-step('⭑ co-run: bare Shift + Step (no Volume touch) is not a shortcut', () => {
-    S.sessionView = false; S.globalMenuOpen = false;
-    S.moveCoRunTrack = 2; S.shiftHeld = false; physShift = 1; physVol = 0;
-    globalThis.onMidiMessageInternal(new Uint8Array([0x90, 17, 127]));
-    globalThis.onMidiMessageInternal(new Uint8Array([0x80, 17, 0]));
-    const opened = S.globalMenuOpen;
-    physShift = 0; ticks(1);
-    S.globalMenuOpen = false; S.moveCoRunTrack = -1;
-    if (opened) throw new Error('bare Shift + Step 2 opened Project Settings in co-run');
 });
 
 step('co-run: Shift + a bottom-row pad does NOTHING (retired 2026-10-08) — and a Shift still held when co-run ends is told to Move', () => {
@@ -443,7 +430,7 @@ step('co-run: Shift + a bottom-row pad does NOTHING (retired 2026-10-08) — and
                         JSON.stringify(sentToMove));
     if (S.moveCoRunTrack !== -1) throw new Error('still in co-run');
     if (!S.shiftHeld) throw new Error('a Shift still held after co-run ends was forgotten');
-    physShift = 0; physVol = 0; ticks(1);
+    physShift = 0; ticks(1);
     globalThis.onMidiMessageInternal(new Uint8Array([0xB0, 49, 0]));
 });
 

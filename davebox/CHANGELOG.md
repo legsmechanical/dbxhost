@@ -29,9 +29,6 @@ the section into a versioned heading at release time.
   (was 160), making room for long songs.
 
 ### Changed
-- **The step shortcuts are now [Shift] + Volume touch + a step** (projects, settings, tempo,
-  metronome and the rest): [Shift] + a step on its own opens a song region. Schwung's Tools menu
-  is [Shift] + Volume touch + [Step 13] while dAVEBOx runs.
 - A session uses about 250 MB less memory.
 - **Saving no longer disturbs the audio**: a project is now prepared for saving in the background,
   so a big project no longer causes a late audio frame each time it saves.

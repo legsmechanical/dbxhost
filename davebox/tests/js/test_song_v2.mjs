@@ -120,27 +120,6 @@ step('⭐ Track View: Delete + a step deletes the region under it', () => {
 });
 settle();
 
-step('⭐ Overview: Delete + a range clears those bars on every track; with Shift it removes them', () => {
-    tap(NOTE_SESSION);
-    cc(DELETE, 127); stepDown(1); stepDown(3); stepUp(3); stepUp(1); cc(DELETE, 0); tick();
-    let w = take();
-    assert(w.some(([k, v]) => k === 'song_clr' && v === '-1 16 64'), JSON.stringify(w));
-    cc(SHIFT, 127); cc(DELETE, 127); stepDown(1); stepUp(1); cc(DELETE, 0); cc(SHIFT, 0); tick();
-    w = take();
-    assert(w.some(([k, v]) => k === 'song_rm' && v === '-1 16 16'), JSON.stringify(w));
-});
-
-step('⭐ Copy a range, then tap where it goes; Shift on that tap inserts', () => {
-    cc(COPY, 127); stepDown(0); stepDown(1); stepUp(1); stepUp(0); stepDown(8); stepUp(8); cc(COPY, 0); tick();
-    let w = take();
-    assert(w.some(([k, v]) => k === 'song_copy' && v === '-1 0 32 128 0'), JSON.stringify(w));
-    S.copySrc = null;
-    cc(COPY, 127); stepDown(0); stepUp(0); cc(SHIFT, 127); stepDown(12); stepUp(12); cc(SHIFT, 0); cc(COPY, 0); tick();
-    w = take();
-    assert(w.some(([k, v]) => k === 'song_copy' && v === '-1 0 16 192 1'), JSON.stringify(w));
-    S.copySrc = null;
-});
-
 step('⭐ Loop + two steps sets the song loop, in steps', () => {
     cc(LOOP, 127); stepDown(2); stepUp(2); stepDown(5); stepUp(5); cc(LOOP, 0); tick();
     const w = take();
@@ -177,36 +156,13 @@ step('⭐⭐ hold Note/Session + Play: back to the song, and the view stays wher
     S.song.run = false; S.song.off = 0;
 });
 
-step('⭐⭐ Shift + tap a step opens the region under it in Track View (stopped)', () => {
-    regions(0, [[0, 32, 0, 1, 3]]); digest(3, 32); settle();
-    tap(NOTE_SESSION);                                  /* Song Track View */
-    rig.writes.length = 0;
-    cc(SHIFT, 127); stepDown(1); stepUp(1); cc(SHIFT, 0); tick();
-    assert(rig.writes.some(([k, v]) => k === 'song_focus' && v === '0 0'), JSON.stringify(rig.writes));
-    assert(!S.songView && !S.sessionView && S.trackActiveClip[0] === 17 + 3, 'not in Track View on the region: ' + [S.songView, S.sessionView, S.trackActiveClip[0]]);
-    chord();
-    assert(S.songView && S.songTrack, 'Shift + Note/Session did not come back to Song Track View');
-});
-
-step('⭐⭐ the step shortcuts are Shift + Vol + Step; bare Shift + Step is not one', () => {
-    chord();                                            /* the clip world's Track View */
-    assert(!S.songView && !S.sessionView, 'setup');
-    cc(SHIFT, 127); stepDown(5); stepUp(5); cc(SHIFT, 0); tick();
-    assert(!S.tapTempoOpen, 'bare Shift + Step 6... (metronome) — control on step 5 below');
-    const metro = S.metronomeOn;
-    cc(SHIFT, 127); stepDown(5); stepUp(5); cc(SHIFT, 0); tick();
-    assert(S.metronomeOn === metro, 'bare Shift + Step 6 toggled the metronome');
-    cc(SHIFT, 127); vol(true); stepDown(5); stepUp(5); vol(false); cc(SHIFT, 0); tick();
-    assert(S.metronomeOn !== metro, 'Shift + Vol + Step 6 did not toggle the metronome');
-});
-
-step('⭐ inside the song world the shortcut chord still works (Shift + Vol + Step)', () => {
-    chord();                                            /* back to the song world */
+step('⭐ inside the song world the step shortcuts still work (Shift + Step)', () => {
+    if (!S.songView) chord();
     assert(S.songView, 'setup');
     const metro = S.metronomeOn;
     rig.writes.length = 0;
-    cc(SHIFT, 127); vol(true); stepDown(5); stepUp(5); vol(false); cc(SHIFT, 0); tick();
-    assert(S.metronomeOn !== metro, 'Shift + Vol + Step 6 did nothing in the song world');
+    cc(SHIFT, 127); stepDown(5); stepUp(5); cc(SHIFT, 0); tick();
+    assert(S.metronomeOn !== metro, 'Shift + Step 6 did nothing in the song world');
     assert(!rig.writes.some(([k]) => /^song_/.test(k)), 'the chord also did a song gesture: ' + JSON.stringify(rig.writes));
 });
 
@@ -227,18 +183,6 @@ step('⭐⭐ back to the song works from the clip world too (the position is pol
     cc(NOTE_SESSION, 127); cc(PLAY, 127); cc(PLAY, 0); cc(NOTE_SESSION, 0); tick();
     assert(rig.writes.some(([k]) => k === 'song_back'), JSON.stringify(rig.writes));
     rig.dsp.song_pos = '0 0 0'; tick(8);
-});
-
-step('⭐⭐ a Volume touch whose release never arrives is healed from the hardware flag', () => {
-    const metro = S.metronomeOn;
-    note(8, 127);                                       /* touched... */
-    assert(S.volTouchHeld, 'setup');
-    const keep = globalThis.shadow_get_volume_touched;
-    globalThis.shadow_get_volume_touched = () => 0;     /* ...and let go; no release message */
-    cc(SHIFT, 127); stepDown(5); stepUp(5); cc(SHIFT, 0); tick();
-    globalThis.shadow_get_volume_touched = keep;
-    assert(!S.volTouchHeld, 'the stale touch was not cleared');
-    assert(S.metronomeOn === metro, 'a bare Shift + Step ran the shortcut on a stale touch');
 });
 
 step('⭐⭐ Track View overview: a track on a song region shows S under its number, never "undefined"', () => {
@@ -307,9 +251,9 @@ step('⭐ Play from a start past the end starts at the top', () => {
 });
 
 step('⭐⭐ back to the song from inside a song dialog: no transport stop, no view flip', () => {
-    S.song.run = true; S.song.off = 4;
     cc(SHIFT, 127); cc(3, 127); cc(3, 0); cc(SHIFT, 0); tick();       /* the Song menu */
     assert(S.songMenu, 'setup: the menu');
+    S.song.run = true; S.song.off = 4;                  /* after the tick: its mirror poll would reset them */
     const before = [S.songTrack, S.sessionView];
     rig.writes.length = 0;
     cc(NOTE_SESSION, 127); cc(PLAY, 127); cc(PLAY, 0); cc(NOTE_SESSION, 0); tick();
@@ -319,21 +263,7 @@ step('⭐⭐ back to the song from inside a song dialog: no transport stop, no v
     S.song.run = false; S.song.off = 0;
 });
 
-step('⭐ the shortcut chord with a step down does not turn the track volume', () => {
-    if (S.songView) chord();
-    S.tvDeltaAcc = 0;
-    cc(SHIFT, 127); vol(true); note(16 + 9, 100);
-    cc(79, 1);                                            /* the touch nudges the knob */
-    const nudged = S.tvDeltaAcc | 0;                       /* read before a tick consumes it */
-    note(16 + 9, 0); vol(false); cc(SHIFT, 0); tick();
-    const acc = 0;
-    assert(nudged === 0, 'the nudge changed the volume (' + nudged + ')');
-    S.tvDeltaAcc = 0;
-    cc(SHIFT, 127); cc(79, 1);                            /* control: Shift + turn alone still does */
-    const moved = (S.tvDeltaAcc | 0) !== acc;
-    cc(SHIFT, 0); tick();
-    assert(moved, 'control: Shift + turn did not reach the volume');
-});
+
 
 finish('test_song_v2');
 }

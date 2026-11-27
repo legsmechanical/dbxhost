@@ -57,8 +57,6 @@ globalThis.host_open_service = (id, opts) => { opened = { id, opts }; return tru
 globalThis.host_update_service = (id, opts) => { updates.push({ id, opts }); if (opened) opened.opts = opts; return true; };
 globalThis.host_close_service = () => { closes++; opened = null; if (onReturn) onReturn('move_native', null); return true; };
 globalThis.shadow_get_shift_held = () => physShift;
-let physVol = 0;
-globalThis.shadow_get_volume_touched = () => physVol;
 globalThis.shadow_get_move_ui_mode = () => 0;
 globalThis.host_ext_midi_remap_clear = () => {}; globalThis.host_ext_midi_remap_set = () => {};
 globalThis.host_ext_midi_remap_enable = () => {};

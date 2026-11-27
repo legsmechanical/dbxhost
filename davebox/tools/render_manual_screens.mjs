@@ -211,7 +211,6 @@ globalThis.host_register_primary = () => true;
  * released, so it must agree with the rig's presses. */
 let SHIFT_DOWN = 0;
 globalThis.shadow_get_shift_held = () => SHIFT_DOWN;
-globalThis.shadow_get_volume_touched = () => 1;   /* "hardware agrees": the heal in syncCoRunShift stays inert */
 globalThis.host_state_subdir = () => 'dAVEBOx';
 globalThis.param_view_get_mode = () => 1;
 globalThis.tts_get_enabled = () => false;
@@ -884,14 +883,14 @@ screen('note-repeat-modes', '9.4 Note Repeat', 'Choosing the right-pad mode',
     'On a drum track, hold [Shift] and press [Step 8] to cycle the right pads between velocity zones and the two repeat modes. The card shows which is on.',
     () => {
         selectTrack(1);
-        press(MoveShift); noteOn(8, 127); noteOn(STEP(7), 127); noteOff(STEP(7)); noteOff(8); release(MoveShift); ticks(2);
+        press(MoveShift); noteOn(STEP(7), 127); noteOff(STEP(7)); release(MoveShift); ticks(2);
         if (!S.drumPerformMode[1]) throw new Error('[Shift]+[Step 8] did not change the right-pad mode');
     }, { align: false });
 screen('bank-repeat-groove', '13.5.2 RPT GROOVE', 'RPT GROOVE bank',
     'RPT GROOVE sets a velocity per gate step. A dotted bar is Thru, which uses the pad\'s own velocity.',
     () => {
         selectTrack(1);
-        press(MoveShift); noteOn(8, 127); noteOn(STEP(7), 127); noteOff(STEP(7)); noteOff(8); release(MoveShift);
+        press(MoveShift); noteOn(STEP(7), 127); noteOff(STEP(7)); release(MoveShift);
         ticks(300);                                   /* let the mode card time out */
         toBank(5);
     });
@@ -1138,7 +1137,7 @@ screen('resample-options', '19.2 Resampling a Scene or Clip', 'Resample a scene'
 
 /* 3.6 / 16 — Project Settings (Shift + Step 2) */
 const openSettings = () => {
-    press(MoveShift); noteOn(8, 127); noteOn(STEP(1), 127); noteOff(STEP(1)); noteOff(8); release(MoveShift); ticks(2);   /* Shift + Vol + Step 2 */
+    press(MoveShift); noteOn(STEP(1), 127); noteOff(STEP(1)); release(MoveShift); ticks(2);   /* Shift + Step 2 */
     if (!S.globalMenuOpen) throw new Error('[Shift] + [Step 2] did not open Project Settings');
 };
 /* Jog the menu cursor onto the row with this label. */
@@ -1171,7 +1170,7 @@ screen('menu-foot', '30.1 Project Settings', 'Project Settings — the foot of t
     () => { openSettings(); menuTo('Quit'); });
 screen('tap-tempo', '30.1 Project Settings', 'Tap Tempo',
     'Hold [Shift] and press [Step 5], then tap any pad in time and the tempo follows. Turn the jog to fine-tune it.',
-    () => { press(MoveShift); noteOn(8, 127); noteOn(STEP(4), 127); noteOff(STEP(4)); noteOff(8); release(MoveShift); ticks(2);
+    () => { press(MoveShift); noteOn(STEP(4), 127); noteOff(STEP(4)); release(MoveShift); ticks(2);
             if (!S.tapTempoOpen) throw new Error('[Shift] + [Step 5] did not open tap tempo');
             for (let i = 0; i < 4; i++) { noteOn(PAD(9), 100); noteOff(PAD(9)); ticks(47); } });
 screen('save-state-confirm', '5.3 Save States', 'Save state',
@@ -1214,7 +1213,7 @@ screen('exiting', '5.2 Saving, Suspending and Leaving', 'Exiting',
 
 /* 2 — Projects (Shift + Step 1) */
 const openProjects = () => {
-    press(MoveShift); noteOn(8, 127); noteOn(STEP(0), 127); noteOff(STEP(0)); noteOff(8); release(MoveShift); ticks(2);   /* Shift + Vol + Step 1 */
+    press(MoveShift); noteOn(STEP(0), 127); noteOff(STEP(0)); release(MoveShift); ticks(2);   /* Shift + Step 1 */
     if (!S.projectPadPicker) throw new Error('[Shift] + [Step 1] did not open the project picker');
 };
 screen('projects-current', '5.1 The Project Picker', 'Project picker — the open project',
@@ -1248,11 +1247,11 @@ screen('projects-loading', '2.2 Open dAVEBOx', 'Loading a project',
 /* Dialogs raised by the chord layout / type changes */
 screen('bank-chord', '8.3.1 The Chord Layout\'s Settings', 'Pad Mode bank — the Chord layout',
     'On the Pad Mode bank, a Chord-layout track shows Mode, then Map, voicing, smoothing, bass, pad octave and slot mode.',
-    () => { for (let i = 0; i < 3; i++) { press(MoveShift); noteOn(8, 127); noteOn(STEP(7), 127); noteOff(STEP(7)); noteOff(8); release(MoveShift); ticks(2); }
+    () => { for (let i = 0; i < 3; i++) { press(MoveShift); noteOn(STEP(7), 127); noteOff(STEP(7)); release(MoveShift); ticks(2); }
             toBank(C.BANK_CHORD); });
 screen('bank-chord-slot', '8.3.2 Editing a Chord', 'Pad Mode bank — editing a chord',
     'Hold a chord pad on the Pad Mode bank to edit that chord.',
-    () => { for (let i = 0; i < 3; i++) { press(MoveShift); noteOn(8, 127); noteOn(STEP(7), 127); noteOff(STEP(7)); noteOff(8); release(MoveShift); ticks(2); }
+    () => { for (let i = 0; i < 3; i++) { press(MoveShift); noteOn(STEP(7), 127); noteOff(STEP(7)); release(MoveShift); ticks(2); }
             toBank(C.BANK_CHORD); noteOn(PAD(5), 100); ticks(4); });
 
 screen('loading-sequencer', '2.2 Open dAVEBOx', 'Starting the sequencer',
@@ -1591,7 +1590,7 @@ screen('pads-bank-map', '4.1 The Bank Map', 'The pads while the jog is held',
     () => { toBank(3, false); press(3); ticks(2); if (!S.bankMapUp) throw new Error('holding the jog did not show the map'); },
     { pads: { labels: hudPadLabels, steps: false } });
 /* at the default pad octave (an earlier screen may have moved it; restore() does not reach it) */
-const pianoLayout = () => { S.padOctave[S.activeTrack] = 3; for (let i = 0; i < 2; i++) { press(MoveShift); noteOn(8, 127); noteOn(STEP(7), 127); noteOff(STEP(7)); noteOff(8); release(MoveShift); ticks(2); } };
+const pianoLayout = () => { S.padOctave[S.activeTrack] = 3; for (let i = 0; i < 2; i++) { press(MoveShift); noteOn(STEP(7), 127); noteOff(STEP(7)); release(MoveShift); ticks(2); } };
 screen('pads-piano', '8.2.1 Piano and Bass', 'The Piano layout',
     'Two octaves from C: the white keys on the bottom row of each, the black keys above them. The root is in the track color.',
     () => { pianoLayout(); },

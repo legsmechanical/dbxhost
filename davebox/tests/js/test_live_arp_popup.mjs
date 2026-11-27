@@ -57,13 +57,7 @@ S.ledInitComplete = true; S.stateLoading = false; S.bootSplashMs = 0;
 S.awaitingProjectSelect = false; S.sessionView = false; S.activeTrack = 2;
 for (let i = 0; i < 8; i++) { S.trackRoute[i] = 0; S.trackChannel[i] = 1; S.trackPadMode[i] = C.PAD_MODE_MELODIC_SCALE; }
 S.bankParams = Array.from({ length: 8 }, () => Array.from({ length: 16 }, () => new Array(8).fill(0)));
-/* The step shortcuts are Shift + Volume TOUCH + Step: a Shift press here
- * brings the Volume touch (note 8) with it. */
-const midi = (a, b, c) => {
-    if (a === 0xB0 && b === 49 && c) globalThis.onMidiMessageInternal(new Uint8Array([0x90, 8, 127]));
-    globalThis.onMidiMessageInternal(new Uint8Array([a, b, c]));
-    if (a === 0xB0 && b === 49 && !c) globalThis.onMidiMessageInternal(new Uint8Array([0x80, 8, 0]));
-};
+const midi = (a, b, c) => globalThis.onMidiMessageInternal(new Uint8Array([a, b, c]));
 S.clockFollowTicks = true; S.tickCount = 1000;
 const tick = () => { S.tickCount++; globalThis.tick(); snd.soundTick(); };
 const ticks = (n) => { for (let i = 0; i < n; i++) tick(); };

@@ -65,13 +65,7 @@ S.awaitingProjectSelect = false; S.sessionView = false; S.activeTrack = T;
 S.dspInboundEnabled = true; S.touchHoldMs = 0;
 for (let i = 0; i < 8; i++) { S.trackRoute[i] = 0; S.trackChannel[i] = 1; }
 S.bankParams = Array.from({ length: 8 }, () => Array.from({ length: 17 }, () => new Array(8).fill(0)));
-/* The step shortcuts are Shift + Volume TOUCH + Step: a Shift press here
- * brings the Volume touch (note 8) with it. */
-const midi = (a, b, c) => {
-    if (a === 0xB0 && b === 49 && c) globalThis.onMidiMessageInternal(new Uint8Array([0x90, 8, 127]));
-    globalThis.onMidiMessageInternal(new Uint8Array([a, b, c]));
-    if (a === 0xB0 && b === 49 && !c) globalThis.onMidiMessageInternal(new Uint8Array([0x80, 8, 0]));
-};
+const midi = (a, b, c) => globalThis.onMidiMessageInternal(new Uint8Array([a, b, c]));
 const tap = (note) => { midi(0x90, note, 100); midi(0x80, note, 0); };
 S.clockFollowTicks = true; S.tickCount = 1000;
 const ticks = (n) => { for (let i = 0; i < n; i++) { S.tickCount++; globalThis.tick(); } };

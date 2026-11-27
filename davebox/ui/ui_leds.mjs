@@ -142,10 +142,9 @@ export function trackDimColor(t) { return TRACK_DIM_COLORS[t]; }
  *
  * ⭑ `captureHeld` AND the open layer: the hold arms before the layer opens, and
  * the layer is what survives to the release. */
-/* The step shortcuts' chord: Shift + Volume touch + a step (Shift alone + a
- * step opens a song region; see ui_song.mjs). */
+/* The step shortcuts' chord: Shift + a step. */
 export function shortcutChordHeld() {
-    return S.shiftHeld && S.volTouchHeld;
+    return S.shiftHeld;
 }
 
 export function shiftClaimedByGesture() {

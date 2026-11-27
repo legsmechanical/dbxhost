@@ -280,12 +280,8 @@ typedef struct shadow_control_t {
      *
      * Kept as a reserved byte so CONTROL_BUFFER_SIZE and the SHM layout are
      * untouched -- the shim creates that SHM and shadow_ui maps it through the
-     * same macro, and shadow_control_size_check below is what proves it.
-     *
-     * NOW: the Volume knob's capacitive touch (note 8), as the shim reads it
-     * from the hardware, published like shift_held: a module whose co-run cedes
-     * the touch to Move still sees it (dAVEBOx's Shift + Vol + Step chord). */
-    volatile uint8_t volume_touched;
+     * same macro, and shadow_control_size_check below is what proves it. */
+    volatile uint8_t reserved_was_native_repaint_on_exit;
     volatile uint8_t preview_cmd;          /* 0=none, 1=play (path in file), 2=stop */
     volatile uint8_t pad_block;            /* 1=suppress pad notes (68-99) from reaching Move */
     volatile uint8_t suspend_overtake;  /* 1=suspend (skip exit hook), 0=normal exit */

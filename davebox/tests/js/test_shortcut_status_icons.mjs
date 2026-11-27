@@ -98,7 +98,7 @@ step('a drum track never lights the arp icon', () => {
     S.trackPadMode[2] = 0; S.bankParams[2][5][0] = 0; settle();
 });
 step('Shift held keeps the hint grammar: the icons are the shortcut hints', () => {
-    S.shiftHeld = true; S.volTouchHeld = true; settle();   /* the shortcuts are Shift + Vol */
+    S.shiftHeld = true; settle();
     assert(lit(10) && lit(11) && lit(6), 'the Shift hints went dark');
     S.shiftHeld = false; settle();
     assert(!lit(10) && !lit(11), 'hints stayed lit after Shift');
@@ -109,7 +109,7 @@ step('Shift held keeps the hint grammar: the icons are the shortcut hints', () =
  * It kept lighting in Track View after the gesture was gone. */
 step('⚠ Shift held in Track View: Step 3 stays dark — its shortcut was retired', () => {
     const { invalidateLEDCache } = globalThis.__dbxLeds;
-    S.sessionView = false; S.shiftHeld = true; S.volTouchHeld = true; invalidateLEDCache(); settle();
+    S.sessionView = false; S.shiftHeld = true; invalidateLEDCache(); settle();
     assert(lit(2), 'CONTROL: Step 2\'s icon (Project Settings) is not lit — the overlay is not up');
     assert((light[17] | 0) !== 0, 'CONTROL: Step 2\'s light is not lit — the overlay is not up');
     const bad = [];
@@ -121,13 +121,7 @@ step('⚠ Shift held in Track View: Step 3 stays dark — its shortcut was retir
 step('⚠ and Shift + Step 3 really does nothing — no screen opens, no popup', () => {
     S.sessionView = false; S.actionPopupLines = [];
     const before = JSON.stringify([S.globalMenuOpen, globalThis.__dbxSound.soundOpen(), S.activeBank]);
-    /* The step shortcuts are Shift + Volume TOUCH + Step: a Shift press here
- * brings the Volume touch (note 8) with it. */
-const cc = (d1, d2) => {
-    if (d1 === 49 && d2) globalThis.onMidiMessageInternal(new Uint8Array([0x90, 8, 127]));
-    globalThis.onMidiMessageInternal(new Uint8Array([0xB0, d1, d2]));
-    if (d1 === 49 && !d2) globalThis.onMidiMessageInternal(new Uint8Array([0x80, 8, 0]));
-};
+    const cc = (d1, d2) => globalThis.onMidiMessageInternal(new Uint8Array([0xB0, d1, d2]));
     const note = (d1, d2) => globalThis.onMidiMessageInternal(new Uint8Array([d2 > 0 ? 0x90 : 0x80, d1, d2]));
     cc(49, 127); note(18, 127); note(18, 0); cc(49, 0);
     const after = JSON.stringify([S.globalMenuOpen, globalThis.__dbxSound.soundOpen(), S.activeBank]);

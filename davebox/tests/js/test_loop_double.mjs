@@ -55,13 +55,7 @@ for (let i = 0; i < 8; i++) { S.trackRoute[i] = 0; S.trackChannel[i] = 1; }
 S.bankParams = Array.from({ length: 8 }, () =>
     Array.from({ length: 12 }, () => new Array(8).fill(0)));
 
-/* The step shortcuts are Shift + Volume TOUCH + Step: a Shift press here
- * brings the Volume touch (note 8) with it. */
-const cc = (d1, d2) => {
-    if (d1 === 49 && d2) globalThis.onMidiMessageInternal(new Uint8Array([0x90, 8, 127]));
-    globalThis.onMidiMessageInternal(new Uint8Array([0xB0, d1, d2]));
-    if (d1 === 49 && !d2) globalThis.onMidiMessageInternal(new Uint8Array([0x80, 8, 0]));
-};
+const cc   = (d1, d2) => globalThis.onMidiMessageInternal(new Uint8Array([0xB0, d1, d2]));
 const note = (d1, d2) => globalThis.onMidiMessageInternal(new Uint8Array([d2 > 0 ? 0x90 : 0x80, d1, d2]));
 function fire() { cc(49, 127); note(30, 127); note(30, 0); cc(49, 0); globalThis.tick(); }
 const dbl = () => sets.filter(([k]) => /double/.test(k));

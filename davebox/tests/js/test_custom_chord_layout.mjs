@@ -68,13 +68,7 @@ S.touchHoldMs = 0;   /* knob releases land at once (ui_touch_hold) */
 S.midiInChannel = 0; S.padKey = 0; S.padScale = 0; S.dspInboundEnabled = true;   /* C major */
 const ticks = (n) => { for (let i = 0; i < n; i++) { S.tickCount++; S.clockMs += 11; tickmod._tickImpl(); } };
 ticks(3);
-/* The step shortcuts are Shift + Volume TOUCH + Step: a Shift press here
- * brings the Volume touch (note 8) with it. */
-const cc = (n, v) => {
-    if (n === 49 && v) globalThis.onMidiMessageInternal(new Uint8Array([0x90, 8, 127]));
-    globalThis.onMidiMessageInternal(new Uint8Array([0xB0, n, v]));
-    if (n === 49 && !v) globalThis.onMidiMessageInternal(new Uint8Array([0x80, 8, 0]));
-};
+const cc = (n, v) => globalThis.onMidiMessageInternal(new Uint8Array([0xB0, n, v]));
 const note = (n, on) => globalThis.onMidiMessageInternal(new Uint8Array([on ? 0x90 : 0x80, n, on ? 100 : 0]));
 const pad = (i, on) => note(C.TRACK_PAD_BASE + i, on);
 const tap = (i) => { pad(i, true); pad(i, false); };

@@ -73,13 +73,7 @@ S.tickCount = 1000; S.pendingDspSync = 0; S.pendingSetLoad = false; S.clockFollo
 /* init() builds this on the device; the LED repaint on the way out reads it. */
 S.bankParams = Array.from({ length: 8 }, () => Array.from({ length: 12 }, () => new Array(8).fill(0)));
 
-/* The step shortcuts are Shift + Volume TOUCH + Step: a Shift press here
- * brings the Volume touch (note 8) with it. */
-const cc = (d1, d2) => {
-    if (d1 === 49 && d2) globalThis.onMidiMessageInternal(new Uint8Array([0x90, 8, 127]));
-    globalThis.onMidiMessageInternal(new Uint8Array([0xB0, d1, d2]));
-    if (d1 === 49 && !d2) globalThis.onMidiMessageInternal(new Uint8Array([0x80, 8, 0]));
-};
+const cc = (d1, d2) => globalThis.onMidiMessageInternal(new Uint8Array([0xB0, d1, d2]));
 const note = (n, v) => globalThis.onMidiMessageInternal(new Uint8Array([v ? 0x90 : 0x80, n, v]));
 const ticks = (n) => { for (let i = 0; i < n; i++) { S.tickCount++; globalThis.tick(); } };
 const click = () => { cc(3, 127); cc(3, 0); };

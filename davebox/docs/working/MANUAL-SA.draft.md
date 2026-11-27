@@ -86,7 +86,7 @@ Most of Move's gestures work here as they do on Move, including:
 - Automation: turn a knob while recording. To switch a knob's automation off, hold [Mute] and touch
   the knob; to clear it, hold [Delete] and touch it. To set a value for one step, hold the step and
   turn a knob. Holding [Mute] lights automated knobs red.
-- Most [Shift] + Volume touch + Step shortcuts: [Step 1] opens your projects, 2 settings, 5 tempo, 6 the metronome,
+- Most [Shift] + Step shortcuts: [Step 1] opens your projects, 2 settings, 5 tempo, 6 the metronome,
   7 groove, 9 key and scale, 10 fixed velocity, 11 the arpeggiator, 15 doubles the loop and 16
   quantizes.
 
@@ -103,7 +103,7 @@ Where dAVEBOx differs:
 | You browse a track's presets with the jog. | On a Move track, you open Move's own editor from the track's menu and browse there. See [Choosing a track's sound](#201-choosing-a-tracks-sound). |
 | [Mute] and a track button mutes a track; add [Shift] to solo. | In Track View, press [Mute], or hold [Shift] and press [Mute]. In Session View, hold [Mute] and touch a track's knob. See [Mute and solo in Session View](#232-muting-in-session-view). |
 | You hold a track button and turn Volume to set its level. | Hold [Shift] and turn the Volume knob to set the active track's volume. In Session View the knobs are a mixer. |
-| [Shift] + Volume touch + [Step 8] turns on 16 Pitches for a drum track. | [Shift] + Volume touch + [Step 8] switches the right-hand pads between velocity zones and Note Repeat. See [Drum Clips](#9-drum-clips). |
+| [Shift] + [Step 8] turns on 16 Pitches for a drum track. | [Shift] + [Step 8] switches the right-hand pads between velocity zones and Note Repeat. See [Drum Clips](#9-drum-clips). |
 
 ## 1.5 dAVEBOx SA and Schwung
 
@@ -247,9 +247,9 @@ open the clip in Track View instead, hold [Shift] and tap its pad.
 
 ## 3.6 Menus, Lists and Typing
 
-To open Project Settings, hold [Shift], touch Volume and press [Step 2]. Every row is listed in
+To open Project Settings, hold [Shift] and press [Step 2]. Every row is listed in
 [Project Settings](#301-project-settings) and
-[Settings for the Whole Move](#302-settings-for-the-whole-move); many also have a [Shift] + Volume touch + Step
+[Settings for the Whole Move](#302-settings-for-the-whole-move); many also have a [Shift] + Step
 shortcut, listed in the [Quick Reference](#31-quick-reference).
 
 In a list, turn the jog to move and press it to open or change a row. A number shows in [brackets]
@@ -441,7 +441,7 @@ dAVEBOx keeps its own projects, separate from your Move Sets, which it never see
 
 > 🎬 **Video:** [Tutorial 7.1: Projects and Save state](https://youtu.be/DOw_4zAO6cI)
 
-To open the project picker, hold [Shift], touch Volume and press [Step 1] from anywhere. The pads become your
+To open the project picker, hold [Shift] and press [Step 1] from anywhere. The pads become your
 projects, 32 slots, each in its own color; the open project is solid white. A dim red pad is a
 project that can't open, but you can still rename, recolor or delete it.
 
@@ -552,7 +552,7 @@ projects start fresh.
 # 6. Tempo, Key and Groove
 
 Tempo, metronome, key, scale and groove belong to the project. You set them in Project Settings:
-hold [Shift], touch Volume and press [Step 2]. Every row is listed in [Project Settings](#301-project-settings).
+hold [Shift] and press [Step 2]. Every row is listed in [Project Settings](#301-project-settings).
 
 ## 6.1 Tempo and Metronome
 
@@ -561,18 +561,18 @@ hold [Shift], touch Volume and press [Step 2]. Every row is listed in [Project S
 BPM sets the tempo, from 40 to 250. While [Clock Follow](#282-clock-follow) is on, it reads Move
 and the project follows Move's tempo.
 
-To tap the tempo, hold [Shift], touch Volume and press [Step 5], then tap any pad in time.
+To tap the tempo, hold [Shift] and press [Step 5], then tap any pad in time.
 
 Metro sets when the metronome sounds: Off, Cnt-In (the default, count-in only), Play or Always.
 Metro Vol sets its level, from 0 to 150 %.
 
-To switch Metro between Cnt-In and Always, hold [Shift], touch Volume and press [Step 6]. To turn the metronome
+To switch Metro between Cnt-In and Always, hold [Shift] and press [Step 6]. To turn the metronome
 on and off from the transport, hold [Mute] and press [Play].
 
 ## 6.2 Key and Scale
 
 Key sets the project's root note. Scale sets the scale that melodic tracks snap to. A new project
-starts in a random key and scale. To jump straight to Scale, hold [Shift], touch Volume and press [Step 9].
+starts in a random key and scale. To jump straight to Scale, hold [Shift] and press [Step 9].
 
 Scale Aware sets whether scale-aware parameters move by scale degree (On, the default) or by
 semitone (Off).
@@ -594,7 +594,7 @@ Note that a committed transpose can't be undone, so check the preview before you
 
 > 🎬 **Video:** [Tutorial 6.4: Groove and swing](https://youtu.be/nrZD8SnbD6Q?t=443) (from 7:23)
 
-One groove plays for the whole project. To jump to Groove Amt, hold [Shift], touch Volume and press [Step 7].
+One groove plays for the whole project. To jump to Groove Amt, hold [Shift] and press [Step 7].
 
 | Setting | What it does | Values | Default |
 |---|---|---|---|
@@ -693,7 +693,7 @@ The side buttons take the gestures in [Copy, Delete and Undo](#37-copy-delete-an
 
 A clip plays its loop: up to 256 steps, shown as pages of 16. On a drum track, each lane has its own loop, set the same way (see [Per-lane loops](#93-per-lane-loops)). [Left] and [Right] move between pages.
 
-To grow or shrink the loop by one step, hold [Loop] and turn the jog. To double the loop and copy what is in it into the new half, hold [Shift], touch Volume and press [Step 15].
+To grow or shrink the loop by one step, hold [Loop] and turn the jog. To double the loop and copy what is in it into the new half, hold [Shift] and press [Step 15].
 
 Note that the loop length cannot be changed while a take is recording.
 
@@ -770,11 +770,11 @@ Each melodic track has its own pad layout. There are five:
 - Chord plays a whole chord from one pad. See [The Chord layout](#83-the-chord-layout).
 - Custom puts chords you build yourself on the bottom row, and the Scale layout on the other three. See [The Custom layout](#84-the-custom-layout).
 
-To choose a layout, open the Pad Mode bank (the top pad of the IN column on the bank map) and turn knob 1, Mode. Each layout keeps its settings when you switch away and back. You can also hold [Shift], touch Volume and press [Step 8] to step through the layouts.
+To choose a layout, open the Pad Mode bank (the top pad of the IN column on the bank map) and turn knob 1, Mode. Each layout keeps its settings when you switch away and back. You can also hold [Shift] and press [Step 8] to step through the layouts.
 
 To reset the current layout's settings, hold [Delete] and click the jog on the Pad Mode bank. Mode, Piano's Instr and your Custom chords stay. [Undo] brings the settings back.
 
-Note that a Conductor's pads have Scale and Chrom only, chosen with [Shift], Volume touch and [Step 8]. A Conductor has no Pad Mode bank.
+Note that a Conductor's pads have Scale and Chrom only, chosen with [Shift] and [Step 8]. A Conductor has no Pad Mode bank.
 
 <img src="img/pads-melodic.svg" alt="The Scale layout in C major at the default octave: each row starts three scale notes above the row below, the root is filled, ">
 
@@ -1202,7 +1202,7 @@ Zoom, Stretch, Shift and Legato need the lane's loop to start at step 1. Crop pu
 
 ## 12.3 The ALL LANES Bank
 
-The ALL LANES bank applies one setting to all 32 lanes at once. [Loop] and the [Shift] + Volume touch + Step shortcuts also act on every lane while it is open.
+The ALL LANES bank applies one setting to all 32 lanes at once. [Loop] and the [Shift] + Step shortcuts also act on every lane while it is open.
 
 | Knob | What it does | Rewrites notes |
 |---|---|---|
@@ -1217,7 +1217,7 @@ The ALL LANES bank applies one setting to all 32 lanes at once. [Loop] and the [
 
 Stretch shows NO ROOM if any lane can't fit. Doubling is refused if hits lie past the loop's end; crop first. Stretch and Shift are refused with LOOP STARTS AFTER STEP 1 / CROP FIRST if any lane's loop starts later than step 1.
 
-The track's velocity input, VelIn, is in [TRACK CONFIG](#207-track-settings). You can also hold [Shift], touch Volume and press [Step 10].
+The track's velocity input, VelIn, is in [TRACK CONFIG](#207-track-settings). You can also hold [Shift] and press [Step 10].
 
 # 13. Sequencer Effects
 
@@ -1347,7 +1347,7 @@ Latch is saved with the project.
 
 On a Slicer, Step replaces Oct; see [Slicer track banks](#175-the-banks). Audio tracks have no LIVE ARP.
 
-To turn LIVE ARP on or off with the last style, hold [Shift], touch Volume and press [Step 11].
+To turn LIVE ARP on or off with the last style, hold [Shift] and press [Step 11].
 
 On a melodic track, hold [Shift], touch Volume and hold [Step 11] for about half a second to open LIVE ARP; press [Back] to close it. On a Slicer, pick it on the bank map. LIVE ARP is an ordinary bank: the knobs stay on it after the page closes, and it is the second pad of the IN column on the bank map.
 
@@ -3124,7 +3124,7 @@ A Slicer's slices can become a Move drum rack with [Convert to Kit](#174-convert
 
 ## 27.1 Export to Ableton
 
-To export a project as a bundle Ableton Live opens directly, stop the transport, open Project Settings (hold [Shift], touch Volume and press [Step 2]) and click Export to Ableton.
+To export a project as a bundle Ableton Live opens directly, stop the transport, open Project Settings (hold [Shift] and press [Step 2]) and click Export to Ableton.
 
 The `.ablbundle` file lands in the `daveboxSA/davebox-exports` folder; download it from the Files page of the [web manager](#303-davebox-and-official-schwung). The set opens in Live as 8 tracks with 16 scene slots, at the project's tempo, root note and scale.
 
@@ -3348,7 +3348,7 @@ Anything that belongs to one track is in its TRACK CONFIG menu; see [Track Setti
 
 ## 30.1 Project Settings
 
-To open Project Settings, hold [Shift], touch Volume and press [Step 2]. Many settings also have their own [Shift] + Volume touch + step shortcut, listed in the [Quick Reference](#31-quick-reference). Rows work as in [every list](#36-menus-lists-and-typing). The menu also holds the rows in [Settings for the Whole Move](#302-settings-for-the-whole-move).
+To open Project Settings, hold [Shift] and press [Step 2]. Many settings also have their own [Shift] + step shortcut, listed in the [Quick Reference](#31-quick-reference). Rows work as in [every list](#36-menus-lists-and-typing). The menu also holds the rows in [Settings for the Whole Move](#302-settings-for-the-whole-move).
 
 | Setting | What it does | Values | Default |
 |---|---|---|---|
@@ -3503,7 +3503,7 @@ While the map is up, [Steps 1–8] switch track. The right-hand pads open the MI
 | [Shift] + [Back] | Save and leave dAVEBOx (asks QUIT dAVEBOx? first) |
 | Power button | Save and turn the Move off (asks first) |
 | [Note/Session]: tap / hold | On an overview: switch view / peek. Anywhere else: close it and go to Session View |
-| [Shift] + Volume touch + [Step 2] | Project Settings |
+| [Shift] + [Step 2] | Project Settings |
 | On the keyboard: hold [Record], speak, let go | Dictate a name |
 | [Shift] + touch the Volume knob + [Sample] | Schwung's Quantized Sampler |
 | [Shift] + touch the Volume knob + [Capture] | Schwung's Skipback |
@@ -3516,7 +3516,7 @@ These add to the Track View gestures.
 |---|---|
 | Lane pad | Trigger and select the lane |
 | Plus / minus buttons | Lane bank A or B |
-| [Shift] + Volume touch + [Step 8] | Cycle velocity / Rpt1 / Rpt2 |
+| [Shift] + [Step 8] | Cycle velocity / Rpt1 / Rpt2 |
 | [Loop] + turn the jog | Lane length |
 | [Loop] + rate pad (Rpt1) / lane pad (Rpt2) | Latch a repeat |
 | [Loop] (tap) / [Delete] + [Loop] | Release latched repeats |

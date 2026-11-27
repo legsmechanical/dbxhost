@@ -1161,8 +1161,7 @@ static void shadow_update_held_track(uint8_t cc, int pressed)
  * Global Settings, Tools) were DELETED 2026-08-09: every destination is owned
  * by (or spec'd as a service opened from) the primary module's own UI, so a
  * second gesture door was pure conflict surface. What remains hardware-side:
- *   Shift+Step13        -> Tools menu (the one host menu with no module home);
- *                          Shift+Vol+Step13 while an overtake module runs
+ *   Shift+Step13        -> Tools menu (the one host menu with no module home)
  *   Shift+Step13 HELD   -> resume the most-recently-suspended tool (restored
  *                          2026-08-09 evening per Josh — the one long-press
  *                          that survives)
@@ -6497,7 +6496,6 @@ void midi_monitor()
                 if (!volumeTouched && volume_armed) {
                     volumeTouched = 1;
                     shadow_volume_knob_touched = 1;  /* Sync global for cross-function access */
-                    if (shadow_control) shadow_control->volume_touched = 1;
                     vol_on_ms = now_mono_ms();
                 }
             }
@@ -6505,7 +6503,6 @@ void midi_monitor()
             {
                 volumeTouched = 0;
                 shadow_volume_knob_touched = 0;  /* Sync global for cross-function access */
-                if (shadow_control) shadow_control->volume_touched = 0;
                 volume_armed = 1;
                 vol_on_ms = 0;
             }
@@ -8567,13 +8564,6 @@ static void replay_surface_ring(shadow_midi_inject_t *ring, int validate)
             if (shadow_control) shadow_control->shift_held = (uint8_t)shadow_shift_held;
             if (validate) remote_shift_held = shadow_shift_held;
         }
-        /* ...and the Volume touch (note 8) likewise: a module that heals a
-         * stale touch against shadow_get_volume_touched (dAVEBOx's Shift + Vol
-         * + Step chord) would otherwise drop an injected one at once. */
-        if ((type == 0x90 || type == 0x80) && d1 == 8) {
-            shadow_volume_knob_touched = (type == 0x90 && d2 > 0) ? 1 : 0;
-            if (shadow_control) shadow_control->volume_touched = (uint8_t)shadow_volume_knob_touched;
-        }
 
         if (type == 0x90 || type == 0x80) {
             uint8_t msg[3] = { status, d1, d2 };
@@ -9818,7 +9808,6 @@ static void shim_post_transfer(void *ctx, uint8_t *shadow, const uint8_t *hw, in
                 if (d1 == 8) {
                     if (touched != shadow_volume_knob_touched) {
                         shadow_volume_knob_touched = touched;
-                        if (shadow_control) shadow_control->volume_touched = (uint8_t)touched;
                         volumeTouched = touched;
                         if (!touched) {
                             shadow_block_plain_volume_hide_until_release = 0;
@@ -9840,14 +9829,8 @@ static void shim_post_transfer(void *ctx, uint8_t *shadow, const uint8_t *hw, in
                  * resume path for a suspended tool. The Global Settings /
                  * slot-settings / Master FX gestures are gone — those menus
                  * are the module's own (or opened by it as services). */
-                /* While an overtake module runs it is Shift + Volume TOUCH +
-                 * Step 13: bare Shift + step is the module's (a primary module
-                 * may use it to open what is under the step), so the host's
-                 * chord joins its Shift+Vol family there. Off overtake it stays
-                 * Shift + Step 13. */
                 if (d1 == 28 && type == 0x90 && d2 > 0 &&
-                    shadow_shift_held && shadow_control && shadow_ui_enabled &&
-                    (shadow_control->overtake_mode == 0 || shadow_volume_knob_touched)) {
+                    shadow_shift_held && shadow_control && shadow_ui_enabled) {
                     shadow_control->ui_flags |= SHADOW_UI_FLAG_JUMP_TO_TOOLS;
                     shadow_display_mode = 1;
                     shadow_control->display_mode = 1;

@@ -278,9 +278,6 @@ export const S = {
     ledInitIndex: 0,
     ledInitComplete: false,
     shiftHeld: false,
-    /* the Volume knob's capacitive touch (note 8): Shift + Vol + Step is the
-     * shortcut chord, bare Shift + Step is a song region's "open" */
-    volTouchHeld: false,
     /* Note/Session physically down, and whether that press flipped the view
      * (the back-to-song chord puts a flip back) */
     nsHeld: false,

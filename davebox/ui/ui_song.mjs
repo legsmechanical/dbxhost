@@ -381,7 +381,7 @@ export function songStepColor(k) {
 /* Are the steps the song's right now? Not while something is open over the
  * song (its handler owns them) or the shortcut chord is down (its hints). */
 export function songStepsOwned() {
-    return S.songView && !(S.shiftHeld && S.volTouchHeld) && songAtRest();
+    return S.songView && !S.shiftHeld && songAtRest();
 }
 
 export function paintSongSteps() {
@@ -700,7 +700,7 @@ export function songOnStepPress(k) {
     if (!songLive()) return false;
     if (songModalUp()) return true;
     if (!songAtRest()) return false;
-    if (S.shiftHeld && S.volTouchHeld && !S.songHeld) return false;   /* the step shortcuts */
+    if (S.shiftHeld && !S.songHeld) return false;   /* the step shortcuts */
     if (S.songLoopHold) {
         const l = S.songLoopHold;
         if (!l.swallow) { if (l.a < 0) l.a = k; else l.b = k; }
@@ -708,9 +708,6 @@ export function songOnStepPress(k) {
         copyTap(k);
     } else if (S.songHeld) {
         if (k !== S.songHeld.btn) S.songHeld.k2 = k;
-    } else if (S.shiftHeld && !S.volTouchHeld && !S.deleteHeld) {
-        openRegion(k);
-        return true;
     } else {
         S.songHeld = { btn: k, k2: -1, used: false, del: !!S.deleteHeld };
     }
@@ -736,7 +733,7 @@ export function songOnStepRelease(k) {
         forceRedraw();
         return true;
     }
-    if (S.shiftHeld && S.volTouchHeld) return false;                 /* a shortcut's release */
+    if (S.shiftHeld) return false;                 /* a shortcut's release */
     return songAtRest() || songModalUp();
 }
 
