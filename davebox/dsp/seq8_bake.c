@@ -132,18 +132,15 @@ static int bake_same_pitch(bake_note_t *out, int oc, int out_max, int n_src, con
     return rn;
 }
 
-/* note_gate: 0 POST's returning notes (the track's default echo gate); 1 a
+/* note_gate: 0 drum lanes / POST (the track's default echo gate); 1 a
  * sequenced melodic clip; 2 the same, where this one cycle is the whole loop
- * (a wrapped tail folds onto its own start); 3 a drum lane (an echo as long
- * as its hit, drum_hit_gate_smp; none of the melodic rules) */
+ * (a wrapped tail folds onto its own start) */
 static int bake_stage_midi_dly(seq8_instance_t *inst, int scale_aware, int note_gate,
                                 play_fx_t *fx, uint32_t clip_ticks,
                                 uint32_t max_echo_tick,
                                 const bake_note_t *in, int in_count,
                                 bake_note_t *out, int out_max) {
     int oc = 0, ni;
-    const int own_gate = note_gate != 0;           /* an echo as long as its note */
-    if (note_gate == 3) note_gate = 0;             /* a drum lane: otherwise as before */
     for (ni = 0; ni < in_count && oc < out_max; ni++)
         out[oc++] = in[ni];
     const int dclk_master = CLOCK_VALUES[fx->delay_time_idx] / 5; /* 480→96 PPQN */
@@ -237,15 +234,14 @@ static int bake_stage_midi_dly(seq8_instance_t *inst, int scale_aware, int note_
             }
             /* Echo gate, as playback sends it (pfx_sched_delay_offs): a fixed
              * Gate (fb_gate_time>0) when set; else a SEQUENCED melodic note's
-             * or drum hit's echo is as long as the note itself (render sets
-             * the note's own gate, pfx_set_gate_override / drum_set_hit_gate,
-             * ruled 2026-11-25: baked sounds like live); else — POST's
-             * returning notes — the track's default gate, GATE_TICKS *
-             * gate_time% (0 = instant off live; 1 tick is the closest
-             * bakeable). */
+             * echo is as long as the note itself (render sets the note's own
+             * gate, pfx_set_gate_override, ruled 2026-11-25: baked sounds like
+             * live); else — drum lanes, POST's returning notes — the track's
+             * default gate, GATE_TICKS * gate_time% (0 = instant off live; 1
+             * tick is the closest bakeable). */
             uint32_t eg = fx->fb_gate_time > 0
                 ? (uint32_t)GATE_FIXED_TICKS[fx->fb_gate_time - 1]
-                : own_gate ? (uint32_t)in[ni].gate
+                : note_gate ? (uint32_t)in[ni].gate
                 : fx->gate_time > 0 ? (uint32_t)((GATE_TICKS * fx->gate_time) / 100)
                 : 1;
             /* The note ends at its gate, or sooner where it strikes again
@@ -1218,7 +1214,7 @@ static void bake_drum_lane(seq8_instance_t *inst, int t, int c, int lane, int lo
             for (si = 0; si < 2; si++) {
                 int out_count;
                 if (BAKE_STAGES[si] == BAKE_STAGE_MIDI_DLY)
-                    out_count = bake_stage_midi_dly(inst, scale_aware, 3, &fx, cycle_ticks,
+                    out_count = bake_stage_midi_dly(inst, scale_aware, 0, &fx, cycle_ticks,
                                                     (wrap && loop == loops - 1) ? UINT32_MAX
                                                         : (uint32_t)(loops - loop) * cycle_ticks,
                                                     in_buf, in_count, out_buf, BAKE_BUF);
@@ -1446,7 +1442,7 @@ static int render_drum_lane_nd(seq8_instance_t *inst, int t, int c, int lane,
         for (si = 0; si < 2; si++) {
             int out_count;
             if (BAKE_STAGES[si] == BAKE_STAGE_MIDI_DLY)
-                out_count = bake_stage_midi_dly(inst, scale_aware, 3, &fx, cycle_ticks,
+                out_count = bake_stage_midi_dly(inst, scale_aware, 0, &fx, cycle_ticks,
                                                 wrapped ? UINT32_MAX : cycle_ticks,
                                                 in_buf, in_count, out_buf, BAKE_BUF);
             else
@@ -1622,7 +1618,7 @@ static void bake_drum_clip(seq8_instance_t *inst, int t, int c, int loops, int w
             for (si = 0; si < 2; si++) {
                 int out_count;
                 if (BAKE_STAGES[si] == BAKE_STAGE_MIDI_DLY)
-                    out_count = bake_stage_midi_dly(inst, scale_aware, 3, &fx, cycle_ticks,
+                    out_count = bake_stage_midi_dly(inst, scale_aware, 0, &fx, cycle_ticks,
                                                     (wrap && loop == lane_loops - 1) ? UINT32_MAX
                                                         : (uint32_t)(lane_loops - loop) * cycle_ticks,
                                                     in_buf, in_count, out_buf, BAKE_BUF);

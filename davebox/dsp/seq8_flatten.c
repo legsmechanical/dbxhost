@@ -156,7 +156,8 @@ static int fl_wi_note(song_unroll_t *u, const clip_t *src, clip_t *dst, uint32_t
     if (rp && rp < 100 && ((fx->rng >> 8) % 100u) >= rp) return 0;
     const seq8_track_t *tr = &inst->tracks[u->t];
     const uint32_t gate = compute_effective_gate_ticks(u->tps, n->gate, fl_up.note_length_mode, fx->gate_time);
-    /* a drum lane's note too ends at its own gate (drum_hit_gate_smp) */
+    /* a drum lane's note ends at its gate or the lane's own (GATE_TICKS x Gate),
+     * whichever is later (drum_pfx_note_off): the one clip's lane plays it so */
 
     const int vel = clamp_i((int)n->vel + fx->velocity_offset, 1, 127);
     const int sa = inst->scale_aware && (tr->pad_mode == PAD_MODE_MELODIC_SCALE || tr->pad_mode == PAD_MODE_CONDUCT);
@@ -165,6 +166,7 @@ static int fl_wi_note(song_unroll_t *u, const clip_t *src, clip_t *dst, uint32_t
     const uint32_t r = src->step_ratchet[sidx] < 2 ? 1u : src->step_ratchet[sidx];
     const uint32_t sub = r > 1 ? u->tps / r : 0;
     uint32_t g = r > 1 ? (sub ? sub : 1u) : gate;
+    if (inst->song.fl.drum) { const uint32_t lg = (GATE_TICKS * (uint32_t)fx->gate_time + 50u) / 100u; if (lg > g) g = lg; }   /* a ratchet's hit too */
     if (g > 65535u) g = 65535u;
     const uint32_t end = u->xo + u->R;
     int made = 0;
@@ -429,8 +431,9 @@ static void fl_echoes(seq8_instance_t *inst, song_flat_t *f, clip_t *d, const cl
         if (rep > 0) rep_vel += fx->fb_velocity;
         rep_vel = clamp_i(rep_vel, 1, 127);
         /* its gate: the fixed one, or its note's own (pfx_sched_delay_offs: the
-         * note's gate times 1; a drum hit's too, drum_hit_gate_smp) */
+         * note's gate times 1) */
         uint32_t eg = fx->fb_gate_time > 0 ? (uint32_t)GATE_FIXED_TICKS[fx->fb_gate_time - 1]
+                    : f->drum ? (GATE_TICKS * (uint32_t)fx->gate_time + 50u) / 100u   /* a drum echo: the lane's gate */
                     : n->gate;
         if (eg < 1) eg = 1;
         /* into SEQ ARP a fixed-Gate echo waits for its note's end, as
