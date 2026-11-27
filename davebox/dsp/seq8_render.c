@@ -935,8 +935,10 @@ static void render_block_body(void *instance, int16_t *out_lr, int frames) {
                             inst->park_explicit = 1;
                         }
                         if (_rp_lane != 0xFF)
+                        {
                             drum_pfx_note_on(inst, tr, &tr->drum_lane_pfx[_rp_lane], _rp_pitch, _rp_vel);
-                        else {
+                            drum_set_hit_gate(inst, &tr->drum_lane_pfx[_rp_lane], (uint32_t)_rp_gate);
+                        } else {
                             /* a Slicer step's sub-hit: its sound again */
                             if (tr->ratchet_pending[rp].xon && _rp_pitch >= AU_NOTE_BASE && _rp_pitch - AU_NOTE_BASE < AU_MAX_SLICES) {
                                 au_track_t *_at = &inst->au_trk[t];
@@ -1156,6 +1158,7 @@ static void render_block_body(void *instance, int16_t *out_lr, int frames) {
                             if (_sub_gate < 1) _sub_gate = 1;
                             pp_push(inst, tr, lane_note, lane_note, _sub_gate, (uint8_t)l);
                             drum_pfx_note_on(inst, tr, dpx, lane_note, _gvel);
+                            drum_set_hit_gate(inst, dpx, (uint32_t)_sub_gate);
                             if (_ratch > 1) {
                                 int _k;
                                 for (_k = 1; _k < _ratch; _k++) {

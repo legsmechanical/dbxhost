@@ -231,6 +231,20 @@ static uint64_t drum_pfx_gate_smp(seq8_instance_t *inst, drum_pfx_t *px) {
     return (uint64_t)(g + 0.5);
 }
 
+/* The lane's hit's own length (Len and Gate applied), as a sequenced melodic
+ * note has (gate_override_smp); else the fixed 12 ticks x Gate % a live pad
+ * hit takes. Without it a short hit was stretched to 12 ticks, and its echoes
+ * were all that long whatever the hit. */
+static uint64_t drum_hit_gate_smp(seq8_instance_t *inst, drum_pfx_t *px) {
+    return px->active_note.gate_override_smp ? px->active_note.gate_override_smp
+                                             : drum_pfx_gate_smp(inst, px);
+}
+static void drum_set_hit_gate(seq8_instance_t *inst, drum_pfx_t *px, uint32_t ticks) {
+    double s = (double)ticks * (double)TICKS_TO_480PPQN * drum_pfx_spc(inst, px);
+    if (s < 1.0) s = 1.0;
+    if (px->active_note.active) px->active_note.gate_override_smp = (uint64_t)(s + 0.5);
+}
+
 /* Schedule delay repeat note-ons. No pitch feedback — drums always replay the same pitch. */
 static void drum_pfx_sched_delay_ons(drum_pfx_t *px, pfx_active_t *an,
                                      uint64_t base_time, double sp) {
@@ -379,7 +393,7 @@ static void drum_pfx_note_on(seq8_instance_t *inst, seq8_track_t *tr,
         drum_pfx_send(px, (uint8_t)(0x80 | an->channel), an->gen_notes[0], 0);
         /* ...and its echoes' offs, as a note-off would: the record is
          * overwritten below (see the melodic retrigger guard in pfx_note_on) */
-        drum_pfx_sched_delay_offs(px, an, an->on_time, drum_pfx_gate_smp(inst, px));
+        drum_pfx_sched_delay_offs(px, an, an->on_time, drum_hit_gate_smp(inst, px));
         an->active = 0;   /* ended: its echoes' offs are queued, not waiting on it */
     }
 
@@ -434,13 +448,13 @@ static void drum_pfx_note_on(seq8_instance_t *inst, seq8_track_t *tr,
 
 static void drum_pfx_note_off(seq8_instance_t *inst, seq8_track_t *tr,
                               drum_pfx_t *px, uint8_t pitch) {
-    if (drum_post_off(inst, tr, px, drum_pfx_gate_smp(inst, px))) return;
+    if (drum_post_off(inst, tr, px, drum_hit_gate_smp(inst, px))) return;
     pfx_active_t *an = &px->active_note;
     if (!an->active) return;
     (void)pitch;
 
     uint64_t now      = px->sample_counter;
-    uint64_t gate_smp = drum_pfx_gate_smp(inst, px);
+    uint64_t gate_smp = drum_hit_gate_smp(inst, px);
     uint64_t off_time = an->on_time + gate_smp;
     uint8_t  off_s    = (uint8_t)(0x80 | an->channel);
 
@@ -478,7 +492,7 @@ static void drum_pfx_note_off_imm(seq8_instance_t *inst, seq8_track_t *tr,
     (void)pitch;
 
     drum_pfx_send(px, (uint8_t)(0x80 | an->channel), an->gen_notes[0], 0);
-    drum_pfx_sched_delay_offs(px, an, an->on_time, drum_pfx_gate_smp(inst, px));
+    drum_pfx_sched_delay_offs(px, an, an->on_time, drum_hit_gate_smp(inst, px));
     an->active = 0;
 }
 

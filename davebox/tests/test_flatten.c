@@ -273,8 +273,8 @@ int main(void) {
         hx_destroy(h);
     }
     /* ---- 12. a drum lane written in ends its notes where playback did: at
-     * the note's gate or the lane's own (300 %: 36 ticks), the later; and a
-     * Gate below 100 % (30 %) not lengthened by the one lane's own ---- */
+     * the note's own gate times the lane's Gate (300 %: 6 -> 18 ticks, no
+     * longer stretched to 12 x Gate = 36); and a Gate below 100 % (30 %) ---- */
     for (int gt12 = 30; gt12 <= 300; gt12 += 270) {
         hx_t *h = hx_create(NULL);
         seq8_instance_t *inst = (seq8_instance_t *)h->inst;
@@ -305,7 +305,7 @@ int main(void) {
         for (int i = 0; i < na && i < nb; i++) same &= oa[i] + 1 >= ob[i] && ob[i] + 1 >= oa[i];   /* (a Gate's own length is samples: within a tick) */
         if (getenv("FL12")) { for (int i = 0; i < na; i++) printf(" a%u", oa[i]); printf("\n"); for (int i = 0; i < nb; i++) printf(" b%u", ob[i]); printf("\n"); }
         char m12[96]; snprintf(m12, sizeof m12, "a drum note ends where it did (Gate %d %%: first off %u, flattened %u)", gt12, na ? oa[0] : 0, nb ? ob[0] : 0);
-        HX_ASSERT(na >= 2 && (gt12 < 100 || oa[0] >= 36) && na == nb && same, m12);
+        HX_ASSERT(na >= 2 && (gt12 < 100 || (oa[0] >= 17 && oa[0] <= 19)) && na == nb && same, m12);
         HX_ASSERT(!cmp_notes(1), "...its note-ons too");
         hx_destroy(h);
     }
