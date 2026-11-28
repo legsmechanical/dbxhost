@@ -578,8 +578,9 @@ export const S = {
     songPage: 0,           /* the step page: 16 steps of songZoom song steps */
     songZoom: 16,          /* song steps (1/16) per step: 4, 8, 16, 32, 64, 128 */
     songFollow: true,      /* the step page follows the playhead */
-    songHeld: null,        /* { btn, used, linked, isNew, assigned[8], prev } while a step is down */
+    songHeld: null,        /* { btn, pos, t0, rs, used, linked, isNew, assigned[8], menu } while a step is down */
     songMenu: false,
+    songDlg: null,         /* a region edit's dialog: { kind: 'insert' | 'gap', ... } */
     songConfirm: null,     /* { kind, sel, title, lines } */
     songPadsDown: new Set(),
     songStepsDown: new Set(),   /* the steps whose press the song took: only their releases are its */

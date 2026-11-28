@@ -17,9 +17,11 @@ the section into a versioned heading at release time.
   step, and the pads keep playing the selected track. Hold a step and tap Session clips (or a
   scene's side button) to make a region there; a region links its clips, so editing a clip in
   Session changes the song too. Play from the song start, the loop start or a held step, and loop
-  part of the song with [Loop] and two steps. Launching a clip by hand takes only that track off
-  the song; hold [Note/Session] and press [Play] to bring every track back. The song saves with
-  the project.
+  part of the song with [Loop] and two steps. Hold a region's step to open its menu (Insert...,
+  Delete), or hold it and tap a later step to change its length. [Delete] + a step deletes a
+  region, and asks whether to close the gap it leaves. Launching a clip by hand takes only that
+  track off the song; hold [Note/Session] and press [Play] to bring every track back. The song
+  saves with the project.
 - **Bigger projects**: a project can now be about 4 MB (was 1 MB) and hold 640 automation lanes
   (was 160), making room for long songs.
 

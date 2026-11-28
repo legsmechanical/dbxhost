@@ -2718,6 +2718,14 @@ A region from one Session row is named after it (S1 for row 1); a region whose c
 - Hold a step inside a region and tap a clip to put it in that region, replacing the clip that track had there.
 - An empty clip, a full song or a region with its own copies is refused, and the screen says why.
 
+**Editing a region**
+
+- Hold a step inside a region for a moment: its menu opens, with the region's name, bars and LINKED in the header. Turn the jog to choose and click to do it. A quick tap does not open it.
+- Hold a region's step and tap a later step to change its length: the region then ends where that step ends, longer or shorter, down to one beat. It never runs into the next region: it stops at its start, and the screen says LENGTH TO NEXT. Its clips loop to fill it. This works with the menu open too.
+- **Delete** in the menu, or hold [Delete] and press a step in a region, deletes it. If another region follows, the screen asks: **Close the gap** (the default) moves everything after it left by its length, the loop with it; **Leave the gap** leaves the bars empty. Click to choose, [Back] cancels. The last region is deleted at once. Your scenes and clips stay.
+- **Insert...** in the menu inserts empty bars at the held step. Turn the jog to set how much, in steps of the zoom (from one step), and click to insert; [Back] cancels. You can let go of the step first. Inside a region, the region splits there and the new bars open between the two parts, which both keep their clips.
+- Tapping clips while you hold a region's step still puts them in the region, as above.
+
 **Playing the song**
 
 - [Play] plays the song from its start, or from the loop start while the loop is on. Hold a step and press [Play] to play from that step. [Play] in Session View or Track View plays your clips as usual.

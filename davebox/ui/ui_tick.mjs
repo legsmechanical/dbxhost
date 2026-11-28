@@ -122,7 +122,7 @@ const KNOB_TURN_HIGHLIGHT_MS = 600;               /* highlight after turn withou
  * that dialling a lock sets S.stepHoldPromote (ui_automation.mjs), which promotes the
  * press to a hold IMMEDIATELY without waiting the window out — so the slower path is
  * only the one where you hold and touch nothing. */
-const STEP_HOLD_MS       = 250;
+export const STEP_HOLD_MS = 250;   /* (Song mode's held step reads it too) */
 /* How long a select HANDOFF may be in flight before the SELECT-BEFORE-LOAD
  * watchdog is allowed to treat the session as stranded again. ~15s at the 94Hz
  * device tick. The handoff itself measured ~6.5s on hardware (arm -> walk Move

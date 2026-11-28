@@ -21,6 +21,14 @@
  * from the loop start (loop on) or the song start. Hold Loop + two steps sets
  * the song loop; Loop alone toggles it, Delete + Loop clears it.
  *
+ * Editing a region: hold a step inside it past the tap/hold threshold (Track
+ * View's, STEP_HOLD_MS) with nothing else pressed and its menu comes up (jog
+ * to choose, click to do it): Insert... opens a length on the jog in steps of
+ * the zoom, Delete removes it. Hold a region's step + tap another step: the
+ * region now ends where that step ends (never into the next region). Delete +
+ * a step in a region deletes it; with a region after it, a prompt asks whether
+ * to close the gap (everything after moves left) or leave it.
+ *
  * The store is the DSP's; S.song is its mirror (song_digest + song_sr).
  * Positions here, as on the wire, are song steps (16 to a bar).
  *
@@ -40,6 +48,7 @@ import { drawKitHeader, drawKitHeaderParamPages, drawKitList, drawKitPrompt, dra
 import { drawSongConfirm } from './ui_dialogs.mjs';
 import { fontPrint4x5, fontWidth4x5 } from './ui_fonts_pp.mjs';
 import { atRestUnderSong } from './ui_input_cc.mjs';
+import { STEP_HOLD_MS } from './ui_tick.mjs';
 import { refreshPerClipBankParams, syncClipsTargeted } from './ui_dsp_bridge.mjs';
 
 export const SONG_BAR = 16;              /* song steps per bar */
@@ -88,6 +97,7 @@ export function parseSongRegions(txt) {
 /* One poll: `get` answers a key. A failed read keeps the mirror and retries. */
 export function songPoll(get) {
     if (!songLive()) return;
+    holdTick();
     readPosition(get);
     const d = get('song_digest');
     if (!d) return;
@@ -126,7 +136,11 @@ function readJobs(jobs, err, seq) {
     const f = linkInFlight;
     linkInFlight = null;
     if (err) {
-        showActionPopup('CAN NOT ASSIGN', JOB_REASONS[err] || 'REFUSED');
+        /* a refused edit (no link was waiting): say which, and read the song
+         * again — the screen showed the edit as done */
+        const e = !f && lastEdit && nowMs() - lastEdit.ms < LINK_ANSWER_MS ? lastEdit.title : 'CAN NOT ASSIGN';
+        showActionPopup(e, JOB_REASONS[err] || 'REFUSED');
+        m.rev = -1;
         if (f && f.hold && f.hold === S.songHeld) {
             for (const [t, row, prev] of f.undo) if (f.hold.assigned[t] === row) f.hold.assigned[t] = prev;
             S.screenDirty = true;
@@ -237,6 +251,13 @@ function readPosition(get) {
 function songWrite(key, val) {
     S.songEditMs = nowMs();
     host_module_set_param(key, String(val));
+}
+/* An edit of the regions the DSP may refuse (job_err): its refusal says so
+ * under this title. */
+let lastEdit = null;
+function songEdit(title, key, val) {
+    lastEdit = { title, ms: nowMs() };
+    songWrite(key, val);
 }
 
 /* The link keys go out through a queue, one per poll, and a link waits for
@@ -368,6 +389,7 @@ function songResetHolds() {
     S.songHeld = null;
     S.songMenu = false;
     S.songConfirm = null;
+    S.songDlg = null;
     S.songLoopHold = null;
 }
 
@@ -446,7 +468,13 @@ export function songSideColor(sceneIdx) {
 /* ---- the screens ---------------------------------------------------------- */
 
 export function songModalUp() {
-    return !!(S.songMenu || S.songConfirm);
+    return !!(S.songMenu || S.songConfirm || S.songDlg);
+}
+/* A jog click the song world takes (the bank map must not arm on it): a
+ * menu or dialog, or a held region's menu. */
+export function songOwnsClick() {
+    const h = S.songHeld;
+    return songModalUp() || !!(S.songView && h && h.menu && !holdAssigned(h));
 }
 
 const MENU_MAIN = ['follow', 'clear'];
@@ -456,6 +484,7 @@ function songMenuRows() {
 }
 
 export function drawSongModal() {
+    if (S.songDlg) { drawEditDialog(S.songDlg); return; }
     if (S.songConfirm) {
         const c = S.songConfirm;
         drawSongConfirm(c.title, c.lines, c.sel);
@@ -581,6 +610,193 @@ function drawAssigning(h, start) {
     drawKitHintRow(MV_FOOTER_Y, [['RELEASE', 'DONE']]);
 }
 
+/* ---- region edits: the menu, the dialogs, the mirror kept ahead --------- */
+
+/* The held region's menu: what a held region can do. Split here and Make
+ * unique join this list (above Insert... and below Delete, as the screen
+ * orders them) once a region can be made unique. */
+const REGION_ROWS = [{ id: 'insert', label: 'Insert...' }, { id: 'delete', label: 'Delete' }];
+
+const holdAssigned = (h) => h.assigned.some((x) => x >= 0);
+/* The region a hold is on: the one that started where it did when the step
+ * went down (a resize keeps its start), or -1. */
+function heldRegion(h) {
+    return h && h.rs >= 0 ? S.song.sr.findIndex((w) => w.start === h.rs) : -1;
+}
+const regionLabel = (w, i) => songRegionName(w, i) || 'REGION';
+
+function drawRegionMenu(i, sel) {
+    const w = S.song.sr[i];
+    const kind = w.flags & (SR_UNIQUE | SR_BAKED) ? 'UNIQUE' : 'LINKED';
+    drawKitHeader(regionLabel(w, i) + '  ' + spanText(w.start, srEnd(w)) + '  ' + kind, false);
+    drawKitList(REGION_ROWS.map((r) => ({ label: r.label, hdr: true })), sel, {});
+    drawKitHintRow(MV_FOOTER_Y, [['STEP', 'LENGTH'], ['CLICK', 'DO']]);
+}
+
+function drawEditDialog(g) {
+    clear_screen();
+    if (g.kind === 'insert') {
+        drawKitPrompt('INSERT AT ' + posText(g.at), [songLenText(g.n), 'JOG: ' + ZOOM_NAMES[g.z] + ' STEPS (THE ZOOM)'],
+                      [['CLICK', 'INSERT'], ['BACK', 'CANCEL']]);
+        return;
+    }
+    drawKitHeader('DELETE ' + g.name, false);
+    drawKitList([{ label: 'Close the gap', hdr: true, value: 'RIPPLE' }, { label: 'Leave the gap', hdr: true }], g.sel, {});
+    drawKitHintRow(MV_FOOTER_Y, [['CLICK', 'OK'], ['BACK', 'CANCEL']]);
+}
+
+/* The mirror, ahead of the DSP's answer (the echo guard keeps it until the
+ * digest has the edit): each mirrors the engine's own rule. */
+function mirrorLen() {
+    const sr = S.song.sr;
+    S.song.len = sr.length ? srEnd(sr[sr.length - 1]) : 0;
+}
+/* A place after `by` steps were inserted (by > 0) or removed (by < 0) at `at`. */
+function posAfter(x, at, by) {
+    if (x < at) return x;
+    if (by < 0 && x < at - by) return at;
+    return x + by;
+}
+function mirrorShift(at, by) {
+    const m = S.song, out = [];
+    for (const w of m.sr) {
+        const e = srEnd(w);
+        if (by > 0 && w.start < at && e > at) {
+            out.push(Object.assign({}, w, { len: at - w.start }));
+            out.push(Object.assign({}, w, { id: -1, start: at + by, len: e - at, slot: w.slot.slice() }));
+            continue;
+        }
+        const a = posAfter(w.start, at, by), b = posAfter(e, at, by);
+        if (b > a) out.push(Object.assign({}, w, { start: a, len: b - a }));
+    }
+    m.sr = out;
+    if (m.loopSet) {
+        m.loopA = posAfter(m.loopA, at, by); m.loopB = posAfter(m.loopB, at, by);
+        if (m.loopB <= m.loopA) { m.loopSet = m.loopOn = false; m.loopA = m.loopB = 0; }
+    }
+    mirrorLen();
+}
+function edited() {
+    S.screenDirty = true;
+    invalidateLEDCache();
+    forceRedraw();
+}
+
+/* Hold a region's step + tap step k: the region ends where k ends. A step
+ * before its start does nothing; the next region's start (or the song's end)
+ * stops it, and says so. */
+function resize(k) {
+    const h = S.songHeld, m = S.song, i = heldRegion(h);
+    h.used = true;
+    if (i < 0) return;
+    const w = m.sr[i], b = stepSpan(k)[1];
+    if (b <= w.start) return;
+    let len = Math.max(4, b - w.start);                 /* a beat at least */
+    const next = m.sr[i + 1];
+    const room = Math.min(next ? next.start - w.start : Infinity, SONG_MAX_STEPS - w.start);
+    const cut = len > room;
+    if (cut) len = room;
+    if (len !== w.len) {
+        songEdit('CAN NOT RESIZE', 'song_len', w.start + ' ' + len);
+        w.len = len;
+        mirrorLen();
+    }
+    showActionPopup(cut ? 'LENGTH TO NEXT' : 'LENGTH', songLenText(len));
+    edited();
+}
+
+/* Delete region i: at once when nothing follows it, else ask about the gap. */
+function startDelete(i) {
+    const m = S.song, w = m.sr[i], name = regionLabel(w, i);
+    if (i + 1 < m.sr.length) {
+        S.songDlg = { kind: 'gap', sel: 0, start: w.start, len: w.len, name };
+        edited();
+        return;
+    }
+    deleteRegion(w.start, w.len, false);
+    showActionPopup('DELETED', name);
+}
+/* Close the gap = the region's steps removed from the song (everything after
+ * moves left, the loop with it); leave it = only the region cleared. Scenes
+ * and Session clips are never touched. */
+function deleteRegion(start, len, ripple) {
+    if (ripple) {
+        songEdit('CAN NOT DELETE', 'song_rm', '-1 ' + start + ' ' + len);
+        mirrorShift(start, -len);
+    } else {
+        songEdit('CAN NOT DELETE', 'song_clr', '-1 ' + start + ' ' + (start + len));
+        S.song.sr = S.song.sr.filter((w) => w.start !== start);
+        mirrorLen();
+    }
+    edited();
+}
+
+/* Insert...: a length on the jog in steps of the zoom, from one step, up to
+ * what the song has room for. */
+function openInsert(at) {
+    const z = S.songZoom, cap = Math.floor((SONG_MAX_STEPS - S.song.len) / z) * z;
+    if (cap < z) { showActionPopup('CAN NOT INSERT', 'SONG FULL'); return; }
+    S.songDlg = { kind: 'insert', at, z, n: z, cap };
+    edited();
+}
+/* Empty steps in at `at`; a region across it splits there and the gap opens
+ * between its halves, both still linked (the engine's song_ins). */
+function doInsert(g) {
+    songEdit('CAN NOT INSERT', 'song_ins', '-1 ' + g.at + ' ' + g.n);
+    mirrorShift(g.at, g.n);
+    showActionPopup('INSERTED', songLenText(g.n));
+    edited();
+}
+
+/* The menu's choice. The hold ends here: what it opens outlives the step. */
+function regionDo() {
+    const h = S.songHeld, i = heldRegion(h);
+    if (i < 0) return;
+    const row = REGION_ROWS[h.menu.sel].id;
+    S.songHeld = null;                     /* (its release is still swallowed: songStepsDown) */
+    if (row === 'insert') openInsert(h.pos);
+    else startDelete(i);
+    edited();
+}
+
+/* The hold becomes the menu once it is a hold: past the threshold, on a
+ * region, nothing else done with it. */
+function holdTick() {
+    const h = S.songHeld;
+    if (!h || h.menu || h.used || holdAssigned(h) || songModalUp()) return;
+    if (nowMs() - h.t0 < STEP_HOLD_MS || heldRegion(h) < 0) return;
+    h.menu = { sel: 0 };
+    S.screenDirty = true;
+}
+
+function dlgCC(d1, d2) {
+    if (passesDialog(d1)) return false;
+    if (dialogLoop(d1, d2)) return true;
+    const g = S.songDlg;
+    if (d1 === MoveBack) {
+        if (d2 === 0) { S.songDlg = null; edited(); }
+        return true;
+    }
+    if (d1 === MoveMainKnob) {
+        const d = decodeDelta(d2);
+        if (!d) return true;
+        if (g.kind === 'insert') g.n = Math.max(g.z, Math.min(g.cap, g.n + d * g.z));
+        else g.sel = Math.max(0, Math.min(1, g.sel + (d > 0 ? 1 : -1)));
+        S.screenDirty = true;
+        return true;
+    }
+    if (d1 === MoveMainButton && d2 === 127) {
+        S.songDlg = null;
+        if (g.kind === 'insert') doInsert(g);
+        else {
+            deleteRegion(g.start, g.len, g.sel === 0);
+            showActionPopup('DELETED', g.sel === 0 ? 'GAP CLOSED' : g.name);
+        }
+        edited();
+    }
+    return true;
+}
+
 export function drawSongScreen() {
     const m = S.song, h = S.songHeld;
     if (S.songLoopHold) {
@@ -591,7 +807,8 @@ export function drawSongScreen() {
     }
     if (h) {
         const start = h.pos;
-        if (h.assigned.some((s) => s >= 0)) { drawAssigning(h, start); return; }
+        if (holdAssigned(h)) { drawAssigning(h, start); return; }
+        if (h.menu && heldRegion(h) >= 0) { drawRegionMenu(heldRegion(h), h.menu.sel); return; }
         const i = songRegionAt(start);
         if (i >= 0) { drawOverview(i); return; }
         drawKitPrompt(posText(start), ['EMPTY STEP', 'TAP CLIPS OR A SCENE'], [['PAD', 'CLIP'], ['SIDE', 'SCENE']]);
@@ -647,12 +864,17 @@ export function songOnStepPress(k) {
     if (S.songLoopHold) {
         const l = S.songLoopHold;
         if (!l.swallow) { if (!l.a) l.a = stepSpan(k); else l.b = stepSpan(k); }
-    } else if (!S.songHeld && !S.deleteHeld && !S.copyHeld) {
-        const pos = stepTarget(k);
-        S.songHeld = { btn: k, pos, used: false, linked: false, isNew: songRegionAt(pos) < 0,
-                       assigned: new Array(8).fill(-1) };
+    } else if (S.songHeld) {
+        if (k !== S.songHeld.btn) resize(k);
+    } else if (S.deleteHeld) {
+        const i = songRegionAt(stepTarget(k));
+        if (i >= 0) startDelete(i);
+    } else if (!S.copyHeld) {
+        const pos = stepTarget(k), i = songRegionAt(pos);
+        S.songHeld = { btn: k, pos, t0: nowMs(), rs: i >= 0 ? S.song.sr[i].start : -1, used: false,
+                       linked: false, isNew: i < 0, assigned: new Array(8).fill(-1), menu: null };
     }
-    /* (a second step while one is held, Delete or Copy + a step: nothing yet) */
+    /* (Copy + a step: nothing yet) */
     invalidateLEDCache();
     forceRedraw();
     return true;
@@ -727,6 +949,7 @@ export function songOnPadRelease(d1) {
 /* Returns true when the CC is Song mode's. */
 export function songOnCC(d1, d2) {
     if (!songLive()) return false;
+    if (S.songDlg) return dlgCC(d1, d2);
     if (S.songConfirm) return confirmCC(d1, d2);
     if (S.songMenu) return menuCC(d1, d2);
     if (!songAtRest()) return false;
@@ -759,6 +982,16 @@ export function songOnCC(d1, d2) {
             forceRedraw();
         }
         return true;
+    }
+    /* the held region's menu: jog chooses, click does it */
+    const h = S.songHeld;
+    if (h && h.menu && !holdAssigned(h)) {
+        if (d1 === MoveMainKnob) {
+            const d = decodeDelta(d2);
+            if (d) { h.menu.sel = Math.max(0, Math.min(REGION_ROWS.length - 1, h.menu.sel + (d > 0 ? 1 : -1))); S.screenDirty = true; }
+            return true;
+        }
+        if (d1 === MoveMainButton) { if (d2 === 127) regionDo(); return true; }
     }
     if (d1 === MoveMainButton && (S.songHeld || S.songLoopHold)) return true;
     if (d1 === MoveMainButton && d2 === 127 && S.shiftHeld) {

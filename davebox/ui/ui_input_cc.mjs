@@ -6,7 +6,7 @@
  * Extracted from ui.js (Phase 5b, increment 7 of the modularity refactor).
  */
 
-import { songEnter, songReturn, songLeave, songOnCC, songOnPlay, songOnRec, songModalUp, songCloseOpen, songBackChord } from './ui_song.mjs';
+import { songEnter, songReturn, songLeave, songOnCC, songOnPlay, songOnRec, songModalUp, songCloseOpen, songBackChord, songOwnsClick } from './ui_song.mjs';
 import { inputBankKnob, inputBankReset } from './ui_audio_input.mjs';
 import { auRecPress } from './ui_audio_rec.mjs';
 import {
@@ -1524,7 +1524,7 @@ export function sessPickMacros(rest) {
  *
  * Where the map may arm: the overviews and the bank pages. */
 export function bankMapArmable() {
-    if (S.songMenu || S.songConfirm) return false;   /* the click is theirs */
+    if (songOwnsClick()) return false;               /* the click is theirs */
     if (S.auChooser || S.auPanel) return false;      /* the Audio screens own the click */
     if (S.shiftHeld || S.deleteHeld || S.copyHeld || S.muteHeld || S.loopHeld) return false;
     if (S.knobTouched >= 0 || soundKnobTouched() || S.heldStep >= 0 || S.bankPickerSel >= 0 || S.stepIntervalMode) return false;
