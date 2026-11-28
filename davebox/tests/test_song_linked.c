@@ -179,6 +179,9 @@ int main(void) {
         /* v2 (per-track regions only) never shipped: no song */
         song_load_blob(I2, "{\"v\":38,\"sgv\":2,\"sgr\":\"1:0:16:0:1:3\"}");
         HX_ASSERT(!song_has_regions(&I2->song) && I2->song.sr_n == 0, "a v2 song loaded");
+        /* ...the version alone decides: v3-shaped content under sgv 2 loads nothing */
+        song_load_blob(I2, "{\"v\":38,\"sgv\":2,\"sgr\":\"1:0:16:0:1:255:1:7\",\"sgw\":\"7:0:16:0\"}");
+        HX_ASSERT(!song_has_regions(&I2->song) && I2->song.sr_n == 0, "a v2-tagged song loaded");
         /* control: the same entry as v3 loads */
         song_load_blob(I2, "{\"v\":38,\"sgv\":3,\"sgr\":\"1:0:16:0:1:3:0:0\"}");
         HX_ASSERT(I2->song.rg_n[1] == 1 && I2->song.rg[1][0].row == 3, "control: a v3 copy loads");
