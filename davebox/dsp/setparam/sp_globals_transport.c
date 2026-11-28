@@ -131,7 +131,7 @@ static int sp_globals_transport(sp_ctx_t *cx) {
             }
         } else if (!strcmp(val, "stop")) {
             /* a song waiting for Move's start has no transport to stop */
-            if (!inst->playing) inst->song.run = SONG_OFF;
+            if (!inst->playing) song_off(inst);
             /* an offline take runs with the transport stopped: Stop cancels it */
             if (inst->resample_offline) resample_on_transport_stop(inst);
             if (inst->clock_follow_on) {
@@ -164,7 +164,7 @@ static int sp_globals_transport(sp_ctx_t *cx) {
                 else follow_request_start(inst, 1);
                 return 1;
             }
-            inst->song.run = SONG_OFF;    /* a place in one clip is not a place in the song */
+            song_off(inst);               /* a place in one clip is not a place in the song */
             int at = 0, page = 0, lane = -1;
             int parsed = sscanf(val + 11, "%d:%d:%d", &at, &page, &lane);
             if (parsed < 2) { return 1; }

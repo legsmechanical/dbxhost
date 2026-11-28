@@ -220,6 +220,69 @@ int main(void) {
     stop(h);
     HX_ASSERT(I->tracks[1].active_clip == 0, "a hand-launched track was sent back to the clip before the song");
 
+    /* ---- the same slot next door, but elsewhere in the clip (a copied piece):
+     * relaunched at its own phase, as starting there would play it ---- */
+    hx_set_param(h, "song_clear", "");
+    link1(h, 0, 1, 0);                                 /* [0,16) */
+    hx_set_param(h, "song_copy", "1 8 16 16 0");       /* [16,24): the clip from its step 8 */
+    HX_ASSERT(I->song.rg_n[1] == 2 && I->song.rg[1][1].off == 8, "setup: a piece 8 steps into the clip");
+    song_cap_reset(h);
+    {
+        const int from = hx_stub_event_count();
+        song_play_from(h, 0);
+        song_run_to(h, ST(24) - 1);
+        const song_on_t w[] = {{0, 60}, {ST(8), 62}, {ST(16), 62}};
+        song_expect(w, 3, "a piece next door plays from its own phase");
+        HX_ASSERT(pcs_since(from) == 2, "a phase jump was not relaunched");
+    }
+    stop(h);
+
+    /* ---- a link next to a play-once copy: the track stays the song's ---- */
+    hx_set_param(h, "song_clear", "");
+    hx_set_param(h, "t1_c0_length", "4");
+    I->tracks[1].active_clip = 3;
+    song_put(h, 1, 0, 0, 16, 0);                       /* play-once, 4 steps of content */
+    link1(h, 16, 1, 2);                                /* [16,32) */
+    song_play_from(h, 16);
+    song_run_to(h, song_now(h) + ST(4));
+    HX_ASSERT(I->tracks[1].active_clip == 2, "setup: on the link");
+    song_play_from(h, 8);                              /* the copy, past its content: nothing launches */
+    song_run_to(h, song_now(h) + ST(3));
+    stop(h);
+    HX_ASSERT(I->tracks[1].active_clip == 3, "a track left on the linked slot after a play-once region");
+    /* ...and a loop wrapping from the link into it */
+    I->tracks[1].active_clip = 3;
+    hx_set_param(h, "song_loop", "8 32");
+    hx_set_param(h, "song_loop_on", "1");
+    song_play_from(h, 16);
+    song_run_to(h, song_now(h) + ST(20));              /* past 32: back to 8 */
+    HX_ASSERT(I->song.run == SONG_RUNNING && song_pos(I) < 16, "setup: wrapped into the copy");
+    stop(h);
+    HX_ASSERT(I->tracks[1].active_clip == 3, "a loop wrap from a link left the track on its slot");
+    hx_set_param(h, "song_loop_clear", "");
+    hx_set_param(h, "t1_c0_length", "16");
+
+    /* ---- the song turned off without a stop (Loop + Play's restart_at, a
+     * Clear) hands a linked track back too ---- */
+    hx_set_param(h, "song_clear", "");
+    I->tracks[1].active_clip = 3;
+    link1(h, 0, 1, 2);
+    hx_set_param(h, "song_rglen", "1 0 64");
+    song_play_from(h, 0);
+    song_run_to(h, song_now(h) + ST(4));
+    hx_set_param(h, "transport", "restart_at:1:0:-1");
+    song_run_to(h, song_now(h) + ST(4));
+    HX_ASSERT(I->song.run == SONG_OFF && I->tracks[1].active_clip == 3 && !I->song.lnk_on,
+              "restart_at left the track on the linked slot");
+    stop(h);
+    I->tracks[1].active_clip = 3;
+    song_play_from(h, 0);
+    song_run_to(h, song_now(h) + ST(4));
+    HX_ASSERT(I->tracks[1].active_clip == 2, "setup: on the link again");
+    hx_set_param(h, "song_clear", "");
+    HX_ASSERT(I->tracks[1].active_clip == 3 && !I->tracks[1].clip_playing, "a Clear left the track on the linked slot");
+    stop(h);
+
     /* ---- a copy (hidden row) region still plays as before beside a link ---- */
     hx_set_param(h, "song_clear", "");
     link1(h, 0, 1, 0);
