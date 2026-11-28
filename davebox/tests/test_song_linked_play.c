@@ -275,6 +275,17 @@ int main(void) {
     HX_ASSERT(I->song.run == SONG_OFF && I->tracks[1].active_clip == 3 && !I->song.lnk_on,
               "restart_at left the track on the linked slot");
     stop(h);
+    /* Stop with no transport running (a song waiting for Move's start) and a
+     * track still on a link: the state built directly, as no gesture here
+     * reaches it with the clock stopped */
+    I->tracks[1].active_clip = 2;
+    I->song.prev_clip[1] = 3;
+    I->song.lnk_on = 1u << 1;
+    I->song.run = SONG_RUNNING;
+    HX_ASSERT(!I->playing, "setup: stopped");
+    hx_set_param(h, "transport", "stop");
+    HX_ASSERT(I->song.run == SONG_OFF && I->tracks[1].active_clip == 3 && !I->song.lnk_on,
+              "Stop before the start left the track on the linked slot");
     I->tracks[1].active_clip = 3;
     song_play_from(h, 0);
     song_run_to(h, song_now(h) + ST(4));
