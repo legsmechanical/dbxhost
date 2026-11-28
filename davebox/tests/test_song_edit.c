@@ -148,6 +148,63 @@ int main(void) {
     expect_sr(I, 72, 16, 0x02, "moved whole, not split");
     HX_ASSERT(s->sr_n == 3, "an insert at a start split something");
 
+    /* ---- every edit answers at once (job_seq), done, a no-op or refused ---- */
+    {
+        static const char *const ok[][2] = {
+            { "song_len", "0 16" }, { "song_len", "0 16" }, { "song_len", "500 16" },
+            { "song_ins", "-1 0 16" }, { "song_rm", "-1 0 16" }, { "song_clr", "-1 900 916" },
+        };
+        hx_set_param(h, "song_clear", "");
+        link1(h, 0, 1, 0);
+        for (int q = 0; q < 6; q++) {
+            char m[96];
+            s->job_err = 99;
+            const uint32_t seq = s->job_seq;
+            hx_set_param(h, ok[q][0], ok[q][1]);
+            snprintf(m, sizeof m, "%s %s was not answered OK (err %d)", ok[q][0], ok[q][1], s->job_err);
+            HX_ASSERT(s->job_seq == seq + 1 && s->job_err == SONG_JOB_OK, m);
+        }
+        /* an insert past the song's end is refused, not dropped */
+        link1(h, SONG_MAX_STEPS - 16, 1, 0);
+        const uint32_t seq = s->job_seq, len = song_length(s);
+        hx_set_param(h, "song_ins", "-1 0 32");
+        HX_ASSERT(s->job_seq == seq + 1 && s->job_err == SONG_JOB_FULL && song_length(s) == len,
+                  "an insert past the song's end was not refused");
+    }
+
+    /* ---- an edit that leaves a gap under the playhead: the track goes quiet ---- */
+    {
+        static const char *const keys[][2] = {
+            { "song_len", "0 8" }, { "song_clr", "-1 0 16" }, { "song_rm", "-1 0 16" }, { "song_ins", "-1 4 16" },
+            { NULL, NULL } /* control: no edit, the notes play */
+        };
+        song_note(h, 3, 0, 12, 72);
+        song_note(h, 3, 0, 14, 74);
+        for (int q = 0; q < 5; q++) {
+            char m[160];
+            hx_set_param(h, "song_clear", "");
+            link1(h, 0, 3, 0);                            /* A [0,16): notes at 12 and 14 */
+            link1(h, 32, 1, 0);                           /* B [32,48) on another track */
+            song_cap_reset(h);
+            song_play_from(h, 0);
+            song_run_to(h, song_now(h) + 10 * TICKS_PER_STEP);
+            HX_ASSERT(song_on_n == 0 && I->tracks[3].clip_playing, "control: A playing, nothing yet");
+            if (keys[q][0]) hx_set_param(h, keys[q][0], keys[q][1]);
+            song_run_to(h, song_now(h) + 8 * TICKS_PER_STEP);   /* to step 18: past both notes */
+            int hits = 0;
+            for (int i = 0; i < song_on_n; i++) hits += song_ons[i].note == 72 || song_ons[i].note == 74;
+            if (keys[q][0]) {
+                snprintf(m, sizeof m, "%s %s: %d notes in the gap, clip_playing %d", keys[q][0], keys[q][1],
+                         hits, I->tracks[3].clip_playing);
+                HX_ASSERT(hits == 0 && !I->tracks[3].clip_playing, m);
+            } else
+                HX_ASSERT(hits == 2, "control: with no edit both notes play");
+            hx_set_param(h, "transport", "stop");
+            song_flush(h);
+            HX_ASSERT(!song_hung(), "a note hung");
+        }
+    }
+
     hx_destroy(h);
     printf("PASS: song edits: resize, delete with and without the gap, insert inside a region\n");
     return 0;

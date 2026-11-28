@@ -317,7 +317,7 @@ static void song_rg_remove(seq8_instance_t *inst, int t, int i, int release) {
     memmove(&s->rg[t][i], &s->rg[t][i + 1], (size_t)(s->rg_n[t] - i - 1) * sizeof(song_rg_t));
     s->rg_n[t]--;
     if (s->cur[t] != SONG_RG_NONE) {
-        if (s->cur[t] == i) s->cur[t] = SONG_RG_NONE;
+        if (s->cur[t] == i) { s->cur[t] = SONG_RG_NONE; s->replace |= (uint8_t)(1u << t); }
         else if (s->cur[t] > i) s->cur[t]--;
     }
     if (release && !linked) song_row_release(inst, t, row);
@@ -469,6 +469,10 @@ static void song_refuse(song_t *s, int err) {
     s->job_err = (uint8_t)err;
     s->job_seq++;
 }
+/* The song screen's edits (song_len, song_clr, song_ins, song_rm) are
+ * answered at once, done or not, as a link is: the screen sends the next one
+ * only after this one's answer, so each answer (and each refusal) is its own. */
+static void song_answer(song_t *s) { song_refuse(s, SONG_JOB_OK); }
 
 /* Region i of track t split at `cut` (start < cut < end): the right half gets
  * its own row now, and its copy of the content from a job (one per block: a
@@ -1022,6 +1026,7 @@ static void song_place_track(seq8_instance_t *inst, int t, uint32_t pos, int rin
     song_carry_hand_off(inst, tr);
     if (!ring_over) song_carry_silence(inst, tr);
     s->cur[t] = i < 0 ? SONG_RG_NONE : (uint8_t)i;
+    s->replace &= (uint8_t)~(1u << t);
     s->done &= (uint8_t)~(1u << t);
     s->stop_mask &= (uint8_t)~(1u << t);
     if (i < 0) {
@@ -1116,8 +1121,10 @@ static void song_recur(seq8_instance_t *inst) {
         if (found >= 0 && s->rg[t][found].start == s->cur_start[t]
             && pos >= s->rg[t][found].start && pos < song_rg_end(&s->rg[t][found]))
             s->cur[t] = (uint8_t)found;
-        else
+        else {
             s->cur[t] = SONG_RG_NONE;
+            s->replace |= (uint8_t)(1u << t);        /* a gap now, maybe: the next step decides */
+        }
     }
 }
 
@@ -1150,6 +1157,7 @@ static void song_off(seq8_instance_t *inst) {
     s->enter = 0;
     s->back = 0;
     s->off = 0;
+    s->replace = 0;
     memset(s->cur, SONG_RG_NONE, sizeof s->cur);
 }
 
@@ -1162,6 +1170,7 @@ static void song_end(seq8_instance_t *inst) {
     s->enter = 0;
     s->back = 0;
     s->off = 0;
+    s->replace = 0;
     memset(s->cur, SONG_RG_NONE, sizeof s->cur);
     if (!inst->clock_follow_on) { ext_transport_stop(inst); song_release_tracks(inst); return; }
     if (inst->ext_transport_running) {
@@ -1182,7 +1191,7 @@ static void song_take_tracks(seq8_instance_t *inst, uint8_t mask) {
     if (s->run == SONG_OFF) return;
     s->off |= mask;
     for (int t = 0; t < NUM_TRACKS; t++)
-        if ((mask >> t) & 1u) { s->cur[t] = SONG_RG_NONE; s->done &= (uint8_t)~(1u << t); s->stop_mask &= (uint8_t)~(1u << t); s->lnk_on &= (uint8_t)~(1u << t); }
+        if ((mask >> t) & 1u) { s->cur[t] = SONG_RG_NONE; s->replace &= (uint8_t)~(1u << t); s->done &= (uint8_t)~(1u << t); s->stop_mask &= (uint8_t)~(1u << t); s->lnk_on &= (uint8_t)~(1u << t); }
 }
 
 /* Should the song run on past its end? While recording, or while a track is
@@ -1225,7 +1234,7 @@ static void song_tick(seq8_instance_t *inst) {
             for (int t = 0; t < NUM_TRACKS; t++) {
                 const int i = song_rg_at(s, t, pos);
                 if ((s->off >> t) & 1u) continue;
-                if ((i < 0 ? SONG_RG_NONE : (uint8_t)i) != s->cur[t]) {
+                if ((i < 0 ? SONG_RG_NONE : (uint8_t)i) != s->cur[t] || ((s->replace >> t) & 1u)) {
                     if (song_continues(inst, t, i)) {     /* the same clip plays on: no relaunch */
                         s->cur[t] = (uint8_t)i;
                         s->cur_start[t] = s->rg[t][i].start;
@@ -1265,6 +1274,7 @@ static void song_play(seq8_instance_t *inst, uint32_t from) {
     s->last_gt = 0;
     memset(s->cur, SONG_RG_NONE, sizeof s->cur);
     s->stop_mask = 0;
+    s->replace = 0;
     for (int t = 0; t < NUM_TRACKS; t++) {
         inst->tracks[t].song_origin = 0;
         /* (a track a link already put on a Session clip keeps the clip it came from) */
@@ -1898,7 +1908,7 @@ static int song_set_param(seq8_instance_t *inst, const char *key, const char *va
     if (!strcmp(key, "song_clr")) {
         /* "t a b": clear steps [a, b) on track t, or every track for t = -1 */
         song_nums(val, a, 3);
-        if (a[1] < 0 || a[2] <= a[1] || a[0] >= NUM_TRACKS) return 1;
+        if (a[1] < 0 || a[2] <= a[1] || a[0] >= NUM_TRACKS) { song_answer(s); return 1; }
         {
             const int e = song_split_err(inst, a[0] < 0 ? 0 : a[0], a[0] < 0 ? NUM_TRACKS : a[0] + 1, (uint32_t)a[1], (uint32_t)a[2]);
             if (e) { song_refuse(s, e); return 1; }
@@ -1907,6 +1917,7 @@ static int song_set_param(seq8_instance_t *inst, const char *key, const char *va
             (void)song_clear_range_track(inst, t, (uint32_t)a[1], (uint32_t)a[2]);
         song_recur(inst);
         song_changed(inst);
+        song_answer(s);
         return 1;
     }
     if (!strcmp(key, "song_len")) {
@@ -1916,14 +1927,14 @@ static int song_set_param(seq8_instance_t *inst, const char *key, const char *va
          * holds in the new part makes way. Every entry of the region takes the
          * new length: a link loops to fill it, a copy plays as it loops. */
         song_nums(val, a, 2);
-        if (a[0] < 0 || a[1] < 1) return 1;
+        if (a[0] < 0 || a[1] < 1) { song_answer(s); return 1; }
         const int k = song_sr_at(s, (uint32_t)a[0]);
-        if (k < 0) return 1;
+        if (k < 0) { song_answer(s); return 1; }
         song_sr_t *w = &s->sr[k];
         const uint32_t lim = (k + 1 < s->sr_n ? s->sr[k + 1].start : SONG_MAX_STEPS) - w->start;
         const uint32_t len = (uint32_t)a[1] < lim ? (uint32_t)a[1] : lim;
         const uint32_t end = w->start + w->len;
-        if (len == w->len) return 1;
+        if (len == w->len) { song_answer(s); return 1; }
         if (len > w->len) {
             const int e = song_split_err_m(inst, w->tracks, end, w->start + len, 0);
             if (e) { song_refuse(s, e); return 1; }
@@ -1936,14 +1947,15 @@ static int song_set_param(seq8_instance_t *inst, const char *key, const char *va
         w->len = len;
         song_recur(inst);
         song_changed(inst);
+        song_answer(s);
         return 1;
     }
     if (!strcmp(key, "song_ins") || !strcmp(key, "song_rm")) {
         /* "t at n": insert / remove n steps at `at` on track t, or every
          * track and the song's own data for t = -1 */
         song_nums(val, a, 3);
-        if (a[1] < 0 || a[2] < 1 || a[0] >= NUM_TRACKS) return 1;
-        if (key[5] == 'i' && song_length(s) + (uint32_t)a[2] > SONG_MAX_STEPS) return 1;
+        if (a[1] < 0 || a[2] < 1 || a[0] >= NUM_TRACKS) { song_answer(s); return 1; }
+        if (key[5] == 'i' && song_length(s) + (uint32_t)a[2] > SONG_MAX_STEPS) { song_refuse(s, SONG_JOB_FULL); return 1; }
         {
             const int64_t by = key[5] == 'i' ? (int64_t)a[2] : -(int64_t)a[2];
             const int e = song_shift_err(inst, a[0], (uint32_t)a[1], by);
@@ -1951,6 +1963,7 @@ static int song_set_param(seq8_instance_t *inst, const char *key, const char *va
         }
         song_recur(inst);
         song_changed(inst);
+        song_answer(s);
         return 1;
     }
     if (!strcmp(key, "song_copy")) {
@@ -2392,6 +2405,6 @@ static int song_edge(const seq8_instance_t *inst, int t) {
     if (s->loop_set && s->loop_on && next >= s->loop_b && next - 1 < s->loop_b) return 1;
     {
         const int i = song_rg_at(s, t, next);
-        return (i < 0 ? SONG_RG_NONE : (uint8_t)i) != s->cur[t] && !song_continues(inst, t, i);
+        return ((i < 0 ? SONG_RG_NONE : (uint8_t)i) != s->cur[t] || ((s->replace >> t) & 1u)) && !song_continues(inst, t, i);
     }
 }

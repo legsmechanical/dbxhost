@@ -221,6 +221,10 @@ typedef struct {
                                                    * tick (stop_mask bit t): stopped on the tick, not
                                                    * at the next step, so it never wraps */
     uint8_t        stop_mask;
+    uint8_t        replace;                       /* tracks an edit took off the region they were playing
+                                                   * (bit t): placed again on the next step, even into a
+                                                   * gap, where cur alone (NONE = NONE) would see nothing
+                                                   * to do and leave the clip sounding */
     uint8_t        prev_clip[SONG_TRACKS];        /* each track's Session clip before the song took it */
     uint8_t        done;                          /* a play-once region ran out (bit t) */
     uint8_t        rec;                           /* Record on for mute / solo */
