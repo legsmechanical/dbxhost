@@ -64,7 +64,7 @@ int main(void) {
     }
 
     /* two regions of one track claiming one row: the first keeps it */
-    { const char *bad = "{\"v\":38,\"sgv\":2,\"sgr\":\"0:0:16:0:1:3;0:16:16:0:1:3\"}";
+    { const char *bad = "{\"v\":38,\"sgv\":3,\"sgr\":\"0:0:16:0:1:3:0:0;0:16:16:0:1:3:0:0\"}";
       static char keep[SONG_BLOB_MAX];
       strcpy(keep, song_blob);
       song_load_blob(in2, bad);

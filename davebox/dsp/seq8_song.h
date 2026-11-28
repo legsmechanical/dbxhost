@@ -25,14 +25,47 @@
 #define SONG_JOBS           128    /* region copies waiting for the audio thread (power of 2 under 256: u8 indices) */
 #define SONG_RG_NONE        0xFF
 
+/* A track's region. Two kinds, told apart by `lnk`:
+ *   a COPY (lnk 0): plays its own hidden row, CLIP_HID0 + row, which the job
+ *     queue fills; the v2 region.
+ *   a LINK (lnk = Session slot + 1): plays that Session clip itself, looping
+ *     to fill the region, its phase counted from start - off. No row (row is
+ *     SONG_RG_NONE), no copy, no job; never play-once.
+ * Both encodings keep 0 meaning "none", so a zeroed region is a copy that
+ * belongs to no song-wide region. */
 typedef struct {
     uint32_t start;                /* step the region starts on */
     uint32_t len;                  /* steps it lasts, >= 1 */
     uint32_t off;                  /* steps into its content it starts at */
-    uint8_t  row;                  /* its hidden row, 0..SONG_ROWS-1 (clip CLIP_HID0 + row) */
+    uint8_t  row;                  /* a copy's hidden row, 0..SONG_ROWS-1; SONG_RG_NONE for a link */
     uint8_t  loop;                 /* 1: content repeats to the end; 0: plays once */
-    uint8_t  pad[2];
+    uint8_t  lnk;                  /* a link: Session slot + 1; 0: a copy (hidden row) */
+    uint8_t  id;                   /* the song-wide region it belongs to (song_sr_t.id); 0: none */
 } song_rg_t;
+
+#define SONG_RG_LINKED(r)   ((r)->lnk != 0)
+#define SONG_RG_SLOT(r)     ((int)(r)->lnk - 1)
+
+/* A SONG-WIDE region (the simplified song model): a span of the timeline that
+ * covers every track, holding at most one region per track. The song-wide
+ * table sits above the per-track store: each track's part of a song-wide
+ * region is an entry of rg[t] carrying its id, and that entry is what plays.
+ * song_sr_reconcile keeps the two true: an entry that no longer matches its
+ * song-wide region (a per-track edit moved, trimmed or split it) leaves it
+ * (id 0) and plays on as a free per-track region; a song-wide region left
+ * with no entry goes. Song-wide regions never overlap; gaps are silent. */
+#define SONG_SR_MAX         128    /* song-wide regions (ids 1..255 never run out) */
+#define SONG_SR_UNIQUE      1u     /* its entries are copies (hidden rows), not links */
+#define SONG_SR_BAKED       2u     /* a unique region with its play effects written in */
+typedef struct {
+    uint32_t start;                /* in master steps (16 to a bar): edges may land on any step */
+    uint32_t len;                  /* fixed once made: clip-length edits never move it */
+    uint8_t  id;                   /* stable, 1..255, unique in the table */
+    uint8_t  flags;                /* SONG_SR_* */
+    uint8_t  tracks;               /* derived: tracks with an entry in it (bit t) */
+    uint8_t  pad;
+    uint8_t  lnk[SONG_TRACKS];     /* derived: each track's linked slot + 1, 0 none */
+} song_sr_t;
 
 /* One recorded mute or solo change. bits = track << 2 | kind << 1 | value;
  * kind 0 mute, 1 solo. */
@@ -154,6 +187,10 @@ typedef struct {
     song_rg_t      rg[SONG_TRACKS][SONG_ROWS];   /* per track, sorted by start, never overlapping */
     uint8_t        rg_n[SONG_TRACKS];
     uint16_t       scene_bars[SONG_SCENES];       /* a scene's length when placed; 0 = its longest clip */
+    song_sr_t      sr[SONG_SR_MAX];               /* song-wide regions, sorted by start, never overlapping */
+    uint8_t        sr_n;
+    uint8_t        sr_fresh;                      /* runtime: id of the region song_link just made; it grows
+                                                   * to its longest clip until any other song edit */
     uint8_t        loop_set, loop_on;
     uint32_t       loop_a, loop_b;                /* steps, b exclusive */
     uint16_t       ms_n;                          /* events, sorted by step */
@@ -174,8 +211,9 @@ typedef struct {
     uint32_t       last_gt;                       /* global_tick at the last song_tick: the clock
                                                    * going back re-places every track */
     uint8_t        cur[SONG_TRACKS];              /* region index playing, SONG_RG_NONE */
-    uint8_t        cur_row[SONG_TRACKS];          /* ...its row and start: an edit elsewhere keeps */
-    uint32_t       cur_start[SONG_TRACKS];        /*    it playing without a relaunch (song_recur) */
+    uint8_t        cur_row[SONG_TRACKS];          /* ...its row (a copy) or slot + 1 (cur_lnk, a link) */
+    uint8_t        cur_lnk[SONG_TRACKS];          /*    and start: an edit elsewhere keeps it */
+    uint32_t       cur_start[SONG_TRACKS];        /*    playing without a relaunch (song_recur) */
     uint32_t       prev_pos;                      /* the step the last song_tick played (loop crossing) */
     uint32_t       stop_at[SONG_TRACKS];          /* a play-once region's content ends on this master
                                                    * tick (stop_mask bit t): stopped on the tick, not
@@ -212,7 +250,8 @@ typedef struct {
 enum { SONG_JOB_OK = 0, SONG_JOB_FULL, SONG_JOB_ROWS, SONG_JOB_QUEUE, SONG_JOB_EMPTY,
        SONG_JOB_NOTES,                     /* Unroll: more notes or points than a region holds */
        SONG_JOB_LONG,                      /* printed, but its pattern was longer than a print holds: cut */
-       SONG_JOB_DIFFERS };                 /* Flatten: the regions differ in what cannot be written in (Program, Conductor) */
+       SONG_JOB_DIFFERS,                   /* Flatten: the regions differ in what cannot be written in (Program, Conductor) */
+       SONG_JOB_LINKED };                  /* an edit that would copy or write a linked region (not yet supported) */
 
 /* The hidden rows any track's regions use, one bit per row. */
 static inline uint64_t song_hid_mask(const song_t *s) {
@@ -220,15 +259,17 @@ static inline uint64_t song_hid_mask(const song_t *s) {
     /* read once and bounded: the save worker calls this against a live song */
     for (int t = 0; t < SONG_TRACKS; t++) {
         const int n = __atomic_load_n(&s->rg_n[t], __ATOMIC_RELAXED);
-        for (int i = 0; i < n && i < SONG_ROWS; i++) m |= 1ull << (s->rg[t][i].row & (SONG_ROWS - 1));
+        for (int i = 0; i < n && i < SONG_ROWS; i++)
+            if (!SONG_RG_LINKED(&s->rg[t][i])) m |= 1ull << (s->rg[t][i].row & (SONG_ROWS - 1));
     }
     return m;
 }
 
-/* The rows track t's regions use. */
+/* The rows track t's regions use (a link uses none). */
 static inline uint64_t song_track_rows(const song_t *s, int t) {
     uint64_t m = 0;
-    for (int i = 0; i < s->rg_n[t] && i < SONG_ROWS; i++) m |= 1ull << (s->rg[t][i].row & (SONG_ROWS - 1));
+    for (int i = 0; i < s->rg_n[t] && i < SONG_ROWS; i++)
+        if (!SONG_RG_LINKED(&s->rg[t][i])) m |= 1ull << (s->rg[t][i].row & (SONG_ROWS - 1));
     return m;
 }
 

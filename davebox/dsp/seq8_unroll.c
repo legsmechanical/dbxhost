@@ -96,7 +96,7 @@ enum { UR_UNROLL = 0, UR_PRINT = 1 };
 static int ur_region(const song_t *s, const song_unroll_t *u) {
     for (int i = 0; i < s->rg_n[u->t]; i++) {
         const song_rg_t *r = &s->rg[u->t][i];
-        if (r->start == u->start && r->row == u->src_row && r->len == u->len && r->off == u->off && r->loop == u->rloop) return i;
+        if (!SONG_RG_LINKED(r) && r->start == u->start && r->row == u->src_row && r->len == u->len && r->off == u->off && r->loop == u->rloop) return i;
     }
     return -1;
 }
@@ -104,7 +104,8 @@ static int ur_region(const song_t *s, const song_unroll_t *u) {
 /* The region playing the row, however it has changed since: its index, or -1
  * (a print follows its region: each region has a row of its own). */
 static int ur_region_row(const song_t *s, const song_unroll_t *u) {
-    for (int i = 0; i < s->rg_n[u->t]; i++) if (s->rg[u->t][i].row == u->src_row) return i;
+    for (int i = 0; i < s->rg_n[u->t]; i++)
+        if (!SONG_RG_LINKED(&s->rg[u->t][i]) && s->rg[u->t][i].row == u->src_row) return i;   /* (a link has no row) */
     return -1;
 }
 

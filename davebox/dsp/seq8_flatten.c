@@ -36,6 +36,7 @@ enum { FLL_COUNT = 0, FLL_GROW, FLL_WRITE };
 /* The slot a region's content is read from: its row, or — a split's right
  * half still waiting for its copy — the row that copy reads. */
 static int fl_src_slot(const song_t *s, int t, int i) {
+    if (SONG_RG_LINKED(&s->rg[t][i])) return SONG_RG_SLOT(&s->rg[t][i]);   /* a link: its Session clip (FL_SETUP refuses it) */
     return song_job_root(s, t, CLIP_HID0 + s->rg[t][i].row);
 }
 
@@ -99,7 +100,7 @@ static uint32_t fl_sig(const seq8_instance_t *inst, int t) {
     for (int i = 0; i < s->rg_n[t]; i++) {
         const song_rg_t *r = &s->rg[t][i];
         const int sc = fl_src_slot(s, t, i);
-        FLH(r->start); FLH(r->len); FLH(r->off); FLH((uint32_t)r->row | (uint32_t)r->loop << 8); FLH(sc);
+        FLH(r->start); FLH(r->len); FLH(r->off); FLH((uint32_t)r->row | (uint32_t)r->loop << 8 | (uint32_t)r->lnk << 16); FLH(sc);
         if (tr->pad_mode == PAD_MODE_DRUM) {
             const drum_clip_t *dc = tr->drum_clips[sc];
             FLH(ur_drum_sig(dc));
@@ -1161,6 +1162,8 @@ static int song_flatten_run(seq8_instance_t *inst, const song_job_t *j) {
     case FL_SETUP: {
         if (tr->pad_mode == PAD_MODE_AUDIO) { fl_abandon(inst, SONG_JOB_EMPTY); return 1; }
         if (!s->rg_n[f->t]) { fl_abandon(inst, SONG_JOB_OK); return 1; }   /* nothing on it */
+        for (int i = 0; i < s->rg_n[f->t]; i++)     /* a link came in after it was asked: it has no copy to walk */
+            if (SONG_RG_LINKED(&s->rg[f->t][i])) { fl_abandon(inst, SONG_JOB_LINKED); return 1; }
         int16_t pb[3];
         if (!fl_agree(inst, f->t, pb)) { fl_abandon(inst, SONG_JOB_DIFFERS); return 1; }
         f->rn = s->rg_n[f->t];
@@ -1429,6 +1432,7 @@ static int song_flatten_run(seq8_instance_t *inst, const song_job_t *j) {
         uint64_t old = 0;
         int playing_old = 0;
         for (int i = 0; i < s->rg_n[t]; i++) {
+            if (SONG_RG_LINKED(&s->rg[t][i])) continue;   /* (never here: FL_SETUP refused it, a change restarts) */
             old |= 1ull << s->rg[t][i].row;
             if (tr->active_clip == CLIP_HID0 + s->rg[t][i].row) playing_old = 1;
         }

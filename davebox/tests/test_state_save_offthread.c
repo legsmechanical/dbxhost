@@ -203,7 +203,7 @@ int main(void) {
         inst->state_dirty = 1;
         n = fetch(h);
         r = ref_serialize(inst);
-        HX_ASSERT(strstr(g_ref, "\"sgv\":2"), "the fixture has a song");
+        HX_ASSERT(strstr(g_ref, "\"sgv\":3"), "the fixture has a song");
         HX_ASSERT(n == r && !memcmp(g_got, g_ref, (size_t)r), "with a song: identical");
         OK("the blob is byte-identical with and without a song, across chunks");
         hx_destroy(h);

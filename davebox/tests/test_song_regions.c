@@ -270,7 +270,7 @@ int main(void) {
     hx_set_param(h, "song_rgloop", "4 0 0");
     hx_set_param(h, "song_loop", "64 80");
     song_save_blob(I, song_blob);
-    HX_ASSERT(strstr(song_blob, "\"sgv\":2") && strstr(song_blob, "\"sgr\""), "the song was not written");
+    HX_ASSERT(strstr(song_blob, "\"sgv\":3") && strstr(song_blob, "\"sgr\""), "the song was not written");
     {
         static char keep[SONG_BLOB_MAX];
         const int row6 = rg(I, 6, 0)->row;
@@ -290,7 +290,7 @@ int main(void) {
     }
 
     /* ---- a load drops overlap and a doubled row ---- */
-    song_load_blob(I, "{\"v\":38,\"sgv\":2,\"sgr\":\"0:0:32:0:1:1;0:16:16:0:1:2;0:40:8:0:1:1\"}");
+    song_load_blob(I, "{\"v\":38,\"sgv\":3,\"sgr\":\"0:0:32:0:1:1:0:0;0:16:16:0:1:2:0:0;0:40:8:0:1:1:0:0\"}");
     HX_ASSERT(rg_n(I, 0) == 1, "an overlapping or doubled region loaded");
 
     /* ---- the file is v38 only while there is song data ---- */
