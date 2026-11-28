@@ -60,6 +60,8 @@ const SR_UNIQUE = 1, SR_BAKED = 2;
 /* Song steps per step button: 1/4 note, 1/2 bar, 1, 2, 4, 8 bars. */
 export const SONG_ZOOMS = [4, 8, 16, 32, 64, 128];
 const ZOOM_NAMES = { 4: '1/4', 8: '1/2', 16: '1 BAR', 32: '2 BARS', 64: '4 BARS', 128: '8 BARS' };
+/* The zoom as a unit, for "JOG: 2-BAR STEPS". */
+const ZOOM_UNITS = { 4: '1/4-NOTE', 8: '1/2-BAR', 16: '1-BAR', 32: '2-BAR', 64: '4-BAR', 128: '8-BAR' };
 /* How long after a local edit a digest is not believed: it may have been read
  * before the write landed, and would put the old song back for a frame. */
 const SONG_ECHO_MS = 250;
@@ -136,17 +138,18 @@ function readJobs(jobs, err, seq) {
     const f = linkInFlight;
     linkInFlight = null;
     if (err) {
-        /* a refused edit (no link was waiting): say which, and read the song
-         * again — the screen showed the edit as done */
-        const e = !f && lastEdit && nowMs() - lastEdit.ms < LINK_ANSWER_MS ? lastEdit.title : 'CAN NOT ASSIGN';
-        showActionPopup(e, JOB_REASONS[err] || 'REFUSED');
+        /* a refused edit says which; either way the song is read again (the
+         * screen showed the write as done) */
+        showActionPopup(f && f.edit ? f.edit : 'CAN NOT ASSIGN', JOB_REASONS[err] || 'REFUSED');
         m.rev = -1;
         if (f && f.hold && f.hold === S.songHeld) {
             for (const [t, row, prev] of f.undo) if (f.hold.assigned[t] === row) f.hold.assigned[t] = prev;
             S.screenDirty = true;
         }
     }
-    S.songEditMs = -1e9;             /* the engine has moved on: believe the next digest */
+    /* the engine has done this write: believe the next digest — unless
+     * something was written after it, whose echo is still on its way */
+    if (f && f.wseq === writeSeq) S.songEditMs = -1e9;
     songFlush();
 }
 
@@ -248,16 +251,22 @@ function readPosition(get) {
     }
 }
 
+let writeSeq = 0;                  /* every song write that leaves, in order */
 function songWrite(key, val) {
     S.songEditMs = nowMs();
+    writeSeq++;
     host_module_set_param(key, String(val));
 }
-/* An edit of the regions the DSP may refuse (job_err): its refusal says so
- * under this title. */
-let lastEdit = null;
+/* An edit of the regions (song_len, song_clr, song_ins, song_rm): queued with
+ * the links, one a poll, each waiting for the answer to the one before (the
+ * engine answers every edit at once), so two edits in one tick never
+ * coalesce and a refusal is known to be its own — said under `title`. */
 function songEdit(title, key, val) {
-    lastEdit = { title, ms: nowMs() };
-    songWrite(key, val);
+    linkWrite(key, val, { edit: title });
+}
+/* An edit not answered yet (queued or in flight). */
+function editPending() {
+    return !!(linkInFlight && linkInFlight.edit) || linkQ.some((e) => e.flight && e.flight.edit);
 }
 
 /* The link keys go out through a queue, one per poll, and a link waits for
@@ -283,7 +292,8 @@ export function songFlush() {
     const e = linkQ.shift();
     linkSentTick = S.tickCount;
     S.songEditMs = nowMs();
-    if (e.flight) { linkInFlight = e.flight; linkInFlight.ms = nowMs(); }
+    writeSeq++;
+    if (e.flight) { linkInFlight = e.flight; linkInFlight.ms = nowMs(); linkInFlight.wseq = writeSeq; }
     host_module_set_param(e.key, e.val);
 }
 /* A project switch: whatever was queued belonged to the last one. */
@@ -471,10 +481,10 @@ export function songModalUp() {
     return !!(S.songMenu || S.songConfirm || S.songDlg);
 }
 /* A jog click the song world takes (the bank map must not arm on it): a
- * menu or dialog, or a held region's menu. */
+ * menu or dialog, or anything while a step or Loop is held (the held
+ * region's menu takes it; otherwise it is swallowed, see songOnCC). */
 export function songOwnsClick() {
-    const h = S.songHeld;
-    return songModalUp() || !!(S.songView && h && h.menu && !holdAssigned(h));
+    return songModalUp() || !!(S.songView && (S.songHeld || S.songLoopHold));
 }
 
 const MENU_MAIN = ['follow', 'clear'];
@@ -636,7 +646,7 @@ function drawRegionMenu(i, sel) {
 function drawEditDialog(g) {
     clear_screen();
     if (g.kind === 'insert') {
-        drawKitPrompt('INSERT AT ' + posText(g.at), [songLenText(g.n), 'JOG: ' + ZOOM_NAMES[g.z] + ' STEPS (THE ZOOM)'],
+        drawKitPrompt('INSERT AT ' + posText(g.at), [songLenText(g.n), 'JOG: ' + ZOOM_UNITS[g.z] + ' STEPS'],
                       [['CLICK', 'INSERT'], ['BACK', 'CANCEL']]);
         return;
     }
@@ -701,15 +711,22 @@ function resize(k) {
         w.len = len;
         mirrorLen();
     }
+    /* cut short before the held step: the menu was that region's, and its
+     * Insert would land in the gap */
+    if (h.menu && h.pos >= w.start + len) h.menu = null;
     showActionPopup(cut ? 'LENGTH TO NEXT' : 'LENGTH', songLenText(len));
     edited();
 }
 
 /* Delete region i: at once when nothing follows it, else ask about the gap. */
 function startDelete(i) {
+    /* whether a region follows is the DSP's answer while an edit is on its
+     * way (that edit may yet be refused): a Delete meanwhile — two steps of
+     * one chord — is not taken */
+    if (editPending()) return;
     const m = S.song, w = m.sr[i], name = regionLabel(w, i);
     if (i + 1 < m.sr.length) {
-        S.songDlg = { kind: 'gap', sel: 0, start: w.start, len: w.len, name };
+        S.songDlg = { kind: 'gap', sel: 0, start: w.start, name };
         edited();
         return;
     }
@@ -754,6 +771,7 @@ function regionDo() {
     if (i < 0) return;
     const row = REGION_ROWS[h.menu.sel].id;
     S.songHeld = null;                     /* (its release is still swallowed: songStepsDown) */
+    if (h.linked) linkWrite('song_link_done', '');
     if (row === 'insert') openInsert(h.pos);
     else startDelete(i);
     edited();
@@ -763,7 +781,7 @@ function regionDo() {
  * region, nothing else done with it. */
 function holdTick() {
     const h = S.songHeld;
-    if (!h || h.menu || h.used || holdAssigned(h) || songModalUp()) return;
+    if (!h || h.menu || h.used || holdAssigned(h) || songModalUp() || S.songLoopHold) return;
     if (nowMs() - h.t0 < STEP_HOLD_MS || heldRegion(h) < 0) return;
     h.menu = { sel: 0 };
     S.screenDirty = true;
@@ -789,8 +807,15 @@ function dlgCC(d1, d2) {
         S.songDlg = null;
         if (g.kind === 'insert') doInsert(g);
         else {
-            deleteRegion(g.start, g.len, g.sel === 0);
-            showActionPopup('DELETED', g.sel === 0 ? 'GAP CLOSED' : g.name);
+            /* the region as the song holds it now (an earlier edit may have
+             * been refused and the song read again), never as it was when
+             * the prompt opened */
+            const w = S.song.sr.find((x) => x.start === g.start);
+            if (!w) showActionPopup('NOT DELETED', 'REGION MOVED');
+            else {
+                deleteRegion(w.start, w.len, g.sel === 0);
+                showActionPopup('DELETED', g.sel === 0 ? 'GAP CLOSED' : g.name);
+            }
         }
         edited();
     }
@@ -985,7 +1010,7 @@ export function songOnCC(d1, d2) {
     }
     /* the held region's menu: jog chooses, click does it */
     const h = S.songHeld;
-    if (h && h.menu && !holdAssigned(h)) {
+    if (h && h.menu && !holdAssigned(h) && !S.songLoopHold) {
         if (d1 === MoveMainKnob) {
             const d = decodeDelta(d2);
             if (d) { h.menu.sel = Math.max(0, Math.min(REGION_ROWS.length - 1, h.menu.sel + (d > 0 ? 1 : -1))); S.screenDirty = true; }

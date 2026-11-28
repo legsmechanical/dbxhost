@@ -5,7 +5,7 @@
  * Delete, deletes (asking about the gap when a region follows); Insert...
  * takes a length on the jog in zoom steps and outlives the step. The keys
  * written, the mirror kept ahead of the DSP, and the screens drawn. */
-import { rig, bootSong, step, assert, finish, SHIFT, DELETE, JOG, JOG_TURN, BACK } from './_song_rig.mjs';
+import { rig, bootSong, step, assert, finish, SHIFT, DELETE, JOG, JOG_TURN, BACK, LOOP } from './_song_rig.mjs';
 
 async function main() {
 const r = await bootSong();
@@ -16,11 +16,19 @@ const digest = (lenSteps, o) => {
     o = o || {};
     rig.dsp.song_digest = [rev, lenSteps, o.loopSet ? 1 : 0, o.loopOn ? 1 : 0, o.a || 0, o.b || 0, 0, o.err || 0, seq].join(' ') + '|';
 };
+/* The DSP answers every link and every edit at once (job_seq + 1, job_err):
+ * queue refusals in `refuse`; with `defer` set the answers wait for answer(). */
+const ANSWERED = /^song_(link|link_row|len|clr|ins|rm)$/;
+const refuse = [], waiting = [];
+let defer = false, dLen = 96;
+const answer = () => { const err = waiting.shift(); seq++; digest(dLen, { err }); };
 {
     const base = globalThis.host_module_set_param;
     globalThis.host_module_set_param = (k, v) => {
         base(k, v);
-        if (k === 'song_link' || k === 'song_link_row') { seq++; digest(96); }   /* links answer at once */
+        if (!ANSWERED.test(k)) return;
+        waiting.push(refuse.length ? refuse.shift() : 0);
+        if (!defer) answer();
     };
 }
 const regions = (l) => {
@@ -104,10 +112,128 @@ step('⭐⭐ Close the gap: song_rm over the region, the rest pulled left (the l
 });
 
 step('⭐ the edit outlives a digest read before it landed (the echo guard)', () => {
+    reset();
+    defer = true;
+    cc(DELETE, 127); stepDown(5); stepUp(5); cc(DELETE, 0); tick();   /* S2, the last: at once, unanswered */
+    assert(srText() === '0+32', 'setup ' + srText());
     rev++; digest(96); tick(12);                    /* a new rev, still the old song, inside the guard */
-    assert(srText() === '32+32', 'the old song came back for a frame: ' + srText());
+    assert(srText() === '0+32', 'the old song came back for a frame: ' + srText());
+    defer = false; while (waiting.length) answer();
     reset();
     assert(srText() === '0+32 64+32', 'setup');
+});
+
+step('⭐⭐ a link answered after a later write keeps that write\'s echo guard (the loop)', () => {
+    defer = true;
+    stepDown(8); note(padFor(0, 0), 100); note(padFor(0, 0), 0); stepUp(8);   /* a link, unanswered */
+    cc(LOOP, 127); stepDown(0); stepUp(0); stepDown(1); stepUp(1); cc(LOOP, 0); tick();
+    assert(S.song.loopSet && S.song.loopA === 0 && S.song.loopB === 32, 'setup: the loop');
+    answer();                                        /* the link's answer, before the loop's echo */
+    rev++; digest(96); tick(8);                      /* a digest from before the loop landed */
+    assert(S.song.loopSet && S.song.loopB === 32, 'the answered link lifted the loop\'s echo guard');
+    defer = false; while (waiting.length) answer();
+    tick(24);
+    cc(DELETE, 127); cc(LOOP, 127); cc(LOOP, 0); cc(DELETE, 0); tick();
+    reset();
+});
+
+step('⭐⭐ a link in flight, then a resize: the resize waits its turn, and its mirror holds', () => {
+    defer = true;
+    stepDown(8); note(padFor(0, 0), 100); note(padFor(0, 0), 0); stepUp(8);   /* a link, unanswered */
+    stepDown(0); stepDown(2); stepUp(2); stepUp(0);                          /* resize S1 to 3 bars */
+    assert(srText().startsWith('0+48'), 'setup ' + srText());
+    let k = keys();
+    assert(JSON.stringify(k) === JSON.stringify(['song_link=128 0 0']), 'the resize overtook the link: ' + JSON.stringify(k));
+    answer(); tick(8);
+    rev++; digest(96); tick(8);                      /* the old song, read before the resize landed */
+    assert(srText().startsWith('0+48'), 'the resize was undone by a stale digest: ' + srText());
+    defer = false; while (waiting.length) answer();
+    tick(24);
+    k = keys();
+    assert(JSON.stringify(k) === JSON.stringify(['song_link_done=', 'song_len=0 48']), 'order ' + JSON.stringify(k));
+    reset();
+});
+
+step('⭐⭐ a refused edit under a link in flight: its own title, and the link\'s clip stays', () => {
+    defer = true;
+    S.actionPopupLines = [];
+    stepDown(0); note(padFor(3, 2), 100); note(padFor(3, 2), 0);             /* a link into S1, unanswered */
+    stepDown(2); stepUp(2);                                                   /* a resize, queued behind it */
+    answer(); tick(8);                                                        /* the link: accepted */
+    assert(waiting.length === 1, 'setup: the resize went out after the answer: ' + waiting.length);
+    waiting[0] = 2;                                                           /* the resize: refused */
+    answer(); tick(8);
+    assert(S.actionPopupLines[0] === 'CAN NOT RESIZE', 'the refusal is not the resize\'s: ' + JSON.stringify(S.actionPopupLines));
+    const l = list();
+    assert(l && l.rows[0].label === 'T4  Clip C', 'the refusal took the link\'s clip back: ' + JSON.stringify(l && l.rows));
+    defer = false;
+    stepUp(0); tick(24);
+    reset();
+});
+
+step('⭐⭐ Loop pressed over the region menu: jog and click are not the hidden menu\'s', () => {
+    stepDown(0); tick(HOLD);
+    assert(list() && labels() === 'Insert...,Delete', 'setup: the menu');
+    cc(LOOP, 127); tick();
+    jog(1); click();
+    assert(!S.songDlg && S.songHeld && S.songHeld.menu.sel === 0, 'the hidden menu moved or acted: ' + JSON.stringify(S.songHeld && S.songHeld.menu));
+    cc(LOOP, 0); tick();
+    stepUp(0);
+    assert(!keys().filter((x) => !/^song_loop/.test(x)).length, 'wrote');
+    reset();
+});
+
+step('⭐ the menu does not come up while Loop is held over a step', () => {
+    cc(LOOP, 127); stepDown(0); tick(HOLD);
+    assert(!S.songHeld || !S.songHeld.menu, 'the menu came up under a Loop hold');
+    stepUp(0); cc(LOOP, 0); tick();
+    cc(DELETE, 127); cc(LOOP, 127); cc(LOOP, 0); cc(DELETE, 0); tick();
+    reset();
+});
+
+step('⭐⭐ the gap prompt deletes the region as the song holds it at the click, or nothing if it is gone', () => {
+    cc(DELETE, 127); stepDown(0); stepUp(0); cc(DELETE, 0); tick();
+    assert(S.songDlg && S.songDlg.kind === 'gap', 'setup: the prompt');
+    regions([[1, 0, 16, 0, 7, [0, 0, 0, N, N, N, N, N]], [2, 64, 32, 0, 3, [1, 1, N, N, N, N, N, N]]]);
+    rev++; digest(96); settle();                     /* the song read again under the prompt */
+    click();
+    assert(JSON.stringify(keys()) === JSON.stringify(['song_rm=-1 0 16']), 'closed the wrong span');
+    reset();
+    cc(DELETE, 127); stepDown(0); stepUp(0); cc(DELETE, 0); tick();
+    regions([[2, 64, 32, 0, 3, [1, 1, N, N, N, N, N, N]]]); rev++; digest(96); settle();
+    click();
+    assert(!S.songDlg && !keys().length, 'deleted a region that is gone');
+    assert(S.actionPopupLines[0] === 'NOT DELETED', JSON.stringify(S.actionPopupLines));
+    reset();
+});
+
+step('⭐⭐ Delete + two steps in one tick: one edit at a time, the second not taken blind', () => {
+    defer = true;
+    cc(DELETE, 127); stepDown(5); stepDown(0); stepUp(5); stepUp(0); cc(DELETE, 0); tick();
+    assert(!S.songDlg, 'a prompt from a song that may not be');
+    let k = keys();
+    assert(JSON.stringify(k) === JSON.stringify(['song_clr=-1 64 96']), 'keys ' + JSON.stringify(k));
+    assert(srText() === '0+32', 'S1 went too: ' + srText());
+    defer = false; while (waiting.length) answer();
+    tick(4);
+    /* answered: a Delete now asks nothing (S1 is the last) and goes */
+    cc(DELETE, 127); stepDown(0); stepUp(0); cc(DELETE, 0); tick();
+    k = keys();
+    assert(JSON.stringify(k) === JSON.stringify(['song_clr=-1 0 32']), 'keys ' + JSON.stringify(k));
+    reset();
+});
+
+step('⭐⭐ the menu goes when a resize leaves the held step outside its region', () => {
+    regions([[1, 0, 64, 0, 7, [0, 0, 0, N, N, N, N, N]]]); rev++; digest(64); settle();
+    stepDown(3); tick(HOLD);
+    assert(list(), 'setup: the menu');
+    stepDown(0); stepUp(0);                          /* the region becomes [0,16) */
+    assert(JSON.stringify(keys()) === JSON.stringify(['song_len=0 16']), 'setup: resized');
+    assert(!S.songHeld.menu, 'the menu outlived its region');
+    click();
+    assert(!S.songDlg && !keys().length, 'Insert landed in the gap');
+    stepUp(3);
+    reset();
 });
 
 step('⭐ closing the gap over a loop inside the region clears the loop (as the engine does)', () => {
@@ -191,7 +317,7 @@ step('⭐⭐ Insert...: a length on the jog in zoom steps, outliving the step; c
     stepUp(1);
     assert(S.songDlg && S.songDlg.kind === 'insert', 'no insert dialog');
     let p = prompt();
-    assert(p.title === 'INSERT AT BAR 2' && p.lines[0] === '1 BAR' && p.lines[1] === 'JOG: 1 BAR STEPS (THE ZOOM)', JSON.stringify(p));
+    assert(p.title === 'INSERT AT BAR 2' && p.lines[0] === '1 BAR' && p.lines[1] === 'JOG: 1-BAR STEPS', JSON.stringify(p));
     assert(JSON.stringify(p.hints) === JSON.stringify([['CLICK', 'INSERT'], ['BACK', 'CANCEL']]), JSON.stringify(p.hints));
     jog(2);
     assert(prompt().lines[0] === '3 BARS', prompt().lines[0]);
@@ -211,7 +337,7 @@ step('⭐ Insert... at 1/4 note: beat-precise, one beat a jog step; Back cancels
     S.songZoom = 4; tick();
     stepDown(1); tick(HOLD); click(); stepUp(1);
     const p = prompt();
-    assert(p.title === 'INSERT AT BAR 1.2' && p.lines[0] === '1 BEAT' && p.lines[1] === 'JOG: 1/4 STEPS (THE ZOOM)', JSON.stringify(p));
+    assert(p.title === 'INSERT AT BAR 1.2' && p.lines[0] === '1 BEAT' && p.lines[1] === 'JOG: 1/4-NOTE STEPS', JSON.stringify(p));
     jog(1);
     assert(prompt().lines[0] === '2 BEATS', prompt().lines[0]);
     cc(SHIFT, 127); tick();
@@ -224,9 +350,8 @@ step('⭐ Insert... at 1/4 note: beat-precise, one beat a jog step; Back cancels
 
 step('⭐⭐ a refused edit says which, and the song is read again', () => {
     S.actionPopupLines = [];
+    refuse.push(1);                                  /* the DSP refuses it; the song as it was */
     stepDown(1); tick(HOLD); click(); stepUp(1); click();
-    assert(srText() === '0+16 32+16 80+32', 'setup: the insert shown: ' + srText());
-    seq++; digest(96, { err: 1 });                   /* the DSP refused it; the song as it was */
     tick(2);
     assert(S.actionPopupLines.join('|') === 'CAN NOT INSERT|SONG FULL', JSON.stringify(S.actionPopupLines));
     settle();
