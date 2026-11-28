@@ -1,0 +1,216 @@
+/* tests/test_song_linked_play.c — linked regions play their Session clip, at
+ * exact ticks: the right slot, looping to fill the region, its phase counted
+ * from the region's start (not the bar); two adjacent regions linking the
+ * same slot never relaunch it (no second program change), a different slot
+ * does; an edit elsewhere does not relaunch it; an edit to the Session clip is
+ * heard at once (it IS the clip); an emptied slot plays silence with nothing
+ * stuck; and the song stopping or running out hands the track back to the
+ * Session clip it was on, stopped. */
+#include "song_test_util.h"
+
+#define ST(n) ((uint32_t)(n) * TICKS_PER_STEP)
+
+static void stop(hx_t *h) {
+    hx_set_param(h, "transport", "stop");
+    song_flush(h);
+    HX_ASSERT(!song_hung(), "a note hung after stop");
+}
+static void link1(hx_t *h, int start, int t, int c) {
+    char v[48];
+    snprintf(v, sizeof v, "%d %d %d", start, t, c);
+    hx_set_param(h, "song_link", v);
+    hx_set_param(h, "song_link_done", "");
+}
+/* program changes on track t's channel since event `from` */
+static int pcs_since(int from) {
+    int n = 0;
+    for (int e = from; e < hx_stub_event_count(); e++) {
+        const hx_midi_event *ev = hx_stub_event(e);
+        if (ev->kind != HX_PARAM_SET && (ev->bytes[1] & 0xF0) == 0xC0) n++;
+    }
+    return n;
+}
+
+int main(void) {
+    hx_t *h = hx_create(NULL);
+    seq8_instance_t *I = (seq8_instance_t *)h->inst;
+    HX_NO_LEAD(h);
+
+    /* track 1 clip 0: 60 on 0, 62 on 8 (1 bar). clip 2: 64 on 0.
+     * track 2 clip 0: 70 on 0, 2 bars. */
+    song_note(h, 1, 0, 0, 60); song_note(h, 1, 0, 8, 62);
+    song_note(h, 1, 2, 0, 64);
+    song_note(h, 2, 0, 0, 70);
+    hx_set_param(h, "t2_c0_length", "32");
+
+    /* ---- a 2-bar region: track 1's 1-bar clip loops to fill it ---- */
+    hx_set_param(h, "song_link", "0 1 0");
+    hx_set_param(h, "song_link", "0 2 0");
+    hx_set_param(h, "song_link_done", "");
+    HX_ASSERT(I->song.sr_n == 1 && I->song.sr[0].len == 32, "setup: one 2-bar region");
+    song_cap_reset(h);
+    song_play_from(h, 0);
+    song_run_to(h, 2 * SONG_BAR - 1);
+    { const song_on_t w[] = {{0, 60}, {0, 70}, {ST(8), 62}, {ST(16), 60}, {ST(24), 62}};
+      int ok = song_on_n == 5;
+      /* the two at tick 0 in either order */
+      for (int i = 2; i < 5 && ok; i++) ok = song_ons[i].tick == w[i].tick && song_ons[i].note == w[i].note;
+      ok = ok && song_ons[0].tick == 0 && song_ons[1].tick == 0 && song_ons[0].note + song_ons[1].note == 130;
+      HX_ASSERT(ok, "a linked clip loops to fill its region");
+      HX_ASSERT(I->tracks[1].active_clip == 0, "the track plays the Session clip itself"); }
+    stop(h);
+
+    /* ---- the right slot; the phase counts from the region's start ---- */
+    hx_set_param(h, "song_clear", "");
+    link1(h, 4, 1, 0);                                 /* [4, 20): off the bar */
+    link1(h, 20, 1, 2);                                /* [20, 36): slot 2 */
+    song_cap_reset(h);
+    song_play_from(h, 0);
+    song_run_to(h, ST(36) - 1);
+    { const song_on_t w[] = {{ST(4), 60}, {ST(12), 62}, {ST(20), 64}};
+      song_expect(w, 3, "phase from the region's start, then slot 2"); }
+    stop(h);
+    /* starting inside the region: the clip is where the region puts it */
+    song_cap_reset(h);
+    song_play_from(h, 12);
+    { const uint32_t t0 = song_now(h);
+      song_run_to(h, t0 + ST(8) - 1);
+      HX_ASSERT(song_on_n == 1 && song_ons[0].note == 62 && song_ons[0].tick == t0,
+                "started 8 steps into a region: its step-8 note first"); }
+    stop(h);
+
+    /* ---- adjacent regions on the same slot: no relaunch; another slot relaunches ---- */
+    hx_set_param(h, "song_clear", "");
+    hx_set_param(h, "t1_c0_program", "5");
+    hx_set_param(h, "t1_c2_program", "6");
+    link1(h, 0, 1, 0);                                 /* [0, 16) */
+    link1(h, 16, 1, 0);                                /* [16, 32): the same slot */
+    link1(h, 32, 1, 2);                                /* [32, 48): another */
+    HX_ASSERT(I->song.sr_n == 3 && I->song.rg_n[1] == 3, "setup: three regions");
+    song_cap_reset(h);
+    {
+        const int from = hx_stub_event_count();
+        song_play_from(h, 0);
+        song_run_to(h, ST(4));
+        const int at_start = pcs_since(from);
+        const uint32_t origin = I->tracks[1].song_origin;
+        HX_ASSERT(at_start == 1, "the first region's launch sends its program once");
+        song_run_to(h, ST(31));
+        HX_ASSERT(pcs_since(from) == 1, "the same slot carrying on was relaunched (program resent)");
+        HX_ASSERT(I->tracks[1].song_origin == origin, "the same slot carrying on was re-anchored");
+        HX_ASSERT(I->song.cur[1] == 1, "the playing region is the second");
+        song_run_to(h, ST(40));
+        HX_ASSERT(pcs_since(from) == 2, "another slot was not launched");
+        const song_on_t w[] = {{0, 60}, {ST(8), 62}, {ST(16), 60}, {ST(24), 62}, {ST(32), 64}};
+        song_expect(w, 5, "two regions on one slot play straight through");
+    }
+    stop(h);
+
+    /* ---- an edit elsewhere does not relaunch; a Session edit is heard at once ---- */
+    hx_set_param(h, "song_clear", "");
+    link1(h, 0, 1, 0);
+    hx_set_param(h, "song_rglen", "1 0 64");          /* a free (per-track) link, 4 bars */
+    HX_ASSERT(I->song.rg[1][0].len == 64 && I->song.rg[1][0].id == 0, "setup: a 4-bar link off the table");
+    song_note(h, 3, 0, 0, 80);
+    song_cap_reset(h);
+    {
+        const int from = hx_stub_event_count();
+        song_play_from(h, 0);
+        song_run_to(h, ST(6));
+        link1(h, 32, 3, 0);                            /* another track, ahead */
+        song_note(h, 1, 0, 12, 65);                    /* the Session clip itself */
+        song_run_to(h, ST(30));
+        HX_ASSERT(pcs_since(from) == 1, "an edit elsewhere relaunched the linked track");
+        int n65 = 0, first65 = -1;
+        for (int i = 0; i < song_on_n; i++) if (song_ons[i].note == 65) { n65++; if (first65 < 0) first65 = (int)song_ons[i].tick; }
+        HX_ASSERT(n65 == 2 && first65 == (int)ST(12), "a Session edit was not heard at once");
+    }
+    stop(h);
+    song_note(h, 1, 0, 12, 65);                        /* (toggled back off) */
+
+    /* ---- an emptied slot plays silence, nothing stuck ---- */
+    hx_set_param(h, "song_clear", "");
+    song_note(h, 1, 4, 0, 72);
+    hx_set_param(h, "t1_c4_step_0_gate", "200");      /* a long note, sounding when the slot empties */
+    link1(h, 0, 1, 4);
+    hx_set_param(h, "song_rglen", "1 0 64");
+    song_cap_reset(h);
+    song_play_from(h, 0);
+    song_run_to(h, ST(2));
+    HX_ASSERT(song_held[72] == 1, "setup: the linked note sounds");
+    hx_set_param(h, "t1_c4_clear", "");
+    song_run_to(h, ST(4));
+    /* what was sounding ends at its own gate (as clearing a Session clip
+     * playing by hand does), never later */
+    song_run_to(h, ST(10));
+    HX_ASSERT(song_held[72] == 0, "emptying the slot left its note stuck");
+    { const int n = song_on_n;
+      song_run_to(h, ST(60));
+      HX_ASSERT(song_on_n == n, "an emptied slot played");
+      HX_ASSERT(I->playing && I->song.run == SONG_RUNNING, "the song stopped on an emptied slot"); }
+    stop(h);
+    /* ...and a song started on it is silent too */
+    song_cap_reset(h);
+    song_play_from(h, 0);
+    song_run_to(h, ST(32));
+    HX_ASSERT(song_on_n == 0 && !song_hung(), "a song on an emptied slot played");
+    stop(h);
+
+    /* ---- the song stopping hands the track back, stopped ---- */
+    hx_set_param(h, "song_clear", "");
+    I->tracks[1].active_clip = 3;
+    link1(h, 0, 1, 2);
+    hx_set_param(h, "song_rglen", "1 0 64");
+    song_play_from(h, 0);
+    song_run_to(h, song_now(h) + ST(4));
+    HX_ASSERT(I->tracks[1].active_clip == 2 && I->tracks[1].clip_playing, "setup: the track plays the linked slot");
+    stop(h);
+    HX_ASSERT(I->tracks[1].active_clip == 3 && !I->tracks[1].clip_playing && !I->tracks[1].will_relaunch,
+              "after the song stopped the track was left on the linked slot");
+    /* playing again while the song runs keeps the clip the track came from */
+    song_play_from(h, 0);
+    song_run_to(h, song_now(h) + ST(4));
+    song_play_from(h, 0);
+    song_run_to(h, song_now(h) + ST(4));
+    stop(h);
+    HX_ASSERT(I->tracks[1].active_clip == 3, "a second Play while on the link lost the track's own clip");
+    /* the song running out by itself does the same */
+    hx_set_param(h, "song_clear", "");
+    I->tracks[1].active_clip = 3;
+    link1(h, 0, 1, 2);
+    song_play_from(h, 0);
+    { int guard = 4000; while (I->playing && guard--) hx_render(h, 1); }
+    song_flush(h);
+    HX_ASSERT(!I->playing && I->tracks[1].active_clip == 3 && !I->tracks[1].clip_playing && !I->tracks[1].will_relaunch,
+              "after the song's end the track was left on the linked slot");
+    /* a hand launch takes the track off the song: it keeps its own clip after */
+    hx_set_param(h, "song_clear", "");
+    I->tracks[1].active_clip = 3;
+    link1(h, 0, 1, 2);
+    hx_set_param(h, "song_rglen", "1 0 64");
+    song_play_from(h, 0);
+    song_run_to(h, song_now(h) + ST(4));
+    hx_set_param(h, "t1_launch_clip", "0");
+    song_run_to(h, song_now(h) + SONG_BAR + ST(4));
+    HX_ASSERT(I->song.off == (1u << 1) && I->tracks[1].active_clip == 0, "setup: the hand launch took track 1");
+    stop(h);
+    HX_ASSERT(I->tracks[1].active_clip == 0, "a hand-launched track was sent back to the clip before the song");
+
+    /* ---- a copy (hidden row) region still plays as before beside a link ---- */
+    hx_set_param(h, "song_clear", "");
+    link1(h, 0, 1, 0);
+    song_put(h, 2, 0, 0, 16, 1);
+    HX_ASSERT(I->song.rg_n[2] == 1 && !SONG_RG_LINKED(&I->song.rg[2][0]), "setup: a copy on track 2");
+    song_cap_reset(h);
+    song_play_from(h, 0);
+    song_run_to(h, SONG_BAR - 1);
+    HX_ASSERT(I->tracks[2].active_clip >= CLIP_HID0 && I->tracks[1].active_clip == 0, "each plays its own kind");
+    { int n60 = 0, n70 = 0;
+      for (int i = 0; i < song_on_n; i++) { n60 += song_ons[i].note == 60; n70 += song_ons[i].note == 70; }
+      HX_ASSERT(n60 == 1 && n70 == 1, "a link and a copy side by side"); }
+    stop(h);
+
+    hx_destroy(h);
+    printf("PASS: linked regions play their Session clips\n");
+    return 0;
+}

@@ -214,6 +214,8 @@ typedef struct {
     uint8_t        cur_row[SONG_TRACKS];          /* ...its row (a copy) or slot + 1 (cur_lnk, a link) */
     uint8_t        cur_lnk[SONG_TRACKS];          /*    and start: an edit elsewhere keeps it */
     uint32_t       cur_start[SONG_TRACKS];        /*    playing without a relaunch (song_recur) */
+    uint8_t        lnk_on;                        /* tracks the song put on a linked Session clip (bit t):
+                                                   * song_release_tracks takes them back to prev_clip */
     uint32_t       prev_pos;                      /* the step the last song_tick played (loop crossing) */
     uint32_t       stop_at[SONG_TRACKS];          /* a play-once region's content ends on this master
                                                    * tick (stop_mask bit t): stopped on the tick, not

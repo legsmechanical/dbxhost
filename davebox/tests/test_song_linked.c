@@ -256,6 +256,20 @@ int main(void) {
         HX_ASSERT(s->rg_n[5] == 3 && __builtin_popcountll(song_track_rows(s, 5)) == 2, "a copy's split");
     }
 
+    /* ---- a link arriving while a Flatten waits: the Flatten refuses, the link stays ---- */
+    {
+        song_note(h, 6, 0, 0, 71);
+        song_put(h, 6, 0, 1200, 16, 1);
+        HX_ASSERT(s->rg_n[6] == 1 && !SONG_RG_LINKED(&s->rg[6][0]), "setup: a copy on track 6");
+        hx_set_param(h, "song_flatten", "6");
+        HX_ASSERT(jobs(I) == 1, "setup: the Flatten is queued");
+        link1(h, 1300, 6, 0);                          /* before the Flatten has run a block */
+        for (int k = 0; k < 4000 && (jobs(I) || s->fl.busy); k++) hx_render(h, 1);
+        HX_ASSERT(s->job_err == SONG_JOB_LINKED, "a Flatten walked a link");
+        const int i = rg_at(I, 6, 1300);
+        HX_ASSERT(s->rg_n[6] == 2 && i >= 0 && SONG_RG_LINKED(&s->rg[6][i]), "the Flatten swallowed the link");
+    }
+
     /* ---- capacity: a full track, then a full table, refuse whole ---- */
     {
         hx_set_param(h, "song_clear", "");

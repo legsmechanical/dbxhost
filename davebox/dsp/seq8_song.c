@@ -902,6 +902,22 @@ static void song_ms_note(seq8_instance_t *inst, int t, int kind, int val) {
 
 /* ---- playback ---------------------------------------------------------- */
 
+/* Does region i of track t carry straight on from the one playing? Two
+ * adjacent links to the SAME Session slot, the second starting exactly where
+ * the first ends: the clip plays on through the boundary as it is, with no
+ * relaunch (a relaunch resends its program change and restarts its Iter and
+ * lanes). The clip keeps the phase it had, so playing through the boundary
+ * can differ from starting the song inside the second region (which anchors
+ * at that region's start) when the first region is not a whole number of
+ * clip passes: carrying on was chosen, as a hand would hear it. */
+static int song_continues(const song_t *s, int t, int i) {
+    const int c = s->cur[t];
+    if (i < 0 || c == SONG_RG_NONE || i != c + 1 || i >= s->rg_n[t]) return 0;
+    const song_rg_t *a = &s->rg[t][c], *b = &s->rg[t][i];
+    return SONG_RG_LINKED(a) && SONG_RG_LINKED(b) && a->lnk == b->lnk && s->cur_lnk[t] == a->lnk
+           && s->cur_start[t] == a->start && song_rg_end(a) == b->start;
+}
+
 /* Track t to what the song holds at pos, from this tick. ring_over: the song
  * got here by itself, so what is sounding finishes its gate. */
 static void song_place_track(seq8_instance_t *inst, int t, uint32_t pos, int ring_over) {
@@ -927,12 +943,16 @@ static void song_place_track(seq8_instance_t *inst, int t, uint32_t pos, int rin
         return;
     }
     if (SONG_RG_LINKED(&s->rg[t][i])) {
-        /* a link: silent until linked playback (it has no row to play) */
+        /* a link plays the Session clip itself, looping to fill the region,
+         * its phase counted from the region's start (Iter, direction and
+         * lanes restart there) */
+        const song_rg_t *r = &s->rg[t][i];
+        const uint32_t el = (r->off + (pos - r->start)) * (uint32_t)TICKS_PER_STEP;
         s->cur_row[t] = SONG_RG_NONE;
-        s->cur_lnk[t] = s->rg[t][i].lnk;
-        s->cur_start[t] = s->rg[t][i].start;
-        tr->clip_playing = 0;
-        tr->will_relaunch = 0;
+        s->cur_lnk[t] = r->lnk;
+        s->cur_start[t] = r->start;
+        s->lnk_on |= (uint8_t)(1u << t);
+        track_launch_at(inst, t, SONG_RG_SLOT(r), el);
         return;
     }
     {
@@ -942,6 +962,7 @@ static void song_place_track(seq8_instance_t *inst, int t, uint32_t pos, int rin
         s->cur_row[t] = r->row;
         s->cur_lnk[t] = 0;
         s->cur_start[t] = r->start;
+        s->lnk_on &= (uint8_t)~(1u << t);
         if (!r->loop && el >= song_content_ticks(tr, c)) {
             s->done |= (uint8_t)(1u << t);
             tr->clip_playing = 0;
@@ -1015,7 +1036,8 @@ static void song_release_tracks(seq8_instance_t *inst) {
     song_t *s = &inst->song;
     for (int t = 0; t < NUM_TRACKS; t++) {
         seq8_track_t *tr = &inst->tracks[t];
-        if (tr->active_clip < CLIP_HID0) continue;
+        /* on a region's copy, or on the Session clip a link put it on */
+        if (tr->active_clip < CLIP_HID0 && !((s->lnk_on >> t) & 1u)) continue;
         pa_switch_track(inst, t, (int)tr->active_clip, s->prev_clip[t] < NUM_CLIPS ? s->prev_clip[t] : 0);
         tr->active_clip = s->prev_clip[t] < NUM_CLIPS ? s->prev_clip[t] : 0;
         tr->clip_playing = 0;
@@ -1024,6 +1046,7 @@ static void song_release_tracks(seq8_instance_t *inst) {
         tr->song_origin = 0;
     }
     s->stop_mask = 0;
+    s->lnk_on = 0;
 }
 
 /* The end of the song stops the transport. Following Move's clock the stop has
@@ -1055,7 +1078,7 @@ static void song_take_tracks(seq8_instance_t *inst, uint8_t mask) {
     if (s->run == SONG_OFF) return;
     s->off |= mask;
     for (int t = 0; t < NUM_TRACKS; t++)
-        if ((mask >> t) & 1u) { s->cur[t] = SONG_RG_NONE; s->done &= (uint8_t)~(1u << t); s->stop_mask &= (uint8_t)~(1u << t); }
+        if ((mask >> t) & 1u) { s->cur[t] = SONG_RG_NONE; s->done &= (uint8_t)~(1u << t); s->stop_mask &= (uint8_t)~(1u << t); s->lnk_on &= (uint8_t)~(1u << t); }
 }
 
 /* Should the song run on past its end? While recording, or while a track is
@@ -1099,7 +1122,11 @@ static void song_tick(seq8_instance_t *inst) {
                 const int i = song_rg_at(s, t, pos);
                 if ((s->off >> t) & 1u) continue;
                 if ((i < 0 ? SONG_RG_NONE : (uint8_t)i) != s->cur[t]) {
-                    song_place_track(inst, t, pos, 1);
+                    if (song_continues(s, t, i)) {     /* the same clip plays on: no relaunch */
+                        s->cur[t] = (uint8_t)i;
+                        s->cur_start[t] = s->rg[t][i].start;
+                    } else
+                        song_place_track(inst, t, pos, 1);
                 } else if (i >= 0 && !s->rg[t][i].loop && !((s->done >> t) & 1u)) {
                     const song_rg_t *r = &s->rg[t][i];
                     const uint32_t el = (r->off + (pos - r->start)) * (uint32_t)TICKS_PER_STEP;
@@ -1136,7 +1163,8 @@ static void song_play(seq8_instance_t *inst, uint32_t from) {
     s->stop_mask = 0;
     for (int t = 0; t < NUM_TRACKS; t++) {
         inst->tracks[t].song_origin = 0;
-        if (inst->tracks[t].active_clip < NUM_CLIPS) s->prev_clip[t] = inst->tracks[t].active_clip;
+        /* (a track a link already put on a Session clip keeps the clip it came from) */
+        if (inst->tracks[t].active_clip < NUM_CLIPS && !((s->lnk_on >> t) & 1u)) s->prev_clip[t] = inst->tracks[t].active_clip;
     }
     if (!inst->playing)
         for (int t = 0; t < NUM_TRACKS; t++) {
@@ -2193,6 +2221,6 @@ static int song_edge(const seq8_instance_t *inst, int t) {
     if (s->loop_set && s->loop_on && next >= s->loop_b && next - 1 < s->loop_b) return 1;
     {
         const int i = song_rg_at(s, t, next);
-        return (i < 0 ? SONG_RG_NONE : (uint8_t)i) != s->cur[t];
+        return (i < 0 ? SONG_RG_NONE : (uint8_t)i) != s->cur[t] && !song_continues(s, t, i);
     }
 }
