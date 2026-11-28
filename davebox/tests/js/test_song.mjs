@@ -11,6 +11,7 @@ import { rig, bootSong, step, assert, finish, NOTE_SESSION, SHIFT, DELETE, LEFT,
 async function main() {
 const r = await bootSong();
 const { S, cc, note, tick, tap, chord, frame, header, prompt, list, stepDown, stepUp, padFor, sideFor, take, hc } = r;
+const bridge = await import('../../ui/ui_dsp_bridge.mjs');
 const PLAY = 85, UP = 55, DOWN = 54, REC = 86;
 
 /* a framebuffer, so the overview's pixels can be read */
@@ -432,6 +433,16 @@ step('⭐⭐ lengths as the DSP makes them (song_cs): a 1/8-resolution clip, a d
     delete rig.dsp.song_cs; S.song.cs = null;
 });
 
+step('⭐ before song_cs is read, a clip\'s length counts its resolution', () => {
+    S.clipTPS[2][0] = 48;                          /* track 3 clip A: 1 bar of steps at 1/8 = 2 bars */
+    stepDown(10);
+    note(padFor(2, 0), 100); note(padFor(2, 0), 0);
+    const l = list();
+    stepUp(10); flush();
+    S.clipTPS[2][0] = 24;
+    assert(l && l.rows[0].value === '2 BARS', 'resolution ignored: ' + JSON.stringify(l && l.rows));
+});
+
 step('⭐⭐ Shift + Step 11 with Shift let go first: its release is the shortcut\'s (the tap), not the song\'s', () => {
     cc(SHIFT, 127); stepDown(10); cc(SHIFT, 0);
     assert(S.shiftStep11Tick >= 0, 'setup: the shortcut took the press');
@@ -479,19 +490,6 @@ step('⭐ zoom out and back in returns to the same place', () => {
     S.songPage = 0; tick();
 });
 
-step('⭐ a project switch drops the queued links', () => {
-    defer = true;
-    stepDown(8);
-    note(padFor(0, 0), 100); note(padFor(0, 0), 0);
-    note(padFor(1, 0), 100); note(padFor(1, 0), 0);   /* waits behind the first */
-    stepUp(8); tick(8);
-    r.song.songDropQueue();                        /* restoreUiSidecar's call */
-    defer = false;
-    while (waiting.length) answer();
-    const w = flush().filter(([k]) => /^song_link/.test(k));
-    assert(!w.some(([k, v]) => v === '128 1 0'), 'a link from the last project went out: ' + JSON.stringify(w));
-});
-
 step('⭐ the Song menu: Follow and Clear Song (after a confirm)', () => {
     cc(SHIFT, 127); cc(JOG, 127); cc(JOG, 0); cc(SHIFT, 0); tick();
     const l = list();
@@ -529,6 +527,23 @@ step('⭐⭐ back to the song works from the clip world too (the position is pol
     cc(NOTE_SESSION, 127); cc(PLAY, 127); cc(PLAY, 0); cc(NOTE_SESSION, 0); tick();
     assert(rig.writes.some(([k]) => k === 'song_back'), JSON.stringify(rig.writes));
     rig.dsp.song_pos = '0 0 0'; tick(8);
+});
+
+step('⭐ a project switch drops the queued links', () => {
+    if (!S.songView) chord();
+    defer = true;
+    stepDown(8);
+    note(padFor(0, 0), 100); note(padFor(0, 0), 0);
+    note(padFor(1, 0), 100); note(padFor(1, 0), 0);   /* waits behind the first */
+    stepUp(8); tick(8);
+    const keepUuid = S.currentSetUuid;
+    S.currentSetUuid = 'test-switch';
+    bridge.restoreUiSidecar(false);               /* the project switch */
+    S.currentSetUuid = keepUuid;
+    defer = false;
+    while (waiting.length) answer();
+    const w = flush().filter(([k]) => /^song_link/.test(k));
+    assert(!w.some(([k, v]) => v === '128 1 0'), 'a link from the last project went out: ' + JSON.stringify(w));
 });
 
 finish('test_song');
