@@ -30,7 +30,7 @@ import { chordLayoutOn, chordPadColor } from './ui_chord_pads.mjs';
 import { pianoLayoutOn } from './ui_drummodel.mjs';
 import { customLayoutOn, customPadColor } from './ui_custom_chords.mjs';
 import { setLED, setButtonLED } from '/data/UserData/schwung/shared/input_filter.mjs';
-import { paintSongPads, paintSongSteps, songSideColor, songStepsOwned } from './ui_song.mjs';
+import { paintSongSteps, songSideColor, songStepsOwned, songGridUp } from './ui_song.mjs';
 import { isSampledTrack, auInfo, auClipOf, auPos, auPlayheadChop, auPadToSlice, auLayoutOn, auLoopMarks, AU_LOOP_SECTIONS, auEnd, auSelSlice, auLazyOpen, auLazyState, auSliceHeard, auMarks,
          auIsSlice, auIsLoop, AU_LAZY_ARMED, AU_LAZY_RUN, AU_NOTE_BASE, auPlayRev } from './ui_audio.mjs';
 
@@ -779,7 +779,6 @@ export function updateSessionLEDs() {
     if (!S.ledInitComplete) return;
     if (paintProjectPickerLEDs()) return;
     if (S.bankMapUp) { paintBankMapPads(); return; }
-    if (S.songView) { paintSongPads(); return; }
     if (S.tapTempoOpen) {
         for (let i = 0; i < 32; i++) {
             const note  = TRACK_PAD_BASE + i;
@@ -789,6 +788,12 @@ export function updateSessionLEDs() {
         }
         return;
     }
+    paintSessionGrid();
+}
+
+/* The Session grid on the pads: columns are tracks, rows the scenes from
+ * S.sceneRow. Session View's, and Song mode's while a step is held. */
+export function paintSessionGrid() {
     for (let row = 0; row < 4; row++) {
         const sceneIdx = S.sceneRow + row;
         for (let t = 0; t < 8; t++) {
@@ -972,7 +977,9 @@ export function updateTrackLEDs() {
      * and TARP (5). Replaces the prior K5-touch transient gesture — now toggled via
      * jog click on the bank. Renders even when Steps Mode = Off so the user can edit
      * step intervals + levels in one dedicated mode. */
-    if (!S.sessionView && S.stepIntervalMode && S.activeBank === 4) {
+    const _songGrid = songGridUp();
+    if (_songGrid) paintSessionGrid();
+    if (!S.sessionView && !_songGrid && S.stepIntervalMode && S.activeBank === 4) {
         const t  = S.activeTrack;
         const ac = effectiveClip(t);
         const sv = S.seqArpStepVel[t][ac];
@@ -994,7 +1001,7 @@ export function updateTrackLEDs() {
         }
         return;
     }
-    if (!S.sessionView && S.stepIntervalMode && S.activeBank === 5) {
+    if (!S.sessionView && !_songGrid && S.stepIntervalMode && S.activeBank === 5) {
         const t  = S.activeTrack;
         const sv = S.tarpStepVel[t];
         const tc = trackColor(t);
@@ -1016,7 +1023,7 @@ export function updateTrackLEDs() {
         return;
     }
 
-    if (!S.sessionView) {
+    if (!S.sessionView && !_songGrid) {
         /* ⭑ No co-run inversion any more (Josh, 2026-09-28: "now that move
          * tracks in corun behave substantially similar to regular davebox
          * tracks i don't think we need that 'you're now somewhere else'

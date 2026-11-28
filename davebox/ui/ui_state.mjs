@@ -564,26 +564,23 @@ export const S = {
     playing: false,
     activeTrack: 0,
     sessionView: false,
-    /* SONG MODE (ui_song.mjs): a world of its own beside the clips, with the
-     * same two views — Song Overview (sessionView true underneath, the mixer
-     * banks and Up/Down as in Session) and Song Track View (sessionView false:
-     * the pads play the instrument). Not saved: a project reopens in Session. */
+    /* SONG MODE (ui_song.mjs): a world of its own beside the clips, one view
+     * drawn over Track View (sessionView false underneath: the pads play the
+     * active track, the knobs are its banks). Not saved: a project reopens in
+     * Session. */
     songView: false,
-    songTrack: false,      /* true: Song Track View; false: Song Overview */
-    songLastTrack: false,  /* the song view to come back to */
     clipWorldSession: true,/* the clip world's view to go back to */
+    nsLeftSong: false,     /* this Note/Session press left the song world (the back-to-song chord returns) */
     song: { rev: -1, len: 0, loopSet: false, loopOn: false, loopA: 0, loopB: 0,
             jobs: 0, jerr: 0, jseq: -1, run: false, pos: 0, off: 0,
             msCount: 0, msFull: false, rec: false, msRev: -1, recSeq: -1,
-            rg: [[], [], [], [], [], [], [], []], sceneLen: new Array(16).fill(1) },
-    songPage: 0,           /* the step page: 16 steps of songZoom bars */
-    songZoom: 1,           /* bars per step: 1, 2, 4, 8 */
-    songCursor: 0,         /* the bar Play starts the song from */
+            sr: [] },
+    songPage: 0,           /* the step page: 16 steps of songZoom song steps */
+    songZoom: 16,          /* song steps (1/16) per step: 4, 8, 16, 32, 64, 128 */
     songFollow: true,      /* the step page follows the playhead */
-    songSel: new Array(8).fill(-1),   /* the selected region per track */
-    songHeld: null,        /* { btn, k2, used, del } while a step is down */
+    songHeld: null,        /* { btn, used, linked, isNew, assigned[8], prev } while a step is down */
     songMenu: false,
-    songConfirm: null,     /* { kind, sel, title, lines, … } */
+    songConfirm: null,     /* { kind, sel, title, lines } */
     songPadsDown: new Set(),
     songLoopHold: null,    /* { a, b, swallow } while Loop is down in Song mode */
     songEditMs: -1e9,

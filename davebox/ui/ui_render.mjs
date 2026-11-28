@@ -3113,10 +3113,10 @@ function drawUIBody() {
 
     clear_screen();
     if (S.songView && songModalUp()) { hudScreen('song.dialog'); drawSongModal(); return; }
-    /* A held step, Copy or Loop in Song Track View: the song's prompt, over a
-     * knob's bank card (K1-K3 edit the held region there). */
-    if (S.songView && !S.sessionView && (S.songHeld || S.songLoopHold || S.copyHeld)) {
-        hudScreen('song.track'); drawSongScreen(); return;
+    /* A held step or Loop in Song mode: the song's screen, over a knob's
+     * bank card. */
+    if (S.songView && !S.sessionView && (S.songHeld || S.songLoopHold)) {
+        hudScreen('song.held'); drawSongScreen(); return;
     }
     if (S.sessionView) {
         /* Touch reveals the mix. A knob touch, a jog touch, or the timeout after
@@ -3165,7 +3165,6 @@ function drawUIBody() {
             }
             return;
         }
-        if (S.songView) { hudScreen('song.overview'); drawSongScreen(); return; }
         /* dAVEBOx banner — the white bar carrying the wordmark while stopped.
          * While the transport runs the bar becomes a WINDOW (Josh, 2026-09-05):
          * a random collected Dave scrolls behind it, one bar down and one bar
@@ -3795,9 +3794,9 @@ function drawUIBody() {
         }
 
     } else if (S.songView) {
-        /* Song Track View at rest: the track's lane (a knob touch still shows
-         * its bank above) */
-        hudScreen('song.track');
+        /* Song mode at rest: the whole song (a knob touch still shows the
+         * track's bank above) */
+        hudScreen('song.overview');
         drawSongScreen();
     } else if (isSampledTrack(S.activeTrack)) {
         hudScreen('track.audio-overview');

@@ -1,0 +1,334 @@
+/* tests/js/test_song.mjs — Song mode through the real dispatch: entering and
+ * leaving the song world (one view, over Track View), the overview drawn from
+ * a mirrored song (region names, linked and unique lanes, the notch where a
+ * clip loops, the steps' frame), zoom and paging on the fixed ladder, the
+ * step LEDs, making a region from a held step (pads, a scene, release ends
+ * it), a held region step + a clip, refusals, pads reaching the instrument
+ * with no step held, Play from the song start / loop start / a held step, the
+ * song loop, the back-to-song chord, the Song menu. */
+import { rig, bootSong, step, assert, finish, NOTE_SESSION, SHIFT, LEFT, RIGHT, LOOP, JOG, JOG_TURN, BACK } from './_song_rig.mjs';
+
+async function main() {
+const r = await bootSong();
+const { S, cc, note, tick, tap, chord, frame, header, prompt, list, stepDown, stepUp, padFor, sideFor, take, hc } = r;
+const PLAY = 85, UP = 55, DOWN = 54, REC = 86;
+
+/* a framebuffer, so the overview's pixels can be read */
+const fb = new Uint8Array(128 * 64);
+globalThis.set_pixel = (x, y, v) => { x |= 0; y |= 0; if (x >= 0 && x < 128 && y >= 0 && y < 64) fb[y * 128 + x] = v ? 1 : 0; };
+globalThis.fill_rect = (x, y, w, h, v) => { for (let j = 0; j < h; j++) for (let i = 0; i < w; i++) globalThis.set_pixel(x + i, y + j, v); };
+globalThis.clear_screen = () => fb.fill(0);
+const pix = (x, y) => fb[y * 128 + x];
+
+let rev = 1, seq = 1;
+const digest = (lenSteps, opts) => {
+    const o = opts || {};
+    rig.dsp.song_digest = [rev, lenSteps, o.loopSet ? 1 : 0, o.loopOn ? 1 : 0, o.a || 0, o.b || 0, 0, o.err || 0, seq].join(' ') + '|';
+};
+/* [id, start, len, flags, tracks, slots[8]] */
+const regions = (list) => {
+    rig.dsp.song_sr = list.length + '|' + list.map((w) => w.slice(0, 5).join(':') + ':' + w[5].join('.') + ';').join('');
+};
+const N = -1;
+const settle = () => { S.songEditMs = -1e9; tick(8); };
+const flush = () => { tick(24); return take(); };
+const overview = () => { const o = frame().filter((x) => x.fam === 'SongOverview').pop(); return o ? o.d : null; };
+
+regions([]); digest(0);
+rig.dsp.song_pos = '0 0 0';
+/* rows 0-2 hold a clip on every track; row 3 is empty; clips are a bar long */
+for (let t = 0; t < 8; t++) for (let rw = 0; rw < 3; rw++) { S.clipNonEmpty[t][rw] = true; S.clipLength[t][rw] = 16; }
+S.clipLength[1][1] = 64;                        /* track 2's clip B: 4 bars */
+S.sessionView = false;                          /* the clip world on Track View */
+tick(2);
+
+step('⭐⭐ Shift + Note/Session: into the song world, over Track View; an empty song says how to begin', () => {
+    chord();
+    assert(S.songView && !S.sessionView, 'flags ' + [S.songView, S.sessionView]);
+    const p = prompt();
+    assert(p && p.title === 'SONG' && p.lines[1] === 'HOLD A STEP, TAP A CLIP', JSON.stringify(p));
+});
+
+step('⭐⭐ Shift + Note/Session leaves to the clip view it came from', () => {
+    chord();
+    assert(!S.songView && !S.sessionView, 'not back on Track View: ' + [S.songView, S.sessionView]);
+    S.sessionView = true; tick(2);
+    chord();
+    assert(S.songView && !S.sessionView, 'from Session: ' + [S.songView, S.sessionView]);
+    chord();
+    assert(!S.songView && S.sessionView, 'not back on Session View');
+});
+
+step('⭐⭐ a plain Note/Session in the song world goes to Session View (the law)', () => {
+    S.sessionView = false; tick(2);
+    chord();
+    assert(S.songView, 'setup');
+    tap(NOTE_SESSION); tick(2);
+    assert(!S.songView && S.sessionView, 'flags ' + [S.songView, S.sessionView]);
+    chord();
+    assert(S.songView && !S.sessionView, 'back into the song');
+});
+
+/* S1: Session row 1 on tracks 1-3, bars 1-2 · MIX: rows 2 and 3 on tracks
+ * 1-2, bars 3-4 · U3: unique, every track, bars 5-6 · C4: baked, track 1, bar 7 */
+regions([[1, 0, 32, 0, 7, [0, 0, 0, N, N, N, N, N]],
+         [2, 32, 32, 0, 3, [1, 2, N, N, N, N, N, N]],
+         [3, 64, 32, 1, 255, [N, N, N, N, N, N, N, N]],
+         [4, 96, 16, 3, 1, [N, N, N, N, N, N, N, N]]]);
+rev = 2; digest(112);
+settle();
+
+step('⭐ the mirror reads song_sr', () => {
+    assert(S.song.sr.length === 4 && S.song.len === 112, JSON.stringify(S.song.sr));
+    assert(S.song.sr[1].slot[1] === 2 && S.song.sr[2].flags === 1, JSON.stringify(S.song.sr[1]));
+});
+
+step('⭐⭐ the overview: names on the strip, linked lanes solid and notched where the clip loops, unique dithered', () => {
+    const o = overview();
+    assert(o, 'no overview drawn');
+    assert(JSON.stringify(o.regions.map((x) => x.name)) === JSON.stringify(['S1', 'MIX', 'U3', 'C4']), JSON.stringify(o.regions.map((x) => x.name)));
+    assert(header() === 'SONG | BAR 1/7', 'header ' + header());
+    /* total = 16 bars of steps (the page) = 256 song steps over 127 px */
+    const bx = (p) => Math.round(p * 127 / 256);
+    const l0 = o.lanes[0];
+    assert(l0.length === 4 && l0[0].kind === 'linked' && l0[1].kind === 'linked' && l0[2].kind === 'unique' && l0[3].kind === 'unique', JSON.stringify(l0));
+    assert(o.lanes[2].length === 2 && o.lanes[4].length === 1, 'track 3 is in S1 and U3, track 5 only in U3');
+    assert(o.lanes[3].length === 1 && o.lanes[3][0].kind === 'unique', 'track 4 is only in U3: ' + JSON.stringify(o.lanes[3]));
+    assert(JSON.stringify(l0[0].notches) === JSON.stringify([bx(16)]), 'notches ' + JSON.stringify(l0[0].notches));
+    /* on the screen: the lane is lit, the notch is dark, the unique lane has holes */
+    const y = 19;
+    assert(pix(bx(8), y + 1) === 1 && pix(bx(16), y + 1) === 0 && pix(bx(16), y + 3) === 1, 'the S1 lane / notch pixels');
+    const ux = l0[2].x + 2;
+    assert(pix(ux, y + 1) !== pix(ux + 1, y + 1), 'the unique lane is not dithered');
+    assert(o.frame.x === 0 && o.frame.w === 128, 'frame ' + JSON.stringify(o.frame));
+    assert(o.playhead < 0, 'a playhead while stopped');
+});
+
+step('⭐ the step LEDs: a region starts bright, continues dim, gaps dark; the playhead white', () => {
+    const c = r.song.songStepColor;
+    assert(c(0) === hc.Blue && c(1) === hc.DarkBlue && c(2) === hc.Blue && c(6) === hc.Blue && c(7) === 0, [c(0), c(1), c(2), c(6), c(7)].join(','));
+    rig.dsp.song_pos = '1 40 0'; tick(8);
+    assert(c(2) === hc.White, 'playhead ' + c(2));
+    assert(overview().playhead === Math.round(40 * 127 / 256), 'the playhead is not drawn');
+    rig.dsp.song_pos = '0 0 0'; tick(8);
+});
+
+step('⭐⭐ Shift + < > zooms on the fixed ladder (1/4 .. 8 bars) keeping the place; < > page', () => {
+    cc(SHIFT, 127);
+    tap(RIGHT); assert(S.songZoom === 8, 'zoom in ' + S.songZoom);
+    tap(RIGHT); assert(S.songZoom === 4, 'zoom in ' + S.songZoom);
+    tap(RIGHT); assert(S.songZoom === 4, 'past 1/4: ' + S.songZoom);
+    cc(SHIFT, 0); tick();
+    assert(header() === 'SONG | 1/4  1.1', 'header ' + header());
+    tap(RIGHT); tap(RIGHT);
+    assert(S.songPage === 2 && r.song.songStepPos(0) === 128, 'page ' + S.songPage);
+    const o = overview();
+    assert(o.frame.x === Math.round(128 * 127 / 256), 'the frame did not move: ' + JSON.stringify(o.frame));
+    cc(SHIFT, 127); tap(LEFT); cc(SHIFT, 0); tick();
+    assert(S.songZoom === 8 && r.song.songStepPos(0) === 128, 'zoom out lost the place: ' + S.songZoom + ' ' + r.song.songStepPos(0));
+    cc(SHIFT, 127); for (let i = 0; i < 6; i++) tap(LEFT); cc(SHIFT, 0); tick();
+    assert(S.songZoom === 128, 'zoom out to 8 bars ' + S.songZoom);
+    assert(/^SONG \| 8 BARS/.test(header()), 'header ' + header());
+    cc(SHIFT, 127); tap(RIGHT); tap(RIGHT); cc(SHIFT, 0); tick();
+    assert(S.songZoom === 32, '2 bars ' + S.songZoom);
+    S.songZoom = 16; S.songPage = 0; tick();
+    tap(LEFT);
+    assert(S.songPage === 0, 'paged before the start');
+});
+
+step('⭐⭐ hold an EMPTY step: the screen says so, the pads are the Session grid, the scenes light', () => {
+    take();
+    stepDown(8);                                   /* bar 9: after C4 */
+    const p = prompt();
+    assert(p && p.title === 'BAR 9' && p.lines[0] === 'EMPTY STEP' && p.lines[1] === 'TAP CLIPS OR A SCENE', JSON.stringify(p));
+    tick(2);
+    assert(rig.leds.get(padFor(1, 0)) !== undefined && rig.leds.get(padFor(1, 0)) !== 0, 'track 2 row 1 is dark on the pads');
+    assert(rig.leds.get(padFor(1, 3)) === 0, 'an empty Session slot is lit: ' + rig.leds.get(padFor(1, 3)));
+    assert(rig.btn.get(sideFor(0)) === hc.DarkGrey && rig.btn.get(sideFor(3)) === 0, 'side buttons ' + [rig.btn.get(sideFor(0)), rig.btn.get(sideFor(3))]);
+});
+
+step('⭐⭐ + tap a clip: song_link; the screen lists it and the length', () => {
+    note(padFor(1, 1), 100); note(padFor(1, 1), 0);
+    const w = flush();
+    assert(w.some(([k, v]) => k === 'song_link' && v === '128 1 1'), JSON.stringify(w));
+    const l = list();
+    const h = frame().filter((x) => x.fam === 'KitHeader').pop();
+    assert(h && h.d.text === 'NEW REGION  BAR 9', JSON.stringify(h && h.d));
+    assert(l && l.rows[0].label === 'T2  Clip B' && l.rows[0].value === '4 BARS', JSON.stringify(l && l.rows));
+    assert(l.rows[l.rows.length - 1].label === 'Length' && l.rows[l.rows.length - 1].value === '4 BARS', JSON.stringify(l.rows));
+});
+
+step('⭐⭐ + a scene side button: song_link_row; release: song_link_done, after the links', () => {
+    cc(sideFor(2), 127); cc(sideFor(2), 0);
+    stepUp(8);
+    const w = flush();
+    const keys = w.map(([k, v]) => k + '=' + v);
+    assert(keys.indexOf('song_link_row=128 2') >= 0, JSON.stringify(keys));
+    assert(keys.indexOf('song_link_done=') > keys.indexOf('song_link_row=128 2'), 'done before the link: ' + JSON.stringify(keys));
+    assert(!S.songHeld, 'still held');
+});
+
+step('⭐ two pads tapped together: both links reach the DSP (one a tick, never coalesced)', () => {
+    stepDown(9);
+    note(padFor(0, 0), 100); note(padFor(2, 0), 100); note(padFor(0, 0), 0); note(padFor(2, 0), 0);
+    stepUp(9);
+    const w = flush().filter(([k]) => /^song_link/.test(k)).map(([k, v]) => k + '=' + v);
+    assert(JSON.stringify(w) === JSON.stringify(['song_link=144 0 0', 'song_link=144 2 0', 'song_link_done=']), JSON.stringify(w));
+});
+
+step('Up / Down under a held step scroll the Session rows the pads show', () => {
+    stepDown(10);
+    cc(DOWN, 127); cc(DOWN, 0);
+    assert(S.sceneRow === 1, 'row ' + S.sceneRow);
+    note(padFor(4, 0), 100); note(padFor(4, 0), 0);
+    cc(UP, 127); cc(UP, 0);
+    stepUp(10);
+    const w = flush();
+    assert(w.some(([k, v]) => k === 'song_link' && v === '160 4 1'), JSON.stringify(w));
+    assert(S.sceneRow === 0, 'row ' + S.sceneRow);
+});
+
+step('⭐⭐ hold a step inside a region: it is drawn held; a clip replaces that track\'s', () => {
+    stepDown(1);                                   /* bar 2: inside S1 */
+    const o = overview();
+    assert(o && o.regions[0].held && !o.regions[1].held, 'the region is not shown held: ' + JSON.stringify(o && o.regions));
+    note(padFor(3, 2), 100); note(padFor(3, 2), 0);
+    const h = frame().filter((x) => x.fam === 'KitHeader').pop();
+    assert(h && h.d.text === 'S1  BAR 2', JSON.stringify(h && h.d));
+    const l = list();
+    assert(l.rows[l.rows.length - 1].value === '2 BARS', 'the region keeps its length: ' + JSON.stringify(l.rows));
+    stepUp(1);
+    const w = flush();
+    assert(w.some(([k, v]) => k === 'song_link' && v === '16 3 2'), JSON.stringify(w));
+});
+
+step('⭐⭐ a refusal from the DSP: a popup says why, and the screen takes the clip back', () => {
+    stepDown(2);                                   /* inside MIX */
+    note(padFor(5, 0), 100); note(padFor(5, 0), 0);
+    flush();
+    assert(list(), 'setup: the list');
+    seq++; digest(112, { err: 8 });
+    tick(8);
+    assert(S.actionPopupLines.join('|') === 'CAN NOT ASSIGN|REGION IS UNIQUE', JSON.stringify(S.actionPopupLines));
+    const o = overview();
+    assert(o, 'the assigned list is still up');
+    stepUp(2); flush();
+    seq++; digest(112); settle();
+});
+
+step('⭐⭐ with no step held the pads play the active track, never the song', () => {
+    take();
+    S.lastPlayedNote = -1;
+    note(68, 100);
+    const played = S.lastPlayedNote, live = S.liveActiveNotes.size;
+    note(68, 0); tick(2);
+    const w = take();
+    assert(!w.some(([k]) => /^song_/.test(k)), 'a pad reached the song: ' + JSON.stringify(w));
+    assert(!S.songPadsDown.size, 'the song kept the pad');
+    assert(played >= 0 && live > 0, 'the instrument heard nothing: ' + [played, live]);
+});
+
+step('⭐⭐ Play: from the song start with no loop', () => {
+    rig.writes.length = 0;
+    tap(PLAY);
+    assert(rig.writes.some(([k, v]) => k === 'song_play' && v === '0'), JSON.stringify(rig.writes));
+});
+
+step('⭐ Loop + two steps sets the song loop (in song steps), and Play then starts at its start', () => {
+    take();
+    cc(LOOP, 127); stepDown(2); stepUp(2); stepDown(3); stepUp(3);
+    const p = prompt();
+    cc(LOOP, 0); tick();
+    assert(p && p.title === 'SONG LOOP' && p.lines[0] === 'BARS 3-4', JSON.stringify(p));
+    const w = take();
+    assert(w.some(([k, v]) => k === 'song_loop' && v === '32 64'), JSON.stringify(w));
+    rig.writes.length = 0;
+    tap(PLAY);
+    assert(rig.writes.some(([k, v]) => k === 'song_play' && v === '32'), JSON.stringify(rig.writes));
+    assert(header() === 'SONG | BAR 3/7', 'the header names where Play starts: ' + header());
+});
+
+step('⭐ Loop + two steps at 1/4 note sets a loop on beats', () => {
+    S.songZoom = 4; S.songPage = 0; tick();
+    take();
+    cc(LOOP, 127); stepDown(1); stepUp(1); stepDown(6); stepUp(6); cc(LOOP, 0); tick();
+    assert(take().some(([k, v]) => k === 'song_loop' && v === '4 28'), 'quarter-note loop');
+    S.songZoom = 16; tick();
+    cc(LOOP, 127); cc(LOOP, 0); tick();            /* a tap: off */
+    assert(!S.song.loopOn, 'Loop tap did not turn it off');
+});
+
+step('⭐⭐ hold a step + Play plays from that step, loop or not', () => {
+    rig.writes.length = 0;
+    stepDown(5); tap(PLAY); stepUp(5);
+    assert(rig.writes.some(([k, v]) => k === 'song_play' && v === '80'), JSON.stringify(rig.writes));
+    assert(!rig.writes.some(([k]) => k === 'song_link_done'), 'a Play hold ended a link gesture it never started');
+});
+
+step('a plain Play while the song plays is the ordinary Stop', () => {
+    S.playing = true;
+    rig.writes.length = 0;
+    cc(PLAY, 127); cc(PLAY, 0);
+    assert(!rig.writes.some(([k]) => k === 'song_play'), JSON.stringify(rig.writes));
+    S.playing = false; tick();
+});
+
+step('⭐⭐ hold Note/Session + Play from the song world: tracks back on the song, and the song world stays', () => {
+    rig.dsp.song_pos = '1 40 4'; tick(8);
+    assert(S.songView, 'setup');
+    rig.writes.length = 0;
+    cc(NOTE_SESSION, 127); cc(PLAY, 127); cc(PLAY, 0); cc(NOTE_SESSION, 0); tick();
+    assert(rig.writes.some(([k]) => k === 'song_back'), JSON.stringify(rig.writes));
+    assert(S.songView && !S.sessionView, 'the view moved: ' + [S.songView, S.sessionView]);
+    rig.dsp.song_pos = '0 0 0'; tick(8);
+});
+
+step('⭐ Record in the song world records nothing (and says so)', () => {
+    rig.writes.length = 0;
+    tap(REC);
+    assert(!S.recordArmed, 'it armed a record');
+    assert(S.actionPopupLines[0] === 'RECORD', JSON.stringify(S.actionPopupLines));
+});
+
+step('⭐ the Song menu: Follow and Clear Song (after a confirm)', () => {
+    cc(SHIFT, 127); cc(JOG, 127); cc(JOG, 0); cc(SHIFT, 0); tick();
+    const l = list();
+    assert(S.songMenu && l && l.rows.map((x) => x.label).join(',') === 'Follow,Clear Song', JSON.stringify(l && l.rows));
+    cc(JOG_TURN, 1); cc(JOG, 127); cc(JOG, 0); tick();
+    assert(S.songConfirm && S.songConfirm.kind === 'clear', 'no confirm');
+    rig.writes.length = 0;
+    cc(JOG_TURN, 127); cc(JOG, 127); cc(JOG, 0); tick();
+    assert(rig.writes.some(([k]) => k === 'song_clear'), JSON.stringify(rig.writes));
+    cc(BACK, 127); cc(BACK, 0); tick();
+    rev = 9; regions([]); digest(0); settle();
+});
+
+step('⭐ inside the song world the step shortcuts still work (Shift + Step)', () => {
+    const metro = S.metronomeOn;
+    rig.writes.length = 0;
+    cc(SHIFT, 127); stepDown(5); stepUp(5); cc(SHIFT, 0); tick();
+    assert(S.metronomeOn !== metro, 'Shift + Step 6 did nothing in the song world');
+    assert(!rig.writes.some(([k]) => /^song_/.test(k)), 'the chord also did a song gesture: ' + JSON.stringify(rig.writes));
+});
+
+step('the song world ends when something else moves the view to Session', () => {
+    assert(S.songView, 'setup');
+    S.sessionView = true;
+    tick(8);
+    assert(!S.songView, 'the song world outlived its view');
+});
+
+step('⭐⭐ back to the song works from the clip world too (the position is polled there)', () => {
+    assert(!S.songView, 'setup: the clip world');
+    rig.dsp.song_pos = '1 40 8';
+    tick(8);
+    assert(S.song.run && S.song.off === 8, 'the clip world did not read the position: ' + [S.song.run, S.song.off]);
+    rig.writes.length = 0;
+    cc(NOTE_SESSION, 127); cc(PLAY, 127); cc(PLAY, 0); cc(NOTE_SESSION, 0); tick();
+    assert(rig.writes.some(([k]) => k === 'song_back'), JSON.stringify(rig.writes));
+    rig.dsp.song_pos = '0 0 0'; tick(8);
+});
+
+finish('test_song');
+}
+main();

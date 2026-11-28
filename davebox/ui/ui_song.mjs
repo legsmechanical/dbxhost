@@ -1,60 +1,61 @@
-/* ui_song.mjs — SONG MODE v2: its input, LEDs and screens.
+/* ui_song.mjs — SONG MODE: its input, LEDs and screen.
  *
- * A song is one timeline per track, made of REGIONS (dsp/seq8_song.h): clips
- * the song owns, copied in from Session and never linked back. Song mode is a
- * world beside the clips with the same two views:
+ * A song is a timeline of song-wide REGIONS (dsp/seq8_song.h, sr[]): each one
+ * spans every track and holds at most one clip per track. A LINKED region
+ * plays Session clips (editing the clip changes every region that links it);
+ * a UNIQUE region holds its own copies. Song mode is a world beside the clips:
  *
- *   Shift + Note/Session   between the clip world and the song world (each
- *                          remembers its view)
- *   Note/Session           Song Track View <-> Song Overview (tap; hold peeks)
+ *   Shift + Note/Session   between the clip world and the song world
+ *   Note/Session           (in the song world) Session View, as everywhere
  *
- *   Song Track View  steps = the active track's bars, pads play the instrument
- *   Song Overview    steps = bars across every track, pads = the Session clips
- *                    to place, the screen = the whole arrangement
+ * The song world is one view, drawn over Track View: the screen is the whole
+ * song (every track), the steps are the timeline, the pads play the active
+ * track's instrument. A step is S.songZoom song steps (1/16 notes), on a fixed
+ * ladder from a quarter note to 8 bars; 16 steps to a page (< >; Shift + < >
+ * zooms, keeping the place).
  *
- * On the steps (both views): a step is songZoom bars, 16 to a page (< >,
- * Shift + < > zooms). Hold a step (and tap another for a range) + a side button
- * places a scene (Overview) or this track's clip of that row (Track View); + a
- * pad places that clip (Overview). Shift + tap a step opens the region under it
- * in Track View. Copy, a step (range), then a step copies those bars there
- * (Shift: insert). Delete + a step clears it (Track View: the region under it;
- * Overview: those bars on every track); Shift + Delete removes the bars.
- * Holding a region's step in Track View puts its settings on K1-K3 and the jog
- * moves it. Loop + steps sets the song loop; Loop alone toggles it.
+ * Hold a step: the pads show the Session grid. Tap clips (or a scene's side
+ * button) to link them into the region at that step — a new region on an
+ * empty step, the same region's track replaced on a step inside one. The step
+ * released ends the gesture. Hold a step + Play plays from there; Play alone
+ * from the loop start (loop on) or the song start. Hold Loop + two steps sets
+ * the song loop; Loop alone toggles it, Delete + Loop clears it.
  *
- * The store is the DSP's; S.song is its mirror. Positions on the wire are
- * master steps (16 to a bar); everything here works in bars.
+ * The store is the DSP's; S.song is its mirror (song_digest + song_sr).
+ * Positions here, as on the wire, are song steps (16 to a bar).
  *
  * Imports from the input and render families are cycled: referenced inside
  * function bodies only. */
 import { S } from './ui_state.mjs';
-import { LED_OFF, MoveLoop, MoveMainButton, MoveMainKnob, MoveNoteSession, PAD_MODE_AUDIO } from './ui_constants.mjs';
-import { Blue, DarkBlue, White, DarkGrey, MoveLeft, MoveRight, MoveBack, MoveShift, MoveDelete, MoveCopy, MoveMute }
+import { LED_OFF, MoveLoop, MoveMainButton, MoveMainKnob, MoveNoteSession, clipLetter } from './ui_constants.mjs';
+import { Blue, DarkBlue, White, DarkGrey, MoveLeft, MoveRight, MoveUp, MoveDown, MoveBack, MoveShift, MoveDelete, MoveCopy, MoveMute }
     from '/data/UserData/schwung/shared/constants.mjs';
 import { setLED, decodeDelta } from '/data/UserData/schwung/shared/input_filter.mjs';
 import { nowMs } from './ui_clock.mjs';
 import { showActionPopup } from './ui_persistence.mjs';
-import { forceRedraw, invalidateLEDCache, trackColor, trackDimColor } from './ui_leds.mjs';
+import { forceRedraw, invalidateLEDCache } from './ui_leds.mjs';
 import { trackClipHasContent } from './ui_scene.mjs';
-import { drawKitHeader, drawKitHeaderParamPages, drawKitList, drawKitPrompt, drawKitHintRow, MV_FOOTER_Y }
+import { drawKitHeader, drawKitHeaderParamPages, drawKitList, drawKitPrompt, drawKitHintRow, kitHudTap, MV_FOOTER_Y }
     from './ui_movy.mjs';
 import { drawSongConfirm } from './ui_dialogs.mjs';
 import { fontPrint4x5, fontWidth4x5 } from './ui_fonts_pp.mjs';
-import { atRestUnderSong, knobPick } from './ui_input_cc.mjs';
-import { _switchActiveTrack } from './ui_editops.mjs';
-import { handoffRecordingToTrack } from './ui_record.mjs';
+import { atRestUnderSong } from './ui_input_cc.mjs';
 import { refreshPerClipBankParams, syncClipsTargeted } from './ui_dsp_bridge.mjs';
 
-export const SONG_BAR = 16;              /* master steps per bar */
+export const SONG_BAR = 16;              /* song steps per bar */
 export const SONG_MAX_BARS = 999;
-export const SONG_ROWS = 64;             /* regions per track */
+const SONG_MAX_STEPS = SONG_MAX_BARS * SONG_BAR;
+const SESSION_ROWS = 16;
 const CLIP_HID0 = 17;
-const ZOOMS = [1, 2, 4, 8];
+const SR_UNIQUE = 1, SR_BAKED = 2;
+/* Song steps per step button: 1/4 note, 1/2 bar, 1, 2, 4, 8 bars. */
+export const SONG_ZOOMS = [4, 8, 16, 32, 64, 128];
+const ZOOM_NAMES = { 4: '1/4', 8: '1/2', 16: '1 BAR', 32: '2 BARS', 64: '4 BARS', 128: '8 BARS' };
 /* How long after a local edit a digest is not believed: it may have been read
  * before the write landed, and would put the old song back for a frame. */
 const SONG_ECHO_MS = 250;
-const JOB_REASONS = { 1: 'SONG FULL', 2: 'NO ROOM - TRY AGAIN', 3: 'TOO MANY AT ONCE', 4: 'CLIP IS EMPTY',
-                      5: 'TOO MANY NOTES', 7: 'CLIPS DIFFER' };
+const JOB_REASONS = { 1: 'SONG FULL', 2: 'SONG FULL', 3: 'TOO MANY AT ONCE', 4: 'CLIP IS EMPTY',
+                      8: 'REGION IS UNIQUE' };
 
 /* ---- the mirror ---------------------------------------------------------- */
 
@@ -62,20 +63,24 @@ export function songEmptyMirror() {
     return { rev: -1, len: 0, loopSet: false, loopOn: false, loopA: 0, loopB: 0,
              jobs: 0, jerr: 0, jseq: -1, run: false, pos: 0, off: 0,
              msCount: 0, msFull: false, rec: false, msRev: -1, recSeq: -1,
-             rg: [[], [], [], [], [], [], [], []], sceneLen: new Array(16).fill(1) };
+             sr: [] };
 }
 
-/* "n|start:len:off:loop:row;…" -> [{ start, len, off, loop, row }] or null */
-function parseRegions(txt) {
+/* song_sr: "n|id:start:len:flags:tracks:s0.s1.….s7;…" -> [{ id, start, len,
+ * flags, tracks, slot[8] }] or null. slot: the linked Session slot, -1 none. */
+export function parseSongRegions(txt) {
     const s = String(txt), bar = s.indexOf('|');
     if (bar < 0) return null;
     const n = parseInt(s.slice(0, bar), 10);
     const out = [];
     for (const part of s.slice(bar + 1).split(';')) {
         if (!part) continue;
-        const f = part.split(':').map((x) => parseInt(x, 10));
-        if (f.length !== 5 || f.some((x) => !(x >= 0))) return null;
-        out.push({ start: f[0], len: f[1], off: f[2], loop: f[3] === 1, row: f[4] });
+        const f = part.split(':');
+        if (f.length !== 6) return null;
+        const v = f.slice(0, 5).map((x) => parseInt(x, 10));
+        const slot = f[5].split('.').map((x) => parseInt(x, 10));
+        if (v.some((x) => !(x >= 0)) || slot.length !== 8 || slot.some((x) => isNaN(x))) return null;
+        out.push({ id: v[0], start: v[1], len: v[2], flags: v[3], tracks: v[4], slot });
     }
     return out.length === n ? out : null;
 }
@@ -92,54 +97,45 @@ export function songPoll(get) {
     if (h.length !== 9 || h.some((x) => !(x >= 0))) return;
     const m = S.song;
     readJobs(h[6], h[7], h[8]);
-    const len = String(d).slice(bar + 1).split('.').map((x) => parseInt(x, 10) | 0);
-    if (len.length === 16 && len.some((v, i) => v !== m.sceneLen[i])) { m.sceneLen = len; S.screenDirty = true; }
     if (nowMs() - S.songEditMs < SONG_ECHO_MS) return;
     if (h[0] === m.rev) return;
-    const rg = [];
-    for (let t = 0; t < 8; t++) {
-        const txt = get('song_rg_' + t);
-        if (txt === null || txt === undefined || txt === '') return;
-        const one = parseRegions(txt);
-        if (!one) return;
-        rg.push(one);
-    }
+    const txt = get('song_sr');
+    if (txt === null || txt === undefined || txt === '') return;
+    const sr = parseSongRegions(txt);
+    if (!sr) return;
     m.rev = h[0]; m.len = h[1];
     m.loopSet = !!h[2]; m.loopOn = !!h[3]; m.loopA = h[4]; m.loopB = h[5];
-    m.rg = rg;
-    for (let t = 0; t < 8; t++) if (S.songSel[t] >= rg[t].length) S.songSel[t] = rg[t].length - 1;
+    m.sr = sr;
     S.screenDirty = true;
     invalidateLEDCache();
     forceRedraw();
 }
 
-/* A region copy runs over a few audio blocks; a refusal says why. */
+/* Every link answers at once (job_seq moves); a refusal says why, and takes
+ * back what the held step's screen listed for it. */
 function readJobs(jobs, err, seq) {
     const m = S.song;
     m.jobs = jobs;
     if (m.jseq < 0) { m.jseq = seq; return; }
     if (seq === m.jseq) return;
     m.jseq = seq;
-    if (S.songFlattening) {
-        /* Flatten (Song: one job a track) answers once its last job is done,
-         * with the worst of them */
-        if (jobs) return;
-        S.songFlattening = false;
-        if (err) showActionPopup('CAN NOT FLATTEN', JOB_REASONS[err] || 'REFUSED');
-        else showActionPopup('FLATTEN', 'DONE');
-    } else if (err) showActionPopup('CAN NOT PLACE', JOB_REASONS[err] || 'REFUSED');
+    m.jerr = err;
+    if (err) {
+        showActionPopup('CAN NOT ASSIGN', JOB_REASONS[err] || 'REFUSED');
+        const h = S.songHeld;
+        if (h && h.prev) { h.assigned = h.prev; h.prev = null; S.screenDirty = true; }
+    }
     S.songEditMs = -1e9;             /* the engine has moved on: believe the next digest */
 }
 
-/* Recorded mutes: read in every view, because the song plays on outside Song
- * mode and changes what the knobs and the screen show. */
+/* Recorded mutes (no UI in this version, but a song may hold them): read in
+ * every view, because the song plays on outside Song mode. */
 export function songPollMs(txt) {
     songSyncHidden();
     if (!txt) return;
     const f = String(txt).split(' ').map((x) => parseInt(x, 10));
     if (f.length < 4 || f.some((x) => isNaN(x))) return;
     const m = S.song, full = f[1] === 1;
-    if (full && !m.msFull) showActionPopup('MUTE RECORDING', 'FULL');
     if (f[0] !== m.msCount || full !== m.msFull || (f[2] === 1) !== m.rec) S.screenDirty = true;
     m.msCount = f[0]; m.msFull = full; m.rec = f[2] === 1;
     if (f[3] === m.msRev) return;
@@ -155,10 +151,11 @@ export function songPollMs(txt) {
     forceRedraw();
 }
 
-/* The Session sync never reads a hidden row, so the UI holds what it shows of
- * one only from here: the clip the active track is on, when that clip or the
- * song changes. And a row released while stopped moves its track off it in the
- * engine, which the transport poll reports only while playing. */
+/* The Session sync never reads a hidden row (a unique region's copy), so the
+ * UI holds what it shows of one only from here: the clip the active track is
+ * on, when that clip or the song changes. And a row released while stopped
+ * moves its track off it in the engine, which the transport poll reports only
+ * while playing. A linked region plays a Session slot (< 16): nothing here. */
 function songSyncHidden() {
     if (!S.playing) {
         for (let t = 0; t < 8; t++) {
@@ -179,10 +176,6 @@ function songSyncHidden() {
     const key = t + ':' + c + ':' + S.song.rev;
     if (key === S.songHidKey) return;
     S.songHidKey = key;
-    songLoadHidden(t, c);
-}
-
-function songLoadHidden(t, c) {
     if (S.trackPadMode[t] === 1) {       /* its lanes are read through the active clip */
         S.pendingDrumResync = 2;
         S.pendingDrumResyncTrack = t;
@@ -209,14 +202,14 @@ function readPosition(get) {
     if (f.length !== 3 || f.some((x) => isNaN(x))) return;
     const m = S.song, run = f[0] === 1;
     if (run === m.run && f[1] === m.pos && f[2] === m.off) return;
-    const stepMoved = Math.floor(f[1] / (SONG_BAR * S.songZoom)) !== Math.floor(m.pos / (SONG_BAR * S.songZoom));
+    const stepMoved = Math.floor(f[1] / S.songZoom) !== Math.floor(m.pos / S.songZoom);
     m.run = run; m.pos = f[1]; m.off = f[2];
     S.screenDirty = true;
     if (stepMoved) invalidateLEDCache();
     /* Follow: the step page keeps the playhead on it */
-    if (run && S.songFollow !== false && !S.songHeld && !S.songLoopHold && !S.copyHeld) {
-        const p = Math.floor(barOf(m.pos) / (16 * S.songZoom));
-        if (p !== S.songPage) { S.songPage = p; invalidateLEDCache(); }
+    if (run && S.songFollow !== false && !S.songHeld && !S.songLoopHold) {
+        const pg = Math.floor(m.pos / (16 * S.songZoom));
+        if (pg !== S.songPage) { S.songPage = pg; invalidateLEDCache(); }
     }
 }
 
@@ -225,61 +218,93 @@ function songWrite(key, val) {
     host_module_set_param(key, String(val));
 }
 
+/* The link keys go out one a tick: two writes to the SAME key before the
+ * param lane drains keep only the last, and two pads tapped together would
+ * otherwise be one link. song_link_done rides the same queue, so it can never
+ * overtake the links it ends. */
+const linkQ = [];
+let linkSentTick = -1;
+function linkWrite(key, val) {
+    S.songEditMs = nowMs();
+    linkQ.push([key, String(val)]);
+    songFlush();
+}
+export function songFlush() {
+    if (!linkQ.length || linkSentTick === S.tickCount) return;
+    const [k, v] = linkQ.shift();
+    linkSentTick = S.tickCount;
+    S.songEditMs = nowMs();
+    host_module_set_param(k, v);
+}
+
 /* ---- the timeline -------------------------------------------------------- */
 
-const barOf = (step) => Math.floor(step / SONG_BAR);
-/* The first bar a step button shows. */
-export function songStepBar(k) { return (S.songPage * 16 + k) * S.songZoom; }
-/* A step button's bars, in master steps: [a, b). */
-function stepSpan(k) { const b = songStepBar(k); return [b * SONG_BAR, (b + S.songZoom) * SONG_BAR]; }
-/* The steps a held step (and the second one tapped) cover. */
-function heldSpan(held) {
-    const h = held || S.songHeld;
-    const k0 = h.k2 >= 0 ? Math.min(h.btn, h.k2) : h.btn, k1 = h.k2 >= 0 ? Math.max(h.btn, h.k2) : h.btn;
-    return [stepSpan(k0)[0], stepSpan(k1)[1]];
-}
-function rgEnd(r) { return r.start + r.len; }
-/* The region of track t over step position `pos`, or -1. */
-export function songRegionAt(t, pos) {
-    const rg = S.song.rg[t];
-    for (let i = 0; i < rg.length; i++) {
-        if (pos < rg[i].start) return -1;
-        if (pos < rgEnd(rg[i])) return i;
+/* The first song step a step button shows. */
+export function songStepPos(k) { return (S.songPage * 16 + k) * S.songZoom; }
+/* A step button's song steps: [a, b). */
+function stepSpan(k) { const a = songStepPos(k); return [a, a + S.songZoom]; }
+const srEnd = (w) => w.start + w.len;
+/* The region over song step `pos`, or -1. */
+export function songRegionAt(pos) {
+    const sr = S.song.sr;
+    for (let i = 0; i < sr.length; i++) {
+        if (pos < sr[i].start) return -1;
+        if (pos < srEnd(sr[i])) return i;
     }
     return -1;
 }
-/* The region under step button k on track t: the one at its first bar, else
- * the first that starts inside it. */
-function regionUnderStep(t, k) {
-    const [a, b] = stepSpan(k);
-    const at = songRegionAt(t, a);
-    if (at >= 0) return at;
-    const rg = S.song.rg[t];
-    for (let i = 0; i < rg.length; i++) if (rg[i].start >= a && rg[i].start < b) return i;
-    return -1;
-}
-/* The content length of a region's clip, in bars, when known. */
-function contentBars(t, r) {
-    const c = CLIP_HID0 + r.row;
-    const len = S.clipLength && S.clipLength[t] ? S.clipLength[t][c] : 0;
-    return len ? Math.max(1, Math.round(len / 16)) : 0;
-}
 function lastPage() {
-    const bars = Math.max(barOf(S.song.len) + 1, 16 * S.songZoom);
-    return Math.max(0, Math.min(Math.floor(SONG_MAX_BARS / (16 * S.songZoom)), Math.ceil(bars / (16 * S.songZoom)) - 1 + 1));
+    const span = 16 * S.songZoom;
+    return Math.max(0, Math.min(Math.floor((SONG_MAX_STEPS - 1) / span), Math.ceil(Math.max(1, S.song.len) / span)));
 }
-const plural = (n) => n + (n === 1 ? ' BAR' : ' BARS');
-const barsText = (a, b) => (b - a <= SONG_BAR ? 'BAR ' + (barOf(a) + 1) : 'BARS ' + (barOf(a) + 1) + '-' + barOf(b));
+
+/* A region's name: S<row> when its links all come from one Session row, MIX
+ * when they do not; U<n> unique, C<n> combined (baked), n its place in the song. */
+export function songRegionName(w, i) {
+    if (w.flags & SR_BAKED) return 'C' + (i + 1);
+    if (w.flags & SR_UNIQUE) return 'U' + (i + 1);
+    let row = -1;
+    for (let t = 0; t < 8; t++) {
+        if (!((w.tracks >> t) & 1) || w.slot[t] < 0) continue;
+        if (row < 0) row = w.slot[t];
+        else if (row !== w.slot[t]) return 'MIX';
+    }
+    return row < 0 ? '' : 'S' + (row + 1);
+}
+
+/* 'BAR 17', or 'BAR 17.3' off the bar line. */
+function posText(p) {
+    const beat = Math.floor((p % SONG_BAR) / 4);
+    return 'BAR ' + (Math.floor(p / SONG_BAR) + 1) + (p % SONG_BAR ? '.' + (beat + 1) : '');
+}
+const barBeat = (p) => (Math.floor(p / SONG_BAR) + 1) + '.' + (Math.floor((p % SONG_BAR) / 4) + 1);
+/* [a, b) as words: BAR 9, BARS 9-16, or 9.1-10.4 off the bar lines. */
+function spanText(a, b) {
+    if (a % SONG_BAR === 0 && b % SONG_BAR === 0)
+        return b - a <= SONG_BAR ? 'BAR ' + (a / SONG_BAR + 1) : 'BARS ' + (a / SONG_BAR + 1) + '-' + b / SONG_BAR;
+    return barBeat(a) + '-' + barBeat(b - 1);
+}
+/* A length in song steps: 4 BARS, 3 BEATS, 2 STEPS. */
+export function songLenText(n) {
+    if (n > 0 && n % SONG_BAR === 0) { const b = n / SONG_BAR; return b + (b === 1 ? ' BAR' : ' BARS'); }
+    if (n > 0 && n % 4 === 0) { const b = n / 4; return b + (b === 1 ? ' BEAT' : ' BEATS'); }
+    return n + (n === 1 ? ' STEP' : ' STEPS');
+}
 
 /* ---- entering and leaving ------------------------------------------------ */
 
-/* Into the song world, on the view it was last left on. The caller has the
- * clip world's view in S.sessionView and switches the view after. */
+/* Into the song world. The caller has the clip world's view in S.sessionView
+ * and does the view cleanup after. */
 export function songEnter() {
     S.clipWorldSession = S.sessionView;
+    songReturn();
+}
+
+/* Into the song world, leaving the clip world's view to come back to as it
+ * is (hold Note/Session + Play, from the song world). */
+export function songReturn() {
     S.songView = true;
-    S.songTrack = !!S.songLastTrack;
-    S.sessionView = !S.songTrack;
+    S.sessionView = false;
     songResetHolds();
     S.songEditMs = -1e9;
     S.song.rev = -1;                        /* whatever the DSP holds, read it */
@@ -288,13 +313,12 @@ export function songEnter() {
 
 /* Out of the song world. The caller puts the clip world's view back. */
 export function songLeave() {
-    if (S.songView) S.songLastTrack = S.songTrack;
     S.songView = false;
     songResetHolds();
-    if (S.copySrc && S.copySrc.kind === 'song_bars') S.copySrc = null;
 }
 
 function songResetHolds() {
+    if (S.songHeld && S.songHeld.linked) linkWrite('song_link_done', '');
     S.songHeld = null;
     S.songMenu = false;
     S.songConfirm = null;
@@ -304,21 +328,13 @@ function songResetHolds() {
 /* Note/Session with something open in the song world: it all closes. */
 export function songCloseOpen() {
     songResetHolds();
-    if (S.copySrc && S.copySrc.kind === 'song_bars') S.copySrc = null;
 }
 
-/* Note/Session inside the song world: the other song view. */
-export function songFlipView() {
-    S.songTrack = !S.songTrack;
-    S.sessionView = !S.songTrack;
-    S.songHeld = null;
-}
-
-/* The song world's views sit on the clip views: anything that moved the view
- * away without passing through Note/Session ends it. */
+/* The song world sits on Track View: anything that moved the view to Session
+ * without passing through Note/Session ends it. */
 function songLive() {
     if (!S.songView) return false;
-    if (S.sessionView === S.songTrack) { songLeave(); return false; }
+    if (S.sessionView) { songLeave(); return false; }
     return true;
 }
 function songAtRest() {
@@ -338,72 +354,45 @@ function loopSpan() {
 
 const blink = () => Math.floor(S.clockMs / 220) % 2 === 1;
 
+/* A step: the held one blinks, the playhead is white, a region starting in
+ * it bright, one continuing through it dim, a gap dark. */
 export function songStepColor(k) {
     const m = S.song, [a, b] = stepSpan(k);
-    const c = S.copySrc;
-    if (c && c.kind === 'song_bars' && a < c.b && b > c.a) return blink() ? White : LED_OFF;
     const h = S.songHeld;
-    if (h && !h.del) {
-        const [ha, hb] = heldSpan();
-        if (a >= ha && b <= hb) return blink() ? White : LED_OFF;
-    }
+    if (h && h.btn === k) return blink() ? White : LED_OFF;
     if (m.run && m.pos >= a && m.pos < b) return White;
     const l = S.songLoopHold;
     if (l && l.a >= 0) {
         const r = loopSpan();
         if (a >= r[0] && b <= r[1]) return White;
     }
-    if (S.songTrack) {
-        const t = S.activeTrack, rg = m.rg[t];
-        let start = false, cont = null;
-        for (const r of rg) {
-            if (r.start >= b || rgEnd(r) <= a) continue;
-            if (r.start >= a) start = true;
-            else cont = r;
-        }
-        if (start) return trackColor(t);
-        if (cont) {
-            /* a looping region pulses where it continues */
-            if (cont.loop && Math.floor(S.clockMs / 440) % 2) return LED_OFF;
-            return trackDimColor(t);
-        }
-        return LED_OFF;
-    }
     let start = false, cont = false;
-    for (let t = 0; t < 8; t++)
-        for (const r of m.rg[t]) {
-            if (r.start >= b || rgEnd(r) <= a) continue;
-            if (r.start >= a) start = true; else cont = true;
-        }
+    for (const w of m.sr) {
+        if (w.start >= b || srEnd(w) <= a) continue;
+        if (w.start >= a) start = true; else cont = true;
+    }
     return start ? Blue : cont ? DarkBlue : LED_OFF;
 }
 
 /* Are the steps the song's right now? Not while something is open over the
- * song (its handler owns them) or the shortcut chord is down (its hints). */
+ * song (its handler owns them) or Shift is down (the step shortcuts). */
 export function songStepsOwned() {
-    return S.songView && !S.shiftHeld && songAtRest();
+    return S.songView && !S.sessionView && !S.shiftHeld && songAtRest();
 }
 
 export function paintSongSteps() {
     for (let k = 0; k < 16; k++) setLED(16 + k, songStepColor(k));
 }
 
-/* Song Overview's pads: the Session clips, the sources a held step places. */
-export function paintSongPads() {
-    for (let row = 0; row < 4; row++) {
-        const r = S.sceneRow + row;
-        for (let t = 0; t < 8; t++) {
-            const has = trackClipHasContent(t, r);
-            setLED(92 - row * 8 + t, has ? (t === S.activeTrack ? trackColor(t) : trackDimColor(t)) : LED_OFF);
-        }
-    }
+/* While a step is held the pads are the Session grid (ui_leds paints it as
+ * Session View does); otherwise they are the instrument's. */
+export function songGridUp() {
+    return !!(S.songView && !S.sessionView && S.songHeld);
 }
 
+/* The side buttons: the scenes a held step can link (a row with a clip). */
 export function songSideColor(sceneIdx) {
-    if (S.songTrack) {
-        const t = S.activeTrack;
-        return trackClipHasContent(t, sceneIdx) ? trackDimColor(t) : LED_OFF;
-    }
+    if (!S.songHeld) return LED_OFF;
     for (let t = 0; t < 8; t++) if (trackClipHasContent(t, sceneIdx)) return DarkGrey;
     return LED_OFF;
 }
@@ -414,41 +403,9 @@ export function songModalUp() {
     return !!(S.songMenu || S.songConfirm);
 }
 
-/* "n|target,count;…" (song_pa) -> [{ target, count }] */
-function readSongLanes() {
-    const txt = host_module_get_param('song_pa');
-    const out = [];
-    if (!txt) return out;
-    const bar = String(txt).indexOf('|');
-    for (const part of String(txt).slice(bar + 1).split(';')) {
-        const comma = part.lastIndexOf(',');
-        if (comma > 0) out.push({ target: part.slice(0, comma), count: parseInt(part.slice(comma + 1), 10) | 0 });
-    }
-    return out;
-}
-
-/* "0:master_fx:fx1:cutoff" -> "MST FX1 CUTOFF" */
-export function songLaneLabel(target) {
-    const f = String(target).split(':').slice(1);
-    let bus = 'BUS';
-    if (f[0] === 'master_fx') { bus = 'MST'; f.shift(); }
-    else if (f[0] === 'send_fx') { bus = 'SN' + String(f[1] || '').toUpperCase(); f.splice(0, 2); }
-    else if (f[0] === 'move_fx') { bus = 'MV' + (f[1] || ''); f.splice(0, 2); }
-    return (bus + ' ' + f.join(' ')).toUpperCase();
-}
-
-const MENU_MAIN = ['lanes', 'follow', 'flat_track', 'flat_song', 'clear'];
+const MENU_MAIN = ['follow', 'clear'];
 function songMenuRows() {
-    const m = S.songMenu;
-    if (m.page === 'lanes') {
-        const rows = m.lanes.map((l) => ({ label: songLaneLabel(l.target), hdr: true, value: String(l.count) }));
-        if (m.lanes.length) rows.push({ label: 'Clear All Lanes', hdr: true });
-        return rows;
-    }
-    return [{ label: 'Song Lanes', hdr: true, value: String(m.lanes.length), chevron: true },
-            { label: 'Follow', hdr: true, value: S.songFollow === false ? 'Off' : 'On' },
-            { label: 'Flatten Track', hdr: true },
-            { label: 'Flatten Song', hdr: true },
+    return [{ label: 'Follow', hdr: true, value: S.songFollow === false ? 'Off' : 'On' },
             { label: 'Clear Song', hdr: true }];
 }
 
@@ -458,242 +415,174 @@ export function drawSongModal() {
         drawSongConfirm(c.title, c.lines, c.sel);
         return;
     }
-    const m = S.songMenu;
     clear_screen();
-    drawKitHeader(m.page === 'lanes' ? 'SONG LANES' : 'SONG MENU');
-    drawKitList(songMenuRows(), m.sel, { emptyMsg: 'RECORD A BUS KNOB' });
+    drawKitHeader('SONG MENU');
+    drawKitList(songMenuRows(), S.songMenu.sel, {});
 }
 
-/* Playing: where it is. Stopped: where Play starts it (the step last tapped). */
+/* Where the song is: the playhead while it plays, else where Play starts it. */
 function headerRight() {
-    const m = S.song, total = Math.max(1, Math.ceil(m.len / SONG_BAR));
-    if (m.run) return 'BAR ' + (barOf(m.pos) + 1) + '/' + total;
-    if (!m.len) return 'EMPTY';
-    const from = (S.songCursor | 0) * SONG_BAR < m.len ? (S.songCursor | 0) : 0;
-    return 'FROM ' + (from + 1) + '/' + total;
-}
-
-function px(x, y, v) { set_pixel(x, y, v); }
-function box(x, y, w, h) { fill_rect(x, y, w, 1, 1); fill_rect(x, y + h - 1, w, 1, 1); fill_rect(x, y, 1, h, 1); fill_rect(x + w - 1, y, 1, h, 1); }
-
-/* Song Overview: every track, the whole song. */
-function drawOverview() {
     const m = S.song;
-    drawKitHeaderParamPages('SONG', headerRight(), true);
-    const bars = Math.max(barOf(m.len) + (m.len % SONG_BAR ? 1 : 0), songStepBar(16), 16);
-    const X0 = 8, X1 = 127, top = 10, rowH = 6;
-    const bx = (bar) => X0 + Math.round(bar * (X1 - X0) / bars);
-    for (let t = 0; t < 8; t++) {
-        const y = top + t * rowH, off = (m.off >> t) & 1;
-        if (t === S.activeTrack) { fill_rect(0, y - 1, 6, rowH, 1); print4(1, y, String(t + 1), 0); }
-        else print4(1, y, String(t + 1), 1);
-        for (const r of m.rg[t]) {
-            const x = bx(r.start / SONG_BAR) + 1, w = Math.max(2, bx(rgEnd(r) / SONG_BAR) - bx(r.start / SONG_BAR) - 1);
-            if (off) box(x, y, w, rowH - 1); else fill_rect(x, y, w, rowH - 1, 1);
-        }
-    }
-    /* the bars on the step buttons: a dotted frame */
-    const fx = bx(songStepBar(0)), fw = Math.max(2, bx(songStepBar(16)) - fx + 1);
-    for (let x = fx; x < fx + fw && x < 128; x += 2) { px(x, top - 2, 1); px(x, top + 8 * rowH - 1, 1); }
-    for (let y = top - 2; y < top + 8 * rowH; y += 2) { px(fx, y, 1); if (fx + fw - 1 < 128) px(fx + fw - 1, y, 1); }
-    if (m.run) {
-        const ph = bx(m.pos / SONG_BAR);
-        for (let y = top - 1; y < top + 8 * rowH - 1; y++) px(ph, y, 1);
-    }
+    const pos = m.run ? m.pos : (m.loopSet && m.loopOn ? m.loopA : 0);
+    if (S.songZoom === SONG_BAR) return 'BAR ' + (Math.floor(pos / SONG_BAR) + 1) + '/' + Math.max(1, Math.ceil(m.len / SONG_BAR));
+    return ZOOM_NAMES[S.songZoom] + '  ' + barBeat(pos);
 }
 
-/* Song Track View: one track's lane. */
-function drawTrackLane() {
-    const m = S.song, t = S.activeTrack, rg = m.rg[t];
-    drawKitHeaderParamPages('SONG  TRACK ' + (t + 1), headerRight(), true);
-    const bars = Math.max(barOf(m.len) + (m.len % SONG_BAR ? 1 : 0), songStepBar(16), 16);
-    const X0 = 2, X1 = 125, yS = 10;
-    const bx = (bar) => X0 + Math.round(bar * (X1 - X0) / bars);
-    fill_rect(X0, yS + 2, X1 - X0, 1, 1);
-    for (const r of rg) fill_rect(bx(r.start / SONG_BAR) + 1, yS, Math.max(2, bx(rgEnd(r) / SONG_BAR) - bx(r.start / SONG_BAR) - 1), 5, 1);
-    { const fx = bx(songStepBar(0)), fw = bx(songStepBar(16)) - fx;
-      fill_rect(fx, yS + 6, fw + 1, 1, 1); fill_rect(fx, yS + 5, 1, 2, 1); fill_rect(Math.min(127, fx + fw), yS + 5, 1, 2, 1); }
-    /* the step page: one cell per step button */
-    const yL = 21, cw = 8, first = songStepBar(0) * SONG_BAR, span = 16 * S.songZoom * SONG_BAR;
-    const sx = (pos) => Math.round((pos - first) * cw * 16 / span);
-    for (let k = 0; k < 16; k++) { px(k * cw, yL + 12, 1); px(k * cw, yL + 13, 1); }
-    if (m.run && m.pos >= first && m.pos < first + span) {
-        const k = Math.floor((m.pos - first) / (S.songZoom * SONG_BAR));
-        fill_rect(k * cw + 1, yL + 13, cw - 1, 1, 1);
-    }
-    const sel = S.songSel[t];
-    rg.forEach((r, i) => {
-        const a = Math.max(r.start, first), e = Math.min(rgEnd(r), first + span);
-        if (e <= a) return;
-        const x = sx(a) + 1, w = Math.max(2, sx(e) - sx(a) - 1), on = i === sel;
-        if (on) fill_rect(x, yL, w, 11, 1); else box(x, yL, w, 11);
-        const lbl = 'R' + (i + 1);
-        const labelled = w > textW4(lbl) + 3, clear = labelled ? x + 2 + textW4(lbl) + 2 : x;
-        if (labelled) print4(x + 2, yL + 3, lbl, on ? 0 : 1);
-        /* where a looping region's content repeats — never through its label */
-        const cb = contentBars(t, r) * SONG_BAR;
-        if (r.loop && cb > 0) for (let p = r.start + cb; p < rgEnd(r); p += cb) {
-            if (p <= a || p >= e || sx(p) <= clear) continue;
-            for (let y = yL + 2; y < yL + 10; y += 2) px(sx(p), y, on ? 0 : 1);
-        }
-    });
-    if (sel >= 0 && sel < rg.length) {
-        const r = rg[sel], cb = contentBars(t, r);
-        print4(2, 39, 'R' + (sel + 1) + '  ' + barsText(r.start, rgEnd(r)));
-        print4(2, 48, (r.loop ? 'LOOP' + (cb ? ' ' + cb + '-BAR CLIP' : '') : 'PLAYS ONCE') + '  FROM ' + offText(r.off));
-    } else {
-        print4(2, 39, rg.length ? 'TAP A REGION' : 'NO REGIONS');
-        print4(2, 48, 'HOLD A STEP + SIDE');
-    }
-    drawKitHintRow(MV_FOOTER_Y, [['SHIFT+STEP', 'OPEN']]);
+/* The overview draws into a shadow of the screen too, so the playhead can
+ * invert what is under it (the display has no read-back). */
+const SW = 128, SH = 64;
+const shadow = new Uint8Array(SW * SH);
+function px(x, y, v) {
+    if (x < 0 || x >= SW || y < 0 || y >= SH) return;
+    shadow[y * SW + x] = v ? 1 : 0;
+    set_pixel(x, y, v);
 }
-
-function offText(off) { return (barOf(off) + 1) + '.' + (Math.floor((off % SONG_BAR) / 4) + 1); }
-
+function rect(x, y, w, h, v) {
+    fill_rect(x, y, w, h, v);
+    for (let j = Math.max(0, y); j < Math.min(SH, y + h); j++)
+        for (let i = Math.max(0, x); i < Math.min(SW, x + w); i++) shadow[j * SW + i] = v ? 1 : 0;
+}
+function box(x, y, w, h) { rect(x, y, w, 1, 1); rect(x, y + h - 1, w, 1, 1); rect(x, y, 1, h, 1); rect(x + w - 1, y, 1, h, 1); }
+function dither(x, y, w, h) { for (let j = 0; j < h; j++) for (let i = 0; i < w; i++) if (((x + i) + (y + j)) % 2 === 0) px(x + i, y + j, 1); }
 /* The 4x5 face the kit's headers use. */
 function print4(x, y, s, c) { fontPrint4x5(x, y, String(s).toUpperCase(), c === undefined ? 1 : c); }
 function textW4(s) { return fontWidth4x5(String(s).toUpperCase()); }
 
+/* A Session clip's length in song steps, when the mirror knows it. */
+function clipSteps(t, slot) {
+    const len = S.clipLength && S.clipLength[t] ? S.clipLength[t][slot] | 0 : 0;
+    return len > 0 ? len : 0;
+}
+
+export const SONG_STRIP_Y = 10, SONG_LANE_Y = 19, SONG_LANE_H = 5;
+
+/* The whole song, every track: the regions' names on a strip, a lane per
+ * track (linked solid, notched where its clip loops; unique dithered), the
+ * steps' reach as a dotted frame, the playhead. `held`: a region drawn filled. */
+function drawOverview(held) {
+    const m = S.song;
+    shadow.fill(0);
+    drawKitHeaderParamPages('SONG', headerRight(), true);
+    const total = Math.max(m.len, songStepPos(16), 16 * SONG_BAR);
+    const X0 = 0, X1 = 127, top = SONG_LANE_Y, rowH = SONG_LANE_H;
+    const bx = (p) => X0 + Math.round(p * (X1 - X0) / total);
+    const hud = { regions: [], lanes: [[], [], [], [], [], [], [], []], frame: null, playhead: -1, right: headerRight() };
+    m.sr.forEach((w, i) => {
+        const x = bx(w.start) + 1, wd = Math.max(2, bx(srEnd(w)) - bx(w.start) - 1);
+        const name = songRegionName(w, i), on = i === held;
+        if (on) rect(x, SONG_STRIP_Y, wd, 8, 1); else box(x, SONG_STRIP_Y, wd, 8);
+        const named = wd > textW4(name) + 3;
+        if (named) print4(x + 2, SONG_STRIP_Y + 2, name, on ? 0 : 1);
+        hud.regions.push({ name, start: w.start, len: w.len, x, w: wd, held: on, named });
+        const unique = !!(w.flags & (SR_UNIQUE | SR_BAKED));
+        for (let t = 0; t < 8; t++) {
+            if (!((w.tracks >> t) & 1)) continue;
+            const y = top + t * rowH;
+            if (unique || w.slot[t] < 0) {
+                dither(x, y, wd, rowH - 1); box(x, y, wd, rowH - 1);
+                hud.lanes[t].push({ kind: 'unique', x, w: wd, notches: [] });
+                continue;
+            }
+            rect(x, y, wd, rowH - 1, 1);
+            const cb = clipSteps(t, w.slot[t]), notches = [];
+            if (cb > 0) for (let p = w.start + cb, n = 0; p < srEnd(w) && n < 128; p += cb, n++) {
+                const rx = bx(p);
+                px(rx, y + 1, 0); px(rx, y + 2, 0);
+                notches.push(rx);
+            }
+            hud.lanes[t].push({ kind: 'linked', x, w: wd, slot: w.slot[t], notches });
+        }
+    });
+    /* what the 16 steps cover: a dotted frame */
+    const fx = bx(songStepPos(0)), fw = Math.min(X1, bx(songStepPos(16))) - fx + 1;
+    for (let x = fx; x < fx + fw; x += 2) { px(x, top - 1, 1); px(x, top + 8 * rowH - 1, 1); }
+    for (let y = top - 1; y < top + 8 * rowH; y += 2) { px(fx, y, 1); px(fx + fw - 1, y, 1); }
+    hud.frame = { x: fx, w: fw };
+    if (m.run) {
+        const ph = bx(m.pos);
+        for (let y = SONG_STRIP_Y; y < top + 8 * rowH - 1; y++) px(ph, y, shadow[y * SW + ph] ? 0 : 1);
+        hud.playhead = ph;
+    }
+    kitHudTap('SongOverview', hud);
+}
+
+/* A held step after clips were tapped: what went in, and the region's length. */
+function drawAssigning(h, start) {
+    const m = S.song, i = songRegionAt(start);
+    const title = (h.isNew || i < 0 ? 'NEW REGION' : songRegionName(m.sr[i], i)) + '  ' + posText(start);
+    const tracks = [];
+    for (let t = 0; t < 8; t++) if (h.assigned[t] >= 0) tracks.push(t);
+    const row = (t) => ({ label: 'T' + (t + 1) + '  Clip ' + clipLetter(h.assigned[t]), hdr: true,
+                          value: clipSteps(t, h.assigned[t]) ? songLenText(clipSteps(t, h.assigned[t])) : '' });
+    /* three tracks and the length fit above the hint */
+    const rows = tracks.length <= 3 ? tracks.map(row)
+        : [row(tracks[0]), row(tracks[1]), { label: '+' + (tracks.length - 2) + ' more tracks', hdr: true }];
+    let len;
+    if (i >= 0) len = m.sr[i].len;
+    else {
+        /* not in the mirror yet: as the DSP will make it, the longest clip,
+         * up to the next region */
+        len = 0;
+        for (const t of tracks) len = Math.max(len, clipSteps(t, h.assigned[t]));
+        const next = m.sr.find((w) => w.start > start);
+        if (next) len = Math.min(len, next.start - start);
+    }
+    rows.push({ label: 'Length', hdr: true, value: len > 0 ? songLenText(len) : '' });
+    drawKitHeader(title, false);
+    drawKitList(rows, -1, {});
+    drawKitHintRow(MV_FOOTER_Y, [['RELEASE', 'DONE']]);
+}
+
 export function drawSongScreen() {
     const m = S.song, h = S.songHeld;
-    if (S.copyHeld) {
-        const src = S.copySrc && S.copySrc.kind === 'song_bars' ? S.copySrc : null;
-        drawKitPrompt(src ? 'COPY ' + barsText(src.a, src.b) : 'COPY BARS',
-                      [src ? (src.t < 0 ? 'ALL TRACKS' : 'TRACK ' + (src.t + 1)) : 'TAP A STEP OR TWO',
-                       src ? 'TAP WHERE THEY GO' : ''], src ? [['SHIFT', 'INSERT']] : null);
-        return;
-    }
     if (S.songLoopHold) {
         const l = S.songLoopHold, r = loopSpan();
         drawKitPrompt('SONG LOOP', l.a < 0 ? ['TAP FIRST STEP', 'THEN THE LAST']
-                                           : [barsText(r[0], r[1]), 'RELEASE TO SET'], null);
-        return;
-    }
-    if (h && h.del) {
-        const [a, b] = heldSpan();
-        const ri = S.songTrack && h.k2 < 0 && !S.shiftHeld ? regionUnderStep(S.activeTrack, h.btn) : -1;
-        drawKitPrompt(ri >= 0 ? 'DELETE R' + (ri + 1) : S.shiftHeld ? 'REMOVE ' + barsText(a, b) : 'CLEAR ' + barsText(a, b),
-                      [S.songTrack ? 'TRACK ' + (S.activeTrack + 1) : 'ALL TRACKS', 'RELEASE TO DO IT'], null);
+                                           : [spanText(r[0], r[1]), 'RELEASE TO SET'], null);
         return;
     }
     if (h) {
-        const [a, b] = heldSpan();
-        const t = S.activeTrack, i = heldRegion();
-        if (i >= 0) { drawRegionPanel(t, i); return; }
-        drawKitPrompt(barsText(a, b), ['PLACE ' + (S.songTrack ? 'A CLIP' : 'A CLIP OR SCENE')],
-                      S.songTrack ? [['SIDE', 'CLIP']] : [['SIDE', 'SCENE'], ['PAD', 'CLIP']]);
+        const start = stepSpan(h.btn)[0];
+        if (h.assigned.some((s) => s >= 0)) { drawAssigning(h, start); return; }
+        const i = songRegionAt(start);
+        if (i >= 0) { drawOverview(i); return; }
+        drawKitPrompt(posText(start), ['EMPTY STEP', 'TAP CLIPS OR A SCENE'], [['PAD', 'CLIP'], ['SIDE', 'SCENE']]);
         return;
     }
-    if (S.songTrack) { drawTrackLane(); return; }
-    if (!m.len) { drawKitPrompt('SONG', ['EMPTY', 'HOLD A STEP + SCENE'], null); return; }
-    drawOverview();
-}
-
-function drawRegionPanel(t, i) {
-    const r = S.song.rg[t][i], cb = contentBars(t, r);
-    drawKitHeaderParamPages('R' + (i + 1) + '  ' + barsText(r.start, rgEnd(r)), 'T' + (t + 1), true);
-    drawKitList([
-        { label: 'Loop', hdr: true, value: r.loop ? 'On' : 'Off' },
-        { label: 'Length', hdr: true, value: plural(Math.ceil(r.len / SONG_BAR)) },
-        { label: 'Starts at', hdr: true, value: 'BAR ' + offText(r.off) },
-        { label: 'Content', hdr: true, value: cb ? plural(cb) : '-' },
-    ], -1, {});
-    drawKitHintRow(MV_FOOTER_Y, [['K1', 'LOOP'], ['K2', 'LEN'], ['K3', 'START']]);
+    if (!m.sr.length) { drawKitPrompt('SONG', ['EMPTY', 'HOLD A STEP, TAP A CLIP'], null); return; }
+    drawOverview(-1);
 }
 
 /* ---- input ---------------------------------------------------------------- */
 
 function page(dir) {
-    const p = Math.max(0, Math.min(lastPage(), S.songPage + dir));
-    S.songPage = p;
-    const a = songStepBar(0) + 1;
-    showActionPopup('BARS ' + a + '-' + (a + 16 * S.songZoom - 1));
+    S.songPage = Math.max(0, Math.min(lastPage(), S.songPage + dir));
+    const a = songStepPos(0);
+    showActionPopup(spanText(a, a + 16 * S.songZoom));
 }
 
+/* Zoom: in or out a rung; the page is the one that holds where the steps
+ * started, so the place is kept. */
 function zoom(dir) {
-    const i = Math.max(0, Math.min(ZOOMS.length - 1, ZOOMS.indexOf(S.songZoom) + dir));
-    const keepBar = songStepBar(0);
-    S.songZoom = ZOOMS[i];
-    S.songPage = Math.floor(keepBar / (16 * S.songZoom));
-    showActionPopup('ZOOM', plural(S.songZoom) + ' A STEP');
+    const i = Math.max(0, Math.min(SONG_ZOOMS.length - 1, SONG_ZOOMS.indexOf(S.songZoom) + dir));
+    const keep = songStepPos(0);
+    S.songZoom = SONG_ZOOMS[i];
+    S.songPage = Math.floor(keep / (16 * S.songZoom));
+    showActionPopup('ZOOM', ZOOM_NAMES[S.songZoom] + ' A STEP');
 }
 
-/* Place: a held step (range) + a side button or a pad. */
-function placeFrom(row, t) {
-    const [a, b] = heldSpan(), h = S.songHeld;
-    const len = h.k2 >= 0 ? b - a : 0;
+/* A held step + a pad (track t's clip of Session row `row`) or a side button
+ * (t < 0: the scene): linked into the region at the step. */
+function link(t, row) {
+    const h = S.songHeld, start = stepSpan(h.btn)[0];
     h.used = true;
-    let any = false;
-    for (let u = 0; u < 8; u++) if ((t < 0 || u === t) && trackClipHasContent(u, row)) any = true;
-    if (!any) { showActionPopup('NOTHING TO PLACE', t < 0 ? 'THAT ROW IS EMPTY' : 'THAT CLIP IS EMPTY'); return; }
-    if (t < 0) songWrite('song_scene', row + ' ' + a + ' ' + len);
-    else songWrite('song_put', t + ' ' + row + ' ' + a + ' ' + len + ' 1');
-    showActionPopup(t < 0 ? 'SCENE ' + String.fromCharCode(65 + row) : 'CLIP ' + String.fromCharCode(65 + row),
-                    'AT BAR ' + (barOf(a) + 1));
-}
-
-/* Shift + tap a step: the region under it opens in Track View. While playing,
- * only the region that is playing (Track View follows the playing clip). */
-function openRegion(k) {
-    const t = S.activeTrack, i = regionUnderStep(t, k), m = S.song;
-    if (i < 0) { showActionPopup('NO REGION', 'ON TRACK ' + (t + 1)); return; }
-    if (S.playing && !(m.run && songRegionAt(t, m.pos) === i && !((m.off >> t) & 1))) {
-        showActionPopup('R' + (i + 1), 'IS NOT PLAYING');
-        return;
-    }
-    const clip = CLIP_HID0 + m.rg[t][i].row;
-    if (!S.playing) host_module_set_param('song_focus', t + ' ' + i);
-    S.songSel[t] = i;
-    S.trackActiveClip[t] = clip;
-    handoffRecordingToTrack(t);
-    _switchActiveTrack(t);
-    refreshPerClipBankParams(t);
-    S.songHidKey = t + ':' + clip + ':' + m.rev;
-    songLoadHidden(t, clip);
-    S.trackCurrentPage[t] = S.trackPadMode[t] === 1 ? 0 : Math.floor((S.clipLoopStart[t][clip] | 0) / 16);
-    /* the clip world's Track View; Shift + Note/Session comes back */
-    songLeave();
-    S.songLastTrack = true;
-    S.sessionView = false;
-    S.clipWorldSession = false;
-    invalidateLEDCache();
-    forceRedraw();
-}
-
-/* Copy: tap a step (hold it and tap another for a range), then tap where the
- * bars go; Shift on that tap inserts instead of overwriting. */
-function copyTap(k) {
-    const src = S.copySrc && S.copySrc.kind === 'song_bars' ? S.copySrc : null;
-    const [a, b] = stepSpan(k);
-    if (!src) {
-        S.copySrc = { kind: 'song_bars', t: S.songTrack ? S.activeTrack : -1, a, b, anchor: k, anchorDown: true };
-        return;
-    }
-    if (src.anchorDown && k !== src.anchor) {
-        src.a = Math.min(src.a, a); src.b = Math.max(src.b, b);
-        return;
-    }
-    songWrite('song_copy', src.t + ' ' + src.a + ' ' + src.b + ' ' + a + ' ' + (S.shiftHeld ? 1 : 0));
-    showActionPopup(S.shiftHeld ? 'INSERTED' : 'PASTED', 'AT BAR ' + (barOf(a) + 1));
-}
-
-function doDelete(h) {
-    const [a, b] = heldSpan(h), t = S.songTrack ? S.activeTrack : -1;
-    if (S.shiftHeld) {
-        songWrite('song_rm', t + ' ' + a + ' ' + (b - a));
-        showActionPopup('REMOVED', barsText(a, b));
-        return;
-    }
-    if (t >= 0 && h.k2 < 0) {
-        const i = regionUnderStep(t, h.btn);
-        if (i < 0) return;
-        songWrite('song_rgdel', t + ' ' + i);
-        S.song.rg[t].splice(i, 1);
-        showActionPopup('REGION', 'DELETED');
-        return;
-    }
-    songWrite('song_clr', t + ' ' + a + ' ' + b);
-    showActionPopup('CLEARED', barsText(a, b));
+    h.prev = h.assigned.slice();
+    for (let u = 0; u < 8; u++)
+        if ((t < 0 || u === t) && trackClipHasContent(u, row)) h.assigned[u] = row;
+    if (t < 0) linkWrite('song_link_row', start + ' ' + row);
+    else linkWrite('song_link', start + ' ' + t + ' ' + row);
+    h.linked = true;
+    S.screenDirty = true;
 }
 
 export function songOnStepPress(k) {
@@ -704,13 +593,11 @@ export function songOnStepPress(k) {
     if (S.songLoopHold) {
         const l = S.songLoopHold;
         if (!l.swallow) { if (l.a < 0) l.a = k; else l.b = k; }
-    } else if (S.copyHeld) {
-        copyTap(k);
-    } else if (S.songHeld) {
-        if (k !== S.songHeld.btn) S.songHeld.k2 = k;
-    } else {
-        S.songHeld = { btn: k, k2: -1, used: false, del: !!S.deleteHeld };
+    } else if (!S.songHeld && !S.deleteHeld && !S.copyHeld) {
+        S.songHeld = { btn: k, used: false, linked: false, prev: null,
+                       isNew: songRegionAt(stepSpan(k)[0]) < 0, assigned: new Array(8).fill(-1) };
     }
+    /* (a second step while one is held, Delete or Copy + a step: nothing yet) */
     invalidateLEDCache();
     forceRedraw();
     return true;
@@ -718,17 +605,10 @@ export function songOnStepPress(k) {
 
 export function songOnStepRelease(k) {
     if (!songLive()) return false;
-    const src = S.copySrc && S.copySrc.kind === 'song_bars' ? S.copySrc : null;
-    if (src && src.anchor === k) src.anchorDown = false;
     const h = S.songHeld;
     if (h && h.btn === k) {
         S.songHeld = null;
-        if (h.del) doDelete(h);
-        else if (!h.used) {
-            /* a tap: Play starts here; in Track View it selects the region */
-            S.songCursor = songStepBar(k);
-            if (S.songTrack) S.songSel[S.activeTrack] = regionUnderStep(S.activeTrack, k);
-        }
+        if (h.linked) linkWrite('song_link_done', '');
         invalidateLEDCache();
         forceRedraw();
         return true;
@@ -737,15 +617,22 @@ export function songOnStepRelease(k) {
     return songAtRest() || songModalUp();
 }
 
-/* Play in Song mode: from the step last tapped. Shift + Play restarts from it
- * while playing; a plain press while playing is the ordinary Stop. Returns true
- * when it was the song's. An empty song leaves Play to the transport. */
+/* Play in Song mode: a held step plays from there; otherwise from the loop
+ * start while the loop is on, else the song start. A plain press while
+ * playing is the ordinary Stop (Shift restarts). Returns true when it was the
+ * song's. An empty song leaves Play to the transport. */
 export function songOnPlay() {
     if (!songLive() || !S.song.len || S.recordCountingIn) return false;
-    if (S.playing && !S.shiftHeld) return false;
-    /* a start past the end (the song got shorter) starts at the top */
-    if ((S.songCursor | 0) * SONG_BAR >= S.song.len) S.songCursor = 0;
-    host_module_set_param('song_play', String((S.songCursor | 0) * SONG_BAR));
+    const m = S.song, h = S.songHeld;
+    let from;
+    if (h) {
+        h.used = true;
+        from = stepSpan(h.btn)[0];
+    } else {
+        if (S.playing && !S.shiftHeld) return false;
+        from = m.loopSet && m.loopOn ? m.loopA : 0;
+    }
+    host_module_set_param('song_play', String(from));
     return true;
 }
 
@@ -758,95 +645,29 @@ export function songBackChord() {
     return true;
 }
 
-/* Record in Song mode: mute and solo presses go into the song while it plays. */
+/* Record in Song mode: not a song gesture in this version, and never the
+ * clip world's (a linked region is never recorded into). */
 export function songOnRec() {
     if (!songLive() || songModalUp() || !songAtRest() || S.shiftHeld) return false;
-    const m = S.song;
-    m.rec = !m.rec;
-    host_module_set_param('song_rec', m.rec ? '1' : '0');
-    showActionPopup('RECORD MUTES', m.rec ? 'ON' : 'OFF');
-    forceRedraw();
+    showActionPopup('RECORD', 'NOT IN SONG MODE');
     return true;
 }
 
-/* Delete + Mute: the song's recorded mutes, after a confirm. */
-export function songOnDeleteMute() {
-    if (!songLive()) return false;
-    if (songModalUp()) return true;
-    if (!S.song.msCount) return false;
-    S.songConfirm = { kind: 'ms', sel: 1, title: 'CLEAR MUTES',
-                      lines: ['Remove recorded mutes', 'and solos from the song.'] };
-    S.screenDirty = true;
-    return true;
-}
-
-/* Pads. Song Track View: the instrument's (not ours). Song Overview: with a
- * step held a pad places that clip; without, it picks the track. */
+/* Pads: with a step held, the Session grid — a pad links that clip; with
+ * none, the instrument's (not ours). */
 export function songOnPadPress(d1) {
-    if (d1 < 68 || d1 > 99 || !songLive() || S.songTrack) return false;
+    if (d1 < 68 || d1 > 99 || !songLive()) return false;
     if (songModalUp()) return true;
-    if (!songAtRest()) return false;
+    if (!S.songHeld || !songAtRest()) return false;
     S.songPadsDown.add(d1);
     const off = d1 - 68, t = off % 8, row = S.sceneRow + 3 - Math.floor(off / 8);
-    if (S.songHeld && !S.songHeld.del) placeFrom(row, t);
-    else if (!S.songHeld) { _switchActiveTrack(t); invalidateLEDCache(); }
+    link(t, row);
+    invalidateLEDCache();
     forceRedraw();
     return true;
 }
 export function songOnPadRelease(d1) {
     return S.songPadsDown.delete(d1);
-}
-
-/* The region a held step is editing: pinned by its row at the press, so a move
- * that carries it off the held step (or past a neighbour) keeps editing it. */
-function heldRegion() {
-    const h = S.songHeld, t = S.activeTrack;
-    if (!h || h.del || h.k2 >= 0 || !S.songTrack) return -1;
-    if (h.row === undefined) {
-        const i = regionUnderStep(t, h.btn);
-        h.row = i >= 0 ? S.song.rg[t][i].row : -1;
-    }
-    if (h.row < 0) return -1;
-    return S.song.rg[t].findIndex((r) => r.row === h.row);
-}
-
-/* K1-K3 and the jog while a region's step is held (Song Track View). While the
- * panel is up they are the region's, whatever they do: none falls through to
- * the track's bank underneath. */
-function regionKnob(d1, d2) {
-    const h = S.songHeld, t = S.activeTrack;
-    const i = heldRegion();
-    if (i < 0) return false;
-    const r = S.song.rg[t][i], d = decodeDelta(d2);
-    if (!d) return true;
-    h.used = true;
-    if (d1 === 71) {
-        const delta = knobPick(0, d, 4);
-        if (!delta) return true;
-        r.loop = delta > 0;
-        songWrite('song_rgloop', t + ' ' + i + ' ' + (r.loop ? 1 : 0));
-    } else if (d1 === 72) {
-        const delta = knobPick(1, d, 4);
-        if (!delta) return true;
-        const bars = Math.max(1, Math.min(SONG_MAX_BARS, Math.ceil(r.len / SONG_BAR) + delta));
-        r.len = bars * SONG_BAR;
-        songWrite('song_rglen', t + ' ' + i + ' ' + r.len);
-    } else if (d1 === 73) {
-        const delta = knobPick(2, d, 4);
-        if (!delta) return true;
-        const unit = S.shiftHeld ? 1 : SONG_BAR;
-        r.off = Math.max(0, r.off + delta * unit);
-        songWrite('song_rgoff', t + ' ' + i + ' ' + r.off);
-    } else if (d1 === MoveMainKnob) {
-        const to = Math.max(0, r.start + (d > 0 ? 1 : -1) * S.songZoom * SONG_BAR);
-        songWrite('song_rgmv', t + ' ' + i + ' ' + to);
-        /* the store re-sorts: keep the mirror in step (the echo guard holds
-         * the digest back while you turn) */
-        r.start = to;
-        S.song.rg[t].sort((x, y) => x.start - y.start);
-    }
-    S.screenDirty = true;
-    return true;
 }
 
 /* Returns true when the CC is Song mode's. */
@@ -856,18 +677,22 @@ export function songOnCC(d1, d2) {
     if (S.songMenu) return menuCC(d1, d2);
     if (!songAtRest()) return false;
     if (d1 === MoveLoop && !S.loopHeld) { loopCC(d2); return true; }
-    if ((d1 >= 71 && d1 <= 78) || d1 === MoveMainKnob) {
-        if (regionKnob(d1, d2)) return true;
-        if (heldRegion() >= 0) return true;      /* K4-K8 on the panel: nothing */
-    }
     if (d1 >= 40 && d1 <= 43) {
-        if (d2 === 127 && S.songHeld && !S.songHeld.del) {
-            const row = S.sceneRow + (3 - (d1 - 40));
-            placeFrom(row, S.songTrack ? S.activeTrack : -1);
+        if (d2 === 127 && S.songHeld) {
+            link(-1, S.sceneRow + (3 - (d1 - 40)));
+            invalidateLEDCache();
             forceRedraw();
-            return true;
         }
         /* a side button alone is nothing here: launching is the clip world's */
+        return true;
+    }
+    if ((d1 === MoveUp || d1 === MoveDown) && S.songHeld) {
+        /* the Session rows under a held step, as in Session View */
+        if (d2 === 127) {
+            S.sceneRow = Math.max(0, Math.min(SESSION_ROWS - 4, S.sceneRow + (d1 === MoveDown ? 1 : -1)));
+            invalidateLEDCache();
+            forceRedraw();
+        }
         return true;
     }
     if (d1 === MoveLeft || d1 === MoveRight) {
@@ -879,8 +704,8 @@ export function songOnCC(d1, d2) {
         }
         return true;
     }
-    if (d1 === MoveMainButton && d2 === 127 && S.shiftHeld) {
-        S.songMenu = { page: 'main', sel: 0, lanes: readSongLanes() };
+    if (d1 === MoveMainButton && d2 === 127 && S.shiftHeld && !S.songHeld) {
+        S.songMenu = { sel: 0 };
         S.screenDirty = true;
         return true;
     }
@@ -913,7 +738,7 @@ function loopCC(d2) {
                 songWrite('song_loop', lo + ' ' + hi);
                 if (!m.loopOn) songWrite('song_loop_on', '1');
                 m.loopSet = m.loopOn = true; m.loopA = lo; m.loopB = hi;
-                showActionPopup('SONG LOOP', barsText(lo, hi));
+                showActionPopup('SONG LOOP', spanText(lo, hi));
             } else if (m.loopSet) {
                 m.loopOn = !m.loopOn;
                 songWrite('song_loop_on', m.loopOn ? '1' : '0');
@@ -937,62 +762,23 @@ function menuCC(d1, d2) {
     if (passesDialog(d1)) return false;
     const m = S.songMenu;
     if (d1 === MoveBack) {
-        if (d2 === 0) {
-            if (m.page === 'lanes') { m.page = 'main'; m.sel = 0; }
-            else S.songMenu = false;
-            S.screenDirty = true;
-        }
+        if (d2 === 0) { S.songMenu = false; S.screenDirty = true; }
         return true;
     }
     if (d1 === MoveMainKnob) {
         const d = decodeDelta(d2), n = songMenuRows().length;
-        if (d && n) { m.sel = Math.max(0, Math.min(n - 1, m.sel + (d > 0 ? 1 : -1))); S.screenDirty = true; }
+        if (d) { m.sel = Math.max(0, Math.min(n - 1, m.sel + (d > 0 ? 1 : -1))); S.screenDirty = true; }
         return true;
     }
     if (d1 === MoveMainButton && d2 === 127) {
-        if (m.page === 'main') {
-            const row = MENU_MAIN[m.sel];
-            if (row === 'lanes') { m.page = 'lanes'; m.sel = 0; m.lanes = readSongLanes(); S.screenDirty = true; return true; }
-            if (row === 'follow') { S.songFollow = S.songFollow === false; S.screenDirty = true; return true; }
-            if (row === 'flat_track' || row === 'flat_song') {
-                const c = flattenConfirm(row === 'flat_song');
-                if (!c) { showActionPopup('FLATTEN', 'NO REGIONS'); S.screenDirty = true; return true; }
-                S.songMenu = false;
-                S.songConfirm = c;
-                S.screenDirty = true;
-                return true;
-            }
-            S.songMenu = false;
-            S.songConfirm = { kind: 'clear', sel: 1, title: 'CLEAR SONG',
-                                  lines: ['Remove every region.', 'Scenes and clips stay.'] };
-        } else if (m.sel < m.lanes.length) {
-            const l = m.lanes[m.sel];
-            S.songConfirm = { kind: 'lane', target: l.target, sel: 1, title: 'CLEAR LANE',
-                              lines: [songLaneLabel(l.target), 'Its recording is lost.'] };
-        } else if (m.lanes.length) {
-            S.songConfirm = { kind: 'lanes', sel: 1, title: 'CLEAR SONG LANES',
-                              lines: ['Remove every song lane.', 'Regions stay.'] };
-        }
+        const row = MENU_MAIN[m.sel];
+        if (row === 'follow') { S.songFollow = S.songFollow === false; S.screenDirty = true; return true; }
+        S.songMenu = false;
+        S.songConfirm = { kind: 'clear', sel: 1, title: 'CLEAR SONG',
+                          lines: ['Remove every region.', 'Scenes and clips stay.'] };
         S.screenDirty = true;
     }
     return true;
-}
-
-/* Flatten asks first, and cannot be undone: how many regions become one, over
- * how many bars. null = nothing to flatten (no regions; Audio tracks stay). */
-function flattenConfirm(song) {
-    const m = S.song;
-    const span = (rg) => rg.length ? Math.ceil((rg[rg.length - 1].start + rg[rg.length - 1].len - rg[0].start) / SONG_BAR) : 0;
-    if (!song) {
-        const t = S.activeTrack, rg = m.rg[t] || [];
-        if (!rg.length || S.trackPadMode[t] === PAD_MODE_AUDIO) return null;   /* Audio tracks stay as they are */
-        return { kind: 'flatten', track: t, sel: 1, title: 'FLATTEN TRACK ' + (t + 1) + '?',
-                 lines: [rg.length + (rg.length === 1 ? ' region becomes one' : ' regions become one'),
-                         'of ' + span(rg) + ' bars. No Undo.'] };
-    }
-    if (!m.rg.some((rg) => rg.length)) return null;
-    return { kind: 'flatten', track: -1, sel: 1, title: 'FLATTEN SONG?',
-             lines: ['Each track: one region', 'of ' + Math.max(1, Math.ceil(m.len / SONG_BAR)) + ' bars. No Undo.'] };
 }
 
 function doClear() {
@@ -1001,7 +787,6 @@ function doClear() {
     S.song = songEmptyMirror();
     S.song.rev = rev;
     S.songPage = 0;
-    S.songSel.fill(-1);
     showActionPopup('SONG', 'CLEARED');
 }
 
@@ -1015,27 +800,7 @@ function confirmCC(d1, d2) {
     if (d1 === MoveBack) { if (d2 === 0) { S.songConfirm = null; S.screenDirty = true; } return true; }
     if (d1 === MoveMainButton && d2 === 127) {
         S.songConfirm = null;
-        if (c.sel === 0) {
-            if (c.kind === 'clear') doClear();
-            else if (c.kind === 'flatten') {
-                S.songFlattening = true;
-                songWrite('song_flatten', String(c.track));
-            }
-            else if (c.kind === 'lane' || c.kind === 'lanes') {
-                host_module_set_param(c.kind === 'lane' ? 'song_pa_del' : 'song_pa_clear', c.kind === 'lane' ? c.target : '1');
-                if (S.songMenu) {
-                    S.songMenu.lanes = c.kind === 'lane' ? S.songMenu.lanes.filter((l) => l.target !== c.target) : [];
-                    S.songMenu.sel = 0;
-                }
-                showActionPopup(c.kind === 'lane' ? 'LANE' : 'SONG LANES', 'CLEARED');
-            }
-            else if (c.kind === 'ms') {
-                host_module_set_param('song_ms_clear', '1');
-                S.song.msCount = 0;
-                S.song.msFull = false;
-                showActionPopup('MUTE RECORDING', 'CLEARED');
-            }
-        }
+        if (c.sel === 0 && c.kind === 'clear') doClear();
         invalidateLEDCache();
         forceRedraw();
     }

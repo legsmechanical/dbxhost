@@ -2692,87 +2692,51 @@ launched its clip in that row.
 
 ## 22.4 Song Mode
 
-Song Mode arranges a song on a timeline, one lane per track. A song is made of **regions**: clips the song owns. Placing a Session clip in the song copies it, so later edits to the Session clip don't change the song, and edits in the song don't change the clip.
+Song Mode arranges your Session clips into a song on a timeline. A song is made of **regions**: each one spans every track and holds at most one clip per track. A region **links** the Session clips it was made from, so editing a clip in Session changes every region that plays it.
 
-Song Mode has the same two views as the clips:
+- [Shift] + [Note/Session] moves between your clips and the song. Your clips come back on the view you left them on.
+- [Note/Session] in Song Mode goes to Session View, as it does everywhere.
 
-- [Shift] + [Note/Session] moves between your clips and the song. Each side comes back on the view you left it on.
-- [Note/Session] switches between **Song Overview** (every track) and **Song Track View** (one track), as it switches Session View and Track View. Holding it peeks at the other view.
-- Every song screen starts with SONG.
+| | Song Mode |
+|---|---|
+| Screen | The whole song: each region's name on a strip at the top, one row per track below it, a dotted frame around what the steps show, and a line where the song is playing. A linked track is solid, with a notch where its clip loops; a track with its own copy is dotted. The header shows the bar, and the zoom when a step is not one bar |
+| Steps | The timeline: bright where a region starts, dim where one continues, dark in a gap, white where the song is playing |
+| Pads | Play the selected track's instrument. While you hold a step, your Session clips |
+| Knobs | The selected track's banks |
+| [<] [>] | Change page |
+| [Shift] + [<] [>] | Zoom: each step is a quarter note, half a bar, 1, 2, 4 or 8 bars |
 
-| | Song Overview | Song Track View |
-|---|---|---|
-| Screen | Every track as a row across the whole song. The selected track's number is highlighted, a dotted frame marks the bars on the steps, and a line marks where the song is playing | The track across the whole song at the top, the bars on the steps in the middle, and the selected region in words |
-| Steps | Bars across every track: bright where a region starts, dim where one continues, white where the song is playing | This track's bars, in the track colour: bright where a region starts, dim where it continues (a looping region pulses), white where the song is playing |
-| Pads | Your Session clips, to place in the song. Tap one to pick its track | Play the track's instrument |
-| Side buttons | The scene rows, to place in the song | This track's clips in each row, to place |
-| [<] [>] | Change page | Change page |
-| [Shift] + [<] [>] | Zoom: each step shows 1, 2, 4 or 8 bars | Zoom |
-| [Up] [Down] | Scroll the scene rows | Octave |
+A region from one Session row is named after it (S1 for row 1); a region whose clips come from several rows is MIX.
 
-**Placing clips and scenes**
+**Making a region**
 
-- In Song Overview, hold a step and press a side button to place that scene at that bar on every track that has a clip in the row. Hold a step and tap a pad to place just that clip.
-- In Song Track View, hold a step and press a side button to place this track's clip from that row.
-- Hold a step and tap a second one to place over exactly those bars. Otherwise the scene lasts its length and a clip lasts its own length.
-- A placed region loops, as the clip did in Session. Placing over a region replaces those bars of it.
-- A placed clip goes in as it sounds. When its sound depends on looping (Iter conditions, Backward, Pingpong, Audio style), the song's copy is written out forward over one whole pattern, every pass until it repeats, so it sounds the same wherever the region starts, stops or loops. Quantize, ratchet, random and play effects stay settings you can change. A pattern longer than 64 passes is cut at 64, and the screen says so.
-
-**Regions**
-
-- In Song Track View, tap a step to select the region on it. The screen shows its bars, whether it loops, and where in its content it starts.
-- Hold a region's step to edit it. The first knob turns its loop on or off, the second sets its length in bars, and the third sets where in its content it starts ([Shift] for single steps). Turn the jog to move it.
-- **Loop on** repeats the region's content until the region ends. **Loop off** plays it once, then the region is silent.
-- [Shift] + tap a step opens the region under it in Track View, to edit its notes. While the song plays, only the region that is playing opens. [Shift] + [Note/Session] returns to the song.
-- [Delete] + a step deletes the region on it.
-
-**Editing bars**
-
-- In Song Overview, [Delete] + a step (or two, for a range) clears those bars on every track. In Song Track View, hold [Delete] and tap two steps to clear those bars on that track. Regions across the edge are cut there.
-- [Shift] + [Delete] + steps removes the bars and closes the gap.
-- Hold [Copy], tap a step (hold it and tap another for a range), then tap where the bars go. In Song Overview this copies every track; in Song Track View, only that one. With [Shift] on that last tap the copy is inserted and pushes what follows later. Recorded mutes, song lanes and the loop move with inserted and removed bars.
+- Hold an empty step. The screen says EMPTY STEP and the pads show your Session clips, as Session View does. [Up] and [Down] scroll the rows.
+- Tap clips to put them in the song at that step, or press a side button for every clip in that row. The screen lists what went in and the region's length.
+- A new region lasts as long as its longest clip, up to the next region. Its clips loop to fill it.
+- Release the step when you are done. After that the region keeps its length, even if a clip gets longer.
+- Hold a step inside a region and tap a clip to put it in that region, replacing the clip that track had there.
+- An empty clip, a full song or a region with its own copies is refused, and the screen says why.
 
 **Playing the song**
 
-- Tap a step to choose where the song starts. [Play] plays from there, and [Shift] + [Play] restarts from there while playing. [Play] in Session View or Track View plays your clips as usual.
-- Empty bars are silent. At the end of the song the transport stops, unless you are recording or a track has left the song.
-- The song plays on while you switch to your clips. Launching or stopping a clip by hand takes only that track off the song; the others keep playing it. Its row on the Overview turns hollow.
+- [Play] plays the song from its start, or from the loop start while the loop is on. Hold a step and press [Play] to play from that step. [Play] in Session View or Track View plays your clips as usual.
+- Empty bars are silent. At the end of the song the transport stops, unless a track has left the song.
+- The song plays on while you switch to your clips. Launching or stopping a clip by hand takes only that track off the song; the others keep playing it.
 - Hold [Note/Session] and press [Play] to bring every track back to the song, at the bar it is playing.
-- A note held over the end of a region keeps ringing for its own length.
 - With Follow on in the Song menu, the steps follow the song as it plays.
-
-**Recording mutes and solos**
-
-- In Song Mode, press [Record] to record mutes and solos into the song. [Record] stays red until you press it again or stop the transport.
-- While the song plays, every mute or solo you press is stored at its bar, from any view: hold [Mute] and touch a knob, [Shift] + [Mute] + touch, or recall a mute snapshot.
-- On later passes they play back there. Starting or looping lands with the mutes and solos the song has at that point.
-- A song holds up to 512 recorded changes. Past that, the screen says so and your presses still mute, unrecorded.
-- [Delete] + [Mute] in Song Mode clears the recorded mutes and solos after a confirm. With none recorded it clears every mute and solo, as usual.
-
-**Recording master and send effects (song lanes)**
-
-- No track owns the Master FX or the Send FX, so their automation belongs to the song. A Move bus's inserts belong to the track that plays through them.
-- With the song playing and [Record] on in Song Mode, turn a knob in one of those editors, or a global macro whose target is on one of those buses. The move is recorded into the song and plays back on later passes.
-- Song lanes play only while the song plays. When it stops, each parameter goes back to where it rests: turn the knob while stopped to set that.
-- A parameter a song lane records cannot be automated by a track, and the reverse; the screen says which owns it.
+- [Record] does not record in Song Mode.
 
 **Looping part of the song**
 
-- Hold [Loop], tap the first step and then the last, and release. Playback then wraps from the end of the range to its start.
+- Hold [Loop], tap the first step and then the last, and release. Playback then wraps from the end of the range to its start. At a finer zoom the loop can start and end on any beat.
 - Tap [Loop] to turn the loop off or on again; the range is kept. [Delete] + [Loop] clears it.
 
 **The Song menu**
 
 [Shift] + jog click opens it.
 
-- **Song Lanes** lists the song lanes with their point counts. Click one to clear it, or Clear All Lanes, after a confirm.
 - **Follow** turns page following on or off.
-- **Flatten Track** turns every region on the selected track into one region that plays once, from the first region's start to the last one's end, after a confirm. It plays exactly as before. Where the regions' clips share their play effects, quantize and step size, the effects stay on the new region as settings. Where they differ, each region's effects are written into its notes, and the new region has none. A drum track gets one lane per note its regions play.
-- **Flatten Song** does the same for every track. Audio tracks stay as they are.
-- Flatten has no Undo. It is refused when the regions' clips send different Programs, when the Conductor's regions differ in who responds, or when a region uses Remix.
 - **Clear Song** removes every region after a confirm. Your scenes and clips stay.
-
-A track holds up to 64 regions. When there is no room, the screen says so.
 
 ---
 

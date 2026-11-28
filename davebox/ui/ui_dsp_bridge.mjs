@@ -25,7 +25,7 @@
  * Extracted from ui.js (Phase 6a of the modularity refactor, increment 1).
  */
 
-import { songPoll, songPollPos, songPollMs, songLeave, songEmptyMirror } from './ui_song.mjs';
+import { songPoll, songPollPos, songPollMs, songLeave, songEmptyMirror, songFlush } from './ui_song.mjs';
 import { auInStale } from './ui_audio_input.mjs';
 import { restoreChordSidecar, resetChordTransient, clearHeldChords } from './ui_chord_pads.mjs';
 import { chordPadsOn, restoreCustomSidecar } from './ui_custom_chords.mjs';
@@ -543,6 +543,7 @@ export function autosaveHoldFollow(playing) {
 export function pollDSP() {
     const pget = dget;                          /* this tick's prefetch, else a round-trip */
     if (tickWants('song_ms')) songPollMs(pget('song_ms'));
+    songFlush();                                /* the queued song links, one a tick */
     if (S.songView) songPoll(pget);
     else if ((S.tickCount % POLL_INTERVAL) === 0) songPollPos(pget);
     /* bpm mirror — MIDI handlers can't get_param (silently null there), so

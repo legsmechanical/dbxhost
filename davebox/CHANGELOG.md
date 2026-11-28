@@ -12,19 +12,14 @@ the section into a versioned heading at release time.
 - **Global macros**: Session View's bank map has a MACROS pad. Its eight knobs can drive
   parameters on any track, on the Master FX and on the Send FX (and a Send's Return), live and
   unrecorded; the screen names the track or bus of the parameter you touch.
-- **Song Mode**: [Shift] + [Note/Session] opens a song arranged on a timeline, one lane per
-  track, with the same two views as your clips: Song Overview (every track) and Song Track View
-  (one track), switched with [Note/Session]. Hold a step and press a side button or tap a pad to
-  copy a scene or clip into the song as a region; the song keeps its own copy, written out as it
-  sounds where Iter or a playback direction would change on a timeline. Regions loop or
-  play once, can be moved, resized and started partway in, and [Shift] + a step opens one in Track
-  View. Copy, clear, insert and remove bars on one track or all of them, zoom the steps from 1 to 8
-  bars, loop part of the song, and record mutes, solos and Master / Send FX moves into it. Launching
-  a clip by hand takes only that track off the song; hold [Note/Session] and press [Play] to bring
-  every track back. The song saves with the project.
-- **Flatten Track / Flatten Song** (Song menu): every region on a track becomes one region that
-  plays as the regions did; where their clips' effects differ, the effects are written into the
-  notes. Drum tracks too, one lane per note.
+- **Song Mode**: [Shift] + [Note/Session] opens a song arranged on a timeline. One screen shows
+  the whole song, every track; the steps are the timeline, zoomed from a quarter note to 8 bars a
+  step, and the pads keep playing the selected track. Hold a step and tap Session clips (or a
+  scene's side button) to make a region there; a region links its clips, so editing a clip in
+  Session changes the song too. Play from the song start, the loop start or a held step, and loop
+  part of the song with [Loop] and two steps. Launching a clip by hand takes only that track off
+  the song; hold [Note/Session] and press [Play] to bring every track back. The song saves with
+  the project.
 - **Bigger projects**: a project can now be about 4 MB (was 1 MB) and hold 640 automation lanes
   (was 160), making room for long songs.
 

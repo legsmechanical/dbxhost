@@ -148,7 +148,7 @@ step('⭐⭐ Shift + Note/Session opens no instrument or menu — tap or hold, e
             if (sound.soundActive())
                 throw new Error((sv ? 'Session' : 'Track') + ' View: Shift + Note/Session ' + (held ? 'hold' : 'tap') +
                                 ' opened sound mode (view ' + sound.soundPickStateForTest().view + ')');
-            if (!S.songView || !S.sessionView) throw new Error('it did not land in Song mode');
+            if (!S.songView || S.sessionView) throw new Error('it did not land in Song mode (over Track View)');
             if (S.genReturn) throw new Error('it stamped an instrument crumb');
         }
     }

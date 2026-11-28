@@ -6,7 +6,7 @@
  * Extracted from ui.js (Phase 5b, increment 7 of the modularity refactor).
  */
 
-import { songEnter, songLeave, songOnCC, songOnPlay, songOnRec, songOnDeleteMute, songModalUp, songFlipView, songCloseOpen, songBackChord } from './ui_song.mjs';
+import { songEnter, songReturn, songLeave, songOnCC, songOnPlay, songOnRec, songModalUp, songCloseOpen, songBackChord } from './ui_song.mjs';
 import { inputBankKnob, inputBankReset } from './ui_audio_input.mjs';
 import { auRecPress } from './ui_audio_rec.mjs';
 import {
@@ -2384,26 +2384,16 @@ function _onCC_buttons(d1, d2) {
                 S._modalSwallowCC = MoveNoteSession;
                 return;
             }
-            /* In the song world the law lands on the song's own overview:
-             * anything open closes, and at rest the button flips Song Track
-             * View <-> Song Overview with the tap / hold grammar below. */
-            if (S.songView && !noOverviewYet() && !(atRestUnderSong() && !songModalUp())) {
+            /* In the song world the law is the law: Note/Session lands on
+             * Session View, whatever is open. The release is swallowed so the
+             * tap/hold grammar below cannot flip it straight back. Held with
+             * Play it is the back-to-song chord, which returns here. */
+            if (S.songView && !noOverviewYet()) {
                 songCloseOpen();
-                returnToOverview();
-                if (S.songTrack) { songFlipView(); _switchViewCleanup(); }
+                goToSessionOverview();
+                S.nsLeftSong = true;
                 invalidateLEDCache();
                 S._modalSwallowCC = MoveNoteSession;
-                S.screenDirty = true;
-                return;
-            }
-            if (S.songView && !noOverviewYet()) {
-                S.noteSessionPressedTick = nowMs();
-                S.sessionViewMomentary   = true;
-                S.nsFlipped              = true;
-                songFlipView();
-                _switchViewCleanup();
-                invalidateLEDCache();
-                S.screenDirty = true;
                 return;
             }
             /* ⭑⭑ THE LAW (Josh, 2026-09-30, replacing 2026-09-02's "returns
@@ -2441,7 +2431,6 @@ function _onCC_buttons(d1, d2) {
             } else if (S.sessionViewMomentary) {
                 /* Hold release: switch back to original view */
                 S.sessionViewMomentary = false;
-                if (S.songView) S.songTrack = S.sessionView;
                 S.sessionView          = !S.sessionView;
                 _switchViewCleanup();
                 invalidateLEDCache();
@@ -3602,10 +3591,14 @@ function _onCC_transport(d1, d2) {
             if (S.nsFlipped) {
                 S.sessionViewMomentary = false;
                 S.noteSessionPressedTick = -1;
-                if (S.songView) S.songTrack = S.sessionView;
                 S.sessionView = !S.sessionView;
                 _switchViewCleanup();
                 S.nsFlipped = false;
+            } else if (S.nsLeftSong) {
+                /* the press left the song world for Session View: back */
+                S.nsLeftSong = false;
+                songReturn();
+                _switchViewCleanup();
             }
             S._modalSwallowCC = MoveNoteSession;
             invalidateLEDCache();
@@ -3913,9 +3906,7 @@ function _onCC_transport(d1, d2) {
      * Skipped entirely during Schwung chain-edit co-run — Mute is ceded to the host as the slot-bypass
      * modifier there (see the MoveMute press tracker above). */
     if (d1 === MoveMute && d2 === 127) {
-        if (S.deleteHeld && songOnDeleteMute()) {
-            S.muteUsedAsModifier = true;
-        } else if (S.deleteHeld) {
+        if (S.deleteHeld) {
             if (!S.sessionView && S.trackPadMode[S.activeTrack] === PAD_MODE_DRUM) {
                 /* Delete+Mute in drum track view: clear all drum lane mute/solo */
                 S.drumLaneMute[S.activeTrack] = 0;
@@ -6119,7 +6110,7 @@ export function _onCCMsg(d1, d2) {
      * fire from a press they never saw. */
     /* Note/Session physically down (the back-to-song chord), whatever the
      * press did — a swallowed release still lets go of it. */
-    if (d1 === MoveNoteSession) { S.nsHeld = d2 > 0; if (d2 > 0) S.nsFlipped = false; }
+    if (d1 === MoveNoteSession) { S.nsHeld = d2 > 0; if (d2 > 0) { S.nsFlipped = false; S.nsLeftSong = false; } }
     if (S._modalSwallowCC >= 0 && d1 === S._modalSwallowCC) {
         if (d2 === 0) S._modalSwallowCC = -1;
         return;
