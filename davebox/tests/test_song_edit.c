@@ -197,6 +197,7 @@ int main(void) {
                 snprintf(m, sizeof m, "%s %s: %d notes in the gap, clip_playing %d", keys[q][0], keys[q][1],
                          hits, I->tracks[3].clip_playing);
                 HX_ASSERT(hits == 0 && !I->tracks[3].clip_playing, m);
+                HX_ASSERT(!(s->replace & (1u << 3)), "the re-place mark outlived the placing: the track relaunches every step");
             } else
                 HX_ASSERT(hits == 2, "control: with no edit both notes play");
             hx_set_param(h, "transport", "stop");

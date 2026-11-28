@@ -125,12 +125,14 @@ step('⭐ the edit outlives a digest read before it landed (the echo guard)', ()
 
 step('⭐⭐ a link answered after a later write keeps that write\'s echo guard (the loop)', () => {
     defer = true;
-    stepDown(8); note(padFor(0, 0), 100); note(padFor(0, 0), 0); stepUp(8);   /* a link, unanswered */
+    /* the step stays down, so nothing else is queued behind the link */
+    stepDown(8); note(padFor(0, 0), 100); note(padFor(0, 0), 0);             /* a link, unanswered */
     cc(LOOP, 127); stepDown(0); stepUp(0); stepDown(1); stepUp(1); cc(LOOP, 0); tick();
     assert(S.song.loopSet && S.song.loopA === 0 && S.song.loopB === 32, 'setup: the loop');
     answer();                                        /* the link's answer, before the loop's echo */
     rev++; digest(96); tick(8);                      /* a digest from before the loop landed */
     assert(S.song.loopSet && S.song.loopB === 32, 'the answered link lifted the loop\'s echo guard');
+    stepUp(8);
     defer = false; while (waiting.length) answer();
     tick(24);
     cc(DELETE, 127); cc(LOOP, 127); cc(LOOP, 0); cc(DELETE, 0); tick();
@@ -184,9 +186,11 @@ step('⭐⭐ Loop pressed over the region menu: jog and click are not the hidden
 });
 
 step('⭐ the menu does not come up while Loop is held over a step', () => {
-    cc(LOOP, 127); stepDown(0); tick(HOLD);
-    assert(!S.songHeld || !S.songHeld.menu, 'the menu came up under a Loop hold');
-    stepUp(0); cc(LOOP, 0); tick();
+    stepDown(0); tick(3);                            /* a step down first, then Loop, held past the threshold */
+    cc(LOOP, 127); tick(HOLD);
+    assert(S.songHeld && !S.songHeld.menu, 'the menu came up under a Loop hold');
+    cc(LOOP, 0); tick();
+    stepUp(0); tick();
     cc(DELETE, 127); cc(LOOP, 127); cc(LOOP, 0); cc(DELETE, 0); tick();
     reset();
 });
@@ -220,6 +224,17 @@ step('⭐⭐ Delete + two steps in one tick: one edit at a time, the second not 
     cc(DELETE, 127); stepDown(0); stepUp(0); cc(DELETE, 0); tick();
     k = keys();
     assert(JSON.stringify(k) === JSON.stringify(['song_clr=-1 0 32']), 'keys ' + JSON.stringify(k));
+    reset();
+});
+
+step('the menu\'s choice ends a hold that had linked with song_link_done (a guard: a link marks the hold used)', () => {
+    stepDown(0); tick(HOLD);
+    assert(list(), 'setup: the menu');
+    S.songHeld.linked = true;                        /* as if a link had gone out and been taken back */
+    jog(1); click();                                 /* Delete: S2 follows, so the prompt */
+    stepUp(0); tick(24);
+    assert(keys().indexOf('song_link_done=') >= 0, 'the link gesture was never ended');
+    cc(BACK, 127); cc(BACK, 0); tick();
     reset();
 });
 
