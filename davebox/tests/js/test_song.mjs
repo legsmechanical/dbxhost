@@ -273,6 +273,21 @@ step('⭐⭐ a refusal then a success, answered back to back: both seen, in orde
     stepUp(2); flush();
 });
 
+step('⭐ a refusal answered after the same track was re-linked keeps the newer clip', () => {
+    defer = true;
+    stepDown(2);
+    refuse.push(8);
+    note(padFor(5, 0), 100); note(padFor(5, 0), 0);   /* refused, its answer late */
+    note(padFor(5, 1), 100); note(padFor(5, 1), 0);   /* track 6 again, clip B */
+    tick(8);
+    answer(); tick(8);
+    const l = list();
+    defer = false;
+    while (waiting.length) answer();
+    stepUp(2); flush();
+    assert(l && l.rows[0].label === 'T6  Clip B', 'the refusal took the newer clip back: ' + JSON.stringify(l && l.rows));
+});
+
 step('⭐⭐ a late refusal of a released hold never touches the next hold', () => {
     defer = true;
     stepDown(2);
@@ -529,7 +544,7 @@ step('⭐⭐ back to the song works from the clip world too (the position is pol
     rig.dsp.song_pos = '0 0 0'; tick(8);
 });
 
-step('⭐ a project switch drops the queued links', () => {
+step('⭐ a project switch drops the queued links; a link waits until an answer can be told apart', () => {
     if (!S.songView) chord();
     defer = true;
     stepDown(8);
@@ -542,8 +557,24 @@ step('⭐ a project switch drops the queued links', () => {
     S.currentSetUuid = keepUuid;
     defer = false;
     while (waiting.length) answer();
+    /* back in the song with the digest unreadable for a moment: the job
+     * counter is unknown, so a link must wait to be told apart */
+    const keepDigest = rig.dsp.song_digest;
+    rig.dsp.song_digest = '';
+    S.sessionView = false; tick(2);
+    chord(); tick(2);
+    assert(S.songView && S.song.jseq < 0, 'setup: in the song, the counter unknown ' + [S.songView, S.song.jseq]);
+    take();
+    stepDown(9);
+    refuse.push(4);
+    S.actionPopupLines = [];
+    note(padFor(2, 0), 100); note(padFor(2, 0), 0);
+    tick(8);
+    rig.dsp.song_digest = keepDigest;
+    stepUp(9);
     const w = flush().filter(([k]) => /^song_link/.test(k));
     assert(!w.some(([k, v]) => v === '128 1 0'), 'a link from the last project went out: ' + JSON.stringify(w));
+    assert(S.actionPopupLines.join('|') === 'CAN NOT ASSIGN|CLIP IS EMPTY', 'a refusal sent before the counter was known was lost: ' + JSON.stringify(S.actionPopupLines) + ' ' + JSON.stringify(w));
 });
 
 finish('test_song');
