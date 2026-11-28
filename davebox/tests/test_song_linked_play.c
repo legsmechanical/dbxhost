@@ -106,6 +106,30 @@ int main(void) {
     }
     stop(h);
 
+    /* ---- ...and a groove plays the boundary's note early, as anywhere in a
+     * clip carrying on (a region edge holds early notes back: not this one) ---- */
+    {
+        groove_t *g = &I->groove;
+        const groove_t keep = *g;
+        g->kind = GROOVE_TABLE; g->base = 24; g->n_slots = 2;
+        g->off[0] = (int16_t)(-6 * GROOVE_FINE); g->off[1] = 0;   /* even steps 6 ticks early */
+        g->amt = 100;
+        song_cap_reset(h);
+        song_play_from(h, 0);
+        song_run_to(h, ST(28));
+        int t62 = -1, t60b = -1;
+        for (int i = 0; i < song_on_n; i++) {
+            if (song_ons[i].note == 62 && t62 < 0) t62 = (int)song_ons[i].tick;
+            if (song_ons[i].note == 60 && song_ons[i].tick > ST(12) && t60b < 0) t60b = (int)song_ons[i].tick;
+        }
+        char m[160];
+        snprintf(m, sizeof m, "step 8 at %d, the boundary's step 16 at %d (ticks)", t62, t60b);
+        HX_ASSERT(t62 >= 0 && t62 < (int)ST(8), "control: the groove plays step 8 early");
+        HX_ASSERT(t60b >= 0 && t60b - (int)ST(16) == t62 - (int)ST(8), m);
+        stop(h);
+        *g = keep;
+    }
+
     /* ---- an edit elsewhere does not relaunch; a Session edit is heard at once ---- */
     hx_set_param(h, "song_clear", "");
     link1(h, 0, 1, 0);
