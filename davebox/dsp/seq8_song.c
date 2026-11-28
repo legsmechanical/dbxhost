@@ -1518,6 +1518,8 @@ static void song_pa_parse(seq8_instance_t *inst, const char *buf) {
  *                                slot are left as they are.
  *   song_link_done ""            the gesture that made a region is over (the
  *                                step released): its length is fixed from here.
+ *   song_len       "start len"   the region covering step `start` resized (its
+ *                                entries with it); never past the next region.
  * A new region lasts its longest clip (song_content_steps: a drum clip's
  * longest lane), and keeps growing to the longest clip assigned while it is
  * new — until song_link_done or any other song edit. After that its length is
@@ -1903,6 +1905,35 @@ static int song_set_param(seq8_instance_t *inst, const char *key, const char *va
         }
         for (int t = a[0] < 0 ? 0 : a[0]; t < (a[0] < 0 ? NUM_TRACKS : a[0] + 1); t++)
             (void)song_clear_range_track(inst, t, (uint32_t)a[1], (uint32_t)a[2]);
+        song_recur(inst);
+        song_changed(inst);
+        return 1;
+    }
+    if (!strcmp(key, "song_len")) {
+        /* "start len": the song-wide region covering step `start` lasts `len`
+         * steps (at least one). Lengthening stops at the next region's start
+         * (regions never overlap) and the song's end; anything else a track
+         * holds in the new part makes way. Every entry of the region takes the
+         * new length: a link loops to fill it, a copy plays as it loops. */
+        song_nums(val, a, 2);
+        if (a[0] < 0 || a[1] < 1) return 1;
+        const int k = song_sr_at(s, (uint32_t)a[0]);
+        if (k < 0) return 1;
+        song_sr_t *w = &s->sr[k];
+        const uint32_t lim = (k + 1 < s->sr_n ? s->sr[k + 1].start : SONG_MAX_STEPS) - w->start;
+        const uint32_t len = (uint32_t)a[1] < lim ? (uint32_t)a[1] : lim;
+        const uint32_t end = w->start + w->len;
+        if (len == w->len) return 1;
+        if (len > w->len) {
+            const int e = song_split_err_m(inst, w->tracks, end, w->start + len, 0);
+            if (e) { song_refuse(s, e); return 1; }
+            for (int t = 0; t < SONG_TRACKS; t++)
+                if ((w->tracks >> t) & 1u) (void)song_clear_range_track(inst, t, end, w->start + len);
+        }
+        for (int t = 0; t < SONG_TRACKS; t++)
+            for (int i = 0; i < s->rg_n[t]; i++)
+                if (s->rg[t][i].id == w->id) s->rg[t][i].len = len;
+        w->len = len;
         song_recur(inst);
         song_changed(inst);
         return 1;
