@@ -104,10 +104,19 @@ step('⭐⭐ Close the gap: song_rm over the region, the rest pulled left (the l
 });
 
 step('⭐ the edit outlives a digest read before it landed (the echo guard)', () => {
-    rev++; digest(96); tick(2);                     /* a new rev, still the old song */
+    rev++; digest(96); tick(12);                    /* a new rev, still the old song, inside the guard */
     assert(srText() === '32+32', 'the old song came back for a frame: ' + srText());
     reset();
     assert(srText() === '0+32 64+32', 'setup');
+});
+
+step('⭐ closing the gap over a loop inside the region clears the loop (as the engine does)', () => {
+    S.song.loopSet = S.song.loopOn = true; S.song.loopA = 16; S.song.loopB = 32;
+    cc(DELETE, 127); stepDown(0); stepUp(0); cc(DELETE, 0); tick();
+    click();
+    assert(JSON.stringify(keys()) === JSON.stringify(['song_rm=-1 0 32']), 'keys');
+    assert(!S.song.loopSet && !S.song.loopOn, 'a loop with nothing left stayed: ' + [S.song.loopA, S.song.loopB]);
+    reset();
 });
 
 step('⭐⭐ Delete + a step: the gap prompt; Leave the gap = song_clr; Delete held under it stays held', () => {
@@ -234,6 +243,8 @@ step('⭐⭐ pads under a held region step keep linking: the assigning screen, n
     assert(/^T4  Clip C/.test(labels()), 'rows ' + labels());
     click();
     assert(!S.songDlg, 'a click under the assigning screen opened the menu\'s row');
+    jog(1);
+    assert(S.songHeld.menu.sel === 0, 'the jog under the assigning screen moved the hidden menu');
     stepUp(0); tick(24);
     const k = keys();
     assert(k.indexOf('song_link=0 3 2') >= 0 && k.indexOf('song_link_done=') >= 0, JSON.stringify(k));
