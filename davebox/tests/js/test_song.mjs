@@ -109,7 +109,10 @@ step('⭐ the step LEDs: a region starts bright, continues dim, gaps dark; the p
     assert(c(0) === hc.Blue && c(1) === hc.DarkBlue && c(2) === hc.Blue && c(6) === hc.Blue && c(7) === 0, [c(0), c(1), c(2), c(6), c(7)].join(','));
     rig.dsp.song_pos = '1 40 0'; tick(8);
     assert(c(2) === hc.White, 'playhead ' + c(2));
-    assert(overview().playhead === Math.round(40 * 127 / 256), 'the playhead is not drawn');
+    const ph = Math.round(40 * 127 / 256);
+    assert(overview().playhead === ph, 'the playhead is not drawn');
+    /* lit across a gap (track 4 has nothing in MIX), dark through a lit lane (track 1) */
+    assert(pix(ph, 19 + 3 * 5 + 1) === 1 && pix(ph, 19 + 1) === 0, 'the playhead pixels: ' + [pix(ph, 35), pix(ph, 20)]);
     rig.dsp.song_pos = '0 0 0'; tick(8);
 });
 
@@ -169,11 +172,17 @@ step('⭐⭐ + a scene side button: song_link_row; release: song_link_done, afte
 });
 
 step('⭐ two pads tapped together: both links reach the DSP (one a tick, never coalesced)', () => {
+    /* the param lane keeps only the last of two writes to one key before it
+     * drains: each link must leave on a tick of its own */
+    const at = [], keep = globalThis.host_module_set_param;
+    globalThis.host_module_set_param = (k, v) => { if (/^song_link/.test(k)) at.push(S.tickCount); keep(k, v); };
     stepDown(9);
     note(padFor(0, 0), 100); note(padFor(2, 0), 100); note(padFor(0, 0), 0); note(padFor(2, 0), 0);
     stepUp(9);
     const w = flush().filter(([k]) => /^song_link/.test(k)).map(([k, v]) => k + '=' + v);
+    globalThis.host_module_set_param = keep;
     assert(JSON.stringify(w) === JSON.stringify(['song_link=144 0 0', 'song_link=144 2 0', 'song_link_done=']), JSON.stringify(w));
+    assert(at.length === 3 && new Set(at).size === 3, 'two links left on one tick: ' + JSON.stringify(at));
 });
 
 step('Up / Down under a held step scroll the Session rows the pads show', () => {
@@ -188,10 +197,29 @@ step('Up / Down under a held step scroll the Session rows the pads show', () => 
     assert(S.sceneRow === 0, 'row ' + S.sceneRow);
 });
 
+step('⭐ a new region\'s length: its longest clip, up to the next region', () => {
+    S.songZoom = 4; S.songPage = 0; tick();        /* quarter notes */
+    regions([[1, 0, 32, 0, 7, [0, 0, 0, N, N, N, N, N]], [2, 64, 32, 0, 3, [1, 2, N, N, N, N, N, N]]]);
+    rev++; digest(96); settle();
+    stepDown(9);                                   /* step 9 = song step 36: a gap, the next region at 64 */
+    note(padFor(1, 1), 100); note(padFor(1, 1), 0);   /* a 4-bar clip */
+    const l = list();
+    stepUp(9); flush();
+    assert(l && l.rows[l.rows.length - 1].value === '7 BEATS', 'length ' + JSON.stringify(l && l.rows));
+    S.songZoom = 16; S.songPage = 0;
+    regions([[1, 0, 32, 0, 7, [0, 0, 0, N, N, N, N, N]],
+             [2, 32, 32, 0, 3, [1, 2, N, N, N, N, N, N]],
+             [3, 64, 32, 1, 255, [N, N, N, N, N, N, N, N]],
+             [4, 96, 16, 3, 1, [N, N, N, N, N, N, N, N]]]);
+    rev++; digest(112); settle();
+});
+
 step('⭐⭐ hold a step inside a region: it is drawn held; a clip replaces that track\'s', () => {
     stepDown(1);                                   /* bar 2: inside S1 */
     const o = overview();
     assert(o && o.regions[0].held && !o.regions[1].held, 'the region is not shown held: ' + JSON.stringify(o && o.regions));
+    const hx = o.regions[0].x + o.regions[0].w - 2, mx = o.regions[1].x + o.regions[1].w - 2;
+    assert(pix(hx, 14) === 1 && pix(mx, 14) === 0, 'the held region is not filled on the strip');
     note(padFor(3, 2), 100); note(padFor(3, 2), 0);
     const h = frame().filter((x) => x.fam === 'KitHeader').pop();
     assert(h && h.d.text === 'S1  BAR 2', JSON.stringify(h && h.d));
@@ -211,7 +239,7 @@ step('⭐⭐ a refusal from the DSP: a popup says why, and the screen takes the 
     tick(8);
     assert(S.actionPopupLines.join('|') === 'CAN NOT ASSIGN|REGION IS UNIQUE', JSON.stringify(S.actionPopupLines));
     const o = overview();
-    assert(o, 'the assigned list is still up');
+    assert(o, 'the list did not take the clip back (the held region\'s overview is not up)');
     stepUp(2); flush();
     seq++; digest(112); settle();
 });
