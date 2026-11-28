@@ -1646,14 +1646,23 @@ static int song_lane_target(const char **pp, char *tg) {
     return n;
 }
 
+/* Keys that are not edits of the regions: they leave a new region growing. */
+static int song_key_keeps_growth(const char *key) {
+    return !strcmp(key, "song_play") || !strcmp(key, "song_back") || !strcmp(key, "song_loop")
+        || !strcmp(key, "song_loop_on") || !strcmp(key, "song_loop_clear");
+}
+
 /* Consumes the whole song_ prefix: an unknown key is a no-op. Positions and
  * lengths are master steps. */
 static int song_set_param(seq8_instance_t *inst, const char *key, const char *val) {
     song_t *s = &inst->song;
     int a[6];
 
-    /* a region made by song_link grows only while its gesture lasts */
-    if (strcmp(key, "song_link") && strcmp(key, "song_link_row")) s->sr_fresh = 0;
+    /* a region made by song_link grows only while its gesture lasts: any
+     * EDIT of the song ends it. Transport and loop keys are not edits — Play
+     * with a step held is part of the same gesture (and its song_play is sent
+     * at once, so it may land between the links that make the region). */
+    if (strcmp(key, "song_link") && strcmp(key, "song_link_row") && !song_key_keeps_growth(key)) s->sr_fresh = 0;
 
     if (!strcmp(key, "song_clear")) { song_clear_all(inst); return 1; }
     if (!strcmp(key, "song_link")) {
@@ -2128,6 +2137,19 @@ static int song_get_param(const seq8_instance_t *inst, const char *key, char *ou
         n = snprintf(out, (size_t)out_len, "%d|", s->rg_n[t]);
         for (int i = 0; i < s->rg_n[t] && n < out_len - 16; i++)
             n += snprintf(out + n, (size_t)(out_len - n), "%d:%d;", SONG_RG_SLOT(&s->rg[t][i]), s->rg[t][i].id);
+        return n < out_len ? n : out_len - 1;
+    }
+    if (!strcmp(key, "song_cs")) {
+        /* "n n …": each track's Session slots' content length in master steps
+         * (song_content_steps: the loop window at the clip's resolution, a
+         * drum clip's longest lane), track by track — what a new region
+         * made from that slot lasts */
+        int n = 0;
+        out[0] = '\0';
+        for (int t = 0; t < NUM_TRACKS && n < out_len - 12; t++)
+            for (int c = 0; c < NUM_CLIPS && n < out_len - 12; c++)
+                n += snprintf(out + n, (size_t)(out_len - n), "%s%u", n ? " " : "",
+                              (unsigned)song_content_steps(&inst->tracks[t], c));
         return n < out_len ? n : out_len - 1;
     }
     if (!strcmp(key, "song_pos")) {

@@ -2712,7 +2712,8 @@ A region from one Session row is named after it (S1 for row 1); a region whose c
 
 - Hold an empty step. The screen says EMPTY STEP and the pads show your Session clips, as Session View does. [Up] and [Down] scroll the rows.
 - Tap clips to put them in the song at that step, or press a side button for every clip in that row. The screen lists what went in and the region's length.
-- A new region lasts as long as its longest clip, up to the next region. Its clips loop to fill it.
+- A new region lasts as long as its longest clip, up to the next region (the screen then says LENGTH TO NEXT). Its clips loop to fill it.
+- While you hold a step, [<] [>] and the zoom stay where they are.
 - Release the step when you are done. After that the region keeps its length, even if a clip gets longer.
 - Hold a step inside a region and tap a clip to put it in that region, replacing the clip that track had there.
 - An empty clip, a full song or a region with its own copies is refused, and the screen says why.
@@ -2728,7 +2729,7 @@ A region from one Session row is named after it (S1 for row 1); a region whose c
 
 **Looping part of the song**
 
-- Hold [Loop], tap the first step and then the last, and release. Playback then wraps from the end of the range to its start. At a finer zoom the loop can start and end on any beat.
+- Hold [Loop], tap the first step and then the last, and release. Playback then wraps from the end of the range to its start. You can page with [<] [>] between the two taps, and at a finer zoom the loop can start and end on any beat.
 - Tap [Loop] to turn the loop off or on again; the range is kept. [Delete] + [Loop] clears it.
 
 **The Song menu**

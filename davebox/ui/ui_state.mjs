@@ -582,6 +582,7 @@ export const S = {
     songMenu: false,
     songConfirm: null,     /* { kind, sel, title, lines } */
     songPadsDown: new Set(),
+    songStepsDown: new Set(),   /* the steps whose press the song took: only their releases are its */
     songLoopHold: null,    /* { a, b, swallow } while Loop is down in Song mode */
     songEditMs: -1e9,
     songHidKey: '',

@@ -6,7 +6,7 @@
  * it), a held region step + a clip, refusals, pads reaching the instrument
  * with no step held, Play from the song start / loop start / a held step, the
  * song loop, the back-to-song chord, the Song menu. */
-import { rig, bootSong, step, assert, finish, NOTE_SESSION, SHIFT, LEFT, RIGHT, LOOP, JOG, JOG_TURN, BACK } from './_song_rig.mjs';
+import { rig, bootSong, step, assert, finish, NOTE_SESSION, SHIFT, DELETE, LEFT, RIGHT, LOOP, JOG, JOG_TURN, BACK } from './_song_rig.mjs';
 
 async function main() {
 const r = await bootSong();
@@ -20,11 +20,26 @@ globalThis.fill_rect = (x, y, w, h, v) => { for (let j = 0; j < h; j++) for (let
 globalThis.clear_screen = () => fb.fill(0);
 const pix = (x, y) => fb[y * 128 + x];
 
-let rev = 1, seq = 1;
+let rev = 1, seq = 1, dLen = 0, dOpts = {};
 const digest = (lenSteps, opts) => {
     const o = opts || {};
+    dLen = lenSteps; dOpts = Object.assign({}, o, { err: 0 });
     rig.dsp.song_digest = [rev, lenSteps, o.loopSet ? 1 : 0, o.loopOn ? 1 : 0, o.a || 0, o.b || 0, 0, o.err || 0, seq].join(' ') + '|';
 };
+/* The DSP answers every link at once (job_seq + 1, job_err): queue refusals
+ * in `refuse`; with `defer` set the answers wait for answer(). */
+const refuse = [], waiting = [];
+let defer = false;
+const answer = () => { const err = waiting.shift(); seq++; digest(dLen, Object.assign({}, dOpts, { err })); };
+{
+    const base = globalThis.host_module_set_param;
+    globalThis.host_module_set_param = (k, v) => {
+        base(k, v);
+        if (k !== 'song_link' && k !== 'song_link_row') return;
+        waiting.push(refuse.length ? refuse.shift() : 0);
+        if (!defer) answer();
+    };
+}
 /* [id, start, len, flags, tracks, slots[8]] */
 const regions = (list) => {
     rig.dsp.song_sr = list.length + '|' + list.map((w) => w.slice(0, 5).join(':') + ':' + w[5].join('.') + ';').join('');
@@ -171,7 +186,7 @@ step('⭐⭐ + a scene side button: song_link_row; release: song_link_done, afte
     assert(!S.songHeld, 'still held');
 });
 
-step('⭐ two pads tapped together: both links reach the DSP (one a tick, never coalesced)', () => {
+step('⭐ two pads tapped together: both links reach the DSP (one a poll, never coalesced)', () => {
     /* the param lane keeps only the last of two writes to one key before it
      * drains: each link must leave on a tick of its own */
     const at = [], keep = globalThis.host_module_set_param;
@@ -206,6 +221,7 @@ step('⭐ a new region\'s length: its longest clip, up to the next region', () =
     const l = list();
     stepUp(9); flush();
     assert(l && l.rows[l.rows.length - 1].value === '7 BEATS', 'length ' + JSON.stringify(l && l.rows));
+    assert(l.rows[l.rows.length - 1].label === 'Length to next', 'the screen does not say the next region cut it: ' + l.rows[l.rows.length - 1].label);
     S.songZoom = 16; S.songPage = 0;
     regions([[1, 0, 32, 0, 7, [0, 0, 0, N, N, N, N, N]],
              [2, 32, 32, 0, 3, [1, 2, N, N, N, N, N, N]],
@@ -224,24 +240,57 @@ step('⭐⭐ hold a step inside a region: it is drawn held; a clip replaces that
     const h = frame().filter((x) => x.fam === 'KitHeader').pop();
     assert(h && h.d.text === 'S1  BAR 2', JSON.stringify(h && h.d));
     const l = list();
-    assert(l.rows[l.rows.length - 1].value === '2 BARS', 'the region keeps its length: ' + JSON.stringify(l.rows));
+    assert(l.rows[l.rows.length - 1].value === '2 BARS' && l.rows[l.rows.length - 1].label === 'Length',
+           'the region keeps its length: ' + JSON.stringify(l.rows));
     stepUp(1);
     const w = flush();
     assert(w.some(([k, v]) => k === 'song_link' && v === '16 3 2'), JSON.stringify(w));
 });
 
-step('⭐⭐ a refusal from the DSP: a popup says why, and the screen takes the clip back', () => {
+step('⭐⭐ a refusal from the DSP: a popup says why, and takes back only its own link', () => {
     stepDown(2);                                   /* inside MIX */
-    note(padFor(5, 0), 100); note(padFor(5, 0), 0);
+    note(padFor(5, 0), 100); note(padFor(5, 0), 0);   /* accepted */
+    refuse.push(8);
+    note(padFor(6, 0), 100); note(padFor(6, 0), 0);   /* refused */
     flush();
-    assert(list(), 'setup: the list');
-    seq++; digest(112, { err: 8 });
-    tick(8);
     assert(S.actionPopupLines.join('|') === 'CAN NOT ASSIGN|REGION IS UNIQUE', JSON.stringify(S.actionPopupLines));
-    const o = overview();
-    assert(o, 'the list did not take the clip back (the held region\'s overview is not up)');
+    const l = list();
+    assert(l && l.rows.length === 2 && l.rows[0].label === 'T6  Clip A', 'the refusal took the wrong clip back: ' + JSON.stringify(l && l.rows));
     stepUp(2); flush();
-    seq++; digest(112); settle();
+});
+
+step('⭐⭐ a refusal then a success, answered back to back: both seen, in order', () => {
+    S.actionPopupLines = [];
+    stepDown(2);
+    refuse.push(4);
+    note(padFor(5, 0), 100); note(padFor(5, 0), 0);
+    note(padFor(6, 0), 100); note(padFor(6, 0), 0);
+    flush();
+    assert(S.actionPopupLines.join('|') === 'CAN NOT ASSIGN|CLIP IS EMPTY', 'the refusal was not seen: ' + JSON.stringify(S.actionPopupLines));
+    const l = list();
+    assert(l && l.rows.length === 2 && l.rows[0].label === 'T7  Clip A', 'the wrong link was taken back: ' + JSON.stringify(l && l.rows));
+    stepUp(2); flush();
+});
+
+step('⭐⭐ a late refusal of a released hold never touches the next hold', () => {
+    defer = true;
+    stepDown(2);
+    refuse.push(8);
+    note(padFor(5, 0), 100); note(padFor(5, 0), 0);
+    stepUp(2); tick(8);
+    stepDown(3);
+    note(padFor(5, 0), 100); note(padFor(5, 0), 0);
+    tick(8);
+    answer();                                      /* the first hold's refusal lands now */
+    tick(8);
+    const l = list();
+    assert(l && l.rows[0].label === 'T6  Clip A', 'the next hold lost its clip: ' + JSON.stringify(l && l.rows));
+    defer = false;
+    while (waiting.length) answer();
+    stepUp(3);
+    const w = flush().filter(([k]) => /^song_link/.test(k)).map(([k, v]) => k + '=' + v);
+    assert(JSON.stringify(w) === JSON.stringify(['song_link=32 5 0', 'song_link_done=', 'song_link=48 5 0', 'song_link_done=']), JSON.stringify(w));
+    rev++; digest(112); settle();
 });
 
 step('⭐⭐ with no step held the pads play the active track, never the song', () => {
@@ -316,6 +365,131 @@ step('⭐ Record in the song world records nothing (and says so)', () => {
     tap(REC);
     assert(!S.recordArmed, 'it armed a record');
     assert(S.actionPopupLines[0] === 'RECORD', JSON.stringify(S.actionPopupLines));
+});
+
+const S4 = [[1, 0, 32, 0, 7, [0, 0, 0, N, N, N, N, N]],
+            [2, 32, 32, 0, 3, [1, 2, N, N, N, N, N, N]],
+            [3, 64, 32, 1, 255, [N, N, N, N, N, N, N, N]],
+            [4, 96, 16, 3, 1, [N, N, N, N, N, N, N, N]]];
+
+step('⭐⭐ a held step is a place: < > and Shift + < > do nothing while it is down', () => {
+    take();
+    stepDown(8);                                   /* bar 9 */
+    tap(RIGHT);
+    cc(SHIFT, 127); tap(RIGHT); cc(SHIFT, 0); tick();
+    assert(S.songPage === 0 && S.songZoom === 16, 'the steps moved under a held step: ' + [S.songPage, S.songZoom]);
+    note(padFor(0, 0), 100); note(padFor(0, 0), 0);
+    stepUp(8);
+    const w = flush();
+    assert(w.some(([k, v]) => k === 'song_link' && v === '128 0 0'), JSON.stringify(w));
+});
+
+step('⭐⭐ Loop + a step, page, another step: a loop across pages', () => {
+    take();
+    cc(LOOP, 127); stepDown(2); stepUp(2);
+    tap(RIGHT);
+    assert(S.songPage === 1, 'Loop held blocks paging');
+    stepDown(3); stepUp(3);
+    cc(LOOP, 0); tick();
+    const w = take();
+    assert(w.some(([k, v]) => k === 'song_loop' && v === '32 320'), JSON.stringify(w));
+    S.songPage = 0;
+    cc(DELETE, 127); cc(LOOP, 127); cc(LOOP, 0); cc(DELETE, 0); tick();
+    take();
+});
+
+step('⭐⭐ a step whose start is a gap, with a region starting inside it, holds that region', () => {
+    regions([[1, 40, 24, 0, 1, [0, N, N, N, N, N, N, N]]]); rev++; digest(64); settle();
+    S.songZoom = 64; S.songPage = 0; tick();       /* step 1 = bars 1-4: a gap, then the region at 40 */
+    take();
+    stepDown(0);
+    const o = overview();
+    assert(o && o.regions[0].held, 'the step did not hold the region starting inside it: ' + JSON.stringify(prompt()));
+    note(padFor(1, 0), 100); note(padFor(1, 0), 0);
+    stepUp(0);
+    const w = flush();
+    assert(w.some(([k, v]) => k === 'song_link' && v === '40 1 0'), JSON.stringify(w));
+    S.songZoom = 16; regions(S4); rev++; digest(112); settle();
+});
+
+step('⭐⭐ lengths as the DSP makes them (song_cs): a 1/8-resolution clip, a drum clip\'s longest lane; the notches too', () => {
+    const cs = new Array(128).fill(16);
+    cs[0 * 16 + 0] = 8;                            /* track 1 clip A: loops every half bar */
+    cs[1 * 16 + 1] = 128;                          /* track 2 clip B: 4 steps at 1/8 = 8 bars */
+    cs[3 * 16 + 0] = 48;                           /* track 4 clip A: a drum clip, its longest lane 3 bars */
+    rig.dsp.song_cs = cs.join(' ');
+    tick(8);
+    const o = overview();
+    assert(JSON.stringify(o.lanes[0][0].notches) === JSON.stringify([4, 8, 12]), 'notches ' + JSON.stringify(o.lanes[0][0].notches));
+    stepDown(10);                                  /* bar 11: open to the end */
+    note(padFor(3, 0), 100); note(padFor(3, 0), 0);
+    let l = list();
+    assert(l && l.rows[0].value === '3 BARS' && l.rows[1].value === '3 BARS', 'drum ' + JSON.stringify(l && l.rows));
+    note(padFor(1, 1), 100); note(padFor(1, 1), 0);
+    l = list();
+    assert(l.rows[0].value === '8 BARS' && l.rows[l.rows.length - 1].value === '8 BARS', '1/8 ' + JSON.stringify(l.rows));
+    stepUp(10); flush();
+    delete rig.dsp.song_cs; S.song.cs = null;
+});
+
+step('⭐⭐ Shift + Step 11 with Shift let go first: its release is the shortcut\'s (the tap), not the song\'s', () => {
+    cc(SHIFT, 127); stepDown(10); cc(SHIFT, 0);
+    assert(S.shiftStep11Tick >= 0, 'setup: the shortcut took the press');
+    stepUp(10);
+    assert(S.shiftStep11Tick === -1, 'the song swallowed the shortcut\'s release');
+    assert(!S.songHeld, 'the song took the press');
+    cc(SHIFT, 127); stepDown(10); stepUp(10); cc(SHIFT, 0); tick();   /* the tap again: back as it was */
+});
+
+step('⭐⭐ Loop held: Shift + jog click opens no menu, and no loop hold outlives a dialog', () => {
+    cc(LOOP, 127);
+    cc(SHIFT, 127); cc(JOG, 127); cc(JOG, 0); cc(SHIFT, 0); tick();
+    assert(!S.songMenu, 'the menu opened under a Loop hold');
+    cc(LOOP, 0); tick();
+    assert(!S.songLoopHold, 'the loop hold stuck');
+    cc(SHIFT, 127); cc(JOG, 127); cc(JOG, 0); cc(SHIFT, 0); tick();
+    assert(S.songMenu, 'setup: the menu');
+    S.songLoopHold = { a: null, b: null, swallow: false };   /* a hold the menu came up over */
+    cc(LOOP, 0); tick();
+    assert(!S.songLoopHold, 'the menu swallowed the Loop release and the hold stuck');
+    cc(BACK, 127); cc(BACK, 0); tick();
+    assert(!S.songMenu, 'setup: the menu closed');
+});
+
+step('⭐ entering with Loop held (Session perf): Loop is the song\'s once in', () => {
+    tap(NOTE_SESSION); tick(2);
+    assert(S.sessionView && !S.songView, 'setup: Session View');
+    cc(LOOP, 127); tick();
+    chord();
+    assert(S.songView && !S.loopHeld && !S.perfViewLocked, 'the perf state came along: ' + [S.songView, S.loopHeld, S.perfViewLocked]);
+    cc(LOOP, 0); tick();
+    S.loopHeld = true;                             /* a stale flag must not take Loop from the song */
+    take();
+    cc(LOOP, 127); stepDown(4); stepUp(4); cc(LOOP, 0); tick();
+    assert(take().some(([k, v]) => k === 'song_loop' && v === '64 80'), 'Loop did not reach the song');
+    S.loopHeld = false;
+    cc(DELETE, 127); cc(LOOP, 127); cc(LOOP, 0); cc(DELETE, 0); tick();
+    take();
+});
+
+step('⭐ zoom out and back in returns to the same place', () => {
+    S.songZoom = 16; S.songPage = 1; tick();       /* bars 17-32 */
+    cc(SHIFT, 127); tap(LEFT); tap(LEFT); tap(RIGHT); tap(RIGHT); cc(SHIFT, 0); tick();
+    assert(S.songZoom === 16 && S.songPage === 1, 'lost the place: zoom ' + S.songZoom + ' page ' + S.songPage);
+    S.songPage = 0; tick();
+});
+
+step('⭐ a project switch drops the queued links', () => {
+    defer = true;
+    stepDown(8);
+    note(padFor(0, 0), 100); note(padFor(0, 0), 0);
+    note(padFor(1, 0), 100); note(padFor(1, 0), 0);   /* waits behind the first */
+    stepUp(8); tick(8);
+    r.song.songDropQueue();                        /* restoreUiSidecar's call */
+    defer = false;
+    while (waiting.length) answer();
+    const w = flush().filter(([k]) => /^song_link/.test(k));
+    assert(!w.some(([k, v]) => v === '128 1 0'), 'a link from the last project went out: ' + JSON.stringify(w));
 });
 
 step('⭐ the Song menu: Follow and Clear Song (after a confirm)', () => {

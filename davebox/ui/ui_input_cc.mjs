@@ -2376,6 +2376,7 @@ function _onCC_buttons(d1, d2) {
                     invalidateLEDCache();
                     forceRedraw();
                 } else if (!S.songView && !noOverviewYet() && atOverview()) {
+                    returnToOverview();          /* a Loop / perf state stays behind */
                     songEnter();
                     _switchViewCleanup();
                     invalidateLEDCache();

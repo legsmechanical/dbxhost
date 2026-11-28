@@ -63,7 +63,7 @@ export function songEmptyMirror() {
     return { rev: -1, len: 0, loopSet: false, loopOn: false, loopA: 0, loopB: 0,
              jobs: 0, jerr: 0, jseq: -1, run: false, pos: 0, off: 0,
              msCount: 0, msFull: false, rec: false, msRev: -1, recSeq: -1,
-             sr: [] };
+             sr: [], cs: null };
 }
 
 /* song_sr: "n|id:start:len:flags:tracks:s0.s1.….s7;…" -> [{ id, start, len,
@@ -96,6 +96,7 @@ export function songPoll(get) {
     const h = String(d).slice(0, bar).split(' ').map((x) => parseInt(x, 10));
     if (h.length !== 9 || h.some((x) => !(x >= 0))) return;
     const m = S.song;
+    readContent(get('song_cs'));
     readJobs(h[6], h[7], h[8]);
     if (nowMs() - S.songEditMs < SONG_ECHO_MS) return;
     if (h[0] === m.rev) return;
@@ -111,8 +112,10 @@ export function songPoll(get) {
     forceRedraw();
 }
 
-/* Every link answers at once (job_seq moves); a refusal says why, and takes
- * back what the held step's screen listed for it. */
+/* Every link answers at once: job_seq moves by one, job_err says how. Links
+ * go out one at a time and the next waits for this answer (songFlush), so
+ * each answer is its own link's. A refusal says why and takes back only what
+ * that link put on its hold's screen — never another hold's. */
 function readJobs(jobs, err, seq) {
     const m = S.song;
     m.jobs = jobs;
@@ -120,12 +123,30 @@ function readJobs(jobs, err, seq) {
     if (seq === m.jseq) return;
     m.jseq = seq;
     m.jerr = err;
+    const f = linkInFlight;
+    linkInFlight = null;
     if (err) {
         showActionPopup('CAN NOT ASSIGN', JOB_REASONS[err] || 'REFUSED');
-        const h = S.songHeld;
-        if (h && h.prev) { h.assigned = h.prev; h.prev = null; S.screenDirty = true; }
+        if (f && f.hold && f.hold === S.songHeld) {
+            for (const [t, row, prev] of f.undo) if (f.hold.assigned[t] === row) f.hold.assigned[t] = prev;
+            S.screenDirty = true;
+        }
     }
     S.songEditMs = -1e9;             /* the engine has moved on: believe the next digest */
+    songFlush();
+}
+
+/* song_cs: each Session slot's content length in song steps, as the DSP
+ * makes a region from it (the clip's resolution, a drum clip's longest
+ * lane). 8 tracks x 16 slots. */
+function readContent(txt) {
+    if (!txt) return;
+    const v = String(txt).trim().split(' ').map((x) => parseInt(x, 10));
+    if (v.length !== 8 * SESSION_ROWS || v.some((x) => !(x >= 0))) return;
+    const m = S.song;
+    if (m.cs && m.cs.every((x, i) => x === v[i])) return;
+    m.cs = v;
+    S.screenDirty = true;
 }
 
 /* Recorded mutes (no UI in this version, but a song may hold them): read in
@@ -218,23 +239,36 @@ function songWrite(key, val) {
     host_module_set_param(key, String(val));
 }
 
-/* The link keys go out one a tick: two writes to the SAME key before the
- * param lane drains keep only the last, and two pads tapped together would
- * otherwise be one link. song_link_done rides the same queue, so it can never
- * overtake the links it ends. */
+/* The link keys go out through a queue, one per poll, and a link waits for
+ * the DSP's answer to the one before (readJobs): two writes to the SAME key
+ * before the param lane drains keep only the last, and an answer must be
+ * known to be its own link's. song_link_done rides the same queue, so it can
+ * never overtake the links it ends. (song_play is sent at once: Play is not
+ * an edit, so the DSP keeps a new region growing across it, and a link that
+ * lands after it re-places under the playhead.) */
 const linkQ = [];
-let linkSentTick = -1;
-function linkWrite(key, val) {
+let linkSentTick = -1, linkInFlight = null;
+const LINK_ANSWER_MS = 1500;
+function linkWrite(key, val, flight) {
     S.songEditMs = nowMs();
-    linkQ.push([key, String(val)]);
+    linkQ.push({ key, val: String(val), flight: flight || null });
     songFlush();
 }
 export function songFlush() {
+    if (linkInFlight && nowMs() - linkInFlight.ms < LINK_ANSWER_MS) return;
+    linkInFlight = null;                              /* (never answered: do not wedge) */
     if (!linkQ.length || linkSentTick === S.tickCount) return;
-    const [k, v] = linkQ.shift();
+    if (linkQ[0].flight && S.song.jseq < 0) return;   /* no answer could be told apart yet */
+    const e = linkQ.shift();
     linkSentTick = S.tickCount;
     S.songEditMs = nowMs();
-    host_module_set_param(k, v);
+    if (e.flight) { linkInFlight = e.flight; linkInFlight.ms = nowMs(); }
+    host_module_set_param(e.key, e.val);
+}
+/* A project switch: whatever was queued belonged to the last one. */
+export function songDropQueue() {
+    linkQ.length = 0;
+    linkInFlight = null;
 }
 
 /* ---- the timeline -------------------------------------------------------- */
@@ -252,6 +286,15 @@ export function songRegionAt(pos) {
         if (pos < srEnd(sr[i])) return i;
     }
     return -1;
+}
+/* Where a held step points: its first song step, or — when that is a gap and
+ * a region starts inside the step — that region's start (the LED lights the
+ * step for it). */
+function stepTarget(k) {
+    const [a, b] = stepSpan(k);
+    if (songRegionAt(a) >= 0) return a;
+    const w = S.song.sr.find((x) => x.start >= a && x.start < b);
+    return w ? w.start : a;
 }
 function lastPage() {
     const span = 16 * S.songZoom;
@@ -305,6 +348,9 @@ export function songEnter() {
 export function songReturn() {
     S.songView = true;
     S.sessionView = false;
+    /* Loop is the song's here: a Loop / perf hold from the view before is over */
+    S.loopHeld = false;
+    S.loopJogActive = false;
     songResetHolds();
     S.songEditMs = -1e9;
     S.song.rev = -1;                        /* whatever the DSP holds, read it */
@@ -343,11 +389,11 @@ function songAtRest() {
 
 /* ---- LEDs ---------------------------------------------------------------- */
 
-function loopSpan() {
-    const l = S.songLoopHold, m = S.song;
-    if (l && l.a >= 0) {
-        const b = l.b >= 0 ? l.b : l.a;
-        return [stepSpan(Math.min(l.a, b))[0], stepSpan(Math.max(l.a, b))[1]];
+function loopSpan(hold) {
+    const l = hold || S.songLoopHold, m = S.song;
+    if (l && l.a) {
+        const b = l.b || l.a;
+        return [Math.min(l.a[0], b[0]), Math.max(l.a[1], b[1])];
     }
     return m.loopSet && m.loopOn ? [m.loopA, m.loopB] : null;
 }
@@ -359,10 +405,10 @@ const blink = () => Math.floor(S.clockMs / 220) % 2 === 1;
 export function songStepColor(k) {
     const m = S.song, [a, b] = stepSpan(k);
     const h = S.songHeld;
-    if (h && h.btn === k) return blink() ? White : LED_OFF;
+    if (h && h.pos >= a && h.pos < b) return blink() ? White : LED_OFF;
     if (m.run && m.pos >= a && m.pos < b) return White;
     const l = S.songLoopHold;
-    if (l && l.a >= 0) {
+    if (l && l.a) {
         const r = loopSpan();
         if (a >= r[0] && b <= r[1]) return White;
     }
@@ -448,10 +494,14 @@ function dither(x, y, w, h) { for (let j = 0; j < h; j++) for (let i = 0; i < w;
 function print4(x, y, s, c) { fontPrint4x5(x, y, String(s).toUpperCase(), c === undefined ? 1 : c); }
 function textW4(s) { return fontWidth4x5(String(s).toUpperCase()); }
 
-/* A Session clip's length in song steps, when the mirror knows it. */
+/* A Session clip's length in song steps, as the DSP makes a region from it
+ * (song_cs); until that is read, the clip's length at its resolution. */
 function clipSteps(t, slot) {
+    const cs = S.song.cs;
+    if (cs) return cs[t * SESSION_ROWS + slot] | 0;
     const len = S.clipLength && S.clipLength[t] ? S.clipLength[t][slot] | 0 : 0;
-    return len > 0 ? len : 0;
+    const tps = S.clipTPS && S.clipTPS[t] ? S.clipTPS[t][slot] || 24 : 24;
+    return len > 0 ? Math.ceil(len * tps / 24) : 0;
 }
 
 export const SONG_STRIP_Y = 10, SONG_LANE_Y = 19, SONG_LANE_H = 5;
@@ -517,17 +567,15 @@ function drawAssigning(h, start) {
     /* three tracks and the length fit above the hint */
     const rows = tracks.length <= 3 ? tracks.map(row)
         : [row(tracks[0]), row(tracks[1]), { label: '+' + (tracks.length - 2) + ' more tracks', hdr: true }];
-    let len;
-    if (i >= 0) len = m.sr[i].len;
-    else {
-        /* not in the mirror yet: as the DSP will make it, the longest clip,
-         * up to the next region */
-        len = 0;
-        for (const t of tracks) len = Math.max(len, clipSteps(t, h.assigned[t]));
-        const next = m.sr.find((w) => w.start > start);
-        if (next) len = Math.min(len, next.start - start);
-    }
-    rows.push({ label: 'Length', hdr: true, value: len > 0 ? songLenText(len) : '' });
+    /* a new region: the longest clip, up to the next region (the DSP's rule;
+     * its own length once the mirror has it) */
+    let longest = 0;
+    for (const t of tracks) longest = Math.max(longest, clipSteps(t, h.assigned[t]));
+    const next = m.sr.find((w) => w.start > start);
+    const room = next ? next.start - start : Infinity;
+    const len = i >= 0 ? m.sr[i].len : Math.min(longest, room);
+    const cut = h.isNew && longest > len && len === room;
+    rows.push({ label: cut ? 'Length to next' : 'Length', hdr: true, value: len > 0 ? songLenText(len) : '' });
     drawKitHeader(title, false);
     drawKitList(rows, -1, {});
     drawKitHintRow(MV_FOOTER_Y, [['RELEASE', 'DONE']]);
@@ -537,12 +585,12 @@ export function drawSongScreen() {
     const m = S.song, h = S.songHeld;
     if (S.songLoopHold) {
         const l = S.songLoopHold, r = loopSpan();
-        drawKitPrompt('SONG LOOP', l.a < 0 ? ['TAP FIRST STEP', 'THEN THE LAST']
+        drawKitPrompt('SONG LOOP', !l.a ? ['TAP FIRST STEP', 'THEN THE LAST']
                                            : [spanText(r[0], r[1]), 'RELEASE TO SET'], null);
         return;
     }
     if (h) {
-        const start = stepSpan(h.btn)[0];
+        const start = h.pos;
         if (h.assigned.some((s) => s >= 0)) { drawAssigning(h, start); return; }
         const i = songRegionAt(start);
         if (i >= 0) { drawOverview(i); return; }
@@ -555,7 +603,9 @@ export function drawSongScreen() {
 
 /* ---- input ---------------------------------------------------------------- */
 
+let zoomAnchor = -1;               /* the place a run of zooms keeps */
 function page(dir) {
+    zoomAnchor = -1;
     S.songPage = Math.max(0, Math.min(lastPage(), S.songPage + dir));
     const a = songStepPos(0);
     showActionPopup(spanText(a, a + 16 * S.songZoom));
@@ -565,7 +615,8 @@ function page(dir) {
  * started, so the place is kept. */
 function zoom(dir) {
     const i = Math.max(0, Math.min(SONG_ZOOMS.length - 1, SONG_ZOOMS.indexOf(S.songZoom) + dir));
-    const keep = songStepPos(0);
+    const keep = zoomAnchor >= songStepPos(0) && zoomAnchor < songStepPos(16) ? zoomAnchor : songStepPos(0);
+    zoomAnchor = keep;
     S.songZoom = SONG_ZOOMS[i];
     S.songPage = Math.floor(keep / (16 * S.songZoom));
     showActionPopup('ZOOM', ZOOM_NAMES[S.songZoom] + ' A STEP');
@@ -574,28 +625,32 @@ function zoom(dir) {
 /* A held step + a pad (track t's clip of Session row `row`) or a side button
  * (t < 0: the scene): linked into the region at the step. */
 function link(t, row) {
-    const h = S.songHeld, start = stepSpan(h.btn)[0];
+    const h = S.songHeld, start = h.pos;
     h.used = true;
-    h.prev = h.assigned.slice();
+    if (start >= SONG_MAX_STEPS) { showActionPopup('CAN NOT ASSIGN', 'PAST THE END'); return; }
+    const undo = [];
     for (let u = 0; u < 8; u++)
-        if ((t < 0 || u === t) && trackClipHasContent(u, row)) h.assigned[u] = row;
-    if (t < 0) linkWrite('song_link_row', start + ' ' + row);
-    else linkWrite('song_link', start + ' ' + t + ' ' + row);
+        if ((t < 0 || u === t) && trackClipHasContent(u, row)) { undo.push([u, row, h.assigned[u]]); h.assigned[u] = row; }
+    const flight = { hold: h, undo };
+    if (t < 0) linkWrite('song_link_row', start + ' ' + row, flight);
+    else linkWrite('song_link', start + ' ' + t + ' ' + row, flight);
     h.linked = true;
     S.screenDirty = true;
 }
 
 export function songOnStepPress(k) {
     if (!songLive()) return false;
-    if (songModalUp()) return true;
+    if (songModalUp()) { S.songStepsDown.add(k); return true; }
     if (!songAtRest()) return false;
     if (S.shiftHeld && !S.songHeld) return false;   /* the step shortcuts */
+    S.songStepsDown.add(k);
     if (S.songLoopHold) {
         const l = S.songLoopHold;
-        if (!l.swallow) { if (l.a < 0) l.a = k; else l.b = k; }
+        if (!l.swallow) { if (!l.a) l.a = stepSpan(k); else l.b = stepSpan(k); }
     } else if (!S.songHeld && !S.deleteHeld && !S.copyHeld) {
-        S.songHeld = { btn: k, used: false, linked: false, prev: null,
-                       isNew: songRegionAt(stepSpan(k)[0]) < 0, assigned: new Array(8).fill(-1) };
+        const pos = stepTarget(k);
+        S.songHeld = { btn: k, pos, used: false, linked: false, isNew: songRegionAt(pos) < 0,
+                       assigned: new Array(8).fill(-1) };
     }
     /* (a second step while one is held, Delete or Copy + a step: nothing yet) */
     invalidateLEDCache();
@@ -603,18 +658,17 @@ export function songOnStepPress(k) {
     return true;
 }
 
+/* Only a release whose press the song took is the song's. */
 export function songOnStepRelease(k) {
-    if (!songLive()) return false;
+    if (!S.songStepsDown.delete(k)) return false;
     const h = S.songHeld;
     if (h && h.btn === k) {
         S.songHeld = null;
         if (h.linked) linkWrite('song_link_done', '');
         invalidateLEDCache();
         forceRedraw();
-        return true;
     }
-    if (S.shiftHeld) return false;                 /* a shortcut's release */
-    return songAtRest() || songModalUp();
+    return true;
 }
 
 /* Play in Song mode: a held step plays from there; otherwise from the loop
@@ -627,7 +681,7 @@ export function songOnPlay() {
     let from;
     if (h) {
         h.used = true;
-        from = stepSpan(h.btn)[0];
+        from = h.pos;
     } else {
         if (S.playing && !S.shiftHeld) return false;
         from = m.loopSet && m.loopOn ? m.loopA : 0;
@@ -676,7 +730,7 @@ export function songOnCC(d1, d2) {
     if (S.songConfirm) return confirmCC(d1, d2);
     if (S.songMenu) return menuCC(d1, d2);
     if (!songAtRest()) return false;
-    if (d1 === MoveLoop && !S.loopHeld) { loopCC(d2); return true; }
+    if (d1 === MoveLoop) { loopCC(d2); return true; }
     if (d1 >= 40 && d1 <= 43) {
         if (d2 === 127 && S.songHeld) {
             link(-1, S.sceneRow + (3 - (d1 - 40)));
@@ -696,7 +750,9 @@ export function songOnCC(d1, d2) {
         return true;
     }
     if (d1 === MoveLeft || d1 === MoveRight) {
-        if (d2 === 127) {
+        /* not while a step is held: it is a place, and the steps keep it in
+         * view (Loop's taps are places too, so paging between them is fine) */
+        if (d2 === 127 && !S.songHeld) {
             if (S.shiftHeld) zoom(d1 === MoveRight ? -1 : 1);
             else page(d1 === MoveRight ? 1 : -1);
             invalidateLEDCache();
@@ -704,7 +760,8 @@ export function songOnCC(d1, d2) {
         }
         return true;
     }
-    if (d1 === MoveMainButton && d2 === 127 && S.shiftHeld && !S.songHeld) {
+    if (d1 === MoveMainButton && (S.songHeld || S.songLoopHold)) return true;
+    if (d1 === MoveMainButton && d2 === 127 && S.shiftHeld) {
         S.songMenu = { sel: 0 };
         S.screenDirty = true;
         return true;
@@ -719,22 +776,21 @@ function loopCC(d2) {
     if (d2 === 127) {
         if (!songAtRest() || S.songLoopHold) return;
         if (S.deleteHeld) {
-            S.songLoopHold = { a: -1, b: -1, swallow: true };
+            S.songLoopHold = { a: null, b: null, swallow: true };
             if (m.loopSet) {
                 songWrite('song_loop_clear', '');
                 m.loopSet = m.loopOn = false; m.loopA = m.loopB = 0;
                 showActionPopup('SONG LOOP', 'CLEARED');
             }
         } else {
-            S.songLoopHold = { a: -1, b: -1, swallow: false };
+            S.songLoopHold = { a: null, b: null, swallow: false };
         }
     } else {
         const l = S.songLoopHold;
         S.songLoopHold = null;
         if (l && !l.swallow) {
-            if (l.a >= 0) {
-                const b = l.b >= 0 ? l.b : l.a;
-                const lo = stepSpan(Math.min(l.a, b))[0], hi = stepSpan(Math.max(l.a, b))[1];
+            if (l.a) {
+                const [lo, hi] = loopSpan(l);
                 songWrite('song_loop', lo + ' ' + hi);
                 if (!m.loopOn) songWrite('song_loop_on', '1');
                 m.loopSet = m.loopOn = true; m.loopA = lo; m.loopB = hi;
@@ -758,8 +814,16 @@ function passesDialog(d1) {
     return d1 === MoveShift || d1 === MoveDelete || d1 === MoveCopy || d1 === MoveMute || d1 === MoveNoteSession;
 }
 
+/* Loop let go under a dialog: no loop hold outlives it. */
+function dialogLoop(d1, d2) {
+    if (d1 !== MoveLoop) return false;
+    if (d2 === 0) S.songLoopHold = null;
+    return true;
+}
+
 function menuCC(d1, d2) {
     if (passesDialog(d1)) return false;
+    if (dialogLoop(d1, d2)) return true;
     const m = S.songMenu;
     if (d1 === MoveBack) {
         if (d2 === 0) { S.songMenu = false; S.screenDirty = true; }
@@ -792,6 +856,7 @@ function doClear() {
 
 function confirmCC(d1, d2) {
     if (passesDialog(d1)) return false;
+    if (dialogLoop(d1, d2)) return true;
     const c = S.songConfirm;
     if (d1 === MoveMainKnob) {
         if (decodeDelta(d2) !== 0) { c.sel = c.sel === 0 ? 1 : 0; S.screenDirty = true; }

@@ -290,6 +290,43 @@ int main(void) {
         HX_ASSERT(s->job_err == SONG_JOB_OK && s->rg_n[3] == 1, "a full table refused a track into an existing region");
     }
 
+    /* ---- Play and the loop keys do not end a new region's growth ---- */
+    {
+        hx_set_param(h, "song_clear", "");
+        hx_set_param(h, "t2_c0_length", "32");
+        link1(h, 0, 1, 0);                             /* 1 bar */
+        hx_set_param(h, "song_play", "0");             /* hold a step + Play, mid-gesture */
+        hx_set_param(h, "song_loop", "0 16");
+        hx_set_param(h, "song_loop_on", "1");
+        link1(h, 0, 2, 0);                             /* 2 bars: still grows */
+        HX_ASSERT(s->sr_n == 1 && s->sr[0].len == 32, "Play or the loop ended the region's growth");
+        hx_set_param(h, "song_link_done", "");
+        link1(h, 0, 4, 0);                             /* control: done ends it */
+        HX_ASSERT(s->sr[0].len == 32, "control: a done region grew");
+        hx_set_param(h, "song_loop_clear", "");
+    }
+
+    /* ---- song_cs: each slot's content length, as a new region takes it ---- */
+    {
+        char out[4096];
+        song_note(h, 6, 1, 0, 72);
+        hx_set_param(h, "t6_c1_length", "16");
+        I->tracks[6].clips[1].ticks_per_step = 2 * TICKS_PER_STEP;   /* 1/8 resolution: 2 bars */
+        HX_ASSERT(song_get_param(I, "song_cs", out, sizeof out) > 0, "song_cs");
+        int v[NUM_TRACKS * NUM_CLIPS], n = 0;
+        for (const char *p = out; *p && n < NUM_TRACKS * NUM_CLIPS; ) { v[n++] = atoi(p); while (*p && *p != ' ') p++; while (*p == ' ') p++; }
+        HX_ASSERT(n == NUM_TRACKS * NUM_CLIPS, "song_cs: one length per Session slot");
+        HX_ASSERT(v[6 * NUM_CLIPS + 1] == 32, "song_cs ignores the clip's resolution");
+        HX_ASSERT(v[0 * NUM_CLIPS + 0] == 48, "song_cs: a drum clip is not its longest lane");
+        HX_ASSERT(v[4 * NUM_CLIPS + 0] == 64, "song_cs: a plain clip");
+        link1(h, 2000, 6, 1);
+        hx_set_param(h, "song_link_done", "");
+        { const int k = sr_at(I, 2000); HX_ASSERT(k >= 0 && (int)s->sr[k].len == v[6 * NUM_CLIPS + 1], "song_cs and the region disagree"); }
+        link1(h, 2100, 0, 0);
+        hx_set_param(h, "song_link_done", "");
+        { const int k = sr_at(I, 2100); HX_ASSERT(k >= 0 && (int)s->sr[k].len == v[0], "song_cs and the drum region disagree"); }
+    }
+
     hx_destroy(h);
     printf("PASS: song-wide linked regions: create, grow, clamp, scene, refuse, readback, v3 round trip, per-track verbs\n");
     return 0;
