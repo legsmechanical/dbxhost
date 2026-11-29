@@ -1250,7 +1250,7 @@ static void au_render(seq8_instance_t *inst, int frames) {
                 if (round) at->ownwrap = 1;
                 else if (entered) at->ownwrap = 0;
                 int prev = !Lt ? au_rev0(cl)
-                         : org ? au_rev_cyc(pdir, (double)au_org_played(cl, rtick, Lr, round), (double)Lt)
+                         : org ? au_rev_cyc(pdir, (double)au_org_map(cl, (int64_t)rtick - 1, Lr), (double)Lt)
                          : au_rev_cyc(pdir, au_wrap((double)ctick - 1.0, Lcy), (double)Lt);
                 at->rnow = (uint8_t)prev;
                 double bpm = tr->pfx.cached_bpm > 0 ? tr->pfx.cached_bpm : 120.0;
@@ -1349,7 +1349,7 @@ static void au_render(seq8_instance_t *inst, int frames) {
                      * Shift — so with a Shift the loop's top is not a restart. */
                     if (ticked && Lp > 0) {
                         /* (a copy: the source's tick its played tick maps to) */
-                        double tp  = org ? (double)(au_org_played(cl, rtick, Lr, round) % Lt) : au_wrap((double)tick - 1.0, Lp);
+                        double tp  = org ? (double)(au_org_map(cl, (int64_t)rtick - 1, Lr) % Lt) : au_wrap((double)tick - 1.0, Lp);
                         double s  = au_wrap(tp - rot, Lp);
                         /* where it was: a copy's, as last decided (what its
                          * counter said then cannot tell its own loop's top from

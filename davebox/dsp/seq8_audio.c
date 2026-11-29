@@ -266,21 +266,13 @@ static inline unsigned au_bpm10(const au_clip_t *cl) { return (cl->ov & AU_OV_BP
  * length their Offset, Dir and REMIX go by. */
 static inline int au_org_on(const au_clip_t *cl) { return cl->olen > 0; }
 static inline uint32_t au_org_cyc(const au_clip_t *cl) { return au_pp(cl) ? 2u * cl->olen : cl->olen; }
-/* the source's cycle tick a copy's counter `u` (one past the tick played)
- * says was played: at 0, the tick before its span's start — unless its own
- * loop has just come round (`round`), when it is the span's last */
-static inline uint32_t au_org_played(const au_clip_t *cl, int64_t u, uint32_t Lraw, int round);
 /* copy tick u (wrapped into its own loop Lraw) -> the source's cycle tick */
 static inline uint32_t au_org_map(const au_clip_t *cl, int64_t u, uint32_t Lraw) {
     const int64_t cyc = au_org_cyc(cl);
     const int64_t w = Lraw ? ((u % (int64_t)Lraw) + Lraw) % Lraw : (u < 0 ? 0 : u);
     return cyc ? (uint32_t)(((int64_t)cl->org + w) % cyc) : (uint32_t)w;
 }
-static inline uint32_t au_org_played(const au_clip_t *cl, int64_t u, uint32_t Lraw, int round) {
-    const int64_t cyc = au_org_cyc(cl);
-    if (u > 0 || round || !cyc) return au_org_map(cl, u - 1, Lraw);
-    return (uint32_t)(((int64_t)cl->org + cyc - 1) % cyc);
-}
+
 /* Chop k's sound as it plays: its own, with ALL SLICES' lanes over it (ovs). */
 static inline void au_sl_eff(const au_clip_t *cl, int k, au_slice_t *o) {
     *o = cl->sl[k];
