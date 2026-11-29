@@ -780,14 +780,14 @@ int main(void) {
     I->tracks[4].clips[2].length = 4;
     for (int i = 0; i < I->tracks[4].clips[2].note_count; i++)    /* (a gate of its own Len overrides) */
         if (I->tracks[4].clips[2].notes[i].pitch == 49) I->tracks[4].clips[2].notes[i].gate = 30;
-    hx_set_param(h, "t4_c2_pfx_set", "quantize 50");
+    I->tracks[4].clips[2].pfx_params.quantize = 50;
     /* ratchets of 2, 4 and 3 on those steps, and Len 3/4 of a step: carried
      * through the finer step the copy is written at, hit for hit, note-off
      * for note-off */
     I->tracks[4].clips[2].step_ratchet[0] = 2;
     I->tracks[4].clips[2].step_ratchet[1] = 4;
     I->tracks[4].clips[2].step_ratchet[2] = 3;
-    hx_set_param(h, "t4_c2_pfx_set", "note_length_mode 3");
+    I->tracks[4].clips[2].pfx_params.note_length_mode = 3;
     g_offs = 1;
     link1(h, 0, 4, 2);
     hx_set_param(h, "song_len", "0 14");                /* 14 steps: not a whole number of its steps */
