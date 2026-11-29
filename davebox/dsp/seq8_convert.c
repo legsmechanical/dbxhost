@@ -34,7 +34,8 @@ static int track_is_empty(seq8_instance_t *inst, seq8_track_t *tr) {
  * conv_step once it is, or done at once when the UI asked ahead
  * (tN_convert_prep) and waited for tN_convert_ready. Memory a conversion
  * empties goes back (clip_release_request, lane_release). */
-enum { CV_NONE = 0, CV_DRUM, CV_MELODIC, CV_CONDUCT, CV_AUDIO, CV_SLICER };
+enum { CV_NONE = 0, CV_DRUM, CV_MELODIC, CV_CONDUCT, CV_AUDIO, CV_SLICER,
+       CV_PADDRUM };   /* tN_pad_mode 1: a drum track whose clips keep their notes as they are */
 
 /* Melodic -> drum: each pitch of clip c to the lane it goes into (-1 none):
  * its DISTINCT pitches in ascending order; past DRUM_LANES the most used
@@ -110,16 +111,25 @@ static uint32_t conv_merge_cap(const drum_clip_t *dc, uint32_t tps) {
 static int conv_ready(seq8_instance_t *inst, int t, int kind, int ask) {
     seq8_track_t *tr = &inst->tracks[t];
     int c, res = 1;
+    if ((kind == CV_AUDIO || kind == CV_SLICER) && tr->pad_mode == PAD_MODE_DRUM) {
+        /* a drum track leaving for Audio keeps its drum clips for its Undo,
+         * swapped with spares (flat_begin): the spares from the ring, ahead */
+        for (c = 0; c < NUM_CLIPS; c++) {
+            if (inst->flat_drum[c]) continue;
+            if (!ask || !(inst->flat_drum[c] = dc_ring_take(inst))) return 0;
+        }
+    }
+    if ((kind == CV_DRUM || kind == CV_PADDRUM) && tr->pad_mode != PAD_MODE_DRUM) {
+        /* a drum clip for every clip, from the ring the feeder fills (the
+         * conversion takes none of its own: the audio thread never allocates) */
+        if (ask) { if (!drum_clips_take(inst, tr)) return 0; }
+        else FOR_LIVE_CLIPS(inst, c) if (!tr->drum_clips[c]) return 0;
+    }
     if (kind == CV_DRUM && tr->pad_mode != PAD_MODE_DRUM && !pad_mode_sampled(tr->pad_mode)) {
         FOR_LIVE_CLIPS(inst, c) {
             const clip_t *src = &tr->clips[c];
             int lane_of[128];
             if (!src->ext || !src->note_count) continue;     /* a 256-step clip's lanes hold it as they are */
-            if (!tr->drum_clips[c]) {
-                if (!ask) { res = 0; continue; }
-                drum_clips_alloc(inst, tr);                  /* (as the conversion itself does) */
-                if (!tr->drum_clips[c]) { res = 0; continue; }
-            }
             conv_lane_plan(inst, t, c, src, lane_of, 0);
             for (int p = 0; p < 128; p++) {
                 if (lane_of[p] < 0) continue;
@@ -172,7 +182,8 @@ static void conv_step(seq8_instance_t *inst) {
         if (r < 0) { inst->cv[t].defer = 0; continue; }   /* refused: said by tN_convert_ready */
         if (r == 0 || !inst->cv[t].defer) continue;
         char key[40];
-        snprintf(key, sizeof key, "t%d_convert_to_%s", t, NAME[inst->cv[t].kind]);
+        if (inst->cv[t].kind == CV_PADDRUM) snprintf(key, sizeof key, "t%d_pad_mode", t);
+        else snprintf(key, sizeof key, "t%d_convert_to_%s", t, NAME[inst->cv[t].kind]);
         inst->cv[t].defer = 0;
         inst->cv_run = 1;
         set_param(inst, key, inst->cv[t].val);
@@ -198,8 +209,10 @@ static void convert_track_melodic_to_drum(seq8_instance_t *inst, int t) {
     tr->record_armed = 0;
     tr->recording_pending_page = 0;
 
-    /* Allocate drum clips for this track (entering drum mode). */
-    drum_clips_alloc(inst, tr);
+    /* Its drum clips: taken from the ring before it runs (conv_ready said
+     * every clip has one; a clip without one is skipped below, never
+     * allocated here on the audio thread). */
+    (void)drum_clips_take(inst, tr);
 
     /* Empty track: skip the per-clip rewrite (nothing to translate or clear). */
     if (!track_is_empty(inst, tr))
@@ -207,6 +220,7 @@ static void convert_track_melodic_to_drum(seq8_instance_t *inst, int t) {
         clip_t *src = &tr->clips[c];
         drum_clip_t *dc = tr->drum_clips[c];
 
+        if (!dc) continue;               /* (never: conv_ready waited for every one) */
         if (src->note_count == 0) {
             drum_lanes_init(inst, dc);   /* every lane to its defaults */
             clip_init(src);
@@ -267,7 +281,7 @@ static void convert_track_melodic_to_drum(seq8_instance_t *inst, int t) {
     /* Reset playheads for the now-drum track. */
     tr->current_step = 0;
     tr->tick_in_step = 0;
-    for (l = 0; l < DRUM_LANES; l++) {
+    for (l = 0; l < DRUM_LANES && tr->drum_clips[tr->active_clip]; l++) {
         const clip_t *_dlc = &dl_r(tr->drum_clips[tr->active_clip], l)->clip;
         drum_lane_t *_dlw = dl_rt(tr->drum_clips[tr->active_clip], l);
         tr->drum_current_step[l] = initial_clip_step(_dlc->loop_start, _dlc->length, _dlc->playback_dir);
@@ -580,7 +594,8 @@ static void flat_begin(seq8_instance_t *inst, int t) {
     inst->flat_has_drum = 0;
     if (tr->pad_mode == PAD_MODE_DRUM) {
         for (c = 0; c < NUM_CLIPS; c++) {
-            if (!inst->flat_drum[c]) inst->flat_drum[c] = drum_clip_new();
+            /* (from the ring: conv_ready took them ahead; the audio thread allocates none) */
+            if (!inst->flat_drum[c]) inst->flat_drum[c] = dc_ring_take(inst);
             if (!inst->flat_drum[c] || !tr->drum_clips[c]) {
                 /* notes back on an Audio track would be worse than no Undo */
                 seq8_ilog(inst, "flatten undo: no drum clips - not undoable");

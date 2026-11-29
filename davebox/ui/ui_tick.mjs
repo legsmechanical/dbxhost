@@ -158,9 +158,10 @@ function trackHasAnyData(t) {
     return false;
 }
 
-/* A conversion of a track holding a clip longer than 16 bars needs memory the
- * engine makes off the audio thread (a drum lane as long as the clip, a clip
- * as long as its lanes): asked for ahead (tN_convert_prep) and waited for, so
+/* A conversion may need memory the engine makes off the audio thread (a
+ * drum lane as long as a clip longer than 16 bars, a clip as long as its
+ * lanes, the drum clips a track becoming a drum track takes): asked for ahead
+ * (tN_convert_prep) and waited for, so
  * the conversion itself — and everything this UI does with it — happens
  * whole. true: convert now; false: still waiting (asked again next tick);
  * null: refused, said on a card, and the track left as it is. */
@@ -628,8 +629,7 @@ export function _tickImpl() {
     flatUndoTick();
     if (S.pendingTrackConvert) {
         const _pc = S.pendingTrackConvert;
-        /* (to Audio or a Slicer empties the clips: no memory to wait for) */
-        const _go = _pc.toAudio || _pc.toSlicer ? true : convertReady(_pc.t, _pc.toDrum ? 'drum' : 'melodic');
+        const _go = convertReady(_pc.t, _pc.toAudio ? 'audio' : _pc.toSlicer ? 'slicer' : _pc.toDrum ? 'drum' : 'melodic');
         if (_go !== false) S.pendingTrackConvert = null;
         if (!_go) { /* waiting, or refused (said) */ }
         else if (_pc.toAudio) convertTrackToAudio(_pc.t, _pc.takes, _pc.bypassFx);

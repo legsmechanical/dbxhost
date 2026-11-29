@@ -115,10 +115,18 @@ static int sp_track_config2(sp_ctx_t *cx) {
         /* its kind changes: a unique copy being built for it ends (MOVED) */
         if (pad_mode_sampled(tr->pad_mode) || (new_mode == PAD_MODE_DRUM) != (tr->pad_mode == PAD_MODE_DRUM))
             song_track_converting(inst, tidx);
+        /* A drum track's drum clips come from the ring the feeder fills (the
+         * audio thread allocates none): short of them, it waits (conv_step) */
+        if (new_mode == PAD_MODE_DRUM && tr->pad_mode != PAD_MODE_DRUM && !inst->cv_run
+            && !drum_clips_take(inst, tr)) {
+            inst->cv[tidx].kind = CV_PADDRUM;
+            inst->cv[tidx].defer = 1;
+            inst->cv[tidx].state = 0;
+            snprintf(inst->cv[tidx].val, sizeof inst->cv[tidx].val, "%s", val);
+            return 1;
+        }
         /* Leaving Audio or a Slicer goes the convert's way: the samples let go. */
         if (pad_mode_sampled(tr->pad_mode)) convert_track_from_audio(inst, tidx);
-        if (new_mode == PAD_MODE_DRUM && tr->pad_mode != PAD_MODE_DRUM)
-            drum_clips_alloc(inst, tr);
         else if (new_mode != PAD_MODE_DRUM && tr->pad_mode == PAD_MODE_DRUM)
             drum_clips_reset(inst, tr);  /* clear-and-keep: snapshot may read concurrently */
         tr->pad_mode = new_mode;

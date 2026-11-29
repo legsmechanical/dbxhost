@@ -284,6 +284,17 @@ step('⭐⭐ a conversion waits for the memory a long clip needs (prep, ready), 
     w = rig.writes.filter(([k]) => /^t3_convert_to/.test(k));
     assert(!w.length && !S.pendingTrackConvert && S.trackPadMode[3] === 1, 'a refused conversion went out or changed the track');
     assert(popup() === 'CAN NOT CONVERT|NOT ENOUGH MEMORY', popup());
+    /* memory that never comes (the ring never refilled): after the wait, the same card */
+    rig.writes.length = 0;
+    rig.dsp.t3_convert_ready = '0';
+    S.actionPopupLines = [];
+    S.pendingTrackConvert = { t: 3, toDrum: true };
+    tick(2);
+    assert(S.pendingTrackConvert && S.convPrep, 'setup: waiting');
+    S.convPrep.ms -= 9000;
+    tick(2);
+    w = rig.writes.filter(([k]) => /^t3_convert_to/.test(k));
+    assert(!w.length && !S.pendingTrackConvert && popup() === 'CAN NOT CONVERT|NOT ENOUGH MEMORY', 'a wait that never ends: ' + popup());
     delete rig.dsp.t3_convert_ready;
 });
 

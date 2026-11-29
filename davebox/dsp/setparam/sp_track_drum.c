@@ -39,12 +39,14 @@ static int sp_track_drum(sp_ctx_t *cx) {
          * lane write (a browser editor still showing the old kind). */
         if (pad_mode_sampled(tr->pad_mode)) return 1;
         if (tr->pad_mode != PAD_MODE_DRUM) {
+            /* its drum clips from the ring the feeder fills (the audio thread
+             * allocates none); short of them, the stale write is not taken */
+            if (!drum_clips_take(inst, tr)) return 1;
             song_track_converting(inst, tidx);   /* a unique copy being built for it ends */
             tr->pad_mode = PAD_MODE_DRUM;
-            drum_clips_alloc(inst, tr);
         }
         drum_clip_t *_dlc_guard = tr->drum_clips[tr->active_clip];
-        if (!_dlc_guard) { drum_clips_alloc(inst, tr); _dlc_guard = tr->drum_clips[tr->active_clip]; }
+        if (!_dlc_guard) { (void)drum_clips_take(inst, tr); _dlc_guard = tr->drum_clips[tr->active_clip]; }
         if (!_dlc_guard) return 1;
         /* Lazy lanes: a key that only READS the lane (or, for _copy_to, reads
          * it as the source) leaves it on the shared defaults; every other

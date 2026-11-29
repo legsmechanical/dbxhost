@@ -2869,7 +2869,11 @@ typedef struct {
      * spare) and first used (hid_inited, SPI thread). Rows stay ready once made. */
     clip_t     *clip_map;
     clip_t      song_scratch;                     /* a clip being unrolled (SPI thread) */
-    drum_clip_t *dc_ring[NUM_TRACKS];             /* containers for a unique row: feeder -> SPI */
+    /* drum clip containers, feeder -> SPI: a unique row's, and every clip of a
+     * track made a drum track (16 Session clips and its song rows: room for a
+     * whole track at once). Power of two. */
+#define DC_RING 128
+    drum_clip_t *dc_ring[DC_RING];
     uint32_t    dc_ring_head, dc_ring_tail;
     uint64_t    hid_locked, hid_inited;
     /* Clip blocks (a grown clip's storage), made on the feeder thread. The
@@ -3092,7 +3096,13 @@ static int drum_empty_init(void) {
 }
 
 /* A fresh container: every lane the shared empty one, nothing owned. */
+#ifdef SEQ8_TESTING
+static int g_dc_new_calls;               /* drum clips allocated: the conversion path must take none */
+#endif
 static drum_clip_t *drum_clip_new(void) {
+#ifdef SEQ8_TESTING
+    g_dc_new_calls++;
+#endif
     drum_clip_t *dc = (drum_clip_t *)calloc(1, sizeof(drum_clip_t));
     int l;
     if (!dc) return NULL;
@@ -3433,6 +3443,17 @@ static void hid_row_ensure(seq8_instance_t *inst, int h) {
 static void hid_pool_refill(seq8_instance_t *inst) {
     uint64_t locked, owned;
     int spare = 0, h;
+    /* drum clips ready for the SPI thread to take (a unique row's, a track
+     * made a drum track): kept topped up whether or not there is a song */
+    for (;;) {
+        uint32_t ph = inst->dc_ring_head;
+        drum_clip_t *dc;
+        if (ph - __atomic_load_n(&inst->dc_ring_tail, __ATOMIC_ACQUIRE) >= DC_RING) break;
+        dc = drum_clip_new();
+        if (!dc) break;
+        inst->dc_ring[ph % DC_RING] = dc;
+        __atomic_store_n(&inst->dc_ring_head, ph + 1, __ATOMIC_RELEASE);
+    }
     if (!song_has_regions(&inst->song)
         && __atomic_load_n(&inst->song.job_head, __ATOMIC_RELAXED) == __atomic_load_n(&inst->song.job_tail, __ATOMIC_RELAXED)) return;
     locked = __atomic_load_n(&inst->hid_locked, __ATOMIC_ACQUIRE);
@@ -3450,22 +3471,13 @@ static void hid_pool_refill(seq8_instance_t *inst) {
         hid_row_lock(inst, h);
         spare++;
     }
-    for (;;) {
-        uint32_t ph = inst->dc_ring_head;
-        drum_clip_t *dc;
-        if (ph - __atomic_load_n(&inst->dc_ring_tail, __ATOMIC_ACQUIRE) >= NUM_TRACKS) break;
-        dc = drum_clip_new();
-        if (!dc) break;
-        inst->dc_ring[ph % NUM_TRACKS] = dc;
-        __atomic_store_n(&inst->dc_ring_head, ph + 1, __ATOMIC_RELEASE);
-    }
 }
 
 static drum_clip_t *dc_ring_take(seq8_instance_t *inst) {
     uint32_t t = inst->dc_ring_tail;
     drum_clip_t *dc;
     if (t == __atomic_load_n(&inst->dc_ring_head, __ATOMIC_ACQUIRE)) return NULL;
-    dc = inst->dc_ring[t % NUM_TRACKS];
+    dc = inst->dc_ring[t % DC_RING];
     __atomic_store_n(&inst->dc_ring_tail, t + 1, __ATOMIC_RELEASE);
     return dc;
 }
@@ -4076,6 +4088,21 @@ static void drum_clips_alloc(seq8_instance_t *inst, seq8_track_t *tr) {
             continue;
         }
     }
+}
+
+/* SPI thread: a drum clip for every live clip of track t that has none, taken
+ * from the ring the feeder keeps filled (never allocated here). 1 = every
+ * one has its drum clip; 0 = the ring ran short (the rest next block). */
+static drum_clip_t *dc_ring_take(seq8_instance_t *inst);
+static int drum_clips_take(seq8_instance_t *inst, seq8_track_t *tr) {
+    int c;
+    FOR_LIVE_CLIPS(inst, c) {
+        if (tr->drum_clips[c]) continue;
+        drum_clip_t *dc = dc_ring_take(inst);
+        if (!dc) return 0;
+        __atomic_store_n(&tr->drum_clips[c], dc, __ATOMIC_RELEASE);
+    }
+    return 1;
 }
 
 /* destroy_instance ONLY. Everywhere else use drum_clips_reset(inst, ): the remote-UI
@@ -10210,7 +10237,7 @@ static void destroy_instance(void *instance) {
     { int _t; for (_t = 0; _t < NUM_TRACKS; _t++) drum_clips_free(&inst->tracks[_t]); }
     lane_pool_shutdown(inst);      /* joins the feeder; frees every drum lane */
     au_shutdown(inst);             /* joins the loader; frees every sample */
-    { uint32_t k; for (k = inst->dc_ring_tail; k != inst->dc_ring_head; k++) free(inst->dc_ring[k % NUM_TRACKS]); }
+    { uint32_t k; for (k = inst->dc_ring_tail; k != inst->dc_ring_head; k++) free(inst->dc_ring[k % DC_RING]); }
     for (uint32_t k = inst->cb_rel_tail; k != inst->cb_rel_head; k++) cb_free(inst->cb_rel[k % CB_REL_RING]);
     for (int k = 0; k < 2; k++) cb_free(inst->ub_blk[k]);    /* the Undo / Redo blocks */
     for (int k = 0; k < 2; k++) for (int l = 0; l < DRUM_LANES; l++) cb_free(inst->dub_blk[k][l]);
