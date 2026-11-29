@@ -146,6 +146,17 @@ step('⭐⭐ Extend: song_paste mode 1; Overwrite: mode 0', () => {
     reset();
 });
 
+step('⭐ Extend before the source, Copy still held: the source is followed to where it moved', () => {
+    cc(COPY, 127);
+    stepDown(4); stepUp(4);                         /* S2, bar 5 */
+    stepDown(1); stepUp(1);                         /* bar 2: inside S1, so the prompt */
+    click();                                        /* Extend */
+    assert(JSON.stringify(keys()) === JSON.stringify(['song_paste=64 16 1 0']), 'keys');
+    assert(S.copySrc && S.copySrc.start === 96, 'the source was not followed: ' + JSON.stringify(S.copySrc));
+    cc(COPY, 0); tick();
+    reset();
+});
+
 step('⭐⭐ Shift + Copy: a cut — the source goes on the paste (gap left), the paste is the source after', () => {
     cc(COPY, 127);
     cc(SHIFT, 127); stepDown(0); stepUp(0); cc(SHIFT, 0);
