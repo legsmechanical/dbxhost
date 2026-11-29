@@ -98,7 +98,7 @@ static void blk(hx_t *h) {
 }
 #define MAXB 6400
 static int16_t F[MAXB * 128], G[MAXB * 128];
-static int g_bpm_at = -1;                              /* take(): the tempo to 97 BPM at this block */
+static int g_bpm_at = -1, g_bpm_back = -1;             /* take(): the tempo to 97 BPM at this block, back to 120 at that */
 /* play the song from 0 for `nb` blocks into out (mono: the left channel) */
 static void take(hx_t *h, int16_t *out, int nb, int at, const char *k, const char *v, int *swapped) {
     seq8_instance_t *I = (seq8_instance_t *)h->inst;
@@ -108,6 +108,7 @@ static void take(hx_t *h, int16_t *out, int nb, int at, const char *k, const cha
     for (int b = 0; b < nb; b++) {
         if (k && b == at) hx_set_param(h, k, v);
         if (b == g_bpm_at) hx_set_param(h, "bpm", "97");
+        if (b == g_bpm_back) hx_set_param(h, "bpm", "120");
         blk(h);
         if (k && swapped && b >= at && *swapped < 0 && !I->song.uq.op) *swapped = b;
         if (k && b >= at && swapped && *swapped < 0) usleep(300);
@@ -1011,9 +1012,9 @@ int main(void) {
             }
     }
 
-    /* ---- Through a tempo change (Warp: its stretcher trims to it, Bungee
-     * takes over from the bypass): a split song is its linked region,
-     * frame for frame, in every mode ---- */
+    /* ---- Through tempo changes (Warp: its stretcher trims to them, Bungee
+     * taking over from the bypass and handing back): a split song is its
+     * linked region, frame for frame, in every mode ---- */
     g_smp = "ramp8.wav";
     for (g_mode = 0; g_mode < M_N; g_mode++) {
         char m[200];
@@ -1023,9 +1024,11 @@ int main(void) {
             key(h, "song_link", "%d %d %d", 0, 4, 0); hx_set_param(h, "song_link_done", "");
             hx_set_param(h, "song_len", "0 48");
             if (v) { hx_set_param(h, "song_split", "16"); wait_jobs(h); hx_set_param(h, "song_split", "32"); wait_jobs(h); }
-            g_bpm_at = 900;                                         /* (step 20.9: inside the first copy) */
+            /* (to 97 at step 7, back at step 20: Warp crosses the edge at 16 on
+             * Bungee, the one at 32 bypassing again, its drift trimmed) */
+            g_bpm_at = 300; g_bpm_back = 860;
             take(h, v ? G : F, NB, -1, NULL, NULL, NULL);
-            g_bpm_at = -1;
+            g_bpm_at = g_bpm_back = -1;
             hx_destroy(h);
         }
         for (int x = 0; x < NB * 128; x++)

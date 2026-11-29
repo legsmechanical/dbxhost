@@ -707,10 +707,6 @@ static int au_clock_window(seq8_instance_t *inst, int32_t tick, double L, double
     }
     return 1;
 }
-/* The frame a piece's time lands on. A song copy's: a hair below a whole
- * frame (its windows' arithmetic, cut at its runs, done one way or another)
- * is that frame — a Session clip's as it always has (cl: the clip) */
-#define AU_FRAME_OF(x, cl) ((uint32_t)((x) + (au_org_on(cl) ? 1e-7 : 0.0)))
 #define AU_WIN_MAX 6                    /* au_src_windows' stretches at most */
 /* The clock window (au_clock_window) of a clip whose counter is `tick` in
  * its loop Lw, as stretches of the cycle its audio is read in: one — or, for
@@ -806,7 +802,7 @@ static void au_sync_block(seq8_instance_t *inst, int t, int c, int32_t tick, dou
          * and played as 4 pieces the third cut the first two — a stutter
          * and a gap every pulse (found by the second review). */
         int e = i;
-        while (e + 1 < m && pj[e + 1] == pj[e] + 1 && pr[e + 1] == pr[i] && AU_FRAME_OF(pd[e + 1] * fscale, cl) == AU_FRAME_OF(pd[i] * fscale, cl)) e++;
+        while (e + 1 < m && pj[e + 1] == pj[e] + 1 && pr[e + 1] == pr[i] && (uint32_t)(pd[e + 1] * fscale) == (uint32_t)(pd[i] * fscale)) e++;
         double x0 = R * (double)pj[i] / P, x1 = R * (double)(pj[e] + 1) / P;
         if (x1 > R) x1 = R;
         /* each piece runs a few frames into the next, so the rounding of
@@ -815,7 +811,7 @@ static void au_sync_block(seq8_instance_t *inst, int t, int c, int32_t tick, dou
         if (x1 > R) x1 = R;
         uint32_t a = pr[i] ? re - (uint32_t)x1 : rs + (uint32_t)x0;
         uint32_t b = pr[i] ? re - (uint32_t)x0 : rs + (uint32_t)x1;
-        uint32_t off = AU_FRAME_OF(pd[i] * fscale, cl);
+        uint32_t off = (uint32_t)(pd[i] * fscale);
         au_loop_rev = pr[i];
         au_range_on(inst, t, c, AU_SLICE_NONE, a, b, 1.0f, off >= (uint32_t)frames ? (uint32_t)frames - 1 : off, 1);
         au_loop_rev = 0;
@@ -1027,7 +1023,7 @@ static void au_rmx_block(seq8_instance_t *inst, int t, int c, int32_t tick, doub
         if (hi > (double)re) hi = (double)re;
         if (hi <= lo) continue;
         uint32_t a = (uint32_t)lo, bb = (uint32_t)hi;
-        uint32_t off = AU_FRAME_OF(pd[i] * fscale, cl);
+        uint32_t off = (uint32_t)(pd[i] * fscale);
         if (off >= (uint32_t)frames) off = (uint32_t)frames - 1;
         uint32_t off0 = off;                             /* the slot's own start: its gate counts from here */
         off += (uint32_t)(late * fscale);               /* a wait past this block is the voice's own */
