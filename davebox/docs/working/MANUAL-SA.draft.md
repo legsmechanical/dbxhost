@@ -2722,19 +2722,19 @@ A region from one Session row is named after it (S1 for row 1); a region whose c
 **Editing a region**
 
 - Hold a step inside a region for a moment: its menu opens, with the region's name, bars and LINKED or UNIQUE in the header. Turn the jog to choose and click to do it. A quick tap does not open it.
-- **Split here** splits the region at the held step. The first part stays as it was; the second becomes a unique region whose copies play every note exactly where it was. At the region's first step there is nothing to split.
-- **Make unique** (a linked region only) gives every track in the region its own copy, written out to the region's length as it plays there: Iter, direction and drum lanes included, play effects still live. An Audio track's copy loops its clip and shares its sample. Editing the Session clips no longer changes the region. You can do it while the song plays: you hear no change.
+- **Split here** splits the region at the held step. The first part stays as it was; the second becomes a unique region whose copies play every note exactly where it was. At the region's first step there is nothing to split, and the screen says so.
+- **Make unique** (a linked region only) gives every track in the region its own copy, written out to the region's length as it plays there: Iter, direction and drum lanes included, play effects still live. An Audio track's copy loops its clip and shares its sample. Editing the Session clips no longer changes the region. You can do it while the song plays: you hear no change. Made longer later, a unique region repeats what it held; each part of a split repeats only its own part.
 - Hold a region's step and tap a later step to change its length: the region then ends where that step ends, longer or shorter, down to one beat. It never runs into the next region: it stops at its start, and the screen says LENGTH TO NEXT. Its clips loop to fill it. This works with the menu open too.
 - **Delete** in the menu, or hold [Delete] and press a step in a region, deletes it. If another region follows, the screen asks: **Close the gap** (the default) moves everything after it left by its length, the loop with it; **Leave the gap** leaves the bars empty. Click to choose, [Back] cancels. The last region is deleted at once. Your scenes and clips stay.
 - **Insert...** in the menu inserts empty bars at the held step. Turn the jog to set how much, in steps of the zoom (from one step), and click to insert; [Back] cancels. You can let go of the step first. Inside a region, the region splits there and the new bars open between the two parts, which both keep their clips.
 - Tapping clips while you hold a region's step still puts them in the region, as above.
-- A song holds up to 64 unique regions. One more is refused with SONG FULL: combine or delete one first.
+- A song holds up to 64 unique regions. One more is refused with SONG FULL: combine or delete one first. When a track has no room left for another copy, the screen says NO ROOM FOR A COPY.
 - A track with copies in a unique region keeps its type: changing it is refused until those regions are deleted.
 
 **Copying regions**
 
 - Hold [Copy] and press a region's step, then, still holding [Copy], press the step to paste it at. The paste starts at that step. Hold [Shift] as you press the first step to cut instead: the region moves, leaving its bars empty.
-- Pasting where the region would land on or run into another one asks: **Overwrite** replaces what is there (a region it lands partway into is cut short, or split around it); **Extend** (the default) moves everything from that step right to make room, splitting a region it lands in. Click to choose, [Back] cancels. Into empty bars with room it pastes at once.
+- Pasting where the region would land on or run into another one asks: **Overwrite** replaces what is there (a region it lands partway into is cut short, or split around it); **Extend** (the default) moves everything from that step right to make room, splitting a region it lands in. Click to choose, [Back] cancels. Into empty bars with room it pastes at once. A paste starts on the beat. While the last paste is still going in, another press says TAP AGAIN.
 - A linked region pastes linked to the same clips. A unique region pastes as a new unique region with copies of its own.
 
 **Playing the song**

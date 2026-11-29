@@ -17,13 +17,16 @@ const digest = (lenSteps, o) => {
     rig.dsp.song_digest = [rev, lenSteps, 0, 0, 0, 0, 0, o.err || 0, seq].join(' ') + '|';
 };
 const ANSWERED = /^song_(link|link_row|len|clr|ins|rm|unique|split|paste)$/;
-const refuse = [];
+const refuse = [], waiting = [];
+let defer = false;
+const answer = () => { const err = waiting.shift(); seq++; digest(96, { err }); };
 {
     const base = globalThis.host_module_set_param;
     globalThis.host_module_set_param = (k, v) => {
         base(k, v);
         if (!ANSWERED.test(k)) return;
-        seq++; digest(96, { err: refuse.length ? refuse.shift() : 0 });
+        waiting.push(refuse.length ? refuse.shift() : 0);
+        if (!defer) answer();
     };
 }
 const regions = (l) => {
@@ -97,9 +100,10 @@ step('⭐ Split here at the 1/4 zoom: on the beat held', () => {
     reset();
 });
 
-step('⭐ Split here at the region\'s start: nothing', () => {
+step('⭐ Split here at the region\'s start: nothing, and a card says so', () => {
     stepDown(0); tick(HOLD); click(); stepUp(0);
     assert(!keys().length && srText() === '0+32 64+32', 'split at its start: ' + srText());
+    assert(popup() === 'CAN NOT SPLIT|AT THE START', popup());
     reset();
 });
 
@@ -154,6 +158,50 @@ step('⭐ Extend before the source, Copy still held: the source is followed to w
     assert(JSON.stringify(keys()) === JSON.stringify(['song_paste=64 16 1 0']), 'keys');
     assert(S.copySrc && S.copySrc.start === 96, 'the source was not followed: ' + JSON.stringify(S.copySrc));
     cc(COPY, 0); tick();
+    reset();
+});
+
+step('⭐⭐ a paste tapped while an edit is unanswered: not taken blind, a card says so', () => {
+    defer = true;
+    cc(COPY, 127);
+    stepDown(0); stepUp(0);
+    stepDown(8); stepUp(8);                         /* the first paste: unanswered */
+    tick(2);
+    stepDown(12); stepUp(12);                       /* the second, before the answer */
+    assert(popup() === 'NOT PASTED|TAP AGAIN', popup());
+    defer = false; while (waiting.length) answer();
+    tick(8);
+    const k = keys().filter((x) => /^song_paste/.test(x));
+    assert(JSON.stringify(k) === JSON.stringify(['song_paste=0 128 0 0']), 'keys ' + JSON.stringify(k));
+    cc(COPY, 0); tick();
+    reset();
+});
+
+step('⭐ a paste that cuts into its own source ends the copy (the source is not what was copied)', () => {
+    cc(COPY, 127);
+    stepDown(0); stepUp(0);                         /* S1 [0,32) */
+    stepDown(1); stepUp(1);                         /* bar 2: inside itself, so the prompt */
+    jog(-1); click();                               /* Overwrite */
+    assert(JSON.stringify(keys()) === JSON.stringify(['song_paste=0 16 0 0']), 'keys');
+    assert(!S.copySrc, 'an Overwrite over its source kept the copy: ' + JSON.stringify(S.copySrc));
+    stepDown(0); stepUp(0);                         /* a new source */
+    stepDown(1); stepUp(1); click();                /* Extend inside it */
+    assert(!S.copySrc, 'an Extend inside its source kept the copy');
+    cc(COPY, 0); tick();
+    reset();
+});
+
+step('⭐ a refusal says why: no row for a copy, too many notes', () => {
+    reset([[1, 0, 32, 1, 7, [N, N, N, N, N, N, N, N]], [2, 64, 32, 0, 3, [1, 1, N, N, N, N, N, N]]]);
+    refuse.push(11);
+    stepDown(0); note(padFor(4, 1), 100); note(padFor(4, 1), 0); stepUp(0);
+    tick(24);
+    assert(popup() === 'CAN NOT ASSIGN|NO ROOM FOR A COPY', popup());
+    reset();
+    refuse.push(5);
+    stepDown(5); tick(HOLD); jog(3); click(); stepUp(5);
+    tick(6);
+    assert(popup() === 'CAN NOT MAKE UNIQUE|TOO MANY NOTES', popup());
     reset();
 });
 

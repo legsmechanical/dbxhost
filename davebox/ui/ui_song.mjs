@@ -75,7 +75,8 @@ const ZOOM_UNITS = { 4: '1/4-NOTE', 8: '1/2-BAR', 16: '1-BAR', 32: '2-BAR', 64: 
  * before the write landed, and would put the old song back for a frame. */
 const SONG_ECHO_MS = 250;
 const JOB_REASONS = { 1: 'SONG FULL', 2: 'SONG FULL', 3: 'TOO MANY AT ONCE', 4: 'CLIP IS EMPTY',
-                      8: 'REGION IS UNIQUE', 9: 'REGION CHANGED' };
+                      5: 'TOO MANY NOTES', 8: 'REGION IS UNIQUE', 9: 'REGION CHANGED',
+                      11: 'NO ROOM FOR A COPY' };
 const JOB_UFULL = 10;                    /* the engine's SONG_JOB_UFULL: 64 unique regions */
 const SONG_FULL_MS = 2500;
 /* The capacity card: unique regions are 64 at most. */
@@ -809,7 +810,7 @@ function doInsert(g) {
  * unique. At the region's start or end there is nothing to split. */
 function doSplit(i, pos) {
     const m = S.song, w = m.sr[i], cut = pos - pos % 4;
-    if (cut <= w.start || cut >= srEnd(w)) return;
+    if (cut <= w.start || cut >= srEnd(w)) { showActionPopup('CAN NOT SPLIT', 'AT THE START'); return; }
     songEdit('CAN NOT SPLIT', 'song_split', String(cut));
     const end = srEnd(w);
     w.len = cut - w.start;
@@ -861,8 +862,9 @@ function copyStep(k) {
 }
 /* Where it would land on or run into a region: ask; else paste. */
 function startPaste(src, at) {
-    /* where the source is, is the DSP's answer while an edit is on its way */
-    if (editPending()) return;
+    /* where the source is, is the DSP's answer while an edit is on its way:
+     * not taken blind, and said so (tap again once it is in) */
+    if (editPending()) { showActionPopup('NOT PASTED', 'TAP AGAIN'); return; }
     const m = S.song, i = m.sr.findIndex((x) => x.start === src.start);
     if (i < 0) { S.copySrc = null; showActionPopup('NOT PASTED', 'REGION MOVED'); return; }
     const w = m.sr[i], cut = src.kind === 'cut_song_region';
@@ -882,11 +884,15 @@ function doPaste(g, mode) {
     S.song.rev = -1;
     showActionPopup('PASTED', g.name);
     /* Copy still held: a cut's paste is the source now (as a cut step's is);
-     * a copy's source moved if an Extend pushed it */
+     * a copy's source moves with an Extend before it; one the paste cut into
+     * (an Overwrite over it, an Extend inside it) is no longer the region
+     * that was copied, so the copy ends there */
     const c = S.copySrc;
     if (isSongCopy(c) && c.start === g.src) {
+        const srcEnd = g.src + g.len;
         if (g.cut) S.copySrc = { kind: 'song_region', start: g.at };
         else if (mode === 1 && g.src >= g.at) c.start = g.src + g.len;
+        else if (mode === 1 ? g.at < srcEnd : (g.at < srcEnd && g.at + g.len > g.src)) S.copySrc = null;
     }
     edited();
 }
