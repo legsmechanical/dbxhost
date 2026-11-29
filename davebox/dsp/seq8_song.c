@@ -2899,6 +2899,20 @@ static int song_set_param_in(seq8_instance_t *inst, const char *key, const char 
         song_uq_make(inst, (uint32_t)a[0]);
         return 1;
     }
+    if (!strcmp(key, "song_color")) {
+        /* "pos color": the region over step pos takes that step colour (a pad
+         * palette index, 0 the default for its kind); answered at once */
+        song_nums(val, a, 2);
+        if (a[0] >= 0 && a[1] >= 0 && a[1] <= 127) {
+            const int k = song_sr_at(s, (uint32_t)a[0]);
+            if (k >= 0 && s->sr[k].color != (uint8_t)a[1]) {
+                s->sr[k].color = (uint8_t)a[1];
+                song_changed(inst);
+            }
+        }
+        song_answer(s);
+        return 1;
+    }
     if (!strcmp(key, "song_split")) {
         /* "pos": the region over step pos split there (on the beat); its
          * second half unique. At its start or end: nothing (answered) */
@@ -3371,16 +3385,17 @@ static int song_get_param(const seq8_instance_t *inst, const char *key, char *ou
         return n < out_len ? n : out_len - 1;
     }
     if (!strcmp(key, "song_sr")) {
-        /* the song-wide regions: "n|id:start:len:flags:tracks:s0.s1.s2.s3.s4.s5.s6.s7;…",
+        /* the song-wide regions: "n|id:start:len:flags:tracks:s0.s1.s2.s3.s4.s5.s6.s7:color;…",
          * tracks a bit per track with a region in it, sT its linked Session
-         * slot (-1: none, or a copy) */
+         * slot (-1: none, or a copy), color its step colour (0: its kind's) */
         int n = snprintf(out, (size_t)out_len, "%d|", s->sr_n);
         for (int k = 0; k < s->sr_n && n < out_len - 96; k++) {
             const song_sr_t *w = &s->sr[k];
             n += snprintf(out + n, (size_t)(out_len - n), "%d:%u:%u:%d:%d:", w->id, (unsigned)w->start,
                           (unsigned)w->len, w->flags, w->tracks);
             for (int t = 0; t < SONG_TRACKS; t++)
-                n += snprintf(out + n, (size_t)(out_len - n), "%d%c", (int)w->lnk[t] - 1, t < SONG_TRACKS - 1 ? '.' : ';');
+                n += snprintf(out + n, (size_t)(out_len - n), "%d%c", (int)w->lnk[t] - 1, t < SONG_TRACKS - 1 ? '.' : ':');
+            n += snprintf(out + n, (size_t)(out_len - n), "%d;", w->color);
         }
         return n < out_len ? n : out_len - 1;
     }
@@ -3446,7 +3461,8 @@ static void song_serialize(const seq8_instance_t *inst, FILE *fp) {
     if (!song_has_data(inst)) return;
     /* v3: "sgr" entries are t:start:len:off:loop:row:lnk:id (lnk = Session
      * slot + 1 for a link, 0 for a copy; id its song-wide region, 0 none), and
-     * "sgw" holds the song-wide regions, id:start:len:flags. A region's tracks
+     * "sgw" holds the song-wide regions, id:start:len:flags[:color] (color
+     * only when not the default). A region's tracks
      * and links are not written: its entries say them (song_sr_reconcile). */
     fputs(",\"sgv\":3,\"sgr\":\"", fp);
     /* Read once and bounded: the save worker runs this against a live song. */
@@ -3464,9 +3480,13 @@ static void song_serialize(const seq8_instance_t *inst, FILE *fp) {
         const int sn = __atomic_load_n(&s->sr_n, __ATOMIC_RELAXED);
         if (sn > 0) {
             fputs(",\"sgw\":\"", fp);
-            for (int k = 0; k < sn && k < SONG_SR_MAX; k++)
+            for (int k = 0; k < sn && k < SONG_SR_MAX; k++) {
+                /* the colour only when one was chosen: a song of default
+                 * colours saves exactly as it did before colours */
                 fprintf(fp, "%s%d:%u:%u:%d", k ? ";" : "", s->sr[k].id, (unsigned)s->sr[k].start,
                         (unsigned)s->sr[k].len, s->sr[k].flags);
+                if (s->sr[k].color) fprintf(fp, ":%d", s->sr[k].color);
+            }
             fputc('"', fp);
         }
     }
@@ -3507,13 +3527,20 @@ static void song_parse(seq8_instance_t *inst, const char *buf) {
         /* the song-wide regions: sorted, never overlapping, ids unique */
         uint8_t used[256] = {0};
         while (*p && *p != '"' && s->sr_n < SONG_SR_MAX) {
-            int v[4], k;
+            /* id:start:len:flags, then :color (a song saved before colours
+             * has none: the default) */
+            int v[5] = {0, 0, 0, 0, 0}, k;
             for (k = 0; k < 4; k++) {
                 v[k] = song_parse_num(&p);
                 if (v[k] < 0) break;
                 if (k < 3 && *p++ != ':') { k = -1; break; }
             }
             if (k != 4) break;
+            if (*p == ':') {
+                p++;
+                v[4] = song_parse_num(&p);
+                if (v[4] < 0) break;
+            }
             if (v[0] >= 1 && v[0] <= 255 && !used[v[0]] && v[2] >= 1
                 && (uint32_t)v[1] + (uint32_t)v[2] <= SONG_MAX_STEPS
                 && (!s->sr_n || s->sr[s->sr_n - 1].start + s->sr[s->sr_n - 1].len <= (uint32_t)v[1])) {
@@ -3523,6 +3550,7 @@ static void song_parse(seq8_instance_t *inst, const char *buf) {
                 w->start = (uint32_t)v[1];
                 w->len = (uint32_t)v[2];
                 w->flags = (uint8_t)(v[3] & (SONG_SR_UNIQUE | SONG_SR_BAKED));
+                w->color = (uint8_t)(v[4] <= 127 ? v[4] : 0);
                 used[v[0]] = 1;
             }
             if (*p == ';') p++;

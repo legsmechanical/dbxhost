@@ -137,9 +137,9 @@ int main(void) {
         const int k = sr_at(I, 40);
         char want[64];
         HX_ASSERT(song_get_param(I, "song_sr", out, sizeof out) > 0, "song_sr");
-        snprintf(want, sizeof want, "%d|%d:0:32:0:22:-1.0.0.-1.0.-1.-1.-1;", s->sr_n, id0);
+        snprintf(want, sizeof want, "%d|%d:0:32:0:22:-1.0.0.-1.0.-1.-1.-1:0;", s->sr_n, id0);
         HX_ASSERT(!strncmp(out, want, strlen(want)), "song_sr's first region");
-        snprintf(want, sizeof want, "%d:40:8:0:4:-1.-1.0.-1.-1.-1.-1.-1;", s->sr[k].id);
+        snprintf(want, sizeof want, "%d:40:8:0:4:-1.-1.0.-1.-1.-1.-1.-1:0;", s->sr[k].id);
         HX_ASSERT(strstr(out, want), "song_sr's clamped region");
         HX_ASSERT(song_get_param(I, "song_rgx_2", out, sizeof out) > 0, "song_rgx");
         snprintf(want, sizeof want, "3|0:%d;0:%d;0:%d;", id0, s->sr[k].id, s->sr[sr_at(I, 64)].id);
