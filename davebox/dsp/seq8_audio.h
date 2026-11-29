@@ -328,17 +328,17 @@ typedef struct {
     /* A clock that changes clip without a new anchor (a song region's edge
      * or a unique swap onto a copy playing the same audio: au_warp_carry):
      * the stretcher's ticks are the clock's plus vsh, ur the clock unwrapped
-     * since; each such change a new domain (dgen), the frames already made in
-     * the last one (rb_dgen) read back through the clock's place before and
-     * after (rb_old in rb_Lold, rb_new) */
-    double   ur, vsh, rb_old, rb_new, rb_Lold;
-    uint32_t dgen, rb_dgen;
+     * since; each such change a new domain (dgen) */
+    double   ur, vsh;
+    uint32_t dgen;
 } au_warp_trk_t;
 
 typedef struct {
     au_voice_t v[AU_VOICES];
     au_warp_trk_t w;
     int32_t    last_tick;    /* Loop: the clip position last block (wrap = restart) */
+    uint8_t    ownwrap;      /* Loop: a song copy's counter last passed 0 by its own loop coming round
+                              * (not by being entered): what is before its 0 is its own loop's end */
     double     last_s;       /* Loop: the sample tick (its pass) the loop voice was at, last decided:
                               * a song copy's restart is a jump from it (carried across an edge) */
     uint8_t    loop_clip;    /* Loop: the clip the loop voice belongs to */

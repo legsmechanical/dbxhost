@@ -400,15 +400,13 @@ static void au_warp_anchor(au_warp_trk_t *w, double at_tick, int c, int hold, do
     w->vsh = 0;
     w->ur = at_tick - (L > 0 ? au_wrap(at_tick - w->tick, L) : 0.0);
 }
-/* A frame's clock tick, read in the clock's domain now: one made before the
- * last hand-over (au_warp_carry) through where the clock was then and is
- * now; older than that, unknown (-1) */
+/* A frame's clock tick, in the clock's domain now; one made before the last
+ * hand-over (au_warp_carry) is of the clock it had then: unknown (-1), so
+ * the drift waits for the frames made since (a block or two; they play on
+ * meanwhile, in order) */
 static double au_warp_tag_now(const au_warp_trk_t *w, const au_warp_t *W, uint32_t i, double L) {
-    const double tg = W->tag[i];
-    if (tg < 0) return -1.0;
-    if (W->dg[i] == w->dgen) return tg;
-    if (W->dg[i] == w->rb_dgen && w->rb_Lold > 0) return au_wrap(w->rb_new + au_wrap_signed(tg - w->rb_old, w->rb_Lold), L);
-    return -1.0;
+    (void)L;
+    return W->dg[i] == w->dgen ? W->tag[i] : -1.0;
 }
 
 /* A song region's edge, or a unique swap, hands track t's Warp from clip
@@ -416,8 +414,9 @@ static double au_warp_tag_now(const au_warp_trk_t *w, const au_warp_t *W, uint32
  * on (song_au_carry). The clock goes over into the new clip's count — a song
  * copy's own loop, from its origin — and the stretcher with it, without a
  * restart: its ticks keep running (vsh takes up the difference), the frames
- * it has made read back into the new count (a new domain: au_warp_tag_now),
- * and from where it is it reads the new map, which plays the same audio on.
+ * it has made play on (a new domain: their ticks are the old clock's,
+ * au_warp_tag_now), and from where it is it reads the new map, which plays
+ * the same audio on.
  * A Free clip's clock is its own: nothing moves. */
 static void au_warp_carry(seq8_instance_t *inst, int t, int oldc, int c, int32_t old_now, int32_t new_now, uint32_t Ln) {
     au_warp_trk_t *w = &inst->au_trk[t].w;
@@ -428,10 +427,6 @@ static void au_warp_carry(seq8_instance_t *inst, int t, int oldc, int c, int32_t
     if (!w->on || !(L > 0) || a->freerun || b->freerun) return;
     {
         const double raw = (double)new_now + au_wrap_signed(w->tick - (double)old_now, Lo);   /* unwrapped */
-        w->rb_dgen = w->dgen;
-        w->rb_old = w->tick;
-        w->rb_new = raw;
-        w->rb_Lold = Lo;
         w->vsh += w->ur - raw;
         w->ur = raw;
         w->dgen++;
@@ -701,6 +696,9 @@ static int au_clock_window(seq8_instance_t *inst, int32_t tick, double L, double
     }
     return 1;
 }
+/* The frame a piece's time lands on: a hair below a whole frame (the
+ * window's arithmetic, done one way or another) is that frame */
+#define AU_FRAME_OF(x) ((uint32_t)((x) + 1e-7))
 /* The clock window (au_clock_window) of a clip whose counter is `tick` in
  * its loop Lw, as stretches of the cycle its audio is read in: one — or, for
  * a song copy with an origin (au_org_on), its own loop's window cut where
@@ -712,10 +710,11 @@ static int au_src_windows(seq8_instance_t *inst, const au_clip_t *cl, int32_t ti
     double start_c, span;
     if (!au_clock_window(inst, tick, Lw, fpt, frames, &start_c, &span, fscale)) return 0;
     if (!au_org_on(cl)) { st[0] = start_c; sp[0] = span; db[0] = 0; return 1; }
-    if (tick == 0 && !round && start_c > 0) {
-        /* its counter at 0 without its loop coming round: just entered, the
-         * window is of the audio before its span (what led into it) */
-        st[0] = (double)cl->org + start_c - Lw; sp[0] = span; db[0] = 0;
+    if (!round && (start_c < 0 || (tick == 0 && start_c > 0))) {
+        /* the window reaching back past its counter's 0 without its loop
+         * coming round: it has just been entered, and what is before its
+         * span is the audio that led into it, not its own loop's end */
+        st[0] = (double)cl->org + (start_c < 0 ? start_c : start_c - Lw); sp[0] = span; db[0] = 0;
         return 1;
     }
     {
@@ -789,7 +788,7 @@ static void au_sync_block(seq8_instance_t *inst, int t, int c, int32_t tick, dou
          * and played as 4 pieces the third cut the first two — a stutter
          * and a gap every pulse (found by the second review). */
         int e = i;
-        while (e + 1 < m && pj[e + 1] == pj[e] + 1 && pr[e + 1] == pr[i] && (uint32_t)(pd[e + 1] * fscale) == (uint32_t)(pd[i] * fscale)) e++;
+        while (e + 1 < m && pj[e + 1] == pj[e] + 1 && pr[e + 1] == pr[i] && AU_FRAME_OF(pd[e + 1] * fscale) == AU_FRAME_OF(pd[i] * fscale)) e++;
         double x0 = R * (double)pj[i] / P, x1 = R * (double)(pj[e] + 1) / P;
         if (x1 > R) x1 = R;
         /* each piece runs a few frames into the next, so the rounding of
@@ -798,7 +797,7 @@ static void au_sync_block(seq8_instance_t *inst, int t, int c, int32_t tick, dou
         if (x1 > R) x1 = R;
         uint32_t a = pr[i] ? re - (uint32_t)x1 : rs + (uint32_t)x0;
         uint32_t b = pr[i] ? re - (uint32_t)x0 : rs + (uint32_t)x1;
-        uint32_t off = (uint32_t)(pd[i] * fscale);
+        uint32_t off = AU_FRAME_OF(pd[i] * fscale);
         au_loop_rev = pr[i];
         au_range_on(inst, t, c, AU_SLICE_NONE, a, b, 1.0f, off >= (uint32_t)frames ? (uint32_t)frames - 1 : off, 1);
         au_loop_rev = 0;
@@ -1008,7 +1007,7 @@ static void au_rmx_block(seq8_instance_t *inst, int t, int c, int32_t tick, doub
         if (hi > (double)re) hi = (double)re;
         if (hi <= lo) continue;
         uint32_t a = (uint32_t)lo, bb = (uint32_t)hi;
-        uint32_t off = (uint32_t)(pd[i] * fscale);
+        uint32_t off = AU_FRAME_OF(pd[i] * fscale);
         if (off >= (uint32_t)frames) off = (uint32_t)frames - 1;
         uint32_t off0 = off;                             /* the slot's own start: its gate counts from here */
         off += (uint32_t)(late * fscale);               /* a wait past this block is the voice's own */
@@ -1226,6 +1225,7 @@ static void au_render(seq8_instance_t *inst, int frames) {
                  * twice as long, whose second half plays the other way. */
                 uint32_t Lt = (uint32_t)lc->length * tps;
                 int pdir = au_dir(cl);
+                const int entered = at->last_tick < 0 || at->pass_clip != c;   /* (a copy: launched into, not carried) */
                 if (at->last_tick < 0 || at->pass_clip != c) { at->pass = 0; at->pass_clip = (uint8_t)c; }
                 else if (tick < at->last_tick) at->pass++;
                 int32_t ctick = (pdir >= AU_DIR_PPF && (at->pass & 1)) ? (tick < 0 ? 0 : tick) + (int32_t)Lt : (tick < 0 ? 0 : tick);
@@ -1246,7 +1246,9 @@ static void au_render(seq8_instance_t *inst, int frames) {
                 }
                 /* the way the tick just played goes (the counter is one past it) */
                 /* the loop came round: its own counter wrapped (a copy's, at its span) */
-                const int round = at->last_tick >= 0 && rtick < at->last_tick;
+                const int round = !entered && rtick < at->last_tick;
+                if (round) at->ownwrap = 1;
+                else if (entered) at->ownwrap = 0;
                 int prev = !Lt ? au_rev0(cl)
                          : org ? au_rev_cyc(pdir, (double)au_org_played(cl, rtick, Lr, round), (double)Lt)
                          : au_rev_cyc(pdir, au_wrap((double)ctick - 1.0, Lcy), (double)Lt);
@@ -1294,7 +1296,7 @@ static void au_render(seq8_instance_t *inst, int frames) {
                     if (lv) au_voice_release(lv, 64);
                     if (!at->sync_on || at->loop_clip != c) { at->sync_on = 1; at->sync_live = 0; at->loop_clip = (uint8_t)c; }
                     if (ticked) at->sync_live = 1;
-                    if (at->sync_live) au_rmx_block(inst, t, c, org ? rtick : ctick, org ? (double)Lr : Lcy, round, Lt, fpt, frames);
+                    if (at->sync_live) au_rmx_block(inst, t, c, org ? rtick : ctick, org ? (double)Lr : Lcy, at->ownwrap, Lt, fpt, frames);
                 } else if (warp) {
                     /* Warp: the stretcher's ring, read against the clock */
                     /* the cycle: a ping-pong's two passes — a copy's own
@@ -1324,7 +1326,7 @@ static void au_render(seq8_instance_t *inst, int frames) {
                     if (lv) au_voice_release(lv, 64);
                     if (!at->sync_on || at->loop_clip != c) { at->sync_on = 1; at->sync_live = 0; at->loop_clip = (uint8_t)c; }
                     if (ticked) at->sync_live = 1;          /* the transport's first tick has played */
-                    if (at->sync_live) au_sync_block(inst, t, c, org ? rtick : ctick, org ? (double)Lr : Lcy, round, Lt, fpt, frames);
+                    if (at->sync_live) au_sync_block(inst, t, c, org ? rtick : ctick, org ? (double)Lr : Lcy, at->ownwrap, Lt, fpt, frames);
                 } else {
                     if (at->sync_on) { au_release_chops(at); at->sync_on = 0; }
                     /* Pitch follows a tempo change at once, not at the wrap */

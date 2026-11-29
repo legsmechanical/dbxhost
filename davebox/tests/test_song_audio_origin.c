@@ -325,6 +325,102 @@ int main(void) {
             hx_destroy(h);
             g_tol = keep;
         }
+        /* ---- a split's edge, played through: as the region it was (the
+         * second half carries the voice on — Warp's stretcher, Vintage's
+         * pieces, the Loop voice — from the first): a linked region; split
+         * (its second half a copy); its first half made unique too (a copy
+         * whose region ends where its own loop comes round, the next carrying
+         * on); its second half split again (a copy of a copy) ---- */
+        if (g_mode != M_FREE) {
+            hx_t *h = rig();
+            seq8_instance_t *I = (seq8_instance_t *)h->inst;
+            const int NB = 2 * SPAN / 128 - 8;
+            key(h, "song_link", "%d %d %d", 0, 4, 0); hx_set_param(h, "song_link_done", "");
+            hx_set_param(h, "song_len", "0 32");
+            take(h, F, NB, -1, NULL, NULL, NULL);
+            static const char *const STEP[3] = { "a split", "its first half made unique", "its second half split again" };
+            for (int st = 0; st < 3; st++) {
+                if (st == 0) hx_set_param(h, "song_split", "16");
+                else if (st == 1) hx_set_param(h, "song_unique", "0");
+                else hx_set_param(h, "song_split", "24");
+                wait_jobs(h);
+                if (st == 1) {
+                    const song_rg_t *r1 = rg_at(I, 0);
+                    const clip_t *c1 = r1 ? &I->tracks[4].clips[CLIP_HID0 + r1->row] : NULL;
+                    HX_ASSERT(r1 && !SONG_RG_LINKED(r1) && (uint32_t)c1->length * c1->ticks_per_step == 16u * TICKS_PER_STEP,
+                              "setup: the first half its own span");
+                }
+                if (st == 2) {
+                    const song_rg_t *r3 = rg_at(I, 24);
+                    HX_ASSERT(r3 && au_slot(I, 4, CLIP_HID0 + r3->row)->org == 24u * TICKS_PER_STEP, "a copy of a copy: not its source's origin");
+                }
+                take(h, G, NB, -1, NULL, NULL, NULL);
+                for (int x = 0; x < NB * 128; x++)
+                    if (F[x] != G[x]) {
+                        snprintf(m, sizeof m, "%s, played through (%s): frame %d is %d, %d before", STEP[st], MNAME[g_mode], x, G[x], F[x]);
+                        HX_ASSERT(0, m);
+                    }
+            }
+            hx_destroy(h);
+        }
+        /* ---- two regions of the clip's top, one after the other: the second
+         * starts again from the top, not on from where the first stopped ---- */
+        if (g_mode != M_FREE) {
+            hx_t *h = rig();
+            seq8_instance_t *I = (seq8_instance_t *)h->inst;
+            key(h, "song_link", "%d %d %d", 0, 4, 0); hx_set_param(h, "song_link_done", "");
+            hx_set_param(h, "song_len", "0 16");
+            key(h, "song_link", "%d %d %d", 16, 4, 0); hx_set_param(h, "song_link_done", "");
+            hx_set_param(h, "song_len", "16 16");
+            hx_set_param(h, "song_unique", "0");
+            wait_jobs(h);
+            hx_set_param(h, "song_unique", "16");
+            wait_jobs(h);
+            HX_ASSERT(rg_at(I, 0) && rg_at(I, 16) && !SONG_RG_LINKED(rg_at(I, 16)), "setup: two unique regions");
+            take(h, F, 2 * SPAN / 128 + 8, -1, NULL, NULL, NULL);
+            repeats(F, g_mode == M_WARP ? 0 : 0, SPAN, g_mode == M_WARP ? 8000 : 600, SPAN - 600, "the second region of the clip's top");
+            hx_destroy(h);
+        }
+        /* ---- a copy whose span crosses its source's end: made longer, its
+         * loop jumps forward back to its start ---- */
+        if (g_mode == M_PITCH || g_mode == M_VINTAGE) {
+            hx_t *h = rig();
+            seq8_instance_t *I = (seq8_instance_t *)h->inst;
+            key(h, "song_link", "%d %d %d", 0, 4, 0); hx_set_param(h, "song_link_done", "");
+            hx_set_param(h, "song_len", "0 40");                 /* the clip is 32: round once, on 8 */
+            hx_set_param(h, "song_split", "16");                 /* [16,40): 16 to the clip's end, 8 from its top */
+            wait_jobs(h);
+            const song_rg_t *r = rg_at(I, 16);
+            HX_ASSERT(r && !SONG_RG_LINKED(r) && au_slot(I, 4, CLIP_HID0 + r->row)->org == 384, "setup: a copy across its source's end");
+            hx_set_param(h, "song_len", "16 48");                /* round twice */
+            take(h, F, (16 * 5512 + 2 * 24 * 5512) / 128 + 8, -1, NULL, NULL, NULL);
+            const int sp = 24 * 5512 + 12;                       /* 24 steps, frames (5512.5 a step) */
+            /* (but the frames just past its source's end, where the voice
+             * meets the sample's end: they depend on where in a block that
+             * falls, the Session clip's own wrap's just the same) */
+            repeats(F, SPAN, SPAN + sp, 600, SPAN - 600, "a copy across its source's end, made longer (to its end)");
+            repeats(F, SPAN, SPAN + sp, SPAN + 600, sp - 600, "a copy across its source's end, made longer (from its top)");
+            hx_destroy(h);
+        }
+        /* ---- its source's loop start: a copy reads from it too ---- */
+        if (g_mode == M_PITCH) {
+            for (int u = 0; u < 2; u++) {
+                hx_t *h = rig();
+                seq8_instance_t *I = (seq8_instance_t *)h->inst;
+                I->tracks[4].clips[0].loop_start = 8;            /* the clip's loop: its second half */
+                I->tracks[4].clips[0].length = 16;
+                key(h, "song_link", "%d %d %d", 0, 4, 0); hx_set_param(h, "song_link_done", "");
+                hx_set_param(h, "song_len", "0 16");
+                if (u) { hx_set_param(h, "song_unique", "0"); wait_jobs(h); }
+                take(h, u ? G : F, SPAN / 128 - 8, -1, NULL, NULL, NULL);
+                hx_destroy(h);
+            }
+            for (int x = 0; x < (SPAN / 128 - 8) * 128; x++)
+                if (F[x] != G[x]) {
+                    snprintf(m, sizeof m, "a copy of a clip with a loop start: frame %d is %d, %d linked", x, G[x], F[x]);
+                    HX_ASSERT(0, m);
+                }
+        }
         /* ---- Make unique and Split while the song plays: frame for frame ---- */
         for (int op = 0; op < 2; op++) {
             hx_t *h = rig();

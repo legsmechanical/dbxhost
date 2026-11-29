@@ -1180,6 +1180,7 @@ static void song_au_carry(seq8_instance_t *inst, int t, int oldc, int c, int32_t
         if (last_tick < 0) last_tick = 0;
     }
     at->last_tick = last_tick;
+    at->ownwrap = 0;                             /* (entered, not come round) */
     at->free_on = free_on;
     if (at->loop_clip == oldc) at->loop_clip = (uint8_t)c;
     if (at->pass_clip == oldc) at->pass_clip = (uint8_t)c;
