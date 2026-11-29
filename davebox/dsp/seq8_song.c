@@ -1231,7 +1231,7 @@ static int song_au_continues(seq8_instance_t *inst, int t, int oldc, int c, int3
         if (nc->freerun && au_org_on(nc)) {
             uint32_t rs, re;
             const au_track_t *at = &inst->au_trk[t];
-            if (nc->sync != AU_SYNC_PITCH || !nc->smp) return 0;
+            if (!nc->smp) return 0;                  /* (Warp's has no voice to look at: it starts again) */
             au_free_range(nc, nc->smp, &rs, &re);
             for (int i = 0; i < AU_VOICES; i++)
                 if (at->v[i].active && at->v[i].clip == oldc && at->v[i].loop && !at->v[i].rel_len)

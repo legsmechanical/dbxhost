@@ -3643,7 +3643,7 @@ static int au_slice_default(const au_slice_t *sl) {
 static int au_clip_default(const au_clip_t *cl) {
     return !cl->name[0] && !cl->rstart && !cl->pitch && !cl->detune && !cl->gain_db && !cl->dir &&
            !cl->nudge_ms && !cl->sync && !cl->bpm10 && !cl->rot && !cl->shot && !cl->rend && !cl->rspan &&
-           !cl->freerun && !cl->speed_pm && !cl->olen;
+           !cl->freerun && !cl->speed_pm;   /* (a copy with an origin always has its sample: song_au_origin) */
 }
 
 static void au_put_name(FILE *fp, const char *name, size_t cap) {

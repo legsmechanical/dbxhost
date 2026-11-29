@@ -141,7 +141,7 @@ int main(void) {
     /* ---- Free at another Speed: a copy loops inside its own span's audio,
      * never past it (a Session clip's Free runs on through its clip's loop
      * and its whole Start..End: a copy is cut to its span) ---- */
-    for (int sp = 0; sp < 2; sp++) {
+    for (int sp = 0; sp < 3; sp++) {                              /* Tape 150 %, Warp 150 %, Tape 50 % */
         g_mode = M_FREE;
         hx_t *h = rig();
         seq8_instance_t *I = (seq8_instance_t *)h->inst;
@@ -149,15 +149,17 @@ int main(void) {
         hx_set_param(h, "t4_au_pick", pth);
         for (int i = 0; i < 4000 && au_slot(I, 4, 0)->state != 2; i++) { hx_render(h, 1); usleep(500); }
         hx_set_param(h, "t4_au_set_orig", "0 0");
-        hx_set_param(h, "t4_au_set_sync", sp ? "0 0" : "0 2");      /* Tape, then Warp */
+        hx_set_param(h, "t4_au_set_sync", sp == 1 ? "0 0" : "0 2");   /* Tape / Warp */
         hx_set_param(h, "t4_au_set_free", "0 1");
-        hx_set_param(h, "t4_au_set_speed", "0 1500");
+        /* at 150 % the voice reaches the copy's edge inside its span (and goes
+         * on: carried); at 50 % outside it (started again from the span) */
+        hx_set_param(h, "t4_au_set_speed", sp == 2 ? "0 500" : "0 1500");
         key(h, "song_link", "%d %d %d", 0, 4, 0); hx_set_param(h, "song_link_done", "");
         hx_set_param(h, "song_len", "0 32");
         hx_set_param(h, "song_split", "16");                      /* [16,32): frames 88200 .. 176400 */
         wait_jobs(h);
         hx_set_param(h, "song_len", "16 48");                     /* round three times */
-        if (sp) {
+        if (sp == 1) {
             /* Warp: the stretcher's own grains blend across its loop's seam,
              * so its output is no frame-for-frame record: what it is given to
              * read, while the copy plays, is the span and nothing else */
@@ -187,20 +189,28 @@ int main(void) {
         int seen = 0;
         /* (from the edge, Warp holds the region before's sound till the copy's
          * first frames are due, its lead: that is the region before's) */
-        for (int x = SPAN + (sp ? 16000 : 4000); x < 4 * SPAN; x++) {
+        for (int x = SPAN + 4000; x < 4 * SPAN; x++) {
             if (!F[x] || x % SPAN < 300 || x % SPAN > SPAN - 300) continue;   /* (a restart: the old voice fading as the new comes in) */
             seen++;
             /* (Warp's stretcher blends a grain's window across its loop's seam:
              * a ripple of a few frames' worth either side) */
-            const int tol = sp ? 64 : 2;
+            const int tol = 2;
             if (F[x] < 88200 / 8 - tol || F[x] > 176400 / 8 + tol) {
                 char m[160];
-                snprintf(m, sizeof m, "Free %s at 150%%: frame %d plays sample frame %d, outside its span (88200..176400)",
-                         sp ? "Warp" : "Tape", x, F[x] * 8);
+                snprintf(m, sizeof m, "Free Tape at %s: frame %d plays sample frame %d, outside its span (88200..176400)",
+                         sp == 2 ? "50%" : "150%", x, F[x] * 8);
                 HX_ASSERT(0, m);
             }
         }
-        HX_ASSERT(seen > SPAN, "Free at 150%: silent");
+        HX_ASSERT(seen > SPAN, "Free: silent");
+        /* ...and each time its own loop comes round it starts again from its
+         * span's start (at 150 % it would be elsewhere in it by then) */
+        for (int k = 2; k <= 3; k++) {
+            const int v = F[k * SPAN + 600];
+            char m[160];
+            snprintf(m, sizeof m, "Free Tape: its loop came round at frame %d, and it plays %d there, not its span's start (11025)", k * SPAN, v);
+            HX_ASSERT(v >= 88200 / 8 && v < 88200 / 8 + 300, m);
+        }
         hx_destroy(h);
     }
 
