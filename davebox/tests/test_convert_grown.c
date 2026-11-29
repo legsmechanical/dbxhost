@@ -220,6 +220,31 @@ int main(void) {
         free_stack_ok(I, "refused");
     }
 
+    /* ...and a long drum lane's merge refused the same way */
+    {
+        hx_set_param(h, "t5_l0_note_add", "0 100 6");
+        drum_lane_t *dl = I->tracks[5].drum_clips[0]->lane_p[0];
+        HX_ASSERT(lane_grow_request(I, 5, 0, 0, 512), "setup: grow track 5's lane");
+        hx_render(h, 2);
+        dl->clip.length = 512;
+        clip_insert_note(&dl->clip, ST(400), 12, dl->midi_note, 100);
+        clip_build_steps_from_notes(&dl->clip);
+        const size_t keep = g_cb_budget;
+        g_cb_budget = g_cb_bytes;
+        hx_set_param(h, "t5_convert_to_melodic", "1");
+        settle(h);
+        char b[16];
+        hx_get_param(h, "t5_convert_ready", b, sizeof b);
+        HX_ASSERT(I->tracks[5].pad_mode == PAD_MODE_DRUM && hits(I, 5, 0, PAST) == 1 && atoi(b) == -1,
+                  "a refused merge changed the track, or was not said");
+        g_cb_budget = keep;
+        hx_set_param(h, "t5_convert_to_melodic", "1");
+        settle(h);
+        HX_ASSERT(I->tracks[5].pad_mode == PAD_MODE_MELODIC_SCALE && notes_in(&I->tracks[5].clips[0], PAST) == 1,
+                  "with room, the merge kept the note past bar 16");
+        bytes_ok(I, "the merge");
+    }
+
     /* ---- melodic -> Audio: emptied, the memory let go; and back ---- */
     hx_set_param(h, "t1_convert_to_audio", "1");
     settle(h);

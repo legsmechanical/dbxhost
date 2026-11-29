@@ -133,7 +133,7 @@ static int sp_track_config2(sp_ctx_t *cx) {
         const int k = conv_kind(val);
         inst->cv[tidx].kind = (uint8_t)k;
         inst->cv[tidx].defer = 0;
-        inst->cv[tidx].state = (int8_t)(k ? conv_ready(inst, tidx, k, 1) : 1);
+        inst->cv[tidx].state = (int8_t)(k ? conv_ready(inst, tidx, k, 2) : 1);
         return 1;
     }
     /* A conversion goes through the track's copies in unique song regions as
@@ -152,7 +152,7 @@ static int sp_track_config2(sp_ctx_t *cx) {
          * refused — it does not happen, and tN_convert_ready says so. */
         const int k = conv_kind(to);
         if (!inst->cv_run && k) {
-            const int r = conv_ready(inst, tidx, k, 1);
+            const int r = conv_ready(inst, tidx, k, 2);
             if (r <= 0) {
                 inst->cv[tidx].kind = (uint8_t)k;
                 inst->cv[tidx].defer = (uint8_t)(r == 0);

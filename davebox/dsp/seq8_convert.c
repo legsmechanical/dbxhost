@@ -102,7 +102,8 @@ static uint32_t conv_merge_cap(const drum_clip_t *dc, uint32_t tps) {
 }
 
 /* Is the memory converting track t to `kind` needs in? 1 yes, 0 not yet (what
- * is missing asked for when `ask`), -1 refused (the song's memory). Melodic
+ * is missing asked for when `ask`; ask 2, a conversion asked for anew: what
+ * was refused before is asked again), -1 refused (the song's memory). Melodic
  * -> drum: every lane a grown clip's notes go into, grown as far as the clip.
  * Drum -> melodic (and the Conductor): every clip as far as its lanes reach.
  * Everything else needs none (to or from Audio / a Slicer empties the clips). */
@@ -130,9 +131,9 @@ static int conv_ready(seq8_instance_t *inst, int t, int kind, int ask) {
                 }
                 drum_lane_t *dl = dc->lane_p[l];
                 if (dl->clip.ext && dl->clip.cap >= src->cap) continue;
-                if (dl->cb_refused) return -1;
+                if (dl->cb_refused && ask < 2) return -1;
                 res = 0;
-                if (ask && !dl->cb_pending) (void)lane_grow_request(inst, t, c, l, src->cap);
+                if (ask && (!dl->cb_pending || dl->cb_refused)) (void)lane_grow_request(inst, t, c, l, src->cap);
             }
         }
     } else if ((kind == CV_MELODIC || kind == CV_CONDUCT) && tr->pad_mode == PAD_MODE_DRUM) {
@@ -144,9 +145,9 @@ static int conv_ready(seq8_instance_t *inst, int t, int kind, int ask) {
                 if (dl_r(dc, l)->clip.note_count) { tps = dl_r(dc, l)->clip.ticks_per_step ? dl_r(dc, l)->clip.ticks_per_step : TICKS_PER_STEP; break; }
             const uint32_t cap = conv_merge_cap(dc, tps);
             if (cap <= tr->clips[c].cap) continue;
-            if (inst->cb_refused[t][c]) return -1;
+            if (inst->cb_refused[t][c] && ask < 2) return -1;
             res = 0;
-            if (ask && !inst->cb_pending[t][c]) (void)clip_grow_request(inst, t, c, cap);
+            if (ask && (!inst->cb_pending[t][c] || inst->cb_refused[t][c])) (void)clip_grow_request(inst, t, c, cap);
         }
     }
     return res;
