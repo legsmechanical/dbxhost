@@ -224,6 +224,7 @@ int main(void) {
 
     /* ---- melodic -> drum: the copy's notes become lane hits ---- */
     hx_set_param(h, "t1_convert_to_drum", "1");
+    conv_wait(h, 1);
     HX_ASSERT(I->tracks[1].pad_mode == PAD_MODE_DRUM, "melodic -> drum refused");
     HX_ASSERT((s->sr[sr_at(I, 0)].flags & SONG_SR_UNIQUE) && ent(I, 1, 0)->row == row1 && song_track_rows(s, 1) == rows1,
               "the region or the track's row changed");
@@ -237,6 +238,7 @@ int main(void) {
 
     /* ---- drum -> melodic: back to notes ---- */
     hx_set_param(h, "t1_convert_to_melodic", "1");
+    conv_wait(h, 1);
     HX_ASSERT(I->tracks[1].pad_mode != PAD_MODE_DRUM && notes_in(&I->tracks[1].clips[c1]) == n1, "drum -> melodic: the copy's notes");
     HX_ASSERT(song_track_rows(s, 1) == rows1 && (s->sr[sr_at(I, 0)].flags & SONG_SR_UNIQUE), "drum -> melodic: rows or region");
     free_stack_ok(I, "drum -> melodic: a lane block let go twice");
@@ -319,6 +321,7 @@ int main(void) {
         else if (when == 5) hx_set_param(h, "t5_convert_to_drum", "1");
         else hx_set_param(h, "t3_convert_to_melodic", "1");   /* already melodic: no change, the edit goes on */
         const int conv = when < 5 ? 3 : 5;
+        conv_wait(h, conv);
         HX_ASSERT(when == 6 || I->tracks[conv].pad_mode == PAD_MODE_DRUM, "the conversion waited for the build");
         wait_jobs(h);
         {
@@ -340,7 +343,7 @@ int main(void) {
                       "Make unique after the conversion");
         } else
             HX_ASSERT(s->sr[sr_at(I, 0)].flags & SONG_SR_UNIQUE, "another track's conversion stopped the edit");
-        if (when < 6) hx_set_param(h, when < 5 ? "t3_convert_to_melodic" : "t5_convert_to_melodic", "1");
+        if (when < 6) { hx_set_param(h, when < 5 ? "t3_convert_to_melodic" : "t5_convert_to_melodic", "1"); conv_wait(h, when < 5 ? 3 : 5); }
     }
 
     /* ---- a conversion not taken (waiting for its drum clips) leaves the edit

@@ -108,14 +108,13 @@ int main(void) {
         HX_ASSERT(I->tracks[7].pad_mode != PAD_MODE_DRUM && I->cv[7].defer, "converted with no lanes to take");
         HX_ASSERT(I->lane_rt_allocs == la0, "a conversion with the pool empty allocated its lanes");
         I->lane_pump_inline = 1;                              /* the feeder again */
-        for (int k = 0; k < 20 && I->cv[7].defer; k++) hx_render(h, 1);
+        conv_wait(h, 7);
         HX_ASSERT(I->tracks[7].pad_mode == PAD_MODE_DRUM && hits(I, 7, 0, 0) == 2 && hits(I, 7, 2, 0) == 1,
                   "the pool filled: the conversion never ran");
         HX_ASSERT(I->lane_rt_allocs == la0, "melodic -> drum allocated a lane");
-        hx_set_param(h, "t7_convert_to_melodic", "1");
-        hx_set_param(h, "t7_convert_to_conduct", "1");
-        hx_set_param(h, "t7_convert_to_drum", "1");
-        for (int k = 0; k < 20 && I->cv[7].defer; k++) hx_render(h, 1);
+        hx_set_param(h, "t7_convert_to_melodic", "1"); conv_wait(h, 7);
+        hx_set_param(h, "t7_convert_to_conduct", "1"); conv_wait(h, 7);
+        hx_set_param(h, "t7_convert_to_drum", "1"); conv_wait(h, 7);
         hx_set_param(h, "t7_convert_to_audio", "u");
         hx_set_param(h, "t7_convert_to_drum", "u");
         hx_render(h, 4);
@@ -144,6 +143,7 @@ int main(void) {
         HX_ASSERT(I->tracks[5].pad_mode != PAD_MODE_DRUM && I->cv[5].defer, "the flip did not wait");
         I->lane_pump_inline = 1;                              /* the feeder again */
         for (int k = 0; k < 20 && (I->cv[4].defer || I->cv[5].defer); k++) hx_render(h, 1);
+        conv_wait(h, 4);
         HX_ASSERT(I->tracks[4].pad_mode == PAD_MODE_DRUM && hits(I, 4, 0, 0) == 1 && hits(I, 4, 9, 0) == 1 && ready(h, 4) == 1,
                   "the ring filled: the conversion never ran");
         HX_ASSERT(I->tracks[5].pad_mode == PAD_MODE_DRUM && I->tracks[5].drum_clips[0], "the ring filled: the flip never ran");

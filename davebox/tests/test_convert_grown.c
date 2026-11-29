@@ -199,8 +199,9 @@ int main(void) {
         HX_ASSERT(I->tracks[1].pad_mode != PAD_MODE_DRUM, "prep converted");
     }
     hx_set_param(h, "t1_convert_to_drum", "1");
+    conv_wait(h, 1);                                   /* (a grown clip: a slice a block) */
     HX_ASSERT(I->tracks[1].pad_mode == PAD_MODE_DRUM && hits(I, 1, 0, PAST) == 2 && !I->cv[1].defer,
-              "after prep the conversion did not happen at once");
+              "after prep the conversion did not happen");
     hx_set_param(h, "t1_convert_to_melodic", "1");
     settle(h);
 

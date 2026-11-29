@@ -38,81 +38,68 @@ static int track_is_empty(seq8_instance_t *inst, seq8_track_t *tr) {
  * cancelled, asked for another kind) goes back too (conv_release).
  *
  * The heavy kinds — melodic -> drum, drum -> melodic (and the Conductor) —
- * run one clip a block from conv_step (cv[t].run), so no block does more than
- * one clip's worth however long or many the clips; the type flips at the end,
- * when the last clip is done. The transport is stopped (a conversion is
- * refused while it runs: -2), and should it start meanwhile the track is
- * silent until the conversion is done (effective_mute), never heard half
- * converted. tN_convert_ready: 1 ready / done, 0 waiting for memory, 2
+ * are WORK (conv_work): counting what each clip needs, then each clip
+ * converted in phases (its lanes reset, its notes routed or merged, placed
+ * on their steps) a slice at a time, CONV_BLOCK_WORK units a block (a note
+ * or a step a unit) however long or many the clips. The set_param that asks
+ * does the first block's worth (a small track converts there and then); the
+ * rest runs from conv_step. The type flips at the end, when the last clip is
+ * done. The transport is stopped (a conversion is refused while it runs:
+ * -2); should it start meanwhile, the track is silent until the conversion
+ * is done (note_mute), never heard half converted, and the song holds its
+ * jobs (song_job_step), so no edit copies a half-converted clip.
+ * tN_convert_ready: 1 ready / done, 0 waiting (counting, or for memory), 2
  * converting, -1 refused (the song's memory), -2 refused (playing). */
 enum { CV_NONE = 0, CV_DRUM, CV_MELODIC, CV_CONDUCT, CV_AUDIO, CV_SLICER,
        CV_PADDRUM };   /* tN_pad_mode 1: a drum track whose clips keep their notes as they are */
 
-/* Melodic -> drum: each pitch of clip c to the lane it goes into (-1 none):
- * its DISTINCT pitches in ascending order; past DRUM_LANES the most used
- * (ascending p with a strict '>' keeps the lower pitch on a tie, so a higher
- * one is dropped first), logged when `say` (the conversion itself). */
-static void conv_lane_plan(seq8_instance_t *inst, int t, int c, const clip_t *src, int *lane_of, int say) {
-    int p, ni, pcount[128], distinct = 0;
-    for (p = 0; p < 128; p++) { pcount[p] = 0; lane_of[p] = -1; }
-    for (ni = 0; ni < (int)src->note_count; ni++)
-        if (src->notes[ni].active) pcount[src->notes[ni].pitch & 0x7F]++;
-    for (p = 0; p < 128; p++) if (pcount[p] > 0) distinct++;
+/* Work a block does: a note routed, merged, placed or counted one unit, 4
+ * steps reset one, 32 note slots cleared one (measured on a Mac at -O2: a
+ * unit is about 10 ns, so a block's work is some 10-30 us there). */
+#define CONV_BLOCK_WORK 1024
+#define CONV_SMALL_CLIP (SEQ_STEPS / 4 + MAX_NOTES_PER_CLIP / 32)   /* a 256-step clip's reset */
+/* The set_param asking for a conversion does up to two blocks' worth: a
+ * track of 16 short clips converts there and then (each clip's reset alone
+ * is CONV_SMALL_CLIP); more goes on from conv_step. */
+#define CONV_ASK_WORK (2 * CONV_BLOCK_WORK)
+#ifdef SEQ8_TESTING
+static uint32_t g_conv_block_work_max;           /* the most work one block did */
+static double g_conv_epi_us;                     /* the last conversion's flip (timing probes) */
+#endif
+
+/* Melodic -> drum: each pitch to the lane it goes into (-1 none), from the
+ * clip's pitch counts: its DISTINCT pitches in ascending order; past
+ * DRUM_LANES the most used (ascending p with a strict '>' keeps the lower
+ * pitch on a tie, so a higher one is dropped first). The lanes used, as a
+ * mask. */
+static uint32_t conv_lane_plan(const uint16_t *pcount, int8_t *lane_of) {
+    int p, distinct = 0, lane = 0;
+    uint32_t used = 0;
+    for (p = 0; p < 128; p++) { lane_of[p] = -1; if (pcount[p]) distinct++; }
     if (distinct <= DRUM_LANES) {
-        int lane = 0;
-        for (p = 0; p < 128; p++) if (pcount[p] > 0) lane_of[p] = lane++;
-        return;
+        for (p = 0; p < 128; p++) if (pcount[p]) { used |= 1u << lane; lane_of[p] = (int8_t)lane++; }
+        return used;
     }
     uint8_t keep[128];
-    int kept = 0, lane = 0;
-    for (p = 0; p < 128; p++) keep[p] = 0;
+    int kept = 0;
+    memset(keep, 0, sizeof keep);
     while (kept < DRUM_LANES) {
         int best = -1, bestcnt = 0;
         for (p = 0; p < 128; p++)
-            if (pcount[p] > 0 && !keep[p] && pcount[p] > bestcnt) { bestcnt = pcount[p]; best = p; }
+            if (pcount[p] && !keep[p] && pcount[p] > bestcnt) { bestcnt = pcount[p]; best = p; }
         if (best < 0) break;
         keep[best] = 1; kept++;
     }
-    for (p = 0; p < 128; p++) if (keep[p]) lane_of[p] = lane++;
-    if (say) {
-        char _cl[96];
-        snprintf(_cl, sizeof(_cl), "convert M->D t%d c%d: %d distinct, kept %d, dropped %d", t, c, distinct, kept, distinct - kept);
-        seq8_ilog(inst, _cl);
-    }
+    for (p = 0; p < 128; p++) if (keep[p]) { used |= 1u << lane; lane_of[p] = (int8_t)lane++; }
+    return used;
 }
 
-/* Owned lanes of dc back to their defaults; a lane in `used` already grown to
- * `cap` keeps its block (conv_ready grew it for this conversion). */
-static void conv_lanes_reset(seq8_instance_t *inst, drum_clip_t *dc, uint32_t used, uint32_t cap) {
-    for (int l = 0; l < DRUM_LANES; l++) {
-        if (!((dc->real_mask >> l) & 1u)) continue;
-        drum_lane_t *dl = dc->lane_p[l];
-        if (!(((used >> l) & 1u) && dl->clip.ext && dl->clip.cap >= cap)) lane_release(inst, dl);
-        drum_lane_defaults(dl, l);
-    }
-    dc->empty_loop_cycle = 0;
-}
-
-/* The steps (of `tps`) a melodic clip needs to hold drum clip dc's lanes
- * merged: as far as what they hold reaches (each lane's loop window, and its
- * last note), and room for all their notes. */
-static uint32_t conv_merge_cap(const drum_clip_t *dc, uint32_t tps) {
-    uint32_t ticks = 0, notes = 0;
-    for (int l = 0; l < DRUM_LANES; l++) {
-        const clip_t *lc = &dl_r(dc, l)->clip;
-        if (!lc->note_count) continue;
-        const uint32_t lt = lc->ticks_per_step ? lc->ticks_per_step : TICKS_PER_STEP;
-        uint32_t reach = ((uint32_t)lc->loop_start + lc->length) * lt;
-        for (uint16_t i = 0; i < lc->note_count; i++)
-            if (lc->notes[i].active && lc->notes[i].tick + 1u > reach) reach = lc->notes[i].tick + 1u;
-        if (reach > ticks) ticks = reach;
-        notes += lc->note_count;
-    }
+/* The steps (of `tps`) a melodic clip needs to hold `ticks` and `notes`
+ * merged from drum lanes. */
+static uint32_t conv_merge_steps(uint32_t ticks, uint32_t notes, uint32_t tps) {
     uint32_t cap = tps ? (ticks + tps - 1) / tps : 0;
-    {
-        const uint32_t by_notes = (notes + MAX_NOTES_PER_CLIP - 1) / MAX_NOTES_PER_CLIP * SEQ_STEPS;
-        if (by_notes > cap) cap = by_notes;
-    }
+    const uint32_t by_notes = (notes + MAX_NOTES_PER_CLIP - 1) / MAX_NOTES_PER_CLIP * SEQ_STEPS;
+    if (by_notes > cap) cap = by_notes;
     cap = (cap + SEQ_STEPS - 1) / SEQ_STEPS * SEQ_STEPS;
     return cap > CLIP_CAP_MAX ? CLIP_CAP_MAX : cap;
 }
@@ -122,16 +109,99 @@ static int conv_lane_spare(const seq8_instance_t *inst) {
     return inst->lane_free || inst->lane_ring_tail != __atomic_load_n(&inst->lane_ring_head, __ATOMIC_ACQUIRE);
 }
 
-/* Is the memory converting track t to `kind` needs in? 1 yes, 0 not yet (what
- * is missing asked for when `ask`; ask 2, a conversion asked for anew: what
- * was refused before is asked again), -1 refused (the song's memory).
+/* Does converting track t to `kind` take work that grows with the clips?
+ * melodic -> drum and drum -> melodic / the Conductor. */
+static int conv_spread(const seq8_instance_t *inst, int t, int kind) {
+    const uint8_t pm = inst->tracks[t].pad_mode;
+    if (kind == CV_DRUM) return pm != PAD_MODE_DRUM && !pad_mode_sampled(pm);
+    if (kind == CV_MELODIC || kind == CV_CONDUCT) return pm == PAD_MODE_DRUM;
+    return 0;
+}
+
+/* The first live clip of track t's conversion at or after c (-1 none). */
+static int conv_next_clip(const seq8_instance_t *inst, int c) {
+    int k;
+    FOR_LIVE_CLIPS(inst, k) if (k >= c) return k;
+    return -1;
+}
+
+/* A conversion asked anew: what each clip needs is counted again, and a
+ * refusal is asked again. */
+static void conv_session(seq8_instance_t *inst, int t) {
+    inst->cv[t].rcnt = 0;
+    inst->cv[t].rc = 0;
+    inst->cv[t].rpos = 0;
+    inst->cv[t].rfresh = 1;
+}
+
+/* Counting, a slice at a time: each clip's need (cvw[t].need[c]). 1 when
+ * every clip is counted. */
+static int conv_count(seq8_instance_t *inst, int t, int m2d, int32_t *w) {
+    seq8_track_t *tr = &inst->tracks[t];
+    while (!inst->cv[t].rcnt) {
+        const int c = conv_next_clip(inst, inst->cv[t].rc);
+        if (c < 0) { inst->cv[t].rcnt = 1; break; }
+        if (*w <= 0) return 0;
+        if (m2d) {
+            const clip_t *src = &tr->clips[c];
+            uint16_t *pc = inst->cvw[t].pcount;
+            if (!inst->cv[t].rpos) memset(pc, 0, sizeof inst->cvw[t].pcount);
+            uint32_t i = inst->cv[t].rpos, end = src->note_count;
+            if (end - i > (uint32_t)*w) end = i + (uint32_t)*w;
+            for (; i < end; i++) if (src->notes[i].active && pc[src->notes[i].pitch & 0x7F] < 0xFFFF) pc[src->notes[i].pitch & 0x7F]++;
+            *w -= (int32_t)(end - inst->cv[t].rpos) + 1;
+            inst->cv[t].rpos = end;
+            if (end < src->note_count) return 0;
+            int8_t lo[128];
+            inst->cvw[t].need[c] = src->note_count ? conv_lane_plan(pc, lo) : 0;
+        } else {
+            /* rpos: started (bit 31) | lane << 16 | note; racc_*: how far its
+             * lanes reach, how many notes, the first lane's resolution */
+            const drum_clip_t *dc = tr->drum_clips[c];
+            if (!(inst->cv[t].rpos & 0x80000000u)) {
+                inst->cv[t].racc_ticks = inst->cv[t].racc_notes = 0; inst->cv[t].rtps = 0;
+                inst->cv[t].rpos = 0x80000000u;
+            }
+            int l = (int)((inst->cv[t].rpos >> 16) & 0x7FFF);
+            uint32_t i = inst->cv[t].rpos & 0xFFFF;
+            for (; dc && l < DRUM_LANES; l++, i = 0) {
+                if (*w <= 0) { inst->cv[t].rpos = 0x80000000u | ((uint32_t)l << 16) | i; return 0; }
+                const clip_t *lc = &dl_r(dc, l)->clip;
+                if (!lc->note_count) continue;
+                const uint32_t lt = lc->ticks_per_step ? lc->ticks_per_step : TICKS_PER_STEP;
+                if (!i) {
+                    if (!inst->cv[t].rtps) inst->cv[t].rtps = (uint16_t)lt;
+                    const uint32_t r = ((uint32_t)lc->loop_start + lc->length) * lt;
+                    if (r > inst->cv[t].racc_ticks) inst->cv[t].racc_ticks = r;
+                    inst->cv[t].racc_notes += lc->note_count;
+                }
+                uint32_t end = lc->note_count;
+                if (end - i > (uint32_t)*w) end = i + (uint32_t)*w;
+                *w -= (int32_t)(end - i) + 1;
+                for (; i < end; i++)
+                    if (lc->notes[i].active && lc->notes[i].tick + 1u > inst->cv[t].racc_ticks) inst->cv[t].racc_ticks = lc->notes[i].tick + 1u;
+                if (i < lc->note_count) { inst->cv[t].rpos = 0x80000000u | ((uint32_t)l << 16) | i; return 0; }
+            }
+            inst->cvw[t].need[c] = dc ? conv_merge_steps(inst->cv[t].racc_ticks, inst->cv[t].racc_notes,
+                                                         inst->cv[t].rtps ? inst->cv[t].rtps : TICKS_PER_STEP) : 0;
+        }
+        inst->cv[t].rc = (uint8_t)(c + 1);
+        inst->cv[t].rpos = 0;
+    }
+    return 1;
+}
+
+/* Is the memory converting track t to `kind` needs in? 1 yes, 0 not yet
+ * (what is missing asked for when `ask`; what each clip needs still being
+ * counted, `*w` work at most), -1 refused (the song's memory; asked anew —
+ * conv_session — a refusal is asked again).
  *   -> drum (from melodic, a Conductor, or Audio / a Slicer): a drum clip for
  *      every clip, from the ring; from notes, every lane a clip's notes go
  *      into owned (from the lane pool), and grown as far as a grown clip.
  *   drum -> melodic (and the Conductor): every clip as far as its lanes reach.
  *   drum -> Audio / a Slicer: the spare drum clips its Undo swaps in.
  * Everything else needs none. */
-static int conv_ready(seq8_instance_t *inst, int t, int kind, int ask) {
+static int conv_ready(seq8_instance_t *inst, int t, int kind, int ask, int32_t *w) {
     seq8_track_t *tr = &inst->tracks[t];
     int c, res = 1;
     if ((kind == CV_AUDIO || kind == CV_SLICER) && tr->pad_mode == PAD_MODE_DRUM) {
@@ -144,42 +214,41 @@ static int conv_ready(seq8_instance_t *inst, int t, int kind, int ask) {
         if (ask) { if (!drum_clips_take(inst, tr)) return 0; }
         else FOR_LIVE_CLIPS(inst, c) if (!tr->drum_clips[c]) return 0;
     }
-    if (kind == CV_DRUM && tr->pad_mode != PAD_MODE_DRUM && !pad_mode_sampled(tr->pad_mode)) {
-        FOR_LIVE_CLIPS(inst, c) {
+    if (kind == CV_PADDRUM || !conv_spread(inst, t, kind)) return res;
+    const int m2d = kind == CV_DRUM;
+    if (!conv_count(inst, t, m2d, w)) return 0;
+    const int fresh = inst->cv[t].rfresh;
+    FOR_LIVE_CLIPS(inst, c) {
+        const uint32_t need = inst->cvw[t].need[c];
+        if (!need) continue;
+        if (m2d) {
             const clip_t *src = &tr->clips[c];
             drum_clip_t *dc = tr->drum_clips[c];
-            int lane_of[128];
-            if (!src->note_count || !dc) continue;
-            conv_lane_plan(inst, t, c, src, lane_of, 0);
-            for (int p = 0; p < 128; p++) {
-                if (lane_of[p] < 0) continue;
-                const int l = lane_of[p];
+            if (!dc) { res = 0; continue; }
+            for (int l = 0; l < DRUM_LANES; l++) {
+                if (!((need >> l) & 1u)) continue;
                 if (!dl_owned(dc, l)) {
-                    /* owned now, from the pool (never allocated here) */
-                    if (!ask || !conv_lane_spare(inst) || !dl_w_pool(inst, dc, l)) { res = 0; continue; }
+                    /* owned now, from the pool (never allocated here); a lane
+                     * taken is a lane's worth of copying: work, so a pass
+                     * takes no more than a block's worth */
+                    if (!ask || *w <= 0 || !conv_lane_spare(inst) || !dl_w_pool(inst, dc, l)) { res = 0; continue; }
+                    *w -= CONV_SMALL_CLIP;
                 }
                 if (!src->ext) continue;                     /* a 256-step clip's lanes hold it as they are */
                 drum_lane_t *dl = dc->lane_p[l];
                 if (dl->clip.ext && dl->clip.cap >= src->cap) continue;
-                if (dl->cb_refused && ask < 2) return -1;
+                if (dl->cb_refused && !fresh) return -1;
                 res = 0;
                 if (ask && (!dl->cb_pending || dl->cb_refused)) (void)lane_grow_request(inst, t, c, l, src->cap);
             }
-        }
-    } else if ((kind == CV_MELODIC || kind == CV_CONDUCT) && tr->pad_mode == PAD_MODE_DRUM) {
-        FOR_LIVE_CLIPS(inst, c) {
-            const drum_clip_t *dc = tr->drum_clips[c];
-            uint32_t tps = TICKS_PER_STEP;
-            if (!dc) continue;
-            for (int l = 0; l < DRUM_LANES; l++)
-                if (dl_r(dc, l)->clip.note_count) { tps = dl_r(dc, l)->clip.ticks_per_step ? dl_r(dc, l)->clip.ticks_per_step : TICKS_PER_STEP; break; }
-            const uint32_t cap = conv_merge_cap(dc, tps);
-            if (cap <= tr->clips[c].cap) continue;
-            if (inst->cb_refused[t][c] && ask < 2) return -1;
+        } else {
+            if (need <= tr->clips[c].cap) continue;
+            if (inst->cb_refused[t][c] && !fresh) return -1;
             res = 0;
-            if (ask && (!inst->cb_pending[t][c] || inst->cb_refused[t][c])) (void)clip_grow_request(inst, t, c, cap);
+            if (ask && (!inst->cb_pending[t][c] || inst->cb_refused[t][c])) (void)clip_grow_request(inst, t, c, need);
         }
     }
+    if (ask) inst->cv[t].rfresh = 0;
     return res;
 }
 
@@ -208,7 +277,9 @@ static void conv_forget(seq8_instance_t *inst, int t) {
     inst->cv[t].defer = 0;
     inst->cv[t].run = 0;
     inst->cv[t].below = 0;
+    inst->cv[t].phase = 0;
     inst->cv[t].state = 1;
+    conv_session(inst, t);
 }
 
 /* "drum" / "melodic" / "conduct" / "audio" / "slicer" -> CV_*, else CV_NONE */
@@ -217,174 +288,322 @@ static int conv_kind(const char *v) {
     for (int k = 1; k < 6; k++) if (v && !strcmp(v, NAME[k])) return k;
     return CV_NONE;
 }
-/* Does converting track t to `kind` go a clip a block? melodic -> drum and
- * drum -> melodic / the Conductor: the work that grows with the clips. */
-static int conv_spread(const seq8_instance_t *inst, int t, int kind) {
-    const uint8_t pm = inst->tracks[t].pad_mode;
-    if (kind == CV_DRUM) return pm != PAD_MODE_DRUM && !pad_mode_sampled(pm);
-    if (kind == CV_MELODIC || kind == CV_CONDUCT) return pm == PAD_MODE_DRUM;
-    return 0;
-}
-static void conv_m2d_clip(seq8_instance_t *inst, int t, int c);
-static void conv_d2m_clip(seq8_instance_t *inst, int t, int c);
 static void set_param(void *instance, const char *key, const char *val);
 static void song_track_converting(seq8_instance_t *inst, int t);
 
-/* The notes a block converts: clips until this many are done (always one
- * clip, however many it holds — a clip is never left half converted). A
- * track holding no more converts at once. */
-#define CONV_BLOCK_NOTES MAX_NOTES_PER_CLIP
-#ifdef SEQ8_TESTING
-static uint32_t g_conv_block_notes_max;          /* the most notes one block converted */
-#endif
-/* The notes clip c of track t holds: its own, or (a drum track) its lanes'. */
-static uint32_t conv_clip_notes(const seq8_instance_t *inst, int t, int c) {
-    const seq8_track_t *tr = &inst->tracks[t];
-    uint32_t n = 0;
-    if (tr->pad_mode != PAD_MODE_DRUM) return tr->clips[c].note_count;
-    if (!tr->drum_clips[c]) return 0;
-    for (int l = 0; l < DRUM_LANES; l++) n += dl_r(tr->drum_clips[c], l)->clip.note_count;
-    return n;
-}
-static uint32_t conv_track_notes(const seq8_instance_t *inst, int t) {
-    uint32_t n = 0;
-    int c;
-    FOR_LIVE_CLIPS(inst, c) n += conv_clip_notes(inst, t, c);
-    return n;
+/* A clip slice by slice back to a fresh clip (clip_init), `cl->cap` steps
+ * and every note slot cleared; *pos carries on from where the last block
+ * stopped. 1 when done (the clip then a fresh one: the caller sets the rest). */
+static int conv_clip_reset(clip_t *cl, uint32_t *pos, int32_t *w) {
+    const uint32_t cap = cl->cap, nslots = cl->note_cap;
+    if (!*pos) { cl->note_count = 0; clip_bind(cl); }          /* nothing to walk while it is cleared */
+    while (*w > 0 && *pos < cap) {
+        uint32_t n = cap - *pos;
+        if (n > (uint32_t)*w * 4u) n = (uint32_t)*w * 4u;
+        clip_steps_reset(cl, *pos, *pos + n);
+        *pos += n; *w -= (int32_t)((n + 3) / 4);
+    }
+    while (*w > 0 && *pos < cap + nslots) {
+        uint32_t i = *pos - cap, n = nslots - i;
+        if (n > (uint32_t)*w * 32u) n = (uint32_t)*w * 32u;
+        memset(cl->notes + i, 0, (size_t)n * sizeof(note_t));
+        *pos += n; *w -= (int32_t)((n + 31) / 32);
+    }
+    if (*pos < cap + nslots) return 0;
+    clip_init_fields(cl);
+    return 1;
 }
 
-/* Run track t's conversion (its memory is in): spread over blocks, or — a
- * light kind — at once through its key. */
-static void conv_go(seq8_instance_t *inst, int t) {
+/* Melodic -> drum, clip c of track t, a phase at a time (cv[t].phase; pos,
+ * lane: where in it). 1 when the clip is done, 0 when the block's work is
+ * spent or it waits for memory (a lane from the pool, a lane's growth). Each
+ * pitch becomes a lane playing that pitch, its notes keeping tick, velocity
+ * and gate; a chord becomes lanes firing together; past DRUM_LANES pitches
+ * the least used go. The melodic clip is cleared afterwards (its notes are
+ * saved whatever the track's type). */
+enum { CP_COUNT = 0, CP_LANES, CP_ROUTE, CP_PLACE, CP_LAST };
+static int conv_m2d_work(seq8_instance_t *inst, int t, int c, int32_t *w) {
+    seq8_track_t *tr = &inst->tracks[t];
+    clip_t *src = &tr->clips[c];
+    drum_clip_t *dc = tr->drum_clips[c];
+    uint16_t *pc = inst->cvw[t].pcount;
+    int8_t *lo = inst->cvw[t].lane_of;
+    if (!dc) return 1;                       /* (never: conv_ready waited for every one) */
+    switch (inst->cv[t].phase) {
+    case CP_COUNT:
+        if (!inst->cv[t].pos) memset(pc, 0, sizeof inst->cvw[t].pcount);
+        {
+            uint32_t i = inst->cv[t].pos, end = src->note_count;
+            if (end - i > (uint32_t)*w) end = i + (uint32_t)*w;
+            for (; i < end; i++) if (src->notes[i].active && pc[src->notes[i].pitch & 0x7F] < 0xFFFF) pc[src->notes[i].pitch & 0x7F]++;
+            *w -= (int32_t)(end - inst->cv[t].pos) + 1;
+            inst->cv[t].pos = end;
+            if (end < src->note_count) return 0;
+        }
+        inst->cv[t].umask = conv_lane_plan(pc, lo);
+        inst->cv[t].phase = CP_LANES; inst->cv[t].lane = 0; inst->cv[t].pos = 0;
+        /* fall through */
+    case CP_LANES:
+        /* each lane: one this clip uses owned (from the pool) and grown as
+         * far as the clip; every owned lane cleared to its defaults (a lane
+         * not used, or grown short, let go of its block first) */
+        while (inst->cv[t].lane < DRUM_LANES) {
+            const int l = inst->cv[t].lane;
+            const int used = (int)((inst->cv[t].umask >> l) & 1u);
+            if (*w <= 0) return 0;
+            if (!dl_owned(dc, l) && !used) { inst->cv[t].lane++; continue; }
+            drum_lane_t *dl = used ? dl_w_pool(inst, dc, l) : dc->lane_p[l];
+            if (!dl) return 0;               /* a lane from the pool next block */
+            if (!inst->cv[t].pos) {
+                if (used && src->ext && !(dl->clip.ext && dl->clip.cap >= src->cap)) {
+                    if (dl->cb_refused) {    /* the song's memory: these notes go */
+                        for (int p = 0; p < 128; p++) if (lo[p] == l) lo[p] = -1;
+                        inst->cv[t].umask &= ~(1u << l);
+                        continue;
+                    }
+                    if (!dl->cb_pending) (void)lane_grow_request(inst, t, c, l, src->cap);
+                    return 0;                /* grown, then */
+                }
+                if (!used || !(dl->clip.ext && dl->clip.cap >= src->cap)) lane_release(inst, dl);
+            }
+            if (!conv_clip_reset(&dl->clip, &inst->cv[t].pos, w)) return 0;
+            drum_pfx_params_init(&dl->pfx_params);
+            dl->midi_note = (uint8_t)(DRUM_BASE_NOTE + l);
+            if (used) {
+                dl->clip.length         = src->length;
+                dl->clip.ticks_per_step = src->ticks_per_step;
+                dl->clip.loop_start     = src->loop_start;
+                for (int p = 0; p < 128; p++) if (lo[p] == l) dl->midi_note = (uint8_t)p;
+            }
+            inst->cv[t].lane++; inst->cv[t].pos = 0;
+        }
+        dc->empty_loop_cycle = 0;
+        inst->cv[t].phase = CP_ROUTE; inst->cv[t].pos = 0;
+        /* fall through */
+    case CP_ROUTE: {
+        uint32_t i = inst->cv[t].pos, end = src->note_count;
+        if (*w <= 0) return 0;
+        if (end - i > (uint32_t)*w) end = i + (uint32_t)*w;
+        for (; i < end; i++) {
+            const note_t *n = &src->notes[i];
+            if (!n->active) continue;
+            const int lane = lo[n->pitch & 0x7F];
+            if (lane < 0) continue;
+            drum_lane_t *nl = dl_rt(dc, lane);
+            /* (a lane holds its clip's length once ready; a note past what it
+             * holds is never written past its grid) */
+            if (nl && n->tick < (uint32_t)nl->clip.cap * nl->clip.ticks_per_step)
+                clip_insert_note(&nl->clip, n->tick, n->gate, n->pitch, n->vel);
+        }
+        *w -= (int32_t)(end - inst->cv[t].pos) + 1;
+        inst->cv[t].pos = end;
+        if (end < src->note_count) return 0;
+        inst->cv[t].phase = CP_PLACE; inst->cv[t].lane = 0; inst->cv[t].pos = 0;
+    }   /* fall through */
+    case CP_PLACE:
+        while (inst->cv[t].lane < DRUM_LANES) {
+            drum_lane_t *bl = dl_rt(dc, inst->cv[t].lane);
+            if (*w <= 0) return 0;
+            if (bl && bl->clip.note_count) {
+                uint32_t i = inst->cv[t].pos, end = bl->clip.note_count;
+                if (end - i > (uint32_t)*w) end = i + (uint32_t)*w;
+                clip_place_notes(&bl->clip, i, end);
+                *w -= (int32_t)(end - i) + 1;
+                inst->cv[t].pos = end;
+                if (end < bl->clip.note_count) return 0;
+            }
+            inst->cv[t].lane++; inst->cv[t].pos = 0;
+        }
+        inst->cv[t].phase = CP_LAST;
+        /* fall through */
+    case CP_LAST:
+        /* the melodic clip: its block let go first (back on its 256-step grid) */
+        if (src->ext) clip_release_request(inst, t, c);
+        clip_init(src);
+        *w -= CONV_SMALL_CLIP;
+        return 1;
+    }
+    return 1;
+}
+
+/* Drum -> melodic, clip c of track t, a phase at a time: every lane's notes
+ * merged into the melodic clip, each keeping its pitch (the lane's note
+ * unless retuned), tick, velocity and gate; lanes firing together become a
+ * chord. Length, resolution and loop start from the first lane with notes.
+ * The clip holds every note (conv_ready grew it). The lanes are cleared
+ * afterwards. A slot with no drum clip (a song row this track never had a
+ * region on) is skipped. */
+enum { CQ_DST = 0, CQ_MERGE, CQ_PLACE, CQ_LANES };
+static int conv_d2m_work(seq8_instance_t *inst, int t, int c, int32_t *w) {
+    seq8_track_t *tr = &inst->tracks[t];
+    drum_clip_t *dc = tr->drum_clips[c];
+    clip_t *dst = &tr->clips[c];
+    if (!dc) return 1;
+    switch (inst->cv[t].phase) {
+    case CQ_DST:
+        if (*w <= 0) return 0;
+        if (!conv_clip_reset(dst, &inst->cv[t].pos, w)) return 0;
+        for (int l = 0; l < DRUM_LANES; l++) {
+            const clip_t *lc = &dl_r(dc, l)->clip;
+            if (!lc->note_count) continue;
+            dst->length = lc->length; dst->ticks_per_step = lc->ticks_per_step; dst->loop_start = lc->loop_start;
+            break;
+        }
+        inst->cv[t].phase = CQ_MERGE; inst->cv[t].lane = 0; inst->cv[t].pos = 0;
+        /* fall through */
+    case CQ_MERGE:
+        /* ascending lane, stored order: a deterministic drop if it fills */
+        while (inst->cv[t].lane < DRUM_LANES) {
+            const clip_t *lc = &dl_r(dc, inst->cv[t].lane)->clip;
+            if (*w <= 0) return 0;
+            uint32_t i = inst->cv[t].pos, end = lc->note_count;
+            if (end - i > (uint32_t)*w) end = i + (uint32_t)*w;
+            int full = 0;
+            for (; i < end; i++) {
+                const note_t *n = &lc->notes[i];
+                if (!n->active) continue;
+                if (n->tick >= (uint32_t)dst->cap * dst->ticks_per_step) continue;   /* (conv_ready grew it to hold them) */
+                if (clip_insert_note(dst, n->tick, n->gate, n->pitch, n->vel) < 0) { full = 1; break; }
+            }
+            *w -= (int32_t)(i - inst->cv[t].pos) + 1;
+            if (full) { inst->cv[t].lane = DRUM_LANES; break; }
+            inst->cv[t].pos = i;
+            if (i < lc->note_count) return 0;
+            inst->cv[t].lane++; inst->cv[t].pos = 0;
+        }
+        inst->cv[t].phase = CQ_PLACE; inst->cv[t].pos = 0;
+        /* fall through */
+    case CQ_PLACE: {
+        if (*w <= 0) return 0;
+        uint32_t i = inst->cv[t].pos, end = dst->note_count;
+        if (end - i > (uint32_t)*w) end = i + (uint32_t)*w;
+        clip_place_notes(dst, i, end);
+        *w -= (int32_t)(end - i) + 1;
+        inst->cv[t].pos = end;
+        if (end < dst->note_count) return 0;
+        inst->cv[t].phase = CQ_LANES; inst->cv[t].lane = 0;
+    }   /* fall through */
+    case CQ_LANES:
+        /* each lane back to the pool (lane_unown: its block let go, the
+         * shared empty lane in its place), so the track leaving drum has
+         * none left to clear */
+        while (inst->cv[t].lane < DRUM_LANES) {
+            const int l = inst->cv[t].lane;
+            if (*w <= 0) return 0;
+            if (dl_owned(dc, l)) {
+                /* a grown lane leaving its block copies its first 256 steps back */
+                *w -= dc->lane_p[l]->clip.ext ? 2 * CONV_SMALL_CLIP : CONV_SMALL_CLIP / 4;
+                lane_unown(inst, dc, l);
+            }
+            inst->cv[t].lane++;
+        }
+        dc->empty_loop_cycle = 0;
+        return 1;
+    }
+    return 1;
+}
+
+/* Track t's conversion: the clips from cv[t].below on, `*w` work at most.
+ * 1 when every clip is done. */
+static int conv_run_clips(seq8_instance_t *inst, int t, int32_t *w) {
+    for (;;) {
+        const int c = conv_next_clip(inst, inst->cv[t].below);
+        if (c < 0) return 1;
+        if (*w <= 0) return 0;
+        inst->cv[t].below = (uint8_t)c;
+        const int done = inst->cv[t].kind == CV_DRUM ? conv_m2d_work(inst, t, c, w) : conv_d2m_work(inst, t, c, w);
+        if (!done) return 0;
+        inst->cv[t].below = (uint8_t)(c + 1);
+        inst->cv[t].phase = 0; inst->cv[t].pos = 0; inst->cv[t].lane = 0;
+    }
+}
+
+/* Track t's conversion as far as `*w` work takes it: waiting for what it
+ * needs (counted, asked for), then — once asked to convert (defer) — taken:
+ * a heavy kind clip by clip, then its type and the rest through its key
+ * (cv_run); a light one at once through its key. tN_convert_ready says where
+ * it stands. */
+static void conv_advance(seq8_instance_t *inst, int t, int32_t *w) {
     static const char *const NAME[] = { "", "drum", "melodic", "conduct", "audio", "slicer" };
-    song_track_converting(inst, t);              /* taken now: a unique copy being built for it ends */
-    inst->cv[t].defer = 0;
-    if (inst->cv[t].kind != CV_PADDRUM && conv_spread(inst, t, inst->cv[t].kind)
-        && conv_track_notes(inst, t) > CONV_BLOCK_NOTES) {
-        seq8_track_t *tr = &inst->tracks[t];
+    seq8_track_t *tr = &inst->tracks[t];
+    if (!inst->cv[t].run) {
+        if (!inst->cv[t].kind || inst->cv[t].state != 0) return;   /* (ready, refused or done) */
+        const int r = conv_ready(inst, t, inst->cv[t].kind, 1, w);
+        inst->cv[t].state = (int8_t)r;
+        if (r < 0) { inst->cv[t].defer = 0; conv_release(inst, t); return; }   /* refused: said by tN_convert_ready */
+        if (r == 0 || !inst->cv[t].defer) return;
+        if (inst->playing) { inst->cv[t].defer = 0; inst->cv[t].state = -2; conv_release(inst, t); return; }
+        song_track_converting(inst, t);          /* taken now: a unique copy being built for it ends */
+        inst->cv[t].defer = 0;
+        if (inst->cv[t].kind == CV_PADDRUM || !conv_spread(inst, t, inst->cv[t].kind)) {
+            char key[40];
+            if (inst->cv[t].kind == CV_PADDRUM) snprintf(key, sizeof key, "t%d_pad_mode", t);
+            else snprintf(key, sizeof key, "t%d_convert_to_%s", t, NAME[inst->cv[t].kind]);
+            inst->cv_run = 1;
+            set_param(inst, key, inst->cv[t].val);
+            inst->cv_run = 0;
+            conv_forget(inst, t);
+            return;
+        }
         tr->recording = 0;                       /* nothing writes into a clip mid-rewrite */
         tr->record_armed = 0;
         tr->recording_pending_page = 0;
         silence_track_notes_v2(inst, tr);
         inst->cv[t].run = 1;
-        inst->cv[t].below = 0;
+        inst->cv[t].below = 0; inst->cv[t].phase = 0; inst->cv[t].pos = 0; inst->cv[t].lane = 0;
         inst->cv[t].state = 2;
-        return;
     }
+    if (!conv_run_clips(inst, t, w)) return;
+    /* every clip done: the type, and what follows it, through the key */
     char key[40];
-    if (inst->cv[t].kind == CV_PADDRUM) snprintf(key, sizeof key, "t%d_pad_mode", t);
-    else snprintf(key, sizeof key, "t%d_convert_to_%s", t, NAME[inst->cv[t].kind]);
+    snprintf(key, sizeof key, "t%d_convert_to_%s", t, NAME[inst->cv[t].kind]);
+    inst->cv[t].below = (uint8_t)CLIP_SLOTS;
+#ifdef SEQ8_TESTING
+    struct timespec e0, e1; clock_gettime(CLOCK_MONOTONIC, &e0);
+#endif
     inst->cv_run = 1;
     set_param(inst, key, inst->cv[t].val);
     inst->cv_run = 0;
+#ifdef SEQ8_TESTING
+    clock_gettime(CLOCK_MONOTONIC, &e1);
+    g_conv_epi_us = (e1.tv_sec - e0.tv_sec) * 1e6 + (e1.tv_nsec - e0.tv_nsec) / 1e3;
+#endif
     conv_forget(inst, t);
 }
 
-/* Once a block: each track's conversion — waiting for its memory (asked
- * again: a request the feeder's queue had no room for), run once it is in;
- * or running, one clip further, and at the last its type and the rest. */
-static void conv_step(seq8_instance_t *inst) {
-    static const char *const NAME[] = { "", "drum", "melodic", "conduct", "audio", "slicer" };
-    for (int t = 0; t < NUM_TRACKS; t++) {
-        if (inst->cv[t].run) {
-            int c, next = -1;
-            uint32_t done = 0;
-            for (;;) {
-                next = -1;
-                FOR_LIVE_CLIPS(inst, c) if (c >= inst->cv[t].below) { next = c; break; }
-                if (next < 0 || done >= CONV_BLOCK_NOTES) break;
-                done += conv_clip_notes(inst, t, next);
-                if (inst->cv[t].kind == CV_DRUM) conv_m2d_clip(inst, t, next);
-                else conv_d2m_clip(inst, t, next);
-                inst->cv[t].below = (uint8_t)(next + 1);
-            }
+/* Once a block: every track's conversion, CONV_BLOCK_WORK work in all. */
 #ifdef SEQ8_TESTING
-            if (done > g_conv_block_notes_max) g_conv_block_notes_max = done;
+static double g_conv_step_us_max;                /* the longest conv_step (timing probes) */
 #endif
-            if (done) continue;                  /* (the rest, and the type, next block) */
-            /* every clip done: the type, and what follows it, through the key */
-            char key[40];
-            snprintf(key, sizeof key, "t%d_convert_to_%s", t, NAME[inst->cv[t].kind]);
-            inst->cv[t].below = (uint8_t)CLIP_SLOTS;
-            inst->cv_run = 1;
-            set_param(inst, key, inst->cv[t].val);
-            inst->cv_run = 0;
-            conv_forget(inst, t);
-            continue;
-        }
-        if (!inst->cv[t].kind || inst->cv[t].state != 0) continue;   /* (ready, refused or done: nothing to ask) */
-        const int r = conv_ready(inst, t, inst->cv[t].kind, 1);
-        inst->cv[t].state = (int8_t)r;
-        if (r < 0) { inst->cv[t].defer = 0; conv_release(inst, t); continue; }   /* refused: said by tN_convert_ready */
-        if (r == 0 || !inst->cv[t].defer) continue;
-        if (inst->playing) { inst->cv[t].defer = 0; inst->cv[t].state = -2; conv_release(inst, t); continue; }
-        conv_go(inst, t);
+static void conv_step(seq8_instance_t *inst) {
+    int32_t w = CONV_BLOCK_WORK;
+#ifdef SEQ8_TESTING
+    struct timespec t0, t1;
+    clock_gettime(CLOCK_MONOTONIC, &t0);
+#endif
+    for (int t = 0; t < NUM_TRACKS; t++) conv_advance(inst, t, &w);
+#ifdef SEQ8_TESTING
+    clock_gettime(CLOCK_MONOTONIC, &t1);
+    {
+        const double us = (t1.tv_sec - t0.tv_sec) * 1e6 + (t1.tv_nsec - t0.tv_nsec) / 1e3;
+        if (us > g_conv_step_us_max) g_conv_step_us_max = us;
     }
+    if ((uint32_t)(CONV_BLOCK_WORK - w) > g_conv_block_work_max) g_conv_block_work_max = (uint32_t)(CONV_BLOCK_WORK - w);
+#endif
 }
 
-/* Melodic -> Drum: per clip, map the clip's DISTINCT pitches to drum lanes,
- * sorted ascending (lowest pitch -> lane 0). Each used pitch becomes one lane
- * with midi_note = that pitch; all notes of that pitch route into the lane,
- * preserving tick/vel/gate. A chord (several pitches at one tick) becomes
- * several lanes firing together. >DRUM_LANES distinct pitches: keep the
- * MOST-USED (tie -> higher pitch dropped first) so the groove survives. The
- * source melodic clip is cleared afterward — the melodic note serialize block
- * is NOT pad_mode-gated, so stale data would otherwise re-serialize and
- * resurrect on a later flip. One clip: conv_m2d_clip (spread over blocks by
- * conv_step; the whole function skips the clips already done, below
- * cv[t].below while it runs). */
-static void conv_m2d_clip(seq8_instance_t *inst, int t, int c) {
-    seq8_track_t *tr = &inst->tracks[t];
-    clip_t *src = &tr->clips[c];
-    drum_clip_t *dc = tr->drum_clips[c];
-    int l, ni, p;
-    if (!dc) return;                     /* (never: conv_ready waited for every one) */
-    if (src->note_count == 0) {
-        drum_lanes_init(inst, dc);       /* every lane to its defaults */
-        clip_init(src);
-        if (src->ext) clip_release_request(inst, t, c);
-        return;
-    }
-    int lane_of[128];
-    conv_lane_plan(inst, t, c, src, lane_of, 1);
-    {   /* clean slate for this clip's lanes; a lane grown for this (conv_ready) keeps its block */
-        uint32_t used = 0;
-        for (p = 0; p < 128; p++) if (lane_of[p] >= 0) used |= 1u << lane_of[p];
-        conv_lanes_reset(inst, dc, used, src->cap);
-    }
-    /* Lane metadata inherited from the source clip (the lanes owned already:
-     * conv_ready took them from the pool; never allocated here) */
-    for (p = 0; p < 128; p++) {
-        int lane = lane_of[p];
-        if (lane < 0) continue;
-        drum_lane_t *dl = dl_w_pool(inst, dc, lane);
-        if (!dl) continue;
-        dl->clip.length         = src->length;
-        dl->clip.ticks_per_step = src->ticks_per_step;
-        dl->clip.loop_start     = src->loop_start;
-        dl->midi_note           = (uint8_t)p;
-    }
-    /* Route every active note into its pitch's lane. */
-    for (ni = 0; ni < (int)src->note_count; ni++) {
-        note_t *n = &src->notes[ni];
-        if (!n->active) continue;
-        int lane = lane_of[n->pitch & 0x7F];
-        if (lane < 0) continue;
-        drum_lane_t *nl = dl_rt(dc, lane);
-        /* (a lane always holds its clip's length once conv_ready said so;
-         * a note past what it holds is never written past its grid) */
-        if (nl && n->tick < (uint32_t)nl->clip.cap * nl->clip.ticks_per_step)
-            clip_insert_note(&nl->clip, n->tick, n->gate, n->pitch, n->vel);
-    }
-    for (l = 0; l < DRUM_LANES; l++) {
-        drum_lane_t *bl = dl_rt(dc, l);
-        if (bl && bl->clip.note_count > 0)
-            clip_build_steps_from_notes(&bl->clip);
-    }
-    clip_init(src);   /* clear source (melodic serialize is not pad_mode-gated) */
-    if (src->ext) clip_release_request(inst, t, c);   /* a grown clip's block goes back */
+/* The whole of clip c's conversion at once (a direct call, not through the
+ * conversion's own run: none of the callers reach it with content today). */
+static void conv_clip_whole(seq8_instance_t *inst, int t, int c, int m2d) {
+    int32_t w = INT32_MAX / 2;
+    inst->cv[t].phase = 0; inst->cv[t].pos = 0; inst->cv[t].lane = 0;
+    for (int guard = 0; guard < 64; guard++)
+        if (m2d ? conv_m2d_work(inst, t, c, &w) : conv_d2m_work(inst, t, c, &w)) break;
+    inst->cv[t].phase = 0; inst->cv[t].pos = 0; inst->cv[t].lane = 0;
 }
 
+/* Melodic -> Drum, the track (the clips themselves: conv_m2d_work; those
+ * below cv[t].below already converted by the run). */
 static void convert_track_melodic_to_drum(seq8_instance_t *inst, int t) {
     seq8_track_t *tr = &inst->tracks[t];
     int c, l;
@@ -401,7 +620,7 @@ static void convert_track_melodic_to_drum(seq8_instance_t *inst, int t) {
 
     /* Empty track: skip the per-clip rewrite (nothing to translate or clear). */
     if (!track_is_empty(inst, tr))
-        FOR_LIVE_CLIPS(inst, c) if (c >= inst->cv[t].below) conv_m2d_clip(inst, t, c);
+        FOR_LIVE_CLIPS(inst, c) if (c >= inst->cv[t].below) conv_clip_whole(inst, t, c, 1);
 
     /* The melodic clips' AFTERTOUCH automation goes with their notes: the
      * render path evaluates clip_at_auto on drum tracks too, so it would play
@@ -426,61 +645,9 @@ static void convert_track_melodic_to_drum(seq8_instance_t *inst, int t) {
     inst->state_dirty = 1;
 }
 
-/* Drum -> Melodic: merge all lanes' notes per clip into the melodic clip.
- * Each note keeps its own pitch (== lane midi_note unless retuned), tick, vel,
- * gate; lanes firing at the same tick naturally become a chord. Clip meta
- * (length/tps/loop_start) is inherited from the first non-empty lane. The
- * clip holds every note (conv_ready grew it). Drum lane data is cleared
- * afterward (keeps a future re-flip clean). Drum-only config (mute/solo,
- * repeat, euclid, per-lane pfx) has no melodic equivalent and is discarded.
- * One clip: conv_d2m_clip (spread as conv_m2d_clip is). A clip slot with no
- * drum clip (a song row this track never had a region on) is skipped. */
-static void conv_d2m_clip(seq8_instance_t *inst, int t, int c) {
-    seq8_track_t *tr = &inst->tracks[t];
-    drum_clip_t *dc = tr->drum_clips[c];
-    clip_t *dst = &tr->clips[c];
-    int l, ni;
-    if (!dc) return;
-
-    /* Meta from the first non-empty lane. */
-    uint16_t m_len = (uint16_t)SEQ_STEPS_DEFAULT;
-    uint16_t m_tps = (uint16_t)TICKS_PER_STEP;
-    uint16_t m_ls  = 0;
-    for (l = 0; l < DRUM_LANES; l++) {
-        if (dl_r(dc, l)->clip.note_count > 0) {
-            m_len = dl_r(dc, l)->clip.length;
-            m_tps = dl_r(dc, l)->clip.ticks_per_step;
-            m_ls  = dl_r(dc, l)->clip.loop_start;
-            break;
-        }
-    }
-
-    clip_init(dst);
-    dst->length         = m_len;
-    dst->ticks_per_step = m_tps;
-    dst->loop_start     = m_ls;
-
-    /* Merge lane notes (ascending lane, stored order -> deterministic drop). */
-    int full = 0;
-    for (l = 0; l < DRUM_LANES && !full; l++) {
-        const clip_t *lc = &dl_r(dc, l)->clip;
-        for (ni = 0; ni < (int)lc->note_count; ni++) {
-            const note_t *n = &lc->notes[ni];
-            if (!n->active) continue;
-            if (n->tick >= (uint32_t)dst->cap * dst->ticks_per_step) continue;   /* (conv_ready grew it to hold them) */
-            if (clip_insert_note(dst, n->tick, n->gate, n->pitch, n->vel) < 0) {
-                seq8_ilog(inst, "convert D->M: clip full, notes dropped");
-                full = 1; break;
-            }
-        }
-    }
-
-    if (dst->note_count > 0) clip_build_steps_from_notes(dst);
-
-    /* Clear drum lanes for a clean future re-flip. */
-    drum_lanes_init(inst, dc);   /* every lane to its defaults */
-}
-
+/* Drum -> Melodic, the track (the clips: conv_d2m_work). Drum-only config
+ * (mute/solo, repeat, euclid, per-lane pfx) has no melodic equivalent and is
+ * discarded. */
 static void convert_track_drum_to_melodic_keep(seq8_instance_t *inst, int t, int keep);
 static void convert_track_drum_to_melodic(seq8_instance_t *inst, int t) { convert_track_drum_to_melodic_keep(inst, t, 1); }
 /* keep 0: the lanes' notes go with them (on to Audio or a Slicer, which clears every clip) */
@@ -492,11 +659,11 @@ static void convert_track_drum_to_melodic_keep(seq8_instance_t *inst, int t, int
     tr->record_armed = 0;
     tr->recording_pending_page = 0;
 
-    if (!keep)
-        FOR_LIVE_CLIPS(inst, c) if (tr->drum_clips[c]) drum_lanes_init(inst, tr->drum_clips[c]);
+    if (!keep)   /* every lane back to the pool: nothing left to clear below */
+        FOR_LIVE_CLIPS(inst, c) if (tr->drum_clips[c]) for (int l = 0; l < DRUM_LANES; l++) lane_unown(inst, tr->drum_clips[c], l);
     /* Empty track: skip the per-clip rewrite (nothing to translate or clear). */
     if (keep && !track_is_empty(inst, tr))
-        FOR_LIVE_CLIPS(inst, c) if (c >= inst->cv[t].below) conv_d2m_clip(inst, t, c);
+        FOR_LIVE_CLIPS(inst, c) if (c >= inst->cv[t].below) conv_clip_whole(inst, t, c, 0);
 
     tr->pad_mode = PAD_MODE_MELODIC_SCALE;
 
@@ -596,11 +763,11 @@ static void convert_wipe_all_notes(seq8_instance_t *inst, int t) {
     seq8_track_t *tr = &inst->tracks[t];
     int c;
     FOR_LIVE_CLIPS(inst, c) {
-        clip_wipe_notes(&tr->clips[c]);
+        if (tr->clips[c].ext) clip_release_request(inst, t, c);   /* a grown clip's block goes back first: */
+        clip_wipe_notes(&tr->clips[c]);                          /* what follows walks 256 steps, not its length */
         tr->clips[c].length = SEQ_STEPS_DEFAULT;
         tr->clips[c].loop_start = 0;
         clip_build_steps_from_notes(&tr->clips[c]);
-        if (tr->clips[c].ext) clip_release_request(inst, t, c);   /* a grown clip's block goes back */
     }
 }
 

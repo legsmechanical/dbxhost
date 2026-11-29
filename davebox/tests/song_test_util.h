@@ -126,6 +126,12 @@ static void song_expect(const song_on_t *want, int n, const char *what) {
     HX_ASSERT(song_on_n == n, m);
 }
 /* A note on melodic track t, clip c, at a step. */
+/* A track-type conversion that goes a slice a block (a track with many
+ * notes, or clips longer than 16 bars), waited for to the end. */
+static void conv_wait(hx_t *h, int t) {
+    seq8_instance_t *I = (seq8_instance_t *)h->inst;
+    for (int k = 0; k < 20000 && (I->cv[t].run || (I->cv[t].kind && I->cv[t].state == 0 && I->cv[t].defer)); k++) hx_render(h, 1);
+}
 static void song_note(hx_t *h, int t, int c, int step, int pitch) {
     char k[48], v[16];
     snprintf(k, sizeof k, "t%d_c%d_step_%d_toggle", t, c, step);

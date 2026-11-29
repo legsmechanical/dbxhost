@@ -2911,7 +2911,16 @@ typedef struct {
      * 0 waiting, -1 refused: the song's memory, -2 refused: playing, 2
      * converting), whether it runs a clip a block now (`run`: every clip
      * below `below` done) and whether its conversion took an undo step */
-    struct { uint8_t kind, defer; int8_t state; char val[4]; uint8_t run, below, undo; } cv[NUM_TRACKS];
+    struct { uint8_t kind, defer; int8_t state; char val[4]; uint8_t run, below, undo;
+             /* readiness: counting each clip's needs (rc, rpos, racc*) until
+              * counted (rcnt); rfresh: asked anew, a refusal asked again.
+              * Running: clip `below`, its phase, lane and position. */
+             uint8_t rcnt, rfresh, rc, phase, lane, umask_ok;
+             uint32_t rpos, pos, umask, racc_ticks, racc_notes; uint16_t rtps; } cv[NUM_TRACKS];
+    /* per track: a clip's pitch counts and their lanes (the clip being counted
+     * or converted), and each clip's need (melodic -> drum: the lanes its
+     * notes go into; drum -> melodic: the steps its merge needs) */
+    struct { uint16_t pcount[128]; int8_t lane_of[128]; uint32_t need[CLIP_SLOTS]; } cvw[NUM_TRACKS];
     uint8_t     cv_run;                           /* a waiting conversion being run now (it is ready) */
     uint8_t     undo_bad, redo_bad;               /* a clip snapshot of the step was refused */
     /* Automation lanes that grow: the feeder sees a lane nearly full and makes
@@ -3738,6 +3747,42 @@ static int undo_step_unrestorable(const seq8_instance_t *inst, uint8_t bad, cons
     return 0;
 }
 
+/* SPI thread: are the Undo blocks committed past what is grown now (a
+ * longer clip or lane than any grown, or more lane blocks than the drum
+ * clip with the most grown lanes has)? The feeder's sizing, read here. */
+static int ub_oversized(const seq8_instance_t *inst) {
+    uint32_t want = 0, lwant = 0, lmost = 0;
+    for (int t = 0; t < NUM_TRACKS; t++)
+        for (int c = 0; c < CLIP_SLOTS; c++) {
+            if (!clip_idx_ok(c) || !hid_row_inited(inst, c)) continue;
+            const clip_t *x = &inst->tracks[t].clips[c];
+            if (x->ext && x->cap > want) want = x->cap;
+            const drum_clip_t *dc = inst->tracks[t].drum_clips[c];
+            if (!dc) continue;
+            uint32_t n = 0;
+            for (int l = 0; l < DRUM_LANES; l++) {
+                if (!((dc->real_mask >> l) & 1u) || !dc->lane_p[l]->clip.ext) continue;
+                if (dc->lane_p[l]->clip.cap > lwant) lwant = dc->lane_p[l]->clip.cap;
+                n++;
+            }
+            if (n > lmost) lmost = n;
+        }
+    for (int i = 0; i < 2; i++) {
+        if (inst->ub_blk[i] && inst->ub_cap[i] > (want > SEQ_STEPS ? want : 0)) return 1;
+        for (int k = 0; k < DRUM_LANES; k++)
+            if (inst->dub_blk[i][k] && ((uint32_t)k >= lmost || lwant <= SEQ_STEPS || inst->dub_cap[i][k] > lwant)) return 1;
+    }
+    return 0;
+}
+/* ...and does an Undo or Redo step hold one of them? */
+static int ub_in_use(const seq8_instance_t *inst) {
+    for (int i = 0; i < UNDO_MAX_CLIPS; i++)
+        if ((inst->undo_valid && inst->undo_clips[i].ext) || (inst->redo_valid && inst->redo_clips[i].ext)) return 1;
+    for (int l = 0; l < DRUM_LANES; l++)
+        if ((inst->drum_undo_valid && inst->dsnap_blk[0][l]) || (inst->drum_redo_valid && inst->dsnap_blk[1][l])) return 1;
+    return 0;
+}
+
 /* SPI thread: no grown clip is left — the Undo blocks can go (the feeder
  * frees them). Slots on them go back to their grids, and Undo/Redo steps
  * holding a grown clip go with them. */
@@ -3760,6 +3805,11 @@ static void clip_grow_apply(seq8_instance_t *inst) {
     if (inst->ub_check) {
         inst->ub_check = 0;
         if ((inst->ub_blk[0] || inst->ub_blk[1] || inst->dub_blk[0][0] || inst->dub_blk[1][0]) && !cb_any_grown(inst))
+            undo_blocks_drop(inst);
+        else if (ub_oversized(inst) && !ub_in_use(inst))
+            /* the grown set shrank and no step holds a block: all of them go
+             * (no valid step is touched), and the feeder commits them again
+             * to what is grown now */
             undo_blocks_drop(inst);
     }
     for (;;) {
@@ -8498,7 +8548,9 @@ static inline void melodic_anchor_at(seq8_track_t *tr, clip_t *ncl, uint32_t ela
     tr->tick_in_step  = tis;
 }
 
-static void clip_init(clip_t *cl) {
+/* clip_init but its steps and notes arrays, which the caller resets (a
+ * conversion does that a slice a block: clip_steps_reset, the notes memset) */
+static void clip_init_fields(clip_t *cl) {
     cl->program = cl->bank_msb = cl->bank_lsb = -1;   /* unset: nothing sent */
     cl->length         = SEQ_STEPS_DEFAULT;
     cl->loop_start     = 0;
@@ -8509,7 +8561,6 @@ static void clip_init(clip_t *cl) {
     cl->ticks_per_step  = TICKS_PER_STEP;
     clip_pfx_params_init(&cl->pfx_params);
     clip_bind(cl);                  /* a clip becomes live here: its arrays point at its own storage */
-    clip_steps_reset(cl, 0, cl->cap);
     {
         int ti;
         for (ti = 0; ti < NUM_TRACKS; ti++) {
@@ -8521,12 +8572,16 @@ static void clip_init(clip_t *cl) {
     }
     cl->loop_cycle = 0;
     cl->note_count = 0;
-    memset(cl->notes, 0, (size_t)cl->note_cap * sizeof(note_t));
     memset(cl->occ_cache, 0, sizeof(cl->occ_cache));
     cl->occ_dirty = 0;
     cl->playback_dir = 0;       /* Forward */
     cl->playback_audio_reverse = 0; /* Step style */
     cl->pp_dir_state = +1;
+}
+static void clip_init(clip_t *cl) {
+    clip_init_fields(cl);
+    clip_steps_reset(cl, 0, cl->cap);
+    memset(cl->notes, 0, (size_t)cl->note_cap * sizeof(note_t));
 }
 
 #ifdef SEQ_CLIP_VERIFY
@@ -9440,20 +9495,12 @@ static int bjorklund_positions(int hits, int len, int *out) {
 }
 
 /* Rebuild step arrays from notes[] — used after v=11 state load. */
-static void clip_build_steps_from_notes(clip_t *cl) {
-    int s;
-    for (s = 0; s < (int)cl->cap; s++) {
-        cl->steps[s] = 0;
-        memset(cl->step_notes[s], 0, 8);
-        cl->step_note_count[s] = 0;
-        cl->step_vel[s]  = (uint8_t)SEQ_VEL;
-        cl->step_gate[s] = (uint16_t)GATE_TICKS;
-        memset(cl->note_tick_offset[s], 0, 8 * sizeof(int16_t));
-    }
-    cl->active = 0;
+/* Notes [from, to) onto their steps (steps already cleared for them). */
+static void clip_place_notes(clip_t *cl, uint32_t from, uint32_t to) {
+    uint32_t ni;
     cl->occ_dirty = 1;
-    uint16_t ni;
-    for (ni = 0; ni < cl->note_count; ni++) {
+    if (to > cl->note_count) to = cl->note_count;
+    for (ni = from; ni < to; ni++) {
         note_t *n = &cl->notes[ni];
         if (!n->active) continue;
         uint16_t sidx = note_step(n->tick, cl->cap, cl->ticks_per_step);
@@ -9470,6 +9517,19 @@ static void clip_build_steps_from_notes(clip_t *cl) {
         cl->steps[sidx] = 1;
         cl->active = 1;
     }
+}
+static void clip_build_steps_from_notes(clip_t *cl) {
+    int s;
+    for (s = 0; s < (int)cl->cap; s++) {
+        cl->steps[s] = 0;
+        memset(cl->step_notes[s], 0, 8);
+        cl->step_note_count[s] = 0;
+        cl->step_vel[s]  = (uint8_t)SEQ_VEL;
+        cl->step_gate[s] = (uint16_t)GATE_TICKS;
+        memset(cl->note_tick_offset[s], 0, 8 * sizeof(int16_t));
+    }
+    cl->active = 0;
+    clip_place_notes(cl, 0, cl->note_count);
 }
 
 /* Derive notes[] from step arrays. Called after state load so both representations exist. */

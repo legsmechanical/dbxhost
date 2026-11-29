@@ -15,6 +15,7 @@ int main(void) {
     HX_ASSERT(!track_is_empty(inst, &inst->tracks[3]), "a track with hidden notes read as empty");
 
     hx_set_param(h, "t3_convert_to_drum", "1");
+    conv_wait(h, 3);
     HX_ASSERT(inst->tracks[3].pad_mode == PAD_MODE_DRUM, "converted");
     HX_ASSERT(inst->tracks[3].drum_clips[C], "the owned row has a drum clip");
     { int found = 0;
@@ -28,6 +29,7 @@ int main(void) {
 
     /* and back */
     hx_set_param(h, "t3_convert_to_melodic", "1");
+    conv_wait(h, 3);
     HX_ASSERT(inst->tracks[3].pad_mode != PAD_MODE_DRUM, "back");
     { int n = 0; const clip_t *cl = &inst->tracks[3].clips[C];
       for (int i = 0; i < cl->note_count; i++) if (cl->notes[i].active) n++;

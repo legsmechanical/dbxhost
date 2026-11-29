@@ -74,16 +74,6 @@ static int lanes_owned(seq8_instance_t *I, int t, int *grown) {
     if (grown) *grown = g;
     return n;
 }
-/* the bytes committed outside the Undo blocks (those follow the longest
- * grown clip or lane while anything is grown: undo_blocks_drop) */
-static size_t held(seq8_instance_t *I) {
-    size_t u = 0;
-    for (int i = 0; i < 2; i++) {
-        if (I->ub_blk[i]) u += ((const cb_hdr_t *)I->ub_blk[i])->bytes;
-        for (int l = 0; l < DRUM_LANES; l++) if (I->dub_blk[i][l]) u += ((const cb_hdr_t *)I->dub_blk[i][l])->bytes;
-    }
-    return g_cb_bytes - u;
-}
 static void settle(hx_t *h) { for (int k = 0; k < 40; k++) hx_render(h, 1); }   /* (a block let go is freed a few feeder passes on) */
 static drum_clip_t *g_kept[DC_RING];
 static int g_nk;
@@ -113,17 +103,17 @@ int main(void) {
         hx_set_param(h, "t1_convert_prep", "drum");
         HX_ASSERT(wait_ready(h, 1) == 1, "setup: ready");
         const uint32_t a0 = I->lane_rt_allocs;
-        g_conv_block_notes_max = 0;
+        g_conv_block_work_max = 0;
         hx_set_param(h, "t1_convert_to_drum", "1");
         HX_ASSERT(ready(h, 1) == 2 && I->tracks[1].pad_mode != PAD_MODE_DRUM, "converted at once (one set_param did all of it)");
         HX_ASSERT(note_mute(I, 1), "heard while half converted");
         int blocks = 0;
-        for (; blocks < 200 && ready(h, 1) == 2; blocks++) {
+        for (; blocks < 2000 && ready(h, 1) == 2; blocks++) {
             hx_render(h, 1);
             if (ready(h, 1) == 2) HX_ASSERT(I->tracks[1].pad_mode != PAD_MODE_DRUM, "the type flipped before the last clip");
         }
-        { char m[128]; snprintf(m, sizeof m, "melodic -> drum: %d blocks, at most %u notes a block", blocks, g_conv_block_notes_max);
-          HX_ASSERT(blocks >= NC && g_conv_block_notes_max <= (uint32_t)PER, m); }
+        { char m[128]; snprintf(m, sizeof m, "melodic -> drum: %d blocks, at most %u work a block", blocks, g_conv_block_work_max);
+          HX_ASSERT(blocks >= NC && g_conv_block_work_max <= CONV_BLOCK_WORK + 2 * CONV_SMALL_CLIP, m); }
         HX_ASSERT(I->tracks[1].pad_mode == PAD_MODE_DRUM && ready(h, 1) == 1 && !note_mute(I, 1), "not done");
         for (int c = 0; c < NC; c++) { char m[96]; snprintf(m, sizeof m, "clip %d not converted whole: %d hits, %d notes left", c, hits(I, 1, c), notes(&I->tracks[1].clips[c])); HX_ASSERT(hits(I, 1, c) == KEPT && !notes(&I->tracks[1].clips[c]), m); }
         HX_ASSERT(I->lane_rt_allocs == a0, "melodic -> drum allocated a lane on the audio thread");
@@ -131,12 +121,12 @@ int main(void) {
         /* and back: drum -> melodic, the lanes merged a few clips a block */
         hx_set_param(h, "t1_convert_prep", "melodic");
         HX_ASSERT(wait_ready(h, 1) == 1, "setup: ready (melodic)");
-        g_conv_block_notes_max = 0;
+        g_conv_block_work_max = 0;
         hx_set_param(h, "t1_convert_to_melodic", "1");
         HX_ASSERT(ready(h, 1) == 2 && I->tracks[1].pad_mode == PAD_MODE_DRUM, "drum -> melodic at once");
-        for (blocks = 0; blocks < 200 && ready(h, 1) == 2; blocks++) hx_render(h, 1);
-        { char m[128]; snprintf(m, sizeof m, "drum -> melodic: %d blocks, at most %u notes a block", blocks, g_conv_block_notes_max);
-          HX_ASSERT(blocks >= NC / 2 && g_conv_block_notes_max < CONV_BLOCK_NOTES + (uint32_t)KEPT, m); }
+        for (blocks = 0; blocks < 2000 && ready(h, 1) == 2; blocks++) hx_render(h, 1);
+        { char m[128]; snprintf(m, sizeof m, "drum -> melodic: %d blocks, at most %u work a block", blocks, g_conv_block_work_max);
+          HX_ASSERT(blocks >= NC / 2 && g_conv_block_work_max <= CONV_BLOCK_WORK + 2 * CONV_SMALL_CLIP, m); }
         HX_ASSERT(I->tracks[1].pad_mode == PAD_MODE_MELODIC_SCALE, "not melodic");
         for (int c = 0; c < NC; c++) HX_ASSERT(notes(&I->tracks[1].clips[c]) == KEPT, "a clip not merged whole");
         HX_ASSERT(I->lane_rt_allocs == a0, "drum -> melodic allocated a lane");
@@ -150,51 +140,52 @@ int main(void) {
         hx_set_param(h, "t1_pad_mode", "0");
         hx_set_param(h, "t1_convert_cancel", "1");
         HX_ASSERT(I->tracks[1].pad_mode == PAD_MODE_MELODIC_SCALE && ready(h, 1) == 2, "another conversion cut into a running one");
-        for (int k = 0; k < 200 && ready(h, 1) == 2; k++) hx_render(h, 1);
+        for (int k = 0; k < 2000 && ready(h, 1) == 2; k++) hx_render(h, 1);
         HX_ASSERT(I->tracks[1].pad_mode == PAD_MODE_DRUM && hits(I, 1, 0) == KEPT, "the running one did not finish");
         hx_set_param(h, "t1_convert_to_audio", "1");                 /* (clears it for what follows) */
         settle(h);
     }
 
-    /* ---- memory for a conversion that does not happen goes back ---- */
+    /* ---- memory for a conversion that does not happen goes back: all of it,
+     * the Undo blocks too (they follow what is grown) ---- */
     {
         fill(h, 2, 0, 512, 20);                            /* a 32-bar clip, 20 pitches: 20 grown lanes */
         settle(h);
-        const size_t base = held(I);
+        const size_t base = g_cb_bytes;
         int grown;
         /* refused: the song's memory short */
         g_cb_budget = g_cb_bytes + 1;
         hx_set_param(h, "t2_convert_prep", "drum");
         HX_ASSERT(wait_ready(h, 2) == -1, "setup: refused");
         settle(h);
-        HX_ASSERT(lanes_owned(I, 2, &grown) == 0 && held(I) == base, "a refused conversion kept its lanes or blocks");
+        HX_ASSERT(lanes_owned(I, 2, &grown) == 0 && g_cb_bytes == base, "a refused conversion kept its lanes or blocks");
         g_cb_budget = (size_t)1 << 31;
         /* cancelled: asked ahead, then given up */
         hx_set_param(h, "t2_convert_prep", "drum");
-        HX_ASSERT(wait_ready(h, 2) == 1 && lanes_owned(I, 2, &grown) == 20 && grown == 20 && held(I) > base, "setup: asked ahead");
+        HX_ASSERT(wait_ready(h, 2) == 1 && lanes_owned(I, 2, &grown) == 20 && grown == 20 && g_cb_bytes > base, "setup: asked ahead");
         hx_set_param(h, "t2_convert_cancel", "1");
         settle(h);
-        { char m[128]; snprintf(m, sizeof m, "a cancelled conversion kept what it asked for: %d lanes, %zu bytes over, kind %d", lanes_owned(I, 2, &grown), held(I) - base, I->cv[2].kind);
-          HX_ASSERT(lanes_owned(I, 2, &grown) == 0 && held(I) == base && !I->cv[2].kind, m); }
+        { char m[128]; snprintf(m, sizeof m, "a cancelled conversion kept what it asked for: %d lanes, %zu bytes over, kind %d", lanes_owned(I, 2, &grown), g_cb_bytes - base, I->cv[2].kind);
+          HX_ASSERT(lanes_owned(I, 2, &grown) == 0 && g_cb_bytes == base && !I->cv[2].kind, m); }
         HX_ASSERT(I->tracks[2].pad_mode != PAD_MODE_DRUM && notes(&I->tracks[2].clips[0]) == 1024, "a cancel changed the track");
         /* asked again for another kind */
         hx_set_param(h, "t2_convert_prep", "drum");
         HX_ASSERT(wait_ready(h, 2) == 1 && lanes_owned(I, 2, NULL) == 20, "setup: asked ahead again");
         hx_set_param(h, "t2_convert_prep", "conduct");
         settle(h);
-        HX_ASSERT(lanes_owned(I, 2, NULL) == 0 && held(I) == base, "another kind asked: the first kept its memory");
+        HX_ASSERT(lanes_owned(I, 2, NULL) == 0 && g_cb_bytes == base, "another kind asked: the first kept its memory");
         hx_set_param(h, "t2_convert_cancel", "1");
         /* a drum track's: the melodic clips grown for it go back */
         hx_set_param(h, "t2_convert_to_drum", "1");
         for (int k = 0; k < 200 && ready(h, 2) != 1; k++) hx_render(h, 1);
         HX_ASSERT(I->tracks[2].pad_mode == PAD_MODE_DRUM, "setup: drum");
         settle(h);
-        const size_t dbase = held(I);
+        const size_t dbase = g_cb_bytes;
         hx_set_param(h, "t2_convert_prep", "melodic");
         HX_ASSERT(wait_ready(h, 2) == 1 && I->tracks[2].clips[0].ext, "setup: the melodic clip grown ahead");
         hx_set_param(h, "t2_convert_cancel", "1");
         settle(h);
-        HX_ASSERT(!I->tracks[2].clips[0].ext && held(I) == dbase, "a cancelled drum -> melodic kept the clip's block");
+        HX_ASSERT(!I->tracks[2].clips[0].ext && g_cb_bytes == dbase, "a cancelled drum -> melodic kept the clip's block");
         hx_set_param(h, "t2_convert_to_audio", "1");
         settle(h);
     }
@@ -312,6 +303,70 @@ int main(void) {
     }
 
     hx_destroy(h);
+
+    /* ---- a unique edit asked while a track converts: it waits for the
+     * conversion, then copies the converted clips (never a half-converted
+     * clip, never an old-type row) ---- */
+    {
+        hx_t *k = hx_create(NULL);
+        seq8_instance_t *J = (seq8_instance_t *)k->inst;
+        HX_NO_LEAD(k);
+        hx_render(k, 2);
+        for (int c = 0; c < 8; c++) fill(k, 2, c, 256, 8);          /* 8 clips, 512 notes each */
+        hx_set_param(k, "song_link", "0 2 0"); hx_set_param(k, "song_link_done", "");
+        hx_set_param(k, "song_len", "0 64");
+        hx_set_param(k, "t2_convert_prep", "drum");
+        HX_ASSERT(wait_ready(k, 2) == 1, "setup: ready");
+        hx_set_param(k, "t2_convert_to_drum", "1");
+        HX_ASSERT(J->cv[2].run, "setup: running");
+        const uint32_t seq = J->song.job_seq;
+        hx_set_param(k, "song_unique", "0");                        /* mid-run */
+        int during = 0;
+        while (J->cv[2].run) {
+            hx_render(k, 1);
+            if (J->cv[2].run) during++;
+            HX_ASSERT(!J->cv[2].run || (song_track_rows(&J->song, 2) == 0 && J->song.job_seq == seq), "the edit went on while the track converted");
+        }
+        HX_ASSERT(during > 0 && J->tracks[2].pad_mode == PAD_MODE_DRUM, "setup: the run spanned blocks");
+        for (int b = 0; b < 4000 && (J->song.ur.busy || J->song.job_head != J->song.job_tail); b++) hx_render(k, 1);
+        const uint64_t rows = song_track_rows(&J->song, 2);
+        HX_ASSERT(J->song.job_seq == seq + 1 && J->song.job_err == SONG_JOB_OK && rows, "the edit never ran after the conversion");
+        for (int r = 0; r < 64; r++) {
+            if (!((rows >> r) & 1u)) continue;
+            char m[128]; snprintf(m, sizeof m, "the copy is not the converted clip: %d hits, %d notes (want 128 hits: 64 steps)", hits(J, 2, CLIP_HID0 + r), notes(&J->tracks[2].clips[CLIP_HID0 + r]));
+            HX_ASSERT(hits(J, 2, CLIP_HID0 + r) == 128 && !notes(&J->tracks[2].clips[CLIP_HID0 + r]), m);
+        }
+        hx_destroy(k);
+    }
+
+    /* ---- one clip at full capacity: sliced, no block past its work ---- */
+    {
+        hx_t *k = hx_create(NULL);
+        seq8_instance_t *J = (seq8_instance_t *)k->inst;
+        HX_NO_LEAD(k);
+        hx_render(k, 2);
+        const uint32_t cap = CLIP_CAP_MAX;
+        fill(k, 3, 0, cap, 2);                                     /* 2 pitches: 2 lanes as long */
+        const int N = notes(&J->tracks[3].clips[0]);
+        HX_ASSERT(N == (int)CLIP_NOTE_CAP(cap), "setup: the clip full");
+        for (int to = 0; to < 2; to++) {
+            hx_set_param(k, "t3_convert_prep", to ? "melodic" : "drum");
+            HX_ASSERT(wait_ready(k, 3) == 1, "setup: ready (full clip)");
+            g_conv_block_work_max = 0;
+            hx_set_param(k, to ? "t3_convert_to_melodic" : "t3_convert_to_drum", "1");
+            int blocks = 0;
+            for (; blocks < 100000 && ready(k, 3) == 2; blocks++) {
+                HX_ASSERT(note_mute(J, 3), "heard while half converted (full clip)");
+                hx_render(k, 1);
+            }
+            { char m[128]; snprintf(m, sizeof m, "full clip %s: %d blocks, at most %u work a block", to ? "drum -> melodic" : "melodic -> drum", blocks, g_conv_block_work_max);
+              HX_ASSERT(blocks > 2 * N / CONV_BLOCK_WORK && g_conv_block_work_max <= CONV_BLOCK_WORK + 2 * CONV_SMALL_CLIP, m); }
+            HX_ASSERT(to ? J->tracks[3].pad_mode == PAD_MODE_MELODIC_SCALE && notes(&J->tracks[3].clips[0]) == N
+                         : J->tracks[3].pad_mode == PAD_MODE_DRUM && hits(J, 3, 0) == N, "the full clip not converted whole");
+        }
+        hx_destroy(k);
+    }
+
     printf("PASS: conversions spread a clip a block, give back memory, never while playing, say their undo\n");
     return 0;
 }

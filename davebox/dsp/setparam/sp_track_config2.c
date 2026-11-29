@@ -154,9 +154,11 @@ static int sp_track_config2(sp_ctx_t *cx) {
         const int k = conv_kind(val);
         if (inst->cv[tidx].run) return 1;        /* converting: nothing else asked meanwhile */
         if (inst->cv[tidx].kind && inst->cv[tidx].kind != k) conv_release(inst, tidx);
+        conv_session(inst, tidx);               /* counted again, a refusal asked again */
         inst->cv[tidx].kind = (uint8_t)k;
         inst->cv[tidx].defer = 0;
-        inst->cv[tidx].state = (int8_t)(k ? conv_ready(inst, tidx, k, 2) : 1);   /* (asked anew: never -1 here) */
+        inst->cv[tidx].state = (int8_t)(k ? 0 : 1);
+        if (k) { int32_t w = CONV_ASK_WORK; conv_advance(inst, tidx, &w); }   /* (the rest: conv_step) */
         return 1;
     }
     /* tN_convert_cancel: the UI gave up on a conversion it asked ahead for
@@ -171,7 +173,7 @@ static int sp_track_config2(sp_ctx_t *cx) {
     /* A conversion goes through the track's copies in unique song regions as
      * through its other clips (they are its rows); a copy still being built
      * for it, for the type it had, ends once the conversion is taken
-     * (song_track_converting, in conv_go: MOVED). */
+     * (song_track_converting, in conv_advance: MOVED). */
     if (!strncmp(sub, "convert_to_", 11)) {
         const char *to = sub + 11;
         const int same = (!strcmp(to, "drum") && tr->pad_mode == PAD_MODE_DRUM)
@@ -194,17 +196,19 @@ static int sp_track_config2(sp_ctx_t *cx) {
                 return 1;
             }
             /* Its memory (drum clips, lanes, a grown clip's blocks) comes from
-             * the feeder: short of it, it waits (conv_step runs it once it is
-             * in); the song's memory refused, it does not happen (-1). Once
-             * taken it runs a clip a block (conv_go, conv_step) or at once. */
-            if (inst->cv[tidx].kind && inst->cv[tidx].kind != k) conv_release(inst, tidx);
-            const int r = conv_ready(inst, tidx, k, 2);
+             * the feeder: short of it, it waits (conv_step goes on with it);
+             * the song's memory refused, it does not happen (-1). Taken, a
+             * heavy kind's work goes a slice a block (conv_advance), a light
+             * one at once. This call does the first block's worth. */
+            if (inst->cv[tidx].kind != k || inst->cv[tidx].state < 0) {
+                if (inst->cv[tidx].kind && inst->cv[tidx].kind != k) conv_release(inst, tidx);
+                conv_session(inst, tidx);
+            }
             inst->cv[tidx].kind = (uint8_t)k;
-            inst->cv[tidx].defer = (uint8_t)(r == 0);
-            inst->cv[tidx].state = (int8_t)r;
+            inst->cv[tidx].defer = 1;
+            inst->cv[tidx].state = 0;
             snprintf(inst->cv[tidx].val, sizeof inst->cv[tidx].val, "%s", val);
-            if (r <= 0) return 1;   /* (asked anew: 0, never -1; a refusal comes from conv_step) */
-            conv_go(inst, tidx);
+            { int32_t w = CONV_ASK_WORK; conv_advance(inst, tidx, &w); }
             return 1;
         }
         if (!inst->cv_run) conv_forget(inst, tidx);   /* (same: nothing to do; a stale wait goes) */

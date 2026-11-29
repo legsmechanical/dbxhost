@@ -701,6 +701,7 @@ static int song_fill_push(seq8_instance_t *inst, int t, int src, int dst) {
 static int song_fill_forget(seq8_instance_t *inst, int t, int row) {
     song_t *s = &inst->song;
     int wait = 0;
+    if (inst->cv[t].run) return 1;               /* converting: a copy out of it waits (song_job_step) */
     for (uint8_t q = s->job_tail; q != s->job_head; q++) {
         song_job_t *j = &s->job[q % SONG_JOBS];
         if (j->kind != SONG_JOB_FILL || j->t != t) continue;
@@ -875,6 +876,10 @@ static void song_job_step(seq8_instance_t *inst) {
     song_t *s = &inst->song;
     song_pa_rest_check(inst);
     if (s->job_tail == s->job_head) return;
+    /* a track converting (a slice a block, its clips half one type and half
+     * the other until the flip): the song's jobs wait, so no copy is made of
+     * a half-converted clip nor a row added it would miss */
+    for (int t = 0; t < NUM_TRACKS; t++) if (inst->cv[t].run) return;
     if (song_job_run(inst, &s->job[s->job_tail % SONG_JOBS])) {
         const int t = s->job[s->job_tail % SONG_JOBS].t;
         const int quiet = s->job[s->job_tail % SONG_JOBS].quiet;
