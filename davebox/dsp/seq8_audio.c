@@ -2997,6 +2997,20 @@ static void au_free_range(const au_clip_t *cl, const au_sample_t *s, uint32_t *r
     uint32_t a = cl->rstart, e = cl->rend && cl->rend < s->frames ? cl->rend : s->frames;
     if (a + AU_GAP > s->frames) a = s->frames > AU_GAP ? s->frames - AU_GAP : 0;
     if (e < a) e = a;
+    if (au_org_on(cl)) {
+        /* a song copy: only its span's audio — from where it starts in its
+         * source (its origin, its Offset), as long as the span at the
+         * sample's own Tempo (cut at the audio's end) — so at any Speed it
+         * loops inside that and never plays what lies outside */
+        const clip_t *lc = au_lclip(cl);
+        const double fpt = au_fpt_s(cl, s);
+        const double span = lc ? (double)lc->length * (lc->ticks_per_step ? lc->ticks_per_step : TICKS_PER_STEP) : 0;
+        double x = (double)a + (double)(((uint64_t)cl->rot + cl->org) % cl->olen) * fpt;   /* (Free: from Start, as its source's) */
+        double y = x + span * fpt;
+        if (x > (double)e) x = (double)e;
+        if (y > (double)e) y = (double)e;
+        a = (uint32_t)(x + 0.5); e = (uint32_t)(y + 0.5);
+    }
     *rs = a; *re = e;
 }
 static double au_free_speed(const au_clip_t *cl) {
@@ -3015,7 +3029,7 @@ static double au_free_step(const au_clip_t *cl, const au_sample_t *s, int cond) 
 static double au_free_ph0(const au_clip_t *cl, const au_sample_t *s, uint32_t rs, uint32_t re, uint32_t L, double fps) {
     double R = (double)re - (double)rs, off = 0;
     if (!s || !(R > 0)) return 0;
-    if (au_org_on(cl)) off = (double)(((uint64_t)cl->rot + cl->org) % cl->olen) * au_fpt_s(cl, s);   /* (its source's place) */
+    if (au_org_on(cl)) off = 0;                    /* (a song copy's range starts where its span does: au_free_range) */
     else if (cl->rot && L) off = (double)(cl->rot % L) * au_fpt_s(cl, s);
     off -= (double)cl->nudge_ms * fps / 1000.0;
     return au_wrap(off / R, 1.0);

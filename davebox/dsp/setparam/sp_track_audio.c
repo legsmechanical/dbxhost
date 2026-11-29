@@ -1151,6 +1151,15 @@ static void au_render(seq8_instance_t *inst, int frames) {
                 /* how much of one pass this block plays (Tape: its speed has the pitch in it) */
                 double adv = tape ? (R > 0 ? (double)frames * st / R : 0) : (P > 0 ? (double)frames / (fpt * P) : 0);
                 if (at->sync_on) { au_release_chops(at); at->sync_on = 0; }
+                /* a song copy (an origin): its own loop coming round starts it
+                 * again from its span's start, as a launch does — a copy never
+                 * plays what lies outside its span. (A Session clip's Free runs
+                 * on through its clip's loop: it is not cut by it.) */
+                {
+                    const int32_t fr = ((int32_t)tr->current_step - (int32_t)lc->loop_start) * (int32_t)ftps + (int32_t)tr->tick_in_step;
+                    if (au_org_on(cl) && at->free_on && at->loop_clip == c && at->free_lt >= 0 && fr < at->free_lt) at->free_on = 0;
+                    at->free_lt = fr;
+                }
                 if (au_cond_at_once(inst, t) || !at->free_on) at->cond = (int8_t)au_cond_now(inst, t);
                 if (re <= rs + 32 || !(P > 0)) {
                     if (lv) au_voice_release(lv, 64);
@@ -1389,6 +1398,7 @@ static void au_render(seq8_instance_t *inst, int frames) {
                 if (at->sync_on) { au_release_chops(at); at->sync_on = 0; }
                 at->last_tick = -1;
                 at->free_on = 0;
+                at->free_lt = -1;
                 at->rmx_bar = -1;                       /* the next start takes the setting afresh */
                 at->cond = (int8_t)au_cond_now(inst, t);
                 at->rnow = (uint8_t)au_rev0(cl);        /* it starts the way its first pass goes */

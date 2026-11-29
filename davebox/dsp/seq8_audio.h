@@ -351,6 +351,8 @@ typedef struct {
     uint8_t    mgain;        /* mute as a bus: 0..64, the output's level, ramping one step a frame */
     int8_t     cond;         /* Loop: the Conductor's semitones in force (Next: taken at the wrap) */
     uint8_t    free_on;      /* Free: the clip's run has started (its launch tick played) */
+    int32_t    free_lt;      /* Free: a song copy's counter last block (its own loop coming round
+                              * starts it again from its span's start: it plays nothing outside it) */
     double     free_ph;      /* Free Warp: where it is in Start..End, 0..1 (the stretcher's clock);
                               * a ping-pong's 0..1 is both passes, there and back */
     uint32_t   pass;         /* Loop: the passes of the clip since it started (a ping-pong's direction) */

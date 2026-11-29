@@ -1181,6 +1181,7 @@ static void song_au_carry(seq8_instance_t *inst, int t, int oldc, int c, int32_t
     }
     at->last_tick = last_tick;
     at->ownwrap = 0;                             /* (entered, not come round) */
+    at->free_lt = -1;                            /* (Free: its count starts again in the new clip) */
     at->free_on = free_on;
     if (at->loop_clip == oldc) at->loop_clip = (uint8_t)c;
     if (at->pass_clip == oldc) at->pass_clip = (uint8_t)c;
@@ -1190,6 +1191,19 @@ static void song_au_carry(seq8_instance_t *inst, int t, int oldc, int c, int32_t
         au_warp_carry(inst, t, oldc, c, old_now, new_now, Ln);
     }
     for (int i = 0; i < AU_VOICES; i++) if (at->v[i].active && at->v[i].clip == oldc) at->v[i].clip = (uint8_t)c;
+    {   /* a Free voice going on in a song copy: from here it loops inside the
+         * copy's span (au_free_range) — never what lies outside it */
+        const au_clip_t *nc = au_slot(inst, t, c);
+        if (nc->freerun && au_org_on(nc) && nc->smp) {
+            uint32_t rs, re;
+            au_free_range(nc, nc->smp, &rs, &re);
+            for (int i = 0; i < AU_VOICES; i++)
+                if (at->v[i].active && at->v[i].clip == c && at->v[i].loop && re > rs + 32) {
+                    at->v[i].lo = at->v[i].pos < (double)rs ? (double)(uint32_t)at->v[i].pos : (double)rs;   /* (song_au_continues) */
+                    at->v[i].hi = re;
+                }
+        }
+    }
 }
 /* Do two Audio clips play the same audio the same way (a copy and its
  * source, or two copies of one source)? Where in it each starts is the
@@ -1209,7 +1223,25 @@ static int song_au_continues(seq8_instance_t *inst, int t, int oldc, int c, int3
     if (!song_au_same(inst, t, oldc, c)) return 0;
     const uint32_t a = song_au_at(inst, t, oldc, (int64_t)old_now - 1, &lo, &so);
     const uint32_t b = song_au_at(inst, t, c, new_now, &ln, &sn);
-    return lo && lo == ln && so == sn && (a + 1) % lo == b;
+    if (!(lo && lo == ln && so == sn && (a + 1) % lo == b)) return 0;
+    {   /* Free runs on its own clock, not the clip's: into a song copy it goes
+         * on only where it already is inside the copy's span (Tape: its
+         * voice); else the copy starts it from its span's start, as a launch */
+        const au_clip_t *nc = au_slot(inst, t, c);
+        if (nc->freerun && au_org_on(nc)) {
+            uint32_t rs, re;
+            const au_track_t *at = &inst->au_trk[t];
+            if (nc->sync != AU_SYNC_PITCH || !nc->smp) return 0;
+            au_free_range(nc, nc->smp, &rs, &re);
+            for (int i = 0; i < AU_VOICES; i++)
+                if (at->v[i].active && at->v[i].clip == oldc && at->v[i].loop && !at->v[i].rel_len)
+                    /* (within the block it is in: what is before the copy's
+                     * first tick in it is the region before's) */
+                    return at->v[i].pos >= (double)rs - 128.0 && at->v[i].pos < (double)re;
+            return 0;
+        }
+    }
+    return 1;
 }
 /* Where track t is in its clip, in ticks from the loop's start (the Audio engine's tick). */
 static int32_t song_clip_tick(const seq8_track_t *tr) {
