@@ -778,6 +778,8 @@ int main(void) {
     song_note(h, 4, 2, 2, 51);
     song_note(h, 4, 2, 3, 49);                           /* no ratchet: its Len written in */
     I->tracks[4].clips[2].length = 4;
+    for (int i = 0; i < I->tracks[4].clips[2].note_count; i++)    /* (a gate of its own Len overrides) */
+        if (I->tracks[4].clips[2].notes[i].pitch == 49) I->tracks[4].clips[2].notes[i].gate = 30;
     hx_set_param(h, "t4_c2_pfx_set", "quantize 50");
     /* ratchets of 2, 4 and 3 on those steps, and Len 3/4 of a step: carried
      * through the finer step the copy is written at, hit for hit, note-off
