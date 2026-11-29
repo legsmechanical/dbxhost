@@ -294,33 +294,51 @@ int main(void) {
         }
     }
 
-    /* ---- a copy still being built for the track: the edit ends, MOVED ---- */
-    for (int when = 0; when < 4; when++) {   /* convert_to (queued, under way), pad_mode, a drum-lane write */
+    /* ---- a copy still being built for the track: the edit ends, MOVED ----
+     * track 3 is converted (its copy built first, then track 7's): queued,
+     * its copy under way, its copy built but not yet swapped in (convert_to,
+     * pad_mode, a drum-lane write); and another track converted: no matter */
+    for (int when = 0; when < 6; when++) {
         hx_set_param(h, "song_clear", "");
         if (!when) song_note(h, 7, 0, 0, 41);
-        link1(h, 0, 7, 0);
+        if (!notes_in(&I->tracks[3].clips[0])) song_note(h, 3, 0, 2, 90);   /* (a pad_mode flip kept no lanes) */
         link1(h, 0, 3, 0);
+        link1(h, 0, 7, 0);
         hx_set_param(h, "song_len", "0 64");
         const uint32_t seq = s->job_seq;
         hx_set_param(h, "song_unique", "0");
-        HX_ASSERT(s->uq.want == 0x88, "setup: tracks 3 and 7");
-        for (int k = 0; when && k < 200 && !(s->ur.busy && s->ur.t == 7); k++) hx_render(h, 1);   /* its copy under way */
-        HX_ASSERT(!when || (s->ur.busy && s->ur.t == 7), "setup: track 7's copy under way");
-        HX_ASSERT(s->uq.op, "setup: the build is queued");
-        hx_set_param(h, "t7_convert_to_drum", "1");
-        HX_ASSERT(I->tracks[7].pad_mode == PAD_MODE_DRUM, "the conversion waited for the build");
+        { char m[64]; snprintf(m, sizeof m, "setup: tracks 3 and 7 (case %d: op %d want %x err %d)", when, s->uq.op, s->uq.want, s->job_err); HX_ASSERT(s->uq.op && s->uq.want == 0x88, m); }
+        for (int k = 0; when == 1 && k < 200 && !(s->ur.busy && s->ur.t == 3); k++) hx_render(h, 1);
+        HX_ASSERT(when != 1 || (s->ur.busy && s->ur.t == 3), "setup: track 3's copy under way");
+        for (int k = 0; when >= 2 && k < 400 && s->uq.done[3] < s->uq.need[3]; k++) hx_render(h, 1);
+        HX_ASSERT(when < 2 || (s->uq.op && s->uq.done[3] == s->uq.need[3]), "setup: track 3's copy built, not swapped in");
+        if (when < 3) hx_set_param(h, "t3_convert_to_drum", "1");
+        else if (when == 3) hx_set_param(h, "t3_pad_mode", "1");
+        else if (when == 4) hx_set_param(h, "t3_l0_note_add", "0 100 6");
+        else hx_set_param(h, "t5_convert_to_drum", "1");
+        const int conv = when < 5 ? 3 : 5;
+        HX_ASSERT(I->tracks[conv].pad_mode == PAD_MODE_DRUM, "the conversion waited for the build");
         wait_jobs(h);
-        { char m[96]; snprintf(m, sizeof m, "the edit did not end MOVED, once (when %d: %u answers, err %d)", when, s->job_seq - seq, s->job_err); HX_ASSERT(s->job_seq == seq + 1 && s->job_err == SONG_JOB_MOVED, m); }
-        HX_ASSERT(!(s->sr[sr_at(I, 0)].flags & SONG_SR_UNIQUE) && SONG_RG_LINKED(ent(I, 7, 0)), "the region changed");
+        {
+            char m[96];
+            const int want = when < 5 ? SONG_JOB_MOVED : SONG_JOB_OK;
+            snprintf(m, sizeof m, "case %d: %u answers, err %d (want %d)", when, s->job_seq - seq, s->job_err, want);
+            HX_ASSERT(s->job_seq == seq + 1 && s->job_err == want, m);
+        }
         uint64_t held = 0;
         for (int t = 0; t < SONG_TRACKS; t++) held |= s->hold[t];
-        HX_ASSERT(!held && !song_track_rows(s, 7) && !song_track_rows(s, 3), "a row left held or used");
+        HX_ASSERT(!held, "a row left held");
         free_stack_ok(I, "a build under a conversion: a lane block let go twice");
-        hx_set_param(h, "song_unique", "0");                 /* and again, now as a drum track */
-        wait_jobs(h);
-        HX_ASSERT(s->job_err == SONG_JOB_OK && I->tracks[7].drum_clips[CLIP_HID0 + ent(I, 7, 0)->row],
-                  "Make unique after the conversion");
-        hx_set_param(h, "t7_convert_to_melodic", "1");
+        if (when < 5) {
+            HX_ASSERT(!(s->sr[sr_at(I, 0)].flags & SONG_SR_UNIQUE) && SONG_RG_LINKED(ent(I, 3, 0))
+                      && !song_track_rows(s, 7) && !song_track_rows(s, 3), "the region changed, or a row stayed in use");
+            hx_set_param(h, "song_unique", "0");             /* and again, now as a drum track */
+            wait_jobs(h);
+            HX_ASSERT(s->job_err == SONG_JOB_OK && I->tracks[3].drum_clips[CLIP_HID0 + ent(I, 3, 0)->row],
+                      "Make unique after the conversion");
+        } else
+            HX_ASSERT(s->sr[sr_at(I, 0)].flags & SONG_SR_UNIQUE, "another track's conversion stopped the edit");
+        hx_set_param(h, when < 5 ? "t3_convert_to_melodic" : "t5_convert_to_melodic", "1");
     }
 
     hx_destroy(h);
