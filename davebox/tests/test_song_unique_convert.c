@@ -343,6 +343,33 @@ int main(void) {
         if (when < 6) hx_set_param(h, when < 5 ? "t3_convert_to_melodic" : "t5_convert_to_melodic", "1");
     }
 
+    /* ---- a conversion not taken (waiting for its drum clips) leaves the edit
+     * alone; it ends the edit once it is taken ---- */
+    {
+        static drum_clip_t *kept[DC_RING];
+        int nk = 0;
+        hx_set_param(h, "song_clear", "");
+        if (!notes_in(&I->tracks[6].clips[0])) song_note(h, 6, 0, 2, 90);
+        HX_ASSERT(I->tracks[6].pad_mode == PAD_MODE_MELODIC_SCALE, "setup: track 6 melodic");
+        link1(h, 0, 6, 0);
+        link1(h, 0, 7, 0);
+        hx_set_param(h, "song_len", "0 64");
+        const uint32_t seq = s->job_seq;
+        hx_set_param(h, "song_unique", "0");
+        HX_ASSERT(s->uq.op && ((s->uq.want >> 6) & 1u), "setup: an edit for track 6");
+        I->lane_pump_inline = 0;
+        for (drum_clip_t *dc; (dc = dc_ring_take(I)); ) kept[nk++] = dc;
+        hx_set_param(h, "t6_convert_to_drum", "1");
+        HX_ASSERT(I->cv[6].defer && I->tracks[6].pad_mode != PAD_MODE_DRUM, "setup: the conversion waits");
+        HX_ASSERT(!s->uq.err, "a conversion that has not happened ended the edit");
+        for (int i = 0; i < nk; i++) free(kept[i]);
+        I->lane_pump_inline = 1;
+        wait_jobs(h);
+        HX_ASSERT(I->tracks[6].pad_mode == PAD_MODE_DRUM && s->job_seq == seq + 1 && s->job_err == SONG_JOB_MOVED,
+                  "taken, the conversion did not end the edit");
+        hx_set_param(h, "t6_convert_to_melodic", "1");
+    }
+
     /* ---- a drum track's copy of a row it has no drum clip in (a row made for
      * another track after it became a drum track): the copy has its drum
      * clip, empty ---- */
