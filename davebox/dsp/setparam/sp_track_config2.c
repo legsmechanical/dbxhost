@@ -112,6 +112,8 @@ static int sp_track_config2(sp_ctx_t *cx) {
     }
     if (!strcmp(sub, "pad_mode")) {
         uint8_t new_mode = (uint8_t)clamp_i(my_atoi(val), 0, 1);
+        /* a track with copies in a unique song region keeps its type */
+        if (song_track_unique(inst, tidx) && (new_mode == PAD_MODE_DRUM) != (tr->pad_mode == PAD_MODE_DRUM)) return 1;
         /* Leaving Audio or a Slicer goes the convert's way: the samples let go. */
         if (pad_mode_sampled(tr->pad_mode)) convert_track_from_audio(inst, tidx);
         if (new_mode == PAD_MODE_DRUM && tr->pad_mode != PAD_MODE_DRUM)
@@ -126,6 +128,9 @@ static int sp_track_config2(sp_ctx_t *cx) {
     /* A track holding a grown clip (a long song region) is not converted:
      * conversion treats every clip as 256 steps. */
     if (!strncmp(sub, "convert_to_", 11) && track_has_grown(inst, tidx)) return 1;
+    /* ...nor one holding copies in a unique song region (they are written
+     * for the type it has; the UI says so) */
+    if (!strncmp(sub, "convert_to_", 11) && song_track_unique(inst, tidx)) return 1;
     /* Track-type conversion: translate note content AND flip pad_mode
      * atomically (single set_param, no coalescing drop). Idempotent guards
      * make a redundant push a no-op. */

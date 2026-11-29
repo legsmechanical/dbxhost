@@ -126,9 +126,12 @@ static void ur_abandon(seq8_instance_t *inst, int err) {
     song_unroll_t *u = &s->ur;
     ur_unhold_src(s, u);
     if (u->dst_set) {
-        s->hold[u->t] &= ~(1ull << u->dst_row);
+        /* (a unique edit's row stays held: its swap lets every row go) */
+        if (!u->uq) s->hold[u->t] &= ~(1ull << u->dst_row);
         song_row_release(inst, u->t, u->dst_row);
     }
+    if (u->uq && !s->uq.err)                     /* the edit fails whole; a source that changed under it: MOVED */
+        s->uq.err = (uint8_t)(err == SONG_JOB_EMPTY ? SONG_JOB_MOVED : err);
     s->job_err = (uint8_t)err;
     memset(u, 0, sizeof *u);
 }
@@ -144,7 +147,7 @@ static void ur_restart(seq8_instance_t *inst) {
         song_row_release(inst, t, u->dst_row);
     }
     memset(u, 0, sizeof *u);
-    u->busy = 1; u->mode = UR_PRINT; u->t = t; u->src_row = row; u->phase = UR_SETUP;
+    u->busy = 1; u->mode = UR_PRINT; u->t = t; u->src_row = row; u->sc = (uint8_t)(CLIP_HID0 + row); u->phase = UR_SETUP;
 }
 
 /* ---- notes -------------------------------------------------------------- */
@@ -523,7 +526,7 @@ static uint32_t ur_lane_period(const song_unroll_t *u, const pa_entry_t *e) {
 static int ur_next_lane(seq8_instance_t *inst, song_unroll_t *u) {
     for (; u->li < PA_MAX_ENTRIES; u->li++) {
         const pa_entry_t *e = &inst->pa_entries[u->li];
-        if (e->used && e->track == u->t && e->clip == CLIP_HID0 + u->src_row && e->count) return 1;
+        if (e->used && e->track == u->t && e->clip == u->sc && e->count) return 1;
     }
     return 0;
 }
@@ -682,7 +685,7 @@ static void ur_lane_setup(song_unroll_t *u, const drum_lane_t *ln) {
 /* Region setup for a drum region. 0 = carry on; 1 = ended (abandoned). */
 static int ur_drum_setup(seq8_instance_t *inst, song_unroll_t *u) {
     seq8_track_t *tr = &inst->tracks[u->t];
-    const int sc = CLIP_HID0 + u->src_row;
+    const int sc = u->sc;
     const drum_clip_t *sdc = tr->drum_clips[sc];
     const int first = ur_next_dlane(sdc, 0);
     if (first >= DRUM_LANES) { ur_abandon(inst, u->mode == UR_PRINT ? SONG_JOB_OK : SONG_JOB_EMPTY); return 1; }
@@ -763,18 +766,22 @@ static int song_unroll_run(seq8_instance_t *inst, const song_job_t *j) {
         memset(u, 0, sizeof *u);
         u->busy = 1;
         u->mode = j->kind == SONG_JOB_PRINT ? UR_PRINT : UR_UNROLL;
-        u->t = j->t; u->src_row = (uint8_t)(j->src - CLIP_HID0);
+        u->t = j->t; u->sc = j->src;
+        u->src_row = j->src >= CLIP_HID0 ? (uint8_t)(j->src - CLIP_HID0) : SONG_RG_NONE;
         u->start = j->start; u->len = j->len; u->off = j->off; u->rloop = 1;
+        /* a unique edit's copy: any source (a Session slot too), into the row
+         * the edit holds for it; it asks nothing of the regions */
+        if (j->kind == SONG_JOB_UQB) { u->uq = 1; u->urow = j->row; }
         /* a print follows its region by row: the row is held while it works,
          * so a row let go (its region deleted) is not given to another region
          * under it */
         if (u->mode == UR_PRINT) s->hold[u->t] |= 1ull << u->src_row;
     }
     seq8_track_t *tr = &inst->tracks[u->t];
-    const int sc = CLIP_HID0 + u->src_row;
+    const int sc = u->sc;
     if (u->drum && !tr->drum_clips[sc]) { ur_abandon(inst, SONG_JOB_EMPTY); return 1; }
     const clip_t *src = u->drum ? &dl_r(tr->drum_clips[sc], u->lane)->clip : &tr->clips[sc];
-    if (u->phase != UR_SETUP && ((u->phase != UR_LSETUP && (ur_region(s, u) < 0 || !ur_src_same(u, src)))
+    if (u->phase != UR_SETUP && ((u->phase != UR_LSETUP && ((!u->uq && ur_region(s, u) < 0) || !ur_src_same(u, src)))
                                  || (u->drum && ur_drum_sig(tr->drum_clips[sc]) != u->dsig))) {
         /* a print follows its region and its row through an edit; an Unroll
          * was asked of the region as it was */
@@ -791,7 +798,7 @@ static int song_unroll_run(seq8_instance_t *inst, const song_job_t *j) {
             if (i < 0) { ur_abandon(inst, SONG_JOB_OK); return 1; }   /* its region is gone: nothing to print */
             const song_rg_t *r = &s->rg[u->t][i];
             u->start = r->start; u->len = r->len; u->off = r->off; u->rloop = r->loop;
-        } else if (ur_region(s, u) < 0) { ur_abandon(inst, SONG_JOB_EMPTY); return 1; }
+        } else if (!u->uq && ur_region(s, u) < 0) { ur_abandon(inst, SONG_JOB_EMPTY); return 1; }
         if (tr->pad_mode == PAD_MODE_DRUM) {
             u->drum = 1;
             if (!tr->drum_clips[sc]) { ur_abandon(inst, SONG_JOB_EMPTY); return 1; }
@@ -900,6 +907,13 @@ static int song_unroll_run(seq8_instance_t *inst, const song_job_t *j) {
             if (u->cap > CLIP_CAP_MAX) { ur_abandon(inst, SONG_JOB_NOTES); return 1; }
         }
         /* a row of its own, held while it is built (a drum region: once) */
+        if (!u->dst_set && u->uq) {
+            /* a unique edit's copy: the row it holds (locked by the feeder) */
+            if (!((__atomic_load_n(&inst->hid_locked, __ATOMIC_ACQUIRE) >> u->urow) & 1u)) return 0;
+            hid_row_ensure(inst, u->urow);
+            song_row_release(inst, u->t, u->urow);
+            u->dst_row = u->urow; u->dst_set = 1;
+        }
         if (!u->dst_set) {
             /* every row of the track in use (regions + rows jobs hold): none
              * will come, so it ends rather than block the queue */
@@ -1107,6 +1121,15 @@ static int song_unroll_run(seq8_instance_t *inst, const song_job_t *j) {
     }
     /* fall through */
     case UR_SWAP: {
+        if (u->uq) {
+            /* built: left in its held row for the edit's swap, which says
+             * where the region now starts in it (offn) */
+            s->uq.built |= (uint8_t)(1u << u->t);
+            s->uq.off[u->t] = u->offn;
+            s->uq.loop[u->t] = 0;
+            memset(u, 0, sizeof *u);
+            return 1;
+        }
         const int i = ur_region(s, u);
         if (i < 0) { ur_abandon(inst, SONG_JOB_EMPTY); return 1; }
         const int old = u->src_row;

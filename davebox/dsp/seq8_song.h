@@ -101,7 +101,9 @@ typedef struct {
 enum { SONG_JOB_PLACE = 0, SONG_JOB_FILL = 1, SONG_JOB_DONE = 2,
        SONG_JOB_UNROLL = 3,               /* a looping region written out (seq8_unroll.c; its state is song_t.ur) */
        SONG_JOB_PRINT = 4,                /* a placed region's Iter and direction printed (seq8_unroll.c) */
-       SONG_JOB_FLATTEN = 5 };            /* a track's regions made one (seq8_flatten.c; its state is song_t.fl) */
+       SONG_JOB_FLATTEN = 5,              /* a track's regions made one (seq8_flatten.c; its state is song_t.fl) */
+       SONG_JOB_UQB = 6,                  /* a unique copy built into a held row: no region changes (song_t.uq) */
+       SONG_JOB_UQS = 7 };                /* the unique edit those copies were for, applied at once (song_t.uq) */
 typedef struct {
     uint8_t  t, src, loop, kind;   /* src: the clip slot copied */
     uint32_t start, len, off;
@@ -109,6 +111,8 @@ typedef struct {
     uint32_t cost;                 /* bytes of the song's budget promised to its copy (song_t.promised) */
     uint8_t  orig;                 /* src was a row still waiting for its own copy (a split's right half):
                                     * src reads what that copy reads until it is made, then this again */
+    uint8_t  quiet;                /* part of a unique edit: its end is not an answer (the edit answers once) */
+    uint8_t  eloop;                /* UQB copying (loop 1): the loop the copy's entry plays with */
 } song_job_t;
 
 /* The Unroll or print at the head of the queue (seq8_unroll.c): the region it
@@ -148,6 +152,10 @@ typedef struct {
     uint8_t  lstp, lrok;
     uint8_t  wi;                          /* Flatten writing the region's effects in: each note through fl_wi_note */
     uint8_t  flc, rcross;                 /* Flatten counting with effects live: a ratchet's hits past the region's end */
+    /* the source clip (a hidden row, or a linked region's Session slot), and
+     * a unique edit's copy: built into row urow, held, and left there for the
+     * edit's own swap (no region is read or changed) */
+    uint8_t  sc, uq, urow;
 } song_unroll_t;
 
 /* Flatten (seq8_flatten.c): one track's regions written into one fresh row,
@@ -181,6 +189,26 @@ typedef struct {
     uint32_t hn, hi, he;                    /* the sort: notes, build index, end */
     uint32_t p2, tk, rend, made, fcap;      /* the walk: the next note, the tick, the region's end; notes made; their row's size */
 } song_flat_t;
+
+/* A unique edit (seq8_song.c, "unique regions"): Make unique, Split, a
+ * paste that copies a unique region, a clip assigned into a unique region.
+ * Its copies are built first, one job per track, into rows held for it, while
+ * the song plays on as it was; then one job applies the whole edit at once
+ * (song_uq_swap) — or, when any copy failed or the region changed meanwhile,
+ * lets every row go and changes nothing. One at a time. Runtime only. */
+enum { SONG_UQ_NONE = 0, SONG_UQ_MAKE, SONG_UQ_SPLIT, SONG_UQ_ASSIGN, SONG_UQ_PASTE };
+#define SONG_UQ_MAX         64     /* unique regions: each takes one hidden row index */
+typedef struct {
+    uint8_t  op, err, id;
+    uint8_t  want, built;              /* tracks a copy is built for; built so far */
+    uint8_t  mode, cut;                /* paste: 0 overwrite, 1 extend; the source goes */
+    uint8_t  row[SONG_TRACKS];         /* each track's copy's row (one index, but for an assign over a copy) */
+    uint8_t  lnk[SONG_TRACKS];         /* the entry each copy came from, as it was: link slot + 1, or 0 */
+    uint8_t  srow[SONG_TRACKS];        /*   ...its row (a copy) */
+    uint8_t  loop[SONG_TRACKS];        /* each built copy's entry: its loop */
+    uint32_t off[SONG_TRACKS];         /*   ...and offset */
+    uint32_t start, len, at;           /* the region as asked; split: the cut; paste: the destination */
+} song_uq_t;
 
 typedef struct {
     /* saved */
@@ -244,6 +272,11 @@ typedef struct {
     song_unroll_t  ur;
     song_flat_t    fl;
     uint8_t        fl_err;                        /* Flatten Song: the worst of its tracks' answers so far */
+    song_uq_t      uq;                            /* the unique edit under way (op 0: none) */
+    uint8_t        wide;                          /* a song-wide edit is under way: the copies its splits queue
+                                                   * are not answers (it answers itself, once) */
+    uint8_t        split_row;                     /* a song-wide split of a unique region: the row index + 1
+                                                   * every track's second half takes (0: each its own) */
     /* region copies */
     song_job_t     job[SONG_JOBS];
     uint8_t        job_head, job_tail;
@@ -257,7 +290,9 @@ enum { SONG_JOB_OK = 0, SONG_JOB_FULL, SONG_JOB_ROWS, SONG_JOB_QUEUE, SONG_JOB_E
        SONG_JOB_NOTES,                     /* Unroll: more notes or points than a region holds */
        SONG_JOB_LONG,                      /* printed, but its pattern was longer than a print holds: cut */
        SONG_JOB_DIFFERS,                   /* Flatten: the regions differ in what cannot be written in (Program, Conductor) */
-       SONG_JOB_LINKED };                  /* an edit that would copy or write a linked region (not yet supported) */
+       SONG_JOB_LINKED,                    /* an edit that would copy or write a linked region (not yet supported) */
+       SONG_JOB_MOVED,                     /* a unique edit's region changed while its copies were built */
+       SONG_JOB_UFULL };                   /* SONG_UQ_MAX unique regions already */
 
 /* The hidden rows any track's regions use, one bit per row. */
 static inline uint64_t song_hid_mask(const song_t *s) {

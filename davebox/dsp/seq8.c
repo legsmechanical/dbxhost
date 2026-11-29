@@ -3433,6 +3433,9 @@ static void hid_pool_refill(seq8_instance_t *inst) {
     /* rows a job holds (a placement being built, a source kept for a copy)
      * are not spare: counting them as spare starved the jobs of rows */
     for (int t = 0; t < SONG_TRACKS; t++) owned |= __atomic_load_n(&inst->song.hold[t], __ATOMIC_RELAXED);
+    /* a row held for a unique edit's copies before it was locked: locked now */
+    for (h = 0; h < SONG_ROWS; h++)
+        if (((owned & ~locked) >> h) & 1u) { hid_row_lock(inst, h); locked |= 1ull << h; }
     for (h = 0; h < SONG_ROWS; h++)
         if (((locked & ~owned) >> h) & 1u) spare++;
     for (h = 0; h < SONG_ROWS && spare < HID_SPARE_ROWS; h++) {

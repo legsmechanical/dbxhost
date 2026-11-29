@@ -659,7 +659,7 @@ static int fl_region_setup(seq8_instance_t *inst, int i, int notes) {
     const clip_t *src = notes ? fl_usrc(inst, i) : &tr->clips[sc];
     if (!src) return 0;                           /* this region has no lane of the note */
     memset(u, 0, sizeof *u);
-    u->t = f->t; u->src_row = (uint8_t)(sc - CLIP_HID0);
+    u->t = f->t; u->src_row = (uint8_t)(sc - CLIP_HID0); u->sc = (uint8_t)sc;
     if (!notes && f->drum) {                      /* drum automation reads the drum window off the master clock */
         uint32_t wt;
         u->drum = 1;
