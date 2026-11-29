@@ -125,9 +125,10 @@ static int sp_track_clip(sp_ctx_t *cx) {
             int is_drum = (tr->pad_mode == PAD_MODE_DRUM);
 
             if (is_drum) {
-                if (!tr->drum_clips[cidx]) drum_clips_alloc(inst, tr);
+                /* (a drum clip from the ring, never allocated here; the ring
+                 * empty, the import is not taken) */
+                if (!drum_clip_ensure(inst, tr, cidx)) return 1;
                 drum_clip_t *dc = tr->drum_clips[cidx];
-                if (!dc) return 1;
                 undo_begin_drum_clip(inst, tidx, cidx);
                 if (is_active) silence_track_notes_v2(inst, tr);
                 int l;

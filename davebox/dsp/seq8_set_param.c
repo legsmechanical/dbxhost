@@ -884,7 +884,10 @@ static int capture_commit_take(seq8_instance_t *inst, int tidx, int clip) {
                          + inst->master_tick_in_step;
         /* Drum captures are undoable too: snapshot AFTER the alloc, because
          * undo_begin_drum_clip returns early on a clip that does not exist. */
-        if (is_drum && !tr->drum_clips[clip]) drum_clips_alloc(inst, tr);
+        /* (a drum clip from the ring, never allocated here; the ring empty,
+         * the take is not committed — nothing written, as a press that found
+         * nothing) */
+        if (is_drum && !drum_clip_ensure(inst, tr, clip)) return 0;
         if (is_drum) undo_begin_drum_clip(inst, tidx, clip);
         else         undo_begin_single(inst, tidx, clip);
 
@@ -1044,7 +1047,7 @@ static int capture_commit_take(seq8_instance_t *inst, int tidx, int clip) {
     inst->cap_take_span    = (last_frame > first_frame) ? (last_frame - first_frame) : 1;
     inst->cap_take_is_drum = (uint8_t)is_drum;
 
-    if (is_drum && !tr->drum_clips[clip]) drum_clips_alloc(inst, tr);
+    if (is_drum && !drum_clip_ensure(inst, tr, clip)) return 0;   /* (from the ring; empty: not committed) */
     if (is_drum) undo_begin_drum_clip(inst, tidx, clip);
     else         undo_begin_single(inst, tidx, clip);
 

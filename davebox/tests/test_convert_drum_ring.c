@@ -5,7 +5,10 @@
  * ring drained the conversion waits — tN_convert_ready says 0 — and runs once
  * the feeder fills it again. And Undo after a track holding a clip longer
  * than 16 bars was made Audio fails safe: it restores nothing of that clip,
- * leaks nothing, frees nothing twice. */
+ * leaks nothing, frees nothing twice. And the safety nets for a drum track's
+ * slot with no drum clip — a Capture committed stopped or playing, a clip
+ * import, a Live Merge placed — take one from the ring too; with the ring
+ * drained the write is not taken (nothing written, nothing allocated). */
 #include "song_test_util.h"
 
 #define ST(n) ((uint32_t)(n) * TICKS_PER_STEP)
@@ -137,7 +140,64 @@ int main(void) {
         bytes_ok(I, "after Redo");
     }
 
+    /* ---- the safety nets, a slot with no drum clip, the ring drained ---- */
+    {
+        static drum_clip_t *kept[DC_RING];
+        int nk = 0;
+        seq8_track_t *tr = &I->tracks[3];                 /* a drum track (the lane write above) */
+        HX_ASSERT(tr->pad_mode == PAD_MODE_DRUM, "setup: track 3 drum");
+        drum_clip_t *had[4];
+        const int slot[4] = { 4, 5, 6, 7 };              /* capture stopped, capture playing, import, merge */
+        for (int i = 0; i < 4; i++) { had[i] = tr->drum_clips[slot[i]]; tr->drum_clips[slot[i]] = NULL; }
+        for (int round = 0; round < 2; round++) {         /* 0: the ring drained; 1: filled again */
+            if (!round) { I->lane_pump_inline = 0; for (drum_clip_t *dc; (dc = dc_ring_take(I)); ) kept[nk++] = dc; }
+            else { I->lane_pump_inline = 1; hx_render(h, 2); }
+            const int n0 = g_dc_new_calls;
+            char k[48], v[16];
+            /* a Capture committed, stopped */
+            live_note_on(I, tr, 60, 100); hx_render(h, 20); live_note_off(I, tr, 60); hx_render(h, 20);
+            snprintf(v, sizeof v, "%d", slot[0]);
+            if (!round) { const int nn = g_dc_new_calls; hx_set_param(h, "t3_capture_commit", v); HX_ASSERT(g_dc_new_calls == nn, "capture: allocated"); }
+            else hx_set_param(h, "t3_capture_commit", v);
+            HX_ASSERT(round ? tr->drum_clips[slot[0]] && hits(I, 3, slot[0], 0) == 1 : !tr->drum_clips[slot[0]],
+                      round ? "capture, stopped: the ring filled, not taken" : "capture, stopped: taken with the ring empty");
+            HX_ASSERT(I->cap_count == 0, "capture: the ring of played notes not consumed");
+            hx_set_param(h, "transport", "stop");
+            for (int i = 0; i < 64; i++) hx_render(h, 1);
+            /* a Capture committed while playing */
+            hx_set_param(h, "transport", "play");
+            hx_render(h, 30);
+            live_note_on(I, tr, 61, 100); hx_render(h, 10); live_note_off(I, tr, 61); hx_render(h, 4);
+            snprintf(v, sizeof v, "%d", slot[1]);
+            hx_set_param(h, "t3_capture_commit", v);
+            HX_ASSERT(round ? tr->drum_clips[slot[1]] != NULL : !tr->drum_clips[slot[1]],
+                      round ? "capture, playing: the ring filled, not taken" : "capture, playing: taken with the ring empty");
+            hx_set_param(h, "transport", "stop");
+            for (int i = 0; i < 64; i++) hx_render(h, 1);
+            /* a clip import */
+            snprintf(k, sizeof k, "t3_c%d_import", slot[2]);
+            hx_set_param(h, k, "0 1 16|a 0 36 100 24");
+            HX_ASSERT(round ? tr->drum_clips[slot[2]] != NULL : !tr->drum_clips[slot[2]],
+                      round ? "import: the ring filled, not taken" : "import: taken with the ring empty");
+            /* a Live Merge placed */
+            I->merge_state = MERGE_STATE_CAPTURED;
+            I->merge_tps = 24; I->merge_end_abs = 24 * 16;
+            I->merge_pending_count[3] = 1;
+            I->merge_pending[3][0].pitch = (uint8_t)DRUM_BASE_NOTE;
+            I->merge_pending[3][0].tick_at_on = 0; I->merge_pending[3][0].vel = 100; I->merge_pending[3][0].gate = 12;
+            snprintf(v, sizeof v, "%d", slot[3]);
+            hx_set_param(h, "merge_place_row", v);
+            HX_ASSERT(round ? tr->drum_clips[slot[3]] && hits(I, 3, slot[3], 0) == 1 : !tr->drum_clips[slot[3]],
+                      round ? "merge: the ring filled, not placed" : "merge: placed with the ring empty");
+            HX_ASSERT(I->merge_state == MERGE_STATE_IDLE && I->merge_pending_count[3] == 0, "merge: not settled");
+            if (!round) HX_ASSERT(g_dc_new_calls == n0, "a safety net allocated with the ring empty");
+        }
+        for (int i = 0; i < nk; i++) free(kept[i]);
+        for (int i = 0; i < 4; i++) free(had[i]);
+        free_stack_ok(I, "the safety nets");
+    }
+
     hx_destroy(h);
-    printf("PASS: drum clips from the ring: no allocation converting; a drained ring waits; Undo of a long clip fails safe\n");
+    printf("PASS: drum clips from the ring: no allocation converting; a drained ring waits; Undo of a long clip fails safe; the safety nets\n");
     return 0;
 }

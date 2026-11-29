@@ -4105,6 +4105,17 @@ static int drum_clips_take(seq8_instance_t *inst, seq8_track_t *tr) {
     return 1;
 }
 
+/* SPI thread: clip c of drum track tr has its drum clip — taken from the ring
+ * if it had none (never allocated here). 0 = the ring is empty: the caller
+ * does not take the write. */
+static int drum_clip_ensure(seq8_instance_t *inst, seq8_track_t *tr, int c) {
+    if (tr->drum_clips[c]) return 1;
+    drum_clip_t *dc = dc_ring_take(inst);
+    if (!dc) return 0;
+    __atomic_store_n(&tr->drum_clips[c], dc, __ATOMIC_RELEASE);
+    return 1;
+}
+
 /* destroy_instance ONLY. Everywhere else use drum_clips_reset(inst, ): the remote-UI
  * snapshot (get_param "state") may be serialized on a host worker thread
  * concurrently with set_param (remote_snapshot_rt_safe contract), so instance
@@ -4733,12 +4744,12 @@ static void merge_place(seq8_instance_t *inst, int row) {
         int is_drum = tr->pad_mode == PAD_MODE_DRUM;
         if (tr->fx_post && !inst->print_state) inst->merge_post_mask |= (uint8_t)(1u << t);
         if (is_drum) {
-            /* Empty slot — every path that makes a track DRUM allocates all
-             * slots (drum_clips_alloc), and a drum clip copy refuses an empty
-             * side, so NULL here means a failed allocation (verified
-             * 2026-10-04). Retry before touching lanes. */
-            if (!tr->drum_clips[row]) drum_clips_alloc(inst, tr);
-            if (!tr->drum_clips[row]) { inst->merge_pending_count[t] = 0; continue; }
+            /* Empty slot — every path that makes a track DRUM gives every slot
+             * a drum clip, and a drum clip copy refuses an empty side, so NULL
+             * here is a slot that never got one. One from the ring (the audio
+             * thread allocates none); the ring empty, this track's merge is
+             * not placed. */
+            if (!drum_clip_ensure(inst, tr, row)) { inst->merge_pending_count[t] = 0; continue; }
             /* Wipe lanes for this row, then size + fill from pending pitches. */
             int l;
             drum_clip_t *mdc = tr->drum_clips[row];
