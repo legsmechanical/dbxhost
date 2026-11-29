@@ -370,6 +370,42 @@ int main(void) {
         hx_destroy(k);
     }
 
+    /* ---- a row released while its track converts: a copy out of it waits
+     * for the conversion (never made of a half-converted clip) ---- */
+    {
+        hx_t *k = hx_create(NULL);
+        seq8_instance_t *J = (seq8_instance_t *)k->inst;
+        HX_NO_LEAD(k);
+        hx_render(k, 2);
+        for (int c = 0; c < 8; c++) fill(k, 2, c, 256, 8);
+        hx_set_param(k, "song_link", "0 2 0"); hx_set_param(k, "song_link_done", "");
+        hx_set_param(k, "song_len", "0 64");
+        hx_set_param(k, "song_link", "64 2 1"); hx_set_param(k, "song_link_done", "");
+        hx_set_param(k, "song_len", "64 64");
+        hx_set_param(k, "song_unique", "0");
+        for (int b = 0; b < 4000 && (J->song.ur.busy || J->song.job_head != J->song.job_tail); b++) hx_render(k, 1);
+        hx_set_param(k, "song_unique", "64");
+        for (int b = 0; b < 4000 && (J->song.ur.busy || J->song.job_head != J->song.job_tail); b++) hx_render(k, 1);
+        const uint64_t rows = song_track_rows(&J->song, 2);
+        HX_ASSERT(__builtin_popcountll(rows) == 2, "setup: two unique rows");
+        const int r1 = __builtin_ctzll(rows);
+        hx_set_param(k, "t2_convert_prep", "drum");
+        HX_ASSERT(wait_ready(k, 2) == 1, "setup: ready");
+        hx_set_param(k, "t2_convert_to_drum", "1");
+        for (int b = 0; b < 4000 && J->cv[2].run && J->cv[2].below <= CLIP_HID0 + r1; b++) hx_render(k, 1);
+        HX_ASSERT(J->cv[2].run && J->cv[2].below > CLIP_HID0 + r1, "setup: the first row converted, the run not done");
+        const int h2 = song_free_row(J, 2, 0);
+        HX_ASSERT(h2 >= 0, "setup: a free row");
+        hid_row_ensure(J, h2);
+        HX_ASSERT(song_fill_push(J, 2, CLIP_HID0 + r1, h2), "setup: a copy out of the row, queued");
+        song_row_release(J, 2, r1);                         /* the row goes while the track converts */
+        conv_wait(k, 2);
+        for (int b = 0; b < 4000 && (J->song.ur.busy || J->song.job_head != J->song.job_tail); b++) hx_render(k, 1);
+        { char m[96]; snprintf(m, sizeof m, "the copy out of the released row: %d hits, %d notes", hits(J, 2, CLIP_HID0 + h2), notes(&J->tracks[2].clips[CLIP_HID0 + h2]));
+          HX_ASSERT(hits(J, 2, CLIP_HID0 + h2) == 128 && !notes(&J->tracks[2].clips[CLIP_HID0 + h2]), m); }
+        hx_destroy(k);
+    }
+
     /* ---- one clip at full capacity: sliced, no block past its work ---- */
     {
         hx_t *k = hx_create(NULL);
