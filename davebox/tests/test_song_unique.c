@@ -528,6 +528,28 @@ int main(void) {
         hx_set_param(h, "song_len", "0 24");
         { const seg_t sg[] = { { 0, 16, 0 }, { 0, 8, 16 } }; expect_map(h, sg, 2, 24, "the insert's first part made longer"); }
     }
+    {   /* playing in its first part when an insert cuts it: on its own copy at once */
+        int checked = 0;
+        for (int tryk = 0; tryk < 6 && !checked; tryk++) {
+            make_u(h);
+            song_play_from(h, 0);
+            song_run_to(h, ST(3) + (uint32_t)tryk * 5);
+            hx_set_param(h, "song_ins", "-1 16 8");
+            for (int k = 0; k < 8000 && s->uq.op; k++) {
+                const uint32_t step = song_now(h) / TICKS_PER_STEP;
+                hx_render(h, 1);
+                if (!s->uq.op && song_now(h) / TICKS_PER_STEP == step) {
+                    HX_ASSERT(I->tracks[1].active_clip == CLIP_HID0 + ent(I, 1, 0)->row && s->cur_row[1] == ent(I, 1, 0)->row
+                              && !(s->replace & 2u), "playing in the cut region's first part: not on its copy at once");
+                    checked = 1;
+                }
+                if (s->uq.op && k > 200) usleep(200);
+            }
+            hx_set_param(h, "transport", "stop");
+            for (int i = 0; i < 64; i++) hx_render(h, 1);
+        }
+        HX_ASSERT(checked, "setup: never saw the swap inside a step");
+    }
     {   /* a remove across it: the parts meet */
         make_u(h);
         hx_set_param(h, "song_rm", "-1 16 8");
