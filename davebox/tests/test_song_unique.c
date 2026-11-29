@@ -27,7 +27,11 @@
 
 static void wait_jobs(hx_t *h) {
     seq8_instance_t *inst = (seq8_instance_t *)h->inst;
-    for (int k = 0; k < 8000 && (inst->song.ur.busy || inst->song.job_head != inst->song.job_tail); k++) hx_render(h, 1);
+    /* (an Audio track's copy waits for its sample's load: the loader thread, given time) */
+    for (int k = 0; k < 8000 && (inst->song.ur.busy || inst->song.job_head != inst->song.job_tail); k++) {
+        hx_render(h, 1);
+        if (k > 200) usleep(200);
+    }
     HX_ASSERT(!inst->song.ur.busy && inst->song.job_head == inst->song.job_tail, "the jobs never finished");
 }
 static void key(hx_t *h, const char *k, const char *fmt, int a, int b, int c, int d) {
@@ -443,10 +447,11 @@ int main(void) {
         expect_sr(I, 0, 48, 1, "made unique while playing");
         HX_ASSERT(s->sr[sr_at(I, 0)].tracks & 0x60, "setup: the arp and Audio tracks are in it");
     }
-    /* ...and the tracks are on their copies from the swap on, not at the region's end */
+    /* ...and the tracks are on their copies from the swap on, not at the region's end
+     * (tracks 1-3: an Audio copy waits for its sample's load, a thread) */
     {
         hx_set_param(h, "song_clear", "");
-        hx_set_param(h, "song_link_row", "0 0"); hx_set_param(h, "song_link_done", "");
+        link1(h, 0, 1, 0); link1(h, 0, 2, 0); link1(h, 0, 3, 0);
         hx_set_param(h, "song_len", "0 48");
         link1(h, 48, 7, 2);
         song_play_from(h, 0);
@@ -820,7 +825,7 @@ int main(void) {
      * finer steps, keeps its hits' own length (a ratchet's ignores GATE) */
     {
         hx_set_param(h, "song_clear", "");
-        hx_set_param(h, "t4_c2_pfx_set", "gate_time 50");
+        I->tracks[4].clips[2].pfx_params.gate_time = 50;
         g_offs = 1;
         link1(h, 0, 4, 2);
         hx_set_param(h, "song_len", "0 14");
@@ -834,7 +839,12 @@ int main(void) {
         for (int i = 0; i < g_bn; i++) if ((g_b[i].note & 127) == 52) g_b[nb++] = g_b[i];
         g_an = na; g_bn = nb;
         same("a ratchet of 4 at a finer step, under GATE 50");
-        hx_set_param(h, "t4_c2_pfx_set", "gate_time 100");
+        {
+            int short_off = 0;      /* control: GATE reaches the clip (a plain note's off comes early) */
+            for (int i = 0; i < g_an; i++) short_off += g_a[i].note == 52 + 128;
+            HX_ASSERT(short_off == 4, "setup: the ratchet's hits");
+        }
+        I->tracks[4].clips[2].pfx_params.gate_time = 100;
         g_offs = 0;
     }
 
