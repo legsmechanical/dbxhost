@@ -71,7 +71,7 @@ static void expect_sr(seq8_instance_t *I, uint32_t start, uint32_t len, int uniq
 
 /* ---- playback: note-ons (and program changes) on master ticks ----------- */
 typedef struct { uint32_t tick; uint8_t note; } on_t;
-static int g_pc, g_seen, g_held[16][128];
+static int g_pc, g_seen, g_held[16][128], g_offs;   /* g_offs: note-offs recorded too (note + 128) */
 static void drain(on_t *out, int *n, uint32_t tick) {
     for (; g_seen < hx_stub_event_count(); g_seen++) {
         const hx_midi_event *e = hx_stub_event(g_seen);
@@ -81,7 +81,10 @@ static void drain(on_t *out, int *n, uint32_t tick) {
         if (st == 0x90 && e->bytes[3] > 0) {
             g_held[ch][nn]++;
             if (*n < 2048) { out[*n].tick = tick; out[*n].note = e->bytes[2]; (*n)++; }
-        } else if ((st == 0x80 || st == 0x90) && g_held[ch][nn] > 0) g_held[ch][nn]--;
+        } else if ((st == 0x80 || st == 0x90) && g_held[ch][nn] > 0) {
+            g_held[ch][nn]--;
+            if (g_offs && *n < 2048) { out[*n].tick = tick; out[*n].note = (uint8_t)(nn + 128); (*n)++; }
+        }
     }
 }
 /* Play from step 0 to step `end`; a key k = v sent when the clock reaches
@@ -109,21 +112,33 @@ static void take_at(hx_t *h, uint32_t end, on_t *out, int *n, int64_t at, const 
 static void take(hx_t *h, uint32_t end, on_t *out, int *n, int at, const char *k, const char *v) {
     take_at(h, end, out, n, at < 0 ? -1 : (int64_t)ST(at) + 7, k, v);
 }
-/* b must be a, then a again `by` ticks later */
-static void repeats(const on_t *a, int an, const on_t *b, int bn, uint32_t by, const char *what) {
+/* b must be a, then a again `by` ticks later (in any order within a tick) */
+static int on_cmp(const void *x, const void *y);
+static void repeats(const on_t *a, int an, on_t *b, int bn, uint32_t by, const char *what) {
+    static on_t want[4096];
     char m[200];
     snprintf(m, sizeof m, "%s: %d note-ons, want %d", what, bn, 2 * an);
-    HX_ASSERT(bn == 2 * an && an > 0, m);
+    HX_ASSERT(bn == 2 * an && an > 0 && bn <= 4096, m);
+    for (int i = 0; i < bn; i++) { want[i] = a[i % an]; if (i >= an) want[i].tick += by; }
+    qsort(want, (size_t)bn, sizeof want[0], on_cmp);
+    qsort(b, (size_t)bn, sizeof b[0], on_cmp);
     for (int i = 0; i < bn; i++) {
-        const on_t want = { a[i % an].tick + (i >= an ? by : 0), a[i % an].note };
-        snprintf(m, sizeof m, "%s: note-on %d is %u@%u, want %u@%u", what, i, b[i].note, b[i].tick, want.note, want.tick);
-        HX_ASSERT(b[i].tick == want.tick && b[i].note == want.note, m);
+        snprintf(m, sizeof m, "%s: note-on %d is %u@%u, want %u@%u", what, i, b[i].note, b[i].tick, want[i].note, want[i].tick);
+        HX_ASSERT(b[i].tick == want[i].tick && b[i].note == want[i].note, m);
     }
 }
 static on_t g_a[2048], g_b[2048];
 static int g_an, g_bn;
+/* within one tick the order is not heard (a ratchet's hit and a note on
+ * the same tick go out in either order): compared by tick, then note */
+static int on_cmp(const void *x, const void *y) {
+    const on_t *a = x, *b = y;
+    return a->tick != b->tick ? (a->tick < b->tick ? -1 : 1) : (int)a->note - (int)b->note;
+}
 static void same(const char *what) {
     char m[256];
+    qsort(g_a, (size_t)g_an, sizeof g_a[0], on_cmp);
+    qsort(g_b, (size_t)g_bn, sizeof g_b[0], on_cmp);
     for (int i = 0; i < g_an && i < g_bn; i++)
         if (g_a[i].tick != g_b[i].tick || g_a[i].note != g_b[i].note) {
             snprintf(m, sizeof m, "%s: note-on %d is %u@%u, was %u@%u", what, i, g_b[i].note, g_b[i].tick, g_a[i].note, g_a[i].tick);
@@ -131,6 +146,42 @@ static void same(const char *what) {
         }
     snprintf(m, sizeof m, "%s: %d note-ons, was %d", what, g_bn, g_an);
     HX_ASSERT(g_an == g_bn && g_an > 0, m);
+}
+
+/* U's 48 steps as heard (g_a, sorted, notes 40 and 72 — other regions'
+ * — left out), laid out by segments: [from, to) of U played at dst. The song
+ * played to `end`, its notes but 40 and 72, must be exactly that. */
+typedef struct { uint32_t from, to, dst; } seg_t;
+static void expect_map(hx_t *h, const seg_t *sg, int ns, uint32_t end, const char *what) {
+    static on_t want[4096];
+    int nw = 0, nb = 0;
+    char m[200];
+    for (int k = 0; k < ns; k++)
+        for (int i = 0; i < g_an; i++) {
+            if (g_a[i].note == 40 || g_a[i].note == 72) continue;
+            if (g_a[i].tick < ST(sg[k].from) || g_a[i].tick >= ST(sg[k].to)) continue;
+            want[nw] = g_a[i]; want[nw].tick = g_a[i].tick - ST(sg[k].from) + ST(sg[k].dst); nw++;
+        }
+    take(h, end, g_b, &g_bn, -1, NULL, NULL);
+    for (int i = 0; i < g_bn; i++) if (g_b[i].note != 40 && g_b[i].note != 72) g_b[nb++] = g_b[i];
+    qsort(want, (size_t)nw, sizeof want[0], on_cmp);
+    qsort(g_b, (size_t)nb, sizeof g_b[0], on_cmp);
+    for (int i = 0; i < nw && i < nb; i++) {
+        snprintf(m, sizeof m, "%s: note-on %d is %u@%u, want %u@%u", what, i, g_b[i].note, g_b[i].tick, want[i].note, want[i].tick);
+        HX_ASSERT(g_b[i].tick == want[i].tick && g_b[i].note == want[i].note, m);
+    }
+    snprintf(m, sizeof m, "%s: %d note-ons, want %d", what, nb, nw);
+    HX_ASSERT(nb == nw && nw > 0, m);
+}
+/* U [0,48): Session row 1 on tracks 1-3, made unique; g_a its notes */
+static void make_u(hx_t *h) {
+    hx_set_param(h, "song_clear", "");
+    link1(h, 0, 1, 0); link1(h, 0, 2, 0); link1(h, 0, 3, 0);   /* (not the arp: its pattern starts where its notes do) */
+    hx_set_param(h, "song_len", "0 48");
+    hx_set_param(h, "song_unique", "0");
+    wait_jobs(h);
+    take(h, 48, g_a, &g_an, -1, NULL, NULL);
+    qsort(g_a, (size_t)g_an, sizeof g_a[0], on_cmp);
 }
 
 /* Track 1: notes at steps 0 and 5 (Iter 1:2 on 5), 8 steps long. Track 2: a
@@ -290,6 +341,7 @@ int main(void) {
         hx_set_param(h, "song_clr", "-1 48 64");
         hx_set_param(h, "song_len", "16 64");           /* [16,80): its 32 steps twice */
         take(h, 80, g_b, &g_bn, -1, NULL, NULL);
+        qsort(g_b, (size_t)g_bn, sizeof g_b[0], on_cmp);
         int j = 0;
         for (int i = 0; i < g_bn; i++) if (g_b[i].tick >= ST(48)) {
             HX_ASSERT(j < a2n && g_b[i].tick == a2[j].tick && g_b[i].note == a2[j].note, "the second half, made longer, did not repeat its own notes");
@@ -300,6 +352,7 @@ int main(void) {
         hx_set_param(h, "song_clr", "-1 16 80");
         hx_set_param(h, "song_len", "0 48");
         take(h, 48, g_b, &g_bn, -1, NULL, NULL);
+        qsort(g_b, (size_t)g_bn, sizeof g_b[0], on_cmp);
         int n16 = 0;
         for (int i = 0; i < g_an; i++) n16 += g_a[i].tick < ST(16);
         HX_ASSERT(g_bn == 3 * n16, "the first half, made longer, did not repeat its own 16 steps");
@@ -445,6 +498,74 @@ int main(void) {
         expect_sr(I, 24, 16, 1, "the insert's second half: unique");
         HX_ASSERT(ent(I, 1, 24)->row == ent(I, 2, 24)->row && ent(I, 2, 24)->row == ent(I, 3, 24)->row,
                   "the second half's copies are not in one row index");
+    }
+
+    /* ================= Insert, remove, clear, paste into a unique region: its parts their own ================= */
+    {
+        const uint32_t seq0 = s->job_seq;
+        make_u(h);
+        const uint32_t seq = s->job_seq;
+        (void)seq0;
+        hx_set_param(h, "song_ins", "-1 16 8");
+        HX_ASSERT(s->job_seq == seq && s->uq.op == SONG_UQ_EDIT, "an insert into a unique region did not wait for its parts");
+        wait_jobs(h);
+        HX_ASSERT(s->job_seq == seq + 1 && s->job_err == SONG_JOB_OK, "the insert did not answer once");
+        expect_sr(I, 0, 16, 1, "the insert's first part");
+        expect_sr(I, 24, 32, 1, "the insert's second part");
+        HX_ASSERT(I->tracks[1].clips[CLIP_HID0 + ent(I, 1, 0)->row].length == 16
+                  && I->tracks[1].clips[CLIP_HID0 + ent(I, 1, 24)->row].length == 32, "the parts' copies are not their own spans");
+        HX_ASSERT(ent(I, 1, 24)->row == ent(I, 3, 24)->row && ent(I, 1, 0)->row == ent(I, 3, 0)->row, "a part's copies are not in one row index");
+        HX_ASSERT(!held(I), "rows left held");
+        { const seg_t sg[] = { { 0, 16, 0 }, { 16, 48, 24 } }; expect_map(h, sg, 2, 56, "an insert inside a unique region"); }
+        hx_set_param(h, "song_len", "24 64");            /* the second part, longer: its own 32 twice */
+        { const seg_t sg[] = { { 0, 16, 0 }, { 16, 48, 24 }, { 16, 48, 56 } }; expect_map(h, sg, 3, 88, "the insert's second part made longer"); }
+        hx_set_param(h, "song_len", "0 32");             /* the first part, longer: its own 16 twice (up to the second) */
+        hx_set_param(h, "song_len", "0 24");
+        { const seg_t sg[] = { { 0, 16, 0 }, { 0, 8, 16 } }; expect_map(h, sg, 2, 24, "the insert's first part made longer"); }
+    }
+    {   /* a remove across it: the parts meet */
+        make_u(h);
+        hx_set_param(h, "song_rm", "-1 16 8");
+        wait_jobs(h);
+        HX_ASSERT(s->job_err == SONG_JOB_OK, "the remove");
+        expect_sr(I, 0, 16, 1, "the remove's first part");
+        expect_sr(I, 16, 24, 1, "the remove's second part");
+        HX_ASSERT(I->tracks[1].clips[CLIP_HID0 + ent(I, 1, 16)->row].length == 24, "the remove's second part is not its own span");
+        { const seg_t sg[] = { { 0, 16, 0 }, { 24, 48, 16 } }; expect_map(h, sg, 2, 40, "a remove inside a unique region"); }
+        hx_set_param(h, "song_len", "16 48");
+        { const seg_t sg[] = { { 0, 16, 0 }, { 24, 48, 16 }, { 24, 48, 40 } }; expect_map(h, sg, 3, 64, "the remove's second part made longer"); }
+    }
+    {   /* a clear over its head: what is left is its own */
+        make_u(h);
+        hx_set_param(h, "song_clr", "-1 0 16");
+        wait_jobs(h);
+        HX_ASSERT(s->job_err == SONG_JOB_OK && sr_at(I, 0) < 0, "the clear");
+        expect_sr(I, 16, 32, 1, "what the clear left");
+        HX_ASSERT(I->tracks[1].clips[CLIP_HID0 + ent(I, 1, 16)->row].length == 32 && ent(I, 1, 16)->off == 0, "what the clear left is not its own span");
+        hx_set_param(h, "song_len", "16 64");
+        { const seg_t sg[] = { { 16, 48, 16 }, { 16, 48, 48 } }; expect_map(h, sg, 2, 80, "what the clear left, made longer"); }
+    }
+    {   /* pastes: an Overwrite across it, an Extend inside it (a linked region of track 4) */
+        make_u(h);
+        link1(h, 96, 4, 1);                              /* A [96,112): note 72 */
+        hx_set_param(h, "song_paste", "96 16 0 0");      /* over [16,32) */
+        wait_jobs(h);
+        HX_ASSERT(s->job_err == SONG_JOB_OK, "the overwrite");
+        expect_sr(I, 0, 16, 1, "the overwrite's first part");
+        expect_sr(I, 16, 16, 0, "the paste");
+        expect_sr(I, 32, 16, 1, "the overwrite's second part");
+        HX_ASSERT(I->tracks[1].clips[CLIP_HID0 + ent(I, 1, 32)->row].length == 16, "the overwrite's second part is not its own span");
+        { const seg_t sg[] = { { 0, 16, 0 }, { 32, 48, 32 } }; expect_map(h, sg, 2, 48, "an Overwrite across a unique region"); }
+        make_u(h);
+        link1(h, 96, 4, 1);
+        hx_set_param(h, "song_paste", "96 16 1 1");      /* Extend at 16, the source cut */
+        wait_jobs(h);
+        HX_ASSERT(s->job_err == SONG_JOB_OK, "the extend");
+        expect_sr(I, 0, 16, 1, "the extend's first part");
+        expect_sr(I, 16, 16, 0, "the cut paste");
+        expect_sr(I, 32, 32, 1, "the extend's second part");
+        HX_ASSERT(I->tracks[1].clips[CLIP_HID0 + ent(I, 1, 32)->row].length == 32 && !held(I), "the extend's second part is not its own span");
+        { const seg_t sg[] = { { 0, 16, 0 }, { 16, 48, 32 } }; expect_map(h, sg, 2, 64, "an Extend inside a unique region"); }
     }
 
     /* ================= paste ================= */
@@ -649,8 +770,17 @@ int main(void) {
     song_note(h, 4, 2, 0, 50);
     song_note(h, 4, 2, 1, 52);
     I->tracks[4].clips[2].ticks_per_step = 96;           /* quarter-note steps */
+    song_note(h, 4, 2, 2, 51);
     I->tracks[4].clips[2].length = 3;
     hx_set_param(h, "t4_c2_pfx_set", "quantize 50");
+    /* ratchets of 2, 4 and 3 on those steps, and Len 3/4 of a step: carried
+     * through the finer step the copy is written at, hit for hit, note-off
+     * for note-off */
+    I->tracks[4].clips[2].step_ratchet[0] = 2;
+    I->tracks[4].clips[2].step_ratchet[1] = 4;
+    I->tracks[4].clips[2].step_ratchet[2] = 3;
+    hx_set_param(h, "t4_c2_pfx_set", "note_length_mode 3");
+    g_offs = 1;
     link1(h, 0, 4, 2);
     hx_set_param(h, "song_len", "0 10");                /* 10 steps: not a whole number of its steps */
     link1(h, 32, 7, 2);
@@ -665,6 +795,13 @@ int main(void) {
     }
     take(h, 32, g_b, &g_bn, -1, NULL, NULL);
     same("a coarse clip made unique");
+    {
+        int r = 0;
+        for (int i = 0; i < g_an; i++) r += g_a[i].note == 51;
+        HX_ASSERT(r == 2, "setup: the ratchet of 3 plays two hits before the region ends");
+    }
+    g_offs = 0;
+    take(h, 32, g_a, &g_an, -1, NULL, NULL);            /* (the note-ons alone, for the repeat) */
     hx_set_param(h, "song_clr", "-1 32 48");
     hx_set_param(h, "song_len", "0 20");
     take(h, 20, g_b, &g_bn, -1, NULL, NULL);
@@ -675,6 +812,7 @@ int main(void) {
         for (int i = 0; i < n10; i++) a10[i] = g_a[i];
         repeats(a10, n10, g_b, g_bn, ST(10), "the coarse copy made twice as long");
     }
+
 
     /* ================= a split off a coarse step (half-note clip and lane, cut on a beat) ================= */
     hx_set_param(h, "song_clear", "");
@@ -687,7 +825,10 @@ int main(void) {
     {
         clip_t *lc = &dl_rt(I->tracks[2].drum_clips[0], 6)->clip;
         lc->ticks_per_step = 192; lc->length = 2;
+        lc->step_ratchet[0] = 4;                         /* hits 48 apart: carried through the finer copy */
+        lc->step_ratchet[1] = 3;
     }
+    I->tracks[4].clips[3].step_ratchet[1] = 2;
     link1(h, 0, 4, 3);
     link1(h, 0, 2, 0);
     hx_set_param(h, "song_len", "0 32");

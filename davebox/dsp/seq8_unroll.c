@@ -237,6 +237,30 @@ static uint32_t ur_place(song_unroll_t *u, const clip_t *dst, uint32_t F, int ha
     return best;
 }
 
+/* A ratchet of r on a source step of T ticks plays r hits T/r apart. Written
+ * at a finer step t (a unique copy's, ur_uq_tps) a ratchet would divide t
+ * instead, so its hits are carried as notes: m notes `sp` apart, each a
+ * ratchet of c on its own step when c hits fit one evenly (c >= 2), else
+ * every hit its own note. Same hits, same times. */
+static void ur_rx_plan(uint32_t T, uint32_t t, uint32_t r, uint32_t *m, uint32_t *c, uint32_t *sp) {
+    if ((r * t) % T == 0 && r * t / T >= 2) { *c = r * t / T; *m = T / t; *sp = t; }
+    else { *c = 1; *m = r; *sp = T / r; }
+}
+/* Len (NOTE FX: a multiple of the step) at the finer step: the mode that
+ * is as long there, else none and the length written into each note. */
+static void ur_len(song_unroll_t *u, uint8_t mode) {
+    u->lenm = mode; u->lenb = 0;
+    if (!u->uq || !mode || mode > 8 || u->tps_out == u->tps) return;   /* (a print keeps its own way) */
+    const uint32_t want = ((uint32_t)LEN_TICK_NUM[mode] * u->tps + LEN_TICK_DEN[mode] / 2u) / LEN_TICK_DEN[mode];
+    for (uint8_t m = 1; m <= 8; m++)
+        if (((uint32_t)LEN_TICK_NUM[m] * u->tps_out + LEN_TICK_DEN[m] / 2u) / LEN_TICK_DEN[m] == want) { u->lenm = m; return; }
+    u->lenm = 0;
+    u->lenb = (uint16_t)want;
+}
+static int ur_rx(const song_unroll_t *u, const clip_t *src, uint16_t sidx) {
+    return u->uq && u->tps_out != u->tps && src->step_ratchet[sidx] >= 2;
+}
+
 /* Passes [u->k, ...) until the budget runs out: count the notes (dst NULL) or
  * write them. 1 = every pass done. */
 static int ur_notes(song_unroll_t *u, const clip_t *src, clip_t *dst) {
@@ -265,7 +289,35 @@ static int ur_notes(song_unroll_t *u, const clip_t *src, clip_t *dst) {
                     const uint32_t in = e % u->tps;
                     const uint32_t off = (m && u->aud) ? u->tps - 1u - in : in;   /* the audible tick runs backwards */
                     const int64_t out = base + (int64_t)(oc >> 1) * u->tps + off;
-                    if (out < 0 || out >= (int64_t)u->R) continue;
+                    if (out >= (int64_t)u->R) continue;
+                    if (ur_rx(u, src, sidx)) {
+                        /* a ratchet carried through the finer step
+                         * (ur_rx_plan) — the hits of one fired before the
+                         * copy's start that fall inside it too, as they played */
+                        uint32_t rm, rc, rsp;
+                        ur_rx_plan(u->tps, u->tps_out, src->step_ratchet[sidx], &rm, &rc, &rsp);
+                        if (out < 0 && rc >= 2) {           /* cut into: each hit its own note */
+                            rc = 1; rm = src->step_ratchet[sidx]; rsp = u->tps / rm;
+                        }
+                        for (uint32_t h = 0; h < rm; h++) {
+                            const int64_t o = out + (int64_t)h * rsp;
+                            if (o < 0) continue;
+                            if (o >= (int64_t)u->R) break;          /* (playback stops its hits at the region's end) */
+                            if (!dst) { u->notes++; continue; }
+                            const uint32_t w = ur_place(u, dst, (uint32_t)((int64_t)u->xo + o), 0, 0, 0);
+                            spent += 4u;
+                            if (clip_insert_note(dst, w, rc >= 2 ? n->gate : (uint16_t)rsp, n->pitch, n->vel) < 0) continue;
+                            const uint16_t d = note_step(w, dst->cap, u->tps_out);
+                            if (ur_own[d] >= 2) continue;
+                            ur_own[d] = 2;
+                            dst->step_random[d] = src->step_random[sidx];
+                            dst->step_ratchet[d] = (uint8_t)(rc >= 2 ? rc : 0);
+                            dst->step_xrev[d] = src->step_xrev[sidx]; dst->step_xsemi[d] = src->step_xsemi[sidx];
+                            dst->step_xstart[d] = src->step_xstart[sidx]; dst->step_xlen[d] = src->step_xlen[sidx];
+                        }
+                        continue;
+                    }
+                    if (out < 0) continue;
                     if (!dst) {
                         u->notes += u->wi ? (uint32_t)fl_wi_note(u, src, NULL, (uint32_t)((int64_t)u->xo + out), n, sidx) : 1u;
                         /* Flatten, the ratchet live: a hit past the region's end, where playback stopped */
@@ -279,7 +331,7 @@ static int ur_notes(song_unroll_t *u, const clip_t *src, clip_t *dst) {
                     const uint32_t w = ur_place(u, dst, (uint32_t)F, !(m && u->aud), F - ed + dl, dl);
                     spent += 4u;
                     if (u->wi) { (void)fl_wi_note(u, src, dst, w, n, sidx); continue; }   /* Flatten: its effects written in */
-                    if (clip_insert_note(dst, w, n->gate, n->pitch, n->vel) < 0) continue;
+                    if (clip_insert_note(dst, w, u->lenb ? u->lenb : n->gate, n->pitch, n->vel) < 0) continue;
                     const uint16_t d = note_step(w, dst->cap, u->tps_out);
                     const uint8_t mine = w >= (uint32_t)d * u->tps_out ? 2 : 1;
                     if (ur_own[d] >= mine) continue;   /* the step's settings are a note's on its start, or the first early one's */
@@ -694,6 +746,7 @@ static void ur_lane_setup(song_unroll_t *u, const drum_lane_t *ln) {
         u->tps_out = (uint16_t)ur_uq_tps(u, u->tps);
         if (u->tps_out != u->tps) u->qo = 0;
     }
+    ur_len(u, ln->pfx_params.note_length_mode);
     u->len_out = (u->R + u->tps_out - 1u) / u->tps_out;
     if (u->len_out < 1) u->len_out = 1;
     u->notes = 0;
@@ -905,6 +958,7 @@ static int song_unroll_run(seq8_instance_t *inst, const song_job_t *j) {
             u->qo = (u->aud && u->dir) ? 0 : u->q;
             if (u->tps_out != u->tps) u->qo = 0;   /* (a finer step: quantize in the positions) */
         }
+        ur_len(u, src->pfx_params.note_length_mode);
         u->phase = UR_COUNT;
         return 0;
     }
@@ -972,6 +1026,7 @@ static int song_unroll_run(seq8_instance_t *inst, const song_job_t *j) {
             const drum_lane_t *sl = dl_r(tr->drum_clips[sc], u->lane);
             clip_t *dst = &dl->clip;
             dl->pfx_params = sl->pfx_params;
+            dl->pfx_params.note_length_mode = u->lenm;
             dl->midi_note = sl->midi_note;
             dst->ticks_per_step = u->tps_out;
             dst->length = u->len_out;
@@ -993,6 +1048,7 @@ static int song_unroll_run(seq8_instance_t *inst, const song_job_t *j) {
         }
         /* the clip's settings: what is not its notes travels; it plays forward from its top */
         dst->pfx_params = src->pfx_params;
+        dst->pfx_params.note_length_mode = u->lenm;
         clip_copy_program(dst, src);
         clip_copy_cond_fields(dst, src);
         dst->ticks_per_step = u->tps_out;

@@ -114,6 +114,7 @@ typedef struct {
     uint8_t  quiet;                /* part of a unique edit: its end is not an answer (the edit answers once) */
     uint8_t  eloop;                /* UQB copying (loop 1): the loop the copy's entry plays with */
     uint8_t  role;                 /* UQB: the copy's part in the edit (SONG_UQR_*) */
+    uint8_t  copied;               /* UQB copying: made, its sample (an Audio clip) still loading */
 } song_job_t;
 
 /* The Unroll or print at the head of the queue (seq8_unroll.c): the region it
@@ -157,6 +158,10 @@ typedef struct {
      * a unique edit's copy: built into row urow, held, and left there for the
      * edit's own swap (no region is read or changed) */
     uint8_t  sc, uq, urow, urole;
+    /* written at a finer step: Len (a multiple of the step) given as the
+     * mode that is as long there, or (none is) each note's length written in */
+    uint8_t  lenm;
+    uint16_t lenb;
 } song_unroll_t;
 
 /* Flatten (seq8_flatten.c): one track's regions written into one fresh row,
@@ -197,11 +202,15 @@ typedef struct {
  * the song plays on as it was; then one job applies the whole edit at once
  * (song_uq_swap) — or, when any copy failed or the region changed meanwhile,
  * lets every row go and changes nothing. One at a time. Runtime only. */
-enum { SONG_UQ_NONE = 0, SONG_UQ_MAKE, SONG_UQ_SPLIT, SONG_UQ_ASSIGN, SONG_UQ_PASTE };
+enum { SONG_UQ_NONE = 0, SONG_UQ_MAKE, SONG_UQ_SPLIT, SONG_UQ_ASSIGN, SONG_UQ_PASTE,
+       SONG_UQ_EDIT };             /* an insert, a remove, a clear or a paste cutting into a unique region */
+/* the edit a SONG_UQ_EDIT (or PASTE) runs once the region it cuts is in parts */
+enum { SONG_UQE_NONE = 0, SONG_UQE_CLR, SONG_UQE_INS, SONG_UQE_RM, SONG_UQE_PASTE };
 /* What a copy is for: the edit's copy (a split's second half), a split's
  * first half rewritten to its own span, or a stage the next copy reads (a
  * linked region written out whole, before its second half is taken from it). */
-enum { SONG_UQR_MAIN = 0, SONG_UQR_FIRST = 1, SONG_UQR_STAGE = 2 };
+enum { SONG_UQR_MAIN = 0, SONG_UQR_FIRST = 1, SONG_UQR_STAGE = 2,
+       SONG_UQR_SECOND = 3 };      /* the part after the cut of a region an edit cuts into */
 #define SONG_UQ_MAX         64     /* unique regions: each takes one hidden row index */
 typedef struct {
     uint8_t  op, err, id;
@@ -216,6 +225,14 @@ typedef struct {
     uint8_t  loop[SONG_TRACKS], loop1[SONG_TRACKS];  /* each built copy's entry: its loop */
     uint32_t off[SONG_TRACKS], off1[SONG_TRACKS];    /*   ...and offset */
     uint32_t start, len, at;           /* the region as asked; split: the cut; paste: the destination */
+    /* an edit cutting into a unique region X over [xa, xb) (xa == xb: an
+     * insert): X's parts are written to their own spans first (the part
+     * before xa as FIRST, the part from xb as SECOND), then the edit runs */
+    uint8_t  xid, ekind;
+    uint32_t xstart, xlen, xa, xb;
+    uint8_t  xsrow[SONG_TRACKS];       /* X's rows as they were */
+    uint8_t  row2[SONG_TRACKS], loop2[SONG_TRACKS];
+    uint32_t off2[SONG_TRACKS];
 } song_uq_t;
 
 typedef struct {
