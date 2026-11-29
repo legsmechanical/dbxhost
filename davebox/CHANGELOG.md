@@ -24,7 +24,8 @@ the section into a versioned heading at release time.
   deletes a region, and asks whether to close the gap it leaves. [Copy] + a region's step, then a
   step, pastes it there ([Shift] cuts), asking whether to overwrite or extend when it would land on
   another region. A song holds up to 64 unique regions. Changing a track's type changes its
-  copies in unique regions as it changes its clips. Launching a clip by hand takes only that
+  copies in unique regions as it changes its clips, clips longer than 16 bars
+  included. Launching a clip by hand takes only that
   track off the song; hold [Note/Session] and press [Play] to bring every track back. The song
   saves with the project.
 - **Bigger projects**: a project can now be about 4 MB (was 1 MB) and hold 640 automation lanes

@@ -262,6 +262,31 @@ step('⭐⭐ a track with unique copies converts like any other: the convert key
     assert(w.length === 1 && w[0][0] === 't1_convert_to_conduct', 'the Conductor conversion did not go out: ' + JSON.stringify(w));
 });
 
+step('⭐⭐ a conversion waits for the memory a long clip needs (prep, ready), and a refusal is a card with the track left as it was', () => {
+    rig.writes.length = 0;
+    rig.dsp.t3_convert_ready = '0';
+    S.trackPadMode[3] = 0;
+    S.pendingTrackConvert = { t: 3, toDrum: true };
+    tick(2);
+    let w = rig.writes.filter(([k]) => /^t3_convert/.test(k)).map(([k, v]) => k + '=' + v);
+    assert(JSON.stringify(w) === JSON.stringify(['t3_convert_prep=drum']), 'asked once, not converted: ' + JSON.stringify(w));
+    assert(S.pendingTrackConvert && S.trackPadMode[3] === 0, 'the conversion did not wait');
+    rig.dsp.t3_convert_ready = '1';
+    tick(2);
+    w = rig.writes.filter(([k]) => /^t3_convert/.test(k)).map(([k, v]) => k + '=' + v);
+    assert(w.indexOf('t3_convert_to_drum=1') >= 0 && !S.pendingTrackConvert, 'ready: not converted ' + JSON.stringify(w));
+    rig.writes.length = 0;
+    rig.dsp.t3_convert_ready = '-1';
+    S.actionPopupLines = [];
+    S.trackPadMode[3] = 1;
+    S.pendingTrackConvert = { t: 3, toDrum: false };
+    tick(2);
+    w = rig.writes.filter(([k]) => /^t3_convert_to/.test(k));
+    assert(!w.length && !S.pendingTrackConvert && S.trackPadMode[3] === 1, 'a refused conversion went out or changed the track');
+    assert(popup() === 'CAN NOT CONVERT|NOT ENOUGH MEMORY', popup());
+    delete rig.dsp.t3_convert_ready;
+});
+
 finish('test_song_unique');
 }
 main();

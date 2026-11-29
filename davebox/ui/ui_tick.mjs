@@ -158,6 +158,30 @@ function trackHasAnyData(t) {
     return false;
 }
 
+/* A conversion of a track holding a clip longer than 16 bars needs memory the
+ * engine makes off the audio thread (a drum lane as long as the clip, a clip
+ * as long as its lanes): asked for ahead (tN_convert_prep) and waited for, so
+ * the conversion itself — and everything this UI does with it — happens
+ * whole. true: convert now; false: still waiting (asked again next tick);
+ * null: refused, said on a card, and the track left as it is. */
+const CONVERT_WAIT_MS = 8000;
+function convertReady(t, kind) {
+    const p = S.convPrep;
+    if (!p || p.t !== t || p.kind !== kind) {
+        host_module_set_param('t' + t + '_convert_prep', kind);
+        S.convPrep = { t, kind, ms: nowMs() };
+    }
+    const v = host_module_get_param('t' + t + '_convert_ready');
+    const r = parseInt(v, 10);
+    if (v === null || v === undefined || v === '' || isNaN(r) || r > 0) { S.convPrep = null; return true; }
+    if (r < 0 || nowMs() - S.convPrep.ms > CONVERT_WAIT_MS) {
+        S.convPrep = null;
+        showActionPopupFor(2500, 'CAN NOT CONVERT', 'NOT ENOUGH MEMORY');
+        return null;
+    }
+    return false;
+}
+
 function convertTrackType(t, toDrum) {
     /* A conversion re-types the very clip a step-record session is writing —
      * end the session first, exactly as a track SWITCH does (review finding:
@@ -604,16 +628,20 @@ export function _tickImpl() {
     flatUndoTick();
     if (S.pendingTrackConvert) {
         const _pc = S.pendingTrackConvert;
-        S.pendingTrackConvert = null;
-        if (_pc.toAudio) convertTrackToAudio(_pc.t, _pc.takes, _pc.bypassFx);
+        /* (to Audio or a Slicer empties the clips: no memory to wait for) */
+        const _go = _pc.toAudio || _pc.toSlicer ? true : convertReady(_pc.t, _pc.toDrum ? 'drum' : 'melodic');
+        if (_go !== false) S.pendingTrackConvert = null;
+        if (!_go) { /* waiting, or refused (said) */ }
+        else if (_pc.toAudio) convertTrackToAudio(_pc.t, _pc.takes, _pc.bypassFx);
         else if (_pc.toSlicer) convertTrackToAudio(_pc.t, null, false, PAD_MODE_SLICER);
         else convertTrackType(_pc.t, _pc.toDrum);
     }
 
     if (S.pendingConductConvert !== null) {
         const _cct = S.pendingConductConvert;
-        S.pendingConductConvert = null;
-        convertTrackToConduct(_cct);
+        const _go = convertReady(_cct, 'conduct');
+        if (_go !== false) S.pendingConductConvert = null;
+        if (_go) convertTrackToConduct(_cct);
     }
 
     /* Verify the Conductor role landed (or detect a one-Conductor refusal).

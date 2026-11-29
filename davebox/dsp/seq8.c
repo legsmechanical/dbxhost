@@ -2900,6 +2900,13 @@ typedef struct {
     void       *dub_blk[2][DRUM_LANES];
     uint32_t    dub_cap[2][DRUM_LANES];
     uint8_t     ub_check;                         /* a block was let go: is anything still grown? (once a block) */
+    /* a track-type conversion and the memory a grown clip needs for it
+     * (seq8_convert.c, conv_*): per track what it converts to (CV_*), whether
+     * the conversion itself waits for that memory (else it was only asked
+     * ahead: tN_convert_prep), its argument, and where it stands (1 ready,
+     * 0 waiting, -1 refused: the song's memory) */
+    struct { uint8_t kind, defer; int8_t state; char val[4]; } cv[NUM_TRACKS];
+    uint8_t     cv_run;                           /* a waiting conversion being run now (it is ready) */
     uint8_t     undo_bad, redo_bad;               /* a clip snapshot of the step was refused */
     /* Automation lanes that grow: the feeder sees a lane nearly full and makes
      * (or extends) its block; the SPI thread adopts it under the writer lock. */
@@ -13115,6 +13122,10 @@ static int get_param(void *instance, const char *key, char *out, int out_len) {
             return snprintf(out, out_len, "%d", (int)tr->transpose);
         if (!strcmp(sub, "pad_mode"))
             return snprintf(out, out_len, "%d", (int)tr->pad_mode);
+        /* a conversion asked ahead (tN_convert_prep) or waiting: 1 ready,
+         * 0 its memory still coming, -1 refused (the song's memory) */
+        if (!strcmp(sub, "convert_ready"))
+            return snprintf(out, out_len, "%d", (int)inst->cv[tidx].state);
         if (!strcmp(sub, "drum_active_lanes")) {
             /* Bitmask of lanes whose current step has an active hit (bit l = lane l). */
             uint32_t mask = 0;
@@ -14407,6 +14418,7 @@ static void render_block_audio(void *instance, int16_t *out_lr, int frames) {
     if (instance) clip_grow_apply((seq8_instance_t *)instance);   /* blocks the feeder made */
     if (instance) pa_grow_apply((seq8_instance_t *)instance);     /* ...for automation lanes */
     if (instance) song_job_step((seq8_instance_t *)instance);
+    if (instance) conv_step((seq8_instance_t *)instance);   /* conversions waiting for memory */
     render_block(instance, out_lr, frames);
     if (instance) au_render((seq8_instance_t *)instance, frames);
     /* the input heard straight (Monitor On, no take: seq8_audio_rec.c) */

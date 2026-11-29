@@ -126,9 +126,16 @@ static int sp_track_config2(sp_ctx_t *cx) {
         rui_mark_rec(inst, tr, tidx, (int)tr->active_clip);   /* melodic vs drum view */
         return 1;
     }
-    /* A track holding a grown clip (a long song region) is not converted:
-     * conversion treats every clip as 256 steps. */
-    if (!strncmp(sub, "convert_to_", 11) && track_has_grown(inst, tidx)) return 1;
+    /* tN_convert_prep <kind>: the memory converting to <kind> will need (a
+     * grown clip's lanes, a melodic clip merged from grown lanes) asked for
+     * now; tN_convert_ready says when it is in (seq8_convert.c, conv_*) */
+    if (!strcmp(sub, "convert_prep")) {
+        const int k = conv_kind(val);
+        inst->cv[tidx].kind = (uint8_t)k;
+        inst->cv[tidx].defer = 0;
+        inst->cv[tidx].state = (int8_t)(k ? conv_ready(inst, tidx, k, 1) : 1);
+        return 1;
+    }
     /* A conversion goes through the track's copies in unique song regions as
      * through its other clips (they are its rows); a copy still being built
      * for it, for the type it had, ends (song_track_converting: MOVED). */
@@ -140,6 +147,23 @@ static int sp_track_config2(sp_ctx_t *cx) {
                       || (!strcmp(to, "audio") && tr->pad_mode == PAD_MODE_AUDIO)
                       || (!strcmp(to, "slicer") && tr->pad_mode == PAD_MODE_SLICER);
         if (!same) song_track_converting(inst, tidx);
+        /* A grown clip's conversion needs memory the feeder makes: it waits
+         * for it (conv_step runs it once it is in), or — the song's memory
+         * refused — it does not happen, and tN_convert_ready says so. */
+        const int k = conv_kind(to);
+        if (!inst->cv_run && k) {
+            const int r = conv_ready(inst, tidx, k, 1);
+            if (r <= 0) {
+                inst->cv[tidx].kind = (uint8_t)k;
+                inst->cv[tidx].defer = (uint8_t)(r == 0);
+                inst->cv[tidx].state = (int8_t)r;
+                snprintf(inst->cv[tidx].val, sizeof inst->cv[tidx].val, "%s", val);
+                return 1;
+            }
+        }
+        inst->cv[tidx].kind = 0;
+        inst->cv[tidx].defer = 0;
+        inst->cv[tidx].state = 1;
     }
     /* Track-type conversion: translate note content AND flip pad_mode
      * atomically (single set_param, no coalescing drop). Idempotent guards

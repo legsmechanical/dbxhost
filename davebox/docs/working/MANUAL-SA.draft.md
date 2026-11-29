@@ -661,7 +661,7 @@ Track 1 of a new project starts as a drum track, and the rest as melodic. A trac
 
 A track cannot change type while the transport is playing.
 
-Changing type keeps your notes across all 16 clips. It resets the sequencer effects (NOTE FX, HARMONY, DELAY and SEQ ARP).
+Changing type keeps your notes across all 16 clips. It resets the sequencer effects (NOTE FX, HARMONY, DELAY and SEQ ARP). A clip longer than 16 bars keeps every note too; the change can take a moment while it makes room, and if there is no room the screen says CAN NOT CONVERT and the track stays as it was.
 
 From melodic to drum, each pitch becomes its own lane and per-step conditions are dropped. Note that a clip with more than 32 pitches loses the least-used ones.
 
