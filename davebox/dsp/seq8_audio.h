@@ -263,6 +263,8 @@ typedef struct {
     int8_t   cond;           /* the Conductor's semitones its step holds (au_cond_now) */
     uint8_t  gated;          /* GATE / LOOP: ends at note-off */
     uint8_t  starve;         /* streamed: 0..64, its level, down while a chunk is missing (64 at start) */
+    uint32_t we, wa;         /* a Free song copy whose span runs past End: frames from we on are
+                              * read from wa on (Start), as its source comes round there (we 0: none) */
     uint32_t wlo, whi;       /* a Vintage piece: its clip's Start..End, which the streamer reads ahead
                               * through as for a Loop (whi 0: read ahead within lo..hi) */
     /* following the clip's Pitch / Detune / Gain as they move (automation)

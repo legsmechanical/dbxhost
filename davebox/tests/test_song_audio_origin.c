@@ -214,6 +214,43 @@ int main(void) {
         hx_destroy(h);
     }
 
+    /* ---- a Free copy whose span runs past the audio's end: it plays what
+     * the linked region played there — its source comes round to Start, and
+     * so does it — and made longer repeats exactly that span ---- */
+    {
+        g_mode = M_FREE;
+        hx_t *h = rig();
+        seq8_instance_t *I = (seq8_instance_t *)h->inst;
+        const int NB = 40 * 5512 / 128;
+        key(h, "song_link", "%d %d %d", 0, 4, 0); hx_set_param(h, "song_link_done", "");
+        hx_set_param(h, "song_len", "0 40");                     /* the clip (and the sample) end at 32 */
+        take(h, F, NB, -1, NULL, NULL, NULL);
+        hx_set_param(h, "song_split", "16");                     /* [16,40): 16 steps to the end, 8 from Start */
+        wait_jobs(h);
+        const song_rg_t *rb = rg_at(I, 16);
+        HX_ASSERT(rb && !SONG_RG_LINKED(rb), "setup: a Free copy across the sample's end");
+        take(h, G, NB, -1, NULL, NULL, NULL);
+        for (int x = 0; x < NB * 128; x++)
+            if (F[x] != G[x]) {
+                char m[160];
+                snprintf(m, sizeof m, "a Free copy across the sample's end: frame %d is %d, %d linked (the end at %d)", x, G[x], F[x], 2 * SPAN);
+                HX_ASSERT(0, m);
+            }
+        hx_set_param(h, "song_len", "16 72");                    /* round three times */
+        take(h, G, (16 * 5512 + 72 * 5512) / 128 + 4, -1, NULL, NULL, NULL);
+        {
+            const int sp24 = 24 * 5512 + 12;                     /* 24 steps, frames */
+            for (int x = 300; x < sp24 - 300; x++)
+                if (G[SPAN + sp24 + x] != G[SPAN + 2 * sp24 + x]) {
+                    char m[160];
+                    snprintf(m, sizeof m, "a Free copy across the sample's end made longer: frame %d of its third pass is %d, its second %d",
+                             x, G[SPAN + 2 * sp24 + x], G[SPAN + sp24 + x]);
+                    HX_ASSERT(0, m);
+                }
+        }
+        hx_destroy(h);
+    }
+
     for (g_mode = 0; g_mode < M_N; g_mode++) {
         char m[200];
         int ctl = 0;

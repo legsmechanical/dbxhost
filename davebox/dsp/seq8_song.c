@@ -1201,6 +1201,7 @@ static void song_au_carry(seq8_instance_t *inst, int t, int oldc, int c, int32_t
                 if (at->v[i].active && at->v[i].clip == c && at->v[i].loop && re > rs + 32) {
                     at->v[i].lo = at->v[i].pos < (double)rs ? (double)(uint32_t)at->v[i].pos : (double)rs;   /* (song_au_continues) */
                     at->v[i].hi = re;
+                    (void)au_free_wrap(nc, nc->smp, &at->v[i].we, &at->v[i].wa);
                 }
         }
     }

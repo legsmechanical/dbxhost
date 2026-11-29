@@ -475,6 +475,7 @@ static void au_warp_block(seq8_instance_t *inst, int t, int c, double L, double 
     cmd.anchor_tick = w->cur_anchor;
     cmd.anchor_gen = w->gen;
     cmd.dir = (uint8_t)au_dir(cl);
+    if (freerun) (void)au_free_wrap(cl, cl->smp, &cmd.we, &cmd.wa);   /* (a song copy past End: from Start) */
     if (!freerun && au_org_on(cl)) {
         cmd.org = (double)cl->org; cmd.ocy = (double)au_org_cyc(cl);
         /* its region ends where its loop comes round: past there its
@@ -2601,7 +2602,7 @@ static int au_get_param(seq8_instance_t *inst, const char *key, char *out, int o
             /* (a REMIX piece carries its gate's release from the start: it
              * sounds until that release begins) */
             if (!v->active || !v->smp || (v->rel_len && !(v->rel == v->rel_len && v->rel_wait > 0))) continue;
-            AU_POS_RET("1 %u %d", (unsigned)(v->pos < 0 ? 0 : au_vpos(v)), v->mode_loop ? -1 : v->slice);
+            AU_POS_RET("1 %u %d", (unsigned)(v->pos < 0 ? 0 : au_wrapf((uint32_t)au_vpos(v), v->we, v->wa)), v->mode_loop ? -1 : v->slice);
         }
         if (at->w.on && at->w.live) {
             /* Warp has no voice: the frame under the clock, on the clip's map —
@@ -2617,8 +2618,10 @@ static int au_get_param(seq8_instance_t *inst, const char *key, char *out, int o
                 double ph = at->free_ph;
                 if (au_pp(cl)) ph = ph >= 0.5 ? 2.0 * ph - 1.0 : 2.0 * ph;   /* a ping-pong's: its pass */
                 double x = ph * (double)(re - rs);
+                uint32_t we, wa;
+                (void)au_free_wrap(cl, s, &we, &wa);
                 if (re > rs && x >= 0 && x < (double)(re - rs))
-                    AU_POS_RET("1 %u -1", at->rnow ? re - 1 - (uint32_t)x : rs + (uint32_t)x);
+                    AU_POS_RET("1 %u -1", au_wrapf(at->rnow ? re - 1 - (uint32_t)x : rs + (uint32_t)x, we, wa));
                 AU_POS_RET("0 0 -1");
             }
             if (s) {
