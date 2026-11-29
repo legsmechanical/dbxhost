@@ -113,6 +113,7 @@ typedef struct {
                                     * src reads what that copy reads until it is made, then this again */
     uint8_t  quiet;                /* part of a unique edit: its end is not an answer (the edit answers once) */
     uint8_t  eloop;                /* UQB copying (loop 1): the loop the copy's entry plays with */
+    uint8_t  role;                 /* UQB: the copy's part in the edit (SONG_UQR_*) */
 } song_job_t;
 
 /* The Unroll or print at the head of the queue (seq8_unroll.c): the region it
@@ -155,7 +156,7 @@ typedef struct {
     /* the source clip (a hidden row, or a linked region's Session slot), and
      * a unique edit's copy: built into row urow, held, and left there for the
      * edit's own swap (no region is read or changed) */
-    uint8_t  sc, uq, urow;
+    uint8_t  sc, uq, urow, urole;
 } song_unroll_t;
 
 /* Flatten (seq8_flatten.c): one track's regions written into one fresh row,
@@ -197,16 +198,23 @@ typedef struct {
  * (song_uq_swap) — or, when any copy failed or the region changed meanwhile,
  * lets every row go and changes nothing. One at a time. Runtime only. */
 enum { SONG_UQ_NONE = 0, SONG_UQ_MAKE, SONG_UQ_SPLIT, SONG_UQ_ASSIGN, SONG_UQ_PASTE };
+/* What a copy is for: the edit's copy (a split's second half), a split's
+ * first half rewritten to its own span, or a stage the next copy reads (a
+ * linked region written out whole, before its second half is taken from it). */
+enum { SONG_UQR_MAIN = 0, SONG_UQR_FIRST = 1, SONG_UQR_STAGE = 2 };
 #define SONG_UQ_MAX         64     /* unique regions: each takes one hidden row index */
 typedef struct {
     uint8_t  op, err, id;
-    uint8_t  want, built;              /* tracks a copy is built for; built so far */
+    uint8_t  want;                     /* tracks the edit builds for */
     uint8_t  mode, cut;                /* paste: 0 overwrite, 1 extend; the source goes */
+    uint8_t  need[SONG_TRACKS], done[SONG_TRACKS];   /* copies per track: asked, built */
     uint8_t  row[SONG_TRACKS];         /* each track's copy's row (one index, but for an assign over a copy) */
+    uint8_t  row1[SONG_TRACKS];        /* a split's first half rewritten: its row (SONG_RG_NONE: kept as it is) */
+    uint8_t  stage[SONG_TRACKS];       /* a stage's row, let go at the swap (SONG_RG_NONE: none) */
     uint8_t  lnk[SONG_TRACKS];         /* the entry each copy came from, as it was: link slot + 1, or 0 */
     uint8_t  srow[SONG_TRACKS];        /*   ...its row (a copy) */
-    uint8_t  loop[SONG_TRACKS];        /* each built copy's entry: its loop */
-    uint32_t off[SONG_TRACKS];         /*   ...and offset */
+    uint8_t  loop[SONG_TRACKS], loop1[SONG_TRACKS];  /* each built copy's entry: its loop */
+    uint32_t off[SONG_TRACKS], off1[SONG_TRACKS];    /*   ...and offset */
     uint32_t start, len, at;           /* the region as asked; split: the cut; paste: the destination */
 } song_uq_t;
 
@@ -292,7 +300,8 @@ enum { SONG_JOB_OK = 0, SONG_JOB_FULL, SONG_JOB_ROWS, SONG_JOB_QUEUE, SONG_JOB_E
        SONG_JOB_DIFFERS,                   /* Flatten: the regions differ in what cannot be written in (Program, Conductor) */
        SONG_JOB_LINKED,                    /* an edit that would copy or write a linked region (not yet supported) */
        SONG_JOB_MOVED,                     /* a unique edit's region changed while its copies were built */
-       SONG_JOB_UFULL };                   /* SONG_UQ_MAX unique regions already */
+       SONG_JOB_UFULL,                     /* SONG_UQ_MAX unique regions already */
+       SONG_JOB_NOROW };                   /* no hidden row free on the tracks for a copy */
 
 /* The hidden rows any track's regions use, one bit per row. */
 static inline uint64_t song_hid_mask(const song_t *s) {

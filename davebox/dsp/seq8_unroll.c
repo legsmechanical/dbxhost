@@ -69,6 +69,19 @@
 static uint32_t ur_gcd(uint32_t a, uint32_t b) { while (b) { const uint32_t r = a % b; a = b; b = r; } return a; }
 static uint32_t ur_lcm(uint32_t a, uint32_t b) { return a / ur_gcd(a, b) * b; }
 
+/* A unique edit's copy is written to exactly the span asked (from the source
+ * offset off, len steps), so that the copy, looping, repeats just that: its
+ * step is the largest that divides the source's step, the offset and the
+ * span — the source's own whenever it can be (then step settings mean what
+ * they did), else a finer one with quantize written into the positions (as
+ * a play-once print's lane). */
+static uint32_t ur_uq_tps(const song_unroll_t *u, uint32_t tps) {
+    const uint32_t E = u->off * (uint32_t)TICKS_PER_STEP, R0 = u->len * (uint32_t)TICKS_PER_STEP;
+    for (int i = 5; i >= 0; i--)
+        if (tps % TPS_VALUES[i] == 0 && E % TPS_VALUES[i] == 0 && R0 % TPS_VALUES[i] == 0) return TPS_VALUES[i];
+    return TPS_VALUES[0];                        /* (12 divides every step count of 24) */
+}
+
 enum { UR_SETUP = 0, UR_COUNT, UR_GROW, UR_WRITE, UR_LANES_COPY, UR_LANES, UR_AT, UR_SWAP, UR_LSETUP };
 
 /* One Unroll at a time, on the SPI thread: where each source step plays in a
@@ -677,6 +690,10 @@ static void ur_lane_setup(song_unroll_t *u, const drum_lane_t *ln) {
             if (u->tps % TPS_VALUES[i] == 0 && u->R % TPS_VALUES[i] == 0) { u->tps_out = TPS_VALUES[i]; break; }
         u->qo = 0;
     }
+    if (u->uq) {                                 /* exactly its span (ur_uq_tps) */
+        u->tps_out = (uint16_t)ur_uq_tps(u, u->tps);
+        if (u->tps_out != u->tps) u->qo = 0;
+    }
     u->len_out = (u->R + u->tps_out - 1u) / u->tps_out;
     if (u->len_out < 1) u->len_out = 1;
     u->notes = 0;
@@ -701,6 +718,7 @@ static int ur_drum_setup(seq8_instance_t *inst, song_unroll_t *u) {
     u->el0 -= u->pre;
     u->pos0 = u->el0;
     u->offn = u->pre / (uint32_t)TICKS_PER_STEP;
+    if (u->uq) { u->el0 = u->pos0 = u->off * (uint32_t)TICKS_PER_STEP; u->pre = 0; u->offn = 0; }   /* from the offset itself */
     {
         uint32_t tps;
         pa_drum_window(tr, sc, &u->dws, &u->dwl, &tps);
@@ -771,7 +789,7 @@ static int song_unroll_run(seq8_instance_t *inst, const song_job_t *j) {
         u->start = j->start; u->len = j->len; u->off = j->off; u->rloop = 1;
         /* a unique edit's copy: any source (a Session slot too), into the row
          * the edit holds for it; it asks nothing of the regions */
-        if (j->kind == SONG_JOB_UQB) { u->uq = 1; u->urow = j->row; }
+        if (j->kind == SONG_JOB_UQB) { u->uq = 1; u->urow = j->row; u->urole = j->role; }
         /* a print follows its region by row: the row is held while it works,
          * so a row let go (its region deleted) is not given to another region
          * under it */
@@ -821,6 +839,8 @@ static int song_unroll_run(seq8_instance_t *inst, const song_job_t *j) {
         u->el0 -= u->pre;
         u->pos0 = u->el0;
         u->offn = u->pre / (uint32_t)TICKS_PER_STEP;
+        /* a unique edit's copy starts at the offset itself, on its own step (ur_uq_tps) */
+        if (u->uq) { u->el0 = u->pos0 = u->off * (uint32_t)TICKS_PER_STEP; u->pre = 0; u->offn = 0; }
         u->src_len = src->length; u->src_ls = src->loop_start; u->src_tps = src->ticks_per_step;
         u->src_nc = src->note_count;
         ur_map_cycle(u, src);
@@ -871,8 +891,8 @@ static int song_unroll_run(seq8_instance_t *inst, const song_job_t *j) {
         u->k = u->k0;
         /* the clip's own step size: a step's settings (ratchet spacing, Len,
          * the grid) mean what they did; the last step may run past the region */
-        u->tps_out = u->tps;
-        u->len_out = (u->R + u->tps - 1u) / u->tps;
+        u->tps_out = u->uq ? (uint16_t)ur_uq_tps(u, u->tps) : u->tps;
+        u->len_out = (u->R + u->tps_out - 1u) / u->tps_out;
         if (u->len_out > CLIP_CAP_MAX) { ur_abandon(inst, SONG_JOB_NOTES); return 1; }
         {   /* the clip's quantize, as its track plays it */
             play_fx_t fx;
@@ -883,6 +903,7 @@ static int song_unroll_run(seq8_instance_t *inst, const song_job_t *j) {
              * forward clip cannot: there quantize is written into the
              * positions (it sounds as it did) and the written clip has none */
             u->qo = (u->aud && u->dir) ? 0 : u->q;
+            if (u->tps_out != u->tps) u->qo = 0;   /* (a finer step: quantize in the positions) */
         }
         u->phase = UR_COUNT;
         return 0;
@@ -1122,11 +1143,10 @@ static int song_unroll_run(seq8_instance_t *inst, const song_job_t *j) {
     /* fall through */
     case UR_SWAP: {
         if (u->uq) {
-            /* built: left in its held row for the edit's swap, which says
-             * where the region now starts in it (offn) */
-            s->uq.built |= (uint8_t)(1u << u->t);
-            s->uq.off[u->t] = u->offn;
-            s->uq.loop[u->t] = 0;
+            /* built: left in its held row for the edit's swap. It is the
+             * span exactly, from its top: it loops (a region made longer
+             * repeats what it held) */
+            song_uq_got(s, u->t, u->urole, 0, 1);
             memset(u, 0, sizeof *u);
             return 1;
         }
