@@ -101,6 +101,17 @@ int main(void) {
         const int NC = 16, PER = 1024, KEPT = PER;   /* 32 pitches, a lane each */
         for (int c = 0; c < NC; c++) fill(h, 1, c, 512, 32);
         hx_set_param(h, "t1_convert_prep", "drum");
+        {   /* lanes taken from the pool: a block's worth at a time (a lane taken is work) */
+            int prev = lanes_owned(I, 1, NULL), most = prev;
+            for (int k = 0; k < 3000 && ready(h, 1) == 0; k++) {
+                hx_render(h, 1);
+                const int now = lanes_owned(I, 1, NULL);
+                if (now - prev > most) most = now - prev;
+                prev = now;
+            }
+            char m[96]; snprintf(m, sizeof m, "readiness took %d lanes in one go", most);
+            HX_ASSERT(most <= CONV_ASK_WORK / CONV_SMALL_CLIP + 1, m);
+        }
         HX_ASSERT(wait_ready(h, 1) == 1, "setup: ready");
         const uint32_t a0 = I->lane_rt_allocs;
         g_conv_block_work_max = 0;
@@ -188,6 +199,26 @@ int main(void) {
         HX_ASSERT(!I->tracks[2].clips[0].ext && g_cb_bytes == dbase, "a cancelled drum -> melodic kept the clip's block");
         hx_set_param(h, "t2_convert_to_audio", "1");
         settle(h);
+    }
+
+    /* ---- the Undo blocks follow the grown set down, but never from under a
+     * step that holds one ---- */
+    {
+        fill(h, 6, 2, 512, 4);
+        fill(h, 6, 3, 1024, 4);
+        settle(h);
+        HX_ASSERT(I->ub_blk[0] && I->ub_cap[0] >= 1024, "setup: the Undo block as long as the longest clip");
+        undo_begin_single(I, 6, 2);                         /* a step holding the 512-step clip */
+        HX_ASSERT(I->undo_valid && I->undo_clips[0].ext, "setup: the step holds the block");
+        void *held = I->undo_clips[0].ext;
+        clip_release_request(I, 6, 3);                     /* the longest goes: the set shrinks */
+        settle(h);
+        HX_ASSERT(I->undo_valid && I->undo_clips[0].ext == held && I->ub_blk[0] == held,
+                  "the Undo blocks dropped from under a step that holds one");
+        undo_begin_single(I, 4, 0);                         /* the step goes (a plain clip's) */
+        clip_release_request(I, 6, 2);
+        settle(h);
+        HX_ASSERT(!I->ub_blk[0] && !I->ub_blk[1], "nothing grown, no step: the Undo blocks stayed");
     }
 
     /* ---- never while the transport runs ---- */
@@ -354,11 +385,18 @@ int main(void) {
             HX_ASSERT(wait_ready(k, 3) == 1, "setup: ready (full clip)");
             g_conv_block_work_max = 0;
             hx_set_param(k, to ? "t3_convert_to_melodic" : "t3_convert_to_drum", "1");
-            int blocks = 0;
+            int blocks = 0, moved = 0;
+            int prev = to ? notes(&J->tracks[3].clips[0]) : hits(J, 3, 0);
             for (; blocks < 100000 && ready(k, 3) == 2; blocks++) {
                 HX_ASSERT(note_mute(J, 3), "heard while half converted (full clip)");
                 hx_render(k, 1);
+                /* notes routed / merged in a block: never more than its work */
+                const int now = ready(k, 3) == 2 ? (to ? notes(&J->tracks[3].clips[0]) : hits(J, 3, 0)) : prev;
+                if (now - prev > moved) moved = now - prev;
+                prev = now;
             }
+            { char m[96]; snprintf(m, sizeof m, "full clip: %d notes moved in one block", moved);
+              HX_ASSERT(moved > 0 && moved <= CONV_BLOCK_WORK, m); }
             { char m[128]; snprintf(m, sizeof m, "full clip %s: %d blocks, at most %u work a block", to ? "drum -> melodic" : "melodic -> drum", blocks, g_conv_block_work_max);
               HX_ASSERT(blocks > 2 * N / CONV_BLOCK_WORK && g_conv_block_work_max <= CONV_BLOCK_WORK + 2 * CONV_SMALL_CLIP, m); }
             HX_ASSERT(to ? J->tracks[3].pad_mode == PAD_MODE_MELODIC_SCALE && notes(&J->tracks[3].clips[0]) == N
