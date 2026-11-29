@@ -246,16 +246,15 @@ static void ur_rx_plan(uint32_t T, uint32_t t, uint32_t r, uint32_t *m, uint32_t
     if ((r * t) % T == 0 && r * t / T >= 2) { *c = r * t / T; *m = T / t; *sp = t; }
     else { *c = 1; *m = r; *sp = T / r; }
 }
-/* Len (NOTE FX: a multiple of the step) at the finer step: the mode that
- * is as long there, else none and the length written into each note. */
+/* Len (NOTE FX: a multiple of the step) at the finer step would be a
+ * multiple of the finer step: the length it gave is written into each note
+ * and the copy's Len is off (a ratchet's hits carried as notes keep their
+ * own length so). */
 static void ur_len(song_unroll_t *u, uint8_t mode) {
     u->lenm = mode; u->lenb = 0;
     if (!u->uq || !mode || mode > 8 || u->tps_out == u->tps) return;   /* (a print keeps its own way) */
-    const uint32_t want = ((uint32_t)LEN_TICK_NUM[mode] * u->tps + LEN_TICK_DEN[mode] / 2u) / LEN_TICK_DEN[mode];
-    for (uint8_t m = 1; m <= 8; m++)
-        if (((uint32_t)LEN_TICK_NUM[m] * u->tps_out + LEN_TICK_DEN[m] / 2u) / LEN_TICK_DEN[m] == want) { u->lenm = m; return; }
     u->lenm = 0;
-    u->lenb = (uint16_t)want;
+    u->lenb = (uint16_t)(((uint32_t)LEN_TICK_NUM[mode] * u->tps + LEN_TICK_DEN[mode] / 2u) / LEN_TICK_DEN[mode]);
 }
 static int ur_rx(const song_unroll_t *u, const clip_t *src, uint16_t sidx) {
     return u->uq && u->tps_out != u->tps && src->step_ratchet[sidx] >= 2;

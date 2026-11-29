@@ -771,7 +771,8 @@ int main(void) {
     song_note(h, 4, 2, 1, 52);
     I->tracks[4].clips[2].ticks_per_step = 96;           /* quarter-note steps */
     song_note(h, 4, 2, 2, 51);
-    I->tracks[4].clips[2].length = 3;
+    song_note(h, 4, 2, 3, 49);                           /* no ratchet: its Len written in */
+    I->tracks[4].clips[2].length = 4;
     hx_set_param(h, "t4_c2_pfx_set", "quantize 50");
     /* ratchets of 2, 4 and 3 on those steps, and Len 3/4 of a step: carried
      * through the finer step the copy is written at, hit for hit, note-off
@@ -782,7 +783,7 @@ int main(void) {
     hx_set_param(h, "t4_c2_pfx_set", "note_length_mode 3");
     g_offs = 1;
     link1(h, 0, 4, 2);
-    hx_set_param(h, "song_len", "0 10");                /* 10 steps: not a whole number of its steps */
+    hx_set_param(h, "song_len", "0 14");                /* 14 steps: not a whole number of its steps */
     link1(h, 32, 7, 2);
     take(h, 32, g_a, &g_an, -1, NULL, NULL);
     hx_set_param(h, "song_unique", "0");
@@ -790,7 +791,7 @@ int main(void) {
     HX_ASSERT(s->job_err == SONG_JOB_OK, "the coarse Make unique");
     {
         const clip_t *c = &I->tracks[4].clips[CLIP_HID0 + ent(I, 4, 0)->row];
-        HX_ASSERT((uint32_t)c->length * c->ticks_per_step == ST(10) && c->pfx_params.quantize == 0,
+        HX_ASSERT((uint32_t)c->length * c->ticks_per_step == ST(14) && c->pfx_params.quantize == 0,
                   "the coarse copy is not exactly its span (a finer step, quantize in the positions)");
     }
     take(h, 32, g_b, &g_bn, -1, NULL, NULL);
@@ -798,19 +799,43 @@ int main(void) {
     {
         int r = 0;
         for (int i = 0; i < g_an; i++) r += g_a[i].note == 51;
-        HX_ASSERT(r == 2, "setup: the ratchet of 3 plays two hits before the region ends");
+        HX_ASSERT(r == 3, "setup: the ratchet of 3 plays three hits");
+        r = 0;
+        for (int i = 0; i < g_an; i++) r += g_a[i].note == 49 + 128;
+        HX_ASSERT(r == 1, "setup: the plain note's note-off is in the take");
     }
     g_offs = 0;
     take(h, 32, g_a, &g_an, -1, NULL, NULL);            /* (the note-ons alone, for the repeat) */
     hx_set_param(h, "song_clr", "-1 32 48");
-    hx_set_param(h, "song_len", "0 20");
-    take(h, 20, g_b, &g_bn, -1, NULL, NULL);
+    hx_set_param(h, "song_len", "0 28");
+    take(h, 28, g_b, &g_bn, -1, NULL, NULL);
     {
         int n10 = 0;
-        for (int i = 0; i < g_an; i++) n10 += g_a[i].tick < ST(10);
+        for (int i = 0; i < g_an; i++) n10 += g_a[i].tick < ST(14);
         on_t a10[64];
         for (int i = 0; i < n10; i++) a10[i] = g_a[i];
-        repeats(a10, n10, g_b, g_bn, ST(10), "the coarse copy made twice as long");
+        repeats(a10, n10, g_b, g_bn, ST(14), "the coarse copy made twice as long");
+    }
+    /* a GATE play effect: the ratchet of 4, carried as ratchets of 2 on the
+     * finer steps, keeps its hits' own length (a ratchet's ignores GATE) */
+    {
+        hx_set_param(h, "song_clear", "");
+        hx_set_param(h, "t4_c2_pfx_set", "gate_time 50");
+        g_offs = 1;
+        link1(h, 0, 4, 2);
+        hx_set_param(h, "song_len", "0 14");
+        link1(h, 32, 7, 2);
+        take(h, 32, g_a, &g_an, -1, NULL, NULL);
+        hx_set_param(h, "song_unique", "0");
+        wait_jobs(h);
+        take(h, 32, g_b, &g_bn, -1, NULL, NULL);
+        int na = 0, nb = 0;
+        for (int i = 0; i < g_an; i++) if ((g_a[i].note & 127) == 52) g_a[na++] = g_a[i];
+        for (int i = 0; i < g_bn; i++) if ((g_b[i].note & 127) == 52) g_b[nb++] = g_b[i];
+        g_an = na; g_bn = nb;
+        same("a ratchet of 4 at a finer step, under GATE 50");
+        hx_set_param(h, "t4_c2_pfx_set", "gate_time 100");
+        g_offs = 0;
     }
 
 
