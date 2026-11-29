@@ -1092,6 +1092,46 @@ int main(void) {
         hx_destroy(h);
     }
 
+    /* ---- Session clips play as the build before song copies had origins
+     * did, frame for frame (their output hashed, as that build's): Warp at
+     * its own tempo (its drift read at a float's precision, as it always
+     * was), through a tempo change, ping-pong; Vintage at another Speed and
+     * Pitch ---- */
+    g_smp = "ramp8.wav";
+    {
+        static const struct { int mode; const char *name; unsigned long h; } PIN[] = {
+            { M_WARP, "plain", 0xdd1e30560397d38eUL }, { M_WARP, "16", 0x15a24ffe563559d7UL },
+            { M_WARP, "bpmchange", 0xa6c424aab8c097d4UL }, { M_WARP, "pp", 0x74dd0e3c7d1fc018UL },
+            { M_WARP, "speed_pitch", 0x14556fdaa3a75c79UL }, { M_VINTAGE, "speed_pitch", 0x06d772b6e5702db0UL },
+        };
+        for (unsigned k = 0; k < sizeof PIN / sizeof PIN[0]; k++) {
+            char m[200];
+            g_mode = PIN[k].mode;
+            hx_t *h = rig();
+            seq8_instance_t *I = (seq8_instance_t *)h->inst;
+            const int pp = !strcmp(PIN[k].name, "pp"), NB = (pp ? 2 : 1) * (3 * SPAN / 128);
+            if (!strcmp(PIN[k].name, "16")) I->tracks[4].clips[0].length = 16;
+            if (pp) hx_set_param(h, "t4_au_set_dir", "0 2");
+            if (!strcmp(PIN[k].name, "speed_pitch")) { hx_set_param(h, "t4_au_set_speed", "0 1500"); hx_set_param(h, "t4_au_set_pitch", "0 5"); }
+            hx_stub_feed_reset();
+            hx_set_param(h, "t4_launch_clip", "0");
+            hx_set_param(h, "transport", "play");
+            for (int b = 0; b < NB; b++) {
+                if (b == 500 && !strcmp(PIN[k].name, "bpmchange")) hx_set_param(h, "bpm", "90");
+                blk(h);
+                const int16_t *x = hx_stub_feed_last(4);
+                for (int f = 0; f < 128; f++) F[b * 128 + f] = x ? x[f * 2] : 0;
+            }
+            hx_set_param(h, "transport", "stop");
+            for (int i = 0; i < 64; i++) blk(h);
+            unsigned long hsh = 1469598103934665603UL;
+            for (int i = 0; i < NB * 128; i++) hsh = (hsh ^ (unsigned short)F[i]) * 1099511628211UL;
+            snprintf(m, sizeof m, "a Session clip (%s, %s) does not play as before: hash %016lx, was %016lx", MNAME[g_mode], PIN[k].name, hsh, PIN[k].h);
+            HX_ASSERT(hsh == PIN[k].h, m);
+            hx_destroy(h);
+        }
+    }
+
     printf("PASS: an Audio track's unique copy is its span, in every play mode: repeats, split halves, swaps, save / load\n");
     return 0;
 }
