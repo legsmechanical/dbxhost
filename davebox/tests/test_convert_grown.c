@@ -218,6 +218,12 @@ int main(void) {
         g_cb_budget = keep;
         bytes_ok(I, "refused");
         free_stack_ok(I, "refused");
+        hx_set_param(h, "t1_convert_to_drum", "1");       /* asked again, with room: made */
+        settle(h);
+        HX_ASSERT(I->tracks[1].pad_mode == PAD_MODE_DRUM && hits(I, 1, 0, PAST) == 2, "asked again after a refusal: not made");
+        hx_set_param(h, "t1_convert_to_melodic", "1");
+        settle(h);
+        HX_ASSERT(I->tracks[1].pad_mode == PAD_MODE_MELODIC_SCALE && notes_in(&I->tracks[1].clips[0], PAST) == 2, "and back");
     }
 
     /* ...and a long drum lane's merge refused the same way */
