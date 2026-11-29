@@ -46,6 +46,7 @@ const labels = () => { const l = list(); return l ? l.rows.map((x) => x.label + 
 const keys = () => take().map(([k, v]) => k + '=' + v);
 const srText = () => S.song.sr.map((w) => w.start + '+' + w.len + (w.flags & 1 ? 'u' : '')).join(' ');
 const popup = () => S.actionPopupLines.join('|');
+const PAD_MODE_DRUM_T = 1, PAD_MODE_AUDIO_T = 3;
 
 for (let t = 0; t < 8; t++) for (let rw = 0; rw < 3; rw++) { S.clipNonEmpty[t][rw] = true; S.clipLength[t][rw] = 16; }
 rig.dsp.song_pos = '0 0 0';
@@ -290,12 +291,83 @@ step('⭐⭐ a conversion waits for the memory a long clip needs (prep, ready), 
     S.actionPopupLines = [];
     S.pendingTrackConvert = { t: 3, toDrum: true };
     tick(2);
-    assert(S.pendingTrackConvert && S.convPrep, 'setup: waiting');
-    S.convPrep.ms -= 9000;
+    assert(S.pendingTrackConvert && S.convWait[3], 'setup: waiting');
+    S.convWait[3].ms -= 9000;
     tick(2);
     w = rig.writes.filter(([k]) => /^t3_convert_to/.test(k));
     assert(!w.length && !S.pendingTrackConvert && popup() === 'CAN NOT CONVERT|NOT ENOUGH MEMORY', 'a wait that never ends: ' + popup());
     delete rig.dsp.t3_convert_ready;
+});
+
+step('⭐⭐ conversion waits: one per track with its own timeout, given back when abandoned; never playing; a spread one waited for; the undo only when the engine took it', () => {
+    const writes = (re) => rig.writes.filter(([k]) => re.test(k)).map(([k, v]) => k + '=' + v);
+    /* two tracks waiting at once: each asked once, not every tick */
+    rig.writes.length = 0;
+    S.actionPopupLines = [];
+    rig.dsp.t3_convert_ready = '0';
+    rig.dsp.t4_convert_ready = '0';
+    S.trackPadMode[3] = 0; S.trackPadMode[4] = 0;
+    S.pendingTrackConvert = { t: 3, toDrum: true };
+    S.pendingConductConvert = 4;
+    tick(6);
+    assert(writes(/^t3_convert_prep/).length === 1 && writes(/^t4_convert_prep/).length === 1,
+           'two waits asked again and again: ' + JSON.stringify(writes(/convert_prep/)));
+    /* each its own timeout: track 3's ends, track 4's goes on */
+    S.convWait[3].ms -= 9000;
+    tick(2);
+    assert(!S.pendingTrackConvert && writes(/^t3_convert_cancel/).length === 1 && popup() === 'CAN NOT CONVERT|NOT ENOUGH MEMORY',
+           'a timed-out wait did not give back its memory: ' + JSON.stringify(writes(/^t3_/)) + ' ' + popup());
+    assert(S.pendingConductConvert === 4 && S.convWait[4] && !writes(/^t4_convert_cancel/).length, 'the other wait ended with it');
+    /* Play pressed while it waits: refused, said, given back */
+    S.actionPopupLines = [];
+    S.playing = true;
+    tick(2);
+    S.playing = false;
+    assert(S.pendingConductConvert === null && writes(/^t4_convert_cancel/).length === 1 && !writes(/^t4_convert_to/).length
+           && popup() === 'CAN NOT CONVERT|STOP PLAYBACK', 'converted (or kept waiting) while playing: ' + popup());
+    /* the engine refuses it playing: the same card */
+    S.actionPopupLines = [];
+    rig.dsp.t4_convert_ready = '-2';
+    S.pendingConductConvert = 4;
+    tick(2);
+    assert(S.pendingConductConvert === null && popup() === 'CAN NOT CONVERT|STOP PLAYBACK' && S.trackPadMode[4] === 0, 'a -2: ' + popup());
+    /* a request replaced by another: the first wait given back */
+    rig.writes.length = 0;
+    rig.dsp.t3_convert_ready = '0';
+    rig.dsp.t4_convert_ready = '0';
+    S.pendingTrackConvert = { t: 3, toDrum: true };
+    tick(2);
+    S.pendingTrackConvert = { t: 4, toDrum: true };
+    tick(2);
+    assert(writes(/^t3_convert_cancel/).length === 1 && !S.convWait[3], 'an abandoned wait kept its memory');
+    S.pendingTrackConvert = null; tick(2);
+    /* many notes: the engine converts a clip a block (2); the screen waits for it */
+    rig.writes.length = 0;
+    rig.dsp.t5_convert_ready = '1';
+    S.trackPadMode[5] = 0;
+    const base = globalThis.host_module_set_param;
+    globalThis.host_module_set_param = (k, v) => { base(k, v); if (k === 't5_convert_to_drum') rig.dsp.t5_convert_ready = '2'; };
+    S.pendingTrackConvert = { t: 5, toDrum: true };
+    tick(4);
+    assert(S.pendingTrackConvert && S.trackPadMode[5] === 0 && writes(/^t5_convert_to_drum/).length === 1,
+           'a running conversion was not waited for: ' + JSON.stringify(writes(/^t5_/)));
+    rig.dsp.t5_convert_ready = '1';
+    rig.dsp.t5_pad_mode = '1';                       /* (the engine done: a drum track) */
+    tick(2);
+    globalThis.host_module_set_param = base;
+    assert(!S.pendingTrackConvert && S.trackPadMode[5] === PAD_MODE_DRUM_T, 'done: the screen did not take it');
+    delete rig.dsp.t3_convert_ready; delete rig.dsp.t4_convert_ready; delete rig.dsp.t5_convert_ready; delete rig.dsp.t5_pad_mode;
+    /* "u" leaving Audio: armed only when the engine took the step */
+    for (const took of ['0', '1']) {
+        rig.dsp.t6_convert_undo = took;
+        S.trackPadMode[6] = PAD_MODE_AUDIO_T;
+        S.undoAvailable = true; S.undoJsPatch = { kind: 'older' };
+        S.pendingTrackConvert = { t: 6, toDrum: false };
+        tick(2);
+        if (took === '1') assert(S.undoJsPatch && S.undoJsPatch.kind === 'leave' && S.undoAvailable, 'the step taken: not armed');
+        else assert(!S.undoJsPatch && !S.undoAvailable, 'no step taken: Undo still offered ' + JSON.stringify(S.undoJsPatch));
+    }
+    delete rig.dsp.t6_convert_undo;
 });
 
 finish('test_song_unique');

@@ -48,6 +48,30 @@ int main(void) {
       HX_ASSERT(in2->undo_valid && in2->flat_state == 1, "control: undoable with no hidden rows");
       hx_destroy(k); }
 
+    /* A drum track with no drum clip in a row the song owns (Make unique of
+     * a region on another track only: the drum track has nothing there),
+     * then converted to melodic, and to the Conductor: the row is skipped,
+     * never read through a missing drum clip. */
+    for (int to = 0; to < 2; to++) {
+        hx_t *k = hx_create(NULL);
+        seq8_instance_t *in2 = (seq8_instance_t *)k->inst;
+        HX_NO_LEAD(k);
+        hx_set_param(k, "t0_l0_note_add", "0 100 6");     /* track 0: the default drum track, a hit */
+        song_note(k, 1, 0, 0, 60);
+        hx_set_param(k, "song_link", "0 1 0"); hx_set_param(k, "song_link_done", "");
+        hx_set_param(k, "song_unique", "0");
+        for (int b = 0; b < 2000 && !song_hid_mask(&in2->song); b++) hx_render(k, 1);
+        HX_ASSERT(in2->tracks[0].pad_mode == PAD_MODE_DRUM && song_hid_mask(&in2->song)
+                  && !in2->tracks[0].drum_clips[CLIP_HID0], "setup: a song row the drum track has no drum clip in");
+        hx_set_param(k, to ? "t0_convert_to_conduct" : "t0_convert_to_melodic", "1");
+        for (int b = 0; b < 50; b++) hx_render(k, 1);
+        HX_ASSERT(in2->tracks[0].pad_mode == (to ? PAD_MODE_CONDUCT : PAD_MODE_MELODIC_SCALE), "converted");
+        { int n = 0; const clip_t *cl = &in2->tracks[0].clips[0];
+          for (int i = 0; i < cl->note_count; i++) n += cl->notes[i].active && cl->notes[i].pitch == 36;
+          HX_ASSERT(n == 1, "the hit became a note"); }
+        hx_destroy(k);
+    }
+
     printf("PASS: conversion covers the song's rows\n");
     return 0;
 }

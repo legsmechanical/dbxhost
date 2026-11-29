@@ -101,7 +101,7 @@ import { applyInstrChoice, readConductorClip } from './ui_dsp_bridge.mjs';
 import { INSTR_NONE, PAD_MODE_AUDIO, PAD_MODE_SLICER, padSampled } from './ui_constants.mjs';
 import { bankListForMode } from './ui_pure.mjs';
 import { soundTrackTypeChanged, soundEnterGlobalMacros, soundGlobalMacros } from './ui_sound.mjs';
-import { flatUndoCapture, flatUndoArm, leaveUndoArm, flatUndoTick, flatCopySourceFx } from './ui_flatten_undo.mjs';
+import { flatUndoCapture, flatUndoArm, leaveUndoArm, flatUndoTick, flatCopySourceFx, convertUndoTaken } from './ui_flatten_undo.mjs';
 
 const BANK_DISPLAY_MS = 1000;
 const KNOB_TURN_HIGHLIGHT_MS = 600;               /* highlight after turn without touch */
@@ -160,27 +160,84 @@ function trackHasAnyData(t) {
 
 /* A conversion may need memory the engine makes off the audio thread (a
  * drum lane as long as a clip longer than 16 bars, a clip as long as its
- * lanes, the drum clips a track becoming a drum track takes): asked for ahead
- * (tN_convert_prep) and waited for, so
- * the conversion itself — and everything this UI does with it — happens
- * whole. true: convert now; false: still waiting (asked again next tick);
- * null: refused, said on a card, and the track left as it is. */
+ * lanes, the drum clips and lanes a track becoming a drum track takes):
+ * asked for ahead (tN_convert_prep) and waited for, so the conversion itself
+ * — and everything this UI does with it — happens whole. A conversion that
+ * moves notes between melodic and drum and holds many runs a clip a block in
+ * the engine (tN_convert_ready 2) and is waited for too, so the screen reads
+ * it back done. One wait per track (S.convWait), each with its own timeout;
+ * a wait given up (timed out, refused, playing, or its request gone) gives
+ * back what it asked for (tN_convert_cancel). The type changes only stopped:
+ * playing, it is refused, and said. true: convert now; false: still waiting
+ * (asked again next tick); null: refused, said on a card, the track left as
+ * it is. */
 const CONVERT_WAIT_MS = 8000;
+function convertSpread(t, kind) {
+    const m = S.trackPadMode[t];
+    if (kind === 'drum') return m !== PAD_MODE_DRUM && !padSampled(m);
+    if (kind === 'melodic' || kind === 'conduct') return m === PAD_MODE_DRUM;
+    return false;
+}
+function convertGiveUp(t) {
+    if (S.convWait) delete S.convWait[t];
+    host_module_set_param('t' + t + '_convert_cancel', '1');
+}
 function convertReady(t, kind) {
-    const p = S.convPrep;
-    if (!p || p.t !== t || p.kind !== kind) {
-        host_module_set_param('t' + t + '_convert_prep', kind);
-        S.convPrep = { t, kind, ms: nowMs() };
+    if (!S.convWait) S.convWait = {};
+    let w = S.convWait[t];
+    if (!w || w.kind !== kind) {
+        host_module_set_param('t' + t + '_convert_prep', kind);   /* (another kind's: given back) */
+        w = S.convWait[t] = { kind, ms: nowMs(), sent: false };
     }
-    const v = host_module_get_param('t' + t + '_convert_ready');
-    const r = parseInt(v, 10);
-    if (v === null || v === undefined || v === '' || isNaN(r) || r > 0) { S.convPrep = null; return true; }
-    if (r < 0 || nowMs() - S.convPrep.ms > CONVERT_WAIT_MS) {
-        S.convPrep = null;
+    if (S.playing && !w.sent) {      /* Play pressed while it waited */
+        convertGiveUp(t);
+        showActionPopupFor(2500, 'CAN NOT CONVERT', 'STOP PLAYBACK');
+        return null;
+    }
+    let v = host_module_get_param('t' + t + '_convert_ready');
+    let r = parseInt(v, 10);
+    if (v === null || v === undefined || v === '' || isNaN(r)) { delete S.convWait[t]; return true; }
+    if (r === 1 && !w.sent && convertSpread(t, kind)) {
+        /* sent here, so the wait covers it; the convert key the caller sends
+         * after is the same type again: nothing more */
+        host_module_set_param('t' + t + '_convert_to_' + kind, '1');
+        w.sent = true;
+        v = host_module_get_param('t' + t + '_convert_ready');
+        r = parseInt(v, 10);
+    }
+    if (r === 1 || isNaN(r)) { delete S.convWait[t]; return true; }
+    if (r === 2) return false;       /* converting: it finishes on its own */
+    if (r === -2) {
+        convertGiveUp(t);
+        showActionPopupFor(2500, 'CAN NOT CONVERT', 'STOP PLAYBACK');
+        return null;
+    }
+    if (r < 0 || nowMs() - w.ms > CONVERT_WAIT_MS) {
+        convertGiveUp(t);
         showActionPopupFor(2500, 'CAN NOT CONVERT', 'NOT ENOUGH MEMORY');
         return null;
     }
     return false;
+}
+/* A wait whose request is gone (replaced by another, or dropped): given up. */
+function convertWaitsTidy() {
+    if (!S.convWait) return;
+    for (const k of Object.keys(S.convWait)) {
+        const t = +k;
+        const pc = S.pendingTrackConvert;
+        if ((pc && pc.t === t) || S.pendingConductConvert === t) continue;
+        if (S.convWait[k].sent) {
+            /* running in the engine: once done, the screen takes it as the
+             * request would have */
+            const kind = S.convWait[k].kind;
+            if (parseInt(host_module_get_param('t' + t + '_convert_ready'), 10) === 2) continue;
+            delete S.convWait[k];
+            if (kind === 'conduct') convertTrackToConduct(t);
+            else convertTrackType(t, kind === 'drum');
+            continue;
+        }
+        convertGiveUp(t);
+    }
 }
 
 function convertTrackType(t, toDrum) {
@@ -197,7 +254,7 @@ function convertTrackType(t, toDrum) {
     const undo = leaving ? flatUndoCapture(t) : null;
     if (leaving) { audioScreensClose(t); auForgetTrack(t); }
     host_module_set_param('t' + t + (toDrum ? '_convert_to_drum' : '_convert_to_melodic'), leaving ? 'u' : '1');
-    if (undo) leaveUndoArm(undo, toDrum ? PAD_MODE_DRUM : PAD_MODE_MELODIC_SCALE);
+    if (undo && convertUndoTaken(t)) leaveUndoArm(undo, toDrum ? PAD_MODE_DRUM : PAD_MODE_MELODIC_SCALE);
     S.trackPadMode[t] = toDrum ? PAD_MODE_DRUM : PAD_MODE_MELODIC_SCALE;
     /* Resync inline (this runs in tick(), so get_param works): the first get
      * in syncClipsFromDsp flushes the queued convert, then reads post-convert
@@ -248,7 +305,7 @@ function convertTrackToAudio(t, takes, bypassFx, mode = PAD_MODE_AUDIO) {
     const undo = flatUndoCapture(t);
     if (padSampled(S.trackPadMode[t])) { audioScreensClose(t); auForgetTrack(t); }   /* Audio <-> Slicer */
     host_module_set_param('t' + t + (mode === PAD_MODE_SLICER ? '_convert_to_slicer' : '_convert_to_audio'), 'u');
-    flatUndoArm(undo, mode);
+    if (convertUndoTaken(t)) flatUndoArm(undo, mode);
     applyInstrChoice(t, INSTR_NONE);
     if (flatCopySourceFx(undo, bypassFx)) bypassFx = false;    /* copied bypassed already */
     S.trackPadMode[t] = mode;
@@ -278,7 +335,7 @@ function convertTrackToConduct(t) {
     if (leaving) { audioScreensClose(t); auForgetTrack(t); }
     const prevMode = S.trackPadMode[t];
     host_module_set_param('t' + t + '_convert_to_conduct', leaving ? 'u' : '1');
-    if (undo) leaveUndoArm(undo, PAD_MODE_CONDUCT);
+    if (undo && convertUndoTaken(t)) leaveUndoArm(undo, PAD_MODE_CONDUCT);
     S.trackPadMode[t] = PAD_MODE_CONDUCT;
     /* A Conductor transposes from the key's root at MIDI 60 (DSP
      * conductor_set_offset_from_note). It starts on the melodic default octave
@@ -643,6 +700,7 @@ export function _tickImpl() {
         if (_go !== false) S.pendingConductConvert = null;
         if (_go) convertTrackToConduct(_cct);
     }
+    convertWaitsTidy();
 
     /* Verify the Conductor role landed (or detect a one-Conductor refusal).
      * Runs in tick() so get_param is valid. */

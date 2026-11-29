@@ -280,15 +280,16 @@ int main(void) {
         HX_ASSERT(notes_in(&I->tracks[3].clips[c3]) == n3, "another track's copy did not round-trip");
     }
 
-    /* ---- converted while the song plays over the copy: nothing hangs ---- */
+    /* ---- converted while the song plays over the copy: refused, said, nothing hangs ---- */
     {
-        static const char *const to[] = { "t1_convert_to_melodic", "t1_convert_to_drum", "t1_convert_to_audio", "t1_convert_to_melodic" };
+        const char *to[4] = { 0, "t1_convert_to_audio", "t1_convert_to_conduct", "t1_pad_mode" };
         for (int q = 0; q < 4; q++) {
-            for (int st = 0; st < 16; st += 4) {
-                char k[48]; snprintf(k, sizeof k, "t1_c%d_step_%d_toggle", c1, st);
-                if (I->tracks[1].pad_mode != PAD_MODE_DRUM && !notes_in(&I->tracks[1].clips[c1])) hx_set_param(h, k, "62 100");
-            }
-            take(h, 48, g_b, &g_bn, 10, to[q], "1");      /* (take checks every note-on got its note-off) */
+            const uint8_t pm = I->tracks[1].pad_mode;
+            if (!q) to[0] = pm == PAD_MODE_DRUM ? "t1_convert_to_melodic" : "t1_convert_to_drum";
+            take(h, 48, g_b, &g_bn, 10, to[q], q == 3 ? (pm == PAD_MODE_DRUM ? "0" : "1") : "1");   /* (take checks every note-on got its note-off) */
+            char b[8]; hx_get_param(h, "t1_convert_ready", b, sizeof b);
+            { char m[96]; snprintf(m, sizeof m, "converted while playing (%s): not refused, pad_mode %d -> %d, ready %s", to[q], pm, I->tracks[1].pad_mode, b);
+              HX_ASSERT(I->tracks[1].pad_mode == pm && atoi(b) == -2, m); }
             free_stack_ok(I, "converted while playing: a lane block let go twice");
             HX_ASSERT(song_track_rows(s, 1) == rows1, "converted while playing: a row lost or added");
         }
@@ -340,6 +341,21 @@ int main(void) {
         } else
             HX_ASSERT(s->sr[sr_at(I, 0)].flags & SONG_SR_UNIQUE, "another track's conversion stopped the edit");
         if (when < 6) hx_set_param(h, when < 5 ? "t3_convert_to_melodic" : "t5_convert_to_melodic", "1");
+    }
+
+    /* ---- a drum track's copy of a row it has no drum clip in (a row made for
+     * another track after it became a drum track): the copy has its drum
+     * clip, empty ---- */
+    {
+        seq8_track_t *tr = &I->tracks[0];
+        HX_ASSERT(tr->pad_mode == PAD_MODE_DRUM, "setup: track 0 drum");
+        const int src = CLIP_HID0 + 40, h2 = 41;
+        hid_row_ensure(I, 40);
+        HX_ASSERT(!tr->drum_clips[src] && !tr->drum_clips[CLIP_HID0 + h2], "setup: no drum clips there");
+        int r = 0;
+        for (int k = 0; k < 20 && (r = song_copy_slot(I, 0, src, h2)) == 0; k++) hx_render(h, 1);
+        HX_ASSERT(r == 1 && tr->drum_clips[CLIP_HID0 + h2], "a drum track's copy left without a drum clip");
+        HX_ASSERT(!tr->drum_clips[CLIP_HID0 + h2]->real_mask, "the copy of nothing holds lanes");
     }
 
     hx_destroy(h);

@@ -3,7 +3,8 @@
  * on the audio thread (melodic -> drum, the pad_mode flip, the lane write that
  * makes a drum track, a drum track leaving for Audio with its Undo). With the
  * ring drained the conversion waits — tN_convert_ready says 0 — and runs once
- * the feeder fills it again. And Undo after a track holding a clip longer
+ * the feeder fills it again. The same for its lanes: from the lane pool,
+ * never allocated (lane_rt_allocs unchanged across every conversion). And Undo after a track holding a clip longer
  * than 16 bars was made Audio fails safe: it restores nothing of that clip,
  * leaks nothing, frees nothing twice. And the safety nets for a drum track's
  * slot with no drum clip — a Capture committed stopped or playing, a clip
@@ -72,6 +73,7 @@ int main(void) {
     song_note(h, 1, 3, 4, 62);
     {
         const int n0 = g_dc_new_calls;
+        const uint32_t la0 = I->lane_rt_allocs;
         hx_set_param(h, "t1_convert_to_drum", "1");
         HX_ASSERT(I->tracks[1].pad_mode == PAD_MODE_DRUM && hits(I, 1, 0, 0) == 1 && hits(I, 1, 3, 0) == 1, "melodic -> drum");
         HX_ASSERT(g_dc_new_calls == n0, "melodic -> drum allocated a drum clip on the audio thread");
@@ -87,6 +89,38 @@ int main(void) {
         hx_set_param(h, "undo_restore", "1");
         HX_ASSERT(I->tracks[1].pad_mode == PAD_MODE_DRUM && hits(I, 1, 0, 0) == 1, "control: its Undo brings it back");
         HX_ASSERT(g_dc_new_calls == n0, "the Undo allocated");
+        HX_ASSERT(I->lane_rt_allocs == la0, "a conversion allocated a lane on the audio thread");
+    }
+
+    /* ---- the lane pool drained: a conversion takes its lanes from the pool, or waits ---- */
+    {
+        song_note(h, 7, 0, 0, 60);
+        song_note(h, 7, 0, 4, 61);
+        song_note(h, 7, 2, 8, 67);
+        hx_render(h, 2);
+        I->lane_pump_inline = 0;                              /* the feeder stopped */
+        while (conv_lane_spare(I)) (void)lane_take(I);        /* every spare lane gone */
+        const uint32_t la0 = I->lane_rt_allocs;
+        hx_set_param(h, "t7_convert_prep", "drum");
+        HX_ASSERT(ready(h, 7) == 0, "prep with no spare lanes: ready");
+        hx_set_param(h, "t7_convert_to_drum", "1");
+        hx_render(h, 6);
+        HX_ASSERT(I->tracks[7].pad_mode != PAD_MODE_DRUM && I->cv[7].defer, "converted with no lanes to take");
+        HX_ASSERT(I->lane_rt_allocs == la0, "a conversion with the pool empty allocated its lanes");
+        I->lane_pump_inline = 1;                              /* the feeder again */
+        for (int k = 0; k < 20 && I->cv[7].defer; k++) hx_render(h, 1);
+        HX_ASSERT(I->tracks[7].pad_mode == PAD_MODE_DRUM && hits(I, 7, 0, 0) == 2 && hits(I, 7, 2, 0) == 1,
+                  "the pool filled: the conversion never ran");
+        HX_ASSERT(I->lane_rt_allocs == la0, "melodic -> drum allocated a lane");
+        hx_set_param(h, "t7_convert_to_melodic", "1");
+        hx_set_param(h, "t7_convert_to_conduct", "1");
+        hx_set_param(h, "t7_convert_to_drum", "1");
+        for (int k = 0; k < 20 && I->cv[7].defer; k++) hx_render(h, 1);
+        hx_set_param(h, "t7_convert_to_audio", "u");
+        hx_set_param(h, "t7_convert_to_drum", "u");
+        hx_render(h, 4);
+        HX_ASSERT(I->tracks[7].pad_mode == PAD_MODE_DRUM, "setup: the round");
+        HX_ASSERT(I->lane_rt_allocs == la0, "a conversion allocated a lane on the audio thread");
     }
     hx_render(h, 4);
     free_stack_ok(I, "the conversions");

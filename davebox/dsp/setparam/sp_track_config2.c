@@ -112,9 +112,12 @@ static int sp_track_config2(sp_ctx_t *cx) {
     }
     if (!strcmp(sub, "pad_mode")) {
         uint8_t new_mode = (uint8_t)clamp_i(my_atoi(val), 0, 1);
-        /* its kind changes: a unique copy being built for it ends (MOVED) */
-        if (pad_mode_sampled(tr->pad_mode) || (new_mode == PAD_MODE_DRUM) != (tr->pad_mode == PAD_MODE_DRUM))
-            song_track_converting(inst, tidx);
+        const int kind_changes = pad_mode_sampled(tr->pad_mode)
+                              || (new_mode == PAD_MODE_DRUM) != (tr->pad_mode == PAD_MODE_DRUM);
+        /* a conversion running on it (a clip a block) finishes first */
+        if (inst->cv[tidx].run && !inst->cv_run) return 1;
+        /* its kind does not change while the transport runs (tN_convert_ready -2) */
+        if (kind_changes && inst->playing && !inst->cv_run) { inst->cv[tidx].state = -2; return 1; }
         /* A drum track's drum clips come from the ring the feeder fills (the
          * audio thread allocates none): short of them, it waits (conv_step) */
         if (new_mode == PAD_MODE_DRUM && tr->pad_mode != PAD_MODE_DRUM && !inst->cv_run
@@ -125,28 +128,51 @@ static int sp_track_config2(sp_ctx_t *cx) {
             snprintf(inst->cv[tidx].val, sizeof inst->cv[tidx].val, "%s", val);
             return 1;
         }
+        /* its kind changes now: a unique copy being built for it ends (MOVED) */
+        if (kind_changes) song_track_converting(inst, tidx);
         /* Leaving Audio or a Slicer goes the convert's way: the samples let go. */
         if (pad_mode_sampled(tr->pad_mode)) convert_track_from_audio(inst, tidx);
         else if (new_mode != PAD_MODE_DRUM && tr->pad_mode == PAD_MODE_DRUM)
             drum_clips_reset(inst, tr);  /* clear-and-keep: snapshot may read concurrently */
+        /* leaving the Conductor role (as every conversion away from it does) */
+        if (tr->pad_mode == PAD_MODE_CONDUCT && inst->conductor_track == tidx) {
+            inst->conductor_track = -1;
+            conductor_clear_offset(inst);
+            inst->state_dirty = 1;
+        }
         tr->pad_mode = new_mode;
         tarp_silence(inst, tr);
         rui_mark_rec(inst, tr, tidx, (int)tr->active_clip);   /* melodic vs drum view */
         return 1;
     }
-    /* tN_convert_prep <kind>: the memory converting to <kind> will need (a
-     * grown clip's lanes, a melodic clip merged from grown lanes) asked for
-     * now; tN_convert_ready says when it is in (seq8_convert.c, conv_*) */
+    /* tN_convert_prep <kind>: the memory converting to <kind> will need (the
+     * drum clips and lanes, a grown clip's lanes, a melodic clip merged from
+     * grown lanes) asked for now; tN_convert_ready says when it is in
+     * (seq8_convert.c, conv_*). What an earlier prep of another kind took
+     * goes back first. */
     if (!strcmp(sub, "convert_prep")) {
         const int k = conv_kind(val);
+        if (inst->cv[tidx].run) return 1;        /* converting: nothing else asked meanwhile */
+        if (inst->cv[tidx].kind && inst->cv[tidx].kind != k) conv_release(inst, tidx);
         inst->cv[tidx].kind = (uint8_t)k;
         inst->cv[tidx].defer = 0;
         inst->cv[tidx].state = (int8_t)(k ? conv_ready(inst, tidx, k, 2) : 1);
+        if (inst->cv[tidx].state < 0) conv_release(inst, tidx);
+        return 1;
+    }
+    /* tN_convert_cancel: the UI gave up on a conversion it asked ahead for
+     * (its wait timed out, or it will not convert after all): what it took
+     * goes back. A conversion already running finishes. */
+    if (!strcmp(sub, "convert_cancel")) {
+        if (inst->cv[tidx].run || !inst->cv[tidx].kind) return 1;
+        conv_release(inst, tidx);
+        conv_forget(inst, tidx);
         return 1;
     }
     /* A conversion goes through the track's copies in unique song regions as
      * through its other clips (they are its rows); a copy still being built
-     * for it, for the type it had, ends (song_track_converting: MOVED). */
+     * for it, for the type it had, ends once the conversion is taken
+     * (song_track_converting, in conv_go: MOVED). */
     if (!strncmp(sub, "convert_to_", 11)) {
         const char *to = sub + 11;
         const int same = (!strcmp(to, "drum") && tr->pad_mode == PAD_MODE_DRUM)
@@ -154,24 +180,36 @@ static int sp_track_config2(sp_ctx_t *cx) {
                       || (!strcmp(to, "conduct") && tr->pad_mode == PAD_MODE_CONDUCT)
                       || (!strcmp(to, "audio") && tr->pad_mode == PAD_MODE_AUDIO)
                       || (!strcmp(to, "slicer") && tr->pad_mode == PAD_MODE_SLICER);
-        if (!same) song_track_converting(inst, tidx);
-        /* A grown clip's conversion needs memory the feeder makes: it waits
-         * for it (conv_step runs it once it is in), or — the song's memory
-         * refused — it does not happen, and tN_convert_ready says so. */
         const int k = conv_kind(to);
-        if (!inst->cv_run && k) {
-            const int r = conv_ready(inst, tidx, k, 2);
-            if (r <= 0) {
-                inst->cv[tidx].kind = (uint8_t)k;
-                inst->cv[tidx].defer = (uint8_t)(r == 0);
-                inst->cv[tidx].state = (int8_t)r;
-                snprintf(inst->cv[tidx].val, sizeof inst->cv[tidx].val, "%s", val);
+        if (!inst->cv_run && k && !same) {
+            /* one at a time: a conversion running on it finishes first */
+            if (inst->cv[tidx].run) return 1;
+            /* the Conductor role taken by another track: the UI reads
+             * conductor_track back and says so; nothing converts */
+            if (k == CV_CONDUCT && inst->conductor_track >= 0 && inst->conductor_track != tidx) return 1;
+            /* never while the transport runs: refused, said by tN_convert_ready */
+            if (inst->playing) {
+                if (inst->cv[tidx].kind) conv_release(inst, tidx);
+                conv_forget(inst, tidx);
+                inst->cv[tidx].state = -2;
                 return 1;
             }
+            /* Its memory (drum clips, lanes, a grown clip's blocks) comes from
+             * the feeder: short of it, it waits (conv_step runs it once it is
+             * in); the song's memory refused, it does not happen (-1). Once
+             * taken it runs a clip a block (conv_go, conv_step) or at once. */
+            if (inst->cv[tidx].kind && inst->cv[tidx].kind != k) conv_release(inst, tidx);
+            const int r = conv_ready(inst, tidx, k, 2);
+            inst->cv[tidx].kind = (uint8_t)k;
+            inst->cv[tidx].defer = (uint8_t)(r == 0);
+            inst->cv[tidx].state = (int8_t)r;
+            snprintf(inst->cv[tidx].val, sizeof inst->cv[tidx].val, "%s", val);
+            if (r < 0) conv_release(inst, tidx);
+            if (r <= 0) return 1;
+            conv_go(inst, tidx);
+            return 1;
         }
-        inst->cv[tidx].kind = 0;
-        inst->cv[tidx].defer = 0;
-        inst->cv[tidx].state = 1;
+        if (!inst->cv_run) conv_forget(inst, tidx);   /* (same: nothing to do; a stale wait goes) */
     }
     /* Track-type conversion: translate note content AND flip pad_mode
      * atomically (single set_param, no coalescing drop). Idempotent guards
@@ -181,7 +219,7 @@ static int sp_track_config2(sp_ctx_t *cx) {
     if (!strcmp(sub, "convert_to_drum")) {
         int took = 0;
         if (pad_mode_sampled(tr->pad_mode)) {
-            if (val[0] == 'u') took = sampled_leave_begin(inst, tidx);
+            if (val[0] == 'u') took = conv_undo_begin(inst, tidx, 0);
             convert_track_from_audio(inst, tidx);
         }
         if (tr->pad_mode != PAD_MODE_DRUM) {
@@ -207,7 +245,7 @@ static int sp_track_config2(sp_ctx_t *cx) {
             tr->pad_mode = PAD_MODE_MELODIC_SCALE;  /* note data already melodic */
             rui_mark_rec(inst, tr, tidx, (int)tr->active_clip);
         } else if (pad_mode_sampled(tr->pad_mode)) {
-            int took = val[0] == 'u' ? sampled_leave_begin(inst, tidx) : 0;
+            int took = val[0] == 'u' ? conv_undo_begin(inst, tidx, 0) : 0;
             convert_track_from_audio(inst, tidx);
             flat_end(inst, tidx, took);
             rui_mark_rec(inst, tr, tidx, (int)tr->active_clip);
@@ -230,7 +268,7 @@ static int sp_track_config2(sp_ctx_t *cx) {
             return 1; /* idempotent: already the Conductor, redundant push is a no-op */
         int took = 0;
         if (pad_mode_sampled(tr->pad_mode)) {
-            if (val[0] == 'u') took = sampled_leave_begin(inst, tidx);
+            if (val[0] == 'u') took = conv_undo_begin(inst, tidx, 0);
             convert_track_from_audio(inst, tidx);
         }
         convert_track_to_conduct(inst, tidx);
@@ -248,17 +286,7 @@ static int sp_track_config2(sp_ctx_t *cx) {
         if (tr->pad_mode == pm) return 1;   /* idempotent */
         /* "u": one undo step brings the track back (flat_begin) */
         int took = 0;
-        if (val[0] == 'u') {
-            if (pad_mode_sampled(tr->pad_mode)) took = sampled_leave_begin(inst, tidx);
-            else {
-                uint8_t cs[NUM_CLIPS];
-                int c;
-                for (c = 0; c < NUM_CLIPS; c++) cs[c] = (uint8_t)c;
-                undo_begin_track_clips(inst, tidx, cs, NUM_CLIPS);
-                flat_begin(inst, tidx);
-                took = inst->flat_state == 1 && inst->flat_track == (uint8_t)tidx;
-            }
-        }
+        if (val[0] == 'u') took = conv_undo_begin(inst, tidx, 1);
         convert_track_to_sampled(inst, tidx, pm);
         flat_end(inst, tidx, took);
         if (inst->conductor_track == tidx) { inst->conductor_track = -1; conductor_clear_offset(inst); }

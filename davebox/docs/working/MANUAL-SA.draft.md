@@ -659,9 +659,9 @@ Track 1 of a new project starts as a drum track, and the rest as melodic. A trac
 
 ## 7.2 Changing Type
 
-A track cannot change type while the transport is playing.
+A track cannot change type while the transport is playing. If you press [Play] while a change is still waiting to start, it does not happen and the screen says CAN NOT CONVERT / STOP PLAYBACK.
 
-Changing type keeps your notes across all 16 clips. It resets the sequencer effects (NOTE FX, HARMONY, DELAY and SEQ ARP). A clip longer than 16 bars keeps every note too; the change can take a moment while it makes room, and if there is no room the screen says CAN NOT CONVERT and the track stays as it was.
+Changing type keeps your notes across all 16 clips. It resets the sequencer effects (NOTE FX, HARMONY, DELAY and SEQ ARP). A track with a lot of notes, or a clip longer than 16 bars, can take a moment to change; the track stays silent until the change is done. If there is no room for it, the screen says CAN NOT CONVERT and the track stays as it was.
 
 From melodic to drum, each pitch becomes its own lane and per-step conditions are dropped. Note that a clip with more than 32 pitches loses the least-used ones.
 
@@ -2264,11 +2264,11 @@ Flatten track does the same from TRACK CONFIG, and lets you record the effects t
 
 ### 19.3.3 Leaving Audio or Slicer
 
-Choosing an instrument on an Audio or Slicer track, or choosing the other of the two, clears every clip's steps and lets go of the samples. dAVEBOx asks first, and one [Undo] brings it all back. The files stay in the project until you [purge them](#194-the-projects-samples).
+Choosing an instrument on an Audio or Slicer track, or choosing the other of the two, clears every clip's steps and lets go of the samples. dAVEBOx asks first, and one [Undo] brings it all back (not when the track has a clip longer than 16 bars, or the song has unique regions: then that change cannot be undone). The files stay in the project until you [purge them](#194-the-projects-samples).
 
 ### 19.3.4 Undoing a Flatten
 
-[Undo] right after a flatten brings the track back as it was, instrument, routing and effects included; effects that Post bypassed are switched back on. Hold [Shift] and press [Undo] to flatten it again. Choosing Audio in Instmt/Dest undoes the same way. Only the last change can be undone.
+[Undo] right after a flatten brings the track back as it was, instrument, routing and effects included; effects that Post bypassed are switched back on. Hold [Shift] and press [Undo] to flatten it again. Choosing Audio in Instmt/Dest undoes the same way. Only the last change can be undone, and not when the track has a clip longer than 16 bars or the song has unique regions.
 
 ### 19.3.5 Faster Than Real Time
 

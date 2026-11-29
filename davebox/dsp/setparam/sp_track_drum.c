@@ -39,6 +39,10 @@ static int sp_track_drum(sp_ctx_t *cx) {
          * lane write (a browser editor still showing the old kind). */
         if (pad_mode_sampled(tr->pad_mode)) return 1;
         if (tr->pad_mode != PAD_MODE_DRUM) {
+            /* ...nor the Conductor (a role, given up only by converting), nor
+             * while the transport runs or a conversion is under way (a type
+             * changes only stopped, and only one way at a time) */
+            if (tr->pad_mode == PAD_MODE_CONDUCT || inst->playing || inst->cv[tidx].run) return 1;
             /* its drum clips from the ring the feeder fills (the audio thread
              * allocates none); short of them, the stale write is not taken */
             if (!drum_clips_take(inst, tr)) return 1;

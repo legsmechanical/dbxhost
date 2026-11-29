@@ -254,6 +254,16 @@ static int song_copy_slot(seq8_instance_t *inst, int t, int src, int h) {
             }
         }
     } else {
+        /* a drum track copying a row it has no drum clip in (a row made for
+         * another track after it became a drum track): nothing to copy, but
+         * the copy is a drum track's row and has its drum clip, empty */
+        if (tr->pad_mode == PAD_MODE_DRUM) {
+            if (!tr->drum_clips[c]) {
+                drum_clip_t *dst = dc_ring_take(inst);
+                if (!dst) return 0;
+                __atomic_store_n(&tr->drum_clips[c], dst, __ATOMIC_RELEASE);
+            } else drum_lanes_init(inst, tr->drum_clips[c]);
+        }
         clip_copy(&tr->clips[c], &tr->clips[src]);
     }
     tr->clips[c].loop_cycle = 0;

@@ -145,6 +145,19 @@ export function flatCopySourceFx(rec, post) {
 
 /* The step itself: the engine's (the conversion's "u") and this patch.
  * `mode`: what the track became (Audio, or a Slicer). */
+/* Did the engine take the conversion's undo step ("u")? It says so
+ * (tN_convert_undo; a rig without the key: yes). Not with a grown clip or a
+ * unique song region: then it kept no step at all, nor any older one, so
+ * nothing here is armed and Undo has nothing to offer — never a patch that
+ * would show a type the engine does not have. */
+export function convertUndoTaken(t) {
+    const v = host_module_get_param('t' + t + '_convert_undo');
+    if (v === null || v === undefined || v === '' || parseInt(v, 10) === 1) return true;
+    noteUndoUnit();                  /* retires every pending unit and patch... */
+    S.undoAvailable = false;         /* ...and there is no step behind them */
+    return false;
+}
+
 export function flatUndoArm(rec, mode = PAD_MODE_AUDIO) {
     rec.toMode = mode;
     noteUndoUnit();

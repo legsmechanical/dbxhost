@@ -2843,7 +2843,7 @@ typedef struct {
      * thread's alone. */
     lane_blk_t *lane_ring[LANE_RING];
     uint32_t    lane_ring_head, lane_ring_tail;   /* head: feeder writes; tail: SPI thread */
-    lane_blk_t *lane_free;                        /* recycled lanes, SPI thread only (nothing recycles yet) */
+    lane_blk_t *lane_free;                        /* recycled lanes, SPI thread only (lane_unown) */
     lane_blk_t *lane_all;                         /* every lane taken from the ring or made inline */
     uint32_t    lane_owned;                       /* lanes in lane_all (diagnostic) */
     uint32_t    lane_rt_allocs;                   /* get_param lane_rt_allocs: dl_w found no spare and callocd inline */
@@ -2908,8 +2908,10 @@ typedef struct {
      * (seq8_convert.c, conv_*): per track what it converts to (CV_*), whether
      * the conversion itself waits for that memory (else it was only asked
      * ahead: tN_convert_prep), its argument, and where it stands (1 ready,
-     * 0 waiting, -1 refused: the song's memory) */
-    struct { uint8_t kind, defer; int8_t state; char val[4]; } cv[NUM_TRACKS];
+     * 0 waiting, -1 refused: the song's memory, -2 refused: playing, 2
+     * converting), whether it runs a clip a block now (`run`: every clip
+     * below `below` done) and whether its conversion took an undo step */
+    struct { uint8_t kind, defer; int8_t state; char val[4]; uint8_t run, below, undo; } cv[NUM_TRACKS];
     uint8_t     cv_run;                           /* a waiting conversion being run now (it is ready) */
     uint8_t     undo_bad, redo_bad;               /* a clip snapshot of the step was refused */
     /* Automation lanes that grow: the feeder sees a lane nearly full and makes
@@ -3525,6 +3527,7 @@ static int cb_rel_push(seq8_instance_t *inst, void *blk) {
 }
 
 static void undo_blocks_drop(seq8_instance_t *inst);
+static void flat_drop(seq8_instance_t *inst);
 /* Does drum clip dc hold a grown lane? */
 static int drum_clip_grown(const drum_clip_t *dc) {
     if (!dc) return 0;
@@ -3979,6 +3982,35 @@ static drum_lane_t *dl_w_pool(seq8_instance_t *inst, drum_clip_t *dc, int l) {
     return dl_w(inst, dc, l);
 }
 
+/* SPI thread: lane l of dc back to the shared empty lane, its block (and any
+ * grown block, lane_release) onto the free stack for the next dl_w — memory
+ * asked for a conversion that did not happen goes back to the pool. The
+ * block stays in lane_all (freed at destroy); a reader still holding it sees
+ * a lane, as for any recycled block. */
+static void lane_unown(seq8_instance_t *inst, drum_clip_t *dc, int l) {
+    drum_lane_t *dl;
+    lane_blk_t *b;
+    if (!((dc->real_mask >> l) & 1u)) return;
+    dl = dc->lane_p[l];
+    lane_release(inst, dl);
+    if (dl->clip.ext) return;                    /* (its block could not be let go: it stays owned) */
+    dc->real_mask &= ~(1u << l);
+    __atomic_store_n(&dc->lane_p[l], &g_drum_empty[l], __ATOMIC_RELEASE);
+    b = lane_blk_of(dl);
+    b->free_next = inst->lane_free;
+    inst->lane_free = b;
+}
+
+/* Flatten's Undo (or Redo) step goes: what it kept of a drum track — its
+ * drum clips' lanes and their grown blocks — back to the pool (the
+ * containers stay, the next drum Flatten's spares). */
+static void flat_drop(seq8_instance_t *inst) {
+    inst->flat_state = 0;
+    for (int c = 0; c < NUM_CLIPS; c++)
+        if (inst->flat_drum[c])
+            for (int l = 0; l < DRUM_LANES; l++) lane_unown(inst, inst->flat_drum[c], l);
+}
+
 /* Shared per-clip lane init (fresh defaults) — used by alloc AND reset. An
  * owned lane is re-initialised in place and stays owned; the unowned lanes
  * already read as defaults, and their shared Iter count restarts. */
@@ -4171,6 +4203,7 @@ static int mute_is_audio(const seq8_instance_t *inst, int t) {
 }
 /* The note paths' gate: muted, and muted the MIDI way. */
 static int note_mute(seq8_instance_t *inst, int t) {
+    if (inst->cv[t].run) return 1;               /* converting a clip a block: never heard half converted */
     return effective_mute(inst, t) && !mute_is_audio(inst, t);
 }
 
@@ -10246,6 +10279,7 @@ static void destroy_instance(void *instance) {
     if (inst->lane_feeder_started) g_save_test_freed_live++;
 #endif
     { int _t; for (_t = 0; _t < NUM_TRACKS; _t++) drum_clips_free(&inst->tracks[_t]); }
+    for (int c = 0; c < NUM_CLIPS; c++) free(inst->flat_drum[c]);   /* Flatten's kept drum clips (their lanes: below) */
     lane_pool_shutdown(inst);      /* joins the feeder; frees every drum lane */
     au_shutdown(inst);             /* joins the loader; frees every sample */
     { uint32_t k; for (k = inst->dc_ring_tail; k != inst->dc_ring_head; k++) free(inst->dc_ring[k % DC_RING]); }
@@ -11008,7 +11042,7 @@ static void undo_begin_single(seq8_instance_t *inst, int t, int c) {
     au_undo_snap(inst, &inst->undo_au[0], &inst->undo_au_on[0], t, c);
     inst->undo_valid = 1;
     memset(inst->undo_stopped, 0, sizeof inst->undo_stopped);
-    inst->flat_state = 0;            /* a new step: Flatten's goes */
+    flat_drop(inst);                 /* a new step: Flatten's goes */
     inst->undo_slc_t = -1;           /* ...and a Slicer's slot, unless this step takes it */
     inst->redo_valid = 0;
     inst->drum_undo_valid = 0;
@@ -11204,10 +11238,9 @@ static void drum_row_restore(seq8_instance_t *inst, int row, const drum_row_snap
                     break;
                 }
         if (!dc && !has_data) continue;
-        if (!dc && has_data) {
-            dc = drum_clip_new();
-            if (!dc) continue;
-            inst->tracks[t].drum_clips[row] = dc;
+        if (!dc && has_data) {   /* from the ring (never allocated here) */
+            if (!drum_clip_ensure(inst, &inst->tracks[t], row)) continue;
+            dc = inst->tracks[t].drum_clips[row];
         }
         if (dc && !has_data) {
             /* Empty snapshot: keep the clip allocated and clear its lanes —
@@ -11267,7 +11300,7 @@ static void undo_begin_row(seq8_instance_t *inst, int row_c) {
     }
     inst->undo_valid = 1;
     memset(inst->undo_stopped, 0, sizeof inst->undo_stopped);
-    inst->flat_state = 0;            /* a new step: Flatten's goes */
+    flat_drop(inst);                 /* a new step: Flatten's goes */
     inst->undo_slc_t = -1;           /* ...and a Slicer's slot, unless this step takes it */
     inst->redo_valid = 0;
     inst->drum_undo_valid = 0;
@@ -11298,7 +11331,7 @@ static void undo_begin_clip_pair(seq8_instance_t *inst, int srcT, int srcC, int 
     au_undo_snap(inst, &inst->undo_au[1], &inst->undo_au_on[1], dstT, dstC);
     inst->undo_valid = 1;
     memset(inst->undo_stopped, 0, sizeof inst->undo_stopped);
-    inst->flat_state = 0;            /* a new step: Flatten's goes */
+    flat_drop(inst);                 /* a new step: Flatten's goes */
     inst->undo_slc_t = -1;           /* ...and a Slicer's slot, unless this step takes it */
     inst->redo_valid = 0;
     inst->drum_undo_valid = 0;
@@ -11325,7 +11358,7 @@ static void undo_begin_track_clips(seq8_instance_t *inst, int t, const uint8_t *
     }
     inst->undo_valid = 1;
     memset(inst->undo_stopped, 0, sizeof inst->undo_stopped);
-    inst->flat_state = 0;            /* a new step: Flatten's goes */
+    flat_drop(inst);                 /* a new step: Flatten's goes */
     inst->undo_slc_t = -1;           /* ...and a Slicer's slot, unless this step takes it */
     inst->redo_valid = 0;
     inst->drum_undo_valid = 0;
@@ -11372,7 +11405,7 @@ static void undo_begin_row_pair(seq8_instance_t *inst, int srcRow, int dstRow) {
     }
     inst->undo_valid = 1;
     memset(inst->undo_stopped, 0, sizeof inst->undo_stopped);
-    inst->flat_state = 0;            /* a new step: Flatten's goes */
+    flat_drop(inst);                 /* a new step: Flatten's goes */
     inst->undo_slc_t = -1;           /* ...and a Slicer's slot, unless this step takes it */
     inst->redo_valid = 0;
     inst->drum_undo_valid = 0;
@@ -11404,7 +11437,7 @@ static void undo_begin_scene_bake(seq8_instance_t *inst, int clip) {
     }
     inst->undo_clip_count    = (uint8_t)mc;
     inst->undo_valid         = 1;
-    inst->flat_state = 0;            /* a new step: Flatten's goes */
+    flat_drop(inst);                 /* a new step: Flatten's goes */
     inst->undo_slc_t = -1;           /* ...and a Slicer's slot, unless this step takes it */
     inst->redo_valid         = 0;
     inst->drum_undo_valid    = 0;
@@ -11424,7 +11457,7 @@ static void undo_begin_drum_clip(seq8_instance_t *inst, int t, int c) {
                     &inst->drum_undo_pa_partial, t, c);
     inst->drum_undo_stopped = 0;
     inst->drum_undo_valid = 1;
-    inst->flat_state = 0;            /* a new step: Flatten's goes */
+    flat_drop(inst);                 /* a new step: Flatten's goes */
     inst->undo_slc_t = -1;           /* ...and a Slicer's slot, unless this step takes it */
     inst->drum_undo_track = (uint8_t)t;
     inst->drum_undo_clip  = (uint8_t)c;
@@ -13160,10 +13193,15 @@ static int get_param(void *instance, const char *key, char *out, int out_len) {
             return snprintf(out, out_len, "%d", (int)tr->transpose);
         if (!strcmp(sub, "pad_mode"))
             return snprintf(out, out_len, "%d", (int)tr->pad_mode);
-        /* a conversion asked ahead (tN_convert_prep) or waiting: 1 ready,
-         * 0 its memory still coming, -1 refused (the song's memory) */
+        /* a conversion asked ahead (tN_convert_prep), waiting or running: 1
+         * ready / done, 0 its memory still coming, 2 converting (a clip a
+         * block), -1 refused (the song's memory), -2 refused (playing) */
         if (!strcmp(sub, "convert_ready"))
             return snprintf(out, out_len, "%d", (int)inst->cv[tidx].state);
+        /* the last conversion asked to be undoable ("u"): 1 it took the undo
+         * step, 0 it could not (a grown clip, a unique song region) */
+        if (!strcmp(sub, "convert_undo"))
+            return snprintf(out, out_len, "%d", (int)inst->cv[tidx].undo);
         if (!strcmp(sub, "drum_active_lanes")) {
             /* Bitmask of lanes whose current step has an active hit (bit l = lane l). */
             uint32_t mask = 0;

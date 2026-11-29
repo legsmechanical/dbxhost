@@ -47,6 +47,13 @@ the section into a versioned heading at release time.
   clips?" as the Move does, and a Move instrument another track already plays is refused.
 
 ### Fixed
+- **Changing a track's type**: a track with many notes changes a little at a time, silent until
+  it is done, so the audio no longer stutters; pressing [Play] while a change waits to start
+  stops it (CAN NOT CONVERT / STOP PLAYBACK) instead of converting while playing; memory set
+  aside for a change that does not happen is given back; [Undo] is no longer offered after a
+  change to or from Audio that could not be undone (a clip longer than 16 bars, or unique song
+  regions); and a drum track converted after Make unique of another track's region no longer
+  crashes.
 - **SEQ ARP keeps a pitch two notes share**: when two notes gave the arp the same pitch (a
   harmony landing on another note, say), the first to end took the pitch away from the other, live
   and baked. The pitch now stays until the last note holding it ends.

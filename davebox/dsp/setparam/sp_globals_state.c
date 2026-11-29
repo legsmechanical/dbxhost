@@ -374,7 +374,9 @@ static int sp_globals_state(sp_ctx_t *cx) {
         inst->drum_redo_valid     = 0;
         inst->drum_row_undo_valid = 0;
         inst->drum_row_redo_valid = 0;
-        inst->flat_state          = 0;
+        flat_drop(inst);
+        /* ...and any conversion asked for or running: the tracks it was for are gone */
+        for (int _ct = 0; _ct < NUM_TRACKS; _ct++) { conv_forget(inst, _ct); inst->cv[_ct].undo = 0; }
         {
             /* Same derivation as create_instance: prefer the host's live tempo,
              * fall back to the compiled default. */

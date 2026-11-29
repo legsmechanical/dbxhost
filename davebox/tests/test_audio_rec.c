@@ -295,7 +295,12 @@ int main(void) {
         inst->ar_track = T_REC; inst->ar_clip = 1; inst->ar_fixed = 0;
         inst->ar_ticks = 4 * RS_BAR_TICKS; inst->ar_start_abs = 0;
         inst->ar_state = AR_DONE;
-        hx_set_param(h, "t4_convert_to_melodic", "");
+        {   /* (a type changes only stopped: the change made as if stopped there) */
+            const uint8_t was = inst->playing;
+            inst->playing = 0;
+            hx_set_param(h, "t4_convert_to_melodic", "");
+            inst->playing = was;
+        }
         HX_ASSERT(inst->tracks[T_REC].pad_mode == PAD_MODE_MELODIC_SCALE, "rig: the track did not leave Audio");
         {
             uint16_t len0 = inst->tracks[T_REC].clips[1].length;

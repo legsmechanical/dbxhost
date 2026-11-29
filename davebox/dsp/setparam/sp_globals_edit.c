@@ -148,10 +148,9 @@ static int sp_globals_edit(sp_ctx_t *cx) {
                 }
                 continue;
             }
-            if (!ddst) { /* allocate dst */
-                ddst = drum_clip_new();
-                if (!ddst) continue;
-                inst->tracks[t].drum_clips[dstRow] = ddst;
+            if (!ddst) { /* dst's drum clip: from the ring (never allocated here) */
+                if (!drum_clip_ensure(inst, &inst->tracks[t], dstRow)) continue;
+                ddst = inst->tracks[t].drum_clips[dstRow];
                 drum_lanes_init(inst, ddst);   /* every lane to its defaults */
             }
             for (l = 0; l < DRUM_LANES; l++)
@@ -295,10 +294,9 @@ static int sp_globals_edit(sp_ctx_t *cx) {
                 drum_clip_clips_init(inst, ddst);
                 continue;
             }
-            if (!ddst) {
-                ddst = drum_clip_new();
-                if (!ddst) continue;
-                tr->drum_clips[dstRow] = ddst;
+            if (!ddst) {   /* from the ring (never allocated here) */
+                if (!drum_clip_ensure(inst, tr, dstRow)) continue;
+                ddst = tr->drum_clips[dstRow];
                 drum_lanes_init(inst, ddst);   /* every lane to its defaults */
             }
             for (l = 0; l < DRUM_LANES; l++) {
@@ -473,10 +471,9 @@ static int sp_globals_edit(sp_ctx_t *cx) {
             /* Drum recording undo */
             int t = (int)inst->drum_undo_track, c = (int)inst->drum_undo_clip;
             drum_clip_t *dc = inst->tracks[t].drum_clips[c];
-            if (!dc) {
-                dc = drum_clip_new();
-                if (!dc) return 1;
-                inst->tracks[t].drum_clips[c] = dc;
+            if (!dc) {   /* from the ring (never allocated here); empty, not taken */
+                if (!drum_clip_ensure(inst, &inst->tracks[t], c)) return 1;
+                dc = inst->tracks[t].drum_clips[c];
                 drum_lanes_init(inst, dc);   /* every lane to its defaults */
             }
             /* a grown lane the image could not hold, or no longer fits: refused whole */
@@ -511,12 +508,13 @@ static int sp_globals_edit(sp_ctx_t *cx) {
                                    inst->undo_clip_indices, inst->undo_clip_count)
             || !pa_undo_long_ok(inst, inst->undo_pa_long, inst->undo_pa_seq)) {
             inst->undo_valid = 0;
+            if (inst->flat_state == 1) flat_drop(inst);
             snprintf(inst->last_restore_info, sizeof(inst->last_restore_info), "none");
             return 1;
         }
         /* Flatten's: the track was converted again since — no half restore */
         if (inst->flat_state == 1 && !flat_ok(inst)) {
-            inst->undo_valid = 0; inst->flat_state = 0;
+            inst->undo_valid = 0; flat_drop(inst);
             snprintf(inst->last_restore_info, sizeof(inst->last_restore_info), "none");
             return 1;
         }
@@ -606,10 +604,9 @@ static int sp_globals_edit(sp_ctx_t *cx) {
             /* Drum recording redo */
             int t = (int)inst->drum_redo_track, c = (int)inst->drum_redo_clip;
             drum_clip_t *dc = inst->tracks[t].drum_clips[c];
-            if (!dc) {
-                dc = drum_clip_new();
-                if (!dc) return 1;
-                inst->tracks[t].drum_clips[c] = dc;
+            if (!dc) {   /* from the ring (never allocated here); empty, not taken */
+                if (!drum_clip_ensure(inst, &inst->tracks[t], c)) return 1;
+                dc = inst->tracks[t].drum_clips[c];
                 drum_lanes_init(inst, dc);   /* every lane to its defaults */
             }
             /* a grown lane the image could not hold, or no longer fits: refused whole */
@@ -643,11 +640,12 @@ static int sp_globals_edit(sp_ctx_t *cx) {
                                    inst->redo_clip_indices, inst->redo_clip_count)
             || !pa_undo_long_ok(inst, inst->redo_pa_long, inst->redo_pa_seq)) {
             inst->redo_valid = 0;
+            if (inst->flat_state == 2) flat_drop(inst);
             snprintf(inst->last_restore_info, sizeof(inst->last_restore_info), "none");
             return 1;
         }
         if (inst->flat_state == 2 && !flat_ok(inst)) {
-            inst->redo_valid = 0; inst->flat_state = 0;
+            inst->redo_valid = 0; flat_drop(inst);
             snprintf(inst->last_restore_info, sizeof(inst->last_restore_info), "none");
             return 1;
         }

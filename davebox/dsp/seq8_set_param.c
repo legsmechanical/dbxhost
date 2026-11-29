@@ -1165,7 +1165,7 @@ typedef struct {
  * Included at FILE scope
  * here (not mid-function) so each can be a real static fn; placed just before
  * set_param so the file-scope helpers they call (build_xpose_lut,
- * silence_muted_tracks, pfx_sync_from_clip; undo_begin_single; drum_clips_alloc,
+ * silence_muted_tracks, pfx_sync_from_clip; undo_begin_single; drum_clip_ensure,
  * drum_pfx_set, drum_lane_note_off_imm, apply_legato_to_clip,
  * bjorklund_positions; clip_note_apply_op, clip_note_finalize,
  * clip_build_steps_from_notes, clip_migrate_to_notes,

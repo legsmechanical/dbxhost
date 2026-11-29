@@ -145,18 +145,19 @@ See [[schwung-two-install-trees-same-filenames]].
 
 ## Drum clip allocation
 
-`drum_clip_t *drum_clips[16]` — pointers, NULL while a track is melodic. Allocated by
-`drum_clips_alloc(inst, tr)` on state load (if `t%d_pm=1`), on the first `tN_lL_*` lane write, and
-on `tN_pad_mode` / `tN_convert_to_drum` *if* they reach the DSP. Freed by `drum_clips_free(tr)` on
-state reload or `destroy_instance`. All 32 lanes always exist inside an allocated clip.
+`drum_clip_t *drum_clips[CLIP_SLOTS]` — pointers, NULL while a track is melodic. **Nothing on the
+SPI thread allocates one.** `drum_clips_alloc(inst, tr)` callocs only off it (create, state load).
+Every set_param / render path takes a ready one from the ring the feeder keeps full (`dc_ring_take`,
+via `drum_clips_take` for every live clip of a track or `drum_clip_ensure` for one slot) and, when
+the ring is empty, does not take the write (a conversion waits for it instead: `conv_ready`,
+`seq8_convert.c`). `tests/test_convert_takes_no_memory.sh` pins it. Drum clips are cleared and kept
+(`drum_clips_reset`), freed only by `drum_clips_free(tr)` in `destroy_instance`. Lanes inside a clip
+are lazy: unowned lanes read the shared empty lane until a write takes one from the lane pool
+(`dl_w_pool` on the audio thread, never calloc).
 
-⚠ **Allocation trigger.** This file used to say the host silently drops `tN_pad_mode` and
-`tN_convert_to_drum`. That claim is UNVERIFIED and probably stale — the `overtake_dsp:` path
-forwards any key verbatim (P6 audit, 2026-08-09) and `tN_pad_mode` does allocate when it arrives
-(`sp_track_config2.c`). Check with a `seq8_ilog` before relying on either. Whatever the answer,
-**the `tN_lL_*` dispatch is a reliable allocation trigger**:
-on the first lane write, if `pad_mode != DRUM`, set it and allocate. Safe because JS only sends
-`tN_lL_*` for drum-mode tracks.
+The first `tN_lL_*` lane write on a melodic track still flips it to drum (a stale lane write from an
+editor still showing the old kind); never on Audio, a Slicer or the Conductor, nor while the
+transport runs.
 
 Every `pad_mode == PAD_MODE_DRUM` check in `render_block` must **also** guard
 `&& tr->drum_clips[tr->active_clip]`, to cover the window between pad_mode being set and the clips
