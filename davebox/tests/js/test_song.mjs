@@ -120,9 +120,13 @@ step('⭐⭐ the overview: names on the strip, linked lanes solid and notched wh
     assert(o.playhead < 0, 'a playhead while stopped');
 });
 
-step('⭐ the step LEDs: a region starts bright, continues dim, gaps dark; the playhead white', () => {
+step('⭐ the step LEDs: a region starts bright, continues dim (linked green, unique white), gaps dark; the playhead white', () => {
     const c = r.song.songStepColor;
-    assert(c(0) === hc.Blue && c(1) === hc.DarkBlue && c(2) === hc.Blue && c(6) === hc.Blue && c(7) === 0, [c(0), c(1), c(2), c(6), c(7)].join(','));
+    /* 11 is the palette's green, 85 its dim twin; a unique region's default is White, LightGrey dim */
+    assert(c(0) === 11 && c(1) === 85 && c(2) === 11 && c(4) === hc.White && c(5) === hc.LightGrey && c(6) === hc.White && c(7) === 0,
+           [c(0), c(1), c(2), c(4), c(5), c(6), c(7)].join(','));
+    rig.dsp.song_pos = '1 100 0'; tick(8);
+    assert(c(6) === 0, 'the playhead on a white step is the step dark: ' + c(6));
     rig.dsp.song_pos = '1 40 0'; tick(8);
     assert(c(2) === hc.White, 'playhead ' + c(2));
     const ph = Math.round(40 * 127 / 256);
@@ -329,7 +333,7 @@ step('⭐⭐ Play: from the song start with no loop', () => {
 
 step('⭐ Loop + two steps sets the song loop (in song steps), and Play then starts at its start', () => {
     take();
-    cc(LOOP, 127); stepDown(2); stepUp(2); stepDown(3); stepUp(3);
+    cc(LOOP, 127); stepDown(2); stepDown(3); stepUp(3); stepUp(2);
     const p = prompt();
     cc(LOOP, 0); tick();
     assert(p && p.title === 'SONG LOOP' && p.lines[0] === 'BARS 3-4', JSON.stringify(p));
@@ -338,13 +342,13 @@ step('⭐ Loop + two steps sets the song loop (in song steps), and Play then sta
     rig.writes.length = 0;
     tap(PLAY);
     assert(rig.writes.some(([k, v]) => k === 'song_play' && v === '32'), JSON.stringify(rig.writes));
-    assert(header() === 'SONG | BAR 3/7', 'the header names where Play starts: ' + header());
+    assert(header() === 'SONG  LOOP | BAR 3/7', 'the header names where Play starts (and the loop): ' + header());
 });
 
 step('⭐ Loop + two steps at 1/4 note sets a loop on beats', () => {
     S.songZoom = 4; S.songPage = 0; tick();
     take();
-    cc(LOOP, 127); stepDown(1); stepUp(1); stepDown(6); stepUp(6); cc(LOOP, 0); tick();
+    cc(LOOP, 127); stepDown(1); stepDown(6); stepUp(6); stepUp(1); cc(LOOP, 0); tick();
     assert(take().some(([k, v]) => k === 'song_loop' && v === '4 28'), 'quarter-note loop');
     S.songZoom = 16; tick();
     cc(LOOP, 127); cc(LOOP, 0); tick();            /* a tap: off */
@@ -402,10 +406,10 @@ step('⭐⭐ a held step is a place: < > and Shift + < > do nothing while it is 
 
 step('⭐⭐ Loop + a step, page, another step: a loop across pages', () => {
     take();
-    cc(LOOP, 127); stepDown(2); stepUp(2);
+    cc(LOOP, 127); stepDown(2);
     tap(RIGHT);
     assert(S.songPage === 1, 'Loop held blocks paging');
-    stepDown(3); stepUp(3);
+    stepDown(3); stepUp(3); stepUp(2);
     cc(LOOP, 0); tick();
     const w = take();
     assert(w.some(([k, v]) => k === 'song_loop' && v === '32 320'), JSON.stringify(w));
@@ -475,7 +479,7 @@ step('⭐⭐ Loop held: Shift + jog click opens no menu, and no loop hold outliv
     assert(!S.songLoopHold, 'the loop hold stuck');
     cc(SHIFT, 127); cc(JOG, 127); cc(JOG, 0); cc(SHIFT, 0); tick();
     assert(S.songMenu, 'setup: the menu');
-    S.songLoopHold = { a: null, b: null, swallow: false };   /* a hold the menu came up over */
+    S.songLoopHold = { abtn: -1, a: null, apos: 0, fired: false, used: false, swallow: false };   /* a hold the menu came up over */
     cc(LOOP, 0); tick();
     assert(!S.songLoopHold, 'the menu swallowed the Loop release and the hold stuck');
     cc(BACK, 127); cc(BACK, 0); tick();
@@ -491,8 +495,8 @@ step('⭐ entering with Loop held (Session perf): Loop is the song\'s once in', 
     cc(LOOP, 0); tick();
     S.loopHeld = true;                             /* a stale flag must not take Loop from the song */
     take();
-    cc(LOOP, 127); stepDown(4); stepUp(4); cc(LOOP, 0); tick();
-    assert(take().some(([k, v]) => k === 'song_loop' && v === '64 80'), 'Loop did not reach the song');
+    cc(LOOP, 127); stepDown(4); stepUp(4); cc(LOOP, 0); tick();   /* one step: U3, its region */
+    assert(take().some(([k, v]) => k === 'song_loop' && v === '64 96'), 'Loop did not reach the song');
     S.loopHeld = false;
     cc(DELETE, 127); cc(LOOP, 127); cc(LOOP, 0); cc(DELETE, 0); tick();
     take();

@@ -18,14 +18,19 @@
  * button) to link them into the region at that step — a new region on an
  * empty step, the same region's track replaced on a step inside one. The step
  * released ends the gesture. Hold a step + Play plays from there; Play alone
- * from the loop start (loop on) or the song start. Hold Loop + two steps sets
- * the song loop; Loop alone toggles it, Delete + Loop clears it.
+ * from the loop start (loop on) or the song start. The song loop, as Track
+ * View's: hold Loop, hold a step and tap another — the loop spans both (more
+ * taps while the first is held move the end); hold Loop and tap one step —
+ * the region on it (that step alone in a gap). A step held first, then Loop:
+ * that region at once. Loop alone toggles it, Delete + Loop clears it. While
+ * Loop is held the steps show the loop in its regions' colours.
  *
  * Editing a region: hold a step inside it past the tap/hold threshold (Track
  * View's, STEP_HOLD_MS) with nothing else pressed and its menu comes up (jog
  * to choose, click to do it): Split here (the second half unique), Insert...
  * opens a length on the jog in steps of the zoom, Delete removes it, Make
- * unique (a linked region: every track a copy of its own). Hold a region's
+ * unique (a linked region: every track a copy of its own), Colour (click,
+ * the jog runs the palette with the steps following, click again). Hold a region's
  * step + tap another step: the region now ends where that step ends (never
  * into the next region). Delete + a step in a region deletes it; with a region
  * after it, a prompt asks whether to close the gap (everything after moves
@@ -45,7 +50,7 @@
  * function bodies only. */
 import { S } from './ui_state.mjs';
 import { LED_OFF, MoveLoop, MoveMainButton, MoveMainKnob, MoveNoteSession, clipLetter } from './ui_constants.mjs';
-import { Blue, DarkBlue, White, DarkGrey, MoveLeft, MoveRight, MoveUp, MoveDown, MoveBack, MoveShift, MoveDelete, MoveCopy, MoveMute }
+import { White, LightGrey, DarkGrey, MoveLeft, MoveRight, MoveUp, MoveDown, MoveBack, MoveShift, MoveDelete, MoveCopy, MoveMute }
     from '/data/UserData/schwung/shared/constants.mjs';
 import { setLED, decodeDelta } from '/data/UserData/schwung/shared/input_filter.mjs';
 import { nowMs } from './ui_clock.mjs';
@@ -93,8 +98,9 @@ export function songEmptyMirror() {
              sr: [], cs: null };
 }
 
-/* song_sr: "n|id:start:len:flags:tracks:s0.s1.….s7;…" -> [{ id, start, len,
- * flags, tracks, slot[8] }] or null. slot: the linked Session slot, -1 none. */
+/* song_sr: "n|id:start:len:flags:tracks:s0.s1.….s7:color;…" -> [{ id, start,
+ * len, flags, tracks, slot[8], color }] or null. slot: the linked Session
+ * slot, -1 none; color: the region's step colour, 0 its kind's default. */
 export function parseSongRegions(txt) {
     const s = String(txt), bar = s.indexOf('|');
     if (bar < 0) return null;
@@ -103,11 +109,12 @@ export function parseSongRegions(txt) {
     for (const part of s.slice(bar + 1).split(';')) {
         if (!part) continue;
         const f = part.split(':');
-        if (f.length !== 6) return null;
+        if (f.length !== 6 && f.length !== 7) return null;
         const v = f.slice(0, 5).map((x) => parseInt(x, 10));
         const slot = f[5].split('.').map((x) => parseInt(x, 10));
-        if (v.some((x) => !(x >= 0)) || slot.length !== 8 || slot.some((x) => isNaN(x))) return null;
-        out.push({ id: v[0], start: v[1], len: v[2], flags: v[3], tracks: v[4], slot });
+        const color = f.length === 7 ? parseInt(f[6], 10) : 0;
+        if (v.some((x) => !(x >= 0)) || slot.length !== 8 || slot.some((x) => isNaN(x)) || !(color >= 0 && color <= 127)) return null;
+        out.push({ id: v[0], start: v[1], len: v[2], flags: v[3], tracks: v[4], slot, color });
     }
     return out.length === n ? out : null;
 }
@@ -444,35 +451,100 @@ function songAtRest() {
 
 /* ---- LEDs ---------------------------------------------------------------- */
 
-function loopSpan(hold) {
-    const l = hold || S.songLoopHold, m = S.song;
-    if (l && l.a) {
-        const b = l.b || l.a;
-        return [Math.min(l.a[0], b[0]), Math.max(l.a[1], b[1])];
-    }
-    return m.loopSet && m.loopOn ? [m.loopA, m.loopB] : null;
+/* A region's step colour: one of the pad palette's colours that has a dim
+ * twin (the palette's bright 1..26, dim at 63 + 2i), or White (dim: the light
+ * grey). 0 is the region's kind's default: a unique region white, a linked
+ * one green. Brightness says start (bright) or continuation (dim). */
+export const SONG_LINKED_GREEN = 11;
+export const SONG_COLORS = [
+    { c: 0, name: 'Default' }, { c: White, name: 'White' },
+    { c: 1, name: 'Red' }, { c: 2, name: 'Deep Red' }, { c: 3, name: 'Orange' }, { c: 4, name: 'Rust' },
+    { c: 5, name: 'Amber' }, { c: 6, name: 'Brown' }, { c: 7, name: 'Yellow' }, { c: 8, name: 'Gold' },
+    { c: 9, name: 'Lime' }, { c: 10, name: 'Spring' }, { c: 11, name: 'Green' }, { c: 12, name: 'Olive' },
+    { c: 13, name: 'Mint' }, { c: 14, name: 'Sea Green' }, { c: 15, name: 'Teal' }, { c: 16, name: 'Sky' },
+    { c: 17, name: 'Blue' }, { c: 18, name: 'Deep Blue' }, { c: 19, name: 'Indigo' }, { c: 20, name: 'Navy' },
+    { c: 21, name: 'Periwinkle' }, { c: 22, name: 'Violet' }, { c: 23, name: 'Purple' }, { c: 24, name: 'Plum' },
+    { c: 25, name: 'Crimson' }, { c: 26, name: 'Magenta' },
+];
+export function songColorName(c) {
+    const e = SONG_COLORS.find((x) => x.c === (c | 0));
+    return e ? e.name : String(c);
+}
+/* The colour a region shows (bright). */
+export function songRegionColor(w) {
+    const c = w.color | 0;
+    if (c) return c;
+    return isUnique(w) ? White : SONG_LINKED_GREEN;
+}
+/* A bright colour's dim twin. */
+export function songDimColor(c) {
+    if (c === White) return LightGrey;
+    if (c >= 1 && c <= 26) return 63 + 2 * c;
+    return c;
 }
 
-const blink = () => Math.floor(S.clockMs / 220) % 2 === 1;
+/* The region a step shows: one starting in it first, else one continuing
+ * through it. { w, start } or null. */
+function stepRegion(a, b) {
+    let cont = null;
+    for (const w of S.song.sr) {
+        if (w.start >= b || srEnd(w) <= a) continue;
+        if (w.start >= a) return { w, start: true };
+        if (!cont) cont = { w, start: false };
+    }
+    return cont;
+}
 
-/* A step: the held one blinks, the playhead is white, a region starting in
- * it bright, one continuing through it dim, a gap dark. */
+/* The span a single step under Loop loops: the region on it (start to end),
+ * or the step alone in a gap. */
+function stepLoopSpan(k) { return loopSpanAt(stepTarget(k), stepSpan(k)); }
+/* The same for a step taken at `pos` (its span `span`) — kept from the press,
+ * since the page may move while the step is held. */
+function loopSpanAt(pos, span) {
+    const i = songRegionAt(pos);
+    if (i >= 0) { const w = S.song.sr[i]; return [w.start, srEnd(w)]; }
+    return span;
+}
+
+/* What the Loop view shows: while a first step is held and nothing tapped
+ * yet, what its release would set; otherwise the song's loop (on or off). */
+function loopSpan() {
+    const l = S.songLoopHold, m = S.song;
+    if (l && l.a && !l.fired) return loopSpanAt(l.apos, l.a);
+    return m.loopSet ? [m.loopA, m.loopB] : null;
+}
+
+/* The held step blinks at this rate; the steps inside the song loop at rest
+ * blink at half of it, so the two never read as one. */
+const HOLD_BLINK_MS = 220, LOOP_BLINK_MS = 2 * HOLD_BLINK_MS;
+const blink = () => Math.floor(S.clockMs / HOLD_BLINK_MS) % 2 === 1;
+const loopBlink = () => Math.floor(S.clockMs / LOOP_BLINK_MS) % 2 === 1;
+
+/* A step.
+ *   Loop held: the loop's steps lit in their regions' colours at full
+ *   brightness (a gap inside it dim white), every other step dark; the held
+ *   step blinks.
+ *   At rest: a region's colour, bright where it starts, dim through it, a gap
+ *   dark. With the loop on, the steps inside it blink (that colour and dark,
+ *   a gap dim white and dark). The held step blinks faster; the playhead is
+ *   White, steady — on a white step it shows as the step dark. */
 export function songStepColor(k) {
     const m = S.song, [a, b] = stepSpan(k);
-    const h = S.songHeld;
-    if (h && h.pos >= a && h.pos < b) return blink() ? White : LED_OFF;
-    if (m.run && m.pos >= a && m.pos < b) return White;
-    const l = S.songLoopHold;
-    if (l && l.a) {
-        const r = loopSpan();
-        if (a >= r[0] && b <= r[1]) return White;
+    const r = stepRegion(a, b);
+    const bright = r ? songRegionColor(r.w) : LED_OFF;
+    const own = r ? (r.start ? bright : songDimColor(bright)) : LED_OFF;
+    const h = S.songHeld, l = S.songLoopHold;
+    const held = (h && h.pos >= a && h.pos < b) || (l && l.a && l.a[0] === a);
+    if (held) return blink() ? (r ? bright : White) : LED_OFF;
+    if (l) {
+        const s = loopSpan();
+        if (!s || b <= s[0] || a >= s[1]) return LED_OFF;
+        return r ? bright : LightGrey;
     }
-    let start = false, cont = false;
-    for (const w of m.sr) {
-        if (w.start >= b || srEnd(w) <= a) continue;
-        if (w.start >= a) start = true; else cont = true;
-    }
-    return start ? Blue : cont ? DarkBlue : LED_OFF;
+    if (m.run && m.pos >= a && m.pos < b) return bright === White ? LED_OFF : White;
+    if (m.loopSet && m.loopOn && a < m.loopB && b > m.loopA)
+        return loopBlink() ? (r ? own : LightGrey) : LED_OFF;
+    return own;
 }
 
 /* Are the steps the song's right now? Not while something is open over the
@@ -524,8 +596,14 @@ export function drawSongModal() {
         return;
     }
     clear_screen();
-    drawKitHeader('SONG MENU');
+    drawKitHeader(songTitle('SONG MENU'));
     drawKitList(songMenuRows(), S.songMenu.sel, {});
+}
+
+/* A song screen's title: LOOP after it while the song loop is on. */
+export function songTitle(base) {
+    const m = S.song;
+    return m.loopSet && m.loopOn ? base + '  LOOP' : base;
 }
 
 /* Where the song is: the playhead while it plays, else where Play starts it. */
@@ -574,7 +652,7 @@ export const SONG_STRIP_Y = 10, SONG_LANE_Y = 19, SONG_LANE_H = 5;
 function drawOverview(held) {
     const m = S.song;
     shadow.fill(0);
-    drawKitHeaderParamPages('SONG', headerRight(), true);
+    drawKitHeaderParamPages(songTitle('SONG'), headerRight(), true);
     const total = Math.max(m.len, songStepPos(16), 16 * SONG_BAR);
     const X0 = 0, X1 = 127, top = SONG_LANE_Y, rowH = SONG_LANE_H;
     const bx = (p) => X0 + Math.round(p * (X1 - X0) / total);
@@ -648,8 +726,9 @@ function drawAssigning(h, start) {
 /* The held region's menu: what a held region can do. A unique region has
  * no Make unique. */
 const ROWS_LINKED = [{ id: 'split', label: 'Split here' }, { id: 'insert', label: 'Insert...' },
-                     { id: 'delete', label: 'Delete' }, { id: 'unique', label: 'Make unique' }];
-const ROWS_UNIQUE = ROWS_LINKED.slice(0, 3);
+                     { id: 'delete', label: 'Delete' }, { id: 'unique', label: 'Make unique' },
+                     { id: 'color', label: 'Colour' }];
+const ROWS_UNIQUE = ROWS_LINKED.filter((r) => r.id !== 'unique');
 const isUnique = (w) => !!(w && (w.flags & (SR_UNIQUE | SR_BAKED)));
 function regionRows(w) { return isUnique(w) ? ROWS_UNIQUE : ROWS_LINKED; }
 
@@ -665,8 +744,11 @@ function drawRegionMenu(i, sel) {
     const w = S.song.sr[i], rows = regionRows(w);
     const kind = isUnique(w) ? 'UNIQUE' : 'LINKED';
     drawKitHeader(regionLabel(w, i) + '  ' + spanText(w.start, srEnd(w)) + '  ' + kind, false);
-    drawKitList(rows.map((r) => ({ label: r.label, hdr: true })), Math.min(sel, rows.length - 1), {});
-    drawKitHintRow(MV_FOOTER_Y, [['STEP', 'LENGTH'], ['CLICK', 'DO']]);
+    const h = S.songHeld, edit = !!(h && h.menu && h.menu.edit);
+    drawKitList(rows.map((r) => r.id === 'color'
+        ? { label: r.label, hdr: true, value: songColorName(w.color), editing: edit }
+        : { label: r.label, hdr: true }), Math.min(sel, rows.length - 1), {});
+    drawKitHintRow(MV_FOOTER_Y, edit ? [['JOG', 'COLOUR'], ['CLICK', 'DONE']] : [['STEP', 'LENGTH'], ['CLICK', 'DO']]);
 }
 
 function drawEditDialog(g) {
@@ -807,7 +889,7 @@ function doSplit(i, pos) {
     const end = srEnd(w);
     w.len = cut - w.start;
     m.sr.splice(i + 1, 0, { id: -1, start: cut, len: end - cut, flags: SR_UNIQUE | (w.flags & SR_BAKED),
-                            tracks: w.tracks, slot: new Array(8).fill(-1) });
+                            tracks: w.tracks, slot: new Array(8).fill(-1), color: w.color | 0 });
     showActionPopup('SPLIT', posText(cut));
 }
 /* Make unique: every track of the linked region a copy of its own. */
@@ -819,12 +901,40 @@ function doUnique(i) {
     showActionPopup('MADE UNIQUE', songRegionName(w, i));
 }
 
-/* The menu's choice. The hold ends here: what it opens outlives the step. */
+/* Colour: the region's colour, written as the jog turns (the steps show it
+ * at once). A turn queued behind another is folded into it, so a spun jog
+ * sends one write, not one per detent. */
+function colorWrite(start, c) {
+    const val = start + ' ' + c;
+    for (let j = linkQ.length - 1; j >= 0; j--) {
+        const e = linkQ[j];
+        if (e.key === 'song_color' && e.val.split(' ')[0] === String(start)) { e.val = val; S.songEditMs = nowMs(); return; }
+    }
+    songEdit('CAN NOT COLOUR', 'song_color', val);
+}
+function colorTurn(i, d) {
+    const w = S.song.sr[i];
+    let at = SONG_COLORS.findIndex((x) => x.c === (w.color | 0));
+    if (at < 0) at = 0;
+    const nx = Math.max(0, Math.min(SONG_COLORS.length - 1, at + (d > 0 ? 1 : -1)));
+    if (nx === at) return;
+    w.color = SONG_COLORS[nx].c;
+    colorWrite(w.start, w.color);
+    edited();
+}
+
+/* The menu's choice. The hold ends here: what it opens outlives the step —
+ * except Colour, which a click starts and ends on the held step. */
 function regionDo() {
     const h = S.songHeld, i = heldRegion(h);
     if (i < 0) return;
     const rows = regionRows(S.song.sr[i]);
     const row = rows[Math.min(h.menu.sel, rows.length - 1)].id;
+    if (row === 'color') {
+        h.menu.edit = !h.menu.edit;
+        S.screenDirty = true;
+        return;
+    }
     S.songHeld = null;                     /* (its release is still swallowed: songStepsDown) */
     if (h.linked) linkWrite('song_link_done', '');
     if (row === 'insert') openInsert(h.pos);
@@ -939,8 +1049,11 @@ export function drawSongScreen() {
     const m = S.song, h = S.songHeld;
     if (S.songLoopHold) {
         const l = S.songLoopHold, r = loopSpan();
-        drawKitPrompt('SONG LOOP', !l.a ? ['TAP FIRST STEP', 'THEN THE LAST']
-                                           : [spanText(r[0], r[1]), 'RELEASE TO SET'], null);
+        let lines;
+        if (l.a) lines = [spanText(r[0], r[1]), l.fired ? 'TAP TO MOVE THE END' : 'TAP THE LAST STEP'];
+        else if (!l.swallow && !l.used) lines = ['HOLD A STEP', 'TAP THE LAST'];
+        else lines = m.loopSet ? [spanText(m.loopA, m.loopB), m.loopOn ? 'ON' : 'OFF'] : ['NO LOOP'];
+        drawKitPrompt('SONG LOOP', lines, null);
         return;
     }
     if (h) {
@@ -1001,9 +1114,18 @@ export function songOnStepPress(k) {
     S.songStepsDown.add(k);
     if (S.songLoopHold) {
         const l = S.songLoopHold;
-        if (!l.swallow) { if (!l.a) l.a = stepSpan(k); else l.b = stepSpan(k); }
+        if (!l.swallow) {
+            l.used = true;
+            if (l.abtn < 0) { l.abtn = k; l.a = stepSpan(k); l.apos = stepTarget(k); l.fired = false; }
+            else if (k !== l.abtn) {
+                /* the range, at once; more taps while the first is held move it */
+                const p = l.a, q = stepSpan(k);
+                setLoop(Math.min(p[0], q[0]), Math.max(p[1], q[1]));
+                l.fired = true;
+            }
+        }
     } else if (S.songHeld) {
-        if (k !== S.songHeld.btn) resize(k);
+        if (k !== S.songHeld.btn && !S.songHeld.looped) resize(k);
     } else if (S.deleteHeld) {
         const i = songRegionAt(stepTarget(k));
         if (i >= 0) startDelete(i);
@@ -1022,6 +1144,8 @@ export function songOnStepPress(k) {
 /* Only a release whose press the song took is the song's. */
 export function songOnStepRelease(k) {
     if (!S.songStepsDown.delete(k)) return false;
+    const l = S.songLoopHold;
+    if (l && l.abtn === k) loopFirstUp(l);
     const h = S.songHeld;
     if (h && h.btn === k) {
         S.songHeld = null;
@@ -1126,9 +1250,10 @@ export function songOnCC(d1, d2) {
     const h = S.songHeld;
     if (h && h.menu && !holdAssigned(h) && !S.songLoopHold) {
         if (d1 === MoveMainKnob) {
-            const d = decodeDelta(d2);
-            const n = regionRows(S.song.sr[heldRegion(h)]).length;
-            if (d) { h.menu.sel = Math.max(0, Math.min(n - 1, h.menu.sel + (d > 0 ? 1 : -1))); S.screenDirty = true; }
+            const d = decodeDelta(d2), i = heldRegion(h);
+            const n = regionRows(S.song.sr[i]).length;
+            if (d && h.menu.edit && i >= 0) colorTurn(i, d);
+            else if (d) { h.menu.sel = Math.max(0, Math.min(n - 1, h.menu.sel + (d > 0 ? 1 : -1))); S.screenDirty = true; }
             return true;
         }
         if (d1 === MoveMainButton) { if (d2 === 127) regionDo(); return true; }
@@ -1142,38 +1267,67 @@ export function songOnCC(d1, d2) {
     return false;
 }
 
-/* Hold Loop + first and last step = the range, set on release. A tap toggles,
- * Delete + Loop clears. */
+/* The song loop set to [lo, hi) and on: the engine told, the mirror ahead
+ * of it, the span said. */
+function setLoop(lo, hi) {
+    const m = S.song;
+    songWrite('song_loop', lo + ' ' + hi);
+    if (!m.loopOn) songWrite('song_loop_on', '1');
+    m.loopSet = m.loopOn = true; m.loopA = lo; m.loopB = hi;
+    showActionPopup('SONG LOOP', spanText(lo, hi));
+    invalidateLEDCache();
+}
+
+/* The first step of a Loop gesture let go (or Loop let go before it): with
+ * no second step tapped, the region on it is the loop (that step in a gap). */
+function loopFirstUp(l) {
+    if (!l.fired) { const [lo, hi] = loopSpanAt(l.apos, l.a); setLoop(lo, hi); }
+    l.abtn = -1;
+    l.a = null;
+    l.fired = false;
+}
+
+/* Loop, as Track View's loop gesture: held, a step held and another tapped
+ * sets the range (min to max, the last tap wins); a single step tapped sets
+ * its region. A step held first and then Loop: its region at once. Loop
+ * pressed and let go with no step toggles; Delete + Loop clears. */
 function loopCC(d2) {
     const m = S.song;
     if (d2 === 127) {
         if (!songAtRest() || S.songLoopHold) return;
+        const h = S.songHeld;
         if (S.deleteHeld) {
-            S.songLoopHold = { a: null, b: null, swallow: true };
+            S.songLoopHold = { abtn: -1, a: null, apos: 0, fired: false, used: false, swallow: true };
             if (m.loopSet) {
                 songWrite('song_loop_clear', '');
                 m.loopSet = m.loopOn = false; m.loopA = m.loopB = 0;
                 showActionPopup('SONG LOOP', 'CLEARED');
             }
+        } else if (h) {
+            /* the held step's region (the step in a gap); the hold is spent:
+             * no menu, no resize, and Loop's release toggles nothing */
+            const i = heldRegion(h) >= 0 ? heldRegion(h) : songRegionAt(h.pos);
+            const [lo, hi] = i >= 0 ? [m.sr[i].start, srEnd(m.sr[i])] : stepSpan(h.btn);
+            h.used = true;
+            h.looped = true;
+            h.menu = null;
+            setLoop(lo, hi);
+            S.songLoopHold = { abtn: -1, a: null, apos: 0, fired: false, used: true, swallow: true };
         } else {
-            S.songLoopHold = { a: null, b: null, swallow: false };
+            S.songLoopHold = { abtn: -1, a: null, apos: 0, fired: false, used: false, swallow: false };
         }
     } else {
         const l = S.songLoopHold;
         S.songLoopHold = null;
         if (l && !l.swallow) {
-            if (l.a) {
-                const [lo, hi] = loopSpan(l);
-                songWrite('song_loop', lo + ' ' + hi);
-                if (!m.loopOn) songWrite('song_loop_on', '1');
-                m.loopSet = m.loopOn = true; m.loopA = lo; m.loopB = hi;
-                showActionPopup('SONG LOOP', spanText(lo, hi));
-            } else if (m.loopSet) {
+            if (l.abtn >= 0) loopFirstUp(l);
+            else if (l.used) { /* a gesture done: nothing more */ }
+            else if (m.loopSet) {
                 m.loopOn = !m.loopOn;
                 songWrite('song_loop_on', m.loopOn ? '1' : '0');
                 showActionPopup('SONG LOOP', m.loopOn ? 'ON' : 'OFF');
             } else {
-                showActionPopup('NO LOOP', 'HOLD LOOP + STEPS');
+                showActionPopup('NO LOOP', 'HOLD LOOP + A STEP');
             }
         }
     }

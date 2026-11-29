@@ -68,13 +68,13 @@ step('⭐⭐ hold a region\'s step: held first, then past the threshold the regi
     assert(!list(), 'the menu came up on the press');
     tick(HOLD);
     assert(headerText() === 'S1  BARS 1-2  LINKED', 'header ' + headerText());
-    assert(labels() === 'Split here,Insert...,Delete,Make unique', 'rows ' + labels());
+    assert(labels() === 'Split here,Insert...,Delete,Make unique,Colour=Default', 'rows ' + labels());
     assert(hints() === JSON.stringify([['STEP', 'LENGTH'], ['CLICK', 'DO']]), 'hints ' + hints());
     assert(list().sel === 0, 'sel ' + list().sel);
     jog(1);
     assert(list().sel === 1, 'the jog did not move: ' + list().sel);
     jog(5);
-    assert(list().sel === 3, 'past the end: ' + list().sel);
+    assert(list().sel === 4, 'past the end: ' + list().sel);
     stepUp(1);
     assert(!S.songHeld && !list() && !keys().length, 'the menu outlived the step, or wrote');
 });
@@ -127,11 +127,11 @@ step('⭐⭐ a link answered after a later write keeps that write\'s echo guard 
     defer = true;
     /* the step stays down, so nothing else is queued behind the link */
     stepDown(8); note(padFor(0, 0), 100); note(padFor(0, 0), 0);             /* a link, unanswered */
-    cc(LOOP, 127); stepDown(0); stepUp(0); stepDown(1); stepUp(1); cc(LOOP, 0); tick();
-    assert(S.song.loopSet && S.song.loopA === 0 && S.song.loopB === 32, 'setup: the loop');
+    cc(LOOP, 127); cc(LOOP, 0); tick();              /* Loop over the held step: that step, looped */
+    assert(S.song.loopSet && S.song.loopA === 128 && S.song.loopB === 144, 'setup: the loop ' + [S.song.loopA, S.song.loopB]);
     answer();                                        /* the link's answer, before the loop's echo */
     rev++; digest(96); tick(8);                      /* a digest from before the loop landed */
-    assert(S.song.loopSet && S.song.loopB === 32, 'the answered link lifted the loop\'s echo guard');
+    assert(S.song.loopSet && S.song.loopB === 144, 'the answered link lifted the loop\'s echo guard');
     stepUp(8);
     defer = false; while (waiting.length) answer();
     tick(24);
@@ -173,15 +173,19 @@ step('⭐⭐ a refused edit under a link in flight: its own title, and the link\
     reset();
 });
 
-step('⭐⭐ Loop pressed over the region menu: jog and click are not the hidden menu\'s', () => {
+step('⭐⭐ Loop pressed over the region menu: the region is looped, the menu closes, jog and click do nothing', () => {
     stepDown(0); tick(HOLD);
-    assert(list() && labels() === 'Split here,Insert...,Delete,Make unique', 'setup: the menu');
+    assert(list() && labels() === 'Split here,Insert...,Delete,Make unique,Colour=Default', 'setup: the menu');
     cc(LOOP, 127); tick();
     jog(1); click();
-    assert(!S.songDlg && S.songHeld && S.songHeld.menu.sel === 0, 'the hidden menu moved or acted: ' + JSON.stringify(S.songHeld && S.songHeld.menu));
+    assert(!S.songDlg && S.songHeld && !S.songHeld.menu, 'the menu stayed or acted: ' + JSON.stringify(S.songHeld && S.songHeld.menu));
     cc(LOOP, 0); tick();
     stepUp(0);
-    assert(!keys().filter((x) => !/^song_loop/.test(x)).length, 'wrote');
+    const k = keys();
+    assert(k.includes('song_loop=0 32') && k.includes('song_loop_on=1'), 'the region was not looped: ' + JSON.stringify(k));
+    assert(!k.filter((x) => !/^song_loop/.test(x)).length, 'wrote ' + JSON.stringify(k));
+    assert(S.song.loopOn, 'Loop\'s release turned it off');
+    cc(DELETE, 127); cc(LOOP, 127); cc(LOOP, 0); cc(DELETE, 0); tick();
     reset();
 });
 
@@ -376,7 +380,7 @@ step('⭐⭐ a refused edit says which, and the song is read again', () => {
 
 step('⭐⭐ pads under a held region step keep linking: the assigning screen, not the menu', () => {
     stepDown(0); tick(HOLD);
-    assert(list() && labels() === 'Split here,Insert...,Delete,Make unique', 'setup: the menu');
+    assert(list() && labels() === 'Split here,Insert...,Delete,Make unique,Colour=Default', 'setup: the menu');
     note(padFor(3, 2), 100); note(padFor(3, 2), 0);
     tick(4);
     assert(headerText() === 'S1  BAR 1', 'header ' + headerText());
