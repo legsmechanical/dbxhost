@@ -4,7 +4,7 @@
  * mirror kept ahead, Copy / Shift + Copy + a region's step then a step to
  * paste at (at once into an empty stretch; the Overwrite / Extend prompt where
  * it lands on a region), the SONG FULL card, and a track with unique copies
- * refused a type conversion. */
+ * converting as any other. */
 import { rig, bootSong, step, assert, finish, SHIFT, COPY, JOG, JOG_TURN, BACK } from './_song_rig.mjs';
 
 async function main() {
@@ -249,20 +249,17 @@ step('⭐ a clip tapped into a unique region: song_link, as into any region', ()
     reset();
 });
 
-step('⭐⭐ a track with unique copies is not converted: a card, no convert key; a track without is', () => {
+step('⭐⭐ a track with unique copies converts like any other: the convert key goes out, no card', () => {
     regions([[1, 0, 32, 1, 0x06, [N, N, N, N, N, N, N, N]]]);
+    S.actionPopupLines = [];
     S.pendingTrackConvert = { t: 2, toDrum: true };
     tick(2);
     let w = rig.writes.filter(([k]) => /convert_to/.test(k));
-    assert(!w.length && popup() === 'CAN NOT CONVERT|UNIQUE SONG REGIONS', JSON.stringify(w) + ' ' + popup());
-    S.pendingTrackConvert = { t: 5, toDrum: true };
-    tick(2);
-    w = rig.writes.filter(([k]) => /convert_to/.test(k));
-    assert(w.length === 1 && w[0][0] === 't5_convert_to_drum', 'control: ' + JSON.stringify(w));
+    assert(w.length === 1 && w[0][0] === 't2_convert_to_drum' && !/CAN NOT/.test(popup()), JSON.stringify(w) + ' ' + popup());
     S.pendingConductConvert = 1;
     tick(2);
     w = rig.writes.filter(([k]) => /convert_to_conduct/.test(k));
-    assert(!w.length, 'the Conductor conversion was not refused');
+    assert(w.length === 1 && w[0][0] === 't1_convert_to_conduct', 'the Conductor conversion did not go out: ' + JSON.stringify(w));
 });
 
 finish('test_song_unique');

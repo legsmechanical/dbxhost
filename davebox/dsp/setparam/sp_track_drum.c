@@ -39,9 +39,7 @@ static int sp_track_drum(sp_ctx_t *cx) {
          * lane write (a browser editor still showing the old kind). */
         if (pad_mode_sampled(tr->pad_mode)) return 1;
         if (tr->pad_mode != PAD_MODE_DRUM) {
-            /* ...nor a track with copies in a unique song region: they are
-             * written for the kind it has */
-            if (song_track_locked(inst, tidx)) return 1;
+            song_track_converting(inst, tidx);   /* a unique copy being built for it ends */
             tr->pad_mode = PAD_MODE_DRUM;
             drum_clips_alloc(inst, tr);
         }

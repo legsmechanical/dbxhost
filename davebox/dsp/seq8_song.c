@@ -1693,21 +1693,6 @@ static int song_uq_count(const song_t *s) {
     return n;
 }
 
-/* Does track t hold a copy in a unique region? Its type is not converted
- * then: the copies are written for the type it has. */
-static int song_track_unique(const seq8_instance_t *inst, int t) {
-    const song_t *s = &inst->song;
-    for (int k = 0; k < s->sr_n; k++)
-        if ((s->sr[k].flags & (SONG_SR_UNIQUE | SONG_SR_BAKED)) && ((s->sr[k].tracks >> t) & 1u)) return 1;
-    return 0;
-}
-
-/* ...or is a unique edit building one for it? Either way its kind (drum,
- * melodic, sampled) stays. */
-static int song_track_locked(const seq8_instance_t *inst, int t) {
-    return song_track_unique(inst, t) || (inst->song.uq.op && ((inst->song.uq.want >> t) & 1u));
-}
-
 /* A row index free on every track of `mask` (no region of theirs uses it, no
  * job holds it): a locked one first; -1 none. */
 static int song_shared_row(const seq8_instance_t *inst, uint8_t mask, int locked_only, uint64_t also) {

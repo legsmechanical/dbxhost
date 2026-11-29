@@ -19,7 +19,6 @@
  *     stays unique.
  *   - 64 unique regions: the next is refused, nothing changed; a region that
  *     changed while its copies were built: refused, nothing changed.
- *   - a track holding unique copies keeps its type.
  *   - unique regions and their rows save and load (sgv 3). */
 #include "song_test_util.h"
 
@@ -726,27 +725,6 @@ int main(void) {
         HX_ASSERT(s->job_err == SONG_JOB_OK && (s->sr[sr_at(I, 0)].flags & SONG_SR_UNIQUE), "a scene into a unique region");
     }
 
-    /* ================= a track with unique copies keeps its type ================= */
-    hx_set_param(h, "t1_convert_to_drum", "1");
-    HX_ASSERT(I->tracks[1].pad_mode != PAD_MODE_DRUM, "a track with unique copies was converted");
-    hx_set_param(h, "t1_pad_mode", "1");
-    HX_ASSERT(I->tracks[1].pad_mode != PAD_MODE_DRUM, "pad_mode converted a track with unique copies");
-    hx_set_param(h, "t1_l0_note_add", "0 100 6");       /* a lane write would make it a drum track */
-    HX_ASSERT(I->tracks[1].pad_mode != PAD_MODE_DRUM, "a lane write turned a track with unique copies into a drum track");
-    hx_set_param(h, "t4_convert_to_drum", "1");
-    HX_ASSERT(I->tracks[4].pad_mode != PAD_MODE_DRUM, "a track with unique copies (assigned) was converted");
-    hx_set_param(h, "t5_convert_to_drum", "1");
-    HX_ASSERT(I->tracks[5].pad_mode == PAD_MODE_DRUM, "control: a track with none converts");
-    hx_set_param(h, "t5_convert_to_melodic", "1");
-    /* ...nor while a copy is being built for it */
-    hx_set_param(h, "song_clear", "");
-    link1(h, 0, 7, 2);
-    hx_set_param(h, "song_unique", "0");
-    hx_set_param(h, "t7_convert_to_drum", "1");
-    HX_ASSERT(I->tracks[7].pad_mode != PAD_MODE_DRUM, "converted while its copy was being built");
-    wait_jobs(h);
-    HX_ASSERT(s->job_err == SONG_JOB_OK, "the build under the refused conversion");
-
     /* ================= an Audio track: a looping copy of the clip ================= */
     hx_set_param(h, "song_clear", "");
     hx_set_param(h, "t6_convert_to_audio", "1");
@@ -761,9 +739,6 @@ int main(void) {
         const song_rg_t *r = ent(I, 6, 0);
         HX_ASSERT(r && !SONG_RG_LINKED(r) && r->loop == 1 && r->off == 0, "the Audio copy does not loop");
         HX_ASSERT(!strcmp(I->au_store[6][CLIP_HID0 + r->row].name, "beat.wav"), "the Audio copy has not the clip's sample");
-        hx_set_param(h, "t6_pad_mode", "0");             /* leaving Audio: its copies would be wiped */
-        HX_ASSERT(I->tracks[6].pad_mode == PAD_MODE_AUDIO && !strcmp(I->au_store[6][CLIP_HID0 + r->row].name, "beat.wav"),
-                  "an Audio track with unique copies left Audio");
     }
 
     /* ================= 64 unique regions, then SONG FULL ================= */

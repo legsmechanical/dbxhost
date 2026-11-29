@@ -1,0 +1,329 @@
+/* tests/test_song_unique_convert.c — changing the type of a track that holds
+ * copies in unique song regions: the conversion goes through those copies as
+ * through its other clips (melodic <-> drum keeps the notes; to or from Audio
+ * empties them), the regions stay unique, the other tracks and linked regions
+ * are untouched; no row is leaked or let go twice, no lane block is freed
+ * twice, nothing hangs when it happens while the song plays; it saves and
+ * loads; and a copy still being built for the track ends the edit (MOVED). */
+#include "song_test_util.h"
+
+#define ST(n) ((uint32_t)(n) * TICKS_PER_STEP)
+
+static void wait_jobs(hx_t *h) {
+    seq8_instance_t *inst = (seq8_instance_t *)h->inst;
+    /* (an Audio track's copy waits for its sample's load: the loader thread, given time) */
+    for (int k = 0; k < 8000 && (inst->song.ur.busy || inst->song.job_head != inst->song.job_tail); k++) {
+        hx_render(h, 1);
+    }
+    HX_ASSERT(!inst->song.ur.busy && inst->song.job_head == inst->song.job_tail, "the jobs never finished");
+}
+static void key(hx_t *h, const char *k, const char *fmt, int a, int b, int c, int d) {
+    char v[64];
+    snprintf(v, sizeof v, fmt, a, b, c, d);
+    hx_set_param(h, k, v);
+}
+static void link1(hx_t *h, int start, int t, int c) {
+    key(h, "song_link", "%d %d %d", start, t, c, 0);
+    hx_set_param(h, "song_link_done", "");
+}
+static int sr_at(seq8_instance_t *I, uint32_t start) {
+    for (int k = 0; k < I->song.sr_n; k++) if (I->song.sr[k].start == start) return k;
+    return -1;
+}
+static int rg_at(seq8_instance_t *I, int t, uint32_t start) {
+    for (int i = 0; i < I->song.rg_n[t]; i++) if (I->song.rg[t][i].start == start) return i;
+    return -1;
+}
+static const song_rg_t *ent(seq8_instance_t *I, int t, uint32_t start) {
+    const int i = rg_at(I, t, start);
+    return i < 0 ? NULL : &I->song.rg[t][i];
+}
+static int n_unique(seq8_instance_t *I) {
+    int n = 0;
+    for (int k = 0; k < I->song.sr_n; k++) n += (I->song.sr[k].flags & SONG_SR_UNIQUE) != 0;
+    return n;
+}
+static uint64_t held(seq8_instance_t *I) {
+    uint64_t m = 0;
+    for (int t = 0; t < SONG_TRACKS; t++) m |= I->song.hold[t];
+    return m;
+}
+static void expect_sr(seq8_instance_t *I, uint32_t start, uint32_t len, int unique, const char *what) {
+    char m[200];
+    const int k = sr_at(I, start);
+    snprintf(m, sizeof m, "%s: region at %u %s len %u flags %d (want len %u %s)", what, start, k >= 0 ? "found" : "MISSING",
+             k >= 0 ? I->song.sr[k].len : 0, k >= 0 ? I->song.sr[k].flags : -1, len, unique ? "unique" : "linked");
+    HX_ASSERT(k >= 0 && I->song.sr[k].len == len && !!(I->song.sr[k].flags & SONG_SR_UNIQUE) == !!unique, m);
+}
+
+/* ---- playback: note-ons (and program changes) on master ticks ----------- */
+typedef struct { uint32_t tick; uint8_t note; } on_t;
+static int g_pc, g_seen, g_held[16][128], g_offs;   /* g_offs: note-offs recorded too (note + 128) */
+static void drain(on_t *out, int *n, uint32_t tick) {
+    for (; g_seen < hx_stub_event_count(); g_seen++) {
+        const hx_midi_event *e = hx_stub_event(g_seen);
+        if (e->kind == HX_PARAM_SET) continue;
+        const uint8_t st = e->bytes[1] & 0xF0, ch = e->bytes[1] & 0x0F, nn = e->bytes[2] & 0x7F;
+        if (st == 0xC0) g_pc++;
+        if (st == 0x90 && e->bytes[3] > 0) {
+            g_held[ch][nn]++;
+            if (*n < 2048) { out[*n].tick = tick; out[*n].note = e->bytes[2]; (*n)++; }
+        } else if ((st == 0x80 || st == 0x90) && g_held[ch][nn] > 0) {
+            g_held[ch][nn]--;
+            if (g_offs && *n < 2048) { out[*n].tick = tick; out[*n].note = (uint8_t)(nn + 128); (*n)++; }
+        }
+    }
+}
+/* Play from step 0 to step `end`; a key k = v sent when the clock reaches
+ * master tick `at` (none: at < 0). Every note-on gets its note-off. */
+static void take_at(hx_t *h, uint32_t end, on_t *out, int *n, int64_t at, const char *k, const char *v) {
+    seq8_instance_t *I = (seq8_instance_t *)h->inst;
+    hx_clear_capture(h);
+    g_seen = 0; g_pc = 0; *n = 0;
+    memset(g_held, 0, sizeof g_held);
+    song_play_from(h, 0);
+    int guard = 4000000, sent = 0;
+    while (I->playing && song_now(h) < ST(end) && guard-- > 0) {
+        if (at >= 0 && !sent && song_now(h) >= (uint32_t)at) { hx_set_param(h, k, v); sent = 1; }
+        hx_render(h, 1);
+        drain(out, n, song_now(h) ? song_now(h) - 1 : 0);
+    }
+    HX_ASSERT(guard > 0, "the clock did not get there");
+    HX_ASSERT(at < 0 || sent, "the key was never sent");
+    hx_set_param(h, "transport", "stop");
+    for (int i = 0; i < 64; i++) { hx_render(h, 1); drain(out, n, song_now(h)); }
+    int hung = 0;
+    for (int c = 0; c < 16; c++) for (int i = 0; i < 128; i++) hung += g_held[c][i];
+    HX_ASSERT(!hung, "a note was left hanging");
+}
+static void take(hx_t *h, uint32_t end, on_t *out, int *n, int at, const char *k, const char *v) {
+    take_at(h, end, out, n, at < 0 ? -1 : (int64_t)ST(at) + 7, k, v);
+}
+/* b must be a, then a again `by` ticks later (in any order within a tick) */
+static int on_cmp(const void *x, const void *y);
+static void repeats(const on_t *a, int an, on_t *b, int bn, uint32_t by, const char *what) {
+    static on_t want[4096];
+    char m[200];
+    snprintf(m, sizeof m, "%s: %d note-ons, want %d", what, bn, 2 * an);
+    HX_ASSERT(bn == 2 * an && an > 0 && bn <= 4096, m);
+    for (int i = 0; i < bn; i++) { want[i] = a[i % an]; if (i >= an) want[i].tick += by; }
+    qsort(want, (size_t)bn, sizeof want[0], on_cmp);
+    qsort(b, (size_t)bn, sizeof b[0], on_cmp);
+    for (int i = 0; i < bn; i++) {
+        snprintf(m, sizeof m, "%s: note-on %d is %u@%u, want %u@%u", what, i, b[i].note, b[i].tick, want[i].note, want[i].tick);
+        HX_ASSERT(b[i].tick == want[i].tick && b[i].note == want[i].note, m);
+    }
+}
+static on_t g_a[2048], g_b[2048];
+static int g_an, g_bn;
+/* within one tick the order is not heard (a ratchet's hit and a note on
+ * the same tick go out in either order): compared by tick, then note */
+static int on_cmp(const void *x, const void *y) {
+    const on_t *a = x, *b = y;
+    return a->tick != b->tick ? (a->tick < b->tick ? -1 : 1) : (int)a->note - (int)b->note;
+}
+static void same(const char *what) {
+    char m[256];
+    qsort(g_a, (size_t)g_an, sizeof g_a[0], on_cmp);
+    qsort(g_b, (size_t)g_bn, sizeof g_b[0], on_cmp);
+    for (int i = 0; i < g_an && i < g_bn; i++)
+        if (g_a[i].tick != g_b[i].tick || g_a[i].note != g_b[i].note) {
+            snprintf(m, sizeof m, "%s: note-on %d is %u@%u, was %u@%u", what, i, g_b[i].note, g_b[i].tick, g_a[i].note, g_a[i].tick);
+            HX_ASSERT(0, m);
+        }
+    snprintf(m, sizeof m, "%s: %d note-ons, was %d", what, g_bn, g_an);
+    HX_ASSERT(g_an == g_bn && g_an > 0, m);
+}
+
+/* U's 48 steps as heard (g_a, sorted, notes 40 and 72 — other regions'
+ * — left out), laid out by segments: [from, to) of U played at dst. The song
+ * played to `end`, its notes but 40 and 72, must be exactly that. */
+typedef struct { uint32_t from, to, dst; } seg_t;
+static void expect_map(hx_t *h, const seg_t *sg, int ns, uint32_t end, const char *what) {
+    static on_t want[4096];
+    int nw = 0, nb = 0;
+    char m[200];
+    for (int k = 0; k < ns; k++)
+        for (int i = 0; i < g_an; i++) {
+            if (g_a[i].note == 40 || g_a[i].note == 72) continue;
+            if (g_a[i].tick < ST(sg[k].from) || g_a[i].tick >= ST(sg[k].to)) continue;
+            want[nw] = g_a[i]; want[nw].tick = g_a[i].tick - ST(sg[k].from) + ST(sg[k].dst); nw++;
+        }
+    take(h, end, g_b, &g_bn, -1, NULL, NULL);
+    for (int i = 0; i < g_bn; i++) if (g_b[i].note != 40 && g_b[i].note != 72) g_b[nb++] = g_b[i];
+    qsort(want, (size_t)nw, sizeof want[0], on_cmp);
+    qsort(g_b, (size_t)nb, sizeof g_b[0], on_cmp);
+    for (int i = 0; i < nw && i < nb; i++) {
+        snprintf(m, sizeof m, "%s: note-on %d is %u@%u, want %u@%u", what, i, g_b[i].note, g_b[i].tick, want[i].note, want[i].tick);
+        HX_ASSERT(g_b[i].tick == want[i].tick && g_b[i].note == want[i].note, m);
+    }
+    snprintf(m, sizeof m, "%s: %d note-ons, want %d", what, nb, nw);
+    HX_ASSERT(nb == nw && nw > 0, m);
+}
+/* U [0,48): Session row 1 on tracks 1-3, made unique; g_a its notes */
+static void make_u(hx_t *h) {
+    hx_set_param(h, "song_clear", "");
+    link1(h, 0, 1, 0); link1(h, 0, 2, 0); link1(h, 0, 3, 0);   /* (not the arp: its pattern starts where its notes do) */
+    hx_set_param(h, "song_len", "0 48");
+    hx_set_param(h, "song_unique", "0");
+    wait_jobs(h);
+    take(h, 48, g_a, &g_an, -1, NULL, NULL);
+    qsort(g_a, (size_t)g_an, sizeof g_a[0], on_cmp);
+}
+
+
+static int notes_in(const clip_t *c) { int n = 0; for (int i = 0; i < c->note_count; i++) n += c->notes[i].active != 0; return n; }
+static int drum_notes(seq8_instance_t *I, int t, int c) {
+    int n = 0;
+    const drum_clip_t *dc = I->tracks[t].drum_clips[c];
+    if (!dc) return 0;
+    for (int l = 0; l < DRUM_LANES; l++) if (dl_owned(dc, l)) n += notes_in(&dl_r(dc, l)->clip);
+    return n;
+}
+/* every lane block on the free stack once: none let go twice */
+static void free_stack_ok(seq8_instance_t *I, const char *what) {
+    static const lane_blk_t *seen[4096];
+    int n = 0;
+    for (const lane_blk_t *b = I->lane_free; b; b = b->free_next) {
+        for (int i = 0; i < n; i++) HX_ASSERT(seen[i] != b, what);
+        HX_ASSERT(n < 4096, "free stack runs on");
+        seen[n++] = b;
+    }
+}
+static int on_of(const on_t *e, int n, int t_note_lo, int t_note_hi) {
+    int k = 0;
+    for (int i = 0; i < n; i++) k += e[i].note >= t_note_lo && e[i].note <= t_note_hi;
+    return k;
+}
+
+int main(void) {
+    hx_t *h = hx_create(NULL);
+    seq8_instance_t *I = (seq8_instance_t *)h->inst;
+    song_t *s = &I->song;
+    HX_NO_LEAD(h);
+    for (int st = 0; st < 16; st += 4) song_note(h, 1, 0, st, 60 + st);   /* track 1: 60 64 68 72 */
+    song_note(h, 3, 0, 2, 90);                                            /* track 3: another track's copy */
+    song_note(h, 3, 1, 0, 91);                                            /* track 3, slot 1: a linked region */
+    song_note(h, 7, 2, 0, 40);
+
+    /* U [0,32) unique on tracks 1 and 3; L [32,48) linked, track 3 slot 1 */
+    link1(h, 0, 1, 0); link1(h, 0, 3, 0);
+    hx_set_param(h, "song_len", "0 32");
+    hx_set_param(h, "song_unique", "0");
+    wait_jobs(h);
+    link1(h, 32, 3, 1);
+    link1(h, 48, 7, 2);
+    HX_ASSERT(s->job_err == SONG_JOB_OK && (s->sr[sr_at(I, 0)].flags & SONG_SR_UNIQUE), "setup: U unique");
+    const int row1 = ent(I, 1, 0)->row, row3 = ent(I, 3, 0)->row;
+    const int c1 = CLIP_HID0 + row1, c3 = CLIP_HID0 + row3;
+    const int n1 = notes_in(&I->tracks[1].clips[c1]), n3 = notes_in(&I->tracks[3].clips[c3]);
+    const uint64_t rows1 = song_track_rows(s, 1), rows3 = song_track_rows(s, 3);
+    HX_ASSERT(n1 == 8 && n3 >= 1, "setup: the copies' notes");
+    take(h, 48, g_a, &g_an, -1, NULL, NULL);
+    const int on3 = on_of(g_a, g_an, 90, 91);
+
+    /* ---- melodic -> drum: the copy's notes become lane hits ---- */
+    hx_set_param(h, "t1_convert_to_drum", "1");
+    HX_ASSERT(I->tracks[1].pad_mode == PAD_MODE_DRUM, "melodic -> drum refused");
+    HX_ASSERT((s->sr[sr_at(I, 0)].flags & SONG_SR_UNIQUE) && ent(I, 1, 0)->row == row1 && song_track_rows(s, 1) == rows1,
+              "the region or the track's row changed");
+    HX_ASSERT(drum_notes(I, 1, c1) == n1, "the copy's notes did not become its lanes' hits");
+    HX_ASSERT(notes_in(&I->tracks[3].clips[c3]) == n3 && song_track_rows(s, 3) == rows3, "another track's copy changed");
+    HX_ASSERT(ent(I, 3, 32) && SONG_RG_LINKED(ent(I, 3, 32)) && SONG_RG_SLOT(ent(I, 3, 32)) == 1, "the linked region changed");
+    take(h, 48, g_b, &g_bn, -1, NULL, NULL);
+    HX_ASSERT(on_of(g_b, g_bn, 90, 91) == on3, "track 3 does not play as it did");
+    HX_ASSERT(g_bn - on_of(g_b, g_bn, 90, 91) - on_of(g_b, g_bn, 40, 40) == n1, "the drum copy does not play its hits");
+    free_stack_ok(I, "melodic -> drum: a lane block let go twice");
+
+    /* ---- drum -> melodic: back to notes ---- */
+    hx_set_param(h, "t1_convert_to_melodic", "1");
+    HX_ASSERT(I->tracks[1].pad_mode != PAD_MODE_DRUM && notes_in(&I->tracks[1].clips[c1]) == n1, "drum -> melodic: the copy's notes");
+    HX_ASSERT(song_track_rows(s, 1) == rows1 && (s->sr[sr_at(I, 0)].flags & SONG_SR_UNIQUE), "drum -> melodic: rows or region");
+    free_stack_ok(I, "drum -> melodic: a lane block let go twice");
+
+    /* ---- melodic -> Audio: the copy emptied, the track silent there ---- */
+    hx_set_param(h, "t1_convert_to_audio", "1");
+    HX_ASSERT(I->tracks[1].pad_mode == PAD_MODE_AUDIO, "melodic -> audio refused");
+    HX_ASSERT(notes_in(&I->tracks[1].clips[c1]) == 0 && song_track_rows(s, 1) == rows1 && ent(I, 1, 0)->row == row1,
+              "melodic -> audio: the copy was not emptied in place");
+    HX_ASSERT(notes_in(&I->tracks[3].clips[c3]) == n3, "another track's copy changed");
+    take(h, 48, g_b, &g_bn, -1, NULL, NULL);
+    HX_ASSERT(on_of(g_b, g_bn, 60, 72) == 0 && on_of(g_b, g_bn, 90, 91) == on3, "the Audio track still plays notes, or track 3 changed");
+
+    /* ---- Audio -> melodic: an Audio copy's sample let go as the track's own ---- */
+    snprintf(I->au_store[1][0].name, sizeof I->au_store[1][0].name, "%s", "beat.wav");
+    snprintf(I->au_store[1][c1].name, sizeof I->au_store[1][c1].name, "%s", "beat.wav");
+    hx_set_param(h, "t1_convert_to_melodic", "1");
+    HX_ASSERT(I->tracks[1].pad_mode == PAD_MODE_MELODIC_SCALE, "audio -> melodic refused");
+    HX_ASSERT(!I->au_store[1][c1].name[0] && !I->au_store[1][c1].smp && !I->au_store[1][0].name[0],
+              "the Audio copy's sample was not let go with the track's");
+    HX_ASSERT(song_track_rows(s, 1) == rows1 && (s->sr[sr_at(I, 0)].flags & SONG_SR_UNIQUE), "audio -> melodic: rows or region");
+
+    /* ---- save / load after the conversions ---- */
+    {
+        static char blob[SONG_BLOB_MAX];
+        hx_set_param(h, "t1_c0_step_0_toggle", "60 100");       /* a Session note, and the copy back to notes */
+        song_note(h, 1, c1, 0, 61);
+        hx_set_param(h, "t1_convert_to_drum", "1");
+        const int dn = drum_notes(I, 1, c1);
+        HX_ASSERT(dn == 1, "setup: the converted copy's hit");
+        song_save_blob(I, blob);
+        hx_destroy(h);
+        h = hx_create(NULL);
+        I = (seq8_instance_t *)h->inst;
+        s = &I->song;
+        HX_NO_LEAD(h);
+        song_load_blob(I, blob);
+        HX_ASSERT(I->tracks[1].pad_mode == PAD_MODE_DRUM && (s->sr[sr_at(I, 0)].flags & SONG_SR_UNIQUE)
+                  && ent(I, 1, 0) && ent(I, 1, 0)->row == row1 && drum_notes(I, 1, c1) == dn,
+                  "a converted copy did not round-trip");
+        HX_ASSERT(notes_in(&I->tracks[3].clips[c3]) == n3, "another track's copy did not round-trip");
+    }
+
+    /* ---- converted while the song plays over the copy: nothing hangs ---- */
+    {
+        static const char *const to[] = { "t1_convert_to_melodic", "t1_convert_to_drum", "t1_convert_to_audio", "t1_convert_to_melodic" };
+        for (int q = 0; q < 4; q++) {
+            for (int st = 0; st < 16; st += 4) {
+                char k[48]; snprintf(k, sizeof k, "t1_c%d_step_%d_toggle", c1, st);
+                if (I->tracks[1].pad_mode != PAD_MODE_DRUM && !notes_in(&I->tracks[1].clips[c1])) hx_set_param(h, k, "62 100");
+            }
+            take(h, 48, g_b, &g_bn, 10, to[q], "1");      /* (take checks every note-on got its note-off) */
+            free_stack_ok(I, "converted while playing: a lane block let go twice");
+            HX_ASSERT(song_track_rows(s, 1) == rows1, "converted while playing: a row lost or added");
+        }
+    }
+
+    /* ---- a copy still being built for the track: the edit ends, MOVED ---- */
+    for (int when = 0; when < 4; when++) {   /* convert_to (queued, under way), pad_mode, a drum-lane write */
+        hx_set_param(h, "song_clear", "");
+        if (!when) song_note(h, 7, 0, 0, 41);
+        link1(h, 0, 7, 0);
+        link1(h, 0, 3, 0);
+        hx_set_param(h, "song_len", "0 64");
+        const uint32_t seq = s->job_seq;
+        hx_set_param(h, "song_unique", "0");
+        HX_ASSERT(s->uq.want == 0x88, "setup: tracks 3 and 7");
+        for (int k = 0; when && k < 200 && !(s->ur.busy && s->ur.t == 7); k++) hx_render(h, 1);   /* its copy under way */
+        HX_ASSERT(!when || (s->ur.busy && s->ur.t == 7), "setup: track 7's copy under way");
+        HX_ASSERT(s->uq.op, "setup: the build is queued");
+        hx_set_param(h, "t7_convert_to_drum", "1");
+        HX_ASSERT(I->tracks[7].pad_mode == PAD_MODE_DRUM, "the conversion waited for the build");
+        wait_jobs(h);
+        { char m[96]; snprintf(m, sizeof m, "the edit did not end MOVED, once (when %d: %u answers, err %d)", when, s->job_seq - seq, s->job_err); HX_ASSERT(s->job_seq == seq + 1 && s->job_err == SONG_JOB_MOVED, m); }
+        HX_ASSERT(!(s->sr[sr_at(I, 0)].flags & SONG_SR_UNIQUE) && SONG_RG_LINKED(ent(I, 7, 0)), "the region changed");
+        uint64_t held = 0;
+        for (int t = 0; t < SONG_TRACKS; t++) held |= s->hold[t];
+        HX_ASSERT(!held && !song_track_rows(s, 7) && !song_track_rows(s, 3), "a row left held or used");
+        free_stack_ok(I, "a build under a conversion: a lane block let go twice");
+        hx_set_param(h, "song_unique", "0");                 /* and again, now as a drum track */
+        wait_jobs(h);
+        HX_ASSERT(s->job_err == SONG_JOB_OK && I->tracks[7].drum_clips[CLIP_HID0 + ent(I, 7, 0)->row],
+                  "Make unique after the conversion");
+        hx_set_param(h, "t7_convert_to_melodic", "1");
+    }
+
+    hx_destroy(h);
+    printf("PASS: unique copies through a track's type change\n");
+    return 0;
+}

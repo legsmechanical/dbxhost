@@ -1247,3 +1247,15 @@ static int song_unroll_run(seq8_instance_t *inst, const song_job_t *j) {
     }
     return 1;
 }
+
+/* Track t's type is about to change. Its copies in unique regions are its
+ * rows, and the conversion goes through them as through its other clips; a
+ * unique edit still building a copy for it builds for the type it had, so
+ * that edit ends — answering MOVED, nothing changed, its rows let go at its
+ * swap — and the copy being written for it now stops here. */
+static void song_track_converting(seq8_instance_t *inst, int t) {
+    song_t *s = &inst->song;
+    if (!s->uq.op || !((s->uq.want >> t) & 1u)) return;
+    if (!s->uq.err) s->uq.err = SONG_JOB_MOVED;
+    if (s->ur.busy && s->ur.uq && s->ur.t == t) ur_abandon(inst, SONG_JOB_MOVED);
+}

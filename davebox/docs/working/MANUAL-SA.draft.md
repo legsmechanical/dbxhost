@@ -2729,7 +2729,7 @@ A region from one Session row is named after it (S1 for row 1); a region whose c
 - **Insert...** in the menu inserts empty bars at the held step. Turn the jog to set how much, in steps of the zoom (from one step), and click to insert; [Back] cancels. You can let go of the step first. Inside a region, the region splits there and the new bars open between the two parts, which both keep their clips.
 - Tapping clips while you hold a region's step still puts them in the region, as above.
 - A song holds up to 64 unique regions. One more is refused with SONG FULL: combine or delete one first. When a track has no room left for another copy, the screen says NO ROOM FOR A COPY.
-- A track with copies in a unique region keeps its type: changing it is refused until those regions are deleted.
+- Changing a track's type changes its copies in unique regions as it changes its clips: a change that keeps the notes keeps them, one that empties the clips (to or from Audio) leaves that track silent in those regions.
 
 **Copying regions**
 

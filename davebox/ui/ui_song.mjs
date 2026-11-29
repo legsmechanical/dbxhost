@@ -112,14 +112,6 @@ export function parseSongRegions(txt) {
     return out.length === n ? out : null;
 }
 
-/* Does track t hold copies in a unique region? Its type is not converted
- * then (the engine refuses too). Read from the engine, not the mirror: the
- * mirror is filled only in the song world. Tick context (a get_param). */
-export function songTrackUnique(t) {
-    const sr = parseSongRegions(host_module_get_param('song_sr') || '');
-    return !!sr && sr.some((w) => (w.flags & (SR_UNIQUE | SR_BAKED)) && ((w.tracks >> t) & 1));
-}
-
 /* One poll: `get` answers a key. A failed read keeps the mirror and retries. */
 export function songPoll(get) {
     if (!songLive()) return;
