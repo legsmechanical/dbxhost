@@ -745,9 +745,11 @@ function drawRegionMenu(i, sel) {
     const kind = isUnique(w) ? 'UNIQUE' : 'LINKED';
     drawKitHeader(regionLabel(w, i) + '  ' + spanText(w.start, srEnd(w)) + '  ' + kind, false);
     const h = S.songHeld, edit = !!(h && h.menu && h.menu.edit);
+    /* four rows clear the hint row (a fifth would draw over it): the window
+     * scrolls with the selection, as every list over a footer does */
     drawKitList(rows.map((r) => r.id === 'color'
         ? { label: r.label, hdr: true, value: songColorName(w.color), editing: edit }
-        : { label: r.label, hdr: true }), Math.min(sel, rows.length - 1), {});
+        : { label: r.label, hdr: true }), Math.min(sel, rows.length - 1), { visible: 4 });
     drawKitHintRow(MV_FOOTER_Y, edit ? [['JOG', 'COLOUR'], ['CLICK', 'DONE']] : [['STEP', 'LENGTH'], ['CLICK', 'DO']]);
 }
 
@@ -902,14 +904,14 @@ function doUnique(i) {
 }
 
 /* Colour: the region's colour, written as the jog turns (the steps show it
- * at once). A turn queued behind another is folded into it, so a spun jog
- * sends one write, not one per detent. */
+ * at once). A turn is folded into the colour write queued last for the same
+ * place, so a spun jog sends one write, not one per detent — but only when
+ * nothing is queued after that write: an edit after it (an insert, a split)
+ * may change which region starts there, so the turn goes after it instead. */
 function colorWrite(start, c) {
     const val = start + ' ' + c;
-    for (let j = linkQ.length - 1; j >= 0; j--) {
-        const e = linkQ[j];
-        if (e.key === 'song_color' && e.val.split(' ')[0] === String(start)) { e.val = val; S.songEditMs = nowMs(); return; }
-    }
+    const e = linkQ[linkQ.length - 1];
+    if (e && e.key === 'song_color' && e.val.split(' ')[0] === String(start)) { e.val = val; S.songEditMs = nowMs(); return; }
     songEdit('CAN NOT COLOUR', 'song_color', val);
 }
 function colorTurn(i, d) {
@@ -1215,6 +1217,15 @@ export function songOnCC(d1, d2) {
     if (S.songDlg) return dlgCC(d1, d2);
     if (S.songConfirm) return confirmCC(d1, d2);
     if (S.songMenu) return menuCC(d1, d2);
+    /* Loop let go while something else took the screen (a Shift + step
+     * shortcut, say): the hold ends there, doing nothing — its release
+     * would otherwise never reach loopCC and the hold would outlive Loop */
+    if (d1 === MoveLoop && d2 === 0 && S.songLoopHold && !songAtRest()) {
+        S.songLoopHold = null;
+        invalidateLEDCache();
+        forceRedraw();
+        return true;
+    }
     if (!songAtRest()) return false;
     if (d1 === MoveLoop) { loopCC(d2); return true; }
     if (d1 >= 40 && d1 <= 43) {

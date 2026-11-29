@@ -162,6 +162,52 @@ int main(void) {
         song_load_blob(I, "{\"v\":38,\"sgv\":3,\"sgr\":\"1:0:16:0:1:255:1:7\",\"sgw\":\"7:0:16:0:26\"}");
         expect_color(I, 0, 26, "a five-field region");
     }
+
+    /* ---- the edits that cut a region in two: Remove across a linked one
+     * (song_rm), Clear or Remove across a unique one (its parts written
+     * first), an Overwrite paste into one: both parts keep the colour.
+     * (A song_clr across a LINKED region is a per-track clear: its entries
+     * leave the region, so there is no song-wide region left to colour.) ---- */
+    hx_destroy(h);                                     /* a fresh instance: nothing loaded into it */
+    h = hx_create(NULL);
+    I = (seq8_instance_t *)h->inst;
+    s = &I->song;
+    HX_NO_LEAD(h);
+    song_note(h, 1, 0, 0, 60);
+    song_note(h, 1, 0, 4, 62);
+    {
+        const char *what[3] = { "remove across a linked region", "clear across a unique region", "remove across a unique region" };
+        for (int c = 0; c < 3; c++) {
+            hx_set_param(h, "song_clear", "");
+            setk(h, "song_link", "%d %d %d", 0, 1, 0, 0); hx_set_param(h, "song_link_done", "");
+            hx_set_param(h, "song_len", "0 64");
+            if (c >= 1) { hx_set_param(h, "song_unique", "0"); wait_jobs(h); HX_ASSERT(is_unique(I, 0), "setup: unique"); }
+            hx_set_param(h, "song_color", "0 21");
+            expect_color(I, 0, 21, "setup: coloured");
+            if (c == 1) hx_set_param(h, "song_clr", "-1 16 32");
+            else hx_set_param(h, "song_rm", "-1 16 16");
+            wait_jobs(h);
+            char m[96];
+            snprintf(m, sizeof m, "%s: two parts", what[c]);
+            HX_ASSERT(s->sr_n == 2 && s->sr[0].start == 0 && s->sr[0].len == 16, m);
+            snprintf(m, sizeof m, "%s: the first part", what[c]);
+            expect_color(I, 0, 21, m);
+            snprintf(m, sizeof m, "%s: the second part", what[c]);
+            expect_color(I, c == 1 ? 32 : 16, 21, m);
+        }
+        /* an Overwrite paste into the middle of a region: the part after it keeps its colour */
+        hx_set_param(h, "song_clear", "");
+        setk(h, "song_link", "%d %d %d", 0, 1, 0, 0); hx_set_param(h, "song_link_done", "");
+        hx_set_param(h, "song_len", "0 64");
+        hx_set_param(h, "song_color", "0 21");
+        setk(h, "song_link", "%d %d %d", 128, 1, 0, 0); hx_set_param(h, "song_link_done", "");
+        hx_set_param(h, "song_len", "128 16");
+        hx_set_param(h, "song_paste", "128 16 0 0");
+        wait_jobs(h);
+        expect_color(I, 0, 21, "overwrite into a region: the part before");
+        expect_color(I, 16, 0, "overwrite into a region: the paste is its source's");
+        expect_color(I, 32, 21, "overwrite into a region: the part after");
+    }
     hx_destroy(h);
     printf("PASS test_song_color\n");
     return 0;

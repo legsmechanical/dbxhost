@@ -24,12 +24,13 @@ const r = await bootSong();
 const { S, hc, cc, tick, chord, frame, header, prompt, list, stepDown, stepUp, take } = r;
 const { TICK_MS_FOR_TESTS } = await import('../../ui/ui_state.mjs');
 const PLAY = 85;
+const White_ = hc.White;
 const WHITE = hc.White, GREY = hc.LightGrey, GREEN = 11, GREEN_DIM = 85, BLUE = 17, BLUE_DIM = 97;
 
-let rev = 1, seq = 1, loop = { set: 0, on: 0, a: 0, b: 0 };
+let rev = 1, seq = 1, jobs = 0, loop = { set: 0, on: 0, a: 0, b: 0 };
 const digest = (lenSteps, o) => {
     o = o || {};
-    rig.dsp.song_digest = [rev, lenSteps, loop.set, loop.on, loop.a, loop.b, 0, o.err || 0, seq].join(' ') + '|';
+    rig.dsp.song_digest = [rev, lenSteps, loop.set, loop.on, loop.a, loop.b, jobs, o.err || 0, seq].join(' ') + '|';
 };
 const ANSWERED = /^song_(link|link_row|len|clr|ins|rm|unique|split|paste|color)$/;
 const waiting = [];
@@ -300,6 +301,167 @@ step('⭐⭐ the loop on, at rest: the steps inside blink (a gap dim white) at h
     cc(LOOP, 127); cc(LOOP, 0); tick();
     assert(JSON.stringify(ledsAt(OFF_OFF)) === JSON.stringify(ledsAt(LOOP_ON)), 'blinks with the loop off');
     clearLoop();
+    reset();
+});
+
+step('⭐⭐ the region menu never draws over its hint row: four rows show, the window follows the selection', () => {
+    /* every primitive's pixel rows, tagged with the kit call drawing it */
+    const saved = { f: globalThis.fill_rect, p: globalThis.set_pixel, pr: globalThis.print, c: globalThis.clear_screen };
+    let phase = '';
+    const ys = new Map();
+    const rec = (y, h) => { if (h <= 0) return; let st = ys.get(phase); if (!st) ys.set(phase, st = new Set()); for (let j = y; j < y + h; j++) st.add(j); };
+    globalThis.fill_rect = (x, y, w, h) => { if (w > 0) rec(y, h); };
+    globalThis.set_pixel = (x, y) => rec(y, 1);
+    globalThis.print = (x, y) => rec(y, 7);
+    globalThis.clear_screen = () => { ys.clear(); phase = ''; };
+    r.kit.setKitHudSink((fam, d) => { phase = fam; rig.draw.push({ fam, d }); });
+    try {
+        for (const [k, n] of [[1, 5], [6, 4]]) {          /* R1 linked: five rows; R3 unique: four */
+            for (let sel = 0; sel < n; sel++) {
+                holdMenu(k);
+                jog(sel);
+                S.screenDirty = true; tick();
+                const list = ys.get('KitList') || new Set(), hint = ys.get('KitHintRow') || new Set();
+                assert(list.size && hint.size, 'nothing captured');
+                const both = [...list].filter((y) => hint.has(y));
+                assert(!both.length, 'step ' + k + ' row ' + sel + ': the list draws on the hint row\'s pixel rows ' + both);
+                assert(Math.max(...list) < Math.min(...hint), 'the list reaches below the hints');
+                stepUp(k);
+            }
+        }
+    } finally {
+        globalThis.fill_rect = saved.f; globalThis.set_pixel = saved.p; globalThis.print = saved.pr; globalThis.clear_screen = saved.c;
+        r.kit.setKitHudSink((fam, d) => { rig.draw.push({ fam, d }); });
+    }
+    holdMenu(1); jog(4);
+    const l = list();
+    assert(l && l.opts.visible === 4 && l.sel === 4, 'not a four-row window on the selection: ' + JSON.stringify(l && l.opts));
+    stepUp(1);
+    reset();
+});
+
+step('⭐⭐ a colour turn is never folded into a write queued ahead of another edit (it goes after it)', () => {
+    /* the engine busy (copies being built): an answer may take seconds, so
+     * everything after the first write waits in the queue, in order. Holds
+     * by ticks here (a few hundred ms), never a clock jump past the wait. */
+    const hold = (k) => { stepDown(k); tick(30); assert(S.songHeld && S.songHeld.menu, 'setup: no menu on step ' + k); };
+    defer = true; jobs = 1; digest(112); tick(4);
+    hold(1); jog(4); click(); jog(1); stepUp(1);      /* R1 White: in flight, unanswered */
+    hold(4); jog(4); click(); jog(1); stepUp(4);      /* R2 (at 64) one on: queued */
+    const r2 = S.song.sr[1].color;
+    hold(0); jog(1); click();                         /* Insert... at 0 */
+    assert(S.songDlg && S.songDlg.kind === 'insert', 'setup: the insert dialog');
+    jog(3); click(); stepUp(0);                       /* 4 bars: R1 now at 64, R2 at 128 */
+    assert(S.song.sr[0].start === 64 && S.song.sr[1].start === 128, 'setup: the mirror ' + S.song.sr.map((w) => w.start));
+    hold(4); jog(4); click(); jog(1); stepUp(4);      /* R1 (now at 64) one on again */
+    const r1 = S.song.sr[0].color;
+    const sent = keys();
+    assert(!sent.some((x) => /^song_(ins|color=64)/.test(x)), 'setup: something left before the answer');
+    defer = false; jobs = 0;
+    for (let i = 0; i < 30; i++) { while (waiting.length) answer(); tick(2); sent.push(...keys()); }
+    const order = sent.filter((x) => /^song_(color|ins)=/.test(x));
+    assert(JSON.stringify(order) === JSON.stringify(['song_color=0 ' + White_, 'song_color=64 ' + r2, 'song_ins=-1 0 64', 'song_color=64 ' + r1]),
+           'the writes, in order: ' + JSON.stringify(order));
+    reset();
+});
+
+step('⭐ the palette stops at both ends', () => {
+    holdMenu(1); jog(4); click(); take();
+    jog(-1);
+    assert(S.song.sr[0].color === 0 && list().rows[4].value === 'Default', 'below Default: ' + S.song.sr[0].color);
+    tick(4);
+    assert(!keys().some((x) => /^song_color/.test(x)), 'a turn below Default wrote');
+    jog(40);
+    assert(S.song.sr[0].color === 26 && list().rows[4].value === 'Magenta', 'the last colour: ' + S.song.sr[0].color);
+    jog(3);
+    assert(S.song.sr[0].color === 26, 'past the last colour: ' + S.song.sr[0].color);
+    stepUp(1);
+    reset();
+});
+
+step('⭐⭐ step + Loop: once Loop is let go, the held step still opens no menu', () => {
+    stepDown(1); cc(LOOP, 127); tick(); cc(LOOP, 0); tick();
+    later(OFF_OFF); at(OFF_OFF + 600); tick(8);
+    assert(S.songHeld && !S.songHeld.menu, 'the menu came up after Loop was let go');
+    stepUp(1);
+    clearLoop();
+    reset();
+});
+
+step('⭐⭐ step + Loop: other steps tapped while Loop is still down do nothing', () => {
+    stepDown(1); cc(LOOP, 127); tick(); take();
+    stepDown(4); stepUp(4); stepDown(6); stepUp(6);
+    assert(!keys().length && S.song.loopA === 0 && S.song.loopB === 32 && S.song.sr[0].len === 32, 'a tap under the step + Loop hold acted');
+    cc(LOOP, 0); tick(); stepUp(1);
+    assert(!keys().length && S.song.loopOn, 'the releases acted');
+    clearLoop();
+    reset();
+});
+
+step('⭐⭐ step + Loop picks the held region even when it was shortened off the step, and a region linked in under the step', () => {
+    /* the held step's region resized to end before the step: still that region */
+    stepDown(1); stepDown(0); stepUp(0);              /* R1 now bar 1 only; step 1 is past it */
+    assert(S.song.sr[0].len === 16, 'setup: the resize');
+    take();
+    cc(LOOP, 127); tick(); cc(LOOP, 0); stepUp(1);
+    assert(keys().includes('song_loop=0 16'), 'not the held region');
+    clearLoop();
+    reset();
+    /* a gap step held, a region made there (the song read back with it): that region */
+    stepDown(2);
+    regions([...SONG, [9, 32, 32, 0, 1, [0, N, N, N, N, N, N, N], 0]].sort((a, b) => a[1] - b[1])); rev++; digest(112); settle();
+    assert(S.song.sr.some((w) => w.start === 32), 'setup: the new region');
+    take();
+    cc(LOOP, 127); tick(); cc(LOOP, 0); stepUp(2);
+    assert(keys().includes('song_loop=32 64'), 'not the region made under the step');
+    clearLoop();
+    reset();
+});
+
+step('⭐⭐ Loop + one step whose start is a gap but a region starts inside it: that region', () => {
+    regions([[1, 40, 24, 0, 1, [0, N, N, N, N, N, N, N], 0]]); rev++; digest(64); settle();
+    S.songZoom = 64; S.songPage = 0; tick();          /* step 1 = bars 1-4: a gap, then the region at 40 */
+    take();
+    cc(LOOP, 127); stepDown(0); stepUp(0); cc(LOOP, 0); tick();
+    assert(keys().includes('song_loop=40 64'), 'not the region starting inside the step');
+    clearLoop();
+    reset();
+});
+
+step('⭐⭐ the loop on, not from the song start: the step before it is steady; Loop held shows a loop that is off', () => {
+    loop = { set: 1, on: 1, a: 32, b: 64 }; rev++; digest(112); settle();
+    let a = ledsAt(OFF_OFF), b = ledsAt(LOOP_ON);
+    assert(a[1] === GREEN_DIM && b[1] === GREEN_DIM, 'the step before the loop blinked: ' + a[1] + '/' + b[1]);
+    assert(a[2] === 0 && b[2] === GREY, 'the loop\'s first step did not blink: ' + a[2] + '/' + b[2]);
+    assert(a[4] === BLUE && b[4] === BLUE, 'the step after the loop blinked');
+    loop = { set: 1, on: 0, a: 32, b: 64 }; rev++; digest(112); settle();
+    cc(LOOP, 127); tick();
+    a = ledsAt(OFF_OFF);
+    assert(JSON.stringify(a) === JSON.stringify([0, 0, GREY, GREY, 0, 0, 0, 0]), 'Loop held, the loop off: ' + a);
+    const p = prompt();
+    assert(p && p.title === 'SONG LOOP' && p.lines.join('|') === 'HOLD A STEP|TAP THE LAST', JSON.stringify(p));
+    cc(LOOP, 0); tick();
+    assert(S.song.loopOn, 'setup: the release turns it on');
+    reset();
+});
+
+step('⭐ Delete + Loop: the card says CLEARED, the screen NO LOOP while it is held', () => {
+    loop = { set: 1, on: 1, a: 0, b: 32 }; rev++; digest(112); settle();
+    cc(DELETE, 127); cc(LOOP, 127); tick();
+    const p = prompt();
+    assert(p && p.title === 'SONG LOOP' && p.lines.join('|') === 'NO LOOP', 'held: ' + JSON.stringify(p));
+    assert(popup() === 'SONG LOOP|CLEARED', popup());
+    cc(LOOP, 0); cc(DELETE, 0); tick();
+    assert(!S.song.loopSet && keys().includes('song_loop_clear='), 'not cleared');
+    reset();
+});
+
+step('⭐⭐ Loop let go while a Shift + step shortcut holds the screen: the Loop hold ends with it', () => {
+    cc(LOOP, 127); cc(SHIFT, 127); stepDown(1); stepDown(2); cc(SHIFT, 0); tick(); cc(LOOP, 0); tick();
+    stepUp(1); stepUp(2);
+    for (let j = 0; j < 3; j++) { cc(BACK, 127); cc(BACK, 0); }
+    tick(20);
+    assert(!S.songLoopHold, 'the Loop hold outlived Loop');
     reset();
 });
 
