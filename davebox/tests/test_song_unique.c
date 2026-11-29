@@ -530,15 +530,16 @@ int main(void) {
     }
     {   /* playing in its first part when an insert cuts it: on its own copy at once */
         int checked = 0;
-        for (int tryk = 0; tryk < 6 && !checked; tryk++) {
+        for (int tryk = 0; tryk < 12 && !checked; tryk++) {
             make_u(h);
             song_play_from(h, 0);
             song_run_to(h, ST(3) + (uint32_t)tryk * 5);
             hx_set_param(h, "song_ins", "-1 16 8");
             for (int k = 0; k < 8000 && s->uq.op; k++) {
-                const uint32_t step = song_now(h) / TICKS_PER_STEP;
+                const uint32_t before = song_now(h), step = before / TICKS_PER_STEP;
                 hx_render(h, 1);
-                if (!s->uq.op && song_now(h) / TICKS_PER_STEP == step) {
+                /* (no step began in the block: the song's own step would place it anyway) */
+                if (!s->uq.op && before % TICKS_PER_STEP && song_now(h) / TICKS_PER_STEP == step) {
                     HX_ASSERT(I->tracks[1].active_clip == CLIP_HID0 + ent(I, 1, 0)->row && s->cur_row[1] == ent(I, 1, 0)->row
                               && !(s->replace & 2u), "playing in the cut region's first part: not on its copy at once");
                     checked = 1;
