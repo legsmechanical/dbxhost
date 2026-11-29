@@ -163,18 +163,10 @@ static void take_anchor(hx_t *h, int16_t *out, int nb, int ab) {
     for (int i = 0; i < 64; i++) blk(h);
 }
 
-/* G[x] as F[x] — for Warp, a hair of a frame either way (a Session clip
- * reads its clock at a float's precision, as it always has, a song copy
- * exactly: past a hand-over between them at its own tempo the stretcher's
- * varispeed trim may differ by that): within F's neighbours, a level over */
+/* G[x] as F[x], exactly (kept a function: its call sites name the frame span) */
 static int same_at(const int16_t *F, const int16_t *G, int x, int n) {
-    if (F[x] == G[x]) return 1;
-    if (g_mode != M_WARP) return 0;
-    if (F[x] - G[x] <= 2 && G[x] - F[x] <= 2) return 1;          /* (its drift trim's level or two) */
-    if (x < 1 || x + 1 >= n) return 0;
-    int lo = F[x], hi = F[x];
-    for (int d = -1; d <= 1; d += 2) { if (F[x + d] < lo) lo = F[x + d]; if (F[x + d] > hi) hi = F[x + d]; }
-    return G[x] >= lo - 1 && G[x] <= hi + 1;
+    (void)n;
+    return F[x] == G[x];
 }
 
 int main(void) {
@@ -518,7 +510,6 @@ int main(void) {
                     HX_ASSERT(r3 && au_slot(I, 4, CLIP_HID0 + r3->row)->osat[0] == 24u * TICKS_PER_STEP, "a copy of a copy: not its source's origin");
                 }
                 take(h, G, NB, -1, NULL, NULL, NULL);
-                /* (Warp: same_at) */
                 for (int x = 0; x < NB * 128; x++) {
                     if (!same_at(F, G, x, NB * 128)) {
                         snprintf(m, sizeof m, "%s, played through (%s): frame %d is %d, %d before", STEP[st], MNAME[g_mode], x, G[x], F[x]);
@@ -1020,6 +1011,30 @@ int main(void) {
             }
     }
 
+    /* ---- Through a tempo change (Warp: its stretcher trims to it, Bungee
+     * takes over from the bypass): a split song is its linked region,
+     * frame for frame, in every mode ---- */
+    g_smp = "ramp8.wav";
+    for (g_mode = 0; g_mode < M_N; g_mode++) {
+        char m[200];
+        const int NB = 3 * SPAN / 128;
+        for (int v = 0; v < 2; v++) {
+            hx_t *h = rig();
+            key(h, "song_link", "%d %d %d", 0, 4, 0); hx_set_param(h, "song_link_done", "");
+            hx_set_param(h, "song_len", "0 48");
+            if (v) { hx_set_param(h, "song_split", "16"); wait_jobs(h); hx_set_param(h, "song_split", "32"); wait_jobs(h); }
+            g_bpm_at = 900;                                         /* (step 20.9: inside the first copy) */
+            take(h, v ? G : F, NB, -1, NULL, NULL, NULL);
+            g_bpm_at = -1;
+            hx_destroy(h);
+        }
+        for (int x = 0; x < NB * 128; x++)
+            if (F[x] != G[x]) {
+                snprintf(m, sizeof m, "through a tempo change (%s): a split song's frame %d is %d, %d linked", MNAME[g_mode], x, G[x], F[x]);
+                HX_ASSERT(0, m);
+            }
+    }
+
     /* ---- A copy under a song loop round exactly its region: it plays its
      * span and nothing past it — Warp's stretcher does not run on into
      * its source at the loop's end (that is not where a region carrying on
@@ -1140,17 +1155,24 @@ int main(void) {
         hx_destroy(h);
     }
 
-    /* ---- Session clips play as the build before song copies had origins
-     * did, frame for frame (their output hashed, as that build's): Warp at
-     * its own tempo (its drift read at a float's precision, as it always
-     * was), through a tempo change, ping-pong; Vintage at another Speed and
-     * Pitch ---- */
+    /* ---- Session clips' output pinned, frame for frame (hashed): Warp at
+     * its own tempo, through a tempo change, ping-pong; Vintage at another
+     * Speed and Pitch. Warp's moved from the build before song copies had
+     * origins: its stretcher's tags are read exactly now (they were rounded
+     * to a float), as a song copy's are, so a copy is its linked region
+     * frame for frame. Checked against that build with only the rounding
+     * put back: the drift read moved by < 0.02 frame, the bypass's read
+     * position by < 0.003, so at its own tempo a frame moved by one level
+     * at most (32 / 64 / 32 / 134 frames of these takes); through the
+     * tempo change Bungee was fed that hair-different speed and its frames
+     * moved more, its path (bypass, anchors) the same. Vintage's did not
+     * move. ---- */
     g_smp = "ramp8.wav";
     {
         static const struct { int mode; const char *name; unsigned long h; } PIN[] = {
-            { M_WARP, "plain", 0xdd1e30560397d38eUL }, { M_WARP, "16", 0x15a24ffe563559d7UL },
-            { M_WARP, "bpmchange", 0xa6c424aab8c097d4UL }, { M_WARP, "pp", 0x74dd0e3c7d1fc018UL },
-            { M_WARP, "speed_pitch", 0x14556fdaa3a75c79UL }, { M_VINTAGE, "speed_pitch", 0x06d772b6e5702db0UL },
+            { M_WARP, "plain", 0xfed421c44dd5a66eUL }, { M_WARP, "16", 0x5465eb6663deea57UL },
+            { M_WARP, "bpmchange", 0xfe6d2e4e680c97bcUL }, { M_WARP, "pp", 0x51d5df2a1433dab8UL },
+            { M_WARP, "speed_pitch", 0xfbd3950ceea99d8bUL }, { M_VINTAGE, "speed_pitch", 0x06d772b6e5702db0UL },
         };
         for (unsigned k = 0; k < sizeof PIN / sizeof PIN[0]; k++) {
             char m[200];
@@ -1174,7 +1196,7 @@ int main(void) {
             for (int i = 0; i < 64; i++) blk(h);
             unsigned long hsh = 1469598103934665603UL;
             for (int i = 0; i < NB * 128; i++) hsh = (hsh ^ (unsigned short)F[i]) * 1099511628211UL;
-            snprintf(m, sizeof m, "a Session clip (%s, %s) does not play as before: hash %016lx, was %016lx", MNAME[g_mode], PIN[k].name, hsh, PIN[k].h);
+            snprintf(m, sizeof m, "a Session clip (%s, %s) does not play as pinned: hash %016lx, pinned %016lx", MNAME[g_mode], PIN[k].name, hsh, PIN[k].h);
             HX_ASSERT(hsh == PIN[k].h, m);
             hx_destroy(h);
         }

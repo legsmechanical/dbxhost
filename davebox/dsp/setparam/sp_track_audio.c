@@ -406,11 +406,7 @@ static void au_warp_anchor(au_warp_trk_t *w, double at_tick, int c, int hold, do
  * waiting when an edge comes still finds the frames that were made for it */
 static double au_warp_tag_now(const au_warp_trk_t *w, const au_warp_t *W, uint32_t i, double L) {
     if (W->dg[i] == (uint8_t)w->dgen) {
-        /* (a Session clip's at a float's precision, as they always were: its
-         * drift trims, and so its frames, are what they were; a song copy's
-         * as they are) */
-        const double tg = W->tag[i];
-        return tg >= 0 && w->vsh == 0.0 && !(W->cmd.ocy > 0) ? (double)(float)tg : tg;
+        return W->tag[i];
     }
     if (W->dg[i] != (uint8_t)w->pdg || W->tag[i] < 0 || !(w->pLo > 0)) return -1.0;
     return au_wrap(w->pnew + au_wrap_signed(W->tag[i] - w->pon, w->pLo), L);
