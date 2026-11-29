@@ -269,6 +269,23 @@ int main(void) {
         HX_ASSERT(g_pc == pc0, m);
     }
     expect_sr(I, 0, 48, 1, "made unique while playing");
+    /* ...and the tracks are on their copies from the swap on, not at the region's end */
+    {
+        hx_set_param(h, "song_clear", "");
+        hx_set_param(h, "song_link_row", "0 0"); hx_set_param(h, "song_link_done", "");
+        hx_set_param(h, "song_len", "0 48");
+        link1(h, 48, 7, 2);
+        song_play_from(h, 0);
+        song_run_to(h, ST(10));
+        HX_ASSERT(I->tracks[1].active_clip == 0, "control: track 1 plays its Session clip");
+        hx_set_param(h, "song_unique", "0");
+        wait_jobs(h);
+        HX_ASSERT(I->playing && song_now(h) < ST(16), "setup: still inside the region");
+        HX_ASSERT(I->tracks[1].active_clip == CLIP_HID0 + ent(I, 1, 0)->row && I->tracks[1].clip_playing,
+                  "track 1 is not on its copy right after Make unique");
+        hx_set_param(h, "transport", "stop");
+        for (int i = 0; i < 64; i++) hx_render(h, 1);
+    }
     /* split while playing over the second half: the same notes */
     take(h, 48, g_a, &g_an, -1, NULL, NULL);
     take(h, 48, g_b, &g_bn, 9, "song_split", "8");
@@ -294,6 +311,9 @@ int main(void) {
     hx_set_param(h, "song_link_row", "0 0"); hx_set_param(h, "song_link_done", "");
     hx_set_param(h, "song_len", "0 32");
     hx_set_param(h, "song_unique", "0");
+    wait_jobs(h);
+    link1(h, 64, 1, 0);                                  /* track 1 alone: its next free row is not the others' */
+    hx_set_param(h, "song_unique", "64");
     wait_jobs(h);
     {
         const uint32_t seq = s->job_seq;
@@ -403,6 +423,8 @@ int main(void) {
         wait_jobs(h);
         HX_ASSERT(s->job_err == SONG_JOB_OK && ent(I, 1, 0)->row != row && !((song_track_rows(s, 1) >> row) & 1u),
                   "track 1's copy was not replaced, or its old row kept");
+        HX_ASSERT(I->tracks[1].clips[CLIP_HID0 + row].note_count == 0 && !((s->hold[1] >> row) & 1u),
+                  "the replaced copy's row was not let go");
         take(h, 32, g_b, &g_bn, -1, NULL, NULL);
         int n70 = 0, n60 = 0;
         for (int i = 0; i < g_bn; i++) { n70 += g_b[i].note == 70; n60 += g_b[i].note == 60; }
