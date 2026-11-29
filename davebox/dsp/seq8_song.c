@@ -23,7 +23,7 @@ static int  song_flatten_run(seq8_instance_t *inst, const song_job_t *j);  /* se
 static int  song_shared_row(const seq8_instance_t *inst, uint8_t mask, int locked_only, uint64_t also);
 static void song_uq_got(song_t *s, int t, int role, uint32_t off, uint8_t loop);
 static void au_warp_carry(seq8_instance_t *inst, int t, int oldc, int c, int32_t old_now, int32_t new_now, uint32_t Ln);
-static int song_au_origin(seq8_instance_t *inst, int t, int src, int c, uint32_t off, uint32_t len);
+static int song_au_origin(seq8_instance_t *inst, int t, int src, int c, uint32_t off, uint32_t len, uint32_t foff);
 static void song_uq_swap(seq8_instance_t *inst);
 static int  song_uq_count(const song_t *s);
 
@@ -804,7 +804,7 @@ static int song_job_run(seq8_instance_t *inst, song_job_t *j) {
          * entry then plays it from its top */
         const int au = inst->tracks[j->t].pad_mode == PAD_MODE_AUDIO;
         if (au) {
-            const int r = song_au_origin(inst, j->t, j->src, CLIP_HID0 + j->row, j->off, j->len);
+            const int r = song_au_origin(inst, j->t, j->src, CLIP_HID0 + j->row, j->off, j->len, j->foff);
             if (r == 0) return 0;
             if (r < 0) { if (!s->uq.err) s->uq.err = SONG_JOB_FULL; return 1; }
         }
@@ -1099,13 +1099,15 @@ static int song_continues(const seq8_instance_t *inst, int t, int i) {
 /* An Audio track's unique copy, row c just copied from slot src for the
  * span `len` steps long that starts `off` steps into it, made that span: its
  * clip as long (at the coarsest resolution that holds it — grown when none
- * does), its counter from 0, and its ORIGIN where the span starts in the
- * audio — the source's own, through the source's origin when it is a copy
- * itself (a split's half of a unique region). So made longer later it
- * repeats only its span, and each part of a split only itself (Josh's
+ * does), its counter from 0, and its ORIGIN (au_clip_t): what the region it
+ * came from played over the span, as runs of its Session clip's time — from
+ * that clip when src is one (its region entered `foff` steps in), else
+ * through src's own runs, round src's own loop as many times as the span
+ * goes round it (a copy of a copy made longer). So made longer later it
+ * repeats only its span, and each part of an edit only itself (Josh's
  * ruling: as every other track type). 1 done, 0 not yet (its clip growing),
- * -1 refused (the song's memory). */
-static int song_au_origin(seq8_instance_t *inst, int t, int src, int c, uint32_t off, uint32_t len) {
+ * -1 refused (the song's memory, or more runs than a copy holds). */
+static int song_au_origin(seq8_instance_t *inst, int t, int src, int c, uint32_t off, uint32_t len, uint32_t foff) {
     seq8_track_t *tr = &inst->tracks[t];
     const clip_t *sc = &tr->clips[src];
     clip_t *dc = &tr->clips[c];
@@ -1124,14 +1126,37 @@ static int song_au_origin(seq8_instance_t *inst, int t, int src, int c, uint32_t
         return 0;
     }
     {
-        const uint32_t raw = (uint32_t)(((uint64_t)off * TICKS_PER_STEP) % Ls);   /* the source's counter there */
-        if (au_org_on(sa)) {
-            da->olen = sa->olen; da->ols = sa->ols;
-            da->org = au_org_map(sa, raw, Ls);
-        } else {
+        uint32_t sat[AU_SEGS], slen[AU_SEGS];
+        int n = 0;
+        if (!au_org_on(sa)) {
+            /* a Session clip: its own time, from where the span starts */
+            sat[0] = off * (uint32_t)TICKS_PER_STEP; slen[0] = span; n = 1;
             da->olen = Ls; da->ols = (uint32_t)sc->loop_start * stps;
-            da->org = raw;                        /* (a launch there plays its first pass) */
+            da->fbase = foff * (uint32_t)TICKS_PER_STEP;
+        } else {
+            /* a copy: its runs from its counter at the span's start, round
+             * its own loop (Ls) as often as the span goes */
+            uint32_t x = (uint32_t)(((uint64_t)off * TICKS_PER_STEP) % Ls), left = span;
+            while (left) {
+                uint32_t rl;
+                const uint32_t at = au_seg_at(sa, x, &rl);
+                uint32_t part = Ls - x;
+                if (rl && rl < part) part = rl;
+                if (part > left) part = left;
+                if (!part) part = left;
+                if (n && sat[n - 1] + slen[n - 1] == at) slen[n - 1] += part;   /* (one run carrying on) */
+                else {
+                    if (n == AU_SEGS) return -1;
+                    sat[n] = at; slen[n] = part; n++;
+                }
+                left -= part;
+                x += part;
+                if (x >= Ls) x = 0;
+            }
+            da->olen = sa->olen; da->ols = sa->ols; da->fbase = sa->fbase;
         }
+        da->nseg = (uint8_t)n;
+        for (int k = 0; k < AU_SEGS; k++) { da->osat[k] = k < n ? sat[k] : 0; da->osln[k] = k < n ? slen[k] : 0; }
     }
     dc->ticks_per_step = (uint16_t)tps;
     dc->loop_start = 0;
@@ -1140,26 +1165,49 @@ static int song_au_origin(seq8_instance_t *inst, int t, int src, int c, uint32_t
     return 1;
 }
 
-/* The ticks left of the song region track t plays now (-1: none, or a link). */
+static uint32_t song_au_len(const seq8_track_t *tr, int c);
+/* The ticks left of the song region track t plays now, when it is a copy
+ * whose end is not its own loop coming round: past it, what its linked
+ * region would read — its source playing on — is what the stretcher reads
+ * (cend: what a region carrying on plays, what a stretcher's look ahead and
+ * the frames held over into another clip's anchor heard from the linked
+ * region). -1: none — a link, or this same copy again from its top right
+ * there (a region after it, or the song's loop turning back onto it): then
+ * it comes round by itself. */
 static double song_au_rest(seq8_instance_t *inst, int t) {
     const song_t *s = &inst->song;
     if (s->run != SONG_RUNNING || s->cur[t] == SONG_RG_NONE || s->cur[t] >= s->rg_n[t]) return -1.0;
     const song_rg_t *r = &s->rg[t][s->cur[t]];
     if (SONG_RG_LINKED(r)) return -1.0;
+    {
+        const uint32_t end = r->start + r->len;
+        const uint32_t at = s->loop_set && s->loop_on && s->loop_b == end ? s->loop_a : end;
+        const int i = song_rg_at(s, t, at);
+        if (i >= 0 && !SONG_RG_LINKED(&s->rg[t][i]) && s->rg[t][i].row == r->row) {
+            const song_rg_t *nx = &s->rg[t][i];
+            const uint32_t nl = song_au_len(&inst->tracks[t], CLIP_HID0 + nx->row);
+            if (!nl || ((uint64_t)(at - nx->start + nx->off) * TICKS_PER_STEP) % nl == 0) return -1.0;
+        }
+    }
     const double now = (double)song_pos(inst) * TICKS_PER_STEP + (double)inst->master_tick_in_step;
     return (double)(r->start + r->len) * TICKS_PER_STEP - now;
 }
 
-/* Where track t's clip c is in its audio at counter `tick`: the tick of
- * the pass it reads (a song copy's through its origin, au_org_map), that
- * pass's length and loop start (*olen, *ols). */
-static uint32_t song_au_at(seq8_instance_t *inst, int t, int c, int64_t tick, uint32_t *olen, uint32_t *ols) {
+/* Where track t's clip c is in its audio at counter `tick`, `pass` passes
+ * since it was launched: the tick of its CYCLE (a ping-pong's two passes; a
+ * song copy's through its origin, au_org_map), that cycle's length, and its
+ * pass's loop start (*cyc, *ols). */
+static uint32_t song_au_at(seq8_instance_t *inst, int t, int c, int64_t tick, uint32_t pass, uint32_t *cyc, uint32_t *ols) {
     const clip_t *lc = &inst->tracks[t].clips[c];
     const au_clip_t *ac = au_slot(inst, t, c);
     const uint32_t tps = lc->ticks_per_step ? lc->ticks_per_step : TICKS_PER_STEP, L = (uint32_t)lc->length * tps;
-    if (au_org_on(ac)) { *olen = ac->olen; *ols = ac->ols; return au_org_map(ac, tick, L) % ac->olen; }
-    *olen = L; *ols = (uint32_t)lc->loop_start * tps;
-    return L ? (uint32_t)(((tick % (int64_t)L) + L) % L) : 0;
+    if (au_org_on(ac)) { *cyc = au_org_cyc(ac); *ols = ac->ols; return au_org_map(ac, tick, L); }
+    *cyc = au_pp(ac) ? 2u * L : L; *ols = (uint32_t)lc->loop_start * tps;
+    if (!L) return 0;
+    {
+        const int64_t w = ((tick % (int64_t)L) + L) % L;
+        return (uint32_t)(au_pp(ac) && (pass & 1u) ? w + L : w);
+    }
 }
 static uint32_t song_au_len(const seq8_track_t *tr, int c) {
     const clip_t *lc = &tr->clips[c];
@@ -1191,56 +1239,72 @@ static void song_au_carry(seq8_instance_t *inst, int t, int oldc, int c, int32_t
         au_warp_carry(inst, t, oldc, c, old_now, new_now, Ln);
     }
     for (int i = 0; i < AU_VOICES; i++) if (at->v[i].active && at->v[i].clip == oldc) at->v[i].clip = (uint8_t)c;
-    {   /* a Free voice going on in a song copy: from here it loops inside the
-         * copy's span (au_free_range) — never what lies outside it */
-        const au_clip_t *nc = au_slot(inst, t, c);
-        if (nc->freerun && au_org_on(nc) && nc->smp) {
-            uint32_t rs, re;
-            au_free_range(nc, nc->smp, &rs, &re);
-            for (int i = 0; i < AU_VOICES; i++)
-                if (at->v[i].active && at->v[i].clip == c && at->v[i].loop && re > rs + 32) {
-                    at->v[i].lo = at->v[i].pos < (double)rs ? (double)(uint32_t)at->v[i].pos : (double)rs;   /* (song_au_continues) */
-                    at->v[i].hi = re;
-                    (void)au_free_wrap(nc, nc->smp, &at->v[i].we, &at->v[i].wa);
-                }
-        }
-    }
 }
 /* Do two Audio clips play the same audio the same way (a copy and its
  * source, or two copies of one source)? Where in it each starts is the
- * caller's (song_au_at). */
+ * caller's (song_au_at). Gain is not asked: it moves no audio, and a voice
+ * follows its clip's (a Gain lane on a copy — written into its own clip —
+ * is not a different sound to carry over from). */
 static int song_au_same(seq8_instance_t *inst, int t, int a, int b) {
     const au_clip_t *x = au_slot(inst, t, a), *y = au_slot(inst, t, b);
     return x->name[0] && !strcmp(x->name, y->name) && x->mode == y->mode && x->sync == y->sync
         && x->rstart == y->rstart && x->rend == y->rend && x->rspan == y->rspan && x->pitch == y->pitch
-        && x->detune == y->detune && x->gain_db == y->gain_db && x->dir == y->dir && x->shot == y->shot
+        && x->detune == y->detune && x->dir == y->dir && x->shot == y->shot
         && x->freerun == y->freerun && x->speed_pm == y->speed_pm && x->nudge_ms == y->nudge_ms
         && x->rot == y->rot && x->bpm10 == y->bpm10;
+}
+/* A Free voice of track t going on into song copy c at its counter `now`:
+ * is it where the copy's Free would be there (au_free_copy_ph — what its
+ * linked region would play, at this tempo and Speed)? `now` is the tick
+ * being played (a region's edge, on it) or next (a swap, between blocks):
+ * the voice, at the block's top, is behind where that tick puts it by up to
+ * a tick (or a block). Warp's Free has no voice to look at: no. */
+static int song_au_free_here(seq8_instance_t *inst, int t, int oldc, int c, int32_t now) {
+    const au_clip_t *nc = au_slot(inst, t, c);
+    const au_sample_t *s = nc->smp;
+    const au_track_t *at = &inst->au_trk[t];
+    const seq8_track_t *tr = &inst->tracks[t];
+    uint32_t rs, re;
+    if (!s || nc->sync != AU_SYNC_PITCH) return 0;
+    au_free_range(nc, s, &rs, &re);
+    const double R = (double)re - (double)rs;
+    if (!(R > 0)) return 0;
+    for (int i = 0; i < AU_VOICES; i++) {
+        const au_voice_t *v = &at->v[i];
+        if (!v->active || v->clip != oldc || !v->loop || v->rel_len) continue;
+        const double bpm = tr->pfx.cached_bpm > 0 ? tr->pfx.cached_bpm : 120.0;
+        const double fpt = 44100.0 * 60.0 / (bpm * PPQN);
+        const double st = au_free_step(nc, s, at->cond);
+        const uint32_t L = song_au_len(tr, c);
+        const int64_t w = L ? (((int64_t)now % (int64_t)L) + L) % L : 0;
+        const double T = (double)au_seg_at(nc, (uint32_t)w, NULL) - (double)nc->fbase;
+        int pass = 0;
+        const double f = au_free_copy_ph(nc, s, rs, re, T, st * fpt, st * 44100.0, &pass);
+        const int rev = au_rev_pass(au_dir(nc), (uint32_t)pass);
+        const double want = rev ? (double)re - 1.0 - f * R : (double)rs + f * R;
+        if ((v->step < 0) != (rev != 0)) return 0;
+        double d = want - v->pos;
+        if (!au_pp(nc)) d = au_wrap(d + R * 0.5, R) - R * 0.5;     /* (round the loop's seam) */
+        if (rev) d = -d;
+        return d > -2.0 * st && d < ((fpt > 128.0 ? fpt : 128.0) + 2.0) * st;
+    }
+    return 0;
 }
 /* ...and does clip c at counter new_now carry straight on from clip oldc,
  * whose counter is old_now (one past the tick it just played)? */
 static int song_au_continues(seq8_instance_t *inst, int t, int oldc, int c, int32_t old_now, int32_t new_now) {
     uint32_t lo, so, ln, sn;
+    const au_track_t *at = &inst->au_trk[t];
     if (!song_au_same(inst, t, oldc, c)) return 0;
-    const uint32_t a = song_au_at(inst, t, oldc, (int64_t)old_now - 1, &lo, &so);
-    const uint32_t b = song_au_at(inst, t, c, new_now, &ln, &sn);
+    const uint32_t pass = at->pass_clip == (uint8_t)oldc ? at->pass : 0;
+    const uint32_t a = song_au_at(inst, t, oldc, (int64_t)old_now - 1, pass, &lo, &so);
+    const uint32_t b = song_au_at(inst, t, c, new_now, 0, &ln, &sn);
     if (!(lo && lo == ln && so == sn && (a + 1) % lo == b)) return 0;
     {   /* Free runs on its own clock, not the clip's: into a song copy it goes
-         * on only where it already is inside the copy's span (Tape: its
-         * voice); else the copy starts it from its span's start, as a launch */
+         * on only where it already is what the copy plays; else the copy
+         * starts it there, as a launch */
         const au_clip_t *nc = au_slot(inst, t, c);
-        if (nc->freerun && au_org_on(nc)) {
-            uint32_t rs, re;
-            const au_track_t *at = &inst->au_trk[t];
-            if (!nc->smp) return 0;                  /* (Warp's has no voice to look at: it starts again) */
-            au_free_range(nc, nc->smp, &rs, &re);
-            for (int i = 0; i < AU_VOICES; i++)
-                if (at->v[i].active && at->v[i].clip == oldc && at->v[i].loop && !at->v[i].rel_len)
-                    /* (within the block it is in: what is before the copy's
-                     * first tick in it is the region before's) */
-                    return at->v[i].pos >= (double)rs - 128.0 && at->v[i].pos < (double)re;
-            return 0;
-        }
+        if (nc->freerun && au_org_on(nc)) return song_au_free_here(inst, t, oldc, c, new_now);
     }
     return 1;
 }
@@ -1884,7 +1948,9 @@ static void song_sr_put(song_t *s, const song_sr_t *w) {
  * once past its content's end is copied as it is. */
 static int song_uq_unrolls(const seq8_instance_t *inst, int t, int src, uint32_t off, uint32_t len, int looping) {
     const seq8_track_t *tr = &inst->tracks[t];
-    if (tr->pad_mode == PAD_MODE_AUDIO || !song_slot_has_content(inst, t, src)) return 0;
+    /* (an Audio clip too: its automation is written out along the span, as
+     * any clip's; its audio is the copy's origin — song_au_origin) */
+    if (!song_slot_has_content(inst, t, src)) return 0;
     if (tr->pad_mode == PAD_MODE_DRUM && !tr->drum_clips[src]) return 0;
     return looping || (uint64_t)(off + len) * TICKS_PER_STEP <= song_content_ticks(tr, src);
 }
@@ -1905,6 +1971,7 @@ static size_t song_uq_cost(const seq8_instance_t *inst, int t, int src, uint32_t
 typedef struct {
     uint8_t  t, src, row, mode, role, eloop;
     uint32_t start, len, off;
+    uint32_t foff;                                /* from a Session slot: its region's own entry (song_job_t) */
 } song_uq_plan_t;
 #define SONG_UQ_PLAN (SONG_TRACKS * 2)
 static song_uq_plan_t song_uq_p(int t, int src, uint32_t start, uint32_t len, uint32_t off, int eloop, int row, int mode, int role) {
@@ -1938,6 +2005,7 @@ static void song_uq_push(seq8_instance_t *inst, const song_uq_plan_t *p) {
     j->loop = (uint8_t)!un;                      /* 1: copied as it is */
     j->eloop = p->eloop;
     j->role = p->role;
+    j->foff = p->foff;
     j->quiet = 1;
     j->cost = (uint32_t)song_uq_cost(inst, t, p->src, p->len, un);
     s->promised += j->cost;
@@ -2080,8 +2148,13 @@ static void song_uq_relaunch(seq8_instance_t *inst, int t, int same_content) {
     track_launch_at(inst, t, c, el);
     nc->program = p; nc->bank_msb = bm; nc->bank_lsb = bl;
     if (same_content) song_uq_claims(inst, t, oldc, c, el, ntok);
-    if (same_content && tr->pad_mode == PAD_MODE_AUDIO)           /* its sample plays on */
-        song_au_carry(inst, t, oldc, c, keep_lt, keep_fo, keep_now, song_clip_tick(tr));
+    if (same_content && tr->pad_mode == PAD_MODE_AUDIO) {         /* its sample plays on */
+        const au_clip_t *nc = au_slot(inst, t, c);
+        /* (a Free copy: only if its voice is where the copy's Free would be;
+         * else it starts there, as a launch) */
+        if (!(nc->freerun && au_org_on(nc)) || song_au_free_here(inst, t, oldc, c, song_clip_tick(tr)))
+            song_au_carry(inst, t, oldc, c, keep_lt, keep_fo, keep_now, song_clip_tick(tr));
+    }
     s->cur[t] = (uint8_t)i;
     s->cur_row[t] = r->row;
     s->cur_lnk[t] = 0;
@@ -2536,7 +2609,8 @@ static void song_uq_make(seq8_instance_t *inst, uint32_t pos) {
     for (int t = 0; t < SONG_TRACKS; t++) {
         if (!((w.tracks >> t) & 1u)) continue;
         const song_rg_t *r = &s->rg[t][song_rg_of(s, t, w.id)];
-        p[n++] = song_uq_p(t, SONG_RG_SLOT(r), w.start, w.len, r->off, 1, h, 0, SONG_UQR_MAIN);
+        p[n] = song_uq_p(t, SONG_RG_SLOT(r), w.start, w.len, r->off, 1, h, 0, SONG_UQR_MAIN);
+        p[n++].foff = r->off;
     }
     {
         const int e = song_uq_room(inst, p, n);
@@ -2586,10 +2660,14 @@ static void song_uq_split(seq8_instance_t *inst, uint32_t pos) {
         const song_rg_t *r = &s->rg[t][song_rg_of(s, t, w.id)];
         if (SONG_RG_LINKED(r)) {
             if ((mst >> t) & 1u) {
-                p[n++] = song_uq_p(t, SONG_RG_SLOT(r), w.start, w.len, r->off, 1, hs, 2, SONG_UQR_STAGE);
+                p[n] = song_uq_p(t, SONG_RG_SLOT(r), w.start, w.len, r->off, 1, hs, 2, SONG_UQR_STAGE);
+                p[n++].foff = r->off;
                 p[n++] = song_uq_p(t, CLIP_HID0 + hs, cut, end - cut, d, 1, h2, 2, SONG_UQR_MAIN);
             } else                               /* (Audio, or an empty clip: copied, its phase carried on) */
-                p[n++] = song_uq_p(t, SONG_RG_SLOT(r), cut, end - cut, r->off + d, 1, h2, 1, SONG_UQR_MAIN);
+            {
+                p[n] = song_uq_p(t, SONG_RG_SLOT(r), cut, end - cut, r->off + d, 1, h2, 1, SONG_UQR_MAIN);
+                p[n++].foff = r->off;
+            }
         } else if ((m1 >> t) & 1u) {
             p[n++] = song_uq_p(t, CLIP_HID0 + r->row, cut, end - cut, r->off + d, r->loop, h2, 2, SONG_UQR_MAIN);
             p[n++] = song_uq_p(t, CLIP_HID0 + r->row, w.start, d, r->off, r->loop, h1, 2, SONG_UQR_FIRST);

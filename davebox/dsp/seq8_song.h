@@ -115,6 +115,8 @@ typedef struct {
     uint8_t  eloop;                /* UQB copying (loop 1): the loop the copy's entry plays with */
     uint8_t  role;                 /* UQB: the copy's part in the edit (SONG_UQR_*) */
     uint8_t  copied;               /* UQB copying: made, its sample (an Audio clip) still loading */
+    uint32_t foff;                 /* UQB from a Session slot: the steps into it its region was entered
+                                    * at (an Audio copy's Free time counts from there: song_au_origin) */
 } song_job_t;
 
 /* The Unroll or print at the head of the queue (seq8_unroll.c): the region it
@@ -158,6 +160,7 @@ typedef struct {
      * a unique edit's copy: built into row urow, held, and left there for the
      * edit's own swap (no region is read or changed) */
     uint8_t  sc, uq, urow, urole;
+    uint32_t foff;                  /* (a unique edit's Audio copy: song_job_t's) */
     /* written at a finer step: Len (a multiple of the step) given as the
      * mode that is as long there, or (none is) each note's length written in */
     uint8_t  lenm;

@@ -134,6 +134,7 @@ static void ur_unhold_src(song_t *s, const song_unroll_t *u) {
     if (u->mode == UR_PRINT && !((s->rel_after[u->t] >> u->src_row) & 1u)) s->hold[u->t] &= ~(1ull << u->src_row);
 }
 
+static int song_au_origin(seq8_instance_t *inst, int t, int src, int c, uint32_t off, uint32_t len, uint32_t foff);
 static void ur_abandon(seq8_instance_t *inst, int err) {
     song_t *s = &inst->song;
     song_unroll_t *u = &s->ur;
@@ -841,7 +842,7 @@ static int song_unroll_run(seq8_instance_t *inst, const song_job_t *j) {
         u->start = j->start; u->len = j->len; u->off = j->off; u->rloop = 1;
         /* a unique edit's copy: any source (a Session slot too), into the row
          * the edit holds for it; it asks nothing of the regions */
-        if (j->kind == SONG_JOB_UQB) { u->uq = 1; u->urow = j->row; u->urole = j->role; }
+        if (j->kind == SONG_JOB_UQB) { u->uq = 1; u->urow = j->row; u->urole = j->role; u->foff = j->foff; }
         /* a print follows its region by row: the row is held while it works,
          * so a row let go (its region deleted) is not given to another region
          * under it */
@@ -1200,7 +1201,15 @@ static int song_unroll_run(seq8_instance_t *inst, const song_job_t *j) {
         if (u->uq) {
             /* built: left in its held row for the edit's swap. It is the
              * span exactly, from its top: it loops (a region made longer
-             * repeats what it held) */
+             * repeats what it held). An Audio clip's copy: its origin
+             * (song_au_origin), and its sample in */
+            if (tr->pad_mode == PAD_MODE_AUDIO) {
+                const int dcl = CLIP_HID0 + u->dst_row;
+                const int r = song_au_origin(inst, u->t, sc, dcl, u->off, u->len, u->foff);
+                if (r == 0) return 0;
+                if (r < 0) { ur_abandon(inst, SONG_JOB_FULL); return 1; }
+                if (au_slot(inst, u->t, dcl)->name[0] && au_slot(inst, u->t, dcl)->state == 1) return 0;
+            }
             song_uq_got(s, u->t, u->urole, 0, 1);
             memset(u, 0, sizeof *u);
             return 1;

@@ -22,6 +22,7 @@
 #include <stdint.h>
 
 #define AU_MAX_SLICES      128
+#define AU_SEGS            8            /* a song copy's runs of its source's time (au_clip_t sat / slen) */
 #define AU_SLC             NUM_CLIPS    /* au_store's extra column: a Slicer track's sample + chops */
 #define AU_NOTE_BASE       0            /* chop k is note k */
 #define AU_PIN_FULL        32           /* a streamed clip's first 32 chops pin two chunks each end, the rest
@@ -185,13 +186,20 @@ typedef struct {
     int16_t      nudge_ms;           /* Loop: the sample's start against the bar, -500..+500 ms */
     uint32_t     rot;                /* Loop: Offset — where in its audio the clip starts, ticks (taken mod
                                       * the clip's length where it plays); saved as `of` */
-    /* A unique song copy's ORIGIN: its tick u plays what its source's tick
-     * org + u plays — its source's pass `olen` ticks long (so Offset, Dir's
-     * passes, the REMIX's bar lines and Start's loop start `ols` are the
-     * source's), its own loop the span it was copied for, so made longer it
-     * repeats only that. olen 0: none (a Session clip: its own tick). Saved
-     * as og / ol / ob, only when set. */
-    uint32_t     org, olen, ols;
+    /* A unique song copy's ORIGIN: what its region played over its span, in
+     * the time of the Session clip it all came from — `nseg` runs, one after
+     * the other, each `osln` ticks of that clip's time from `osat` (ticks
+     * since that clip's region was entered at `fbase`, unreduced: a copy of
+     * a copy made longer can hold its source's loop twice over); its own loop is
+     * the span, so made longer it repeats only that. The clip's pass is
+     * `olen` ticks (so Offset, Dir's passes, the REMIX's bar lines and its
+     * loop start `ols` are the clip's), its cycle tick at time x
+     * (fbase mod olen) + (x - fbase) (a launch plays its first pass); Free's
+     * own time is x - fbase. olen 0: none (a Session clip: its own tick).
+     * Saved as ol / ob / fb / sa<k> / sl<k>, only when set. */
+    uint32_t     olen, ols, fbase;
+    uint8_t      nseg;
+    uint32_t     osat[AU_SEGS], osln[AU_SEGS];
     uint8_t      jmpq;               /* retired (jump quantize): as `jump` */
     uint8_t      sync;               /* Loop: AU_SYNC_* */
     uint16_t     bpm10;              /* the sample's own Tempo x10 (AU_BPM10_*); 0 = not known yet (guessed when it loads) */
@@ -263,8 +271,6 @@ typedef struct {
     int8_t   cond;           /* the Conductor's semitones its step holds (au_cond_now) */
     uint8_t  gated;          /* GATE / LOOP: ends at note-off */
     uint8_t  starve;         /* streamed: 0..64, its level, down while a chunk is missing (64 at start) */
-    uint32_t we, wa;         /* a Free song copy whose span runs past End: frames from we on are
-                              * read from wa on (Start), as its source comes round there (we 0: none) */
     uint32_t wlo, whi;       /* a Vintage piece: its clip's Start..End, which the streamer reads ahead
                               * through as for a Loop (whi 0: read ahead within lo..hi) */
     /* following the clip's Pitch / Detune / Gain as they move (automation)
@@ -333,12 +339,18 @@ typedef struct {
      * since; each such change a new domain (dgen) */
     double   ur, vsh;
     uint32_t dgen;
+    /* the domain before the last hand-over (pdg), and how its ticks read in
+     * this one (au_warp_tag_now: pnew + its tick less pon, round pLo) — the
+     * frames it made play on, and an anchor waiting for its first finds them */
+    double   pon, pnew, pLo;
+    uint32_t pdg;
 } au_warp_trk_t;
 
 typedef struct {
     au_voice_t v[AU_VOICES];
     au_warp_trk_t w;
     int32_t    last_tick;    /* Loop: the clip position last block (wrap = restart) */
+    int8_t     lseg;         /* Loop: the run of a song copy's span its last played tick was in */
     uint8_t    ownwrap;      /* Loop: a song copy's counter last passed 0 by its own loop coming round
                               * (not by being entered): what is before its 0 is its own loop's end */
     double     last_s;       /* Loop: the sample tick (its pass) the loop voice was at, last decided:
@@ -353,8 +365,8 @@ typedef struct {
     uint8_t    mgain;        /* mute as a bus: 0..64, the output's level, ramping one step a frame */
     int8_t     cond;         /* Loop: the Conductor's semitones in force (Next: taken at the wrap) */
     uint8_t    free_on;      /* Free: the clip's run has started (its launch tick played) */
-    int32_t    free_lt;      /* Free: a song copy's counter last block (its own loop coming round
-                              * starts it again from its span's start: it plays nothing outside it) */
+    int32_t    free_lt;      /* Free: a song copy's tick last played, and the run it was in (its own */
+    int8_t     free_seg;     /* loop coming round, or a new run, starts it again where that is) */
     double     free_ph;      /* Free Warp: where it is in Start..End, 0..1 (the stretcher's clock);
                               * a ping-pong's 0..1 is both passes, there and back */
     uint32_t   pass;         /* Loop: the passes of the clip since it started (a ping-pong's direction) */

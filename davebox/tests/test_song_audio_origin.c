@@ -8,6 +8,12 @@
  *   - each half of a Split repeats only itself;
  *   - Make unique and Split while the song plays are frame-identical, and the
  *     region's edge carries the voice on;
+ *   - a copy of a lengthened copy (split, insert, overwrite) plays nothing
+ *     from outside its span; under a song loop round it, neither;
+ *   - its automation lanes play as in its linked region and repeat with it;
+ *   - Free follows its linked region at any tempo and Speed;
+ *   - off the sample's own tempo a split song is its linked region, frame for
+ *     frame; ping-pong hand-overs and an edge during a Warp anchor's wait;
  *   - the origin round-trips save / load, and a project with no song saves no
  *     origin at all. */
 #include "song_test_util.h"
@@ -62,6 +68,7 @@ static const song_rg_t *rg_at(seq8_instance_t *I, uint32_t start) {
 
 static char g_root[256];
 static int g_mode;
+static const char *g_smp = "ramp.wav";                 /* (ramp8.wav: a frame told from its value) */
 static hx_t *rig(void) {
     char pth[400];
     au_warp_manual = 1;                                /* Warp by hand, one service a block: repeatable */
@@ -70,7 +77,7 @@ static hx_t *rig(void) {
     seq8_instance_t *I = (seq8_instance_t *)h->inst;
     snprintf(I->state_path, sizeof I->state_path, "%s/proj/dAVEBOx/seq8sa-state.json", g_root);
     hx_set_param(h, "t4_convert_to_audio", "");
-    snprintf(pth, sizeof pth, "0|%s/src/ramp.wav", g_root);
+    snprintf(pth, sizeof pth, "0|%s/src/%s", g_root, g_smp);
     hx_set_param(h, "t4_au_pick", pth);
     for (int i = 0; i < 4000 && au_slot(I, 4, 0)->state != 2; i++) { hx_render(h, 1); usleep(500); }
     HX_ASSERT(au_slot(I, 4, 0)->state == 2, "setup: the ramp did not load");
@@ -111,11 +118,16 @@ static void take(hx_t *h, int16_t *out, int nb, int at, const char *k, const cha
 #define SPAN 88200                                     /* 16 steps at 120 BPM, frames */
 /* out[a + x] == out[b + x] for x in [lo, hi) — the frames a region repeats */
 static int g_tol, g_dev;                               /* Warp: frames its drift trim may move a pass by; the most seen */
+static int g_nb;                                       /* a frame may be its neighbour's (a piece landing a frame either way) */
 static void repeats(const int16_t *out, int a, int b, int lo, int hi, const char *what) {
     int same = 0;
     char m[200];
     for (int x = lo; x < hi; x++) {
-        const int d = out[a + x] - out[b + x];
+        int d = out[a + x] - out[b + x];
+        for (int k = -g_nb; k <= g_nb && d; k++) {
+            const int e = out[a + x + k] - out[b + x];
+            if ((e < 0 ? -e : e) < (d < 0 ? -d : d)) d = e;
+        }
         if (d > g_dev) g_dev = d;
         if (-d > g_dev) g_dev = -d;
         if (d > g_tol || d < -g_tol) {
@@ -128,6 +140,41 @@ static void repeats(const int16_t *out, int a, int b, int lo, int hi, const char
     HX_ASSERT(same > (hi - lo) / 2, m);
 }
 
+/* take(), with Warp anchored afresh before block `ab` (as a drift snap does:
+ * it waits AU_WARP_LEAD for its first frame) */
+static void take_anchor(hx_t *h, int16_t *out, int nb, int ab) {
+    seq8_instance_t *I = (seq8_instance_t *)h->inst;
+    hx_stub_feed_reset();
+    song_play_from(h, 0);
+    for (int b = 0; b < nb; b++) {
+        if (b == ab) {
+            au_warp_trk_t *w = &I->au_trk[4].w;
+            au_warper_t *X = (au_warper_t *)I->au_warper;
+            const double L = X->trk[4]->cmd.L, fpt = X->trk[4]->cmd.fpt;
+            au_warp_anchor(w, au_wrap(w->tick + AU_WARP_LEAD / fpt, L), w->clip, 1, L);
+        }
+        blk(h);
+        const int16_t *x = hx_stub_feed_last(4);
+        for (int f = 0; f < 128; f++) out[b * 128 + f] = x ? x[f * 2] : 0;
+    }
+    hx_set_param(h, "transport", "stop");
+    for (int i = 0; i < 64; i++) blk(h);
+}
+
+/* G[x] as F[x] — for Warp, a hair of a frame either way (a Session clip
+ * reads its clock at a float's precision, as it always has, a song copy
+ * exactly: past a hand-over between them at its own tempo the stretcher's
+ * varispeed trim may differ by that): within F's neighbours, a level over */
+static int same_at(const int16_t *F, const int16_t *G, int x, int n) {
+    if (F[x] == G[x]) return 1;
+    if (g_mode != M_WARP) return 0;
+    if (F[x] - G[x] <= 2 && G[x] - F[x] <= 2) return 1;          /* (its drift trim's level or two) */
+    if (x < 1 || x + 1 >= n) return 0;
+    int lo = F[x], hi = F[x];
+    for (int d = -1; d <= 1; d += 2) { if (F[x + d] < lo) lo = F[x + d]; if (F[x + d] > hi) hi = F[x + d]; }
+    return G[x] >= lo - 1 && G[x] <= hi + 1;
+}
+
 int main(void) {
     char pth[400];
     snprintf(g_root, sizeof g_root, "/tmp/hx_auorg_%d", (int)getpid());
@@ -138,78 +185,68 @@ int main(void) {
     snprintf(pth, sizeof pth, "%s/src/ramp.wav", g_root); write_ramp(pth, 4.0);
     snprintf(pth, sizeof pth, "%s/src/ramp8.wav", g_root); write_ramp8(pth, 4.0);
 
-    /* ---- Free at another Speed: a copy loops inside its own span's audio,
-     * never past it (a Session clip's Free runs on through its clip's loop
-     * and its whole Start..End: a copy is cut to its span) ---- */
-    for (int sp = 0; sp < 3; sp++) {                              /* Tape 150 %, Warp 150 %, Tape 50 % */
+    /* ---- Free at another Speed, and another tempo: a copy plays what its
+     * linked region would play over its span (its source's Free, from where
+     * that would be at the span's start, at this tempo and Speed) — a split's
+     * second half frame for frame as the linked region, carried on at the
+     * edge; made longer it repeats exactly that, starting again on the tick
+     * its own loop comes round on (not a tick early, no blip before) ---- */
+    for (int sp = 0; sp < 3; sp++) {                              /* 150 %, 50 %, 100 % at 97 BPM: Tape */
         g_mode = M_FREE;
         hx_t *h = rig();
-        seq8_instance_t *I = (seq8_instance_t *)h->inst;
-        snprintf(pth, sizeof pth, "0|%s/src/ramp8.wav", g_root);
-        hx_set_param(h, "t4_au_pick", pth);
-        for (int i = 0; i < 4000 && au_slot(I, 4, 0)->state != 2; i++) { hx_render(h, 1); usleep(500); }
-        hx_set_param(h, "t4_au_set_orig", "0 0");
-        hx_set_param(h, "t4_au_set_sync", sp == 1 ? "0 0" : "0 2");   /* Tape / Warp */
-        hx_set_param(h, "t4_au_set_free", "0 1");
-        /* at 150 % the voice reaches the copy's edge inside its span (and goes
-         * on: carried); at 50 % outside it (started again from the span) */
-        hx_set_param(h, "t4_au_set_speed", sp == 2 ? "0 500" : "0 1500");
+        char m[200];
+        if (sp == 2) hx_set_param(h, "bpm", "97");
+        else hx_set_param(h, "t4_au_set_speed", sp ? "0 500" : "0 1500");
+        const double fs = sp == 2 ? 5512.5 * 120.0 / 97.0 : 5512.5;   /* frames a step */
+        const int NB = (int)(40 * fs / 128);
         key(h, "song_link", "%d %d %d", 0, 4, 0); hx_set_param(h, "song_link_done", "");
-        hx_set_param(h, "song_len", "0 32");
-        hx_set_param(h, "song_split", "16");                      /* [16,32): frames 88200 .. 176400 */
+        hx_set_param(h, "song_len", "0 40");
+        take(h, F, NB, -1, NULL, NULL, NULL);
+        hx_set_param(h, "song_split", "16");
         wait_jobs(h);
-        hx_set_param(h, "song_len", "16 48");                     /* round three times */
-        if (sp == 1) {
-            /* Warp: the stretcher's own grains blend across its loop's seam,
-             * so its output is no frame-for-frame record: what it is given to
-             * read, while the copy plays, is the span and nothing else */
-            au_warper_t *X = (au_warper_t *)I->au_warper;
-            const song_rg_t *rb = rg_at(I, 16);
-            const int cb = rb ? CLIP_HID0 + rb->row : -1;
-            int checked = 0;
-            hx_stub_feed_reset();
-            song_play_from(h, 0);
-            for (int b = 0; b < 4 * SPAN / 128; b++) {
-                blk(h);
-                if (I->au_trk[4].w.on && I->au_trk[4].w.clip == cb && X->trk[4]->cmd.run) {
-                    char m[160];
-                    snprintf(m, sizeof m, "Free Warp at 150%%: the stretcher reads %u..%u, outside its span (88200..176400)",
-                             X->trk[4]->cmd.rs, X->trk[4]->cmd.re);
-                    HX_ASSERT(X->trk[4]->cmd.rs >= 88200 && X->trk[4]->cmd.re <= 176400, m);
-                    checked++;
-                }
-            }
-            hx_set_param(h, "transport", "stop");
-            for (int i = 0; i < 64; i++) blk(h);
-            HX_ASSERT(checked > SPAN / 128, "Free Warp at 150%: the copy never played");
-            hx_destroy(h);
-            continue;
-        }
-        take(h, F, 4 * SPAN / 128, -1, NULL, NULL, NULL);
-        int seen = 0;
-        /* (from the edge, Warp holds the region before's sound till the copy's
-         * first frames are due, its lead: that is the region before's) */
-        for (int x = SPAN + 4000; x < 4 * SPAN; x++) {
-            if (!F[x] || x % SPAN < 300 || x % SPAN > SPAN - 300) continue;   /* (a restart: the old voice fading as the new comes in) */
-            seen++;
-            /* (Warp's stretcher blends a grain's window across its loop's seam:
-             * a ripple of a few frames' worth either side) */
-            const int tol = 2;
-            if (F[x] < 88200 / 8 - tol || F[x] > 176400 / 8 + tol) {
-                char m[160];
-                snprintf(m, sizeof m, "Free Tape at %s: frame %d plays sample frame %d, outside its span (88200..176400)",
-                         sp == 2 ? "50%" : "150%", x, F[x] * 8);
+        take(h, G, NB, -1, NULL, NULL, NULL);
+        for (int x = 0; x < NB * 128; x++)
+            if (F[x] != G[x]) {
+                snprintf(m, sizeof m, "Free (%s): a split's second half, frame %d is %d, %d linked (the edge at %.0f)",
+                         sp == 2 ? "97 BPM" : sp ? "50%" : "150%", x, G[x], F[x], 16 * fs);
                 HX_ASSERT(0, m);
             }
-        }
-        HX_ASSERT(seen > SPAN, "Free: silent");
-        /* ...and each time its own loop comes round it starts again from its
-         * span's start (at 150 % it would be elsewhere in it by then) */
-        for (int k = 2; k <= 3; k++) {
-            const int v = F[k * SPAN + 600];
-            char m[160];
-            snprintf(m, sizeof m, "Free Tape: its loop came round at frame %d, and it plays %d there, not its span's start (11025)", k * SPAN, v);
-            HX_ASSERT(v >= 88200 / 8 && v < 88200 / 8 + 300, m);
+        hx_set_param(h, "song_len", "16 72");                     /* made longer: three times its 24 steps */
+        const int NB2 = (int)(88 * fs / 128) + 4;
+        take(h, G, NB2, -1, NULL, NULL, NULL);
+        {
+            const double a2 = 16 * fs + 24 * fs, a3 = 16 * fs + 48 * fs;   /* its second and third passes */
+            const int spn = (int)(24 * fs);
+            /* (audio sounds a tick after its tick, a Session clip's too: from
+             * each pass's top the one before plays on that long, then fades
+             * over 64 frames — the same in both, so frame for frame from the
+             * top to the very end: a start a tick early, or a blip before
+             * it, shows) */
+            for (int x = 0; x < spn - 2; x++) {
+                const int ia = (int)(a2 + 0.5) + x, ib = (int)(a3 + 0.5) + x;
+                if (G[ia] != G[ib] && (G[ia] - G[ib] > 1 || G[ib] - G[ia] > 1)) {
+                    snprintf(m, sizeof m, "Free (%s) made longer: frame %d of its third pass is %d, its second %d",
+                             sp == 2 ? "97 BPM" : sp ? "50%" : "150%", x, G[ib], G[ia]);
+                    HX_ASSERT(0, m);
+                }
+            }
+            /* ...and its first pass (carried on from the linked half) the
+             * same once its start again has sounded (before it: the tails of
+             * what came before them, which differ) */
+            /* (where a tick is not a whole frame — 97 BPM — each start lands
+             * on its tick's frame, as a Session clip's launch does, and the
+             * passes' tops here are rounded to frames too: two passes may sit
+             * up to two frames apart — within those neighbours) */
+            for (int x = (int)(fs / 24) + 72; x < spn - 2; x++) {
+                const int ia = (int)(16 * fs + 0.5) + x, ib = (int)(a2 + 0.5) + x;
+                int lo = G[ia], hi = G[ia];
+                if (sp == 2) for (int d = -2; d <= 2; d++) { if (G[ia + d] < lo) lo = G[ia + d]; if (G[ia + d] > hi) hi = G[ia + d]; }
+                if (G[ib] < lo - 1 || G[ib] > hi + 1) {
+                    snprintf(m, sizeof m, "Free (%s) made longer: frame %d of its second pass is %d, its first %d",
+                             sp == 2 ? "97 BPM" : sp ? "50%" : "150%", x, G[ib], G[ia]);
+                    HX_ASSERT(0, m);
+                }
+            }
         }
         hx_destroy(h);
     }
@@ -286,8 +323,8 @@ int main(void) {
             HX_ASSERT(r && !SONG_RG_LINKED(r), "setup: unique");
             const au_clip_t *a = au_slot(I, 4, CLIP_HID0 + r->row);
             const clip_t *cl = &I->tracks[4].clips[CLIP_HID0 + r->row];
-            snprintf(m, sizeof m, "Make unique (%s): origin %u, its source %u, its loop %u ticks", MNAME[g_mode], a->org, a->olen, (unsigned)cl->length * cl->ticks_per_step);
-            HX_ASSERT(a->olen == 32u * TICKS_PER_STEP && a->org == 0 && (uint32_t)cl->length * cl->ticks_per_step == 16u * TICKS_PER_STEP && r->off == 0, m);
+            snprintf(m, sizeof m, "Make unique (%s): origin %u, its source %u, its loop %u ticks", MNAME[g_mode], a->osat[0], a->olen, (unsigned)cl->length * cl->ticks_per_step);
+            HX_ASSERT(a->olen == 32u * TICKS_PER_STEP && a->osat[0] == 0 && (uint32_t)cl->length * cl->ticks_per_step == 16u * TICKS_PER_STEP && r->off == 0, m);
             hx_set_param(h, "song_len", "0 48");      /* made longer: three times its span */
             take(h, F, 3 * SPAN / 128 + 8, -1, NULL, NULL, NULL);
             /* (the second pass against the third: Warp's first frames wait for
@@ -309,8 +346,8 @@ int main(void) {
             const song_rg_t *r1 = rg_at(I, 0), *r2 = rg_at(I, 16);
             HX_ASSERT(r1 && r2 && !SONG_RG_LINKED(r1) && !SONG_RG_LINKED(r2) && r1->row != r2->row, "setup: two halves");
             const au_clip_t *a1 = au_slot(I, 4, CLIP_HID0 + r1->row), *a2 = au_slot(I, 4, CLIP_HID0 + r2->row);
-            snprintf(m, sizeof m, "Split (%s): origins %u / %u", MNAME[g_mode], a1->org, a2->org);
-            HX_ASSERT(a1->org == 0 && a2->org == 16u * TICKS_PER_STEP && a1->olen == a2->olen && a1->olen, m);
+            snprintf(m, sizeof m, "Split (%s): origins %u / %u", MNAME[g_mode], a1->osat[0], a2->osat[0]);
+            HX_ASSERT(a1->osat[0] == 0 && a2->osat[0] == 16u * TICKS_PER_STEP && a1->olen == a2->olen && a1->olen, m);
             hx_set_param(h, "song_len", "16 48");     /* the second half made longer */
             take(h, F, 4 * SPAN / 128 + 8, -1, NULL, NULL, NULL);
             if (g_mode != M_FREE) {
@@ -326,19 +363,19 @@ int main(void) {
                 for (int i = 0; i < I->song.rg_n[4] && nw < 8; i++) {
                     const int c = CLIP_HID0 + I->song.rg[4][i].row;
                     const au_clip_t *x = au_slot(I, 4, c);
-                    was[nw].c = c; was[nw].org = x->org; was[nw].olen = x->olen; was[nw].ols = x->ols;
+                    was[nw].c = c; was[nw].org = x->osat[0]; was[nw].olen = x->olen; was[nw].ols = x->ols;
                     was[nw].len = I->tracks[4].clips[c].length; was[nw].tps = I->tracks[4].clips[c].ticks_per_step;
                     nw++;
                 }
                 song_save_blob(I, blob);
-                HX_ASSERT(strstr(blob, " og=0 ol=768 ob=0") && strstr(blob, " og=384 ol=768 ob=0"), "the origins were not saved");
+                HX_ASSERT(strstr(blob, " ol=768 ob=0 fb=0 sa0=0 sl0=384") && strstr(blob, " ol=768 ob=0 fb=0 sa0=384 sl0=384"), "the origins were not saved");
                 hx_destroy(h);
                 h = rig();
                 I = (seq8_instance_t *)h->inst;
                 song_load_blob(I, blob);
                 for (int i = 0; i < nw; i++) {
                     const au_clip_t *y = au_slot(I, 4, was[i].c);
-                    HX_ASSERT(y->org == was[i].org && y->olen == was[i].olen && y->ols == was[i].ols
+                    HX_ASSERT(y->osat[0] == was[i].org && y->olen == was[i].olen && y->ols == was[i].ols
                               && I->tracks[4].clips[was[i].c].length == was[i].len
                               && I->tracks[4].clips[was[i].c].ticks_per_step == was[i].tps,
                               "a copy's origin or span did not round-trip");
@@ -347,7 +384,7 @@ int main(void) {
                 /* no song: no origin saved (an older build reads the file as before) */
                 h = rig();
                 song_save_blob((seq8_instance_t *)h->inst, blob);
-                HX_ASSERT(!strstr(blob, " og=") && !strstr(blob, " ol="), "a project with no song saved an origin");
+                HX_ASSERT(!strstr(blob, " sa0=") && !strstr(blob, " ol="), "a project with no song saved an origin");
             }
             hx_destroy(h);
         }
@@ -476,14 +513,16 @@ int main(void) {
                 }
                 if (st == 2) {
                     const song_rg_t *r3 = rg_at(I, 24);
-                    HX_ASSERT(r3 && au_slot(I, 4, CLIP_HID0 + r3->row)->org == 24u * TICKS_PER_STEP, "a copy of a copy: not its source's origin");
+                    HX_ASSERT(r3 && au_slot(I, 4, CLIP_HID0 + r3->row)->osat[0] == 24u * TICKS_PER_STEP, "a copy of a copy: not its source's origin");
                 }
                 take(h, G, NB, -1, NULL, NULL, NULL);
-                for (int x = 0; x < NB * 128; x++)
-                    if (F[x] != G[x]) {
+                /* (Warp: same_at) */
+                for (int x = 0; x < NB * 128; x++) {
+                    if (!same_at(F, G, x, NB * 128)) {
                         snprintf(m, sizeof m, "%s, played through (%s): frame %d is %d, %d before", STEP[st], MNAME[g_mode], x, G[x], F[x]);
                         HX_ASSERT(0, m);
                     }
+                }
             }
             hx_destroy(h);
         }
@@ -519,7 +558,7 @@ int main(void) {
             hx_set_param(h, "song_split", "16");                 /* [16,40): 16 to the clip's end, 8 from its top */
             wait_jobs(h);
             const song_rg_t *r = rg_at(I, 16);
-            HX_ASSERT(r && !SONG_RG_LINKED(r) && au_slot(I, 4, CLIP_HID0 + r->row)->org == 384, "setup: a copy across its source's end");
+            HX_ASSERT(r && !SONG_RG_LINKED(r) && au_slot(I, 4, CLIP_HID0 + r->row)->osat[0] == 384, "setup: a copy across its source's end");
             hx_set_param(h, "song_len", "16 48");                /* round twice */
             take(h, F, (16 * 5512 + 2 * 24 * 5512) / 128 + 8, -1, NULL, NULL, NULL);
             const int sp = 24 * 5512 + 12;                       /* 24 steps, frames (5512.5 a step) */
@@ -576,8 +615,8 @@ int main(void) {
                         const uint32_t want = (op ? 16u : 8u) * TICKS_PER_STEP;
                         const int steps = op ? 16 : 24;
                         snprintf(m, sizeof m, "%s (%s): the right part's origin %u (want %u)", what, MNAME[g_mode],
-                                 rr ? au_slot(I, 4, CLIP_HID0 + rr->row)->org : 0, want);
-                        HX_ASSERT(rr && !SONG_RG_LINKED(rr) && au_slot(I, 4, CLIP_HID0 + rr->row)->org == want, m);
+                                 rr ? au_slot(I, 4, CLIP_HID0 + rr->row)->osat[0] : 0, want);
+                        HX_ASSERT(rr && !SONG_RG_LINKED(rr) && au_slot(I, 4, CLIP_HID0 + rr->row)->osat[0] == want, m);
                         take(h, F, 3 * SPAN / 128, -1, NULL, NULL, NULL);
                         hx_set_param(h, "song_len", op ? "16 48" : "16 72");   /* the right part made longer: three times */
                         take(h, G, 6 * SPAN / 128, -1, NULL, NULL, NULL);
@@ -617,7 +656,7 @@ int main(void) {
                         snprintf(m, sizeof m, "%s while playing (%s): no swap", what, MNAME[g_mode]);
                         HX_ASSERT(swapped > 0 && I->song.job_err == SONG_JOB_OK, m);
                         for (int x = 0; x < 3 * SPAN / 128 * 128; x++)
-                            if (F[x] != G[x]) {
+                            if (!same_at(F, G, x, 3 * SPAN / 128 * 128)) {
                                 snprintf(m, sizeof m, "%s while playing (%s): frame %d is %d, %d made stopped (swap at block %d)",
                                          what, MNAME[g_mode], x, G[x], F[x], swapped);
                                 HX_ASSERT(0, m);
@@ -642,7 +681,7 @@ int main(void) {
             snprintf(m, sizeof m, "%s (%s): no swap", op ? "Split" : "Make unique", MNAME[g_mode]);
             HX_ASSERT(swapped > 0 && I->song.job_err == SONG_JOB_OK, m);
             for (int x = 0; x < 3 * SPAN / 128 * 128; x++)
-                if (F[x] != G[x]) {
+                if (!same_at(F, G, x, 3 * SPAN / 128 * 128)) {
                     snprintf(m, sizeof m, "%s while playing (%s): frame %d is %d, was %d (block %d, swap at %d)",
                              op ? "Split" : "Make unique", MNAME[g_mode], x, G[x], F[x], x / 128, swapped);
                     HX_ASSERT(0, m);
@@ -747,6 +786,310 @@ int main(void) {
             for (int x = SPAN; x < 2 * SPAN; x++) after += F[x] != H[x];
             HX_ASSERT(!before && after > 1000, "REMIX: the control does not show the change landing at the bar line");
         }
+    }
+
+    /* ---- A copy of a copy made longer — split, an insert, an overwrite:
+     * each part plays exactly what that stretch played, never audio from
+     * outside the span (Make unique [0,16) of a 32-step clip, made 48 long:
+     * three times frames 0..88200; with ramp8 a frame's value tells which it
+     * is). REMIX's pieces carry their velocity, so its values are not frames:
+     * there, frame for frame against before is the test. ---- */
+    g_smp = "ramp8.wav";
+    for (g_mode = 0; g_mode < M_N; g_mode++) {
+        for (int op = 0; op < 3; op++) {                           /* split at 24, insert at 8, overwrite [8,16) */
+            static const char *const OPN[3] = { "a split", "an insert", "an overwrite" };
+            char m[200];
+            hx_t *h = rig();
+            seq8_instance_t *I = (seq8_instance_t *)h->inst;
+            key(h, "song_link", "%d %d %d", 0, 4, 0); hx_set_param(h, "song_link_done", "");
+            hx_set_param(h, "song_len", "0 16");
+            hx_set_param(h, "song_unique", "0");
+            wait_jobs(h);
+            hx_set_param(h, "song_len", "0 48");
+            const int NB = 4 * SPAN / 128;
+            take(h, F, NB, -1, NULL, NULL, NULL);
+            if (op == 0) hx_set_param(h, "song_split", "24");
+            else if (op == 1) hx_set_param(h, "song_ins", "-1 8 8");
+            else {
+                key(h, "song_link", "%d %d %d", 64, 4, 0); hx_set_param(h, "song_link_done", "");
+                hx_set_param(h, "song_len", "64 8");
+                hx_set_param(h, "song_paste", "64 8 0 0");
+            }
+            wait_jobs(h);
+            take(h, G, NB, -1, NULL, NULL, NULL);
+            /* (its regions: copies, none linked to the clip — but the pasted one) */
+            for (int i = 0; i < I->song.rg_n[4]; i++) {
+                const song_rg_t *r = &I->song.rg[4][i];
+                if (r->start >= 64 || (op == 2 && r->start == 8)) continue;
+                snprintf(m, sizeof m, "%s of a longer copy (%s): the region at %u is linked", OPN[op], MNAME[g_mode], r->start);
+                HX_ASSERT(!SONG_RG_LINKED(r), m);
+            }
+            /* frame for frame as before: a split all through; an insert
+             * before it, and its right part 8 steps on (from a little after
+             * its start: it is entered, not carried — Warp's stretcher
+             * starts afresh); an overwrite outside [8,16) and a little past */
+            const int tol = g_mode == M_WARP ? 2 : 0;
+            const int st8 = 8 * 5512 + 4, st16 = 16 * 5512 + 8;
+            const int settle = g_mode == M_WARP ? 12000 : 900;
+            for (int x = 0; x < 48 * 5512; x++) {
+                int a = x, b = x;
+                if (op == 1) { if (x >= st8 - 300 && x < st8 + settle) continue; if (x >= st8) b = x + st16 - st8; }
+                if (op == 2 && x >= st8 - 300 && x < st16 + settle) continue;
+                if (b >= NB * 128) break;
+                const int d = F[a] - G[b];
+                if (d > tol || d < -tol) {
+                    snprintf(m, sizeof m, "%s of a longer copy (%s): frame %d is %d, %d before (at %d)", OPN[op], MNAME[g_mode], b, G[b], F[a], a);
+                    HX_ASSERT(0, m);
+                }
+            }
+            if (g_mode != M_REMIX) {                                 /* ...and no frame from outside the span */
+                const int end = (op == 1 ? 56 : 48) * 5512;
+                for (int x = 0; x < end; x++)
+                    if (G[x] && G[x] * 8 > 88200 + 16) {
+                        snprintf(m, sizeof m, "%s of a longer copy (%s): frame %d plays sample frame %d, outside its span 0..88200", OPN[op], MNAME[g_mode], x, G[x] * 8);
+                        HX_ASSERT(0, m);
+                    }
+            }
+            hx_destroy(h);
+        }
+    }
+
+    /* ---- Warp: a region's edge landing while an anchor waits for its
+     * first frame (AU_WARP_LEAD) hands over as at any other time: the
+     * frames made for it play — the split song as the linked one ---- */
+    g_smp = "ramp.wav";
+    g_mode = M_WARP;
+    for (int k = 0; k < 4; k++) {
+        const int ab = (int)((16 * 5512.5 - 100 - k * 150) / 128);   /* (the edge at block 689) */
+        char m[200];
+        for (int v = 0; v < 2; v++) {
+            hx_t *h = rig();
+            key(h, "song_link", "%d %d %d", 0, 4, 0); hx_set_param(h, "song_link_done", "");
+            hx_set_param(h, "song_len", "0 32");
+            if (v) { hx_set_param(h, "song_split", "16"); wait_jobs(h); }
+            take_anchor(h, v ? G : F, 32 * 5512 / 128, ab);
+            hx_destroy(h);
+        }
+        for (int x = 0; x < 32 * 5512 / 128 * 128; x++) {
+            if (!same_at(F, G, x, 32 * 5512 / 128 * 128)) {
+                snprintf(m, sizeof m, "Warp: an edge while an anchor waits (anchored at block %d): frame %d is %d, %d linked", ab, x, G[x], F[x]);
+                HX_ASSERT(0, m);
+            }
+        }
+    }
+
+    /* ---- Ping-pong: a copy playing forward does not take over a voice
+     * going backward at the same place in its pass (the same pass tick,
+     * the other half of the cycle): after a linked region ending in its
+     * backward pass, a copy of a forward stretch plays as it does after
+     * nothing ---- */
+    g_smp = "ramp8.wav";
+    for (g_mode = 0; g_mode < M_N; g_mode++) {
+        if (g_mode == M_FREE) continue;                             /* (Free runs on its own clock) */
+        char m[200];
+        uint32_t dg[2] = { 0, 0 };
+        for (int v = 0; v < 2; v++) {
+            hx_t *h = rig();
+            hx_set_param(h, "t4_au_set_dir", "0 2");
+            key(h, "song_link", "%d %d %d", 0, 4, 0); hx_set_param(h, "song_link_done", "");
+            hx_set_param(h, "song_len", "0 16");
+            hx_set_param(h, "song_unique", "0");
+            wait_jobs(h);
+            hx_set_param(h, "song_split", "8");                   /* [8,16): forward, its pass's tick 192 on */
+            wait_jobs(h);
+            if (v) {   /* a linked region 40 long from 16: back through its second pass to tick 192 at 56 */
+                key(h, "song_link", "%d %d %d", 16, 4, 0); hx_set_param(h, "song_link_done", "");
+                hx_set_param(h, "song_len", "16 40");
+            }
+            hx_set_param(h, "song_paste", "8 56 0 0");
+            wait_jobs(h);
+            take(h, v ? G : F, 64 * 5512 / 128, -1, NULL, NULL, NULL);
+            dg[v] = ((seq8_instance_t *)h->inst)->au_trk[4].w.dgen;
+            hx_destroy(h);
+        }
+        /* (Warp: a hand-over is a new domain — at 8 in both, none at 56) */
+        snprintf(m, sizeof m, "ping-pong (Warp): a forward copy took over a backward pass's stretcher (%u hand-overs, %u after nothing)", dg[1], dg[0]);
+        HX_ASSERT(g_mode != M_WARP || dg[1] == dg[0], m);
+        const int from = 56 * 5512 + 28 + (g_mode == M_WARP ? 12000 : 900), to = 64 * 5512 - 300;
+        for (int x = from; x < to; x++) {
+            if (!same_at(F, G, x, to)) {
+                snprintf(m, sizeof m, "ping-pong (%s): a forward copy after a backward pass, frame %d is %d, %d after nothing", MNAME[g_mode], x, G[x], F[x]);
+                HX_ASSERT(0, m);
+            }
+        }
+    }
+
+    /* ---- Ping-pong: a split in the clip's backward pass carries its
+     * voice on — Warp's stretcher too, its clock read in the right half of
+     * the cycle — frame for frame as the linked region ---- */
+    g_smp = "ramp.wav";
+    for (g_mode = 0; g_mode < M_N; g_mode++) {
+        if (g_mode == M_FREE) continue;
+        char m[200];
+        hx_t *h = rig();
+        hx_set_param(h, "t4_au_set_dir", "0 2");
+        key(h, "song_link", "%d %d %d", 0, 4, 0); hx_set_param(h, "song_link_done", "");
+        hx_set_param(h, "song_len", "0 60");                        /* (the copy 20 steps: not a part of the cycle) */
+        const int NB = 60 * 5512 / 128;
+        const au_warp_trk_t *w = &((seq8_instance_t *)h->inst)->au_trk[4].w;
+        take(h, F, NB, -1, NULL, NULL, NULL);
+        const uint32_t g0 = w->gen;
+        take(h, F, NB, -1, NULL, NULL, NULL);                        /* (again: what one play of it anchors) */
+        const uint32_t g1 = w->gen;
+        hx_set_param(h, "song_split", "40");                       /* (the clip's 32 steps: back from 32) */
+        wait_jobs(h);
+        take(h, G, NB, -1, NULL, NULL, NULL);
+        /* (Warp: carried, not anchored again — at its own tempo a fresh
+         * anchor's frames are the same, so the count is what tells) */
+        snprintf(m, sizeof m, "ping-pong (Warp): split in the backward pass anchored again (%u anchors, %u linked)", w->gen - g1, g1 - g0);
+        HX_ASSERT(g_mode != M_WARP || w->gen - g1 == g1 - g0, m);
+        for (int x = 0; x < NB * 128; x++) {
+            if (!same_at(F, G, x, NB * 128)) {
+                snprintf(m, sizeof m, "ping-pong (%s): split in the backward pass, frame %d is %d, %d linked (the edge at %d)", MNAME[g_mode], x, G[x], F[x], 40 * 5512 + 20);
+                HX_ASSERT(0, m);
+            }
+        }
+        hx_destroy(h);
+    }
+
+    /* ---- Off the sample's own tempo (97 BPM: Warp's stretcher runs, and
+     * reads ahead and behind where it is): a split song plays as its linked
+     * region, frame for frame — before a copy's span, as it is entered, the
+     * audio that led into it; past its end, where it does not come round,
+     * its source playing on ---- */
+    g_smp = "ramp8.wav";
+    for (g_mode = 0; g_mode < M_N; g_mode++) {
+        char m[200];
+        const int NB = 3 * SPAN / 128;
+        for (int v = 0; v < 2; v++) {
+            hx_t *h = rig();
+            key(h, "song_link", "%d %d %d", 0, 4, 0); hx_set_param(h, "song_link_done", "");
+            hx_set_param(h, "song_len", "0 32");
+            if (v) {
+                hx_set_param(h, "song_unique", "0"); wait_jobs(h);
+                hx_set_param(h, "song_split", "16"); wait_jobs(h);
+            }
+            hx_set_param(h, "bpm", "97");
+            take(h, v ? G : F, NB, -1, NULL, NULL, NULL);
+            hx_destroy(h);
+        }
+        for (int x = 0; x < NB * 128; x++)
+            if (F[x] != G[x]) {
+                snprintf(m, sizeof m, "at 97 BPM (%s): a split copy's frame %d is %d, %d linked", MNAME[g_mode], x, G[x], F[x]);
+                HX_ASSERT(0, m);
+            }
+    }
+
+    /* ---- A copy under a song loop round exactly its region: it plays its
+     * span and nothing past it — Warp's stretcher does not run on into
+     * its source at the loop's end (that is not where a region carrying on
+     * starts) ---- */
+    g_smp = "ramp8.wav";
+    for (g_mode = 0; g_mode < M_N; g_mode++) {
+        if (g_mode == M_REMIX) continue;                            /* (its values are not frames) */
+        char m[200];
+        hx_t *h = rig();
+        key(h, "song_link", "%d %d %d", 0, 4, 0); hx_set_param(h, "song_link_done", "");
+        hx_set_param(h, "song_len", "0 16");
+        hx_set_param(h, "song_unique", "0");
+        wait_jobs(h);
+        hx_set_param(h, "song_loop", "0 16"); hx_set_param(h, "song_loop_on", "1");
+        take(h, G, 3 * SPAN / 128, -1, NULL, NULL, NULL);
+        int n = 0;
+        for (int x = 0; x < 3 * SPAN / 128 * 128; x++)
+            if (G[x] && G[x] * 8 > 88200 + 16) {
+                if (!n) snprintf(m, sizeof m, "a copy under a song loop (%s): frame %d plays sample frame %d, past its span's end 88200", MNAME[g_mode], x, G[x] * 8);
+                n++;
+            }
+        HX_ASSERT(!n, m);
+        hx_destroy(h);
+    }
+
+    /* ---- Make unique and Split while Free plays at another Speed: as made
+     * stopped, from just after the swap (Tape: the voice goes on where it
+     * already is the copy's, else starts there) — never audio from outside
+     * its span ---- */
+    for (int sp = 0; sp < 2; sp++) {
+        for (int op = 0; op < 2; op++) {
+            char m[200];
+            g_mode = M_FREE;
+            hx_t *h = rig();
+            hx_set_param(h, "t4_au_set_speed", sp ? "0 500" : "0 1500");
+            int swapped = -1;
+            const int NB = 4 * SPAN / 128, at = op ? 1900 : 700;
+            const char *k = op ? "song_split" : "song_unique", *v = op ? "40" : "0";
+            for (int run = 0; run < 2; run++) {
+                hx_set_param(h, "song_clear", "");
+                key(h, "song_link", "%d %d %d", 0, 4, 0); hx_set_param(h, "song_link_done", "");
+                hx_set_param(h, "song_len", "0 64");
+                if (!run) { hx_set_param(h, k, v); wait_jobs(h); take(h, F, NB, -1, NULL, NULL, NULL); }
+                else take(h, G, NB, at, k, v, &swapped);
+            }
+            snprintf(m, sizeof m, "%s while Free plays at %s: no swap", op ? "Split" : "Make unique", sp ? "50%" : "150%");
+            HX_ASSERT(swapped > 0, m);
+            for (int x = (swapped + 2) * 128 + 300; x < NB * 128; x++) {
+                if (G[x] != F[x] && (G[x] - F[x] > 1 || F[x] - G[x] > 1)) {
+                    snprintf(m, sizeof m, "%s while Free plays at %s: frame %d is %d, %d made stopped (swap at block %d)",
+                             op ? "Split" : "Make unique", sp ? "50%" : "150%", x, G[x], F[x], swapped);
+                    HX_ASSERT(0, m);
+                }
+            }
+            hx_destroy(h);
+        }
+    }
+
+    /* ---- Automation on a copy plays as in its linked region, and repeats
+     * with its span: a Gain lane (0 dB, -20 dB each 8 steps) over a linked
+     * [0,32); split at 12, the right part frame for frame as linked; made
+     * longer (twice its 20 steps), its second pass as its first ---- */
+    g_smp = "ramp.wav";
+    for (g_mode = 0; g_mode < M_N; g_mode++) {
+        char m[200], b[160];
+        hx_t *h = rig();
+        /* (the lane's 0..16383 over -40..+12 dB) */
+        #define GN(db) ((int)((double)((db) + 40) * 16383.0 / 52.0 + 0.5))
+        snprintf(b, sizeof b, "0 seq:4:au_gain %d", GN(0)); hx_set_param(h, "t4_pa_rest", b);
+        for (int q = 0; q < 4; q++) {
+            snprintf(b, sizeof b, "0 seq:4:au_gain %d %d 24 %d 1 0", q * 8, q * 8 + 7, GN(q & 1 ? -20 : 0));
+            hx_set_param(h, "t4_pa_hold_write", b);
+        }
+        #undef GN
+        key(h, "song_link", "%d %d %d", 0, 4, 0); hx_set_param(h, "song_link_done", "");
+        hx_set_param(h, "song_len", "0 32");
+        const int NB = 32 * 5512 / 128;
+        take(h, F, NB, -1, NULL, NULL, NULL);
+        HX_ASSERT(F[3 * 5512] > 3 * F[11 * 5512 + 2000] / 2 || g_mode == M_REMIX || g_mode == M_FREE, "control: the Gain lane is not heard");
+        hx_set_param(h, "song_split", "12");
+        wait_jobs(h);
+        take(h, G, NB, -1, NULL, NULL, NULL);
+        for (int x = 0; x < NB * 128; x++) {
+            if (!same_at(F, G, x, NB * 128)) {
+                snprintf(m, sizeof m, "a Gain lane, split (%s): frame %d is %d, %d linked (the edge at %d)", MNAME[g_mode], x, G[x], F[x], 12 * 5512);
+                HX_ASSERT(0, m);
+            }
+        }
+        hx_set_param(h, "song_len", "12 40");
+        const int NB2 = 52 * 5512 / 128 + 4;
+        take(h, G, NB2, -1, NULL, NULL, NULL);
+        {
+            /* (a lane's value lands on a block: in each pass, where its
+             * changes fall in a block differs — a Session clip's too — and a
+             * piece already sounding fades to it, so the frames round them
+             * are not compared) */
+            const int a1 = (int)(12 * 5512.5), a2 = (int)(32 * 5512.5), spn = (int)(20 * 5512.5);
+            const int lo0 = g_mode == M_WARP ? 8000 : 600;
+            /* (Vintage's and REMIX's pieces may land a frame either way with where in a block their tick falls) */
+            g_tol = g_mode == M_WARP ? 2 : 0; g_dev = 0;
+            g_nb = g_mode == M_VINTAGE || g_mode == M_REMIX;
+            repeats(G, a1, a2, lo0, (int)(4 * 5512.5) - 1200, "a Gain lane on a copy made longer");
+            repeats(G, a1, a2, (int)(4 * 5512.5) + 1200, (int)(12 * 5512.5) - 1200, "a Gain lane on a copy made longer");
+            repeats(G, a1, a2, (int)(12 * 5512.5) + 1200, spn - 600, "a Gain lane on a copy made longer");
+            g_tol = 0; g_nb = 0;
+            /* (the lane is in it: its -20 dB stretches quieter) */
+            snprintf(m, sizeof m, "a Gain lane on a copy made longer (%s): no lane heard in its second pass", MNAME[g_mode]);
+            HX_ASSERT(g_mode == M_REMIX || g_mode == M_FREE || G[a2 + 2 * 5512] > 3 * G[a2 + 6 * 5512] / 2 || G[a2 + 2 * 5512] < 2 * G[a2 + 6 * 5512] / 3, m);
+        }
+        hx_destroy(h);
     }
 
     printf("PASS: an Audio track's unique copy is its span, in every play mode: repeats, split halves, swaps, save / load\n");

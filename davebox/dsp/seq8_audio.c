@@ -120,9 +120,11 @@ static void au_drop_retry(seq8_instance_t *inst) {
         inst->au_drop_npend--;
 }
 
-static void au_drop(seq8_instance_t *inst, au_sample_t *smp) {
+/* keep_warp: another clip still holds the sample (the loader's pool keeps
+ * it), so the stretcher reading it for that one reads on */
+static void au_drop_k(seq8_instance_t *inst, au_sample_t *smp, int keep_warp) {
     if (!smp) return;
-    au_warp_forget(inst, smp);          /* the stretcher reads it too */
+    if (!keep_warp) au_warp_forget(inst, smp);          /* the stretcher reads it too */
     au_drop_retry(inst);                /* the older ones first */
     if (inst->au_drop_npend || !au_drop_push(inst, smp)) {
         if (inst->au_drop_npend < (uint8_t)(sizeof inst->au_drop_pend / sizeof inst->au_drop_pend[0]))
@@ -130,6 +132,7 @@ static void au_drop(seq8_instance_t *inst, au_sample_t *smp) {
         /* else: 16 waiting already — the ring has been full for a long while */
     }
 }
+static void au_drop(seq8_instance_t *inst, au_sample_t *smp) { au_drop_k(inst, smp, 0); }
 
 /* ---------------- file reading (loader thread) ---------------- */
 
@@ -209,11 +212,6 @@ static double au_wrap(double x, double L) {
     while (x < 0) x += L;
     return x;
 }
-/* the sample frame frame f reads in a Free song copy's range past End:
- * from we on, at wa on (Start); we 0: as is (au_free_wrap) */
-static inline uint32_t au_wrapf(uint32_t f, uint32_t we, uint32_t wa) {
-    return we && f >= we ? f - we + wa : f;
-}
 /* A Loop clip's Offset as the clip-time rotation the players use: `rot`
  * ticks into the SAMPLE is where the clip starts — step 1 plays from the
  * Offset point (Josh, 2026-11-13: "a playhead resting at offset point and
@@ -266,16 +264,44 @@ static inline int au_rev0(const au_clip_t *cl) { return au_rev_pass(au_dir(cl), 
 /* a cycle of clip ticks in pass-length L: a ping-pong's is both passes */
 static inline int au_rev_cyc(int d, double T, double L) { return au_rev_pass(d, T >= L ? 1u : 0u); }
 static inline unsigned au_bpm10(const au_clip_t *cl) { return (cl->ov & AU_OV_BPM) ? cl->ov_bpm10 : cl->bpm10; }
-/* A unique copy's origin (au_clip_t org / olen / ols): the players take its
- * tick through it — the source's cycle tick it plays, the source's pass the
- * length their Offset, Dir and REMIX go by. */
+/* A unique copy's origin (au_clip_t olen / sat / slen / fbase): the players
+ * take its tick through it — the source's cycle tick it plays, the source's
+ * pass the length their Offset, Dir and REMIX go by. */
 static inline int au_org_on(const au_clip_t *cl) { return cl->olen > 0; }
 static inline uint32_t au_org_cyc(const au_clip_t *cl) { return au_pp(cl) ? 2u * cl->olen : cl->olen; }
-/* copy tick u (wrapped into its own loop Lraw) -> the source's cycle tick */
-static inline uint32_t au_org_map(const au_clip_t *cl, int64_t u, uint32_t Lraw) {
+/* the source's time at copy tick w (inside its span), and the ticks left of
+ * the run it is in */
+static inline uint32_t au_seg_at(const au_clip_t *cl, uint32_t w, uint32_t *left) {
+    uint32_t cum = 0;
+    const int n = cl->nseg ? cl->nseg : 1;
+    for (int k = 0; k < n; k++) {
+        if (w < cum + cl->osln[k] || k == n - 1) {
+            if (left) *left = w < cum + cl->osln[k] ? cum + cl->osln[k] - w : 0;
+            return cl->osat[k] + (w - cum);
+        }
+        cum += cl->osln[k];
+    }
+    if (left) *left = 0;
+    return cl->osat[0];
+}
+/* the source's time -> its cycle tick (from where its region was entered:
+ * a launch plays its first pass) */
+static inline uint32_t au_org_cycof(const au_clip_t *cl, int64_t x) {
     const int64_t cyc = au_org_cyc(cl);
+    if (!cyc) return 0;
+    const int64_t v = (int64_t)(cl->fbase % cl->olen) + (x - (int64_t)cl->fbase);
+    return (uint32_t)(((v % cyc) + cyc) % cyc);
+}
+/* copy tick u (wrapped into its own loop Lraw) -> the source's cycle tick */
+/* the run copy tick w (inside its span) is in */
+static inline int au_seg_of(const au_clip_t *cl, uint32_t w) {
+    uint32_t cum = 0;
+    for (int k = 0; k + 1 < cl->nseg; k++) { cum += cl->osln[k]; if (w < cum) return k; }
+    return cl->nseg ? cl->nseg - 1 : 0;
+}
+static inline uint32_t au_org_map(const au_clip_t *cl, int64_t u, uint32_t Lraw) {
     const int64_t w = Lraw ? ((u % (int64_t)Lraw) + Lraw) % Lraw : (u < 0 ? 0 : u);
-    return cyc ? (uint32_t)(((int64_t)cl->org + w) % cyc) : (uint32_t)w;
+    return au_org_cycof(cl, au_seg_at(cl, (uint32_t)w, NULL));
 }
 
 /* Chop k's sound as it plays: its own, with ALL SLICES' lanes over it (ovs). */
@@ -1431,14 +1457,18 @@ typedef struct {
     uint32_t           anchor_gen;
     uint32_t           rmx_gen;       /* REMIX: the events it reads through (rmx_pub), 0 = none */
     uint8_t            dir, run;      /* Dir (AU_DIR_*): each pass's direction */
-    double             org, ocy;      /* a song copy's origin: L is then its own loop, laid on its
-                                       * source's cycle (ocy ticks, Lp its pass) from org; ocy 0 = none */
+    double             ocy;           /* a song copy's origin: L is then its own loop, laid on its
+                                       * source's cycle (ocy ticks, Lp its pass) through its runs
+                                       * (ns of them: sat / slen) from fb (au_clip_t's); ocy 0 = none */
+    uint32_t           fb, ns, sat[AU_SEGS], slen[AU_SEGS];
     double             vsh;           /* the stretcher's ticks less vsh are the clock's (au_warp_carry) */
     double             cend;          /* a copy whose region ends where its loop comes round: from this
                                        * stretcher tick on its source plays on (what the next region carries
                                        * on with) instead of coming round; 0 = none */
     uint32_t           dgen;          /* the clock's domain (bumped by au_warp_carry) */
-    uint32_t           we, wa;        /* a Free song copy past End: frames from we on read from wa on */
+    uint8_t            pre;           /* a copy not come round since it was entered: before its clock's
+                                       * 0 is the audio that led into it (its source before its span),
+                                       * not its own loop's end (au_warp_cyct) */
 } au_warp_cmd_t;
 
 typedef struct {
@@ -1447,7 +1477,8 @@ typedef struct {
     double        tag[AU_WARP_RING];           /* the clip tick each frame sounds (-1: none) — a double: the
                                                 * drift read from it trims the speed, and a float's step at a
                                                 * long copy's ticks (1/8192 of one) moved the frames heard */
-    uint32_t      dg[AU_WARP_RING];            /* ...in which domain of the clock (cmd.dgen) */
+    uint8_t       dg[AU_WARP_RING];            /* ...in which domain of the clock (cmd.dgen's low byte:
+                                                * the ring holds a few blocks, never 256 hand-overs) */
     uint32_t      gen[AU_WARP_RING];           /* the anchor it was rendered for */
     uint32_t      head, tail;                  /* stretcher / audio thread */
     uint32_t      read_pos;                    /* the sample frame Bungee reads now (the streamer's watch) */
@@ -1513,13 +1544,19 @@ static int au_warp_nocache = 0;                /* tests: fetch every grain's who
 #define AU_WARP_FIELDS(OP, d, s) \
     OP(d, s, smp); OP(d, s, rs); OP(d, s, re); OP(d, s, P); OP(d, s, L); OP(d, s, fpt); OP(d, s, nud); \
     OP(d, s, rot); OP(d, s, pitch); OP(d, s, drift); OP(d, s, anchor_tick); OP(d, s, anchor_gen); OP(d, s, rmx_gen); OP(d, s, Lp); OP(d, s, dir); OP(d, s, run); \
-    OP(d, s, org); OP(d, s, ocy); OP(d, s, vsh); OP(d, s, cend); OP(d, s, dgen); OP(d, s, we); OP(d, s, wa)
+    OP(d, s, ocy); OP(d, s, vsh); OP(d, s, cend); OP(d, s, dgen); OP(d, s, fb); OP(d, s, ns); OP(d, s, pre); \
+    for (int _k = 0; _k < AU_SEGS; _k++) { OP(d, s, sat[_k]); OP(d, s, slen[_k]); }
 static void au_warp_cmd_write(au_warp_t *W, const au_warp_cmd_t *c) {
     uint32_t q = W->cmd.seq;
     __atomic_store_n(&W->cmd.seq, q + 1, __ATOMIC_RELAXED);
     __atomic_thread_fence(__ATOMIC_RELEASE);
     AU_WARP_FIELDS(AU_WCP, &W->cmd, c);
     __atomic_store_n(&W->cmd.seq, q + 2, __ATOMIC_RELEASE);
+}
+static int au_warp_segs_same(const au_warp_cmd_t *a, const au_warp_cmd_t *b) {
+    if (a->fb != b->fb || a->ns != b->ns) return 0;
+    for (int k = 0; k < AU_SEGS; k++) if (a->sat[k] != b->sat[k] || a->slen[k] != b->slen[k]) return 0;
+    return 1;
 }
 
 /* A sample going back to the loader leaves every command first (au_drop:
@@ -1556,18 +1593,18 @@ static int au_warp_cmd_read(au_warp_t *W, au_warp_cmd_t *c) {
 static int au_warp_map_same(const au_warp_cmd_t *a, const au_warp_cmd_t *b) {
     return a->smp == b->smp && a->rs == b->rs && a->re == b->re && a->P == b->P && a->L == b->L &&
            a->nud == b->nud && a->rot == b->rot && a->Lp == b->Lp && a->dir == b->dir && a->rmx_gen == b->rmx_gen &&
-           a->org == b->org && a->ocy == b->ocy && a->vsh == b->vsh && a->cend == b->cend && a->dgen == b->dgen &&
-           a->we == b->we && a->wa == b->wa;
+           au_warp_segs_same(a, b) && a->ocy == b->ocy && a->vsh == b->vsh && a->cend == b->cend && a->dgen == b->dgen
+           && a->pre == b->pre;
 }
 /* ...the same but for where the clock is (vsh, L, the origin) after a
  * hand-over the audio thread vouches plays on unchanged (dgen), or for where
  * a copy's region hands over (cend, recomputed each block): taken without a
  * restart, the frames so far kept */
 static int au_warp_map_carries(const au_warp_cmd_t *a, const au_warp_cmd_t *b) {
-    if (!(a->smp == b->smp && a->rs == b->rs && a->re == b->re && a->P == b->P && a->nud == b->nud && a->we == b->we && a->wa == b->wa
+    if (!(a->smp == b->smp && a->rs == b->rs && a->re == b->re && a->P == b->P && a->nud == b->nud
           && a->rot == b->rot && a->Lp == b->Lp && a->dir == b->dir && a->rmx_gen == b->rmx_gen)) return 0;
     if (a->dgen != b->dgen) return 1;
-    return a->L == b->L && a->org == b->org && a->ocy == b->ocy && a->vsh == b->vsh;
+    return a->L == b->L && au_warp_segs_same(a, b) && a->ocy == b->ocy && a->vsh == b->vsh;
 }
 static double au_warp_speed(const au_warp_t *W) {
     const au_warp_cmd_t *c = &W->cur;
@@ -1672,8 +1709,29 @@ static double au_warp_src(const au_warp_t *W, double ct, double *g) {
  * or a ping-pong's two, each read as the clip's own length */
 /* The cycle tick clock tick x (0..L) reads: as is, or a song copy's through
  * its origin onto its source's cycle */
+static inline double au_warp_cycx(const au_warp_cmd_t *c, double at) {   /* the source's time -> its cycle tick */
+    const double ol = c->Lp > 0 ? c->Lp : c->L;
+    return au_wrap(au_wrap((double)c->fb, ol) + (at - (double)c->fb), c->ocy);
+}
 static inline double au_warp_cyc(const au_warp_cmd_t *c, double x) {
-    return c->ocy > 0 ? au_wrap(c->org + x, c->ocy) : x;
+    if (!(c->ocy > 0)) return x;
+    {   /* the run it falls in */
+        double cum = 0;
+        const int n = c->ns ? (int)c->ns : 1;
+        for (int k = 0; k < n; k++) {
+            if (x < cum + (double)c->slen[k] || k == n - 1) {
+                /* (its offset in whole ticks first: x is rounded once, as a
+                 * Session clip's is not at all — a hand-over's domain and a
+                 * fresh one read the same frames) */
+                const double ol = c->Lp > 0 ? c->Lp : c->L;
+                const double base = (double)((int64_t)c->sat[k] - (int64_t)cum - (int64_t)c->fb)
+                                  + au_wrap((double)c->fb, ol);
+                return au_wrap(x + base, c->ocy);
+            }
+            cum += (double)c->slen[k];
+        }
+        return au_warp_cycx(c, (double)c->sat[0]);
+    }
 }
 /* the clock's tick (its tag) at stretcher tick vt (unwrapped) */
 static inline double au_warp_tagt(const au_warp_cmd_t *c, double vt) {
@@ -1682,7 +1740,14 @@ static inline double au_warp_tagt(const au_warp_cmd_t *c, double vt) {
 /* ...and the cycle tick it reads: past a copy's hand-over (cend), its source
  * playing on */
 static inline double au_warp_cyct(const au_warp_cmd_t *c, double vt) {
-    if (c->cend > 0 && c->ocy > 0 && vt >= c->cend) return au_wrap(c->org + c->L + (vt - c->cend), c->ocy);
+    if (c->cend > 0 && c->ocy > 0 && vt >= c->cend) {
+        const int n = c->ns ? (int)c->ns : 1;   /* past its last run's end, on */
+        return au_warp_cycx(c, (double)c->sat[n - 1] + (double)c->slen[n - 1] + (vt - c->cend));
+    }
+    /* before its clock's 0, just entered: its source before its span (what a
+     * stretcher's look back, or its preroll, reads there — as the linked
+     * region's did) */
+    if (c->pre && c->ocy > 0 && vt - c->vsh < 0) return au_warp_cycx(c, (double)c->sat[0] + (vt - c->vsh));
     return au_warp_cyc(c, au_warp_tagt(c, vt));
 }
 static double au_warp_pos(const au_warp_t *W, double v, double *g, int *rev) {
@@ -1701,7 +1766,7 @@ static void au_warp_watch_at(au_warp_t *W, double v) {
     int rev;
     double x = au_warp_pos(W, v, &g, &rev);
     uint32_t f = 0;
-    if (x >= 0 && x < (double)(c->re - c->rs)) f = au_wrapf(rev ? c->re - 1 - (uint32_t)x : c->rs + (uint32_t)x, c->we, c->wa);
+    if (x >= 0 && x < (double)(c->re - c->rs)) f = rev ? c->re - 1 - (uint32_t)x : c->rs + (uint32_t)x;
     __atomic_store_n(&W->read_pos, f, __ATOMIC_RELAXED);
 }
 
@@ -1721,8 +1786,8 @@ static void au_warp_frame(au_warper_t *X, const au_warp_t *W, double v, float *l
     if (x < 0) x = 0;
     i = (uint32_t)x;
     fr = x - (double)i;
-    a = au_at(s, au_wrapf(c->rs + i, c->we, c->wa));
-    b = (c->rs + i + 1 < c->re) ? au_at(s, au_wrapf(c->rs + i + 1, c->we, c->wa)) : a;
+    a = au_at(s, c->rs + i);
+    b = (c->rs + i + 1 < c->re) ? au_at(s, c->rs + i + 1) : a;
     if (!a || !b) { X->underruns++; return; }
     {
         float la = a[0], lb = b[0], ra = s->ch > 1 ? a[1] : la, rb = s->ch > 1 ? b[1] : lb;
@@ -1745,7 +1810,7 @@ static int au_warp_bypass(au_warper_t *X, au_warp_t *W) {
         au_warp_frame(X, W, v, &W->l[s], &W->r[s]);
         W->tag[s] = au_warp_tagt(c, v / W->rpt);
         W->gen[s] = c->anchor_gen;
-        W->dg[s] = c->dgen;
+        W->dg[s] = (uint8_t)c->dgen;
     }
     au_warp_watch_at(W, W->bpos);
     W->bpos += sp * AU_WARP_BYP_CHUNK;
@@ -1830,7 +1895,7 @@ static int au_warp_grain(au_warper_t *X, au_warp_t *W) {
         else if (W->carry && W->tnext >= 0) W->tag[s] = au_wrap(W->tnext + (double)i / c->fpt, c->L);
         else W->tag[s] = -1.0;
         W->gen[s] = c->anchor_gen;
-        W->dg[s] = c->dgen;
+        W->dg[s] = (uint8_t)c->dgen;
         j++;
     }
     if (ok) {
@@ -1919,7 +1984,7 @@ static int au_warp_track(au_warper_t *X, au_warp_t *W) {
         if (au_warp_native(W)) au_warp_byp_start(W, c.anchor_tick, 0);
         else au_warp_reset(W, c.anchor_tick, 0);
     } else if ((!au_warp_map_same(&W->cur, &c) && !au_warp_map_carries(&W->cur, &c))
-               || (!W->byp && W->vend * W->rpt > AU_WARP_FAR)) {
+               || (!W->byp && W->vend * W->rpt > AU_WARP_FAR && !(c.cend > 0))) {   /* (a hand-over point waits for the rebase) */
         /* the map changed (or hours have run): restart where the ring ends
          * (Bungee blends the two streams; the bypass needs no blend) */
         double vt = W->vend;
@@ -3004,38 +3069,8 @@ static void au_free_range(const au_clip_t *cl, const au_sample_t *s, uint32_t *r
     uint32_t a = cl->rstart, e = cl->rend && cl->rend < s->frames ? cl->rend : s->frames;
     if (a + AU_GAP > s->frames) a = s->frames > AU_GAP ? s->frames - AU_GAP : 0;
     if (e < a) e = a;
-    if (au_org_on(cl)) {
-        /* a song copy: only its span's audio — from where it starts in its
-         * source (its origin, its Offset), as long as the span at the
-         * sample's own Tempo (cut at the audio's end) — so at any Speed it
-         * loops inside that and never plays what lies outside */
-        const clip_t *lc = au_lclip(cl);
-        const double fpt = au_fpt_s(cl, s);
-        const double span = lc ? (double)lc->length * (lc->ticks_per_step ? lc->ticks_per_step : TICKS_PER_STEP) : 0;
-        double x = (double)a + (double)(((uint64_t)cl->rot + cl->org) % cl->olen) * fpt;   /* (Free: from Start, as its source's) */
-        double y = x + span * fpt;
-        /* past End its source comes round to Start: the span goes on there
-         * (au_free_wrap — a range past End, read from Start), as long as
-         * Start..End at most */
-        if (x >= (double)e) x = (double)a;
-        if (y - x > (double)(e - a)) y = x + (double)(e - a);
-        a = (uint32_t)(x + 0.5); e = (uint32_t)(y + 0.5);
-    }
     *rs = a; *re = e;
 }
-/* ...and where a Free copy's range past End is read from: frames from *we on
- * at *wa on (Start). 0: it does not run past End. */
-static int au_free_wrap(const au_clip_t *cl, const au_sample_t *s, uint32_t *we, uint32_t *wa) {
-    uint32_t a = cl->rstart, e = cl->rend && cl->rend < s->frames ? cl->rend : s->frames, rs, re;
-    if (a + AU_GAP > s->frames) a = s->frames > AU_GAP ? s->frames - AU_GAP : 0;
-    *we = *wa = 0;
-    if (!au_org_on(cl) || !cl->freerun) return 0;
-    au_free_range(cl, s, &rs, &re);
-    if (re <= e) return 0;
-    *we = e; *wa = a;
-    return 1;
-}
-
 static double au_free_speed(const au_clip_t *cl) {
     return (double)(cl->speed_pm ? cl->speed_pm : 1000) / 1000.0;
 }
@@ -3052,10 +3087,24 @@ static double au_free_step(const au_clip_t *cl, const au_sample_t *s, int cond) 
 static double au_free_ph0(const au_clip_t *cl, const au_sample_t *s, uint32_t rs, uint32_t re, uint32_t L, double fps) {
     double R = (double)re - (double)rs, off = 0;
     if (!s || !(R > 0)) return 0;
-    if (au_org_on(cl)) off = 0;                    /* (a song copy's range starts where its span does: au_free_range) */
-    else if (cl->rot && L) off = (double)(cl->rot % L) * au_fpt_s(cl, s);
+    if (au_org_on(cl)) L = cl->olen;               /* (a song copy: its source's) */
+    if (cl->rot && L) off = (double)(cl->rot % L) * au_fpt_s(cl, s);
     off -= (double)cl->nudge_ms * fps / 1000.0;
     return au_wrap(off / R, 1.0);
+}
+
+/* A Free song copy: where its source's Free would be `T` ticks of its own
+ * time on (au_clip_t: from where its region was entered), at `rate` sample
+ * frames a tick now — 0..1 of Start..End into pass *pass (a ping-pong's
+ * passes alternate) — so it plays what its linked region would play there,
+ * at this tempo and Speed */
+static double au_free_copy_ph(const au_clip_t *cl, const au_sample_t *s, uint32_t rs, uint32_t re,
+                              double T, double rate, double fps, int *pass) {
+    const double R = (double)re - (double)rs;
+    double p = au_free_ph0(cl, s, rs, re, cl->olen, fps) + (R > 0 ? T * rate / R : 0);
+    const double n = (double)(long long)p - (p < 0 && (double)(long long)p != p ? 1.0 : 0.0);
+    if (pass) *pass = (int)n;
+    return p - n;
 }
 
 static void au_trans_calc(au_clip_t *cl);
@@ -3427,21 +3476,28 @@ static void au_step_take(clip_t *cl, uint16_t sidx, uint32_t tps) {
 /* `rate`: sample frames per output frame, 0 = the clip's own (pitch and the
  * sample's rate); Tempo Pitch passes the one that fills the clip. */
 /* `rev`: this pass plays the sample backwards (Dir) */
-static void au_loop_start_in(au_track_t *at, au_clip_t *cl, const au_sample_t *s, int c, double off, double rate, int rev);
+static void au_loop_start_in(au_track_t *at, au_clip_t *cl, const au_sample_t *s, int c, double off, double rate, int rev, uint32_t at_f);
 static void au_loop_start(seq8_instance_t *inst, int t, int c, double off, double rate, int rev) {
     au_clip_t *cl = au_cl(inst, t, c);
-    au_loop_start_in(&inst->au_trk[t], cl, cl->smp, c, off, rate, rev);
+    au_loop_start_in(&inst->au_trk[t], cl, cl->smp, c, off, rate, rev, 0);
+}
+/* ...from frame at_f of the block on (`off` where the sample is then): what
+ * sounds plays to there (a song copy's restart: on its tick's frame, from
+ * its span's start, as a Session clip's from its sample's) */
+static void au_loop_start_at(seq8_instance_t *inst, int t, int c, double off, double rate, int rev, uint32_t at_f) {
+    au_clip_t *cl = au_cl(inst, t, c);
+    au_loop_start_in(&inst->au_trk[t], cl, cl->smp, c, off, rate, rev, at_f);
 }
 
 /* The same, into a track's voices from a given sample. */
-static void au_loop_start_in(au_track_t *at, au_clip_t *cl, const au_sample_t *s, int c, double off, double rate, int rev) {
+static void au_loop_start_in(au_track_t *at, au_clip_t *cl, const au_sample_t *s, int c, double off, double rate, int rev, uint32_t at_f) {
     int i;
     uint32_t rs, re;
     if (!s) return;
     au_range(cl, s, &rs, &re);
     if (re <= rs + 32) return;
     if (off >= (double)(re - rs)) return;          /* past the sample's end: silence till the wrap */
-    for (i = 0; i < AU_VOICES; i++) if (at->v[i].active) au_voice_release(&at->v[i], 64);
+    for (i = 0; i < AU_VOICES; i++) if (at->v[i].active) au_voice_release_at(&at->v[i], 64, at_f);
     au_voice_t *v = au_voice_alloc(at);
     memset(v, 0, sizeof *v);
     v->smp = s;
@@ -3452,6 +3508,7 @@ static void au_loop_start_in(au_track_t *at, au_clip_t *cl, const au_sample_t *s
         v->wait = (uint32_t)(-off / v->step + 0.5);
         off = 0;
     }
+    v->wait += at_f;
     if (rev) { v->pos = (double)re - 1.0 - off; v->step = -v->step; }
     else v->pos = (double)rs + off;
     if (v->pos >= re || v->pos < rs) return;       /* past the sample's end: silence till the wrap */
@@ -3469,10 +3526,11 @@ static void au_loop_start_in(au_track_t *at, au_clip_t *cl, const au_sample_t *s
 /* FREE on Tape: the voice that loops rs..re (au_free_range: Start..End) on
  * its own (v->loop) at `step`, `wait` frames from now (the launch tick's frame). */
 static void au_free_start(au_track_t *at, au_clip_t *cl, const au_sample_t *s, int c, uint32_t rs, uint32_t re,
-                          double step, uint32_t wait, double ph0) {
+                          double step, uint32_t wait, double ph0, int rev) {
     int i;
     if (!s || re <= rs + 32) return;
-    for (i = 0; i < AU_VOICES; i++) if (at->v[i].active) au_voice_release(&at->v[i], 64);
+    /* (a song copy's start again — rev >= 0 — lets what sounds play to its tick) */
+    for (i = 0; i < AU_VOICES; i++) if (at->v[i].active) au_voice_release_at(&at->v[i], 64, rev >= 0 ? wait : 0);
     au_voice_t *v = au_voice_alloc(at);
     memset(v, 0, sizeof *v);
     v->smp = s;
@@ -3480,11 +3538,10 @@ static void au_free_start(au_track_t *at, au_clip_t *cl, const au_sample_t *s, i
     v->wait = wait;
     {   /* ph0: how far into Start..End it starts (au_free_ph0) */
         double x = ph0 * ((double)re - (double)rs);
-        if (au_rev0(cl)) { v->pos = (double)re - 1.0 - x; v->step = -step; }
+        if (rev < 0 ? au_rev0(cl) : rev) { v->pos = (double)re - 1.0 - x; v->step = -step; }   /* (rev: a song copy's pass) */
         else { v->pos = (double)rs + x; v->step = step; }
     }
     v->pp = (uint8_t)au_pp(cl);                    /* a ping-pong turns at the region's ends */
-    (void)au_free_wrap(cl, s, &v->we, &v->wa);       /* (a song copy's span past End: read from Start) */
     v->gain = au_db(au_gain(cl));
     v->clip = (uint8_t)c;
     v->fpitch = 0;                                 /* its speed is set each block (au_render) */
@@ -3560,16 +3617,14 @@ static uint32_t au_voice_render(au_voice_t *v, int32_t *acc, int frames) {
         }
         uint32_t i0 = (uint32_t)v->pos;
         float fr = (float)(v->pos - (double)i0);
-        uint32_t i1 = i0 + 1;
-        if (v->we) { i0 = au_wrapf(i0, v->we, v->wa); i1 = au_wrapf(i1, v->we, v->wa); }   /* (a Free copy past End) */
-        if (i1 >= s->frames) i1 = i0;
+        uint32_t i1 = i0 + 1 < s->frames ? i0 + 1 : i0;
         const int16_t *a = au_at(s, i0), *b = au_at(s, i1);
         float l = 0.0f, r = 0.0f;
         if (!s->pcm) {
             /* Streamed: fade out over the 64 frames before a chunk that is
              * not in, back in once it is (the position keeps moving). */
             double ahead = v->pos + v->step * 64.0;
-            int ok = a && b && (ahead < v->lo || ahead >= v->hi || au_at(s, au_wrapf((uint32_t)ahead, v->we, v->wa)));
+            int ok = a && b && (ahead < v->lo || ahead >= v->hi || au_at(s, (uint32_t)ahead));
             if (ok) { if (v->starve < 64) v->starve++; }
             else if (v->starve) v->starve--;
             e *= (float)v->starve / 64.0f;
@@ -3704,7 +3759,10 @@ static void au_save_state(void *vinst, FILE *fp) {
                 if (cl->rspan) fprintf(fp, " sp=%u", (unsigned)cl->rspan); /* Bars, ticks (likewise) */
                 if (cl->freerun) fputs(" fr=1", fp);                        /* Free (likewise) */
                 if (cl->speed_pm) fprintf(fp, " spd=%u", (unsigned)cl->speed_pm);   /* Free's Speed, per mille */
-                if (cl->olen) fprintf(fp, " og=%u ol=%u ob=%u", (unsigned)cl->org, (unsigned)cl->olen, (unsigned)cl->ols);   /* a song copy's origin */
+                if (cl->olen) {                                              /* a song copy's origin */
+                    fprintf(fp, " ol=%u ob=%u fb=%u", (unsigned)cl->olen, (unsigned)cl->ols, (unsigned)cl->fbase);
+                    for (l = 0; l < cl->nseg && l < AU_SEGS; l++) fprintf(fp, " sa%d=%u sl%d=%u", l, (unsigned)cl->osat[l], l, (unsigned)cl->osln[l]);
+                }
                 au_put_name(fp, cl->name, sizeof cl->name);
                 fputc('"', fp);
             }
@@ -3798,7 +3856,7 @@ static void au_request_load(seq8_instance_t *inst, int t, int c) {
  * up to AU_KV_MAX of them; *pp is left on the '|' (or the quote).
  * ⚠ Past AU_KV_MAX the tokens are dropped without a word, and an Audio clip's
  * line already has 15 (test_audio_track pins a line with room to spare). */
-#define AU_KV_MAX 32
+#define AU_KV_MAX 48
 typedef struct { char k[8]; long v; } au_kv_t;
 static int au_read_kv(const char **pp, au_kv_t *kv) {
     const char *p = *pp;
@@ -3884,8 +3942,19 @@ static void au_load_state(void *vinst, const char *buf) {
                 cl->speed_pm = (uint16_t)(l && l != 1000 ? clamp_i(l, AU_SPEED_MIN, AU_SPEED_MAX) : 0);
                 /* a song copy's origin (none in an older file: 0, its own tick) */
                 cl->olen = (uint32_t)clamp_i((int)au_kv(kv, n, "ol", 0), 0, INT32_MAX);
-                cl->org = cl->olen ? (uint32_t)clamp_i((int)au_kv(kv, n, "og", 0), 0, INT32_MAX) % (2u * cl->olen) : 0;
                 cl->ols = cl->olen ? (uint32_t)clamp_i((int)au_kv(kv, n, "ob", 0), 0, INT32_MAX) : 0;
+                cl->fbase = cl->olen ? (uint32_t)clamp_i((int)au_kv(kv, n, "fb", 0), 0, INT32_MAX) : 0;
+                cl->nseg = 0;
+                for (l = 0; cl->olen && l < AU_SEGS; l++) {
+                    char ka[8], kl[8];
+                    snprintf(ka, sizeof ka, "sa%d", l); snprintf(kl, sizeof kl, "sl%d", l);
+                    const long ln = au_kv(kv, n, kl, 0);
+                    if (ln <= 0) break;
+                    cl->osat[l] = (uint32_t)clamp_i((int)au_kv(kv, n, ka, 0), 0, INT32_MAX);
+                    cl->osln[l] = (uint32_t)clamp_i((int)ln, 1, INT32_MAX);
+                    cl->nseg = (uint8_t)(l + 1);
+                }
+                if (cl->olen && !cl->nseg) cl->olen = 0;   /* (no runs: no origin) */
                 sy = au_kv(kv, n, "sy", AU_SYNC_WARP);
                 cl->sync = (uint8_t)(sy >= 0 && sy <= AU_SYNC_MAX ? sy : AU_SYNC_WARP);
                 l = (int)au_kv(kv, n, "bpm", 0);
@@ -3955,8 +4024,20 @@ static void au_load_state(void *vinst, const char *buf) {
 static void au_clip_reset(seq8_instance_t *inst, int t, int c) {
     au_clip_t *cl = au_slot(inst, t, c);
     uint32_t gen = cl->gen;
-    if (cl->smp) au_track_kill(inst, t, cl->smp);
-    au_drop(inst, cl->smp);
+    int shared = 0;
+    if (cl->smp) {
+        /* its voices go; a sample another clip of the track still holds (a
+         * song copy's, from the loader's pool) stays, and so do that clip's */
+        int i;
+        FOR_AU_SLOTS(inst, i) if (i != c && au_slot(inst, t, i)->smp == cl->smp) shared = 1;
+        if (!shared) au_track_kill(inst, t, cl->smp);
+        else {
+            au_track_t *at = &inst->au_trk[t];
+            if (at->w.clip == c) at->w.on = 0;
+            for (i = 0; i < AU_VOICES; i++) if (at->v[i].active && at->v[i].clip == c) at->v[i].active = 0;
+        }
+    }
+    au_drop_k(inst, cl->smp, shared);
     au_defaults_at(inst, t, c);
     cl->gen = gen + 1;
 }

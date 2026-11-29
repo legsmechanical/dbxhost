@@ -400,13 +400,20 @@ static void au_warp_anchor(au_warp_trk_t *w, double at_tick, int c, int hold, do
     w->vsh = 0;
     w->ur = at_tick - (L > 0 ? au_wrap(at_tick - w->tick, L) : 0.0);
 }
-/* A frame's clock tick, in the clock's domain now; one made before the last
- * hand-over (au_warp_carry) is of the clock it had then: unknown (-1), so
- * the drift waits for the frames made since (a block or two; they play on
- * meanwhile, in order) */
+/* A frame's clock tick, in the clock's domain now: one made before the last
+ * hand-over (au_warp_carry) is of the clock it had then, read across as the
+ * hand-over moved the clock (an older one: unknown, -1) — so an anchor
+ * waiting when an edge comes still finds the frames that were made for it */
 static double au_warp_tag_now(const au_warp_trk_t *w, const au_warp_t *W, uint32_t i, double L) {
-    (void)L;
-    return W->dg[i] == w->dgen ? W->tag[i] : -1.0;
+    if (W->dg[i] == (uint8_t)w->dgen) {
+        /* (a Session clip's at a float's precision, as they always were: its
+         * drift trims, and so its frames, are what they were; a song copy's
+         * as they are) */
+        const double tg = W->tag[i];
+        return tg >= 0 && w->vsh == 0.0 && !(W->cmd.ocy > 0) ? (double)(float)tg : tg;
+    }
+    if (W->dg[i] != (uint8_t)w->pdg || W->tag[i] < 0 || !(w->pLo > 0)) return -1.0;
+    return au_wrap(w->pnew + au_wrap_signed(W->tag[i] - w->pon, w->pLo), L);
 }
 
 /* A song region's edge, or a unique swap, hands track t's Warp from clip
@@ -426,9 +433,14 @@ static void au_warp_carry(seq8_instance_t *inst, int t, int oldc, int c, int32_t
     const double Lo = X && X->trk[t] && X->trk[t]->cmd.L > 0 ? X->trk[t]->cmd.L : L;
     if (!w->on || !(L > 0) || a->freerun || b->freerun) return;
     {
-        const double raw = (double)new_now + au_wrap_signed(w->tick - (double)old_now, Lo);   /* unwrapped */
+        /* (a ping-pong Session clip's clock runs through both passes: its
+         * counter is of one, so its pass says which half the clock is in) */
+        const double on = (double)old_now + (au_pp(a) && !au_org_on(a) && (inst->au_trk[t].pass & 1u) ? Lo * 0.5 : 0.0);
+        const double raw = (double)new_now + au_wrap_signed(w->tick - on, Lo);   /* unwrapped */
         w->vsh += w->ur - raw;
         w->ur = raw;
+        w->pon = on; w->pnew = (double)new_now; w->pLo = Lo;
+        w->pdg = w->dgen;
         w->dgen++;
         w->tick = au_wrap(raw, L);
     }
@@ -475,9 +487,11 @@ static void au_warp_block(seq8_instance_t *inst, int t, int c, double L, double 
     cmd.anchor_tick = w->cur_anchor;
     cmd.anchor_gen = w->gen;
     cmd.dir = (uint8_t)au_dir(cl);
-    if (freerun) (void)au_free_wrap(cl, cl->smp, &cmd.we, &cmd.wa);   /* (a song copy past End: from Start) */
     if (!freerun && au_org_on(cl)) {
-        cmd.org = (double)cl->org; cmd.ocy = (double)au_org_cyc(cl);
+        cmd.ocy = (double)au_org_cyc(cl);
+        cmd.fb = cl->fbase; cmd.ns = cl->nseg;
+        cmd.pre = (uint8_t)!inst->au_trk[t].ownwrap;
+        for (int k = 0; k < AU_SEGS; k++) { cmd.sat[k] = cl->osat[k]; cmd.slen[k] = cl->osln[k]; }
         /* its region ends where its loop comes round: past there its
          * source plays on (what the next region carries on with) */
         const double rest = song_au_rest(inst, t), to_wrap = L - w->tick;
@@ -697,9 +711,11 @@ static int au_clock_window(seq8_instance_t *inst, int32_t tick, double L, double
     }
     return 1;
 }
-/* The frame a piece's time lands on: a hair below a whole frame (the
- * window's arithmetic, done one way or another) is that frame */
-#define AU_FRAME_OF(x) ((uint32_t)((x) + 1e-7))
+/* The frame a piece's time lands on. A song copy's: a hair below a whole
+ * frame (its windows' arithmetic, cut at its runs, done one way or another)
+ * is that frame — a Session clip's as it always has (cl: the clip) */
+#define AU_FRAME_OF(x, cl) ((uint32_t)((x) + (au_org_on(cl) ? 1e-7 : 0.0)))
+#define AU_WIN_MAX 6                    /* au_src_windows' stretches at most */
 /* The clock window (au_clock_window) of a clip whose counter is `tick` in
  * its loop Lw, as stretches of the cycle its audio is read in: one — or, for
  * a song copy with an origin (au_org_on), its own loop's window cut where
@@ -715,18 +731,23 @@ static int au_src_windows(seq8_instance_t *inst, const au_clip_t *cl, int32_t ti
         /* the window reaching back past its counter's 0 without its loop
          * coming round: it has just been entered, and what is before its
          * span is the audio that led into it, not its own loop's end */
-        st[0] = (double)cl->org + (start_c < 0 ? start_c : start_c - Lw); sp[0] = span; db[0] = 0;
+        st[0] = (double)au_org_map(cl, 0, (uint32_t)Lw) + (start_c < 0 ? start_c : start_c - Lw); sp[0] = span; db[0] = 0;
         return 1;
     }
-    {
+    {   /* cut where its loop comes round and where each of its runs ends */
         double a = start_c < 0 ? start_c + Lw : start_c, left = span, d = 0;
         int n = 0;
-        while (left > 1e-9 && n < 3) {
+        while (left > 1e-9 && n < AU_WIN_MAX) {
+            uint32_t ai = (uint32_t)a, rl;
+            const uint32_t at = au_seg_at(cl, ai, &rl);
             double part = Lw - a;
+            if (rl && (double)(ai + rl) - a < part) part = (double)(ai + rl) - a;
             if (part > left) part = left;
-            st[n] = (double)cl->org + a;
+            if (!(part > 0)) part = left;
+            st[n] = (double)au_org_cycof(cl, at) + (a - (double)ai);
             sp[n] = part; db[n] = d; n++;
-            d += part; left -= part; a = 0;
+            d += part; left -= part; a += part;
+            if (a >= Lw - 1e-9) a = 0;
         }
         return n;
     }
@@ -747,7 +768,7 @@ static void au_sync_block(seq8_instance_t *inst, int t, int c, int32_t tick, dou
     double Lc = dir >= AU_DIR_PPF ? 2.0 * L : L;
     double P = au_span_ticks(cl, s, rs, re), R = (double)(re - rs);
     if (P <= 0) return;
-    double wst[3], wsp[3], wdb[3];
+    double wst[AU_WIN_MAX], wsp[AU_WIN_MAX], wdb[AU_WIN_MAX];
     const int nw = au_src_windows(inst, cl, tick, Lw, round, fpt, frames, wst, wsp, wdb, &fscale);
     if (!nw) return;
     double nud = (double)cl->nudge_ms * 44.1 / fpt;
@@ -775,7 +796,9 @@ static void au_sync_block(seq8_instance_t *inst, int t, int c, int32_t tick, dou
             if (U >= L || U < 0) continue;
             double T = au_wrap(U + rot, L);
             double d = au_wrap(T - start, L);
-            if (d >= span) continue;
+            /* (a stretch ending at a seam — its loop's top, the end of a
+             * run — ends there: what lies on it is the next one's) */
+            if (d >= span || (w < nw - 1 && d >= span - 1e-6)) continue;
             const double dd = d + wdb[w];
             for (k = m; k > 0 && pd[k - 1] > dd; k--) { pd[k] = pd[k - 1]; pj[k] = pj[k - 1]; pr[k] = pr[k - 1]; }
             pd[k] = dd; pj[k] = j; m++;
@@ -789,7 +812,7 @@ static void au_sync_block(seq8_instance_t *inst, int t, int c, int32_t tick, dou
          * and played as 4 pieces the third cut the first two — a stutter
          * and a gap every pulse (found by the second review). */
         int e = i;
-        while (e + 1 < m && pj[e + 1] == pj[e] + 1 && pr[e + 1] == pr[i] && AU_FRAME_OF(pd[e + 1] * fscale) == AU_FRAME_OF(pd[i] * fscale)) e++;
+        while (e + 1 < m && pj[e + 1] == pj[e] + 1 && pr[e + 1] == pr[i] && AU_FRAME_OF(pd[e + 1] * fscale, cl) == AU_FRAME_OF(pd[i] * fscale, cl)) e++;
         double x0 = R * (double)pj[i] / P, x1 = R * (double)(pj[e] + 1) / P;
         if (x1 > R) x1 = R;
         /* each piece runs a few frames into the next, so the rounding of
@@ -798,7 +821,7 @@ static void au_sync_block(seq8_instance_t *inst, int t, int c, int32_t tick, dou
         if (x1 > R) x1 = R;
         uint32_t a = pr[i] ? re - (uint32_t)x1 : rs + (uint32_t)x0;
         uint32_t b = pr[i] ? re - (uint32_t)x0 : rs + (uint32_t)x1;
-        uint32_t off = AU_FRAME_OF(pd[i] * fscale);
+        uint32_t off = AU_FRAME_OF(pd[i] * fscale, cl);
         au_loop_rev = pr[i];
         au_range_on(inst, t, c, AU_SLICE_NONE, a, b, 1.0f, off >= (uint32_t)frames ? (uint32_t)frames - 1 : off, 1);
         au_loop_rev = 0;
@@ -930,7 +953,7 @@ static void au_rmx_block(seq8_instance_t *inst, int t, int c, int32_t tick, doub
     double Lc = dir >= AU_DIR_PPF ? 2.0 * L : L;
     double P = au_span_ticks(cl, s, rs, re), R = (double)(re - rs);
     if (P <= 0) return;
-    double wst[3], wsp[3], wdb[3];
+    double wst[AU_WIN_MAX], wsp[AU_WIN_MAX], wdb[AU_WIN_MAX];
     const int nw = au_src_windows(inst, cl, tick, Lw, round, fpt, frames, wst, wsp, wdb, &fscale);
     if (!nw) return;
     double nud = (double)cl->nudge_ms * 44.1 / fpt;
@@ -973,7 +996,7 @@ static void au_rmx_block(seq8_instance_t *inst, int t, int c, int32_t tick, doub
             double Td = (double)(b * AU_RMX_BAR + at->rmx_e[i].tick);
             if (Td >= L) continue;
             double d = au_wrap(Td - start, L);
-            if (d >= span) continue;
+            if (d >= span || (w < nw - 1 && d >= span - 1e-6)) continue;   /* (au_sync_block: a seam) */
             int k;
             const double dd = d + wdb[w];
             for (k = m; k > 0 && pd[k - 1] > dd; k--) { pd[k] = pd[k - 1]; pe[k] = pe[k - 1]; pb[k] = pb[k - 1]; pc[k] = pc[k - 1]; }
@@ -1008,7 +1031,7 @@ static void au_rmx_block(seq8_instance_t *inst, int t, int c, int32_t tick, doub
         if (hi > (double)re) hi = (double)re;
         if (hi <= lo) continue;
         uint32_t a = (uint32_t)lo, bb = (uint32_t)hi;
-        uint32_t off = AU_FRAME_OF(pd[i] * fscale);
+        uint32_t off = AU_FRAME_OF(pd[i] * fscale, cl);
         if (off >= (uint32_t)frames) off = (uint32_t)frames - 1;
         uint32_t off0 = off;                             /* the slot's own start: its gate counts from here */
         off += (uint32_t)(late * fscale);               /* a wait past this block is the voice's own */
@@ -1152,35 +1175,56 @@ static void au_render(seq8_instance_t *inst, int frames) {
                 /* how much of one pass this block plays (Tape: its speed has the pitch in it) */
                 double adv = tape ? (R > 0 ? (double)frames * st / R : 0) : (P > 0 ? (double)frames / (fpt * P) : 0);
                 if (at->sync_on) { au_release_chops(at); at->sync_on = 0; }
-                /* a song copy (an origin): its own loop coming round starts it
-                 * again from its span's start, as a launch does — a copy never
-                 * plays what lies outside its span. (A Session clip's Free runs
-                 * on through its clip's loop: it is not cut by it.) */
-                {
+                /* a song copy (an origin) plays what its linked region would:
+                 * its source's Free from where that would be at the tick it
+                 * plays (au_free_copy_ph: its own time, this tempo and Speed);
+                 * its own loop coming round, or a new run of its span, starts
+                 * it again there — read on the tick PLAYED, as a Loop clip's
+                 * wrap is. (A Session clip's Free runs on through its clip's
+                 * loop: it is not cut by it.) */
+                double fT = 0;
+                const int forg = au_org_on(cl);
+                if (forg) {
                     const int32_t fr = ((int32_t)tr->current_step - (int32_t)lc->loop_start) * (int32_t)ftps + (int32_t)tr->tick_in_step;
-                    if (au_org_on(cl) && at->free_on && at->loop_clip == c && at->free_lt >= 0 && fr < at->free_lt) at->free_on = 0;
-                    at->free_lt = fr;
+                    const int32_t pw = fL ? (int32_t)((((int64_t)fr - 1) % (int64_t)fL + fL) % fL) : 0;
+                    int pk = 0;
+                    {
+                        uint32_t cum = 0;
+                        for (int k = 0; k < cl->nseg; k++) { if ((uint32_t)pw < cum + cl->osln[k]) { pk = k; break; } cum += cl->osln[k]; pk = k; }
+                    }
+                    if (ticked && at->free_on && at->loop_clip == c && at->free_lt >= 0 && (pw < at->free_lt || pk != at->free_seg))
+                        at->free_on = 0;
+                    if (ticked || at->free_lt < 0) { at->free_lt = pw; at->free_seg = (int8_t)pk; }
+                    fT = (double)au_seg_at(cl, (uint32_t)pw, NULL) - (double)cl->fbase;
                 }
                 if (au_cond_at_once(inst, t) || !at->free_on) at->cond = (int8_t)au_cond_now(inst, t);
                 if (re <= rs + 32 || !(P > 0)) {
                     if (lv) au_voice_release(lv, 64);
                     au_warp_off(inst, t);
                 } else if (!at->free_on || at->loop_clip != c) {
-                    if (lv) au_voice_release(lv, 64);
+                    /* (a song copy's Tape start lets what sounds play on to its tick: au_free_start) */
+                    if (lv && !(tape && forg && ticked)) au_voice_release(lv, 64);
                     au_warp_off(inst, t);
                     if (ticked) {                       /* the launch tick: from here on its own */
                         at->free_on = 1;
                         at->loop_clip = (uint8_t)c;
                         if (tape) {
-                            double ph0 = au_free_ph0(cl, s, rs, re, fL, st * 44100.0);
+                            int pass = 0;
+                            double ph0 = forg ? au_free_copy_ph(cl, s, rs, re, fT, st * fpt, st * 44100.0, &pass)
+                                              : au_free_ph0(cl, s, rs, re, fL, st * 44100.0);
                             uint32_t wait = inst->au_last_tick_off;
-                            au_free_start(at, cl, s, c, rs, re, st, wait, ph0);
+                            au_free_start(at, cl, s, c, rs, re, st, wait, ph0, forg ? au_rev_pass(au_dir(cl), (uint32_t)pass) : -1);
                             at->free_left = 1.0 + (double)wait * st / R - adv;
                         } else {
                             /* the stretcher starts AU_WARP_LEAD ahead of its
                              * clock: the clock starts that far before the
                              * region, so its first frame is heard, that late */
                             double ph0 = au_free_ph0(cl, s, rs, re, fL, sp * (double)s->rate) * (P / Pc);
+                            if (forg) {   /* (a song copy: its source's Free there, in this clock's turns) */
+                                int pass = 0;
+                                const double f = au_free_copy_ph(cl, s, rs, re, fT, R / P, sp * (double)s->rate, &pass);
+                                ph0 = au_wrap(((double)pass + f) * P / Pc, 1.0);
+                            }
                             at->free_ph = au_wrap(ph0 - AU_WARP_LEAD / (fpt * Pc), 1.0);
                             at->free_left = 1.0 + AU_WARP_LEAD / (fpt * P) - adv;
                             at->w.tick = at->free_ph * Pc;
@@ -1193,7 +1237,7 @@ static void au_render(seq8_instance_t *inst, int frames) {
                     if (lv) {                           /* Speed, Pitch, Detune at once */
                         lv->step = lv->step < 0 ? -st : st;
                     } else if (!cl->shot) au_free_start(at, cl, s, c, rs, re, st, 0,
-                                                        au_free_ph0(cl, s, rs, re, fL, st * 44100.0));   /* lost to a kill: on again */
+                                                        au_free_ph0(cl, s, rs, re, fL, st * 44100.0), -1);   /* lost to a kill: on again */
                     at->free_left -= adv;
                 } else {
                     if (lv) au_voice_release(lv, 64);
@@ -1373,8 +1417,22 @@ static void au_render(seq8_instance_t *inst, int frames) {
                          * its source's end */
                         const double jump = org ? (double)au_block_ticks(inst->arp_master_tick, inst->au_tick0) + 0.5 : 0;
                         at->last_s = s;
+                        /* (a copy's own jump — its loop's top, a new run of
+                         * its span — starts on the tick's frame; its source
+                         * coming round within a run starts as the source does) */
+                        const int pseg = org ? au_seg_of(cl, (uint32_t)((((int64_t)rtick - 1) % (int64_t)Lr + Lr) % Lr)) : 0;
+                        /* (its own loop's top read on the tick PLAYED, one
+                         * behind the counter: the block after the counter's
+                         * wrap — come round, not carried in: ownwrap) */
+                        const int64_t pw = ((((int64_t)rtick - 1) % (int64_t)Lr) + Lr) % Lr;
+                        const int64_t lpw = at->last_tick < 0 ? -1 : ((((int64_t)at->last_tick - 1) % (int64_t)Lr) + Lr) % Lr;
+                        /* (launched again — a song loop's jump back onto it —
+                         * a copy starts its span again: what sounds is not it) */
+                        const int own = org && ((at->ownwrap && lpw >= 0 && pw < lpw) || at->loop_clip != c
+                                                || pseg != at->lseg || at->last_tick < 0);
+                        at->lseg = (int8_t)pseg;
                         if (!lv || at->loop_clip != c || s < s0 || (lv->step < 0) != (prev != 0)
-                            || (org && s - s0 > jump)) {
+                            || (org && (s - s0 > jump || at->last_tick < 0))) {
                             /* where the sample is at this block's first frame,
                              * before the tick (negative: it starts after it).
                              * Nudge: the sample starts that much later (+) or
@@ -1382,14 +1440,25 @@ static void au_render(seq8_instance_t *inst, int frames) {
                             /* (in frames, not through a division by fpt: a
                              * start on a frame must land on it, not a hair
                              * before and read the one before) */
-                            double prf = s * fpt - (double)inst->au_last_tick_off;
-                            {   /* a hair off a whole frame (fpt's rounding) is that frame */
-                                const double rf = (double)(long long)(prf + (prf < 0 ? -0.5 : 0.5));
-                                if (prf - rf < 1e-4 && rf - prf < 1e-4) prf = rf;
+                            if (own) {
+                                /* a song copy: on the tick's own frame, from
+                                 * where its span is then (in frames, not
+                                 * through a division by fpt: a start on a
+                                 * frame lands on it) */
+                                double sf = s * fpt;
+                                {   /* (a hair off a whole frame — fpt's rounding — is that frame) */
+                                    const double rf = (double)(long long)(sf + 0.5);
+                                    if (sf - rf < 1e-4 && rf - sf < 1e-4) sf = rf;
+                                }
+                                double off = fill > 0 ? (sf - (double)cl->nudge_ms * 44.1) * fill
+                                                      : sf * ratio - (double)cl->nudge_ms * (double)cl->smp->rate / 1000.0;
+                                au_loop_start_at(inst, t, c, off, fill, prev, inst->au_last_tick_off);
+                            } else {
+                                double pr = s - (double)inst->au_last_tick_off / fpt;
+                                double off = fill > 0 ? (pr * fpt - (double)cl->nudge_ms * 44.1) * fill
+                                                      : pr * fpt * ratio - (double)cl->nudge_ms * (double)cl->smp->rate / 1000.0;
+                                au_loop_start(inst, t, c, off, fill, prev);
                             }
-                            double off = fill > 0 ? (prf - (double)cl->nudge_ms * 44.1) * fill
-                                                  : prf * ratio - (double)cl->nudge_ms * (double)cl->smp->rate / 1000.0;
-                            au_loop_start(inst, t, c, off, fill, prev);
                         }
                     }
                 }
@@ -2602,7 +2671,7 @@ static int au_get_param(seq8_instance_t *inst, const char *key, char *out, int o
             /* (a REMIX piece carries its gate's release from the start: it
              * sounds until that release begins) */
             if (!v->active || !v->smp || (v->rel_len && !(v->rel == v->rel_len && v->rel_wait > 0))) continue;
-            AU_POS_RET("1 %u %d", (unsigned)(v->pos < 0 ? 0 : au_wrapf((uint32_t)au_vpos(v), v->we, v->wa)), v->mode_loop ? -1 : v->slice);
+            AU_POS_RET("1 %u %d", (unsigned)(v->pos < 0 ? 0 : au_vpos(v)), v->mode_loop ? -1 : v->slice);
         }
         if (at->w.on && at->w.live) {
             /* Warp has no voice: the frame under the clock, on the clip's map —
@@ -2618,10 +2687,8 @@ static int au_get_param(seq8_instance_t *inst, const char *key, char *out, int o
                 double ph = at->free_ph;
                 if (au_pp(cl)) ph = ph >= 0.5 ? 2.0 * ph - 1.0 : 2.0 * ph;   /* a ping-pong's: its pass */
                 double x = ph * (double)(re - rs);
-                uint32_t we, wa;
-                (void)au_free_wrap(cl, s, &we, &wa);
                 if (re > rs && x >= 0 && x < (double)(re - rs))
-                    AU_POS_RET("1 %u -1", au_wrapf(at->rnow ? re - 1 - (uint32_t)x : rs + (uint32_t)x, we, wa));
+                    AU_POS_RET("1 %u -1", at->rnow ? re - 1 - (uint32_t)x : rs + (uint32_t)x);
                 AU_POS_RET("0 0 -1");
             }
             if (s) {
