@@ -347,14 +347,14 @@ int main(void) {
     hx_set_param(h, "song_len", "0 48");
     link1(h, 48, 7, 2);
     take(h, 48, g_a, &g_an, -1, NULL, NULL);
-    hx_set_param(h, "song_split", "20");
+    hx_set_param(h, "song_split", "12");                 /* inside the clip's second pass: Iter 1:2 counts from the region's start */
     wait_jobs(h);
-    expect_sr(I, 0, 20, 0, "first half stays linked");
-    expect_sr(I, 20, 28, 1, "second half unique");
-    HX_ASSERT(SONG_RG_LINKED(ent(I, 1, 0)) && !SONG_RG_LINKED(ent(I, 1, 20)) && ent(I, 1, 20)->off == 0
-              && I->tracks[1].clips[CLIP_HID0 + ent(I, 1, 20)->row].length == 28,
+    expect_sr(I, 0, 12, 0, "first half stays linked");
+    expect_sr(I, 12, 36, 1, "second half unique");
+    HX_ASSERT(SONG_RG_LINKED(ent(I, 1, 0)) && !SONG_RG_LINKED(ent(I, 1, 12)) && ent(I, 1, 12)->off == 0
+              && I->tracks[1].clips[CLIP_HID0 + ent(I, 1, 12)->row].length == 36,
               "the second half is not a copy of its own span");
-    HX_ASSERT(!held(I) && song_track_rows(s, 1) == (1ull << ent(I, 1, 20)->row), "the stage's row was not let go");
+    HX_ASSERT(!held(I) && song_track_rows(s, 1) == (1ull << ent(I, 1, 12)->row), "the stage's row was not let go");
     take(h, 48, g_b, &g_bn, -1, NULL, NULL);
     same("a linked region split");
 
@@ -365,6 +365,7 @@ int main(void) {
     /* a SEQ ARP track and an Audio track in the region too */
     song_note(h, 5, 0, 0, 48);
     song_note(h, 5, 0, 1, 55);
+    for (int i = 0; i < I->tracks[5].clips[0].note_count; i++) I->tracks[5].clips[0].notes[i].gate = ST(15);   /* held: the arp is busy at the swap */
     hx_set_param(h, "t5_c0_pfx_set", "seq_arp_style 1");
     hx_set_param(h, "t6_convert_to_audio", "1");
     snprintf(I->au_store[6][0].name, sizeof I->au_store[6][0].name, "%s", "beat.wav");
@@ -649,6 +650,7 @@ int main(void) {
     song_note(h, 4, 2, 1, 52);
     I->tracks[4].clips[2].ticks_per_step = 96;           /* quarter-note steps */
     I->tracks[4].clips[2].length = 3;
+    hx_set_param(h, "t4_c2_pfx_set", "quantize 50");
     link1(h, 0, 4, 2);
     hx_set_param(h, "song_len", "0 10");                /* 10 steps: not a whole number of its steps */
     link1(h, 32, 7, 2);
@@ -673,6 +675,31 @@ int main(void) {
         for (int i = 0; i < n10; i++) a10[i] = g_a[i];
         repeats(a10, n10, g_b, g_bn, ST(10), "the coarse copy made twice as long");
     }
+
+    /* ================= a split off a coarse step (half-note clip and lane, cut on a beat) ================= */
+    hx_set_param(h, "song_clear", "");
+    I->tracks[4].clips[3].ticks_per_step = 192;
+    song_note(h, 4, 3, 0, 53);
+    song_note(h, 4, 3, 1, 54);
+    I->tracks[4].clips[3].length = 2;
+    hx_set_param(h, "t2_l6_note_add", "0 100 6");
+    hx_set_param(h, "t2_l6_note_add", "192 100 6");
+    {
+        clip_t *lc = &dl_rt(I->tracks[2].drum_clips[0], 6)->clip;
+        lc->ticks_per_step = 192; lc->length = 2;
+    }
+    link1(h, 0, 4, 3);
+    link1(h, 0, 2, 0);
+    hx_set_param(h, "song_len", "0 32");
+    link1(h, 32, 7, 2);
+    take(h, 32, g_a, &g_an, -1, NULL, NULL);
+    hx_set_param(h, "song_split", "4");                  /* a beat: half a step of the clip */
+    wait_jobs(h);
+    HX_ASSERT(s->job_err == SONG_JOB_OK, "the coarse split");
+    expect_sr(I, 4, 28, 1, "the coarse second half");
+    HX_ASSERT(ent(I, 4, 4)->off == 0 && ent(I, 2, 4)->off == 0, "a coarse half does not start at its copy's top");
+    take(h, 32, g_b, &g_bn, -1, NULL, NULL);
+    same("a split off a coarse step");
 
     /* ================= no row for a copy: said so, not SONG FULL ================= */
     hx_set_param(h, "song_clear", "");
