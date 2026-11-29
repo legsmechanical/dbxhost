@@ -796,9 +796,7 @@ static void au_sync_block(seq8_instance_t *inst, int t, int c, int32_t tick, dou
             if (U >= L || U < 0) continue;
             double T = au_wrap(U + rot, L);
             double d = au_wrap(T - start, L);
-            /* (a stretch ending at a seam — its loop's top, the end of a
-             * run — ends there: what lies on it is the next one's) */
-            if (d >= span || (w < nw - 1 && d >= span - 1e-6)) continue;
+            if (d >= span) continue;
             const double dd = d + wdb[w];
             for (k = m; k > 0 && pd[k - 1] > dd; k--) { pd[k] = pd[k - 1]; pj[k] = pj[k - 1]; pr[k] = pr[k - 1]; }
             pd[k] = dd; pj[k] = j; m++;
@@ -996,7 +994,9 @@ static void au_rmx_block(seq8_instance_t *inst, int t, int c, int32_t tick, doub
             double Td = (double)(b * AU_RMX_BAR + at->rmx_e[i].tick);
             if (Td >= L) continue;
             double d = au_wrap(Td - start, L);
-            if (d >= span || (w < nw - 1 && d >= span - 1e-6)) continue;   /* (au_sync_block: a seam) */
+            /* (a stretch ending at a seam — its loop's top, the end of a
+             * run — ends there: a piece on it is the next one's) */
+            if (d >= span || (w < nw - 1 && d >= span - 1e-6)) continue;
             int k;
             const double dd = d + wdb[w];
             for (k = m; k > 0 && pd[k - 1] > dd; k--) { pd[k] = pd[k - 1]; pe[k] = pe[k - 1]; pb[k] = pb[k - 1]; pc[k] = pc[k - 1]; }

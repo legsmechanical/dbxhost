@@ -1253,43 +1253,6 @@ static int song_au_same(seq8_instance_t *inst, int t, int a, int b) {
         && x->freerun == y->freerun && x->speed_pm == y->speed_pm && x->nudge_ms == y->nudge_ms
         && x->rot == y->rot && x->bpm10 == y->bpm10;
 }
-/* A Free voice of track t going on into song copy c at its counter `now`:
- * is it where the copy's Free would be there (au_free_copy_ph — what its
- * linked region would play, at this tempo and Speed)? `now` is the tick
- * being played (a region's edge, on it) or next (a swap, between blocks):
- * the voice, at the block's top, is behind where that tick puts it by up to
- * a tick (or a block). Warp's Free has no voice to look at: no. */
-static int song_au_free_here(seq8_instance_t *inst, int t, int oldc, int c, int32_t now) {
-    const au_clip_t *nc = au_slot(inst, t, c);
-    const au_sample_t *s = nc->smp;
-    const au_track_t *at = &inst->au_trk[t];
-    const seq8_track_t *tr = &inst->tracks[t];
-    uint32_t rs, re;
-    if (!s || nc->sync != AU_SYNC_PITCH) return 0;
-    au_free_range(nc, s, &rs, &re);
-    const double R = (double)re - (double)rs;
-    if (!(R > 0)) return 0;
-    for (int i = 0; i < AU_VOICES; i++) {
-        const au_voice_t *v = &at->v[i];
-        if (!v->active || v->clip != oldc || !v->loop || v->rel_len) continue;
-        const double bpm = tr->pfx.cached_bpm > 0 ? tr->pfx.cached_bpm : 120.0;
-        const double fpt = 44100.0 * 60.0 / (bpm * PPQN);
-        const double st = au_free_step(nc, s, at->cond);
-        const uint32_t L = song_au_len(tr, c);
-        const int64_t w = L ? (((int64_t)now % (int64_t)L) + L) % L : 0;
-        const double T = (double)au_seg_at(nc, (uint32_t)w, NULL) - (double)nc->fbase;
-        int pass = 0;
-        const double f = au_free_copy_ph(nc, s, rs, re, T, st * fpt, st * 44100.0, &pass);
-        const int rev = au_rev_pass(au_dir(nc), (uint32_t)pass);
-        const double want = rev ? (double)re - 1.0 - f * R : (double)rs + f * R;
-        if ((v->step < 0) != (rev != 0)) return 0;
-        double d = want - v->pos;
-        if (!au_pp(nc)) d = au_wrap(d + R * 0.5, R) - R * 0.5;     /* (round the loop's seam) */
-        if (rev) d = -d;
-        return d > -2.0 * st && d < ((fpt > 128.0 ? fpt : 128.0) + 2.0) * st;
-    }
-    return 0;
-}
 /* ...and does clip c at counter new_now carry straight on from clip oldc,
  * whose counter is old_now (one past the tick it just played)? */
 static int song_au_continues(seq8_instance_t *inst, int t, int oldc, int c, int32_t old_now, int32_t new_now) {
@@ -1299,14 +1262,10 @@ static int song_au_continues(seq8_instance_t *inst, int t, int oldc, int c, int3
     const uint32_t pass = at->pass_clip == (uint8_t)oldc ? at->pass : 0;
     const uint32_t a = song_au_at(inst, t, oldc, (int64_t)old_now - 1, pass, &lo, &so);
     const uint32_t b = song_au_at(inst, t, c, new_now, 0, &ln, &sn);
-    if (!(lo && lo == ln && so == sn && (a + 1) % lo == b)) return 0;
-    {   /* Free runs on its own clock, not the clip's: into a song copy it goes
-         * on only where it already is what the copy plays; else the copy
-         * starts it there, as a launch */
-        const au_clip_t *nc = au_slot(inst, t, c);
-        if (nc->freerun && au_org_on(nc)) return song_au_free_here(inst, t, oldc, c, new_now);
-    }
-    return 1;
+    /* (Free too: a copy's Free time runs from its linked region's entry, so
+     * carrying on there its voice is what the linked region plays on with —
+     * through a tempo change as well, which a fresh start would not be) */
+    return lo && lo == ln && so == sn && (a + 1) % lo == b;
 }
 /* Where track t is in its clip, in ticks from the loop's start (the Audio engine's tick). */
 static int32_t song_clip_tick(const seq8_track_t *tr) {
@@ -2148,13 +2107,8 @@ static void song_uq_relaunch(seq8_instance_t *inst, int t, int same_content) {
     track_launch_at(inst, t, c, el);
     nc->program = p; nc->bank_msb = bm; nc->bank_lsb = bl;
     if (same_content) song_uq_claims(inst, t, oldc, c, el, ntok);
-    if (same_content && tr->pad_mode == PAD_MODE_AUDIO) {         /* its sample plays on */
-        const au_clip_t *nc = au_slot(inst, t, c);
-        /* (a Free copy: only if its voice is where the copy's Free would be;
-         * else it starts there, as a launch) */
-        if (!(nc->freerun && au_org_on(nc)) || song_au_free_here(inst, t, oldc, c, song_clip_tick(tr)))
-            song_au_carry(inst, t, oldc, c, keep_lt, keep_fo, keep_now, song_clip_tick(tr));
-    }
+    if (same_content && tr->pad_mode == PAD_MODE_AUDIO)           /* its sample plays on (a Free one too: the copy plays what it was playing) */
+        song_au_carry(inst, t, oldc, c, keep_lt, keep_fo, keep_now, song_clip_tick(tr));
     s->cur[t] = (uint8_t)i;
     s->cur_row[t] = r->row;
     s->cur_lnk[t] = 0;

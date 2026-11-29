@@ -98,6 +98,7 @@ static void blk(hx_t *h) {
 }
 #define MAXB 6400
 static int16_t F[MAXB * 128], G[MAXB * 128];
+static int g_bpm_at = -1;                              /* take(): the tempo to 97 BPM at this block */
 /* play the song from 0 for `nb` blocks into out (mono: the left channel) */
 static void take(hx_t *h, int16_t *out, int nb, int at, const char *k, const char *v, int *swapped) {
     seq8_instance_t *I = (seq8_instance_t *)h->inst;
@@ -106,6 +107,7 @@ static void take(hx_t *h, int16_t *out, int nb, int at, const char *k, const cha
     if (swapped) *swapped = -1;
     for (int b = 0; b < nb; b++) {
         if (k && b == at) hx_set_param(h, k, v);
+        if (b == g_bpm_at) hx_set_param(h, "bpm", "97");
         blk(h);
         if (k && swapped && b >= at && *swapped < 0 && !I->song.uq.op) *swapped = b;
         if (k && b >= at && swapped && *swapped < 0) usleep(300);
@@ -1047,28 +1049,36 @@ int main(void) {
      * stopped, from just after the swap (Tape: the voice goes on where it
      * already is the copy's, else starts there) — never audio from outside
      * its span ---- */
-    for (int sp = 0; sp < 2; sp++) {
+    /* (sp 2: 150 %, the tempo changed early on — the voice is then not where
+     * the copy's Free would be, and the swap starts it there, as the copy's
+     * edge does made stopped; ph: the edit a block later each time, so the
+     * swap falls at every place between two ticks) */
+    for (int sp = 0; sp < 3; sp++) for (int ph = 0; ph < (sp == 2 ? 1 : 3); ph++) {
         for (int op = 0; op < 2; op++) {
             char m[200];
             g_mode = M_FREE;
             hx_t *h = rig();
-            hx_set_param(h, "t4_au_set_speed", sp ? "0 500" : "0 1500");
+            hx_set_param(h, "t4_au_set_speed", sp == 1 ? "0 500" : "0 1500");
             int swapped = -1;
-            const int NB = 4 * SPAN / 128, at = op ? 1900 : 700;
+            const int NB = 4 * SPAN / 128, at = (op ? 1900 : 700) + ph;
             const char *k = op ? "song_split" : "song_unique", *v = op ? "40" : "0";
             for (int run = 0; run < 2; run++) {
                 hx_set_param(h, "song_clear", "");
                 key(h, "song_link", "%d %d %d", 0, 4, 0); hx_set_param(h, "song_link_done", "");
                 hx_set_param(h, "song_len", "0 64");
+                hx_set_param(h, "bpm", "120");
+                g_bpm_at = sp == 2 ? 300 : -1;
                 if (!run) { hx_set_param(h, k, v); wait_jobs(h); take(h, F, NB, -1, NULL, NULL, NULL); }
                 else take(h, G, NB, at, k, v, &swapped);
+                g_bpm_at = -1;
             }
-            snprintf(m, sizeof m, "%s while Free plays at %s: no swap", op ? "Split" : "Make unique", sp ? "50%" : "150%");
+            static const char *const SPN[3] = { "150%", "50%", "150% after a tempo change" };
+            snprintf(m, sizeof m, "%s while Free plays at %s: no swap", op ? "Split" : "Make unique", SPN[sp]);
             HX_ASSERT(swapped > 0, m);
             for (int x = (swapped + 2) * 128 + 300; x < NB * 128; x++) {
                 if (G[x] != F[x] && (G[x] - F[x] > 1 || F[x] - G[x] > 1)) {
                     snprintf(m, sizeof m, "%s while Free plays at %s: frame %d is %d, %d made stopped (swap at block %d)",
-                             op ? "Split" : "Make unique", sp ? "50%" : "150%", x, G[x], F[x], swapped);
+                             op ? "Split" : "Make unique", SPN[sp], x, G[x], F[x], swapped);
                     HX_ASSERT(0, m);
                 }
             }
