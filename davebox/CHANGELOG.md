@@ -47,6 +47,10 @@ the section into a versioned heading at release time.
   clips?" as the Move does, and a Move instrument another track already plays is refused.
 
 ### Fixed
+- **Audio in unique song regions repeats only its own part**: a unique region on an Audio track
+  made longer, and each part of a split, an insert or an overwrite, now repeats only its own stretch
+  of the recording, as on every other track type, in every Sync mode. It used to run on into the
+  rest of the clip.
 - **Changing a track's type**: a track with many notes changes a little at a time, silent until
   it is done, so the audio no longer stutters; pressing [Play] while a change waits to start
   stops it (CAN NOT CONVERT / STOP PLAYBACK) instead of converting while playing; memory set

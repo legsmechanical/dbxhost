@@ -185,6 +185,13 @@ typedef struct {
     int16_t      nudge_ms;           /* Loop: the sample's start against the bar, -500..+500 ms */
     uint32_t     rot;                /* Loop: Offset — where in its audio the clip starts, ticks (taken mod
                                       * the clip's length where it plays); saved as `of` */
+    /* A unique song copy's ORIGIN: its tick u plays what its source's tick
+     * org + u plays — its source's pass `olen` ticks long (so Offset, Dir's
+     * passes, the REMIX's bar lines and Start's loop start `ols` are the
+     * source's), its own loop the span it was copied for, so made longer it
+     * repeats only that. olen 0: none (a Session clip: its own tick). Saved
+     * as og / ol / ob, only when set. */
+    uint32_t     org, olen, ols;
     uint8_t      jmpq;               /* retired (jump quantize): as `jump` */
     uint8_t      sync;               /* Loop: AU_SYNC_* */
     uint16_t     bpm10;              /* the sample's own Tempo x10 (AU_BPM10_*); 0 = not known yet (guessed when it loads) */
@@ -318,12 +325,22 @@ typedef struct {
     double   drift;          /* output frames the frame heard is ahead of the clock */
     uint32_t waited;         /* output frames since the last anchor, while waiting (the diag: `warp`) */
     uint32_t last_wait;      /* ...the last anchor's whole wait, once it played */
+    /* A clock that changes clip without a new anchor (a song region's edge
+     * or a unique swap onto a copy playing the same audio: au_warp_carry):
+     * the stretcher's ticks are the clock's plus vsh, ur the clock unwrapped
+     * since; each such change a new domain (dgen), the frames already made in
+     * the last one (rb_dgen) read back through the clock's place before and
+     * after (rb_old in rb_Lold, rb_new) */
+    double   ur, vsh, rb_old, rb_new, rb_Lold;
+    uint32_t dgen, rb_dgen;
 } au_warp_trk_t;
 
 typedef struct {
     au_voice_t v[AU_VOICES];
     au_warp_trk_t w;
     int32_t    last_tick;    /* Loop: the clip position last block (wrap = restart) */
+    double     last_s;       /* Loop: the sample tick (its pass) the loop voice was at, last decided:
+                              * a song copy's restart is a jump from it (carried across an edge) */
     uint8_t    loop_clip;    /* Loop: the clip the loop voice belongs to */
     uint8_t    sync_on;      /* Tempo Vintage: its pieces are playing */
     uint8_t    sync_live;    /* ...and the transport's first tick has played (a window before it means nothing) */

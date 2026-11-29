@@ -261,6 +261,26 @@ static inline int au_rev0(const au_clip_t *cl) { return au_rev_pass(au_dir(cl), 
 /* a cycle of clip ticks in pass-length L: a ping-pong's is both passes */
 static inline int au_rev_cyc(int d, double T, double L) { return au_rev_pass(d, T >= L ? 1u : 0u); }
 static inline unsigned au_bpm10(const au_clip_t *cl) { return (cl->ov & AU_OV_BPM) ? cl->ov_bpm10 : cl->bpm10; }
+/* A unique copy's origin (au_clip_t org / olen / ols): the players take its
+ * tick through it — the source's cycle tick it plays, the source's pass the
+ * length their Offset, Dir and REMIX go by. */
+static inline int au_org_on(const au_clip_t *cl) { return cl->olen > 0; }
+static inline uint32_t au_org_cyc(const au_clip_t *cl) { return au_pp(cl) ? 2u * cl->olen : cl->olen; }
+/* the source's cycle tick a copy's counter `u` (one past the tick played)
+ * says was played: at 0, the tick before its span's start — unless its own
+ * loop has just come round (`round`), when it is the span's last */
+static inline uint32_t au_org_played(const au_clip_t *cl, int64_t u, uint32_t Lraw, int round);
+/* copy tick u (wrapped into its own loop Lraw) -> the source's cycle tick */
+static inline uint32_t au_org_map(const au_clip_t *cl, int64_t u, uint32_t Lraw) {
+    const int64_t cyc = au_org_cyc(cl);
+    const int64_t w = Lraw ? ((u % (int64_t)Lraw) + Lraw) % Lraw : (u < 0 ? 0 : u);
+    return cyc ? (uint32_t)(((int64_t)cl->org + w) % cyc) : (uint32_t)w;
+}
+static inline uint32_t au_org_played(const au_clip_t *cl, int64_t u, uint32_t Lraw, int round) {
+    const int64_t cyc = au_org_cyc(cl);
+    if (u > 0 || round || !cyc) return au_org_map(cl, u - 1, Lraw);
+    return (uint32_t)(((int64_t)cl->org + cyc - 1) % cyc);
+}
 /* Chop k's sound as it plays: its own, with ALL SLICES' lanes over it (ovs). */
 static inline void au_sl_eff(const au_clip_t *cl, int k, au_slice_t *o) {
     *o = cl->sl[k];
@@ -1414,12 +1434,22 @@ typedef struct {
     uint32_t           anchor_gen;
     uint32_t           rmx_gen;       /* REMIX: the events it reads through (rmx_pub), 0 = none */
     uint8_t            dir, run;      /* Dir (AU_DIR_*): each pass's direction */
+    double             org, ocy;      /* a song copy's origin: L is then its own loop, laid on its
+                                       * source's cycle (ocy ticks, Lp its pass) from org; ocy 0 = none */
+    double             vsh;           /* the stretcher's ticks less vsh are the clock's (au_warp_carry) */
+    double             cend;          /* a copy whose region ends where its loop comes round: from this
+                                       * stretcher tick on its source plays on (what the next region carries
+                                       * on with) instead of coming round; 0 = none */
+    uint32_t           dgen;          /* the clock's domain (bumped by au_warp_carry) */
 } au_warp_cmd_t;
 
 typedef struct {
     au_warp_cmd_t cmd;                         /* audio thread -> stretcher */
     float         l[AU_WARP_RING], r[AU_WARP_RING];
-    float         tag[AU_WARP_RING];           /* the clip tick each frame sounds (-1: none) */
+    double        tag[AU_WARP_RING];           /* the clip tick each frame sounds (-1: none) — a double: the
+                                                * drift read from it trims the speed, and a float's step at a
+                                                * long copy's ticks (1/8192 of one) moved the frames heard */
+    uint32_t      dg[AU_WARP_RING];            /* ...in which domain of the clock (cmd.dgen) */
     uint32_t      gen[AU_WARP_RING];           /* the anchor it was rendered for */
     uint32_t      head, tail;                  /* stretcher / audio thread */
     uint32_t      read_pos;                    /* the sample frame Bungee reads now (the streamer's watch) */
@@ -1430,7 +1460,7 @@ typedef struct {
     double        rpt;                         /* input frames per tick on the current map */
     double        vend;                        /* the unwrapped tick the ring ends at */
     double        rpos;                        /* the input position of the last reset */
-    float         tnext;                       /* the tag the next frame carries on with (-1: none) */
+    double        tnext;                       /* the tag the next frame carries on with (-1: none) */
     uint8_t       carry;                       /* that reset kept time (a map change): tags carry on */
     uint8_t       fresh;                       /* no chunk of the new stream seen since the reset */
     uint32_t      gstart;                      /* the ring index the current anchor's frames start at */
@@ -1484,7 +1514,8 @@ static int au_warp_nocache = 0;                /* tests: fetch every grain's who
 #define AU_WCL(d, s, f) __atomic_load(&(s)->f, &(d)->f, __ATOMIC_RELAXED)
 #define AU_WARP_FIELDS(OP, d, s) \
     OP(d, s, smp); OP(d, s, rs); OP(d, s, re); OP(d, s, P); OP(d, s, L); OP(d, s, fpt); OP(d, s, nud); \
-    OP(d, s, rot); OP(d, s, pitch); OP(d, s, drift); OP(d, s, anchor_tick); OP(d, s, anchor_gen); OP(d, s, rmx_gen); OP(d, s, Lp); OP(d, s, dir); OP(d, s, run)
+    OP(d, s, rot); OP(d, s, pitch); OP(d, s, drift); OP(d, s, anchor_tick); OP(d, s, anchor_gen); OP(d, s, rmx_gen); OP(d, s, Lp); OP(d, s, dir); OP(d, s, run); \
+    OP(d, s, org); OP(d, s, ocy); OP(d, s, vsh); OP(d, s, cend); OP(d, s, dgen)
 static void au_warp_cmd_write(au_warp_t *W, const au_warp_cmd_t *c) {
     uint32_t q = W->cmd.seq;
     __atomic_store_n(&W->cmd.seq, q + 1, __ATOMIC_RELAXED);
@@ -1526,7 +1557,18 @@ static int au_warp_cmd_read(au_warp_t *W, au_warp_cmd_t *c) {
 /* the map: what the stretcher reads, and how fast */
 static int au_warp_map_same(const au_warp_cmd_t *a, const au_warp_cmd_t *b) {
     return a->smp == b->smp && a->rs == b->rs && a->re == b->re && a->P == b->P && a->L == b->L &&
-           a->nud == b->nud && a->rot == b->rot && a->Lp == b->Lp && a->dir == b->dir && a->rmx_gen == b->rmx_gen;
+           a->nud == b->nud && a->rot == b->rot && a->Lp == b->Lp && a->dir == b->dir && a->rmx_gen == b->rmx_gen &&
+           a->org == b->org && a->ocy == b->ocy && a->vsh == b->vsh && a->cend == b->cend && a->dgen == b->dgen;
+}
+/* ...the same but for where the clock is (vsh, L, the origin) after a
+ * hand-over the audio thread vouches plays on unchanged (dgen), or for where
+ * a copy's region hands over (cend, recomputed each block): taken without a
+ * restart, the frames so far kept */
+static int au_warp_map_carries(const au_warp_cmd_t *a, const au_warp_cmd_t *b) {
+    if (!(a->smp == b->smp && a->rs == b->rs && a->re == b->re && a->P == b->P && a->nud == b->nud
+          && a->rot == b->rot && a->Lp == b->Lp && a->dir == b->dir && a->rmx_gen == b->rmx_gen)) return 0;
+    if (a->dgen != b->dgen) return 1;
+    return a->L == b->L && a->org == b->org && a->ocy == b->ocy && a->vsh == b->vsh;
 }
 static double au_warp_speed(const au_warp_t *W) {
     const au_warp_cmd_t *c = &W->cur;
@@ -1629,9 +1671,24 @@ static double au_warp_src(const au_warp_t *W, double ct, double *g) {
 /* virtual position v -> how far into Start..End it reads, forwards (-1:
  * nowhere), and whether that pass plays it backwards: the cycle is one pass,
  * or a ping-pong's two, each read as the clip's own length */
+/* The cycle tick clock tick x (0..L) reads: as is, or a song copy's through
+ * its origin onto its source's cycle */
+static inline double au_warp_cyc(const au_warp_cmd_t *c, double x) {
+    return c->ocy > 0 ? au_wrap(c->org + x, c->ocy) : x;
+}
+/* the clock's tick (its tag) at stretcher tick vt (unwrapped) */
+static inline double au_warp_tagt(const au_warp_cmd_t *c, double vt) {
+    return au_wrap(vt - c->vsh, c->L);
+}
+/* ...and the cycle tick it reads: past a copy's hand-over (cend), its source
+ * playing on */
+static inline double au_warp_cyct(const au_warp_cmd_t *c, double vt) {
+    if (c->cend > 0 && c->ocy > 0 && vt >= c->cend) return au_wrap(c->org + c->L + (vt - c->cend), c->ocy);
+    return au_warp_cyc(c, au_warp_tagt(c, vt));
+}
 static double au_warp_pos(const au_warp_t *W, double v, double *g, int *rev) {
     const au_warp_cmd_t *c = &W->cur;
-    double Lp = c->Lp > 0 ? c->Lp : c->L, cy = au_wrap(v / W->rpt, c->L), ct;
+    double Lp = c->Lp > 0 ? c->Lp : c->L, cy = au_warp_cyct(c, v / W->rpt), ct;
     *rev = au_rev_cyc(c->dir, cy, Lp);
     if (cy >= Lp) cy -= Lp;
     ct = au_warp_src(W, cy, g);
@@ -1687,14 +1744,15 @@ static int au_warp_bypass(au_warper_t *X, au_warp_t *W) {
         uint32_t s = (h + (uint32_t)i) & (AU_WARP_RING - 1);
         double v = W->bpos + sp * i;
         au_warp_frame(X, W, v, &W->l[s], &W->r[s]);
-        W->tag[s] = (float)au_wrap(v / W->rpt, c->L);
+        W->tag[s] = au_warp_tagt(c, v / W->rpt);
         W->gen[s] = c->anchor_gen;
+        W->dg[s] = c->dgen;
     }
     au_warp_watch_at(W, W->bpos);
     W->bpos += sp * AU_WARP_BYP_CHUNK;
-    if (W->bpos > AU_WARP_FAR) W->bpos = au_wrap(W->bpos / W->rpt, c->L) * W->rpt;   /* the map wraps: no seam */
+    if (W->bpos > AU_WARP_FAR && !(c->cend > 0)) W->bpos = (au_warp_tagt(c, W->bpos / W->rpt) + c->vsh) * W->rpt;   /* the map wraps: no seam */
     W->vend = W->bpos / W->rpt;
-    W->tnext = (float)au_wrap(W->vend, c->L);
+    W->tnext = au_warp_tagt(c, W->vend);
     __atomic_store_n(&W->head, h + AU_WARP_BYP_CHUNK, __ATOMIC_RELEASE);
     return AU_WARP_BYP_CHUNK;
 }
@@ -1769,19 +1827,20 @@ static int au_warp_grain(au_warper_t *X, au_warp_t *W) {
         }
         W->l[s] = l;
         W->r[s] = r;
-        if (ok) W->tag[s] = (float)au_wrap(v / W->rpt, c->L);
-        else if (W->carry && W->tnext >= 0) W->tag[s] = (float)au_wrap(W->tnext + (double)i / c->fpt, c->L);
-        else W->tag[s] = -1.f;
+        if (ok) W->tag[s] = au_warp_tagt(c, v / W->rpt);
+        else if (W->carry && W->tnext >= 0) W->tag[s] = au_wrap(W->tnext + (double)i / c->fpt, c->L);
+        else W->tag[s] = -1.0;
         W->gen[s] = c->anchor_gen;
+        W->dg[s] = c->dgen;
         j++;
     }
     if (ok) {
         W->vend = p1 / W->rpt;
-        W->tnext = (float)au_wrap(W->vend, c->L);
+        W->tnext = au_warp_tagt(c, W->vend);
         W->carry = 0;
         if (W->to_byp) { W->to_byp = 0; W->byp = 1; W->bpos = p1; }
     } else if (n > 0 && W->carry && W->tnext >= 0) {
-        W->tnext = (float)au_wrap(W->tnext + (double)n / c->fpt, c->L);
+        W->tnext = au_wrap(W->tnext + (double)n / c->fpt, c->L);
     }
     __atomic_store_n(&W->head, h + (uint32_t)j, __ATOMIC_RELEASE);
     return j;
@@ -1798,7 +1857,7 @@ static void au_warp_reset(au_warp_t *W, double vt, int carry) {
     W->fresh = 1;
     W->byp = W->to_byp = W->bstart_on = 0;
     W->ib_ok = 0;
-    if (!carry) { W->tnext = -1.f; W->gstart = W->head; }
+    if (!carry) { W->tnext = -1.0; W->gstart = W->head; }
     au_st_reset(W->st, W->rpos, au_warp_speed(W), c->pitch);
 }
 
@@ -1811,7 +1870,7 @@ static void au_warp_byp_start(au_warp_t *W, double vt, int carry) {
     W->byp = 1;
     W->to_byp = W->bstart_on = 0;
     W->ib_ok = 0;
-    W->tnext = (float)au_wrap(vt, c->L);
+    W->tnext = au_warp_tagt(c, vt);
     if (!carry) W->gstart = W->head;
 }
 
@@ -1860,17 +1919,23 @@ static int au_warp_track(au_warper_t *X, au_warp_t *W) {
         W->rpt = (double)(c.re - c.rs) / c.P;
         if (au_warp_native(W)) au_warp_byp_start(W, c.anchor_tick, 0);
         else au_warp_reset(W, c.anchor_tick, 0);
-    } else if (!au_warp_map_same(&W->cur, &c) || (!W->byp && W->vend * W->rpt > AU_WARP_FAR)) {
+    } else if ((!au_warp_map_same(&W->cur, &c) && !au_warp_map_carries(&W->cur, &c))
+               || (!W->byp && W->vend * W->rpt > AU_WARP_FAR)) {
         /* the map changed (or hours have run): restart where the ring ends
          * (Bungee blends the two streams; the bypass needs no blend) */
         double vt = W->vend;
-        if (vt * W->rpt > AU_WARP_FAR) vt = au_wrap(vt, c.L);
+        if (vt * W->rpt > AU_WARP_FAR) vt = au_warp_tagt(&c, vt) + c.vsh;
         W->cur = c;
         W->rpt = (double)(c.re - c.rs) / c.P;
         if (au_warp_native(W)) au_warp_byp_start(W, vt, 1);
         else au_warp_reset(W, vt, 1);
     } else {
+        /* (a hand-over that plays on — au_warp_carry — or a copy's hand-over
+         * point moved: the next grain reads through the new map, nothing
+         * restarted) */
+        const int moved = !au_warp_map_same(&W->cur, &c);
         W->cur = c;                     /* tempo, pitch, the drift: the next grain takes them */
+        if (moved && W->tnext >= 0) W->tnext = au_warp_tagt(&c, W->vend);
         double dr = c.drift < 0 ? -c.drift : c.drift;
         double spb = W->rpt * 44100.0 / ((double)c.smp->rate * c.fpt), dsp = spb - W->sp_base;
         /* the drift the audio thread reads is of frames rendered ~AU_WARP_AHEAD
@@ -2916,7 +2981,8 @@ static void au_range(const au_clip_t *cl, const au_sample_t *s, uint32_t *rs, ui
     } else {
         const clip_t *lc = au_lclip(cl);
         double tps = lc && lc->ticks_per_step ? lc->ticks_per_step : TICKS_PER_STEP;
-        a += (lc ? (double)lc->loop_start * tps : 0) * fpt;
+        /* (a copy with an origin: its source's loop start) */
+        a += (au_org_on(cl) ? (double)cl->ols : lc ? (double)lc->loop_start * tps : 0) * fpt;
         e = cl->rend && cl->rend < s->frames ? (double)cl->rend : (double)s->frames;
     }
     if (a > (double)s->frames) a = (double)s->frames;
@@ -2957,7 +3023,8 @@ static double au_free_step(const au_clip_t *cl, const au_sample_t *s, int cond) 
 static double au_free_ph0(const au_clip_t *cl, const au_sample_t *s, uint32_t rs, uint32_t re, uint32_t L, double fps) {
     double R = (double)re - (double)rs, off = 0;
     if (!s || !(R > 0)) return 0;
-    if (cl->rot && L) off = (double)(cl->rot % L) * au_fpt_s(cl, s);
+    if (au_org_on(cl)) off = (double)(((uint64_t)cl->rot + cl->org) % cl->olen) * au_fpt_s(cl, s);   /* (its source's place) */
+    else if (cl->rot && L) off = (double)(cl->rot % L) * au_fpt_s(cl, s);
     off -= (double)cl->nudge_ms * fps / 1000.0;
     return au_wrap(off / R, 1.0);
 }
@@ -3570,7 +3637,7 @@ static int au_slice_default(const au_slice_t *sl) {
 static int au_clip_default(const au_clip_t *cl) {
     return !cl->name[0] && !cl->rstart && !cl->pitch && !cl->detune && !cl->gain_db && !cl->dir &&
            !cl->nudge_ms && !cl->sync && !cl->bpm10 && !cl->rot && !cl->shot && !cl->rend && !cl->rspan &&
-           !cl->freerun && !cl->speed_pm;
+           !cl->freerun && !cl->speed_pm && !cl->olen;
 }
 
 static void au_put_name(FILE *fp, const char *name, size_t cap) {
@@ -3605,6 +3672,7 @@ static void au_save_state(void *vinst, FILE *fp) {
                 if (cl->rspan) fprintf(fp, " sp=%u", (unsigned)cl->rspan); /* Bars, ticks (likewise) */
                 if (cl->freerun) fputs(" fr=1", fp);                        /* Free (likewise) */
                 if (cl->speed_pm) fprintf(fp, " spd=%u", (unsigned)cl->speed_pm);   /* Free's Speed, per mille */
+                if (cl->olen) fprintf(fp, " og=%u ol=%u ob=%u", (unsigned)cl->org, (unsigned)cl->olen, (unsigned)cl->ols);   /* a song copy's origin */
                 au_put_name(fp, cl->name, sizeof cl->name);
                 fputc('"', fp);
             }
@@ -3782,6 +3850,10 @@ static void au_load_state(void *vinst, const char *buf) {
                 cl->freerun = (uint8_t)(au_kv(kv, n, "fr", 0) ? 1 : 0);   /* with Loop or Shot */
                 l = (int)au_kv(kv, n, "spd", 0);
                 cl->speed_pm = (uint16_t)(l && l != 1000 ? clamp_i(l, AU_SPEED_MIN, AU_SPEED_MAX) : 0);
+                /* a song copy's origin (none in an older file: 0, its own tick) */
+                cl->olen = (uint32_t)clamp_i((int)au_kv(kv, n, "ol", 0), 0, INT32_MAX);
+                cl->org = cl->olen ? (uint32_t)clamp_i((int)au_kv(kv, n, "og", 0), 0, INT32_MAX) % (2u * cl->olen) : 0;
+                cl->ols = cl->olen ? (uint32_t)clamp_i((int)au_kv(kv, n, "ob", 0), 0, INT32_MAX) : 0;
                 sy = au_kv(kv, n, "sy", AU_SYNC_WARP);
                 cl->sync = (uint8_t)(sy >= 0 && sy <= AU_SYNC_MAX ? sy : AU_SYNC_WARP);
                 l = (int)au_kv(kv, n, "bpm", 0);
