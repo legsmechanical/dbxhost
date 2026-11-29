@@ -351,6 +351,9 @@ step('⭐⭐ conversion waits: one per track with its own timeout, given back wh
     tick(4);
     assert(S.pendingTrackConvert && S.trackPadMode[5] === 0 && writes(/^t5_convert_to_drum/).length === 1,
            'a running conversion was not waited for: ' + JSON.stringify(writes(/^t5_/)));
+    S.convWait[5].ms -= 9000;                        /* running: no timeout, it finishes on its own */
+    tick(2);
+    assert(S.pendingTrackConvert && !writes(/^t5_convert_cancel/).length, 'a running conversion given up on a timeout');
     rig.dsp.t5_convert_ready = '1';
     rig.dsp.t5_pad_mode = '1';                       /* (the engine done: a drum track) */
     tick(2);

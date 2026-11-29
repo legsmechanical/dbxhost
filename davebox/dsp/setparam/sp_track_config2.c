@@ -156,8 +156,7 @@ static int sp_track_config2(sp_ctx_t *cx) {
         if (inst->cv[tidx].kind && inst->cv[tidx].kind != k) conv_release(inst, tidx);
         inst->cv[tidx].kind = (uint8_t)k;
         inst->cv[tidx].defer = 0;
-        inst->cv[tidx].state = (int8_t)(k ? conv_ready(inst, tidx, k, 2) : 1);
-        if (inst->cv[tidx].state < 0) conv_release(inst, tidx);
+        inst->cv[tidx].state = (int8_t)(k ? conv_ready(inst, tidx, k, 2) : 1);   /* (asked anew: never -1 here) */
         return 1;
     }
     /* tN_convert_cancel: the UI gave up on a conversion it asked ahead for
@@ -204,8 +203,7 @@ static int sp_track_config2(sp_ctx_t *cx) {
             inst->cv[tidx].defer = (uint8_t)(r == 0);
             inst->cv[tidx].state = (int8_t)r;
             snprintf(inst->cv[tidx].val, sizeof inst->cv[tidx].val, "%s", val);
-            if (r < 0) conv_release(inst, tidx);
-            if (r <= 0) return 1;
+            if (r <= 0) return 1;   /* (asked anew: 0, never -1; a refusal comes from conv_step) */
             conv_go(inst, tidx);
             return 1;
         }
