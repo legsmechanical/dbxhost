@@ -298,7 +298,7 @@ int main(void) {
      * track 3 is converted (its copy built first, then track 7's): queued,
      * its copy under way, its copy built but not yet swapped in (convert_to,
      * pad_mode, a drum-lane write); and another track converted: no matter */
-    for (int when = 0; when < 6; when++) {
+    for (int when = 0; when < 7; when++) {
         hx_set_param(h, "song_clear", "");
         if (!when) song_note(h, 7, 0, 0, 41);
         if (!notes_in(&I->tracks[3].clips[0])) song_note(h, 3, 0, 2, 90);   /* (a pad_mode flip kept no lanes) */
@@ -315,13 +315,14 @@ int main(void) {
         if (when < 3) hx_set_param(h, "t3_convert_to_drum", "1");
         else if (when == 3) hx_set_param(h, "t3_pad_mode", "1");
         else if (when == 4) hx_set_param(h, "t3_l0_note_add", "0 100 6");
-        else hx_set_param(h, "t5_convert_to_drum", "1");
+        else if (when == 5) hx_set_param(h, "t5_convert_to_drum", "1");
+        else hx_set_param(h, "t3_convert_to_melodic", "1");   /* already melodic: no change, the edit goes on */
         const int conv = when < 5 ? 3 : 5;
-        HX_ASSERT(I->tracks[conv].pad_mode == PAD_MODE_DRUM, "the conversion waited for the build");
+        HX_ASSERT(when == 6 || I->tracks[conv].pad_mode == PAD_MODE_DRUM, "the conversion waited for the build");
         wait_jobs(h);
         {
             char m[96];
-            const int want = when < 5 ? SONG_JOB_MOVED : SONG_JOB_OK;
+            const int want = when < 5 ? SONG_JOB_MOVED : SONG_JOB_OK;   /* (another track, or no change: OK) */
             snprintf(m, sizeof m, "case %d: %u answers, err %d (want %d)", when, s->job_seq - seq, s->job_err, want);
             HX_ASSERT(s->job_seq == seq + 1 && s->job_err == want, m);
         }
@@ -338,7 +339,7 @@ int main(void) {
                       "Make unique after the conversion");
         } else
             HX_ASSERT(s->sr[sr_at(I, 0)].flags & SONG_SR_UNIQUE, "another track's conversion stopped the edit");
-        hx_set_param(h, when < 5 ? "t3_convert_to_melodic" : "t5_convert_to_melodic", "1");
+        if (when < 6) hx_set_param(h, when < 5 ? "t3_convert_to_melodic" : "t5_convert_to_melodic", "1");
     }
 
     hx_destroy(h);
