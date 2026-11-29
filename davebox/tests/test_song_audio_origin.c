@@ -796,8 +796,8 @@ int main(void) {
      * there, frame for frame against before is the test. ---- */
     g_smp = "ramp8.wav";
     for (g_mode = 0; g_mode < M_N; g_mode++) {
-        for (int op = 0; op < 3; op++) {                           /* split at 24, insert at 8, overwrite [8,16) */
-            static const char *const OPN[3] = { "a split", "an insert", "an overwrite" };
+        for (int op = 0; op < 4; op++) {                           /* split at 24, insert at 8, overwrite [8,16), split at 24 and 40 */
+            static const char *const OPN[4] = { "a split", "an insert", "an overwrite", "a split of a split" };
             char m[200];
             hx_t *h = rig();
             seq8_instance_t *I = (seq8_instance_t *)h->inst;
@@ -809,7 +809,10 @@ int main(void) {
             const int NB = 4 * SPAN / 128;
             take(h, F, NB, -1, NULL, NULL, NULL);
             if (op == 0) hx_set_param(h, "song_split", "24");
-            else if (op == 1) hx_set_param(h, "song_ins", "-1 8 8");
+            else if (op == 3) {                                    /* (the second part's span crosses its runs) */
+                hx_set_param(h, "song_split", "24"); wait_jobs(h);
+                hx_set_param(h, "song_split", "40");
+            } else if (op == 1) hx_set_param(h, "song_ins", "-1 8 8");
             else {
                 key(h, "song_link", "%d %d %d", 64, 4, 0); hx_set_param(h, "song_link_done", "");
                 hx_set_param(h, "song_len", "64 8");
@@ -976,6 +979,41 @@ int main(void) {
         for (int x = 0; x < NB * 128; x++)
             if (F[x] != G[x]) {
                 snprintf(m, sizeof m, "at 97 BPM (%s): a split copy's frame %d is %d, %d linked", MNAME[g_mode], x, G[x], F[x]);
+                HX_ASSERT(0, m);
+            }
+    }
+
+    /* ---- A linked region entered part way into its clip (the right part
+     * of an insert), made unique: the copy starts where that region did ---- */
+    g_smp = "ramp8.wav";
+    for (g_mode = 0; g_mode < M_N; g_mode++) {
+        char m[200];
+        const int NB = 3 * SPAN / 128;
+        for (int v = 0; v < 2; v++) {
+            hx_t *h = rig();
+            seq8_instance_t *I = (seq8_instance_t *)h->inst;
+            key(h, "song_link", "%d %d %d", 0, 4, 0); hx_set_param(h, "song_link_done", "");
+            hx_set_param(h, "song_len", "0 32");
+            hx_set_param(h, "song_ins", "-1 8 8");
+            wait_jobs(h);
+            const song_rg_t *r = rg_at(I, 16);
+            snprintf(m, sizeof m, "setup (%s): the insert's right part (off %u)", MNAME[g_mode], r ? r->off : 0);
+            HX_ASSERT(r && SONG_RG_LINKED(r) && r->off == 8, m);
+            if (v) {
+                hx_set_param(h, "song_unique", "16"); wait_jobs(h);
+                r = rg_at(I, 16);
+                HX_ASSERT(r && !SONG_RG_LINKED(r), "setup: not made unique");
+            }
+            take(h, v ? G : F, NB, -1, NULL, NULL, NULL);
+            hx_destroy(h);
+        }
+        /* (as it is launched, the linked clip's voice starts at the block's
+         * top from before its tick — a copy's on its tick's frame, never
+         * from before its span: those frames, and Warp's anchor, are not
+         * compared) */
+        for (int x = 0; x < NB * 128; x++)
+            if ((x < 16 * 5512 || x >= 16 * 5512 + (g_mode == M_WARP ? 12000 : 400)) && !same_at(F, G, x, NB * 128)) {
+                snprintf(m, sizeof m, "a region entered part way, made unique (%s): frame %d is %d, %d linked", MNAME[g_mode], x, G[x], F[x]);
                 HX_ASSERT(0, m);
             }
     }
