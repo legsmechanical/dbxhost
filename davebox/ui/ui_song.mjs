@@ -23,11 +23,20 @@
  *
  * Editing a region: hold a step inside it past the tap/hold threshold (Track
  * View's, STEP_HOLD_MS) with nothing else pressed and its menu comes up (jog
- * to choose, click to do it): Insert... opens a length on the jog in steps of
- * the zoom, Delete removes it. Hold a region's step + tap another step: the
- * region now ends where that step ends (never into the next region). Delete +
- * a step in a region deletes it; with a region after it, a prompt asks whether
- * to close the gap (everything after moves left) or leave it.
+ * to choose, click to do it): Split here (the second half unique), Insert...
+ * opens a length on the jog in steps of the zoom, Delete removes it, Make
+ * unique (a linked region: every track a copy of its own). Hold a region's
+ * step + tap another step: the region now ends where that step ends (never
+ * into the next region). Delete + a step in a region deletes it; with a region
+ * after it, a prompt asks whether to close the gap (everything after moves
+ * left) or leave it.
+ *
+ * Copy, as everywhere in dAVEBOx: hold Copy, tap a region's step (with Shift:
+ * cut), then — Copy still held — tap the step to paste at. Where the paste
+ * would land on or run into a region a prompt asks: Overwrite (the paste
+ * replaces what is there) or Extend (everything from there moves right).
+ * A cut region moves: its source goes, the gap left. A clip tapped into a
+ * unique region becomes that track's copy; the region stays unique.
  *
  * The store is the DSP's; S.song is its mirror (song_digest + song_sr).
  * Positions here, as on the wire, are song steps (16 to a bar).
@@ -40,7 +49,7 @@ import { Blue, DarkBlue, White, DarkGrey, MoveLeft, MoveRight, MoveUp, MoveDown,
     from '/data/UserData/schwung/shared/constants.mjs';
 import { setLED, decodeDelta } from '/data/UserData/schwung/shared/input_filter.mjs';
 import { nowMs } from './ui_clock.mjs';
-import { showActionPopup } from './ui_persistence.mjs';
+import { showActionPopup, showActionPopupFor } from './ui_persistence.mjs';
 import { forceRedraw, invalidateLEDCache } from './ui_leds.mjs';
 import { trackClipHasContent } from './ui_scene.mjs';
 import { drawKitHeader, drawKitHeaderParamPages, drawKitList, drawKitPrompt, drawKitHintRow, kitHudTap, MV_FOOTER_Y }
@@ -66,7 +75,13 @@ const ZOOM_UNITS = { 4: '1/4-NOTE', 8: '1/2-BAR', 16: '1-BAR', 32: '2-BAR', 64: 
  * before the write landed, and would put the old song back for a frame. */
 const SONG_ECHO_MS = 250;
 const JOB_REASONS = { 1: 'SONG FULL', 2: 'SONG FULL', 3: 'TOO MANY AT ONCE', 4: 'CLIP IS EMPTY',
-                      8: 'REGION IS UNIQUE' };
+                      8: 'REGION IS UNIQUE', 9: 'REGION CHANGED' };
+const JOB_UFULL = 10;                    /* the engine's SONG_JOB_UFULL: 64 unique regions */
+const SONG_FULL_MS = 2500;
+/* The capacity card: unique regions are 64 at most. */
+export function songFullCard() {
+    showActionPopupFor(SONG_FULL_MS, 'SONG FULL', '64 UNIQUE REGIONS', 'COMBINE OR DELETE ONE');
+}
 
 /* ---- the mirror ---------------------------------------------------------- */
 
@@ -94,6 +109,14 @@ export function parseSongRegions(txt) {
         out.push({ id: v[0], start: v[1], len: v[2], flags: v[3], tracks: v[4], slot });
     }
     return out.length === n ? out : null;
+}
+
+/* Does track t hold copies in a unique region? Its type is not converted
+ * then (the engine refuses too). Read from the engine, not the mirror: the
+ * mirror is filled only in the song world. Tick context (a get_param). */
+export function songTrackUnique(t) {
+    const sr = parseSongRegions(host_module_get_param('song_sr') || '');
+    return !!sr && sr.some((w) => (w.flags & (SR_UNIQUE | SR_BAKED)) && ((w.tracks >> t) & 1));
 }
 
 /* One poll: `get` answers a key. A failed read keeps the mirror and retries. */
@@ -140,7 +163,8 @@ function readJobs(jobs, err, seq) {
     if (err) {
         /* a refused edit says which; either way the song is read again (the
          * screen showed the write as done) */
-        showActionPopup(f && f.edit ? f.edit : 'CAN NOT ASSIGN', JOB_REASONS[err] || 'REFUSED');
+        if (err === JOB_UFULL) songFullCard();
+        else showActionPopup(f && f.edit ? f.edit : 'CAN NOT ASSIGN', JOB_REASONS[err] || 'REFUSED');
         m.rev = -1;
         if (f && f.hold && f.hold === S.songHeld) {
             for (const [t, row, prev] of f.undo) if (f.hold.assigned[t] === row) f.hold.assigned[t] = prev;
@@ -279,13 +303,19 @@ function editPending() {
 const linkQ = [];
 let linkSentTick = -1, linkInFlight = null;
 const LINK_ANSWER_MS = 1500;
+/* A unique edit answers once its copies are built: waited for while the
+ * engine still has jobs queued, up to this. */
+const LINK_JOBS_MS = 10000;
 function linkWrite(key, val, flight) {
     S.songEditMs = nowMs();
     linkQ.push({ key, val: String(val), flight: flight || null });
     songFlush();
 }
 export function songFlush() {
-    if (linkInFlight && nowMs() - linkInFlight.ms < LINK_ANSWER_MS) return;
+    if (linkInFlight) {
+        const age = nowMs() - linkInFlight.ms;
+        if (age < LINK_ANSWER_MS || (S.song.jobs > 0 && age < LINK_JOBS_MS)) return;
+    }
     linkInFlight = null;                              /* (never answered: do not wedge) */
     if (!linkQ.length || linkSentTick === S.tickCount) return;
     if (linkQ[0].flight && S.song.jseq < 0) return;   /* no answer could be told apart yet */
@@ -622,10 +652,13 @@ function drawAssigning(h, start) {
 
 /* ---- region edits: the menu, the dialogs, the mirror kept ahead --------- */
 
-/* The held region's menu: what a held region can do. Split here and Make
- * unique join this list (above Insert... and below Delete, as the screen
- * orders them) once a region can be made unique. */
-const REGION_ROWS = [{ id: 'insert', label: 'Insert...' }, { id: 'delete', label: 'Delete' }];
+/* The held region's menu: what a held region can do. A unique region has
+ * no Make unique. */
+const ROWS_LINKED = [{ id: 'split', label: 'Split here' }, { id: 'insert', label: 'Insert...' },
+                     { id: 'delete', label: 'Delete' }, { id: 'unique', label: 'Make unique' }];
+const ROWS_UNIQUE = ROWS_LINKED.slice(0, 3);
+const isUnique = (w) => !!(w && (w.flags & (SR_UNIQUE | SR_BAKED)));
+function regionRows(w) { return isUnique(w) ? ROWS_UNIQUE : ROWS_LINKED; }
 
 const holdAssigned = (h) => h.assigned.some((x) => x >= 0);
 /* The region a hold is on: the one that started where it did when the step
@@ -636,10 +669,10 @@ function heldRegion(h) {
 const regionLabel = (w, i) => songRegionName(w, i) || 'REGION';
 
 function drawRegionMenu(i, sel) {
-    const w = S.song.sr[i];
-    const kind = w.flags & (SR_UNIQUE | SR_BAKED) ? 'UNIQUE' : 'LINKED';
+    const w = S.song.sr[i], rows = regionRows(w);
+    const kind = isUnique(w) ? 'UNIQUE' : 'LINKED';
     drawKitHeader(regionLabel(w, i) + '  ' + spanText(w.start, srEnd(w)) + '  ' + kind, false);
-    drawKitList(REGION_ROWS.map((r) => ({ label: r.label, hdr: true })), sel, {});
+    drawKitList(rows.map((r) => ({ label: r.label, hdr: true })), Math.min(sel, rows.length - 1), {});
     drawKitHintRow(MV_FOOTER_Y, [['STEP', 'LENGTH'], ['CLICK', 'DO']]);
 }
 
@@ -648,6 +681,12 @@ function drawEditDialog(g) {
     if (g.kind === 'insert') {
         drawKitPrompt('INSERT AT ' + posText(g.at), [songLenText(g.n), 'JOG: ' + ZOOM_UNITS[g.z] + ' STEPS'],
                       [['CLICK', 'INSERT'], ['BACK', 'CANCEL']]);
+        return;
+    }
+    if (g.kind === 'paste') {
+        drawKitHeader('PASTE ' + g.name + ' AT ' + posText(g.at), false);
+        drawKitList([{ label: 'Overwrite', hdr: true }, { label: 'Extend', hdr: true, value: 'RIPPLE' }], g.sel, {});
+        drawKitHintRow(MV_FOOTER_Y, [['CLICK', 'OK'], ['BACK', 'CANCEL']]);
         return;
     }
     drawKitHeader('DELETE ' + g.name, false);
@@ -765,15 +804,90 @@ function doInsert(g) {
     edited();
 }
 
+/* Split here: the region in two at the held step (on the beat — a step is a
+ * beat at the finest zoom); the first half stays as it was, the second is
+ * unique. At the region's start or end there is nothing to split. */
+function doSplit(i, pos) {
+    const m = S.song, w = m.sr[i], cut = pos - pos % 4;
+    if (cut <= w.start || cut >= srEnd(w)) return;
+    songEdit('CAN NOT SPLIT', 'song_split', String(cut));
+    const end = srEnd(w);
+    w.len = cut - w.start;
+    m.sr.splice(i + 1, 0, { id: -1, start: cut, len: end - cut, flags: SR_UNIQUE | (w.flags & SR_BAKED),
+                            tracks: w.tracks, slot: new Array(8).fill(-1) });
+    showActionPopup('SPLIT', posText(cut));
+}
+/* Make unique: every track of the linked region a copy of its own. */
+function doUnique(i) {
+    const w = S.song.sr[i];
+    songEdit('CAN NOT MAKE UNIQUE', 'song_unique', String(w.start));
+    w.flags |= SR_UNIQUE;
+    w.slot = new Array(8).fill(-1);
+    showActionPopup('MADE UNIQUE', songRegionName(w, i));
+}
+
 /* The menu's choice. The hold ends here: what it opens outlives the step. */
 function regionDo() {
     const h = S.songHeld, i = heldRegion(h);
     if (i < 0) return;
-    const row = REGION_ROWS[h.menu.sel].id;
+    const rows = regionRows(S.song.sr[i]);
+    const row = rows[Math.min(h.menu.sel, rows.length - 1)].id;
     S.songHeld = null;                     /* (its release is still swallowed: songStepsDown) */
     if (h.linked) linkWrite('song_link_done', '');
     if (row === 'insert') openInsert(h.pos);
+    else if (row === 'split') doSplit(i, h.pos);
+    else if (row === 'unique') doUnique(i);
     else startDelete(i);
+    edited();
+}
+
+/* ---- copy / cut / paste ---------------------------------------------------
+ * dAVEBOx's Copy: hold Copy, tap the source, tap where it goes. The source
+ * lives in S.copySrc, which letting go of Copy clears. A paste lands at the
+ * step tapped. */
+const isSongCopy = (c) => !!c && (c.kind === 'song_region' || c.kind === 'cut_song_region');
+function copyStep(k) {
+    const src = S.copySrc;
+    if (src && !isSongCopy(src)) return;                 /* another kind of copy: not mixed */
+    if (!src) {
+        const i = songRegionAt(stepTarget(k));
+        if (i < 0) { showActionPopup('COPY', 'NO REGION HERE'); return; }
+        const w = S.song.sr[i], cut = !!S.shiftHeld;
+        S.copySrc = { kind: cut ? 'cut_song_region' : 'song_region', start: w.start };
+        showActionPopup(cut ? 'CUT' : 'COPIED', regionLabel(w, i));
+        return;
+    }
+    startPaste(src, songStepPos(k));
+}
+/* Where it would land on or run into a region: ask; else paste. */
+function startPaste(src, at) {
+    /* where the source is, is the DSP's answer while an edit is on its way */
+    if (editPending()) return;
+    const m = S.song, i = m.sr.findIndex((x) => x.start === src.start);
+    if (i < 0) { S.copySrc = null; showActionPopup('NOT PASTED', 'REGION MOVED'); return; }
+    const w = m.sr[i], cut = src.kind === 'cut_song_region';
+    if (at + w.len > SONG_MAX_STEPS) { showActionPopup('CAN NOT PASTE', 'PAST THE END'); return; }
+    if (cut && at === w.start) return;                   /* moved onto itself */
+    const g = { kind: 'paste', sel: 1, src: w.start, at, len: w.len, cut, name: regionLabel(w, i) };
+    if (m.sr.some((x) => !(cut && x === w) && x.start < at + w.len && srEnd(x) > at)) {
+        S.songDlg = g;                                   /* Extend is the default (the mockup's) */
+        edited();
+        return;
+    }
+    doPaste(g, 0);
+}
+/* mode 0 Overwrite, 1 Extend. The song is read again once the engine has it. */
+function doPaste(g, mode) {
+    songEdit('CAN NOT PASTE', 'song_paste', g.src + ' ' + g.at + ' ' + mode + ' ' + (g.cut ? 1 : 0));
+    S.song.rev = -1;
+    showActionPopup('PASTED', g.name);
+    /* Copy still held: a cut's paste is the source now (as a cut step's is);
+     * a copy's source moved if an Extend pushed it */
+    const c = S.copySrc;
+    if (isSongCopy(c) && c.start === g.src) {
+        if (g.cut) S.copySrc = { kind: 'song_region', start: g.at };
+        else if (mode === 1 && g.src >= g.at) c.start = g.src + g.len;
+    }
     edited();
 }
 
@@ -806,6 +920,7 @@ function dlgCC(d1, d2) {
     if (d1 === MoveMainButton && d2 === 127) {
         S.songDlg = null;
         if (g.kind === 'insert') doInsert(g);
+        else if (g.kind === 'paste') doPaste(g, g.sel);
         else {
             /* the region as the song holds it now (an earlier edit may have
              * been refused and the song read again), never as it was when
@@ -884,7 +999,7 @@ export function songOnStepPress(k) {
     if (!songLive()) return false;
     if (songModalUp()) { S.songStepsDown.add(k); return true; }
     if (!songAtRest()) return false;
-    if (S.shiftHeld && !S.songHeld) return false;   /* the step shortcuts */
+    if (S.shiftHeld && !S.songHeld && !S.copyHeld) return false;   /* the step shortcuts (Shift + Copy: a cut) */
     S.songStepsDown.add(k);
     if (S.songLoopHold) {
         const l = S.songLoopHold;
@@ -894,12 +1009,13 @@ export function songOnStepPress(k) {
     } else if (S.deleteHeld) {
         const i = songRegionAt(stepTarget(k));
         if (i >= 0) startDelete(i);
-    } else if (!S.copyHeld) {
+    } else if (S.copyHeld) {
+        copyStep(k);
+    } else {
         const pos = stepTarget(k), i = songRegionAt(pos);
         S.songHeld = { btn: k, pos, t0: nowMs(), rs: i >= 0 ? S.song.sr[i].start : -1, used: false,
                        linked: false, isNew: i < 0, assigned: new Array(8).fill(-1), menu: null };
     }
-    /* (Copy + a step: nothing yet) */
     invalidateLEDCache();
     forceRedraw();
     return true;
@@ -1013,7 +1129,8 @@ export function songOnCC(d1, d2) {
     if (h && h.menu && !holdAssigned(h) && !S.songLoopHold) {
         if (d1 === MoveMainKnob) {
             const d = decodeDelta(d2);
-            if (d) { h.menu.sel = Math.max(0, Math.min(REGION_ROWS.length - 1, h.menu.sel + (d > 0 ? 1 : -1))); S.screenDirty = true; }
+            const n = regionRows(S.song.sr[heldRegion(h)]).length;
+            if (d) { h.menu.sel = Math.max(0, Math.min(n - 1, h.menu.sel + (d > 0 ? 1 : -1))); S.screenDirty = true; }
             return true;
         }
         if (d1 === MoveMainButton) { if (d2 === 127) regionDo(); return true; }

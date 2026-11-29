@@ -49,6 +49,8 @@ import { morphTick } from './ui_snapmorph.mjs';
 import { reconcileParallelAll, parallelForgetPushed, parallelSweepTick } from './ui_parallel.mjs';
 import { autoBankTick } from './ui_automation_bank.mjs';
 import { clipHasContent, stepEntryVelocity, soundBankOnTrack } from './ui_pure.mjs';
+/* (cycled: ui_song imports STEP_HOLD_MS from here; used in function bodies only) */
+import { songTrackUnique } from './ui_song.mjs';
 import { saveState, showActionPopup, showActionPopupFor, showTrackVolCard, uuidToStatePath, hostIdentity, projectDisplayName,
     commitSnapshot, writeSidecar } from './ui_persistence.mjs';
 import { showMenuInfo , projectPadPickerModifiers, openProjectPadPicker,
@@ -605,7 +607,9 @@ export function _tickImpl() {
     if (S.pendingTrackConvert) {
         const _pc = S.pendingTrackConvert;
         S.pendingTrackConvert = null;
-        if (_pc.toAudio) convertTrackToAudio(_pc.t, _pc.takes, _pc.bypassFx);
+        /* a track with copies in a unique song region keeps its type */
+        if (songTrackUnique(_pc.t)) showActionPopupFor(2000, 'CAN NOT CONVERT', 'UNIQUE SONG REGIONS');
+        else if (_pc.toAudio) convertTrackToAudio(_pc.t, _pc.takes, _pc.bypassFx);
         else if (_pc.toSlicer) convertTrackToAudio(_pc.t, null, false, PAD_MODE_SLICER);
         else convertTrackType(_pc.t, _pc.toDrum);
     }
@@ -613,7 +617,8 @@ export function _tickImpl() {
     if (S.pendingConductConvert !== null) {
         const _cct = S.pendingConductConvert;
         S.pendingConductConvert = null;
-        convertTrackToConduct(_cct);
+        if (songTrackUnique(_cct)) showActionPopupFor(2000, 'CAN NOT CONVERT', 'UNIQUE SONG REGIONS');
+        else convertTrackToConduct(_cct);
     }
 
     /* Verify the Conductor role landed (or detect a one-Conductor refusal).

@@ -251,10 +251,10 @@ step('⭐⭐ hold a step inside a region: it is drawn held; a clip replaces that
 step('⭐⭐ a refusal from the DSP: a popup says why, and takes back only its own link', () => {
     stepDown(2);                                   /* inside MIX */
     note(padFor(5, 0), 100); note(padFor(5, 0), 0);   /* accepted */
-    refuse.push(8);
+    refuse.push(3);
     note(padFor(6, 0), 100); note(padFor(6, 0), 0);   /* refused */
     flush();
-    assert(S.actionPopupLines.join('|') === 'CAN NOT ASSIGN|REGION IS UNIQUE', JSON.stringify(S.actionPopupLines));
+    assert(S.actionPopupLines.join('|') === 'CAN NOT ASSIGN|TOO MANY AT ONCE', JSON.stringify(S.actionPopupLines));
     const l = list();
     assert(l && l.rows.length === 2 && l.rows[0].label === 'T6  Clip A', 'the refusal took the wrong clip back: ' + JSON.stringify(l && l.rows));
     stepUp(2); flush();

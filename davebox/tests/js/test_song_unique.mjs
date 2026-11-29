@@ -1,0 +1,211 @@
+/* tests/js/test_song_unique.mjs — unique regions through the real dispatch:
+ * the region menu (linked: Split here / Insert... / Delete / Make unique;
+ * unique: no Make unique), Make unique and Split here with their keys and the
+ * mirror kept ahead, Copy / Shift + Copy + a region's step then a step to
+ * paste at (at once into an empty stretch; the Overwrite / Extend prompt where
+ * it lands on a region), the SONG FULL card, and a track with unique copies
+ * refused a type conversion. */
+import { rig, bootSong, step, assert, finish, SHIFT, COPY, JOG, JOG_TURN, BACK } from './_song_rig.mjs';
+
+async function main() {
+const r = await bootSong();
+const { S, cc, note, tick, chord, frame, list, stepDown, stepUp, padFor, take } = r;
+
+let rev = 1, seq = 1;
+const digest = (lenSteps, o) => {
+    o = o || {};
+    rig.dsp.song_digest = [rev, lenSteps, 0, 0, 0, 0, 0, o.err || 0, seq].join(' ') + '|';
+};
+const ANSWERED = /^song_(link|link_row|len|clr|ins|rm|unique|split|paste)$/;
+const refuse = [];
+{
+    const base = globalThis.host_module_set_param;
+    globalThis.host_module_set_param = (k, v) => {
+        base(k, v);
+        if (!ANSWERED.test(k)) return;
+        seq++; digest(96, { err: refuse.length ? refuse.shift() : 0 });
+    };
+}
+const regions = (l) => {
+    rig.dsp.song_sr = l.length + '|' + l.map((w) => w.slice(0, 5).join(':') + ':' + w[5].join('.') + ';').join('');
+};
+const N = -1;
+const settle = () => { S.songEditMs = -1e9; tick(8); };
+/* S1: Session row 1 on tracks 1-3, bars 1-2 · S2: row 2 on tracks 1-2, bars 5-6 */
+const TWO = [[1, 0, 32, 0, 7, [0, 0, 0, N, N, N, N, N]], [2, 64, 32, 0, 3, [1, 1, N, N, N, N, N, N]]];
+const reset = (l) => { S.songZoom = 16; S.songPage = 0; regions(l || TWO); rev++; digest(96); settle(); take(); S.actionPopupLines = []; };
+const HOLD = 30;
+const jog = (n) => { for (let i = 0; i < Math.abs(n); i++) cc(JOG_TURN, n > 0 ? 1 : 127); tick(); };
+const click = () => { cc(JOG, 127); cc(JOG, 0); tick(); };
+const headerText = () => { const h = frame().filter((x) => x.fam === 'KitHeader').pop(); return h ? h.d.text : null; };
+const hints = () => { const h = frame().filter((x) => x.fam === 'KitHintRow').pop(); return h ? JSON.stringify(h.d.hints) : null; };
+const labels = () => { const l = list(); return l ? l.rows.map((x) => x.label + (x.value ? '=' + x.value : '')).join(',') : null; };
+const keys = () => take().map(([k, v]) => k + '=' + v);
+const srText = () => S.song.sr.map((w) => w.start + '+' + w.len + (w.flags & 1 ? 'u' : '')).join(' ');
+const popup = () => S.actionPopupLines.join('|');
+
+for (let t = 0; t < 8; t++) for (let rw = 0; rw < 3; rw++) { S.clipNonEmpty[t][rw] = true; S.clipLength[t][rw] = 16; }
+rig.dsp.song_pos = '0 0 0';
+regions([]); digest(0);
+S.sessionView = false; tick(2);
+chord();
+assert(S.songView, 'setup: the song world');
+reset();
+
+step('⭐⭐ a linked region\'s menu: Split here, Insert..., Delete, Make unique (05b)', () => {
+    stepDown(1); tick(HOLD);
+    assert(headerText() === 'S1  BARS 1-2  LINKED', 'header ' + headerText());
+    assert(labels() === 'Split here,Insert...,Delete,Make unique', 'rows ' + labels());
+    assert(list().sel === 0, 'Split here is not the first row');
+    assert(hints() === JSON.stringify([['STEP', 'LENGTH'], ['CLICK', 'DO']]), 'hints ' + hints());
+    stepUp(1);
+    assert(!keys().length, 'the menu wrote');
+});
+
+step('⭐⭐ Make unique: song_unique for the region, the mirror says U1 at once', () => {
+    stepDown(1); tick(HOLD);
+    jog(3); click(); stepUp(1);
+    assert(JSON.stringify(keys()) === JSON.stringify(['song_unique=0']), 'keys');
+    assert(srText() === '0+32u 64+32', 'mirror ' + srText());
+    assert(S.song.sr[0].slot.every((x) => x === -1), 'the mirror still shows links');
+    assert(popup() === 'MADE UNIQUE|U1', popup());
+});
+
+step('⭐⭐ a unique region\'s menu: no Make unique (05c), the jog stops at Delete', () => {
+    reset([[1, 0, 32, 1, 7, [N, N, N, N, N, N, N, N]], [2, 64, 32, 0, 3, [1, 1, N, N, N, N, N, N]]]);
+    stepDown(0); tick(HOLD);
+    assert(headerText() === 'U1  BARS 1-2  UNIQUE', 'header ' + headerText());
+    assert(labels() === 'Split here,Insert...,Delete', 'rows ' + labels());
+    jog(6);
+    assert(list().sel === 2, 'past Delete: ' + list().sel);
+    stepUp(0);
+    reset();
+});
+
+step('⭐⭐ Split here: song_split at the held step; the second half unique in the mirror', () => {
+    stepDown(1); tick(HOLD); click(); stepUp(1);    /* bar 2 */
+    assert(JSON.stringify(keys()) === JSON.stringify(['song_split=16']), 'keys');
+    assert(srText() === '0+16 16+16u 64+32', 'mirror ' + srText());
+    assert(popup() === 'SPLIT|BAR 2', popup());
+    reset();
+});
+
+step('⭐ Split here at the 1/4 zoom: on the beat held', () => {
+    S.songZoom = 4; tick();
+    stepDown(5); tick(HOLD); click(); stepUp(5);    /* beat 6: bar 2.2 */
+    assert(JSON.stringify(keys()) === JSON.stringify(['song_split=20']), 'keys');
+    reset();
+});
+
+step('⭐ Split here at the region\'s start: nothing', () => {
+    stepDown(0); tick(HOLD); click(); stepUp(0);
+    assert(!keys().length && srText() === '0+32 64+32', 'split at its start: ' + srText());
+    reset();
+});
+
+step('⭐⭐ Copy + a region\'s step, then a step in an empty stretch: pasted at once, there', () => {
+    cc(COPY, 127);
+    stepDown(1); stepUp(1);
+    assert(popup() === 'COPIED|S1', popup());
+    stepDown(8); stepUp(8);                         /* bar 9: [128,160) is empty */
+    cc(COPY, 0); tick();
+    assert(JSON.stringify(keys()) === JSON.stringify(['song_paste=0 128 0 0']), 'keys');
+    assert(popup() === 'PASTED|S1', popup());
+    assert(!S.copySrc, 'the source outlived Copy');
+    reset();
+});
+
+step('⭐⭐ a paste that would land on a region: the prompt (08), Extend the default; Back cancels', () => {
+    cc(COPY, 127);
+    stepDown(0); stepUp(0);
+    stepDown(5); stepUp(5);                         /* bar 6: inside S2 */
+    assert(S.songDlg && S.songDlg.kind === 'paste', 'no prompt');
+    cc(COPY, 0); tick();                            /* Copy let go under it: the prompt stays */
+    assert(S.songDlg && !S.copyHeld, 'Copy stuck, or the prompt went');
+    assert(headerText() === 'PASTE S1 AT BAR 6', 'header ' + headerText());
+    assert(labels() === 'Overwrite,Extend=RIPPLE', 'rows ' + labels());
+    assert(list().sel === 1, 'Extend is not the default');
+    assert(hints() === JSON.stringify([['CLICK', 'OK'], ['BACK', 'CANCEL']]), 'hints ' + hints());
+    cc(BACK, 127); cc(BACK, 0); tick();
+    assert(!S.songDlg && !keys().length, 'Back pasted');
+});
+
+step('⭐⭐ Extend: song_paste mode 1; Overwrite: mode 0', () => {
+    cc(COPY, 127);
+    stepDown(0); stepUp(0); stepDown(5); stepUp(5);
+    cc(COPY, 0); tick();
+    click();
+    assert(JSON.stringify(keys()) === JSON.stringify(['song_paste=0 80 1 0']), 'Extend keys');
+    reset();
+    cc(COPY, 127);
+    stepDown(0); stepUp(0); stepDown(3); stepUp(3);  /* bar 4: [48,80) runs into S2 */
+    assert(S.songDlg && S.songDlg.kind === 'paste', 'running into a region did not ask');
+    cc(COPY, 0); tick();
+    jog(-1); click();
+    assert(JSON.stringify(keys()) === JSON.stringify(['song_paste=0 48 0 0']), 'Overwrite keys');
+    reset();
+});
+
+step('⭐⭐ Shift + Copy: a cut — the source goes on the paste (gap left), the paste is the source after', () => {
+    cc(COPY, 127);
+    cc(SHIFT, 127); stepDown(0); stepUp(0); cc(SHIFT, 0);
+    assert(popup() === 'CUT|S1', popup());
+    stepDown(8); stepUp(8);
+    assert(JSON.stringify(keys()) === JSON.stringify(['song_paste=0 128 0 1']), 'keys');
+    assert(S.copySrc && S.copySrc.kind === 'song_region' && S.copySrc.start === 128, 'the paste is not the source: ' + JSON.stringify(S.copySrc));
+    cc(COPY, 0); tick();
+    reset();
+});
+
+step('⭐ a cut onto its own place does nothing; Copy + an empty step says so', () => {
+    cc(COPY, 127);
+    cc(SHIFT, 127); stepDown(1); stepUp(1); cc(SHIFT, 0);
+    stepDown(0); stepUp(0);
+    assert(!keys().length && !S.songDlg, 'a cut onto itself wrote');
+    cc(COPY, 0); tick();
+    cc(COPY, 127);
+    stepDown(3); stepUp(3);
+    assert(popup() === 'COPY|NO REGION HERE' && !S.copySrc, popup());
+    cc(COPY, 0); tick();
+    reset();
+});
+
+step('⭐⭐ 64 unique regions: the SONG FULL card (12), and the mirror read again', () => {
+    refuse.push(10);
+    stepDown(1); tick(HOLD); jog(3); click(); stepUp(1);
+    tick(6);
+    assert(popup() === 'SONG FULL|64 UNIQUE REGIONS|COMBINE OR DELETE ONE', popup());
+    settle();
+    assert(srText() === '0+32 64+32', 'the refused Make unique stayed on screen: ' + srText());
+    reset();
+});
+
+step('⭐ a clip tapped into a unique region: song_link, as into any region', () => {
+    reset([[1, 0, 32, 1, 7, [N, N, N, N, N, N, N, N]]]);
+    stepDown(0); note(padFor(4, 1), 100); note(padFor(4, 1), 0); stepUp(0);
+    tick(24);
+    const k = keys();
+    assert(k.indexOf('song_link=0 4 1') >= 0, JSON.stringify(k));
+    assert(!/CAN NOT/.test(popup()), popup());
+    reset();
+});
+
+step('⭐⭐ a track with unique copies is not converted: a card, no convert key; a track without is', () => {
+    regions([[1, 0, 32, 1, 0x06, [N, N, N, N, N, N, N, N]]]);
+    S.pendingTrackConvert = { t: 2, toDrum: true };
+    tick(2);
+    let w = rig.writes.filter(([k]) => /convert_to/.test(k));
+    assert(!w.length && popup() === 'CAN NOT CONVERT|UNIQUE SONG REGIONS', JSON.stringify(w) + ' ' + popup());
+    S.pendingTrackConvert = { t: 5, toDrum: true };
+    tick(2);
+    w = rig.writes.filter(([k]) => /convert_to/.test(k));
+    assert(w.length === 1 && w[0][0] === 't5_convert_to_drum', 'control: ' + JSON.stringify(w));
+    S.pendingConductConvert = 1;
+    tick(2);
+    w = rig.writes.filter(([k]) => /convert_to_conduct/.test(k));
+    assert(!w.length, 'the Conductor conversion was not refused');
+});
+
+finish('test_song_unique');
+}
+main();

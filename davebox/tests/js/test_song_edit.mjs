@@ -68,13 +68,13 @@ step('⭐⭐ hold a region\'s step: held first, then past the threshold the regi
     assert(!list(), 'the menu came up on the press');
     tick(HOLD);
     assert(headerText() === 'S1  BARS 1-2  LINKED', 'header ' + headerText());
-    assert(labels() === 'Insert...,Delete', 'rows ' + labels());
+    assert(labels() === 'Split here,Insert...,Delete,Make unique', 'rows ' + labels());
     assert(hints() === JSON.stringify([['STEP', 'LENGTH'], ['CLICK', 'DO']]), 'hints ' + hints());
     assert(list().sel === 0, 'sel ' + list().sel);
     jog(1);
     assert(list().sel === 1, 'the jog did not move: ' + list().sel);
     jog(5);
-    assert(list().sel === 1, 'past the end: ' + list().sel);
+    assert(list().sel === 3, 'past the end: ' + list().sel);
     stepUp(1);
     assert(!S.songHeld && !list() && !keys().length, 'the menu outlived the step, or wrote');
 });
@@ -88,7 +88,7 @@ step('⭐ hold a step in a GAP: no menu, the empty-step screen stays', () => {
 
 step('⭐⭐ the menu\'s Delete with a region after it: the gap prompt, which outlives the step; Back cancels', () => {
     stepDown(0); tick(HOLD);
-    jog(1); click();
+    jog(2); click();
     stepUp(0);
     assert(S.songDlg && S.songDlg.kind === 'gap', 'no gap prompt');
     assert(headerText() === 'DELETE S1', 'header ' + headerText());
@@ -102,7 +102,7 @@ step('⭐⭐ the menu\'s Delete with a region after it: the gap prompt, which ou
 step('⭐⭐ Close the gap: song_rm over the region, the rest pulled left (the loop with it)', () => {
     S.song.loopSet = S.song.loopOn = true; S.song.loopA = 64; S.song.loopB = 96;
     stepDown(0); tick(HOLD);
-    jog(1); click(); stepUp(0);
+    jog(2); click(); stepUp(0);
     click();
     assert(JSON.stringify(keys()) === JSON.stringify(['song_rm=-1 0 32']), 'keys');
     assert(srText() === '32+32' && S.song.len === 64, 'mirror ' + srText() + ' len ' + S.song.len);
@@ -175,7 +175,7 @@ step('⭐⭐ a refused edit under a link in flight: its own title, and the link\
 
 step('⭐⭐ Loop pressed over the region menu: jog and click are not the hidden menu\'s', () => {
     stepDown(0); tick(HOLD);
-    assert(list() && labels() === 'Insert...,Delete', 'setup: the menu');
+    assert(list() && labels() === 'Split here,Insert...,Delete,Make unique', 'setup: the menu');
     cc(LOOP, 127); tick();
     jog(1); click();
     assert(!S.songDlg && S.songHeld && S.songHeld.menu.sel === 0, 'the hidden menu moved or acted: ' + JSON.stringify(S.songHeld && S.songHeld.menu));
@@ -231,7 +231,7 @@ step('the menu\'s choice ends a hold that had linked with song_link_done (a guar
     stepDown(0); tick(HOLD);
     assert(list(), 'setup: the menu');
     S.songHeld.linked = true;                        /* as if a link had gone out and been taken back */
-    jog(1); click();                                 /* Delete: S2 follows, so the prompt */
+    jog(2); click();                                 /* Delete: S2 follows, so the prompt */
     stepUp(0); tick(24);
     assert(keys().indexOf('song_link_done=') >= 0, 'the link gesture was never ended');
     cc(BACK, 127); cc(BACK, 0); tick();
@@ -328,7 +328,7 @@ step('⭐ a resize while the menu is up: the menu stays, its header follows', ()
 
 step('⭐⭐ Insert...: a length on the jog in zoom steps, outliving the step; click inserts, splitting the region', () => {
     stepDown(1); tick(HOLD);                         /* bar 2, inside S1 */
-    click();
+    jog(1); click();                                 /* Insert... */
     stepUp(1);
     assert(S.songDlg && S.songDlg.kind === 'insert', 'no insert dialog');
     let p = prompt();
@@ -350,7 +350,7 @@ step('⭐⭐ Insert...: a length on the jog in zoom steps, outliving the step; c
 
 step('⭐ Insert... at 1/4 note: beat-precise, one beat a jog step; Back cancels', () => {
     S.songZoom = 4; tick();
-    stepDown(1); tick(HOLD); click(); stepUp(1);
+    stepDown(1); tick(HOLD); jog(1); click(); stepUp(1);
     const p = prompt();
     assert(p.title === 'INSERT AT BAR 1.2' && p.lines[0] === '1 BEAT' && p.lines[1] === 'JOG: 1/4-NOTE STEPS', JSON.stringify(p));
     jog(1);
@@ -366,8 +366,8 @@ step('⭐ Insert... at 1/4 note: beat-precise, one beat a jog step; Back cancels
 step('⭐⭐ a refused edit says which, and the song is read again', () => {
     S.actionPopupLines = [];
     refuse.push(1);                                  /* the DSP refuses it; the song as it was */
-    stepDown(1); tick(HOLD); click(); stepUp(1); click();
-    tick(2);
+    stepDown(1); tick(HOLD); jog(1); click(); stepUp(1); click();
+    tick(6);
     assert(S.actionPopupLines.join('|') === 'CAN NOT INSERT|SONG FULL', JSON.stringify(S.actionPopupLines));
     settle();
     assert(srText() === '0+32 64+32', 'the refused edit stayed on screen: ' + srText());
@@ -376,7 +376,7 @@ step('⭐⭐ a refused edit says which, and the song is read again', () => {
 
 step('⭐⭐ pads under a held region step keep linking: the assigning screen, not the menu', () => {
     stepDown(0); tick(HOLD);
-    assert(list() && labels() === 'Insert...,Delete', 'setup: the menu');
+    assert(list() && labels() === 'Split here,Insert...,Delete,Make unique', 'setup: the menu');
     note(padFor(3, 2), 100); note(padFor(3, 2), 0);
     tick(4);
     assert(headerText() === 'S1  BAR 1', 'header ' + headerText());
@@ -393,7 +393,7 @@ step('⭐⭐ pads under a held region step keep linking: the assigning screen, n
 
 step('a near-full song refuses Insert... with a card', () => {
     regions([[1, 0, 999 * 16, 0, 1, [0, N, N, N, N, N, N, N]]]); rev++; digest(999 * 16); settle();
-    stepDown(0); tick(HOLD); click(); stepUp(0);
+    stepDown(0); tick(HOLD); jog(1); click(); stepUp(0);
     assert(!S.songDlg && S.actionPopupLines.join('|') === 'CAN NOT INSERT|SONG FULL', JSON.stringify(S.actionPopupLines));
     reset();
 });
