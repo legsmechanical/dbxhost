@@ -5,14 +5,23 @@
  * a cc lane), placed as two to four song-wide regions (each a random set of
  * tracks, lengths on the beat, gaps between some, some made unique). The song
  * plays, two of its regions are combined (either order), it plays again, and
- * must sound the same: note-ons exact, cc lanes within a step (unroll_fuzz.h).
- * FUZZFX=1 adds echoes, 2 arpeggios, 3 both (an echo is timed in samples, so
- * one landing within a tick of its tick is counted, not failed).
+ * must sound the same: note-ons and note-offs exact (cmp_live: the two
+ * timings within a tick it counts instead), cc lanes within a step
+ * (unroll_fuzz.h). FUZZFX=1 adds echoes, 2 arpeggios, 3 both (an echo is
+ * timed in samples, so one landing within a tick of its tick is counted).
  * A linked region carrying its clip straight on across the combined span's
  * edge (the same Session slot, end to start) is never launched again there
  * live: the combined region goes on across it unlaunched too (song_rg_t.cin /
  * cout) and must sound the same — those songs are counted, and fail like any.
- * FUZZAT=1 adds pad pressure, FUZZNOREST=1 cc targets with no resting value. */
+ * FUZZAT=1 adds pad pressure, FUZZNOREST=1 cc targets with no resting value.
+ * Not in the suite yet (each still fails; the work that exposes, written up
+ * with this unit's commits):
+ *   FUZZDRUM=1  track 2 a drum track (lanes of their own geometry, Iter,
+ *               ratchet, gate, velocity; the second clip some of the first's
+ *               notes on other lanes);
+ *   FUZZMID=1   the song played from a step past its start (a region's, or
+ *               inside one), combined while it plays at a random tick from
+ *               there; FUZZMID=2 the same from step 0. */
 #include "unroll_fuzz.h"
 #ifndef FUZZ_AT                            /* the suite's other two runs set these (test_song_combine_fuzz_at.c, _norest.c) */
 #define FUZZ_AT 0
@@ -20,9 +29,15 @@
 #ifndef FUZZ_NOREST
 #define FUZZ_NOREST 0
 #endif
+#ifndef FUZZ_DRUM
+#define FUZZ_DRUM 0
+#endif
+#ifndef FUZZ_MID
+#define FUZZ_MID 0
+#endif
 
 static long g_total, g_jitter, g_offtick, g_reattack, g_edge;
-static int g_fx, g_at, g_norest;
+static int g_fx, g_at, g_norest, g_drum, g_mid;
 /* note-ons AND note-offs (pitch, tick), exact — but for two timings within a
  * tick, counted, not failed:
  *   - a note-off: playback sends it a gate's samples after its note-on went
@@ -114,6 +129,31 @@ static void wait_jobs(hx_t *h) {
     seq8_instance_t *I = (seq8_instance_t *)h->inst;
     for (int k = 0; k < 60000 && (I->song.fl.busy || I->song.ur.busy || I->song.job_head != I->song.job_tail); k++) hx_render(h, 1);
 }
+/* FUZZMID: the song from step `from` (not 0), and — comb set — combined
+ * while it plays, at tick `at`; as fplay otherwise */
+static void fplay_mid(hx_t *h, uint32_t from, uint32_t end, ev_t *out, int *n, uint32_t at, const char *comb) {
+    seq8_instance_t *I = (seq8_instance_t *)h->inst;
+    hx_clear_capture(h);
+    g_seen = 0; *n = 0;
+    char v[16];
+    snprintf(v, sizeof v, "%u", from);
+    hx_set_param(h, "song_play", v);
+    int guard = 4000000, sent = !comb;
+    /* (the clock counts from the play's start: the song's step `from` is its 0) */
+    while (I->playing && song_now(h) < ST(end - from) && guard-- > 0) {
+        if (!sent && song_now(h) + ST(from) >= at) { hx_set_param(h, "song_combine", comb); sent = 1; }
+        hx_render(h, 1);
+        drain(out, n, song_now(h) ? song_now(h) - 1 : 0);
+        if (hx_stub_event_count() > 4096) { hx_clear_capture(h); g_seen = 0; }
+    }
+    hx_set_param(h, "transport", "stop");
+    for (int i = 0; i < 64; i++) hx_render(h, 1);
+    for (int t = 0; t < NUM_TRACKS; t++) {
+        I->tracks[t].pfx.event_count = 0;
+        for (int l = 0; l < DRUM_LANES; l++) I->tracks[t].drum_lane_pfx[l].event_count = 0;
+        memset(I->tracks[t].pfx.pitch_refcount, 0, sizeof I->tracks[t].pfx.pitch_refcount);
+    }
+}
 
 static int fuzz(int s0, int s1, int verbose) {
     static const int TPS[] = { 12, 24, 48, 96 };
@@ -125,9 +165,56 @@ static int fuzz(int s0, int s1, int verbose) {
         HX_NO_LEAD(h);
         hx_set_param(h, "bpm", "120");
         char desc[2048]; int dn = 0;
+        if (g_drum) hx_set_param(h, "t2_l0_note_add", "0 100 6");   /* FUZZDRUM: track 2 a drum track */
         for (int t = 1; t <= 2; t++)
             for (int c = 0; c < 2; c++) {
                 char k[48];
+                if (g_drum && t == 2) {
+                    /* its lanes: each its own step, length, loop start,
+                     * direction, Audio style, quantize, Iter, ratchet, gate
+                     * and velocity (FUZZFX: echoes); the second clip plays
+                     * some of the first's notes on other lanes */
+                    static int nts[4], ntn;
+                    if (!c) ntn = 0;
+                    drum_clip_t *dc = I->tracks[2].drum_clips[c];
+                    HX_ASSERT(dc, "setup: the drum clip");
+                    const int nl = 1 + rnd(3);
+                    for (int q = 0; q < nl; q++) {
+                        const int l = c ? 6 + 2 * q : 1 + 2 * q;
+                        drum_lane_t *ln = dl_w(I, dc, l);
+                        HX_ASSERT(ln, "setup: a lane");
+                        if (c && ntn && rnd(2)) ln->midi_note = (uint8_t)nts[rnd((uint32_t)ntn)];
+                        if (!c && ntn < 4) nts[ntn++] = ln->midi_note;
+                        clip_t *cl = &ln->clip;
+                        const int tps = TPS[rnd(4)];
+                        const int L = 1 + rnd(tps >= 96 ? 6 : 12), ls = rnd(3) ? 0 : rnd(5);
+                        const int dir = rnd(3) ? 0 : rnd(4), aud = rnd(2);
+                        cl->note_count = 0;
+                        cl->ticks_per_step = tps; cl->length = L; cl->loop_start = ls;
+                        cl->playback_dir = dir; cl->playback_audio_reverse = aud;
+                        cl->pp_dir_state = initial_pp_dir(dir);
+                        const int nn = 1 + rnd(4);
+                        for (int i = 0; i < nn; i++) {
+                            const int st = ls + rnd(L), mi = (int)rnd(tps) - tps / 2;
+                            int tk = st * tps + mi; if (tk < 0) tk = 0;
+                            clip_insert_note(cl, tk, 1 + rnd(tps * 2), ln->midi_note, 60 + 10 * i);
+                        }
+                        clip_build_steps_from_notes(cl);
+                        const int qq = (int)rnd(4);
+                        ln->pfx_params.quantize = qq == 0 ? 0 : qq == 1 ? 100 : (int)rnd(99) + 1;
+                        if (rnd(3) == 0) { const int st = ls + rnd(L), it = 1 + rnd(3); cl->step_iter[st] = (uint8_t)(it << 4 | (1 + rnd(it))); }
+                        if (rnd(3) == 0) cl->step_ratchet[ls + rnd(L)] = (uint8_t)(2 + rnd(3));
+                        if (rnd(2)) { ln->pfx_params.velocity_offset = (int)rnd(41) - 20; ln->pfx_params.gate_time = 30 + (int)rnd(200); }
+                        if ((g_fx & 1) && rnd(2)) {
+                            ln->pfx_params.repeat_times = 1 + (int)rnd(3); ln->pfx_params.delay_level = 50 + (int)rnd(70);
+                            ln->pfx_params.delay_time_idx = (int)rnd(10); ln->pfx_params.delay_retrig = (int)rnd(2);
+                        }
+                        dn += snprintf(desc + dn, sizeof desc - dn, " | t2c%d l%d n%u tps%d L%d ls%d dir%d aud%d q%d v%d g%d d%d", c, l,
+                                       ln->midi_note, tps, L, ls, dir, aud, ln->pfx_params.quantize, ln->pfx_params.velocity_offset,
+                                       ln->pfx_params.gate_time, ln->pfx_params.repeat_times);
+                    }
+                    continue;
+                }
                 snprintf(k, sizeof k, "t%d_c%d_step_0_toggle", t, c);
                 hx_set_param(h, k, "60 100");
                 clip_t *cl = &I->tracks[t].clips[c];
@@ -220,7 +307,11 @@ static int fuzz(int s0, int s1, int verbose) {
         { char v[32]; snprintf(v, sizeof v, "%d 7 1", end); hx_set_param(h, "song_link", v); hx_set_param(h, "song_link_done", ""); }
         const int nsr = I->song.sr_n - 1;
         if (nsr < 2) { hx_destroy(h); continue; }
-        fplay(h, (uint32_t)end, g_a, &g_an);
+        /* FUZZMID: from a step past the song's start (a region's, or inside one) */
+        uint32_t from = g_mid ? (rnd(2) ? I->song.sr[rnd((uint32_t)nsr)].start : 1 + rnd((uint32_t)end - 1)) : 0;
+        if (g_mid == 2) from = 0;                   /* (FUZZMID=2: from the start, combined while it plays) */
+        if (g_mid) fplay_mid(h, from, (uint32_t)end, g_a, &g_an, 0, NULL);
+        else fplay(h, (uint32_t)end, g_a, &g_an);
         int ons = 0;
         for (int i = 0; i < g_an; i++) ons += g_a[i].kind == 0 || g_a[i].kind == 3;
         g_total += ons;
@@ -243,7 +334,13 @@ static int fuzz(int s0, int s1, int verbose) {
         snprintf(v, sizeof v, "%u %u", I->song.sr[i].start, I->song.sr[j].start);
         dn += snprintf(desc + dn, sizeof desc - dn, " | combine %s", v);
         const uint32_t seq = I->song.job_seq;
-        hx_set_param(h, "song_combine", v);
+        /* FUZZMID: combined while it plays, somewhere from `from` on (the B
+         * play is that play; compared after) */
+        const uint32_t cat = g_mid ? ST(from) + rnd(ST((uint32_t)end - from)) : 0;
+        if (g_mid) {
+            dn += snprintf(desc + dn, sizeof desc - dn, " | from %u, combined at tick %u", from, cat);
+            fplay_mid(h, from, (uint32_t)end, g_b, &g_bn, cat, v);
+        } else hx_set_param(h, "song_combine", v);
         wait_jobs(h);
         const int err = I->song.job_err;
         int bad = I->song.job_seq != seq + 1;
@@ -266,7 +363,7 @@ static int fuzz(int s0, int s1, int verbose) {
             for (int t = 0; t < NUM_TRACKS; t++) { I->tracks[t].pfx.event_count = 0; memset(I->tracks[t].pfx.pitch_refcount, 0, 128); }
         }
         if (!bad) {
-            fplay(h, (uint32_t)end, g_b, &g_bn);
+            if (!g_mid) fplay(h, (uint32_t)end, g_b, &g_bn);
             bad = cmp_live(0) != 0;
             for (int cc = 21; cc <= 22 && !bad; cc++) bad = cmp_cc((uint8_t)cc, ST(end), 0) != 0;
             if (!bad) bad = cmp_cc(255, ST(end), 0) != 0;   /* pad pressure */
@@ -331,8 +428,11 @@ int main(int argc, char **argv) {
     g_fx = getenv("FUZZFX") ? atoi(getenv("FUZZFX")) : 0;
     g_at = getenv("FUZZAT") ? atoi(getenv("FUZZAT")) : FUZZ_AT;
     g_norest = getenv("FUZZNOREST") ? atoi(getenv("FUZZNOREST")) : FUZZ_NOREST;
+    g_drum = getenv("FUZZDRUM") ? atoi(getenv("FUZZDRUM")) : FUZZ_DRUM;
+    g_mid = getenv("FUZZMID") ? atoi(getenv("FUZZMID")) : FUZZ_MID;
     const int fails = fuzz(s0, s1, 1);
     HX_ASSERT(fails == 0, "combine fuzz: every song sounds the same combined");
-    printf("PASS: song combine fuzz (seeds %d..%d%s%s)\n", s0, s1, g_at ? ", pad pressure" : "", g_norest ? ", no resting values" : "");
+    printf("PASS: song combine fuzz (seeds %d..%d%s%s%s%s)\n", s0, s1, g_at ? ", pad pressure" : "", g_norest ? ", no resting values" : "",
+           g_drum ? ", a drum track" : "", g_mid ? ", from a step past the start, combined while it plays" : "");
     return 0;
 }
