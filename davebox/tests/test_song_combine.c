@@ -289,7 +289,7 @@ int main(void) {
         const song_rg_t *a = ent(I, 2, 0);
         HX_ASSERT(a && a->len == 48 && I->tracks[2].drum_clips[CLIP_HID0 + a->row], "the drum copy, its span");
         play(h, 64, g_b, &g_bn);
-        HX_ASSERT(ons(g_a, g_an) > 6 && !cmp_notes(1), "drum combined: as it played");
+        HX_ASSERT(ons(g_a, g_an) > 6 && !cmp_onoff(1), "drum combined: as it played");
         hx_destroy(h);
     }
 
@@ -321,12 +321,12 @@ int main(void) {
             }
         }
         hx_set_param(h, "transport", "stop");
-        for (int i = 0; i < 64; i++) { hx_render(h, 1); drain(g_b, &g_bn, song_now(h)); }
+        for (int i = 0; i < 64; i++) hx_render(h, 1);      /* (as play() stops: what the stop ends is not compared) */
         char m[96];
         snprintf(m, sizeof m, "combined at step %d while playing", at);
         HX_ASSERT(s->sr_n == 2 && (s->sr[0].flags & SONG_SR_BAKED) && s->job_err == SONG_JOB_OK, m);
         snprintf(m, sizeof m, "combined at step %d: not a note lost or doubled", at);
-        HX_ASSERT(!cmp_notes(1), m);
+        HX_ASSERT(!cmp_onoff(1), m);
         HX_ASSERT(on_copy == 1, "the track goes on from the copy once it is in");
         hx_destroy(h);
     }
@@ -505,7 +505,7 @@ int main(void) {
         hx_set_param(h, "transport", "stop");
         for (int i = 0; i < 64; i++) hx_render(h, 1);
         HX_ASSERT(s->sr_n == 2 && s->job_err == SONG_JOB_OK, "combined while its echoes were queued");
-        HX_ASSERT(!cmp_notes(1), "not an echo doubled across the swap");
+        HX_ASSERT(!cmp_onoff(1), "not an echo doubled across the swap");
         HX_ASSERT(pcs == 1, "the same Program sent again at the swap");
         const song_rg_t *r = ent(I, 3, 0);
         HX_ASSERT(r && !I->tracks[3].clips[CLIP_HID0 + r->row].pfx_params.repeat_times && I->tracks[3].clips[CLIP_HID0 + r->row].program == 7,

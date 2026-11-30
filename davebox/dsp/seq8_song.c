@@ -3425,10 +3425,43 @@ static void song_comb_relaunch(seq8_instance_t *inst, int t) {
     const int same = oc->program == p && oc->bank_msb == bm && oc->bank_lsb == bl;
     song_carry_hand_off(inst, tr);
     {
+        /* each echo still to sound goes, and its note-off with it: one that
+         * waits for its note's end is struck from that note's record (it
+         * would be queued when the note ends), one already queued — at the
+         * strike, or at its note's end — goes from the queue (the latest of
+         * its pitch: a later echo ends later) */
+        play_fx_t *fx = &tr->pfx;
+        uint8_t drop[128] = { 0 };
         int k = 0;
-        for (int q = 0; q < tr->pfx.event_count; q++)
-            if (!(tr->pfx.events[q].flags & PFX_EV_ECHO)) tr->pfx.events[k++] = tr->pfx.events[q];
-        tr->pfx.event_count = k;
+        for (int q = 0; q < fx->event_count; q++) {
+            const pfx_event_t *ev = &fx->events[q];
+            if (!(ev->flags & PFX_EV_ECHO)) { fx->events[k++] = *ev; continue; }
+            if ((ev->msg[0] & 0xF0) != 0x90 || !ev->msg[2]) continue;
+            const uint8_t p = ev->msg[1] & 0x7F;
+            int struck = 0;
+            for (int n = 0; n < 128 && !struck; n++) {
+                pfx_active_t *an = &fx->active_notes[n];
+                if (!an->active) continue;
+                for (int i = 0; i < an->stored_repeat_count && !struck; i++) {
+                    if (an->reps[i].fire_at != ev->fire_at) continue;
+                    for (int j = 0; j < an->reps[i].qn && !struck; j++)
+                        if (an->reps[i].qpitch[j] == p && ((an->reps[i].waits >> j) & 1u)) {
+                            an->reps[i].waits &= (uint8_t)~(1u << j);
+                            struck = 1;
+                        }
+                }
+            }
+            if (!struck && drop[p] < 255) drop[p]++;
+        }
+        fx->event_count = k;
+        for (int q = fx->event_count - 1; q >= 0; q--) {
+            const pfx_event_t *ev = &fx->events[q];
+            const int off = (ev->msg[0] & 0xF0) == 0x80 || ((ev->msg[0] & 0xF0) == 0x90 && !ev->msg[2]);
+            if (!off || (ev->flags & (PFX_EV_OWN | PFX_EV_HELD | PFX_EV_KEEP)) || !drop[ev->msg[1] & 0x7F]) continue;
+            drop[ev->msg[1] & 0x7F]--;
+            memmove(&fx->events[q], &fx->events[q + 1], (size_t)(fx->event_count - q - 1) * sizeof fx->events[0]);
+            fx->event_count--;
+        }
     }
     if (tr->pad_mode == PAD_MODE_DRUM && tr->drum_clips[tr->active_clip]) {
         /* a drum lane's echoes: its queued note-ons (its note-offs stay, and
