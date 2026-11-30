@@ -31,7 +31,10 @@
  *      (not struck again, live); the same key out of the span sounding
  *      another pitch (ends it, live) — a baked note keeps its clip keys.
  *  11. a pitch two keys held ringing out of the span: the key that held it
- *      last ends it there. */
+ *      last ends it there.
+ *  12. played from inside a chain: the link's passes from the chain's launch.
+ *  13. a drum lane's ratchet hit and a note on one tick: the note's gate.
+ *  14. one drum lane, another note in each region: a hit ends the other. */
 #include "unroll_fuzz.h"
 
 static void wait_jobs(hx_t *h) {
@@ -418,7 +421,104 @@ int main(void) {
         hx_destroy(h);
     }
 
+    /* ======= 12. played from inside a chain: a link its clip carries
+     * straight on into counts its passes (Iter) from the chain's launch, as
+     * the song playing to it does — not from where the play began, nor from
+     * the region's start (a clip of four steps, Iter 1:2 on its first: which
+     * pass sounds it tells the count) ======= */
+    {
+        hx_t *h = fresh();
+        seq8_instance_t *I = (seq8_instance_t *)h->inst;
+        song_note(h, 7, 2, 0, 40);
+        song_note(h, 1, 0, 0, 60); song_note(h, 1, 0, 2, 64);
+        I->tracks[1].clips[0].length = 4;
+        I->tracks[1].clips[0].step_iter[0] = 2 << 4 | 1;    /* 1:2 */
+        region_at(h, 0, 4, 1, 0);
+        region_at(h, 4, 12, 1, 0);                       /* carried straight on into */
+        region_at(h, 16, 4, 7, 2);
+        play_pc(h, 16, g_a, &g_an);
+        int ref[16] = { 0 };
+        for (int k = 0; k < g_an; k++) if (!g_a[k].kind && g_a[k].tick % 24 == 0 && g_a[k].tick / 24 < 16) ref[g_a[k].tick / 24] = g_a[k].a;
+        HX_ASSERT(ref[2] == 64 && ref[0] != ref[4] && ref[8] == ref[0], "control: from the start, Iter 1:2 every other pass of the chain");
+        /* from step 6 */
+        hx_clear_capture(h); g_seen = 0; g_bn = 0;
+        song_play_from(h, 6);
+        while (I->playing && song_now(h) < ST(10)) { hx_render(h, 1); drain(g_b, &g_bn, song_now(h) ? song_now(h) - 1 : 0); }
+        hx_set_param(h, "transport", "stop");
+        for (int k = 0; k < 64; k++) hx_render(h, 1);
+        int got[10] = { 0 };
+        for (int k = 0; k < g_bn; k++) if (!g_b[k].kind && g_b[k].tick % 24 == 0 && g_b[k].tick / 24 < 10) got[g_b[k].tick / 24] = g_b[k].a;
+        char m[200];
+        snprintf(m, sizeof m, "played from step 6, steps 6..15: %d %d %d %d %d %d %d %d %d %d; from the start %d %d %d %d %d %d %d %d %d %d",
+                 got[0], got[1], got[2], got[3], got[4], got[5], got[6], got[7], got[8], got[9],
+                 ref[6], ref[7], ref[8], ref[9], ref[10], ref[11], ref[12], ref[13], ref[14], ref[15]);
+        for (int k = 0; k < 10; k++) HX_ASSERT(got[k] == ref[6 + k], m);
+        hx_destroy(h);
+    }
+
+    /* ======= 13. a drum lane's ratchet hit and a note of the lane on one
+     * tick: playback fires the hit it scheduled first, then the note, so the
+     * note's gate is the one that ends the lane's sound — combined, too
+     * (the note before the ratchet's in the clip, so the order is not the
+     * clip's) ======= */
+    {
+        hx_t *h = fresh();
+        seq8_instance_t *I = (seq8_instance_t *)h->inst;
+        song_note(h, 7, 2, 0, 40);
+        hx_set_param(h, "t2_l0_note_add", "0 100 6");    /* (track 2 a drum track) */
+        drum_lane_t *ln = dl_w(I, I->tracks[2].drum_clips[0], 1);
+        HX_ASSERT(ln, "setup: a lane");
+        clip_t *dl = &ln->clip;
+        dl->note_count = 0; dl->length = 2; dl->ticks_per_step = 24;
+        clip_insert_note(dl, 12, 30, ln->midi_note, 100);     /* first in the clip: mid-step, a long note */
+        clip_insert_note(dl, 0, 6, ln->midi_note, 100);       /* then a ratchet of 2: its second hit on tick 12 */
+        clip_build_steps_from_notes(dl);
+        dl->step_ratchet[0] = 2;
+        region_at(h, 0, 4, 2, 0);
+        region_at(h, 4, 4, 2, 0);
+        region_at(h, 8, 4, 7, 2);
+        play_pc(h, 12, g_a, &g_an);
+        HX_ASSERT(combine(h, 0, 4) == SONG_JOB_OK, "combined");
+        play_pc(h, 12, g_b, &g_bn);
+        HX_ASSERT(!cmp_onoff(1), "a ratchet hit and a note on one tick: the note's gate, as before");
+        hx_destroy(h);
+    }
+
+    /* ======= 14. one drum lane, another note in each region: the second
+     * region's hit on the lane ends the note the first left ringing on it, as
+     * playback's lane does — combined, the two notes are two lanes of the
+     * copy, and the hit still ends the other (its lane is the same) ======= */
+    for (int v = 0; v < 2; v++) {   /* v 1: the note itself let go, its lane's longer Gate still sounding it (its off queued) */
+        hx_t *h = fresh();
+        seq8_instance_t *I = (seq8_instance_t *)h->inst;
+        song_note(h, 7, 2, 0, 40);
+        hx_set_param(h, "t2_l0_note_add", "0 100 6");    /* (track 2 a drum track) */
+        for (int c = 0; c < 2; c++) {
+            drum_lane_t *ln = dl_w(I, I->tracks[2].drum_clips[c], 1);
+            HX_ASSERT(ln, "setup: a lane");
+            ln->midi_note = c ? 50 : 37;
+            clip_t *dl = &ln->clip;
+            dl->note_count = 0; dl->length = 4; dl->ticks_per_step = 24;
+            if (c) clip_insert_note(dl, 3 * 24, 12, ln->midi_note, 100);
+            else if (v) { clip_insert_note(dl, 3 * 24 + 20, 2, ln->midi_note, 100); ln->pfx_params.gate_time = 400; }
+            else clip_insert_note(dl, 3 * 24, 4 * 24, ln->midi_note, 100);      /* slot 0's: step 3, rings past the region */
+            if (c) clip_insert_note(dl, 0, 12, ln->midi_note, 100);              /* slot 1's: on its first step */
+            clip_build_steps_from_notes(dl);
+        }
+        region_at(h, 0, 4, 2, 0);
+        region_at(h, 4, 4, 2, 1);
+        region_at(h, 8, 4, 7, 2);
+        play_pc(h, 12, g_a, &g_an);
+        int off = -1;
+        for (int k = 0; k < g_an; k++) if (g_a[k].kind == 3 && g_a[k].a == 37 && off < 0) off = (int)g_a[k].tick;
+        HX_ASSERT(off == (int)ST(4), "control: live, the lane's hit at step 4 ends the note ringing on it");
+        HX_ASSERT(combine(h, 0, 4) == SONG_JOB_OK, "combined");
+        play_pc(h, 12, g_b, &g_bn);
+        HX_ASSERT(!cmp_onoff(1), "one lane, two notes: the hit ends the other, as before");
+        hx_destroy(h);
+    }
+
     printf("PASS: song combine edges (a chain into and on from the span, Iter, ratchet hits, the Program, pressure, save / load; "
-           "no chain; pressure held after a gap; Make unique's give-back; pressure held into the span and across a gap in it; a table groove's early notes at the edges; combined again; a carried note's key struck baked; the key that held a pitch last)\n");
+           "no chain; pressure held after a gap; Make unique's give-back; pressure held into the span and across a gap in it; a table groove's early notes at the edges; combined again; a carried note's key struck baked; the key that held a pitch last; played from inside a chain; a ratchet hit and a note on one tick; one drum lane, two notes)\n");
     return 0;
 }

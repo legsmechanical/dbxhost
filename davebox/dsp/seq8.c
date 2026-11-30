@@ -14384,6 +14384,16 @@ static void song_drum_lane_ends(seq8_instance_t *inst, seq8_track_t *tr, drum_pf
     const int me = (int)(px - tr->drum_lane_pfx);
     for (int l = 0; l < DRUM_LANES; l++) {
         drum_pfx_t *q = &tr->drum_lane_pfx[l];
+        if (l != me && !q->active_note.active && q->active_note.skey == skey && q->event_count) {
+            /* its note already let go, its note-off still queued (the lane's
+             * Gate is longer): it comes now, as the lane's own next hit
+             * brings it forward (drum_pfx_note_on) */
+            const uint64_t now = q->sample_counter;
+            const uint64_t sounds = now + ((inst->emit_bypass_swing || inst->in_queue_drain) ? 0 : groove_park_now(inst, (int)px->track_idx));
+            pfx_offs_before(q->events, &q->event_count, tr->channel, q->active_note.gen_notes[0], sounds);
+            if (sounds <= now && !inst->in_queue_drain) drum_pfx_q_fire(q, now);
+            continue;
+        }
         if (l == me || !q->active_note.active || q->active_note.skey != skey) continue;
         for (int c = 0; c < (int)tr->carry_count; c++)
             if (tr->carry[c].lane_idx == l) { tr->carry[c] = tr->carry[--tr->carry_count]; c--; }
