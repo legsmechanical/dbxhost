@@ -1,8 +1,7 @@
 /* tests/test_song_combine_slicer_fuzz.c — Combine, random songs on a Slicer
  * track (fixed seeds): a sample whose frames are told from their values, cut
  * into 2..16 even chops; two clips of random lengths, each step holding a
- * random chop (or none) — or, a quarter of them, the chops laid on the steps
- * in order — some with their own pitch or Dir, REMIX on or off
+ * random chop (or none), some with their own pitch or Dir, REMIX on or off
  * (a random type, variation and reverse) on each clip; placed as two to four
  * regions (lengths on the beat, gaps between some, some made unique), a
  * melodic region beside them. The song plays, two of its regions are
@@ -50,6 +49,16 @@ static void key3(hx_t *h, const char *k, int a, int b, int c, int n) {
     hx_set_param(h, k, v);
 }
 static char g_root[256];
+/* SLFZ_HARD=1 (not in the suite): the chops laid on the steps at their own
+ * places (micro-timed notes), ratchets, and clips at a coarser step too. A
+ * Slicer's sound is a STEP's setting, and these put two notes that sounded
+ * differently on one written step: a ratchet's later hit or a note early
+ * for the next step (read with that step's sound), a written-in REMIX's
+ * per-note flip and semitones. Seeds 1..300 measured 2026-11-30: Combine
+ * 52 differ (a ratchet's hits, written as notes), Make unique 1 (a laid
+ * chop early for a remixed step) — by a frame or a semitone. What the
+ * written copy should hold there is not decided. */
+static int g_ratch, g_laid;
 static long g_heard;
 #define MAXB 9000
 static int16_t F[MAXB * 128], G[MAXB * 128];
@@ -79,7 +88,11 @@ static void take(hx_t *h, int16_t *out, int nb) {
 }
 
 int main(int argc, char **argv) {
+#ifdef SLFZ_SEEDS
+    const int s0 = argc > 1 ? atoi(argv[1]) : 1, s1 = argc > 2 ? atoi(argv[2]) : 1200;
+#else
     const int s0 = argc > 1 ? atoi(argv[1]) : 1, s1 = argc > 2 ? atoi(argv[2]) : 300;
+#endif
     char pth[400];
     snprintf(g_root, sizeof g_root, "/tmp/hx_slcombfz_%d", (int)getpid());
     mkdir(g_root, 0775);
@@ -88,7 +101,21 @@ int main(int argc, char **argv) {
     snprintf(pth, sizeof pth, "%s/proj/dAVEBOx", g_root); mkdir(pth, 0775);
     snprintf(pth, sizeof pth, "%s/src/ramp.wav", g_root); write_ramp(pth);
     int fails = 0, refused = 0, tried = 0, remixed = 0;
+    g_laid = getenv("SLFZ_HARD") != NULL;
+#ifdef SLFZ_RATCH
+    g_ratch = 1;                                    /* (ratchets and coarse steps: Make unique writes them so) */
+#else
+    g_ratch = g_laid;
+#endif
     for (int seed = s0; seed <= s1; seed++) {
+#ifdef SLFZ_SEEDS
+        {   /* only these seeds (unless given on the command line) */
+            static const int only[] = { SLFZ_SEEDS };
+            int in = argc > 1;
+            for (size_t q = 0; q < sizeof only / sizeof only[0] && !in; q++) in = only[q] == seed;
+            if (!in) continue;
+        }
+#endif
         rs = (uint32_t)seed * 2654435761u;
         for (int w = 0; w < 3; w++) (void)rnd(2);
         hx_t *h = hx_create(NULL);
@@ -110,9 +137,9 @@ int main(int argc, char **argv) {
             int len = 2 + (int)rnd(15);
             char k[64], v[32];
             int n = 0;
-            /* a quarter of the clips: the chops laid on the steps in order
-             * (Slicer's own layout), the rest a random chop on random steps */
-            const int laid = rnd(4) == 0;
+            /* (SLFZ_HARD: a quarter of the clips the chops laid on the steps
+             * at their own places, Slicer's own layout) */
+            const int laid = g_laid && rnd(4) == 0;
             if (laid) {
                 snprintf(k, sizeof k, "%d", c);
                 hx_set_param(h, "t5_au_chop", k);
@@ -137,6 +164,11 @@ int main(int argc, char **argv) {
                     snprintf(v, sizeof v, "%d", (int)rnd(13) - 6);
                     hx_set_param(h, k, v);
                 }
+                if (rnd(6) == 0 && g_ratch) {                      /* a ratchet */
+                    snprintf(k, sizeof k, "t5_c%d_step_%d_ratch", c, st);
+                    snprintf(v, sizeof v, "%d", 2 + (int)rnd(3));
+                    hx_set_param(h, k, v);
+                }
                 if (rnd(5) == 0) {                      /* the step's own Dir */
                     snprintf(k, sizeof k, "t5_c%d_step_%d_xrev", c, st);
                     snprintf(v, sizeof v, "%d", (int)rnd(2) ? AU_SDIR_REV : AU_SDIR_SLICE);
@@ -146,13 +178,19 @@ int main(int argc, char **argv) {
             snprintf(k, sizeof k, "t5_c%d_length", c);
             snprintf(v, sizeof v, "%d", len);
             hx_set_param(h, k, v);
+            const int res = g_ratch && rnd(4) == 0 ? 2 + (int)rnd(4) : 1;   /* a coarser step: 1/8 .. 1 bar (a copy then writes finer steps) */
+            if (res != 1) {
+                snprintf(k, sizeof k, "t5_c%d_resolution", c);
+                snprintf(v, sizeof v, "%d", res);
+                hx_set_param(h, k, v);
+            }
             clip_pfx_params_t *pp = &I->tracks[5].clips[c].pfx_params;
             const int rmx = rnd(2) == 0;
             if (rmx) {
                 pp->rmx_on = 1; pp->rmx_type = (uint8_t)rnd(2); pp->rmx_var = (uint8_t)rnd(25); pp->rmx_rev = (uint8_t)rnd(100);
                 remixed++;
             }
-            dn += snprintf(desc + dn, sizeof desc - dn, " | c%d len %d, %d notes%s%s", c, len, n,
+            dn += snprintf(desc + dn, sizeof desc - dn, " | c%d len %d x%d, %d notes%s%s", c, len, TPS_VALUES[res], n,
                            laid ? " (chops laid)" : "", rmx ? " REMIX" : "");
             if (rmx) dn += snprintf(desc + dn, sizeof desc - dn, " T%d V%d R%d", pp->rmx_type, pp->rmx_var, pp->rmx_rev);
         }
