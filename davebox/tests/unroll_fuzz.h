@@ -21,10 +21,23 @@ static void ev_lost_check(void) {
     _exit(1);
 }
 __attribute__((constructor)) static void ev_lost_watch(void) { atexit(ev_lost_check); }
+/* What a synth would hold: per channel and pitch, the tick the note sounding
+ * there started on (an on while it sounds re-attacks it; one off ends it),
+ * kept over every play() — its stop too — so a note a play leaves sounding
+ * is seen (sn_stuck). */
+static uint32_t g_sn_on[16][128];
+static uint8_t g_sn[16][128], g_sn_end[16][128];   /* (g_sn_end: as the play reached its end, before the stop) */
+static uint32_t g_sn_tick;
+static void sn_track(const hx_midi_event *e) {
+    const uint8_t st = e->bytes[1] & 0xF0, ch = e->bytes[1] & 0x0F, p = e->bytes[2] & 0x7F;
+    if (st == 0x90 && e->bytes[3] > 0) { g_sn[ch][p] = 1; g_sn_on[ch][p] = g_sn_tick; }
+    else if (st == 0x80 || st == 0x90) g_sn[ch][p] = 0;
+}
 static void drain(ev_t *out, int *n, uint32_t tick) {
     for (; g_seen < hx_stub_event_count(); g_seen++) {
         const hx_midi_event *e = hx_stub_event(g_seen);
         if (e->kind == HX_PARAM_SET) continue;
+        g_sn_tick = tick; sn_track(e);
         const uint8_t st = e->bytes[1] & 0xF0;
         if (*n >= EV_MAX) { g_ev_lost++; continue; }
         if (st == 0x90 && e->bytes[3] > 0) out[(*n)++] = (ev_t){ tick, 0, e->bytes[2], e->bytes[3], g_blk };
@@ -37,6 +50,7 @@ static void play(hx_t *h, uint32_t end, ev_t *out, int *n) {
     seq8_instance_t *inst = (seq8_instance_t *)h->inst;
     hx_clear_capture(h);
     g_seen = 0; *n = 0;
+    memset(g_sn, 0, sizeof g_sn);
     song_play_from(h, 0);
     int guard = 4000000;
     g_blk = 0;
@@ -48,13 +62,34 @@ static void play(hx_t *h, uint32_t end, ev_t *out, int *n) {
          * long song's lanes would fill it, and every event after went unseen) */
         if (hx_stub_event_count() > 4096) { hx_clear_capture(h); g_seen = 0; }
     }
+    memcpy(g_sn_end, g_sn, sizeof g_sn);
     hx_set_param(h, "transport", "stop");
-    for (int i = 0; i < 64; i++) hx_render(h, 1);
+    for (int i = 0; i < 64; i++) {
+        hx_render(h, 1);
+        g_sn_tick = song_now(h);
+        for (; g_seen < hx_stub_event_count(); g_seen++)   /* (the stop's own: tracked, not captured) */
+            if (hx_stub_event(g_seen)->kind != HX_PARAM_SET) sn_track(hx_stub_event(g_seen));
+    }
     /* echoes still queued after the stop would sound at the next play's start */
     for (int t = 0; t < NUM_TRACKS; t++) {
         inst->tracks[t].pfx.event_count = 0;
         for (int l = 0; l < DRUM_LANES; l++) inst->tracks[t].drum_lane_pfx[l].event_count = 0;
     }
+}
+/* A note the last play() left sounding: its stop has run — which ends every
+ * note the engine knows is sounding (its queued note-offs go out at once) —
+ * and the note is still on. A note legitimately held at the play's end (a
+ * long gate, an echo ringing) is ended by the stop; one whose note-off was
+ * lost is not, and a synth would hold it. Returns how many; prints them. */
+static int sn_stuck(const char *who) {
+    int n = 0;
+    for (int ch = 0; ch < 16; ch++)
+        for (int p = 0; p < 128; p++)
+            if (g_sn[ch][p]) {
+                if (who) printf("    %s: stuck note ch%d %d from tick %u%s\n", who, ch + 1, p, g_sn_on[ch][p], g_sn_end[ch][p] ? "" : " (struck by the stop)");
+                n++;
+            }
+    return n;
 }
 static int unroll(hx_t *h, int t, int i) {
     seq8_instance_t *inst = (seq8_instance_t *)h->inst;

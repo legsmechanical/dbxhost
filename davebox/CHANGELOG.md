@@ -57,6 +57,9 @@ the section into a versioned heading at release time.
   clips?" as the Move does, and a Move instrument another track already plays is refused.
 
 ### Fixed
+- **Stuck notes with SEQ ARP**: a quantized or swung note still sounding when a clip with SEQ ARP
+  took over (a song region launching it, or a clip switch) could lose its note-off and hang on the
+  instrument until Stop; it now ends on time.
 - **Combine and Make unique on a Slicer track**: a ratchet's later hits, a chop laid early for the
   next step and a written-in REMIX's flips, pitches and ROLL levels keep the sound they had, even
   where they land on a step of the copy that holds another one.

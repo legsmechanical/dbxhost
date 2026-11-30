@@ -16,7 +16,10 @@
  * FUZZDRUM=1: track 2 a drum track (lanes of their own geometry, Iter,
  * ratchet, gate, velocity; the second clip some of the first's notes on other
  * lanes; FUZZDRUM=2 also other notes on some of the first's lanes): a unit
- * of the suite of its own (test_song_combine_fuzz_drum.c). */
+ * of the suite of its own (test_song_combine_fuzz_drum.c).
+ * Every unit also holds the song's LIVE play to leave no note sounding once
+ * its stop has run (sn_stuck, unroll_fuzz.h): a lost note-off, a stuck note
+ * on the user's synth. The combined song's play is counted beside it. */
 #include "unroll_fuzz.h"
 #ifndef FUZZ_AT                            /* the suite's other two runs set these (test_song_combine_fuzz_at.c, _norest.c) */
 #define FUZZ_AT 0
@@ -37,6 +40,7 @@
 static long g_total, g_jitter, g_edge, g_loaded;
 static int g_fail[512], g_failn, g_recomb;
 static long g_recombined;
+static int g_stuck, g_stuck_comb;   /* songs whose live play left a note sounding (sn_stuck): a suite rule, at 0 (g_stuck_comb: the combined song's play, counted only) */
 
 static int g_fx, g_at, g_norest, g_drum;
 /* note-ons AND note-offs (pitch, tick), exact. FUZZFX: an echo is timed in
@@ -292,6 +296,11 @@ static int fuzz(int s0, int s1, int verbose) {
         const int nsr = I->song.sr_n - 1;
         if (nsr < 2) { hx_destroy(h); continue; }
         fplay(h, (uint32_t)end, g_a, &g_an);
+        if (sn_stuck(NULL)) {               /* the live play left a note sounding */
+            g_stuck++;
+            printf("  seed %d: the live play left notes sounding\n", seed);
+            sn_stuck("live");
+        }
         int ons = 0;
         for (int i = 0; i < g_an; i++) ons += g_a[i].kind == 0 || g_a[i].kind == 3;
         g_total += ons;
@@ -338,6 +347,10 @@ static int fuzz(int s0, int s1, int verbose) {
         }
         if (!bad) {
             fplay(h, (uint32_t)end, g_b, &g_bn);
+            if (sn_stuck(NULL)) {           /* (the combined song's play: counted and said, not a rule) */
+                g_stuck_comb++;
+                if (getenv("FUZZSTUCK")) { printf("  seed %d: the combined song's play left notes sounding\n", seed); sn_stuck("combined"); }
+            }
             bad = cmp_live(0) != 0;
             for (int cc = 21; cc <= 22 && !bad; cc++) bad = cmp_cc((uint8_t)cc, ST(end), 0) != 0;
             if (!bad) bad = cmp_cc(255, ST(end), 0) != 0;   /* pad pressure */
@@ -473,6 +486,7 @@ static int fuzz(int s0, int s1, int verbose) {
         }
         hx_destroy(h);
     }
+    printf("  combine fuzz %d..%d (fx %d%s): %d live plays left a note sounding (%d combined songs' plays)\n", s0, s1, g_fx, g_drum ? ", a drum track" : "", g_stuck, g_stuck_comb);
     printf("  combine fuzz %d..%d (fx %d): %d failed, %d refused (too many notes), %ld with a linked chain across an edge, %ld note-ons and -offs compared, %ld echoes a tick off, %ld saved and loaded\n",
            s0, s1, g_fx, fails, refused, g_edge, g_total, g_jitter, g_loaded);
     return fails;
@@ -509,10 +523,12 @@ int main(int argc, char **argv) {
     }
     printf("  KNOWN-OPEN (fx %d%s): %d of %d seeds differ at a span's edge, as listed (%ld combined again)\n", g_fx, g_recomb ? ", combined again" : "", fails, s1 - s0 + 1, g_recombined);
     HX_ASSERT(odd == 0, "combine fuzz (effects): the songs that differ are exactly the known-open ones");
+    HX_ASSERT(g_stuck == 0, "combine fuzz (effects): no live play leaves a note sounding");
     printf("PASS: song combine fuzz, effects %d (seeds %d..%d, %d known open)\n", g_fx, s0, s1, fails);
     return 0;
 #else
     const int fails = fuzz(s0, s1, 1);
+    HX_ASSERT(g_stuck == 0, "combine fuzz: no live play leaves a note sounding");
     HX_ASSERT(fails == 0, "combine fuzz: every song sounds the same combined");
     printf("PASS: song combine fuzz (seeds %d..%d%s%s%s)\n", s0, s1, g_at ? ", pad pressure" : "", g_norest ? ", no resting values" : "",
            g_drum ? ", a drum track" : "");

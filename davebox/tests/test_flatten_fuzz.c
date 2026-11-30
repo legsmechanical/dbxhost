@@ -6,7 +6,7 @@
 #include "unroll_fuzz.h"
 
 static long g_total, g_restrike, g_jitter;
-static int g_fx;
+static int g_fx, g_stuck;   /* g_stuck: songs whose live play left a note sounding (sn_stuck) */
 static uint32_t g_w0, g_w1 = UINT32_MAX;
 /* Live, a pitch already sounding is not struck again (pfx_emit's count); a
  * note written in is its own note, so it is — as Bake writes it. A note-on
@@ -191,6 +191,10 @@ static int fuzz(int s0, int s1, int verbose) {
         hx_set_param(h, "t7_c1_step_0_toggle", "40 1");
         song_put(h, 7, 1, last_end, 1, 1);
         play(h, (uint32_t)last_end, g_a, &g_an);
+        if (sn_stuck(NULL)) {               /* the live play left a note sounding */
+            g_stuck++;
+            if (verbose) { printf("  seed %d: the live play left notes sounding —%s\n", seed, desc); sn_stuck("live"); }
+        }
         int ons = 0;
         for (int i = 0; i < g_an; i++) ons += !g_a[i].kind;
         g_total += ons;
@@ -225,6 +229,7 @@ static int fuzz(int s0, int s1, int verbose) {
         }
         hx_destroy(h);
     }
+    printf("  flatten fuzz %d..%d (fx %d): %d live plays left a note sounding\n", s0, s1, g_fx, g_stuck);
     printf("  flatten fuzz %d..%d: %d failed, %d skipped (regions written in: not built), %ld note-ons compared, %d refused (pressure past 512 points), %ld re-strikes of a sounding pitch, %ld echoes a tick off\n", s0, s1, fails, skipped, g_total, g_full_at, g_restrike, g_jitter);
     return fails;
 }
@@ -238,6 +243,7 @@ int main(int argc, char **argv) {
     g_fx = getenv("FLFX") ? atoi(getenv("FLFX")) : FLATTEN_FX;
     if (getenv("FLWIN")) sscanf(getenv("FLWIN"), "%u,%u", &g_w0, &g_w1);
     const int fails = fuzz(s0, s1, 1);
+    HX_ASSERT(g_stuck == 0, "flatten fuzz: no live play leaves a note sounding");
     HX_ASSERT(fails == 0, "flatten fuzz: every song sounds the same flattened");
     printf("PASS: flatten fuzz (seeds %d..%d%s)\n", s0, s1, g_fx == 3 ? ", echoes and arpeggios" : g_fx == 1 ? ", echoes" : g_fx == 2 ? ", arpeggios" : "");
     return 0;
