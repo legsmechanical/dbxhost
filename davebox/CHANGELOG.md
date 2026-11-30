@@ -26,7 +26,9 @@ the section into a versioned heading at release time.
   change, even while the song plays); Split here makes the second part unique. [Delete] + a step
   deletes a region, and asks whether to close the gap it leaves. [Copy] + a region's step, then a
   step, pastes it there ([Shift] cuts), asking whether to overwrite or extend when it would land on
-  another region. A song holds up to 64 unique regions. Changing a track's type changes its
+  another region. Hold a region's step, then hold a step on another region, to Combine them and
+  everything between into one unique region with every track's play effects written into its
+  notes (you hear no change, even while the song plays). A song holds up to 64 unique regions. Changing a track's type changes its
   copies in unique regions as it changes its clips, clips longer than 16 bars
   included. Launching a clip by hand takes only that
   track off the song; hold [Note/Session] and press [Play] to bring every track back. The song

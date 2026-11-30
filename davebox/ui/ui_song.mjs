@@ -32,7 +32,11 @@
  * unique (a linked region: every track a copy of its own), Color (click,
  * the jog runs the palette with the steps following, click again). Hold a region's
  * step + tap another step: the region now ends where that step ends (never
- * into the next region). Delete + a step in a region deletes it; with a region
+ * into the next region). Hold a region's step, then hold a step on ANOTHER
+ * region past the same threshold: Combine — the two regions and everything
+ * between them made one unique region, its play effects baked into the notes
+ * (click; letting go of the second step goes back to the first's menu). A
+ * plain tap of that second step still resizes, on its release. Delete + a step in a region deletes it; with a region
  * after it, a prompt asks whether to close the gap (everything after moves
  * left) or leave it.
  *
@@ -81,7 +85,10 @@ const ZOOM_UNITS = { 4: '1/4-NOTE', 8: '1/2-BAR', 16: '1-BAR', 32: '2-BAR', 64: 
 const SONG_ECHO_MS = 250;
 const JOB_REASONS = { 1: 'SONG FULL', 2: 'SONG FULL', 3: 'TOO MANY AT ONCE', 4: 'CLIP IS EMPTY',
                       5: 'TOO MANY NOTES', 8: 'REGION IS UNIQUE', 9: 'REGION CHANGED',
-                      11: 'NO ROOM FOR A COPY' };
+                      11: 'NO ROOM FOR A COPY',
+                      /* a Combine's own (dsp/seq8_song.h SONG_JOB_PROGRAM ..) */
+                      12: 'PROGRAMS DIFFER', 13: 'CONDUCTOR DIFFERS', 14: 'REMIX IS ON',
+                      15: 'TOO MANY DRUM NOTES', 16: 'AUDIO TRACK' };
 const JOB_UFULL = 10;                    /* the engine's SONG_JOB_UFULL: 64 unique regions */
 const SONG_FULL_MS = 2500;
 /* The capacity card: unique regions are 64 at most. */
@@ -534,7 +541,7 @@ export function songStepColor(k) {
     const bright = r ? songRegionColor(r.w) : LED_OFF;
     const own = r ? (r.start ? bright : songDimColor(bright)) : LED_OFF;
     const h = S.songHeld, l = S.songLoopHold;
-    const held = (h && h.pos >= a && h.pos < b) || (l && l.a && l.a[0] === a);
+    const held = (h && h.pos >= a && h.pos < b) || (h && h.b && h.b.pos >= a && h.b.pos < b) || (l && l.a && l.a[0] === a);
     if (held) return blink() ? (r ? bright : White) : LED_OFF;
     if (l) {
         const s = loopSpan();
@@ -771,6 +778,22 @@ function drawEditDialog(g) {
     drawKitHintRow(MV_FOOTER_Y, [['CLICK', 'OK'], ['BACK', 'CANCEL']]);
 }
 
+/* The Combine menu: the two held regions by name (the anchor first), one
+ * row with the span it makes, and what a click does. */
+function combineRegion(h) {
+    return h && h.b ? S.song.sr.findIndex((w) => w.start === h.b.rs) : -1;
+}
+function combineSpan(i, j) {
+    const m = S.song, lo = Math.min(i, j), hi = Math.max(i, j);
+    return [m.sr[lo].start, srEnd(m.sr[hi])];
+}
+function drawCombineMenu(i, j) {
+    const m = S.song, [a, b] = combineSpan(i, j);
+    drawKitHeader(regionLabel(m.sr[i], i) + ' + ' + regionLabel(m.sr[j], j), false);
+    drawKitList([{ label: 'Combine', hdr: true, value: songLenText(b - a) }], 0, {});
+    drawKitHintRow(MV_FOOTER_Y, [['CLICK', 'BAKE INTO ONE']]);
+}
+
 /* The mirror, ahead of the DSP's answer (the echo guard keeps it until the
  * digest has the edit): each mirrors the engine's own rule. */
 function mirrorLen() {
@@ -903,6 +926,26 @@ function doUnique(i) {
     showActionPopup('MADE UNIQUE', songRegionName(w, i));
 }
 
+/* Combine: the anchor's region, the second held one and everything between
+ * them, one unique region, baked; its color the anchor's (none: the unique
+ * default). The hold ends here. */
+function doCombine(h) {
+    const m = S.song, i = heldRegion(h), j = combineRegion(h);
+    if (i < 0 || j < 0 || i === j) return;
+    const lo = Math.min(i, j), hi = Math.max(i, j), [a, b] = combineSpan(i, j);
+    songEdit('CAN NOT COMBINE', 'song_combine', m.sr[i].start + ' ' + m.sr[j].start);
+    let tracks = 0;
+    for (let x = lo; x <= hi; x++) tracks |= m.sr[x].tracks;
+    const w = { id: -1, start: a, len: b - a, flags: SR_UNIQUE | SR_BAKED, tracks,
+                slot: new Array(8).fill(-1), color: m.sr[i].color | 0 };
+    m.sr.splice(lo, hi - lo + 1, w);
+    mirrorLen();
+    S.songHeld = null;                     /* (both releases are still swallowed: songStepsDown) */
+    if (h.linked) linkWrite('song_link_done', '');
+    showActionPopup('COMBINED', songRegionName(w, lo));
+    edited();
+}
+
 /* Color: the region's color, written as the jog turns (the steps show it
  * at once). A turn is folded into the color write queued last for the same
  * place, so a spun jog sends one write, not one per detent — but only when
@@ -1005,7 +1048,13 @@ function doPaste(g, mode) {
  * region, nothing else done with it. */
 function holdTick() {
     const h = S.songHeld;
-    if (!h || h.menu || h.used || holdAssigned(h) || songModalUp() || S.songLoopHold) return;
+    if (h && h.b && !h.b.combine && !songModalUp() && !S.songLoopHold && nowMs() - h.b.t0 >= STEP_HOLD_MS) {
+        /* the second step held: Combine, while both regions are still there */
+        const i = heldRegion(h), j = combineRegion(h);
+        if (i >= 0 && j >= 0 && i !== j) { h.b.combine = true; S.screenDirty = true; invalidateLEDCache(); }
+        return;
+    }
+    if (!h || h.b || h.menu || h.used || holdAssigned(h) || songModalUp() || S.songLoopHold) return;
     if (nowMs() - h.t0 < STEP_HOLD_MS || heldRegion(h) < 0) return;
     h.menu = { sel: 0 };
     S.screenDirty = true;
@@ -1061,6 +1110,7 @@ export function drawSongScreen() {
     if (h) {
         const start = h.pos;
         if (holdAssigned(h)) { drawAssigning(h, start); return; }
+        if (h.b && h.b.combine && heldRegion(h) >= 0 && combineRegion(h) >= 0) { drawCombineMenu(heldRegion(h), combineRegion(h)); return; }
         if (h.menu && heldRegion(h) >= 0) { drawRegionMenu(heldRegion(h), h.menu.sel); return; }
         const i = songRegionAt(start);
         if (i >= 0) { drawOverview(i); return; }
@@ -1127,7 +1177,16 @@ export function songOnStepPress(k) {
             }
         }
     } else if (S.songHeld) {
-        if (k !== S.songHeld.btn && !S.songHeld.looped) resize(k);
+        const h = S.songHeld;
+        if (k !== h.btn && !h.looped) {
+            /* a step on ANOTHER region may be the second step of a Combine:
+             * its tap resizes on its release, its hold is the Combine (the
+             * step a gap or the held region's own: the resize, at once) */
+            const pos = stepTarget(k), i = heldRegion(h), j = songRegionAt(pos);
+            if (!h.b && i >= 0 && j >= 0 && j !== i && !holdAssigned(h))
+                h.b = { btn: k, pos, t0: nowMs(), rs: S.song.sr[j].start, combine: false };
+            else resize(k);
+        }
     } else if (S.deleteHeld) {
         const i = songRegionAt(stepTarget(k));
         if (i >= 0) startDelete(i);
@@ -1152,6 +1211,15 @@ export function songOnStepRelease(k) {
     if (h && h.btn === k) {
         S.songHeld = null;
         if (h.linked) linkWrite('song_link_done', '');
+        invalidateLEDCache();
+        forceRedraw();
+    } else if (h && h.b && h.b.btn === k) {
+        /* the second step let go: a tap resizes (as a press always did);
+         * after the Combine came up, back to the first step's own menu */
+        const b = h.b;
+        h.b = null;
+        if (b.combine) { if (!h.menu) h.menu = { sel: 0 }; S.screenDirty = true; }
+        else resize(k);
         invalidateLEDCache();
         forceRedraw();
     }
@@ -1259,6 +1327,10 @@ export function songOnCC(d1, d2) {
     }
     /* the held region's menu: jog chooses, click does it */
     const h = S.songHeld;
+    if (h && h.b && h.b.combine && !S.songLoopHold) {
+        if (d1 === MoveMainKnob) return true;                    /* (one row) */
+        if (d1 === MoveMainButton) { if (d2 === 127) doCombine(h); return true; }
+    }
     if (h && h.menu && !holdAssigned(h) && !S.songLoopHold) {
         if (d1 === MoveMainKnob) {
             const d = decodeDelta(d2), i = heldRegion(h);

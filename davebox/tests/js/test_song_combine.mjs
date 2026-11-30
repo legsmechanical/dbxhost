@@ -1,0 +1,190 @@
+/* tests/js/test_song_combine.mjs — Combine through the real dispatch: hold a
+ * region's step, then hold a step on ANOTHER region past the hold time — the
+ * Combine menu (mockup 09: the two regions' names, one row "Combine" with the
+ * span, CLICK BAKE INTO ONE); a click sends song_combine and the mirror shows
+ * the one baked region at once; letting go of the second step goes back to
+ * the first's own menu; a plain tap of it still resizes (on its release); a
+ * second step on a gap or on the held region itself resizes at once, as
+ * before, and never combines; the second held before the anchor; the anchor's
+ * color; the engine's refusals said. */
+import { rig, bootSong, step, assert, finish, JOG, JOG_TURN } from './_song_rig.mjs';
+
+async function main() {
+const r = await bootSong();
+const { S, song, cc, tick, chord, frame, list, stepDown, stepUp, take } = r;
+
+let rev = 1, seq = 1;
+const digest = (lenSteps, o) => {
+    o = o || {};
+    rig.dsp.song_digest = [rev, lenSteps, 0, 0, 0, 0, 0, o.err || 0, seq].join(' ') + '|';
+};
+const ANSWERED = /^song_(link|link_row|len|clr|ins|rm|unique|split|paste|color|combine)$/;
+const refuse = [], waiting = [];
+const answer = () => { const err = waiting.shift(); seq++; digest(96, { err }); };
+{
+    const base = globalThis.host_module_set_param;
+    globalThis.host_module_set_param = (k, v) => {
+        base(k, v);
+        if (!ANSWERED.test(k)) return;
+        waiting.push(refuse.length ? refuse.shift() : 0);
+        answer();
+    };
+}
+const regions = (l) => {
+    rig.dsp.song_sr = l.length + '|' + l.map((w) => w.slice(0, 5).join(':') + ':' + w[5].join('.') + (w.length > 6 ? ':' + w[6] : '') + ';').join('');
+};
+const N = -1;
+const settle = () => { S.songEditMs = -1e9; tick(8); };
+/* S1: Session row 1 on tracks 1-3, bars 1-2 · S2: row 2 on tracks 1-2, bars 5-6 */
+const TWO = [[1, 0, 32, 0, 7, [0, 0, 0, N, N, N, N, N]], [2, 64, 32, 0, 3, [1, 1, N, N, N, N, N, N]]];
+const reset = (l) => { S.songZoom = 16; S.songPage = 0; regions(l || TWO); rev++; digest(96); settle(); take(); S.actionPopupLines = []; };
+const HOLD = 30;
+const jog = (n) => { for (let i = 0; i < Math.abs(n); i++) cc(JOG_TURN, n > 0 ? 1 : 127); tick(); };
+const click = () => { cc(JOG, 127); cc(JOG, 0); tick(); };
+const headerText = () => { const h = frame().filter((x) => x.fam === 'KitHeader').pop(); return h ? h.d.text : null; };
+const hints = () => { const h = frame().filter((x) => x.fam === 'KitHintRow').pop(); return h ? JSON.stringify(h.d.hints) : null; };
+const labels = () => { const l = list(); return l ? l.rows.map((x) => x.label + (x.value ? '=' + x.value : '')).join(',') : null; };
+const keys = () => take().map(([k, v]) => k + '=' + v);
+const srText = () => S.song.sr.map((w) => w.start + '+' + w.len + (w.flags & 2 ? 'b' : w.flags & 1 ? 'u' : '')).join(' ');
+const popup = () => S.actionPopupLines.join('|');
+
+for (let t = 0; t < 8; t++) for (let rw = 0; rw < 3; rw++) { S.clipNonEmpty[t][rw] = true; S.clipLength[t][rw] = 16; }
+rig.dsp.song_pos = '0 0 0';
+regions([]); digest(0);
+S.sessionView = false; tick(2);
+chord();
+assert(S.songView, 'setup: the song world');
+reset();
+
+step('⭐⭐ hold a region\'s step, then hold a step on another region: the Combine menu (09)', () => {
+    stepDown(0); tick(4);                            /* S1 */
+    stepDown(4);                                     /* S2, bar 5 */
+    assert(!keys().length, 'the second step\'s press wrote (a resize fired on the press)');
+    tick(HOLD);
+    assert(headerText() === 'S1 + S2', 'header ' + headerText());
+    assert(labels() === 'Combine=6 BARS', 'rows ' + labels());
+    assert(list().sel === 0, 'Combine is not selected');
+    assert(hints() === JSON.stringify([['CLICK', 'BAKE INTO ONE']]), 'hints ' + hints());
+    assert(!keys().length, 'the menu wrote');
+    jog(1); jog(-1);
+    assert(labels() === 'Combine=6 BARS' && !keys().length, 'the jog did something');
+    /* both held steps blink */
+    const keep = S.clockMs;
+    S.clockMs = 220;
+    const on = [song.songStepColor(0), song.songStepColor(4)];
+    S.clockMs = 0;
+    const off = [song.songStepColor(0), song.songStepColor(4)];
+    S.clockMs = keep;
+    assert(on[0] === song.SONG_LINKED_GREEN && on[1] === song.SONG_LINKED_GREEN && off[0] === 0 && off[1] === 0,
+           'the held steps do not blink: ' + JSON.stringify([on, off]));
+});
+
+step('⭐⭐ click: song_combine for the two regions; the mirror shows one baked region at once', () => {
+    click();
+    assert(JSON.stringify(keys()) === JSON.stringify(['song_combine=0 64']), 'keys');
+    assert(srText() === '0+96b', 'mirror ' + srText());
+    const w = S.song.sr[0];
+    assert(w.flags === 3 && w.tracks === 7 && w.slot.every((x) => x === -1) && w.color === 0, JSON.stringify(w));
+    assert(popup() === 'COMBINED|C1', popup());
+    assert(!S.songHeld, 'the hold outlived the click');
+    stepUp(4); stepUp(0);
+    assert(!keys().length && srText() === '0+96b', 'a release after the click wrote: ' + srText());
+    /* the steps: the one region, white (the unique default), lit through the old gap */
+    assert(song.songStepColor(0) === r.hc.White && song.songStepColor(3) !== 0, 'steps ' + song.songStepColor(0) + ' ' + song.songStepColor(3));
+    reset();
+});
+
+step('⭐⭐ letting go of the second step before the click: back to the first step\'s own menu', () => {
+    stepDown(0); stepDown(4); tick(HOLD);
+    assert(headerText() === 'S1 + S2', 'setup: the Combine menu ' + headerText());
+    stepUp(4); tick();
+    assert(headerText() === 'S1  BARS 1-2  LINKED', 'header ' + headerText());
+    assert(labels() === 'Split here,Insert...,Delete,Make unique,Color=Default', 'rows ' + labels());
+    assert(!keys().length, 'letting go of the second step wrote (a resize?)');
+    stepUp(0);
+    assert(!keys().length && srText() === '0+32 64+32', 'wrote ' + srText());
+});
+
+step('⭐⭐ a plain tap of a step on another region still resizes — on its release', () => {
+    stepDown(0); stepDown(4);
+    assert(!keys().length, 'resized on the press');
+    stepUp(4);
+    assert(JSON.stringify(keys()) === JSON.stringify(['song_len=0 64']), 'the tap did not resize');
+    assert(popup() === 'LENGTH TO NEXT|4 BARS', popup());
+    tick(HOLD);
+    assert(!S.songHeld.menu, 'the menu came up after a resize');
+    stepUp(0);
+    reset();
+});
+
+step('⭐ a step on a gap or on the held region itself: the resize at once, as before; never a Combine', () => {
+    stepDown(0); stepDown(2);                        /* bar 3: a gap */
+    assert(JSON.stringify(keys()) === JSON.stringify(['song_len=0 48']), 'a gap step did not resize on its press');
+    tick(HOLD);
+    assert(headerText() !== 'S1 + S2' && !(S.songHeld.b), 'a gap step combined');
+    stepUp(2); stepUp(0);
+    reset();
+    stepDown(1); stepDown(0);                        /* the held region's own first step */
+    assert(JSON.stringify(keys()) === JSON.stringify(['song_len=0 16']), 'its own step did not resize on its press');
+    tick(HOLD);
+    assert(!(S.songHeld.b) && !/ \+ /.test(String(headerText())), 'its own region combined');
+    stepUp(0); stepUp(1);
+    reset();
+});
+
+step('⭐⭐ the second step held before the anchor: the same span, the anchor named first, its color kept', () => {
+    reset([[1, 0, 32, 0, 7, [0, 0, 0, N, N, N, N, N]], [2, 64, 32, 1, 3, [N, N, N, N, N, N, N, N], 14]]);
+    stepDown(5); stepDown(1); tick(HOLD);            /* U2 held first, then S1 */
+    assert(headerText() === 'U2 + S1', 'header ' + headerText());
+    assert(labels() === 'Combine=6 BARS', 'rows ' + labels());
+    click();
+    assert(JSON.stringify(keys()) === JSON.stringify(['song_combine=64 0']), 'keys');
+    assert(srText() === '0+96b' && S.song.sr[0].color === 14, 'mirror ' + srText() + ' color ' + S.song.sr[0].color);
+    stepUp(1); stepUp(5);
+    reset();
+});
+
+step('⭐ everything between is in it: three regions, the outer two held', () => {
+    reset([[1, 0, 16, 0, 1, [0, N, N, N, N, N, N, N]], [2, 32, 16, 0, 2, [N, 1, N, N, N, N, N, N]],
+           [3, 64, 32, 0, 4, [N, N, 2, N, N, N, N, N]]]);
+    stepDown(0); stepDown(5); tick(HOLD);
+    assert(labels() === 'Combine=6 BARS', 'rows ' + labels());
+    click();
+    assert(srText() === '0+96b' && S.song.sr[0].tracks === 7, 'mirror ' + srText() + ' tracks ' + S.song.sr[0].tracks);
+    stepUp(5); stepUp(0);
+    reset();
+});
+
+step('⭐ at the 1/4-note zoom: the span in beats', () => {
+    reset([[1, 0, 12, 0, 1, [0, N, N, N, N, N, N, N]], [2, 16, 8, 0, 1, [1, N, N, N, N, N, N, N]]]);
+    S.songZoom = 4; tick();
+    stepDown(0); stepDown(4); tick(HOLD);            /* beat 1, beat 5 */
+    assert(labels() === 'Combine=6 BEATS', 'rows ' + labels());
+    stepUp(4); stepUp(0);
+    reset();
+});
+
+step('⭐ letting go of the anchor while the second is held: it ends; the second\'s release does nothing', () => {
+    stepDown(0); stepDown(4); tick(HOLD);
+    stepUp(0);
+    assert(!S.songHeld, 'the hold outlived its step');
+    stepUp(4);
+    assert(!keys().length && srText() === '0+32 64+32', 'wrote ' + srText());
+});
+
+step('⭐⭐ a refusal says why: CAN NOT COMBINE and the reason; the song read again', () => {
+    for (const [err, why] of [[12, 'PROGRAMS DIFFER'], [13, 'CONDUCTOR DIFFERS'], [14, 'REMIX IS ON'],
+                              [15, 'TOO MANY DRUM NOTES'], [16, 'AUDIO TRACK'], [11, 'NO ROOM FOR A COPY'], [9, 'REGION CHANGED']]) {
+        refuse.push(err);
+        stepDown(0); stepDown(4); tick(HOLD); click(); stepUp(4); stepUp(0);
+        tick(6);
+        assert(popup() === 'CAN NOT COMBINE|' + why, popup());
+        settle();
+        assert(srText() === '0+32 64+32', 'the refused Combine stayed on screen: ' + srText());
+        reset();
+    }
+});
+
+finish('test_song_combine');
+}
+main();
