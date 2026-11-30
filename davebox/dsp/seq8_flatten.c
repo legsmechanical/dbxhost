@@ -6,11 +6,12 @@
  *
  * Each region is walked with the Unroll engine (song_t.ur): its notes as they
  * play — passes, Iter, direction, offset, a play-once region's end — written
- * at the region's place in the one clip (ur.xo). The regions keep playing
- * their own rows while the clip is built in a fresh row; the swap (the
- * regions go, the one region comes, their rows are let go) is one change on
- * this thread. An edit to the track's regions or their clips meanwhile starts
- * it again.
+ * at the region's place in the one clip (ur.xo), built in a fresh row; the
+ * swap (the regions go, the one region comes, their rows are let go) is one
+ * change on this thread. An edit to the track's regions or their clips
+ * meanwhile starts it again. Only with the transport stopped (Josh,
+ * 2026-11-30, as Combine): asked for while it runs, or the transport started
+ * before the swap, it is refused (SONG_JOB_PLAYING) and nothing changes.
  *
  * SAME settings (every region's clip: play effects, quantize, step size, and
  * its steps on the one clip's grid): the notes keep their micro-timing and the
@@ -1406,11 +1407,7 @@ static int fl_unit_begin(seq8_instance_t *inst) {
     /* a Combine always bakes: every effect written in, whatever the regions share */
     f->wi = f->comb || !fl_same(inst) || f->len_out > CLIP_CAP_MAX;
     if (f->wi && !fl_wi_setup(inst)) return 0;
-    f->anywi |= f->wi;
-    if (f->drum && f->wi) {
-        f->uwi |= 1u << f->ui;
-        fl_drum_ugt(inst);                        /* the lowest Gate of the regions' lanes of the unit */
-    }
+    if (f->drum && f->wi) fl_drum_ugt(inst);     /* the lowest Gate of the regions' lanes of the unit */
     f->phase = FL_COUNT;
     return 1;
 }
@@ -1527,11 +1524,7 @@ static int song_flatten_run(seq8_instance_t *inst, const song_job_t *j) {
             f->notes += u->notes;
             if (u->rcross) {                      /* a ratchet live would play past where its region stopped: written in */
                 if (!fl_wi_setup(inst)) return 1;
-                f->anywi = 1;
-                if (f->drum) {
-                    f->uwi |= 1u << f->ui;
-                    fl_drum_ugt(inst);
-                }
+                if (f->drum) fl_drum_ugt(inst);
                 f->ri = 0; f->rin = 0; f->notes = 0;
                 return 0;
             }
@@ -1770,14 +1763,17 @@ static int song_flatten_run(seq8_instance_t *inst, const song_job_t *j) {
             memset(u, 0, sizeof *u);
             return 1;
         }
+        /* the transport started while the clip was built (a clock or a start
+         * from outside): nothing changes under it — the Flatten is refused
+         * (only with the transport stopped, Josh, 2026-11-30, as Combine) */
+        if (inst->playing || s->run == SONG_RUNNING) { fl_abandon(inst, SONG_JOB_PLAYING); return 1; }
         uint64_t old = 0;
-        int playing_old = 0;
+        int focused = 0;                          /* (the track has one of the old rows on: the one region takes its place) */
         for (int i = 0; i < s->rg_n[t]; i++) {
             if (SONG_RG_LINKED(&s->rg[t][i])) continue;   /* (never here: FL_SETUP refused it, a change restarts) */
             old |= 1ull << s->rg[t][i].row;
-            if (tr->active_clip == CLIP_HID0 + s->rg[t][i].row) playing_old = 1;
+            if (tr->active_clip == CLIP_HID0 + s->rg[t][i].row) focused = 1;
         }
-        const int focused = !inst->playing && playing_old;
         song_rg_t r;
         memset(&r, 0, sizeof r);
         r.start = f->a0;
@@ -1786,48 +1782,6 @@ static int song_flatten_run(seq8_instance_t *inst, const song_job_t *j) {
         s->rg[t][0] = r;
         s->rg_n[t] = 1;
         s->hold[t] &= ~(1ull << f->dst_row);
-        if (s->run == SONG_RUNNING && !((s->off >> t) & 1u)) {
-            const uint32_t pos = song_pos(inst);
-            if (pos >= r.start && pos < r.start + r.len) {
-                /* goes on from the one region on this very tick */
-                const uint32_t el = (pos - r.start) * (uint32_t)TICKS_PER_STEP + inst->master_tick_in_step;
-                const uint32_t ct = song_content_ticks(tr, CLIP_HID0 + f->dst_row);
-                song_carry_hand_off(inst, tr);
-                if (f->anywi && !f->drum) {       /* its echoes are notes now: the ones playback still has queued would sound twice */
-                    int k = 0;
-                    for (int q = 0; q < tr->pfx.event_count; q++)
-                        if (!(tr->pfx.events[q].flags & PFX_EV_ECHO)) tr->pfx.events[k++] = tr->pfx.events[q];
-                    tr->pfx.event_count = k;
-                }
-                if (f->drum && f->uwi && tr->drum_clips[tr->active_clip]) {
-                    /* a written-in lane's echoes are notes now: those the playing
-                     * region's lanes of its note still have queued go (its note-offs
-                     * stay, and what a swing parked) */
-                    const drum_clip_t *odc = tr->drum_clips[tr->active_clip];
-                    for (int l = 0; l < DRUM_LANES; l++) {
-                        if (!dl_owned(odc, l)) continue;
-                        int wi = 0;
-                        for (int k2 = 0; k2 < f->un; k2++) wi |= ((f->uwi >> k2) & 1u) && f->unote[k2] == dl_r(odc, l)->midi_note;
-                        if (!wi) continue;
-                        drum_pfx_t *px = &tr->drum_lane_pfx[l];
-                        int k = 0;
-                        for (int q = 0; q < px->event_count; q++) {
-                            const pfx_event_t *ev = &px->events[q];
-                            if ((ev->msg[0] & 0xF0) == 0x90 && ev->msg[2] && !(ev->flags & PFX_EV_BYPASS_SWING)) continue;
-                            px->events[k++] = *ev;
-                        }
-                        px->event_count = k;
-                    }
-                }
-                track_launch_at(inst, t, CLIP_HID0 + f->dst_row, el);
-                s->cur[t] = 0; s->cur_row[t] = f->dst_row; s->cur_start[t] = r.start;
-                s->done &= (uint8_t)~(1u << t);
-                s->stop_at[t] = inst->global_tick * (uint32_t)TICKS_PER_STEP + inst->master_tick_in_step + (ct > el ? ct - el : 0);
-                s->stop_mask |= (uint8_t)(1u << t);
-            } else {
-                s->cur[t] = SONG_RG_NONE;
-            }
-        }
         if (focused) song_focus(inst, t, 0);
         for (int h = 0; h < SONG_ROWS; h++) if ((old >> h) & 1u) song_row_release(inst, t, h);
         fl_answer(s, SONG_JOB_OK);

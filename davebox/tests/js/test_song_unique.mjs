@@ -1,6 +1,7 @@
 /* tests/js/test_song_unique.mjs — unique regions through the real dispatch:
  * the region menu (linked: Split here / Insert... / Delete / Make unique;
- * unique: no Make unique), Make unique and Split here with their keys and the
+ * unique, or the transport running: no Make unique), Make unique (every input
+ * waiting under MAKING UNIQUE until its answer, refusal or abandon) and Split here with their keys and the
  * mirror kept ahead, Copy / Shift + Copy + a region's step then a step to
  * paste at (at once into an empty stretch; the Overwrite / Extend prompt where
  * it lands on a region), the SONG FULL card, and a track with unique copies
@@ -9,7 +10,7 @@ import { rig, bootSong, step, assert, finish, SHIFT, COPY, JOG, JOG_TURN, BACK }
 
 async function main() {
 const r = await bootSong();
-const { S, cc, note, tick, chord, frame, list, stepDown, stepUp, padFor, take } = r;
+const { S, song, cc, note, tick, chord, frame, list, stepDown, stepUp, padFor, take } = r;
 
 let rev = 1, seq = 1;
 const digest = (lenSteps, o) => {
@@ -72,7 +73,97 @@ step('⭐⭐ Make unique: song_unique for the region, the mirror says U1 at once
     assert(JSON.stringify(keys()) === JSON.stringify(['song_unique=0']), 'keys');
     assert(srText() === '0+32u 64+32', 'mirror ' + srText());
     assert(S.song.sr[0].slot.every((x) => x === -1), 'the mirror still shows links');
+    tick(8);
     assert(popup() === 'MADE UNIQUE|U1', popup());
+});
+
+/* Josh, 2026-11-30: Make unique only with the transport stopped, and while
+ * it runs every input waits under MAKING UNIQUE, gone at its answer, its
+ * refusal or when the wait for it gives up. */
+const PLAY = 85, KNOB1 = 71, DELETE_B = 119;
+step('⭐⭐ while the transport runs, no Make unique in the menu; up when it starts, it goes', () => {
+    reset();
+    S.playing = true; tick();
+    stepDown(1); tick(HOLD);
+    assert(labels() === 'Split here,Insert...,Delete,Color=Default', 'playing: rows ' + labels());
+    jog(6); click();                                /* (the last row: Color, its edit) */
+    click(); stepUp(1);
+    assert(!keys().some((k) => /^song_unique/.test(k)), 'playing: made unique');
+    S.playing = false; tick();
+    reset();
+    stepDown(1); tick(HOLD);
+    jog(3);
+    assert(labels() === 'Split here,Insert...,Delete,Make unique,Color=Default' && list().sel === 3, 'setup: on Make unique');
+    S.playing = true; tick();
+    assert(labels() === 'Split here,Insert...,Delete,Color=Default', 'the row outlived the start: ' + labels());
+    click(); click(); stepUp(1);
+    assert(!keys().some((k) => /^song_unique/.test(k)), 'made unique once it started');
+    S.playing = false; tick();
+    reset();
+});
+
+const startUnique = () => {
+    defer = true;
+    stepDown(1); tick(HOLD); jog(3); click();
+    assert(JSON.stringify(keys()) === JSON.stringify(['song_unique=0']), 'setup: Make unique sent');
+    tick(8);
+};
+step('⭐⭐ while it runs: MAKING UNIQUE the whole time, and every input waits — then it is over and they go again', () => {
+    reset();
+    startUnique();
+    for (let i = 0; i < 5; i++) { assert(popup() === 'MAKING UNIQUE', 'not MAKING UNIQUE while it runs: ' + popup()); tick(20); }
+    stepUp(1);                                      /* (a release of what was held goes through) */
+    const before = srText();
+    stepDown(8); stepUp(8);
+    note(68, 100); note(68, 0);
+    cc(PLAY, 127); cc(PLAY, 0);
+    cc(KNOB1, 1); cc(JOG_TURN, 1);
+    click();
+    cc(DELETE_B, 127); stepDown(2); stepUp(2); cc(DELETE_B, 0);
+    cc(COPY, 127); cc(COPY, 0);
+    tick(4);
+    assert(!keys().length, 'an input while it ran wrote: ' + JSON.stringify(take()));
+    assert(srText() === before && !S.songHeld && !S.playing, 'an input while it ran changed something: ' + srText());
+    assert(popup() === 'MAKING UNIQUE', popup());
+    defer = false; answer(); tick(8);
+    assert(popup() === 'MADE UNIQUE|U1', 'finished: ' + popup());
+    tick(60);
+    assert(popup() !== 'MAKING UNIQUE', 'the card came back');
+    stepDown(0);
+    assert(S.songHeld && S.songHeld.btn === 0, 'input after it: a step press is not taken');
+    stepUp(0);
+    reset();
+});
+
+step('⭐⭐ a refused Make unique: the card goes, the reason said, input back', () => {
+    reset();
+    refuse.push(18);
+    startUnique();
+    assert(popup() === 'MAKING UNIQUE', popup());
+    defer = false; answer(); tick(8);
+    assert(popup() === 'CAN NOT MAKE UNIQUE|TRANSPORT RUNNING', 'refused: ' + popup());
+    stepUp(1);
+    settle();
+    assert(srText() === '0+32 64+32', 'the refused Make unique stayed on screen: ' + srText());
+    stepDown(0); stepDown(2);
+    assert(JSON.stringify(keys()) === JSON.stringify(['song_len=0 48']), 'input after the refusal does nothing');
+    stepUp(2); stepUp(0);
+    reset();
+});
+
+step('⭐⭐ an abandoned Make unique (never answered): the card goes, said, input back', () => {
+    reset();
+    startUnique();
+    stepUp(1);
+    tick(400);                                      /* (well past the wait for an answer) */
+    assert(!song.songJobLocked(), 'still locked after the wait gave up');
+    assert(popup() === 'CAN NOT MAKE UNIQUE|NO ANSWER' || popup() === '', 'abandoned: ' + popup());
+    waiting.length = 0; defer = false;
+    settle();
+    stepDown(0); stepDown(2);
+    assert(JSON.stringify(keys()) === JSON.stringify(['song_len=0 48']), 'input after it was abandoned does nothing');
+    stepUp(2); stepUp(0);
+    reset();
 });
 
 step('⭐⭐ a unique region\'s menu: no Make unique (05c), the jog stops at Color', () => {

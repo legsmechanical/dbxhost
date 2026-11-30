@@ -23,7 +23,8 @@ the section into a versioned heading at release time.
   one you choose from the region's menu). Hold a region's step to open its menu (Split here,
   Insert..., Delete, Make unique, Color), or hold it and tap a later step to change its length. Make
   unique gives every track in a region its own copy, written out as it plays (you hear no
-  change, even while the song plays); Split here makes the second part unique. [Delete] + a step
+  change); it works with the transport stopped, and while it runs the screen says MAKING UNIQUE
+  and every control waits. Split here makes the second part unique. [Delete] + a step
   deletes a region, and asks whether to close the gap it leaves. [Copy] + a region's step, then a
   step, pastes it there ([Shift] cuts), asking whether to overwrite or extend when it would land on
   another region. Hold a region's step, then hold a step on another region, to Combine them and

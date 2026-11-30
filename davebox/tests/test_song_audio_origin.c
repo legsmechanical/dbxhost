@@ -660,8 +660,9 @@ int main(void) {
                 }
             }
         }
-        /* ---- Make unique and Split while the song plays: frame for frame ---- */
-        for (int op = 0; op < 2; op++) {
+        /* ---- Split while the song plays: frame for frame (Make unique runs
+         * only stopped, Josh 2026-11-30) ---- */
+        for (int op = 1; op < 2; op++) {
             hx_t *h = rig();
             seq8_instance_t *I = (seq8_instance_t *)h->inst;
             int swapped;
@@ -1063,7 +1064,8 @@ int main(void) {
         hx_destroy(h);
     }
 
-    /* ---- Make unique and Split while Free plays at another Speed: as made
+    /* ---- Split while Free plays at another Speed (Make unique runs only
+     * stopped, Josh 2026-11-30): as made
      * stopped, from just after the swap (Tape: the voice goes on where it
      * already is the copy's, else starts there) — never audio from outside
      * its span ---- */
@@ -1072,7 +1074,7 @@ int main(void) {
      * edge does made stopped; ph: the edit a block later each time, so the
      * swap falls at every place between two ticks) */
     for (int sp = 0; sp < 3; sp++) for (int ph = 0; ph < (sp == 2 ? 1 : 3); ph++) {
-        for (int op = 0; op < 2; op++) {
+        for (int op = 1; op < 2; op++) {
             char m[200];
             g_mode = M_FREE;
             hx_t *h = rig();

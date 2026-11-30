@@ -167,7 +167,7 @@ function readJobs(jobs, err, seq) {
     m.jerr = err;
     const f = linkInFlight;
     linkInFlight = null;
-    if (f && f.combine && !err) showActionPopup('COMBINED', f.combine.name || '');
+    if (f && f.lock && !err) showActionPopup(f.lock.done, f.lock.name || '');
     if (err) {
         /* a refused edit says which; either way the song is read again (the
          * screen showed the write as done) */
@@ -296,31 +296,44 @@ function songWrite(key, val) {
 function songEdit(title, key, val) {
     linkWrite(key, val, { edit: title });
 }
-/* A Combine asked for and not answered yet (queued, or its copies being
+/* The jobs that run only with the transport stopped and take every input
+ * while they run (Josh, 2026-11-30): Combine, Make unique (and Flatten, which
+ * has no gesture in this version). A flight's `lock` says what the screen
+ * says: `card` while it runs, `done` (with `name`) when it is in, `fail` when
+ * the wait for its answer gives up. */
+const lockOf = (card, done, fail, name) => ({ card, done, fail, name: name || null });
+/* A locking job asked for and not answered yet (queued, or its copies being
  * built): until its swap, its refusal, or the wait for its answer giving up
  * (songFlush) — so a job that failed or was abandoned cannot keep it. */
-export function songCombining() {
-    return !!(linkInFlight && linkInFlight.combine) || linkQ.some((e) => e.flight && e.flight.combine);
+function lockingJob() {
+    if (linkInFlight && linkInFlight.lock) return linkInFlight.lock;
+    const e = linkQ.find((x) => x.flight && x.flight.lock);
+    return e ? e.flight.lock : null;
 }
-/* COMBINING on the screen for the whole of it (Josh, 2026-11-30), held a
- * little at a time: the card goes by itself once the Combine is over. */
-function combineCard() { showActionPopupFor(400, 'COMBINING'); }
+export function songJobLocked() { return !!lockingJob(); }
+/* COMBINING / MAKING UNIQUE on the screen for the whole of it (Josh,
+ * 2026-11-30), held a little at a time: the card goes by itself once the
+ * job is over. */
+function lockCard() {
+    const l = lockingJob();
+    if (l) showActionPopupFor(400, l.card);
+}
 /* While it runs every input waits (Josh, 2026-11-30): pads, steps, buttons,
  * knobs, the jog, the transport. A press is dropped, its release with it; a
  * release of what was down before (a held step, Shift) still goes through,
  * so nothing is left held. Returns true when it took the message. */
-const combineHeld = new Set();
-export function songCombineLock(status, d1, d2) {
+const lockHeld = new Set();
+export function songJobLock(status, d1, d2) {
     const k = status & 0xF0;
     const id = (k === 0xB0 ? 1000 : 0) + d1;
     const press = (k === 0x90 && d2 > 0) || (k === 0xB0 && d2 > 0);
     const release = k === 0x80 || ((k === 0x90 || k === 0xB0) && d2 === 0);
-    if (release && combineHeld.delete(id)) return true;
-    if (!songCombining()) return false;
+    if (release && lockHeld.delete(id)) return true;
+    if (!songJobLocked()) return false;
     if (k === 0xA0 || k === 0xD0) return true;   /* (pressure) */
     if (!press) return false;
-    if (!(k === 0xB0 && (d1 === MoveMainKnob || (d1 >= 71 && d1 <= 79)))) combineHeld.add(id);   /* (a turn has no release) */
-    combineCard();
+    if (!(k === 0xB0 && (d1 === MoveMainKnob || (d1 >= 71 && d1 <= 79)))) lockHeld.add(id);   /* (a turn has no release) */
+    lockCard();
     return true;
 }
 
@@ -351,16 +364,16 @@ export function songFlush() {
     if (linkInFlight) {
         const age = nowMs() - linkInFlight.ms;
         if (age < LINK_ANSWER_MS || (S.song.jobs > 0 && age < LINK_JOBS_MS)) {
-            if (linkInFlight.combine) combineCard();
+            if (linkInFlight.lock) lockCard();
             return;
         }
-        if (linkInFlight.combine) {               /* (no answer: it is over, the song read again) */
-            showActionPopup('CAN NOT COMBINE', 'NO ANSWER');
+        if (linkInFlight.lock) {                  /* (no answer: it is over, the song read again) */
+            showActionPopup(linkInFlight.lock.fail, 'NO ANSWER');
             S.song.rev = -1;
         }
     }
     linkInFlight = null;                              /* (never answered: do not wedge) */
-    if (songCombining()) combineCard();               /* (queued behind another edit) */
+    lockCard();                                       /* (queued behind another edit) */
     if (!linkQ.length || linkSentTick === S.tickCount) return;
     if (linkQ[0].flight && S.song.jseq < 0) return;   /* no answer could be told apart yet */
     const e = linkQ.shift();
@@ -768,13 +781,14 @@ function drawAssigning(h, start) {
 /* ---- region edits: the menu, the dialogs, the mirror kept ahead --------- */
 
 /* The held region's menu: what a held region can do. A unique region has
- * no Make unique. */
+ * no Make unique, nor has any while the transport runs. */
 const ROWS_LINKED = [{ id: 'split', label: 'Split here' }, { id: 'insert', label: 'Insert...' },
                      { id: 'delete', label: 'Delete' }, { id: 'unique', label: 'Make unique' },
                      { id: 'color', label: 'Color' }];
 const ROWS_UNIQUE = ROWS_LINKED.filter((r) => r.id !== 'unique');
 const isUnique = (w) => !!(w && (w.flags & (SR_UNIQUE | SR_BAKED)));
-function regionRows(w) { return isUnique(w) ? ROWS_UNIQUE : ROWS_LINKED; }
+/* (Make unique only with the transport stopped, Josh 2026-11-30: not offered while it plays) */
+function regionRows(w) { return isUnique(w) || S.playing ? ROWS_UNIQUE : ROWS_LINKED; }
 
 const holdAssigned = (h) => h.assigned.some((x) => x >= 0);
 /* The region a hold is on: the one that started where it did when the step
@@ -954,13 +968,18 @@ function doSplit(i, pos) {
                             tracks: w.tracks, slot: new Array(8).fill(-1), color: w.color | 0 });
     showActionPopup('SPLIT', posText(cut));
 }
-/* Make unique: every track of the linked region a copy of its own. */
+/* Make unique: every track of the linked region a copy of its own. Only
+ * with the transport stopped (Josh, 2026-11-30): the menu has no Make unique
+ * while it plays; every input waits until it is in (songJobLock). */
 function doUnique(i) {
+    if (S.playing) return;
     const w = S.song.sr[i];
-    songEdit('CAN NOT MAKE UNIQUE', 'song_unique', String(w.start));
+    const l = lockOf('MAKING UNIQUE', 'MADE UNIQUE', 'CAN NOT MAKE UNIQUE');
+    linkWrite('song_unique', String(w.start), { edit: 'CAN NOT MAKE UNIQUE', lock: l });
     w.flags |= SR_UNIQUE;
     w.slot = new Array(8).fill(-1);
-    showActionPopup('MADE UNIQUE', songRegionName(w, i));
+    l.name = songRegionName(w, i);         /* (said once it is in: MAKING UNIQUE until then) */
+    lockCard();
 }
 
 /* Combine: the anchor's region, the second held one and everything between
@@ -971,8 +990,8 @@ function doCombine(h) {
     if (i < 0 || j < 0 || i === j) return;
     if (S.playing) return;                 /* (only stopped: the menu is not there while it plays) */
     const lo = Math.min(i, j), hi = Math.max(i, j), [a, b] = combineSpan(i, j);
-    const w0 = { name: null };
-    linkWrite('song_combine', m.sr[i].start + ' ' + m.sr[j].start, { edit: 'CAN NOT COMBINE', combine: w0 });
+    const w0 = lockOf('COMBINING', 'COMBINED', 'CAN NOT COMBINE');
+    linkWrite('song_combine', m.sr[i].start + ' ' + m.sr[j].start, { edit: 'CAN NOT COMBINE', lock: w0 });
     let tracks = 0;
     for (let x = lo; x <= hi; x++) tracks |= m.sr[x].tracks;
     const w = { id: -1, start: a, len: b - a, flags: SR_UNIQUE | SR_BAKED, tracks,
@@ -982,7 +1001,7 @@ function doCombine(h) {
     S.songHeld = null;                     /* (both releases are still swallowed: songStepsDown) */
     if (h.linked) linkWrite('song_link_done', '');
     w0.name = songRegionName(w, lo);       /* (said once it is in: COMBINING until then) */
-    combineCard();
+    lockCard();
     edited();
 }
 

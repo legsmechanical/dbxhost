@@ -2,8 +2,8 @@
  *   1. a track's regions become one region, first start to last end, loop
  *      off, offset 0; the old rows are let go; notes as they played
  *   2. Flatten Song: every track with regions, Audio left alone
- *   3. while the song plays: the track goes on from the one region on the
- *      very tick (no lost note), and the swap is made mid-region
+ *   3. only with the transport stopped: asked for while it plays, or the
+ *      transport started while it is built, refused (PLAYING)
  *   4. an edit to a region while it is being built starts it again (the edit
  *      is in the result)
  *   5. refused: Program differs (DIFFERS), nothing on the track (OK, nothing
@@ -72,32 +72,43 @@ int main(void) {
         hx_destroy(h);
     }
 
-    /* ---- 3. while the song plays ---- */
-    {
+    /* ---- 3. only with the transport stopped (Josh, 2026-11-30): asked for
+     * while it plays, refused at once (PLAYING); the transport started while
+     * the clip is built (a clock from outside), refused at the swap — nothing
+     * changed, nothing held; stopped again, it flattens ---- */
+    for (int v = 0; v < 2; v++) {
         hx_t *h = hx_create(NULL);
         seq8_instance_t *inst = (seq8_instance_t *)h->inst;
+        song_t *s = &inst->song;
         HX_NO_LEAD(h);
-        for (int s = 0; s < 16; s++) song_note(h, 1, 0, s, 60 + (s % 5));
+        for (int st = 0; st < 16; st++) song_note(h, 1, 0, st, 60 + (st % 5));
         song_put(h, 1, 0, 0, 32, 1); song_put(h, 1, 0, 32, 32, 1);
         song_put(h, 7, 0, 64, 1, 1);
-        play(h, 64, g_a, &g_an);
-        /* again, flattening partway through */
-        hx_clear_capture(h);
-        g_seen = 0; g_bn = 0;
-        song_play_from(h, 0);
-        while (song_now(h) < ST(20)) { hx_render(h, 1); drain(g_b, &g_bn, song_now(h) ? song_now(h) - 1 : 0); }
-        hx_set_param(h, "song_flatten", "1");
-        int on_one = -1;
-        while (inst->playing && song_now(h) < ST(64)) {
-            hx_render(h, 1); drain(g_b, &g_bn, song_now(h) ? song_now(h) - 1 : 0);
-            if (on_one < 0 && !inst->song.fl.busy && inst->song.job_head == inst->song.job_tail)
-                on_one = inst->tracks[1].active_clip == CLIP_HID0 + inst->song.rg[1][0].row && inst->tracks[1].clip_playing;
+        const uint64_t rows0 = song_track_rows(s, 1);
+        const uint32_t seq = s->job_seq;
+        if (!v) {
+            song_play_from(h, 0);
+            for (int k = 0; k < 40; k++) hx_render(h, 1);
+            HX_ASSERT(inst->playing, "setup: playing");
+            hx_set_param(h, "song_flatten", "1");
+            HX_ASSERT(s->job_seq == seq + 1 && s->job_err == SONG_JOB_PLAYING && s->job_head == s->job_tail && !s->fl.busy,
+                      "asked while playing: refused at once, nothing queued");
+        } else {
+            hx_set_param(h, "song_flatten", "1");
+            hx_render(h, 1);
+            HX_ASSERT(s->fl.busy, "setup: its clip being built");
+            song_play_from(h, 0);                        /* (as an outside start would) */
         }
+        for (int k = 0; k < 40000 && (s->fl.busy || s->job_head != s->job_tail); k++) hx_render(h, 1);
+        char m[120];
+        snprintf(m, sizeof m, "%s: answered %u times, %d (want PLAYING), %d regions", v ? "started while it was built" : "asked while playing",
+                 s->job_seq - seq, s->job_err, s->rg_n[1]);
+        HX_ASSERT(s->job_seq == seq + 1 && s->job_err == SONG_JOB_PLAYING && s->rg_n[1] == 2, m);
+        HX_ASSERT(!s->hold[1] && !s->promised && song_track_rows(s, 1) == rows0, "...nothing held, the rows as they were");
         hx_set_param(h, "transport", "stop");
-        for (int i = 0; i < 64; i++) hx_render(h, 1);
-        HX_ASSERT(inst->song.rg_n[1] == 1 && inst->song.job_err == SONG_JOB_OK, "flattened while playing");
-        HX_ASSERT(!cmp_notes(1), "not a note lost or doubled across the swap");
-        HX_ASSERT(on_one == 1, "the track playing the one region once it was made");
+        for (int k = 0; k < 64; k++) hx_render(h, 1);
+        flatten(h, 1);
+        HX_ASSERT(s->job_err == SONG_JOB_OK && s->rg_n[1] == 1, "stopped, it flattens");
         hx_destroy(h);
     }
 
@@ -309,9 +320,9 @@ int main(void) {
         HX_ASSERT(!cmp_notes(1), "...its note-ons too");
         hx_destroy(h);
     }
-    /* ---- 13. a drum lane with echoes, written in, flattened while the song
-     * plays: playback's queued echoes do not sound twice ---- */
-    for (int at = 500; at <= 800; at += 300) {
+    /* ---- 13. a drum lane with echoes, written in: they sound as they did,
+     * not twice ---- */
+    {
         hx_t *h = hx_create(NULL);
         seq8_instance_t *inst = (seq8_instance_t *)h->inst;
         HX_NO_LEAD(h);
@@ -328,19 +339,11 @@ int main(void) {
         song_put_live(h, 2, 1, 32, 32, 1);
         song_put(h, 7, 0, 64, 1, 1);
         play(h, 64, g_a, &g_an);
-        hx_clear_capture(h);
-        g_seen = 0; g_bn = 0;
-        song_play_from(h, 0);
-        int asked = 0;
-        while (inst->playing && song_now(h) < ST(64)) {
-            hx_render(h, 1); drain(g_b, &g_bn, song_now(h) ? song_now(h) - 1 : 0);
-            if (!asked && song_now(h) >= (uint32_t)at) { hx_set_param(h, "song_flatten", "2"); asked = 1; }
-        }
-        hx_set_param(h, "transport", "stop");
-        for (int i = 0; i < 64; i++) hx_render(h, 1);
-        HX_ASSERT(inst->song.rg_n[2] == 1, "flattened while playing");
-        char m[80]; snprintf(m, sizeof m, "drum echoes across a swap at tick %d: as played (%d / %d)", at, ons(g_a, g_an), ons(g_b, g_bn));
-        HX_ASSERT(ons(g_a, g_an) == ons(g_b, g_bn), m);
+        flatten(h, 2);
+        HX_ASSERT(inst->song.job_err == SONG_JOB_OK && inst->song.rg_n[2] == 1, "flattened");
+        play(h, 64, g_b, &g_bn);
+        char m[80]; snprintf(m, sizeof m, "drum echoes written in: as played (%d / %d)", ons(g_a, g_an), ons(g_b, g_bn));
+        HX_ASSERT(ons(g_a, g_an) > 4 && ons(g_a, g_an) == ons(g_b, g_bn), m);
         hx_destroy(h);
     }
     /* ---- 14. arpeggios written in play as playback plays them: a phrase
@@ -371,8 +374,8 @@ int main(void) {
         HX_ASSERT(ons(g_a, g_an) > 8 && !cmp_notes(1), m);
         hx_destroy(h);
     }
-    printf("PASS: flatten (one region from many; Flatten Song; while playing; an edit restarts it; refusals; "
+    printf("PASS: flatten (one region from many; Flatten Song; refused while playing; an edit restarts it; refusals; "
            "a harmony on a sounding pitch; save / load; a reset mid-flatten; "
-           "echoes across regions under each Retrig; a late Program refused; Flatten Song's answer; a drum note's end; drum echoes across a swap; arpeggios written in)\n");
+           "echoes across regions under each Retrig; a late Program refused; Flatten Song's answer; a drum note's end; drum echoes written in; arpeggios written in)\n");
     return 0;
 }

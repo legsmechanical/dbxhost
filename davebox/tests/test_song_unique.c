@@ -6,8 +6,10 @@
  *     played linked, and an edit of the Session clip after it no longer
  *     reaches it; an Audio track's copy is the clip itself, looping. The edit
  *     answers once.
- *   - while the song plays over it: the same note-ons on the same ticks, and no
- *     program change sent again.
+ *   - only with the transport stopped: asked for while it plays, or the
+ *     transport started while its copies are built, refused (PLAYING),
+ *     nothing changed; the song then plays the same note-ons on the same
+ *     ticks, and no program change sent again.
  *   - Split: the first half stays linked, the second is unique; a unique
  *     region splits into two unique ones; the notes do not move. At an edge:
  *     nothing; off the beat: on the beat before.
@@ -418,14 +420,14 @@ int main(void) {
     take(h, 48, g_b, &g_bn, -1, NULL, NULL);
     same("a linked region split");
 
-    /* ================= Make unique and Split while the song plays ================= */
+    /* ================= Make unique only with the transport stopped; Split while the song plays ================= */
     hx_set_param(h, "song_clear", "");
     I->tracks[1].clips[0].program = 5;
     I->tracks[3].clips[0].program = 9;
     /* a SEQ ARP track and an Audio track in the region too */
     song_note(h, 5, 0, 0, 48);
     song_note(h, 5, 0, 1, 55);
-    for (int i = 0; i < I->tracks[5].clips[0].note_count; i++) I->tracks[5].clips[0].notes[i].gate = ST(15);   /* held: the arp is busy at the swap */
+    for (int i = 0; i < I->tracks[5].clips[0].note_count; i++) I->tracks[5].clips[0].notes[i].gate = ST(15);
     hx_set_param(h, "t5_c0_pfx_set", "seq_arp_style 1");
     hx_set_param(h, "t6_convert_to_audio", "1");
     snprintf(I->au_store[6][0].name, sizeof I->au_store[6][0].name, "%s", "beat.wav");
@@ -435,38 +437,54 @@ int main(void) {
     take(h, 48, g_a, &g_an, -1, NULL, NULL);
     const int pc0 = g_pc;
     HX_ASSERT(pc0 >= 2, "control: the linked run sends its programs");
-    static const int TK[] = { 0, 7, 13, 23 };
-    for (int q = 0; q < 4; q++) {
+    {   /* made unique stopped: the same notes, the same programs */
+        const uint32_t seq = s->job_seq;
+        hx_set_param(h, "song_unique", "0");
+        wait_jobs(h);
+        HX_ASSERT(s->job_seq == seq + 1 && s->job_err == SONG_JOB_OK, "made unique, stopped");
+        expect_sr(I, 0, 48, 1, "made unique, stopped");
+        HX_ASSERT(s->sr[sr_at(I, 0)].tracks & 0x60, "setup: the arp and Audio tracks are in it");
+        take(h, 48, g_b, &g_bn, -1, NULL, NULL);
+        same("made unique: as it played linked");
         char m[96];
-        hx_set_param(h, "song_clear", "");
-        hx_set_param(h, "song_link_row", "0 0"); hx_set_param(h, "song_link_done", "");
-        hx_set_param(h, "song_len", "0 48");
-        link1(h, 48, 7, 2);
-        take_at(h, 48, g_b, &g_bn, (int64_t)ST(21) + TK[q], "song_unique", "0");
-        snprintf(m, sizeof m, "Make unique mid-region, playing, tick %d into the step", TK[q]);
-        same(m);
         snprintf(m, sizeof m, "programs sent: %d, linked %d", g_pc, pc0);
         HX_ASSERT(g_pc == pc0, m);
-        expect_sr(I, 0, 48, 1, "made unique while playing");
-        HX_ASSERT(s->sr[sr_at(I, 0)].tracks & 0x60, "setup: the arp and Audio tracks are in it");
     }
-    /* ...and the tracks are on their copies from the swap on, not at the region's end
-     * (tracks 1-3: an Audio copy waits for its sample's load, a thread) */
-    {
+    /* Josh, 2026-11-30: asked for while the transport runs, refused at once
+     * (PLAYING); the transport started while its copies are built (a clock
+     * from outside), refused at the swap — nothing changed, nothing held;
+     * stopped again, it is made unique */
+    for (int v = 0; v < 2; v++) {
         hx_set_param(h, "song_clear", "");
         link1(h, 0, 1, 0); link1(h, 0, 2, 0); link1(h, 0, 3, 0);
         hx_set_param(h, "song_len", "0 48");
         link1(h, 48, 7, 2);
-        song_play_from(h, 0);
-        song_run_to(h, ST(10));
-        HX_ASSERT(I->tracks[1].active_clip == 0, "control: track 1 plays its Session clip");
-        hx_set_param(h, "song_unique", "0");
+        const uint32_t seq = s->job_seq;
+        if (!v) {
+            song_play_from(h, 0);
+            song_run_to(h, ST(10));
+            HX_ASSERT(I->playing, "setup: playing");
+            hx_set_param(h, "song_unique", "0");
+            HX_ASSERT(s->job_seq == seq + 1 && s->job_err == SONG_JOB_PLAYING && !s->uq.op && !held(I)
+                      && s->job_head == s->job_tail, "Make unique asked while playing: refused at once, nothing built");
+        } else {
+            hx_set_param(h, "song_unique", "0");
+            HX_ASSERT(s->uq.op == SONG_UQ_MAKE, "setup: its copies being built");
+            song_play_from(h, 0);                        /* (as an outside start would) */
+        }
         wait_jobs(h);
-        HX_ASSERT(I->playing && song_now(h) < ST(16), "setup: still inside the region");
-        HX_ASSERT(I->tracks[1].active_clip == CLIP_HID0 + ent(I, 1, 0)->row && I->tracks[1].clip_playing,
-                  "track 1 is not on its copy right after Make unique");
+        char m[120];
+        snprintf(m, sizeof m, "Make unique %s: answered %u times, %d (want PLAYING)",
+                 v ? "started while it was built" : "asked while playing", s->job_seq - seq, s->job_err);
+        HX_ASSERT(s->job_seq == seq + 1 && s->job_err == SONG_JOB_PLAYING, m);
+        expect_sr(I, 0, 48, 0, "...still linked");
+        HX_ASSERT(!held(I) && !s->uq.op && !s->promised && I->tracks[1].active_clip == 0, "...nothing held, track 1 on its Session clip");
         hx_set_param(h, "transport", "stop");
         for (int i = 0; i < 64; i++) hx_render(h, 1);
+        hx_set_param(h, "song_unique", "0");
+        wait_jobs(h);
+        HX_ASSERT(s->job_err == SONG_JOB_OK, "stopped, it is made unique");
+        expect_sr(I, 0, 48, 1, "stopped, made unique");
     }
     /* split while playing over the second half: the same notes */
     take(h, 48, g_a, &g_an, -1, NULL, NULL);

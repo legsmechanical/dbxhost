@@ -213,9 +213,9 @@ typedef struct {
     /* what is walked: a melodic track's clips, one unit; a drum track's lanes,
      * one unit per note and lane any region plays it on, written to lane
      * ulane of the one clip */
-    uint8_t  drum, un, ui, dcset, anywi;
+    uint8_t  drum, un, ui, dcset;
     uint16_t ugt;                           /* a drum lane written in: the lowest Gate of its regions' lanes (its own) */
-    uint32_t uwi;                           /* drum units written in (bit per unit) */           /* (dcset: bit 0 the first row's drum clip ready, bit 1 the second's) */
+    /* (dcset: bit 0 the first row's drum clip ready, bit 1 the second's) */
     uint8_t  unote[32], ulane[32], uocc[32];   /* (uocc: the lane its regions play the note on: playback keys a drum note on its lane) */
     uint32_t hn, hi, he;                    /* the sort: notes, build index, end */
     uint32_t p2, tk, rend, made, fcap;      /* the walk: the next note, the tick, the region's end; notes made; their row's size */
@@ -383,7 +383,7 @@ enum { SONG_JOB_OK = 0, SONG_JOB_FULL, SONG_JOB_ROWS, SONG_JOB_QUEUE, SONG_JOB_E
        SONG_JOB_LANES,                     /* more drum notes than a drum clip has lanes */
        SONG_JOB_AUDIO,                     /* (retired: an Audio track combines into a composite) */
        SONG_JOB_PARTS,                     /* an Audio track's combined region: more than AU_PARTS parts */
-       SONG_JOB_PLAYING };                 /* a Combine asked for, or due to swap, while the transport runs */
+       SONG_JOB_PLAYING };                 /* a Combine, Make unique or Flatten asked for, or due to swap, while the transport runs */
 
 /* The hidden rows any track's regions use, one bit per row. */
 static inline uint64_t song_hid_mask(const song_t *s) {

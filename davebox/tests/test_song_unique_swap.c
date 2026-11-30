@@ -1,5 +1,5 @@
-/* tests/test_song_unique_swap.c — what a Make unique / Split swap must not
- * disturb while the song plays: a note a table groove fired early just before
+/* tests/test_song_unique_swap.c — what a Split swap must not disturb while
+ * the song plays (Make unique runs only with the transport stopped): a note a table groove fired early just before
  * the swap does not fire again on its tick; an Audio track's sample plays on
  * through the swap, frame for frame, its copy's sample loaded before it. */
 #include "song_test_util.h"
@@ -169,7 +169,7 @@ int main(void) {
     table(I, 1);
 
     /* ================= a groove's early note at the swap ================= */
-    for (int op = 0; op < 2; op++)
+    for (int op = 1; op < 2; op++)                 /* (a split: Make unique runs only stopped, Josh 2026-11-30) */
         for (int tk = -9; tk <= 3; tk++) {
             char m[128];
             hx_set_param(h, "song_clear", "");
@@ -206,7 +206,7 @@ int main(void) {
         hx_set_param(h, "t4_au_set_sync", "0 2");      /* as recorded, frame for frame */
         hx_set_param(h, "t4_au_set_orig", "0 0");
         song_note(h, 7, 2, 0, 40);
-        for (int run = 0; run < 3; run++) {
+        for (int run = 0; run < 3; run += 2) {         /* (no 1, Make unique: only stopped, Josh 2026-11-30) */
             int16_t (*F)[128] = run ? B : A;
             hx_set_param(h, "song_clear", "");
             link1(h, 0, 4, 0);

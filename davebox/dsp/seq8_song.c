@@ -2477,7 +2477,8 @@ static void song_edge_go_on(seq8_instance_t *inst, int t, int i) {
 /* Track t, which was sounding the region an edit just changed, goes on from
  * the copy now under the playhead on this very tick, at the same place, its
  * program not sent again when the copy's is the same (it carries the
- * clip's). `same`: the copy holds what was playing (Make unique, a split), so
+ * clip's). `same`: the copy holds what was playing (a split, an insert's or a
+ * paste's parts — Make unique never swaps while playing), so
  * nothing the track has under way is touched — notes, ratchet hits still to
  * come, what an arpeggiator holds — and it plays on as if nothing changed;
  * otherwise (a new clip assigned) what is sounding rings on, as at a region's
@@ -2824,6 +2825,9 @@ static int song_uq_apply(seq8_instance_t *inst) {
     song_t *s = &inst->song;
     song_uq_t *q = &s->uq;
     if (q->op == SONG_UQ_COMBINE) return song_comb_apply(inst);   /* (no one region to find: a range) */
+    /* Make unique: the transport started while the copies were built (a clock
+     * or a start from outside) — nothing changes under it, it is refused */
+    if (q->op == SONG_UQ_MAKE && (inst->playing || s->run == SONG_RUNNING)) return SONG_JOB_PLAYING;
     const int k = song_sr_id(s, q->id);
     uint8_t old[SONG_TRACKS];
     memset(old, SONG_RG_NONE, sizeof old);
@@ -2980,6 +2984,9 @@ static void song_uq_make(seq8_instance_t *inst, uint32_t pos) {
     int n = 0;
     if (k < 0 || (s->sr[k].flags & SONG_SR_UNIQUE)) { song_answer(s); return; }
     if (s->uq.op) { song_refuse(s, SONG_JOB_QUEUE); return; }
+    /* only with the transport stopped (Josh, 2026-11-30), as Combine: the UI
+     * offers it so; a request that arrives while it runs is refused */
+    if (inst->playing || s->run == SONG_RUNNING) { song_refuse(s, SONG_JOB_PLAYING); return; }
     const song_sr_t w = s->sr[k];
     if (song_uq_full(s, 1, 1)) { song_refuse(s, SONG_JOB_UFULL); return; }
     const int h = song_shared_row(inst, w.tracks, 0, 0);
@@ -3940,6 +3947,8 @@ static int song_set_param_in(seq8_instance_t *inst, const char *key, const char 
          * regions (Audio tracks stay as they are) */
         const int t0 = my_atoi(val);
         if (t0 >= NUM_TRACKS) return 1;
+        /* only with the transport stopped (Josh, 2026-11-30), as Combine */
+        if (inst->playing || s->run == SONG_RUNNING) { song_refuse(s, SONG_JOB_PLAYING); return 1; }
         int need = 0;
         size_t cost = 0;
         /* a track with a link on it: Flatten would copy what it plays (refused

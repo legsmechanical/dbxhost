@@ -328,7 +328,7 @@ step('⭐⭐ an abandoned Combine (never answered): the card goes, said, input b
     startHeld();
     stepUp(4); stepUp(0);
     tick(400);                                            /* (well past the wait for an answer) */
-    assert(!song.songCombining(), 'still combining after the wait gave up');
+    assert(!song.songJobLocked(), 'still combining after the wait gave up');
     assert(popup() === 'CAN NOT COMBINE|NO ANSWER' || popup() === '', 'abandoned: ' + popup());
     waiting.length = 0; holdCombine = false;
     settle();
