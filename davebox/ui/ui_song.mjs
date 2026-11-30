@@ -87,7 +87,7 @@ const JOB_REASONS = { 1: 'SONG FULL', 2: 'SONG FULL', 3: 'TOO MANY AT ONCE', 4: 
                       5: 'TOO MANY NOTES', 8: 'REGION IS UNIQUE', 9: 'REGION CHANGED',
                       11: 'NO ROOM FOR A COPY',
                       /* a Combine's own (dsp/seq8_song.h SONG_JOB_PROGRAM ..) */
-                      12: 'PROGRAMS DIFFER', 13: 'CONDUCTOR DIFFERS', 14: 'REMIX IS ON',
+                      12: 'PROGRAMS DIFFER', 13: 'CONDUCTOR DIFFERS',
                       15: 'TOO MANY DRUM NOTES', 17: 'TOO MANY PARTS' };
 const JOB_UFULL = 10;                    /* the engine's SONG_JOB_UFULL: 62 unique regions */
 const SONG_FULL_MS = 2500;

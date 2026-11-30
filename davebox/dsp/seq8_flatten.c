@@ -158,12 +158,56 @@ static int fl_needs_order(const clip_pfx_params_t *p) {
     return (p->repeat_times > 0 && p->delay_level > 0) || p->seq_arp_style != 0;
 }
 
+/* A remixed note's sound on its step (ur_rmx_ni): its source step's Dir and
+ * pitch with the remix's flip and semitones on top, written as a step's own
+ * (a flip turns a set Dir round, and a step that followed its slice into the
+ * slice's opposite: a Dir has no "follow, flipped") — as Bake writes REMIX
+ * (rmx_slicer_apply). */
+static void fl_rmx_sound(seq8_instance_t *inst, int t, const clip_t *src, uint16_t sidx, uint8_t pitch,
+                         uint8_t *xrev, uint8_t *xsemi) {
+    const uint16_t k = ur_rmx_ni;
+    const int semi = (int)(int8_t)src->step_xsemi[sidx] + ur_rmx_ss[k];
+    uint8_t dir = src->step_xrev[sidx] <= AU_SDIR_REV ? src->step_xrev[sidx] : AU_SDIR_SLICE;
+    if (ur_rmx_sr[k]) {
+        if (dir == AU_SDIR_SLICE) {
+            const int sl = (int)pitch - AU_NOTE_BASE;
+            const au_clip_t *sc = au_slot(inst, t, AU_SLC);
+            const int srev = sl >= 0 && sl < AU_MAX_SLICES ? sc->sl[sl].rev : 0;
+            dir = srev ? AU_SDIR_FWD : AU_SDIR_REV;
+        } else dir = dir == AU_SDIR_FWD ? AU_SDIR_REV : AU_SDIR_FWD;
+    }
+    *xrev = dir;
+    *xsemi = (uint8_t)(int8_t)(semi < -48 ? -48 : semi > 48 ? 48 : semi);
+}
+
+/* Slot c of track t's notes as its REMIX plays them, into ur_rmx_n: built as
+ * playback builds them (au_rmx_slicer_build), the track's own remix state
+ * put back after, so what it is playing is untouched. */
+static void fl_rmx_build(seq8_instance_t *inst, int t, int c) {
+    au_track_t *at = &inst->au_trk[t];
+    static note_t sn[AU_RMX_SN];
+    static uint8_t sv[AU_RMX_SN], sr[AU_RMX_SN];
+    static int8_t ss[AU_RMX_SN];
+    const au_track_t keep = *at;
+    memcpy(sn, inst->rmx_sn[t], sizeof sn); memcpy(sv, inst->rmx_sv[t], sizeof sv);
+    memcpy(sr, inst->rmx_sr[t], sizeof sr); memcpy(ss, inst->rmx_ss[t], sizeof ss);
+    au_rmx_slicer_build(inst, t, c);
+    ur_rmx_nn = at->rmx_sn_n;
+    memcpy(ur_rmx_n, inst->rmx_sn[t], (size_t)ur_rmx_nn * sizeof(note_t));
+    memcpy(ur_rmx_sr, inst->rmx_sr[t], ur_rmx_nn);
+    memcpy(ur_rmx_ss, inst->rmx_ss[t], ur_rmx_nn);
+    at->rmx_on = keep.rmx_on; at->rmx_type = keep.rmx_type; at->rmx_var = keep.rmx_var; at->rmx_rvel = keep.rmx_rvel;
+    at->rmx_dl = keep.rmx_dl; at->rmx_sclip = keep.rmx_sclip; at->rmx_slive = keep.rmx_slive; at->rmx_sn_n = keep.rmx_sn_n;
+    memcpy(inst->rmx_sn[t], sn, sizeof sn); memcpy(inst->rmx_sv[t], sv, sizeof sv);
+    memcpy(inst->rmx_sr[t], sr, sizeof sr); memcpy(inst->rmx_ss[t], ss, sizeof ss);
+}
+
 /* Note n of the source, firing on F of the one clip, written as it sounds
  * (dst NULL: counted): Random rolled, NOTE FX (gate, Len, velocity, octave,
  * offset, note random, octaver, harmonies), the ratchet as its hits (each a
  * 1/r step apart, as long as one), cut at the region's end; a Slicer step's
  * sound with it. Returns the notes it makes. */
-static int fl_wi_note(song_unroll_t *u, const clip_t *src, clip_t *dst, uint32_t F, const note_t *n, uint16_t sidx) {
+static int fl_wi_note(song_unroll_t *u, const clip_t *src, clip_t *dst, int64_t F, const note_t *n, uint16_t sidx) {
     seq8_instance_t *inst = fl_inst;
     play_fx_t *fx = &fl_fx;
     fx->rng = fx->rng * 1664525u + 1013904223u;       /* as step_trig_pass rolls */
@@ -183,10 +227,12 @@ static int fl_wi_note(song_unroll_t *u, const clip_t *src, clip_t *dst, uint32_t
     uint32_t g = r > 1 ? (sub ? sub : 1u) : gate;
     if (inst->song.fl.drum) { const uint32_t lg = (GATE_TICKS * (uint32_t)fx->gate_time + 50u) / 100u; if (lg > g) g = lg; }   /* a ratchet's hit too */
     if (g > 65535u) g = 65535u;
-    const uint32_t end = u->xo + u->R;
+    const uint32_t end = u->xo + (u->Rx ? u->Rx : u->R);
     int made = 0;
     for (uint32_t k = 0; k < r; k++) {
-        const uint32_t tk = F + k * sub;
+        const int64_t tk64 = F + (int64_t)k * sub;
+        if (tk64 < 0) continue;                    /* (a hit before the span: it played before) */
+        const uint32_t tk = (uint32_t)tk64;
         if (k && tk >= end) break;
         for (int gi = 0; gi < gc; gi++) {
             made++;
@@ -199,6 +245,7 @@ static int fl_wi_note(song_unroll_t *u, const clip_t *src, clip_t *dst, uint32_t
             ur_own[d] = 2;
             dst->step_xrev[d] = src->step_xrev[sidx]; dst->step_xsemi[d] = src->step_xsemi[sidx];
             dst->step_xstart[d] = src->step_xstart[sidx]; dst->step_xlen[d] = src->step_xlen[sidx];
+            if (u->rmx) fl_rmx_sound(inst, u->t, src, sidx, n->pitch, &dst->step_xrev[d], &dst->step_xsemi[d]);
         }
     }
     return made;
@@ -679,26 +726,6 @@ static void fl_abandon(seq8_instance_t *inst, int err) {
     memset(&s->ur, 0, sizeof s->ur);
 }
 
-/* The first region of the chain region i is in (i itself when it is none):
- * a linked region carrying straight on from the one before it — the same
- * Session slot, end to start, its phase where the clip already is
- * (song_continues) — is not launched again, so its passes, its arpeggio and
- * its lanes go on from where the chain was launched. Only a Combine walks
- * links; a chain may begin before its range (indices below 0). */
-static int fl_chain(const seq8_instance_t *inst, int i) {
-    const song_t *s = &inst->song;
-    const song_flat_t *f = &s->fl;
-    if (!f->comb) return i;
-    while (f->i0 + i - 1 >= 0) {
-        const song_rg_t *a = fl_rg(s, i - 1), *b = fl_rg(s, i);
-        if (!(SONG_RG_LINKED(a) && SONG_RG_LINKED(b) && a->lnk == b->lnk && a->start + a->len == b->start
-              && song_same_place(&inst->tracks[f->t], SONG_RG_SLOT(b), (a->off + a->len) * (uint32_t)TICKS_PER_STEP,
-                                 b->off * (uint32_t)TICKS_PER_STEP))) break;
-        i--;
-    }
-    return i;
-}
-
 /* Region i of the track walked with the Unroll engine: what it plays, from
  * its offset, for as long as it plays (its length; a play-once region to its
  * content's end), landing at its place in the one clip. 0 = it plays nothing. */
@@ -738,18 +765,32 @@ static int fl_region_setup(seq8_instance_t *inst, int i, int notes) {
         if (u->R > r->len * (uint32_t)TICKS_PER_STEP) u->R = r->len * (uint32_t)TICKS_PER_STEP;
     }
     u->k0 = u->kp = u->el0 / u->cyc;
-    {   /* a region the clip carries straight on into: its passes count from the chain's launch */
-        const int c = fl_chain(inst, i);
-        if (c != i) {
-            const song_rg_t *rc = fl_rg(s, c);
-            const uint32_t e0 = rc->off * (uint32_t)TICKS_PER_STEP;
-            u->el0 = u->pos0 = e0 + (r->start - rc->start) * (uint32_t)TICKS_PER_STEP;
+    if (f->comb && SONG_RG_LINKED(r)) {
+        /* a link its clip carries straight on into — from the link before
+         * it, or from a combined copy's edge (song_chain_pos; only a Combine
+         * walks links, and a chain may begin before its range) — is not
+         * launched again: its passes, its arpeggio and its lanes go on from
+         * where the chain was launched */
+        uint32_t el, e0;
+        song_chain_pos(inst, f->t, f->i0 + i, &el, &e0);
+        if (el != u->el0) {
+            u->el0 = u->pos0 = el;
             u->kp = e0 / u->cyc;
             u->k0 = u->pos0 / u->cyc;
         }
     }
+    /* a ratchet's hits, cut where its region stops — unless the clip carries
+     * straight on past there inside the span (no launch drops them) */
+    u->Rx = 0;
+    if (f->comb && notes && f->i0 + i + 1 < s->rg_n[f->t] && i + 1 < f->rn
+        && (song_link_cont(inst, f->t, f->i0 + i + 1) || song_edge_cont(inst, f->t, f->i0 + i + 1, NULL, NULL)))
+        u->Rx = f->span - (r->start - f->a0) * (uint32_t)TICKS_PER_STEP;
     u->kN = (u->pos0 + u->R - 1) / u->cyc + 1;
     u->k = u->k0;
+    /* the first region, carried on into from before the span: the ratchet
+     * hits the chain still had to play here, from its pass before too */
+    u->rneg = f->comb && notes && f->wi && i == 0 && song_link_cont(inst, f->t, f->i0);
+    if (u->rneg && u->k0 > u->kp) u->k = u->k0 - 1;
     u->tps_out = f->tps_out;
     if (notes) fl_upfx(inst, i, &fl_up);
     {
@@ -775,6 +816,9 @@ static int fl_region_setup(seq8_instance_t *inst, int i, int notes) {
     }
     u->W = u->R;
     if (notes) ur_map_cycle(u, src);
+    /* a Combine over a Slicer clip with REMIX on: what it plays is the remix */
+    u->rmx = f->comb && notes && u->wi && tr->pad_mode == PAD_MODE_SLICER && src->pfx_params.rmx_on;
+    if (u->rmx) fl_rmx_build(inst, f->t, sc);
     return 1;
 }
 
@@ -1089,7 +1133,7 @@ static int fl_at_pass(seq8_instance_t *inst, at_auto_t *da) {
              * clip (at_auto_release): the same clip launched again — a link
              * to it, or one it carries straight on into — holds what it had */
             const uint8_t sc = (uint8_t)fl_src_slot(s, f->t, f->ri);
-            const int cont = sc == f->alc;
+            const int cont = sc == f->alc || song_edge_cont(inst, f->t, f->i0 + f->ri, NULL, NULL);
             f->alc = sc;
             if (f->have && xo) fl_at_pt(f, da, xo - 1u, (uint8_t)f->lastv);
             if (f->have && f->lastv && l < 0 && !cont) fl_at_pt(f, da, xo, 0);
@@ -1159,7 +1203,8 @@ static int fl_wi_setup(seq8_instance_t *inst) {
     (void)tr; (void)fl_needs_order;
     for (int i = 0; i < f->rn; i++) {
         const clip_t *c = fl_usrc(inst, i);
-        if (c && !f->drum && c->pfx_params.rmx_on) { fl_abandon(inst, f->comb ? SONG_JOB_REMIX : SONG_JOB_DIFFERS); return 0; }   /* (REMIX: not built yet) */
+        /* REMIX on a Slicer: a Combine writes the remix in (fl_rmx_build); Flatten does not yet */
+        if (c && !f->drum && !f->comb && c->pfx_params.rmx_on) { fl_abandon(inst, SONG_JOB_DIFFERS); return 0; }
     }
     f->ord = 1;                                   /* written in: always walked in time order (what sounds, as playback sends it) */
     /* the step: the largest that divides every region's and puts each

@@ -1,0 +1,232 @@
+/* tests/test_song_combine_edges.c — Combine where a linked region's clip
+ * carried straight on across the span's edge (the same Session slot, end to
+ * start, at the same place): live it is never launched there, so the combined
+ * region goes on across those edges unlaunched too (song_rg_t.cin / cout):
+ *   1. a chain into the span's start and on from its end: Iter counted from
+ *      the chain's launch on both sides, a ratchet's hits carried over the
+ *      start, the Program sent once, pressure held — note-ons, note-offs and
+ *      pressure as before, the edges kept on the region, and the same after
+ *      save / load.
+ *   2. no chain (the clip launched again at the edge): nothing kept, and it
+ *      still sounds as before.
+ *   3. pressure the span's last launch put on, held into the same clip
+ *      launched again after a gap (song_rg_t.cat).
+ *   4. a lane copied by Make unique gives back what its source gives back
+ *      (its source's first point, with no resting value recorded), so a
+ *      Combine over it sounds as before. */
+#include "unroll_fuzz.h"
+
+static void wait_jobs(hx_t *h) {
+    seq8_instance_t *I = (seq8_instance_t *)h->inst;
+    for (int k = 0; k < 60000 && (I->song.fl.busy || I->song.ur.busy || I->song.job_head != I->song.job_tail); k++) hx_render(h, 1);
+    HX_ASSERT(!I->song.fl.busy && I->song.job_head == I->song.job_tail, "the jobs never finished");
+}
+static void keyf(hx_t *h, const char *k, const char *fmt, int a, int b, int c) {
+    char v[64];
+    snprintf(v, sizeof v, fmt, a, b, c);
+    hx_set_param(h, k, v);
+}
+/* a region of track t's slot c at `start`, `len` steps long */
+static void region_at(hx_t *h, int start, int len, int t, int c) {
+    keyf(h, "song_link", "%d %d %d", start, t, c);
+    hx_set_param(h, "song_link_done", "");
+    keyf(h, "song_len", "%d %d", start, len, 0);
+}
+static int combine(hx_t *h, int a, int b) {
+    seq8_instance_t *I = (seq8_instance_t *)h->inst;
+    const uint32_t seq = I->song.job_seq;
+    keyf(h, "song_combine", "%d %d", a, b, 0);
+    wait_jobs(h);
+    HX_ASSERT(I->song.job_seq == seq + 1, "Combine answered once");
+    return I->song.job_err;
+}
+static const song_rg_t *ent(seq8_instance_t *I, int t, uint32_t start) {
+    for (int i = 0; i < I->song.rg_n[t]; i++) if (I->song.rg[t][i].start == start) return &I->song.rg[t][i];
+    return NULL;
+}
+/* play() as unroll_fuzz.h's, counting the Program changes that go out */
+static int g_pc;
+static void play_pc(hx_t *h, uint32_t end, ev_t *out, int *n) {
+    seq8_instance_t *inst = (seq8_instance_t *)h->inst;
+    hx_clear_capture(h);
+    g_seen = 0; *n = 0; g_pc = 0;
+    song_play_from(h, 0);
+    int guard = 4000000;
+    while (inst->playing && song_now(h) < ST(end) && guard-- > 0) {
+        hx_render(h, 1);
+        for (int i = g_seen; i < hx_stub_event_count(); i++) {
+            const hx_midi_event *e = hx_stub_event(i);
+            if (e->kind != HX_PARAM_SET && (e->bytes[1] & 0xF0) == 0xC0) g_pc++;
+        }
+        drain(out, n, song_now(h) ? song_now(h) - 1 : 0);
+        if (hx_stub_event_count() > 4096) { hx_clear_capture(h); g_seen = 0; }
+    }
+    hx_set_param(h, "transport", "stop");
+    for (int i = 0; i < 64; i++) hx_render(h, 1);
+    for (int t = 0; t < NUM_TRACKS; t++) {
+        inst->tracks[t].pfx.event_count = 0;
+        memset(inst->tracks[t].pfx.pitch_refcount, 0, sizeof inst->tracks[t].pfx.pitch_refcount);
+    }
+}
+/* note-ons and note-offs, exactly */
+static int cmp_onoff(int verbose) {
+    static ev_t A[EV_MAX], B[EV_MAX];
+    int an = 0, bn = 0, bad = 0;
+    for (int i = 0; i < g_an; i++) if (g_a[i].kind == 0 || g_a[i].kind == 3) A[an++] = g_a[i];
+    for (int i = 0; i < g_bn; i++) if (g_b[i].kind == 0 || g_b[i].kind == 3) B[bn++] = g_b[i];
+    qsort(A, (size_t)an, sizeof *A, evcmp); qsort(B, (size_t)bn, sizeof *B, evcmp);
+    int i = 0, j = 0;
+    while (i < an || j < bn) {
+        const int c = i >= an ? 1 : j >= bn ? -1 : evcmp(&A[i], &B[j]);
+        if (!c) { i++; j++; continue; }
+        bad++;
+        if (verbose && bad <= 8) {
+            const ev_t *e = c < 0 ? &A[i] : &B[j];
+            printf("    only %s: %s %u @%u (step %u+%u)\n", c < 0 ? "before" : "combined", e->kind ? "off" : "on",
+                   e->a, e->tick, e->tick / 24, e->tick % 24);
+        }
+        if (c < 0) i++; else j++;
+    }
+    return bad;
+}
+static hx_t *fresh(void) {
+    hx_t *h = hx_create(NULL);
+    HX_NO_LEAD(h);
+    hx_set_param(h, "bpm", "120");
+    return h;
+}
+/* Track 1 slot 0: four steps, a note on each; Iter 2:3 on step 1 (its pass
+ * count decides what sounds), a ratchet of 4 on step 3 under a note late in
+ * the step (its hits run into the next pass), Program 5, a pressure lane.
+ * Track 7 slot 2: a region after the song's last, so it runs on. */
+static void clip_setup(hx_t *h) {
+    seq8_instance_t *I = (seq8_instance_t *)h->inst;
+    song_note(h, 1, 0, 0, 60); song_note(h, 1, 0, 1, 62); song_note(h, 1, 0, 2, 64);
+    song_note(h, 7, 2, 0, 40);
+    clip_t *c = &I->tracks[1].clips[0];
+    c->length = 4;
+    clip_insert_note(c, 3 * 24 + 20, 4, 67, 100);
+    clip_build_steps_from_notes(c);
+    c->step_iter[1] = 3 << 4 | 2;
+    c->step_ratchet[3] = 4;
+    c->program = 5;
+    for (int i = 0; i < 20; i++) hx_render(h, 1);
+    at_auto_t *aa = at_w(I, &I->tracks[1], 0);
+    HX_ASSERT(aa, "setup: a pressure lane");
+    aa->pitch[0] = AT_LANE_CHAN; aa->count[0] = 2;
+    aa->ticks[0][0] = 6; aa->vals[0][0] = 30; aa->ticks[0][1] = 80; aa->vals[0][1] = 110;
+}
+
+int main(void) {
+    static char blob[1 << 20];
+
+    /* ======= 1. a chain into the span's start and on from its end ======= */
+    {
+        hx_t *h = fresh();
+        seq8_instance_t *I = (seq8_instance_t *)h->inst;
+        clip_setup(h);
+        region_at(h, 0, 20, 1, 0);                       /* launched at 0: 5 passes */
+        region_at(h, 20, 12, 1, 0);                      /* the span: carried on into... */
+        region_at(h, 32, 8, 1, 0);
+        region_at(h, 40, 20, 1, 0);                      /* ...and on from */
+        region_at(h, 60, 4, 7, 2);
+        play_pc(h, 64, g_a, &g_an);
+        const int pc_live = g_pc;
+        HX_ASSERT(pc_live == 1, "setup: live, the Program goes out once (the chain launches once)");
+        HX_ASSERT(combine(h, 20, 32) == SONG_JOB_OK, "combined");
+        const song_rg_t *r = ent(I, 1, 20);
+        HX_ASSERT(r && !SONG_RG_LINKED(r) && r->len == 20, "one region over the span");
+        HX_ASSERT(r->cin == 1 && r->cq == 0 && r->ca == 0 && r->cb == 20, "the chain into its start, kept");
+        HX_ASSERT(r->cout == 1 && r->ce == 40 && r->c0 == 0, "the chain on from its end: 40 steps from its launch at 0");
+        play_pc(h, 64, g_b, &g_bn);
+        HX_ASSERT(!cmp_onoff(1), "it sounds as before: Iter from the chain's launch on both sides, the ratchet's hits across the start");
+        HX_ASSERT(g_pc == pc_live, "the Program not sent again at either edge");
+        HX_ASSERT(!cmp_cc(255, ST(64), 1), "pressure held across both edges");
+        song_save_blob(I, blob);
+        hx_destroy(h);
+        h = fresh();
+        I = (seq8_instance_t *)h->inst;
+        song_load_blob(I, blob);
+        r = ent(I, 1, 20);
+        HX_ASSERT(r && r->cin == 1 && r->cb == 20 && r->cout == 1 && r->ce == 40 && r->c0 == 0, "loaded: the edges");
+        play_pc(h, 64, g_b, &g_bn);
+        HX_ASSERT(!cmp_onoff(1), "loaded, it sounds as before");
+        hx_destroy(h);
+    }
+
+    /* ======= 2. no chain: the clip launched again at each edge ======= */
+    {
+        hx_t *h = fresh();
+        seq8_instance_t *I = (seq8_instance_t *)h->inst;
+        clip_setup(h);
+        I->tracks[1].clips[0].length = 6;                /* no region a whole number of passes: each launches */
+        region_at(h, 0, 20, 1, 0);
+        region_at(h, 20, 12, 1, 0);
+        region_at(h, 32, 8, 1, 0);
+        region_at(h, 40, 20, 1, 0);
+        region_at(h, 60, 4, 7, 2);
+        play_pc(h, 64, g_a, &g_an);
+        HX_ASSERT(combine(h, 20, 32) == SONG_JOB_OK, "combined");
+        const song_rg_t *r = ent(I, 1, 20);
+        HX_ASSERT(r && !r->cin && !r->cout, "nothing kept: each edge launches");
+        play_pc(h, 64, g_b, &g_bn);
+        HX_ASSERT(!cmp_onoff(1), "it sounds as before");
+        HX_ASSERT(!cmp_cc(255, ST(64), 1), "pressure as before");
+        hx_destroy(h);
+    }
+
+    /* ======= 3. pressure held into the same clip launched after a gap ======= */
+    {
+        hx_t *h = fresh();
+        seq8_instance_t *I = (seq8_instance_t *)h->inst;
+        clip_setup(h);
+        song_note(h, 1, 1, 0, 72);
+        I->tracks[1].clips[1].program = 5;               /* (a Program that differs is refused) */
+        region_at(h, 0, 8, 1, 1);                        /* the span: slot 1, then slot 0 */
+        region_at(h, 8, 10, 1, 0);
+        region_at(h, 22, 8, 1, 0);                       /* after a gap: slot 0 again */
+        region_at(h, 30, 4, 7, 2);
+        play_pc(h, 34, g_a, &g_an);
+        HX_ASSERT(combine(h, 0, 8) == SONG_JOB_OK, "combined");
+        HX_ASSERT(ent(I, 1, 0) && ent(I, 1, 0)->cat == 1, "the clip its last launch put on, kept");
+        play_pc(h, 34, g_b, &g_bn);
+        HX_ASSERT(!cmp_onoff(1), "notes as before");
+        HX_ASSERT(!cmp_cc(255, ST(34), 1), "pressure held into the same clip launched again, as before");
+        hx_destroy(h);
+    }
+
+    /* ======= 4. Make unique's lane gives back as its source ======= */
+    {
+        hx_t *h = fresh();
+        seq8_instance_t *I = (seq8_instance_t *)h->inst;
+        song_note(h, 1, 0, 0, 60); song_note(h, 1, 1, 0, 62); song_note(h, 7, 2, 0, 40);
+        I->tracks[1].clips[0].length = 10;
+        hx_set_param(h, "t1_pa_set", "0 cc:21 0 8000");
+        hx_set_param(h, "t1_pa_set", "0 cc:21 100 15000");
+        hx_set_param(h, "t1_pa_set", "0 cc:21 200 3000");
+        const int id = pa_target_lookup(I, "cc:21");
+        HX_ASSERT(id >= 0 && !((I->pa_knob_valid >> id) & 1u), "setup: no resting value recorded");
+        region_at(h, 4, 20, 1, 0);
+        hx_set_param(h, "song_split", "8");               /* its second half unique, entered 4 steps in */
+        wait_jobs(h);
+        keyf(h, "song_link", "%d %d %d", 4, 1, 1);        /* the first half: slot 1, no lane (gives back slot 0's at its launch) */
+        hx_set_param(h, "song_link_done", "");
+        region_at(h, 24, 4, 7, 2);
+        const song_rg_t *u = ent(I, 1, 8);
+        HX_ASSERT(u && !SONG_RG_LINKED(u) && ent(I, 1, 4) && SONG_RG_LINKED(ent(I, 1, 4)), "setup: a link, then a unique half");
+        const pa_entry_t *src = lane(I, 1, 0, "cc:21"), *cp = lane(I, 1, CLIP_HID0 + u->row, "cc:21");
+        HX_ASSERT(src && cp, "setup: the copy has the lane");
+        uint16_t rs = 0, rc = 0;
+        HX_ASSERT(pa_rest_value(I, src, &rs) && pa_rest_value(I, cp, &rc) && rs == rc && rs == 8000,
+                  "the copy gives back its source's first point");
+        play_pc(h, 28, g_a, &g_an);
+        HX_ASSERT(combine(h, 4, 8) == SONG_JOB_OK, "combined");
+        play_pc(h, 28, g_b, &g_bn);
+        HX_ASSERT(!cmp_cc(21, ST(28), 1), "the joined lane holds what the region before its lane gave back, as before");
+        hx_destroy(h);
+    }
+
+    printf("PASS: song combine edges (a chain into and on from the span, Iter, ratchet hits, the Program, pressure, save / load; "
+           "no chain; pressure held after a gap; Make unique's give-back)\n");
+    return 0;
+}

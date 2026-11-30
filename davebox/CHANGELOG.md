@@ -28,8 +28,9 @@ the section into a versioned heading at release time.
   step, pastes it there ([Shift] cuts), asking whether to overwrite or extend when it would land on
   another region. Hold a region's step, then hold a step on another region, to Combine them and
   everything between into one unique region with every track's play effects written into its
-  notes, an Audio track keeping each region's audio as it played (you hear no change, even while
-  the song plays). A song holds up to 62 unique regions. Changing a track's type changes its
+  notes (a Slicer's REMIX too), an Audio track keeping each region's audio as it played (you hear
+  no change, even while the song plays, nor where a clip played straight on into or out of it). A
+  song holds up to 62 unique regions. Changing a track's type changes its
   copies in unique regions as it changes its clips, clips longer than 16 bars
   included. Launching a clip by hand takes only that
   track off the song; hold [Note/Session] and press [Play] to bring every track back. The song

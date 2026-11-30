@@ -15,7 +15,7 @@
  *      very tick, not a note lost or doubled (its queued echoes are notes now).
  *   5. made longer, the combined region repeats only its span.
  *   6. refusals, nothing changed and no row left held: a Program that
- *      differs (PROGRAM), the Conductor's responses (COND), REMIX on (REMIX),
+ *      differs (PROGRAM), the Conductor's responses (COND),
  *      33 drum notes (LANES), one region, a gap, the range changed while the copies
  *      were built (MOVED), past 62 unique regions (UFULL) — and at 62, SONG
  *      FULL, a Combine of unique regions always runs (two rows are kept free).
@@ -360,7 +360,7 @@ int main(void) {
         HX_ASSERT(combine(h, 0, 32) == SONG_JOB_OK && s->sr_n == n0 - 1, "then it combines");
         hx_destroy(h);
     }
-    {   /* the other reasons: the Conductor's responses, REMIX, too many drum notes, an Audio track */
+    {   /* the other reasons: the Conductor's responses, too many drum notes, an Audio track */
         hx_t *h = hx_create(NULL);
         seq8_instance_t *I = (seq8_instance_t *)h->inst;
         song_t *s = &I->song;
@@ -376,9 +376,6 @@ int main(void) {
         HX_ASSERT(combine(h, 0, 32) == SONG_JOB_COND && s->sr_n == n0 && !held(I), "the Conductor responds differently: COND");
         I->tracks[1].clips[1].cond_resp[3] = 1;
         I->conductor_track = -1;
-        I->tracks[1].clips[1].pfx_params.rmx_on = 1;
-        HX_ASSERT(combine(h, 0, 32) == SONG_JOB_REMIX && s->sr_n == n0 && !held(I), "REMIX on: REMIX");
-        I->tracks[1].clips[1].pfx_params.rmx_on = 0;
         hx_destroy(h);
     }
     {

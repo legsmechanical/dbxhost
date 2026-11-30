@@ -91,6 +91,15 @@ enum { UR_SETUP = 0, UR_COUNT, UR_GROW, UR_WRITE, UR_LANES_COPY, UR_LANES, UR_AT
  * the step's start. */
 static int32_t ur_occ[CLIP_CAP_MAX][2];
 static uint8_t ur_own[CLIP_CAP_MAX];
+/* A Combine walking a Slicer clip with REMIX on (song_unroll_t.rmx): the
+ * notes it plays are the clip's remixed ones (au_rmx_slicer_build), each
+ * answering to the step its source note sits on (its Iter, Random, ratchet
+ * and sound, as playback reads them), the remix's flip and semitones on its
+ * sound. ur_rmx_ni: the one being written. SPI thread, one walk at a time. */
+static note_t ur_rmx_n[AU_RMX_SN];
+static uint8_t ur_rmx_sr[AU_RMX_SN];
+static int8_t ur_rmx_ss[AU_RMX_SN];
+static uint16_t ur_rmx_nn, ur_rmx_ni;
 enum { URL_COUNT = 0, URL_GROW, URL_WRITE };
 
 /* Does step sidx's Iter condition let it play on pass p? (step_trig_pass
@@ -166,7 +175,7 @@ static void ur_restart(seq8_instance_t *inst) {
 
 /* ---- notes -------------------------------------------------------------- */
 
-static int fl_wi_note(song_unroll_t *u, const clip_t *src, clip_t *dst, uint32_t F, const note_t *n, uint16_t sidx);   /* seq8_flatten.c */
+static int fl_wi_note(song_unroll_t *u, const clip_t *src, clip_t *dst, int64_t F, const note_t *n, uint16_t sidx);   /* seq8_flatten.c */
 
 /* Map one playback cycle: where each step of the window plays, and which way
  * the playhead is moving there (from the top: clip_anchor_pos at 0). */
@@ -269,14 +278,21 @@ static int ur_notes(song_unroll_t *u, const clip_t *src, clip_t *dst) {
     while (u->k < u->kN) {
         const int64_t base = (int64_t)u->k * u->cyc - (int64_t)u->pos0;
         const int64_t p = (int64_t)u->k - (int64_t)u->kp;   /* passes since the region launched */
-        for (uint16_t ni = 0; ni < src->note_count; ni++) {
-            const note_t *n = &src->notes[ni];
+        const uint16_t nc = u->rmx ? ur_rmx_nn : src->note_count;
+        for (uint16_t ni = 0; ni < nc; ni++) {
+            const note_t *n = u->rmx ? &ur_rmx_n[ni] : &src->notes[ni];
             if (!n->active) continue;
-            const uint16_t sidx = note_step(n->tick, src->cap, u->tps);   /* its settings, as playback reads them */
+            uint16_t sidx = note_step(n->tick, src->cap, u->tps);   /* its settings, as playback reads them */
+            const uint16_t pidx = sidx;                              /* (the step it plays on) */
+            if (u->rmx) {                         /* a remixed note: its source note's step */
+                const uint16_t id = (uint16_t)(n->pad[0] | (n->pad[1] << 8));
+                if (id < src->note_count) sidx = note_step(src->notes[id].tick, src->cap, u->tps);
+                ur_rmx_ni = ni;
+            }
             if (!ur_iter_pass(src, sidx, p)) continue;
             const uint32_t ef = effective_note_tick(n, src, u->q);
             /* its micro-timing, and how far quantize leaves it from its step */
-            const int64_t sct = (int64_t)src->cap * u->tps, g = (int64_t)sidx * u->tps;
+            const int64_t sct = (int64_t)src->cap * u->tps, g = (int64_t)pidx * u->tps;
             const int32_t dl = ur_fold((int64_t)n->tick - g, sct), ed = ur_fold((int64_t)ef - g, sct);
             for (int m = 0; m < 2; m++) {             /* m 1: moving backwards */
                 uint32_t e = ef;
@@ -317,7 +333,17 @@ static int ur_notes(song_unroll_t *u, const clip_t *src, clip_t *dst) {
                         }
                         continue;
                     }
-                    if (out < 0) continue;
+                    if (out < 0) {
+                        /* Combine, written in: the chain's pass before the
+                         * span (u->rneg) plays only the ratchet hits
+                         * that land inside it — the clip carried on there */
+                        if (u->rneg && src->step_ratchet[sidx] >= 2) {
+                            const int made = fl_wi_note(u, src, dst, (int64_t)u->xo + out, n, sidx);
+                            if (!dst) u->notes += (uint32_t)made;
+                            else spent += 4u;
+                        }
+                        continue;
+                    }
                     if (!dst) {
                         u->notes += u->wi ? (uint32_t)fl_wi_note(u, src, NULL, (uint32_t)((int64_t)u->xo + out), n, sidx) : 1u;
                         /* Flatten, the ratchet live: a hit past the region's end, where playback stopped */
@@ -1157,6 +1183,10 @@ static int song_unroll_run(seq8_instance_t *inst, const song_job_t *j) {
                 d->resolution = 0;
                 d->step_ticks = 0;
                 d->flags &= (uint8_t)~PA_FLAG_WRAP_RESET;   /* its own wrap is a period's seam: carry */
+                /* given back (no resting value recorded) as its source is: the
+                 * source's first point — not this lane's, which starts where
+                 * the region entered it (pa_rest_value) */
+                if (!e->rest1 && e->count) d->rest1 = (uint16_t)(pa_scaled(e, e->points[0].val) + 1u);
                 d->last_sent_valid = 0;
                 inst->pg_want[di] = 0;
             }

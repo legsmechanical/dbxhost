@@ -6,15 +6,16 @@
 #include "song_test_util.h"
 #define ST(n) ((uint32_t)(n) * TICKS_PER_STEP)
 typedef struct { uint32_t tick; uint8_t kind, a, b; } ev_t;
-#define EV_MAX 16384
+#define EV_MAX 65536
 static ev_t g_a[EV_MAX], g_b[EV_MAX];
 static int g_an, g_bn, g_seen;
+static long g_ev_lost;                     /* events a full list dropped: a compare past them means nothing */
 static void drain(ev_t *out, int *n, uint32_t tick) {
     for (; g_seen < hx_stub_event_count(); g_seen++) {
         const hx_midi_event *e = hx_stub_event(g_seen);
         if (e->kind == HX_PARAM_SET) continue;
         const uint8_t st = e->bytes[1] & 0xF0;
-        if (*n >= EV_MAX) continue;
+        if (*n >= EV_MAX) { g_ev_lost++; continue; }
         if (st == 0x90 && e->bytes[3] > 0) out[(*n)++] = (ev_t){ tick, 0, e->bytes[2], e->bytes[3] };
         else if (st == 0xB0) out[(*n)++] = (ev_t){ tick, 1, e->bytes[2], e->bytes[3] };
         else if (st == 0xD0) out[(*n)++] = (ev_t){ tick, 2, e->bytes[2], 0 };   /* channel pressure: kind 2, value in a */
@@ -30,6 +31,9 @@ static void play(hx_t *h, uint32_t end, ev_t *out, int *n) {
     while (inst->playing && song_now(h) < ST(end) && guard-- > 0) {
         hx_render(h, 1);
         drain(out, n, song_now(h) ? song_now(h) - 1 : 0);
+        /* the stub's capture holds 8192 events: drained, it starts again (a
+         * long song's lanes would fill it, and every event after went unseen) */
+        if (hx_stub_event_count() > 4096) { hx_clear_capture(h); g_seen = 0; }
     }
     hx_set_param(h, "transport", "stop");
     for (int i = 0; i < 64; i++) hx_render(h, 1);

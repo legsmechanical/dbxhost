@@ -43,6 +43,17 @@ typedef struct {
     uint8_t  loop;                 /* 1: content repeats to the end; 0: plays once */
     uint8_t  lnk;                  /* a link: Session slot + 1; 0: a copy (hidden row) */
     uint8_t  id;                   /* the song-wide region it belongs to (song_sr_t.id); 0: none */
+    /* A COMBINED copy's edges (song_comb_apply), where a linked region's
+     * Session clip carried straight on across the span's edge before it was
+     * combined (song_edge_cont): the copy goes on from that clip, and that
+     * clip from the copy, with no launch between them, as they did. */
+    uint8_t  cin;                  /* the Session slot + 1 played into its start; 0 none */
+    uint8_t  cout;                 /* the Session slot + 1 played on from its end; 0 none */
+    uint32_t cq;                   /* cin: where in that clip the span began (steps) */
+    uint32_t ca, cb;               /* where in the copy the span began and ended (steps; `off` counts the same way) */
+    uint32_t ce, c0;               /* cout: the chain's steps into that clip at the span's end, and at its launch */
+    uint8_t  cat;                  /* the Session slot + 1 the span's last launch put on: its pad pressure
+                                    * is held into that clip launched again after (at_auto_release); 0 none */
 } song_rg_t;
 
 #define SONG_RG_LINKED(r)   ((r)->lnk != 0)
@@ -142,6 +153,9 @@ typedef struct {
     uint32_t dws, dwl;                   /* the drum window the clip's master-clock automation and pressure read */
     uint32_t lP[32];                     /* a looping print: each lane's pattern, in ticks */
     uint32_t pos0, offn, kp;
+    uint32_t Rx;                         /* Combine, written in: where a ratchet's hits stop (0: the region's end) */
+    uint8_t  rneg;                       /* ...and a note before the region plays its hits inside it (carried on into) */
+    uint8_t  rmx;                        /* ...a Slicer clip with REMIX on: its remixed notes (ur_rmx_n) */
     uint32_t dsig;                       /* a drum clip's lanes as measured (owned, counts, windows): a change mid-job is noticed */                 /* content time the written clip starts at; the region's offset after (steps) */
     uint32_t passes, approx;             /* print: playback cycles in the pattern; notes placed nearest, not exact */
     int8_t   lpp;
@@ -362,10 +376,10 @@ enum { SONG_JOB_OK = 0, SONG_JOB_FULL, SONG_JOB_ROWS, SONG_JOB_QUEUE, SONG_JOB_E
        SONG_JOB_UFULL,                     /* SONG_UQ_MAX unique regions already */
        SONG_JOB_NOROW,                     /* no hidden row free on the tracks for a copy */
        /* a Combine's refusals, each its own reason on the screen (Flatten
-        * answers the first three as SONG_JOB_DIFFERS, the fourth as NOTES) */
+        * answers the first two as SONG_JOB_DIFFERS, LANES as NOTES) */
        SONG_JOB_PROGRAM,                   /* the regions' clips send different Programs / Banks */
        SONG_JOB_COND,                      /* the Conductor's regions respond differently */
-       SONG_JOB_REMIX,                     /* a Slicer clip with REMIX on (not written in yet) */
+       SONG_JOB_REMIX,                     /* (retired: a Slicer clip's REMIX is written in; kept so the codes after keep their numbers) */
        SONG_JOB_LANES,                     /* more drum notes than a drum clip has lanes */
        SONG_JOB_AUDIO,                     /* (retired: an Audio track combines into a composite) */
        SONG_JOB_PARTS };                   /* an Audio track's combined region: more than AU_PARTS parts */

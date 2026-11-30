@@ -8,12 +8,18 @@
  * must sound the same: note-ons exact, cc lanes within a step (unroll_fuzz.h).
  * FUZZFX=1 adds echoes, 2 arpeggios, 3 both (an echo is timed in samples, so
  * one landing within a tick of its tick is counted, not failed).
- * The LIMIT, counted and said, not failed: a linked region carrying its clip
- * straight on across the combined span's edge (the same Session slot, end to
- * start) is never launched again there live, while the combined region is a
- * clip of its own and launches; a note quantized or fired early at that edge
- * can then differ. */
+ * A linked region carrying its clip straight on across the combined span's
+ * edge (the same Session slot, end to start) is never launched again there
+ * live: the combined region goes on across it unlaunched too (song_rg_t.cin /
+ * cout) and must sound the same — those songs are counted, and fail like any.
+ * FUZZAT=1 adds pad pressure, FUZZNOREST=1 cc targets with no resting value. */
 #include "unroll_fuzz.h"
+#ifndef FUZZ_AT                            /* the suite's other two runs set these (test_song_combine_fuzz_at.c, _norest.c) */
+#define FUZZ_AT 0
+#endif
+#ifndef FUZZ_NOREST
+#define FUZZ_NOREST 0
+#endif
 
 static long g_total, g_restrike, g_jitter, g_edge;
 static int g_fx, g_at, g_norest;
@@ -182,8 +188,7 @@ static int fuzz(int s0, int s1, int verbose) {
         int i = (int)rnd((uint32_t)nsr), j = (int)rnd((uint32_t)nsr);
         if (i == j) j = (i + 1) % nsr;
         /* a linked clip carrying straight on across the span's edge (the same
-         * Session slot end to start): live it is never launched again there,
-         * the combined region is — see the limit in the header */
+         * Session slot end to start): counted, said */
         int edge = 0;
         {
             const int lo = i < j ? i : j, hi = i < j ? j : i;
@@ -226,8 +231,9 @@ static int fuzz(int s0, int s1, int verbose) {
             bad = cmp_live(0) != 0;
             for (int cc = 21; cc <= 22 && !bad; cc++) bad = cmp_cc((uint8_t)cc, ST(end), 0) != 0;
             if (!bad) bad = cmp_cc(255, ST(end), 0) != 0;   /* pad pressure */
+            if (g_ev_lost) { bad = 1; printf("  seed %d: %ld events past the capture list\n", seed, g_ev_lost); g_ev_lost = 0; }
         }
-        if (bad && edge && err == SONG_JOB_OK) { g_edge++; hx_destroy(h); continue; }   /* (counted, said) */
+        g_edge += edge && err == SONG_JOB_OK;
         if (bad && getenv("FUZZWIN")) {
             unsigned w0, w1; sscanf(getenv("FUZZWIN"), "%u,%u", &w0, &w1);
             printf("   before:"); for (int q = 0; q < g_an; q++) if (g_a[q].tick >= w0 && g_a[q].tick <= w1 && (g_a[q].kind == 0 || g_a[q].kind == 3)) printf(g_a[q].kind ? " -%u@%u" : " %u@%u", g_a[q].a, g_a[q].tick);
@@ -244,9 +250,16 @@ static int fuzz(int s0, int s1, int verbose) {
                     printf("  rt:"); for (int q = 0; q < 32; q++) if (cl->step_ratchet[q]) printf(" %d=%d", q, cl->step_ratchet[q]);
                     printf("\n");
                 }
+                for (int e = 0; e < PA_MAX_ENTRIES; e++) {
+                    const pa_entry_t *pe = &I->pa_entries[e];
+                    if (!pe->used || pe->track != t) continue;
+                    printf("   t%d pa clip%d tgt%d n%d ll%u lo%u rest1 %u:", t, pe->clip, pe->target, pe->count, pe->loop_len, pe->loop_off, pe->rest1);
+                    for (int q = 0; q < pe->count && q < 40; q++) printf(" %u=%u", pe->points[q].tick, pe->points[q].val);
+                    printf("\n");
+                }
                 for (int x = 0; x < I->song.rg_n[t]; x++) {
                     const song_rg_t *r = &I->song.rg[t][x];
-                    printf("   t%d rg %u+%u off%u row%d lnk%d loop%d\n", t, r->start, r->len, r->off, r->row, r->lnk, r->loop);
+                    printf("   t%d rg %u+%u off%u row%d lnk%d loop%d cin%d cout%d cat%d\n", t, r->start, r->len, r->off, r->row, r->lnk, r->loop, r->cin, r->cout, r->cat);
                     if (!SONG_RG_LINKED(r)) {
                         const clip_t *cl = &I->tracks[t].clips[CLIP_HID0 + r->row];
                         printf("     copy L%u tps%u:", cl->length, cl->ticks_per_step);
@@ -268,7 +281,7 @@ static int fuzz(int s0, int s1, int verbose) {
         }
         hx_destroy(h);
     }
-    printf("  combine fuzz %d..%d (fx %d): %d failed, %d refused (too many notes), %ld differing where a linked chain crosses an edge (the limit), %ld note-ons compared, %ld re-strikes of a sounding pitch, %ld echoes a tick off\n",
+    printf("  combine fuzz %d..%d (fx %d): %d failed, %d refused (too many notes), %ld with a linked chain across an edge, %ld note-ons compared, %ld re-strikes of a sounding pitch, %ld echoes a tick off\n",
            s0, s1, g_fx, fails, refused, g_edge, g_total, g_restrike, g_jitter);
     return fails;
 }
@@ -277,10 +290,10 @@ int main(int argc, char **argv) {
     const int s0 = argc > 1 ? atoi(argv[1]) : 1, s1 = argc > 2 ? atoi(argv[2]) : 200;
     g_cc_unsent_ok = 1;
     g_fx = getenv("FUZZFX") ? atoi(getenv("FUZZFX")) : 0;
-    g_at = getenv("FUZZAT") ? atoi(getenv("FUZZAT")) : 0;
-    g_norest = getenv("FUZZNOREST") ? atoi(getenv("FUZZNOREST")) : 0;
+    g_at = getenv("FUZZAT") ? atoi(getenv("FUZZAT")) : FUZZ_AT;
+    g_norest = getenv("FUZZNOREST") ? atoi(getenv("FUZZNOREST")) : FUZZ_NOREST;
     const int fails = fuzz(s0, s1, 1);
     HX_ASSERT(fails == 0, "combine fuzz: every song sounds the same combined");
-    printf("PASS: song combine fuzz (seeds %d..%d)\n", s0, s1);
+    printf("PASS: song combine fuzz (seeds %d..%d%s%s)\n", s0, s1, g_at ? ", pad pressure" : "", g_norest ? ", no resting values" : "");
     return 0;
 }
