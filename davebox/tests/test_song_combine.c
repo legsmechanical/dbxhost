@@ -27,7 +27,9 @@
  *      Program not sent again at the swap.
  *  10. a coarse step (1/8) and a span it does not divide: the copy is exactly
  *      the span, and made longer repeats exactly it.
- *  11. a drum region whose clip was emptied since: a copy of silence. */
+ *  11. a drum region whose clip was emptied since: a copy of silence.
+ *  12. a cc lane with no resting value recorded: given back past the combined
+ *      region as the region that ended its span gave it back. */
 #include "unroll_fuzz.h"
 
 static void wait_jobs(hx_t *h) {
@@ -487,6 +489,29 @@ int main(void) {
         song_dc_release(I, dc); drum_lanes_init(I, dc);
         HX_ASSERT(combine(h, 0, 32) == SONG_JOB_OK, "combined with an emptied drum clip");
         HX_ASSERT(ent(I, 2, 0) && I->tracks[2].drum_clips[CLIP_HID0 + ent(I, 2, 0)->row], "the drum track's copy: an empty drum clip");
+        hx_destroy(h);
+    }
+
+    /* ======= 12. a cc lane with no resting value recorded: past the combined
+     * region, given back as the region that ended its span gave it back ======= */
+    {
+        hx_t *h = hx_create(NULL);
+        seq8_instance_t *I = (seq8_instance_t *)h->inst;
+        HX_NO_LEAD(h);
+        hx_set_param(h, "bpm", "120");
+        song_note(h, 1, 0, 0, 60); song_note(h, 1, 1, 0, 62); song_note(h, 1, 2, 0, 64);
+        hx_set_param(h, "t1_pa_set", "0 cc:21 0 3000"); hx_set_param(h, "t1_pa_set", "0 cc:21 200 9000");
+        hx_set_param(h, "t1_pa_set", "1 cc:21 0 12000"); hx_set_param(h, "t1_pa_set", "1 cc:21 200 5000");
+        {   /* (no resting value: each lane gives back its own first point) */
+            const int id = pa_target_lookup(I, "cc:21");
+            HX_ASSERT(id >= 0, "setup: the lane");
+            I->pa_knob_valid &= ~(1ull << id);
+        }
+        link1(h, 0, 1, 0); link1(h, 16, 1, 1); link1(h, 32, 1, 2);
+        play(h, 48, g_a, &g_an);
+        HX_ASSERT(combine(h, 0, 16) == SONG_JOB_OK, "combined");
+        play(h, 48, g_b, &g_bn);
+        HX_ASSERT(!cmp_cc(21, ST(48), 1), "past the combined region the lane is given back as before");
         hx_destroy(h);
     }
 

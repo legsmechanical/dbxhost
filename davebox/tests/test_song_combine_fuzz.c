@@ -16,7 +16,7 @@
 #include "unroll_fuzz.h"
 
 static long g_total, g_restrike, g_jitter, g_edge;
-static int g_fx;
+static int g_fx, g_at, g_norest;
 static int sounding(const ev_t *e, int n, uint8_t p, uint32_t t) {
     int c = 0;
     for (int i = 0; i < n && e[i].tick <= t; i++) {
@@ -125,6 +125,16 @@ static int fuzz(int s0, int s1, int verbose) {
                 dn += snprintf(desc + dn, sizeof desc - dn, " | t%dc%d tps%d L%d ls%d dir%d aud%d q%d o%d n%d v%d g%d len%d h%d d%d a%d",
                                t, c, tps, L, ls, dir, aud, p->quantize, p->octave_shift, p->note_offset, p->velocity_offset,
                                p->gate_time, p->note_length_mode, p->harmonize_1, p->repeat_times, p->seq_arp_style);
+                if (g_at && t == 1 && rnd(3) == 0) {        /* pad pressure (FUZZAT=1) */
+                    for (int q = 0; q < 20; q++) hx_render(h, 1);
+                    at_auto_t *aa = at_w(I, &I->tracks[t], c);
+                    if (aa) {
+                        aa->pitch[0] = AT_LANE_CHAN; aa->count[0] = 3;
+                        aa->ticks[0][0] = rnd(tps); aa->vals[0][0] = 10 + rnd(100);
+                        aa->ticks[0][1] = aa->ticks[0][0] + 1 + rnd(L * tps); aa->vals[0][1] = rnd(127);
+                        aa->ticks[0][2] = aa->ticks[0][1] + 1 + rnd(L * tps); aa->vals[0][2] = rnd(127);
+                    }
+                }
                 if (rnd(2)) {
                     const int cc = 20 + t, np = 2 + rnd(3);
                     for (int i = 0; i < np; i++) {
@@ -136,11 +146,11 @@ static int fuzz(int s0, int s1, int verbose) {
                 }
             }
         /* each cc target's resting value, as the UI records it when a lane
-         * begins (sp_track_paramauto): every lane of a target gives back the same */
+         * begins (sp_track_paramauto) — FUZZNOREST=1: half the time none */
         for (int cc = 21; cc <= 22; cc++) {
             char tg[16]; snprintf(tg, sizeof tg, "cc:%d", cc);
             const int id = pa_target_lookup(I, tg);
-            if (id >= 0) { I->pa_knob[id] = (uint16_t)rnd(16000); I->pa_knob_valid |= 1ull << id; }
+            if (id >= 0 && (!g_norest || rnd(2))) { I->pa_knob[id] = (uint16_t)rnd(16000); I->pa_knob_valid |= 1ull << id; }   /* (FUZZNOREST=1: half the time none) */
         }
         /* the regions */
         const int nr = 2 + rnd(3);
@@ -215,6 +225,7 @@ static int fuzz(int s0, int s1, int verbose) {
             fplay(h, (uint32_t)end, g_b, &g_bn);
             bad = cmp_live(0) != 0;
             for (int cc = 21; cc <= 22 && !bad; cc++) bad = cmp_cc((uint8_t)cc, ST(end), 0) != 0;
+            if (!bad) bad = cmp_cc(255, ST(end), 0) != 0;   /* pad pressure */
         }
         if (bad && edge && err == SONG_JOB_OK) { g_edge++; hx_destroy(h); continue; }   /* (counted, said) */
         if (bad && getenv("FUZZWIN")) {
@@ -252,7 +263,7 @@ static int fuzz(int s0, int s1, int verbose) {
             fails++;
             if (verbose) {
                 printf("  seed %d: err %d sr_n %d —%s\n", seed, err, I->song.sr_n, desc);
-                if (err == SONG_JOB_OK) { cmp_live(1); for (int cc = 21; cc <= 22; cc++) cmp_cc((uint8_t)cc, ST(end), 1); }
+                if (err == SONG_JOB_OK) { cmp_live(1); for (int cc = 21; cc <= 22; cc++) cmp_cc((uint8_t)cc, ST(end), 1); cmp_cc(255, ST(end), 1); }
             }
         }
         hx_destroy(h);
@@ -266,6 +277,8 @@ int main(int argc, char **argv) {
     const int s0 = argc > 1 ? atoi(argv[1]) : 1, s1 = argc > 2 ? atoi(argv[2]) : 200;
     g_cc_unsent_ok = 1;
     g_fx = getenv("FUZZFX") ? atoi(getenv("FUZZFX")) : 0;
+    g_at = getenv("FUZZAT") ? atoi(getenv("FUZZAT")) : 0;
+    g_norest = getenv("FUZZNOREST") ? atoi(getenv("FUZZNOREST")) : 0;
     const int fails = fuzz(s0, s1, 1);
     HX_ASSERT(fails == 0, "combine fuzz: every song sounds the same combined");
     printf("PASS: song combine fuzz (seeds %d..%d)\n", s0, s1);

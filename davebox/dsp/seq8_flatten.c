@@ -1014,6 +1014,44 @@ static void fl_at_pt(song_flat_t *f, at_auto_t *da, uint32_t x, uint8_t v) {
     f->have = 1; f->lastx = x; f->lastv = v;
 }
 
+/* The track's last region before a Combine's span that launches (its walk
+ * index, below 0), or 0: none. */
+static int fl_prev_launch(const seq8_instance_t *inst) {
+    const song_flat_t *f = &inst->song.fl;
+    for (int i = -1; f->i0 + i >= 0; i--) if (fl_launches(inst, i)) return i;
+    return 0;
+}
+
+/* A Combine's joined pressure lane where its span starts, before the
+ * track's first region in it: played up to there, the pressure the last
+ * region before the span left (a launch since would have sent it back to 0,
+ * at_auto_release: then nothing). Walked counting, as fl_lane_hist. */
+static int fl_at_hist(seq8_instance_t *inst, at_auto_t *da) {
+    song_t *s = &inst->song;
+    song_flat_t *f = &s->fl;
+    song_unroll_t *u = &s->ur;
+    seq8_track_t *tr = &inst->tracks[f->t];
+    if (f->hph == 0) {
+        f->hph = 2;
+        const int p = fl_prev_launch(inst);
+        if (!p || fl_at_lane(inst, p, f->apitch[f->al]) < 0 || !fl_region_setup(inst, p, 0)) return 1;
+        ur_lane_begin(u, &tr->clips[fl_src_slot(s, f->t, p)]);
+        u->lbase = 0;
+        f->hp = (int8_t)p;
+        f->hph = 1;
+    }
+    if (f->hph != 1) return 1;
+    {
+        const int l = fl_at_lane(inst, f->hp, f->apitch[f->al]);
+        const at_auto_t *sa = at_r(tr, fl_src_slot(s, f->t, f->hp));
+        if (!(f->drum ? ur_at_walk_drum(u, sa, l, NULL) : ur_at_walk(u, NULL, sa, l, NULL))) return 0;
+        f->hph = 2;
+        const uint32_t xo0 = (fl_rg(s, 0)->start - f->a0) * (uint32_t)TICKS_PER_STEP;
+        if (u->lpts && u->lval && xo0) fl_at_pt(f, da, 0, (uint8_t)u->lval);   /* held from the span's start */
+    }
+    return 1;
+}
+
 /* The joined pressure lane f->al (its pitch f->apitch[f->al]), region by
  * region: counted (da NULL) or written. 1 = done. */
 static int fl_at_pass(seq8_instance_t *inst, at_auto_t *da) {
@@ -1022,6 +1060,7 @@ static int fl_at_pass(seq8_instance_t *inst, at_auto_t *da) {
     song_unroll_t *u = &s->ur;
     const uint8_t pitch = f->apitch[f->al];
     seq8_track_t *tr = &inst->tracks[f->t];
+    if (f->comb && !f->ri && !f->rin && !fl_at_hist(inst, da)) return 0;
     while (f->ri < f->rn) {
         const int l = fl_at_lane(inst, f->ri, pitch);
         const at_auto_t *sa = at_r(tr, fl_src_slot(s, f->t, f->ri));
@@ -1501,6 +1540,7 @@ static int song_flatten_run(seq8_instance_t *inst, const song_job_t *j) {
             if (f->lph == FLL_COUNT) {
                 if (!f->ri && !f->rin && !f->need) fl_scale_pick(inst);
                 if (!fl_lane_pass(inst, NULL)) return 0;
+                if (f->comb) f->need++;               /* (room for its lead-in point: below) */
                 if (f->need > PA_POINTS_MAX) { fl_abandon(inst, SONG_JOB_NOTES); return 1; }
                 f->lph = FLL_GROW;
             }
@@ -1535,6 +1575,27 @@ static int song_flatten_run(seq8_instance_t *inst, const song_job_t *j) {
                 d->flags = (uint8_t)(d->flags | PA_FLAG_ACTIVE | PA_FLAG_WRAP_RESET);
                 d->scale_off = f->ksc ? f->sco : 0;    /* the regions' one Scale, kept; else each in the values */
                 d->scale_ctr1 = f->ksc ? f->sctr : 0;
+                d->rest1 = 0;
+                if (f->comb) {
+                    /* a Combine's: given back past its span (no resting value
+                     * recorded) as the region that ended it gave back — or,
+                     * that region without the lane, its last value: nothing */
+                    int i = f->rn - 1;
+                    while (i > 0 && !fl_launches(inst, i)) i--;
+                    const pa_entry_t *le = fl_entry(inst, i, f->tgt[f->ti]);
+                    uint16_t gv;
+                    if (le && fl_give_back(inst, le, &gv)) d->rest1 = (uint16_t)(gv + 1);
+                    else if (!le && f->have) d->rest1 = (uint16_t)(f->lastv + 1);
+                    /* its lead-in: before a first point a lane plays its rest,
+                     * which is this give-back now — so it starts with a point
+                     * at 0 holding its first value, the flat lead-in its
+                     * regions' lanes had */
+                    if (d->rest1 && d->count && d->points[0].tick > 0 && d->count < d->pcap) {
+                        memmove(&d->points[1], &d->points[0], (size_t)d->count * sizeof d->points[0]);
+                        d->points[0].tick = 0;
+                        d->count++;
+                    }
+                }
                 d->last_sent_valid = 0;
                 inst->pg_want[di] = 0;
             }
@@ -1556,8 +1617,18 @@ static int song_flatten_run(seq8_instance_t *inst, const song_job_t *j) {
                 if (!dup && f->an < AT_MAX_LANES) f->apitch[f->an++] = a->pitch[l];
             }
         }
+        if (f->comb && fl_rg(s, 0)->start > f->a0) {   /* (as the cc lanes: the region before's, held) */
+            const int p = fl_prev_launch(inst);
+            const at_auto_t *a = p ? at_r(tr, fl_src_slot(s, f->t, p)) : NULL;
+            for (int l = 0; a && l < AT_MAX_LANES; l++) {
+                if (a->pitch[l] == AT_LANE_FREE || !a->count[l]) continue;
+                int dup = 0;
+                for (int q = 0; q < f->an; q++) dup |= f->apitch[q] == a->pitch[l];
+                if (!dup && f->an < AT_MAX_LANES) f->apitch[f->an++] = a->pitch[l];
+            }
+        }
         f->al = 0; f->lph = FLL_COUNT;
-        f->ri = 0; f->rin = 0; f->have = 0; f->need = 0;
+        f->ri = 0; f->rin = 0; f->have = 0; f->need = 0; f->hph = 0;
         f->phase = FL_AT;
         return 0;
     }
@@ -1576,14 +1647,14 @@ static int song_flatten_run(seq8_instance_t *inst, const song_job_t *j) {
                     if (f->need > AT_MAX_POINTS) { fl_abandon(inst, SONG_JOB_NOTES); return 1; }
                     __atomic_store_n(&da->count[f->al], 0, __ATOMIC_RELEASE);
                     da->pitch[f->al] = f->apitch[f->al];
-                    f->ri = 0; f->rin = 0; f->have = 0; f->need = 0;
+                    f->ri = 0; f->rin = 0; f->have = 0; f->need = 0; f->hph = 0;
                     f->lph = FLL_WRITE;
                 }
                 if (!fl_at_pass(inst, da)) return 0;
                 __atomic_store_n(&da->count[f->al], (uint16_t)f->need, __ATOMIC_RELEASE);
                 f->al++;
                 f->lph = FLL_COUNT;
-                f->ri = 0; f->rin = 0; f->have = 0; f->need = 0;
+                f->ri = 0; f->rin = 0; f->have = 0; f->need = 0; f->hph = 0;
             }
         }
         f->phase = FL_SWAP;

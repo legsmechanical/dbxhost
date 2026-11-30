@@ -1753,6 +1753,11 @@ static void song_focus(seq8_instance_t *inst, int t, int i) {
     if (t < 0 || t >= NUM_TRACKS || i < 0 || i >= s->rg_n[t] || inst->playing) return;
     /* a link opens the Session clip it plays: that IS its content */
     clip = SONG_RG_LINKED(&s->rg[t][i]) ? SONG_RG_SLOT(&s->rg[t][i]) : CLIP_HID0 + s->rg[t][i].row;
+    {   /* a composite (an Audio track's combined region): what plays — its first
+         * part's clip, a copy as any unique region's is */
+        const au_clip_t *ca = song_comp(inst, t, &s->rg[t][i]);
+        if (ca) clip = CLIP_HID0 + ca->prow[0];
+    }
     tr = &inst->tracks[t];
     pa_switch_request(inst, t, (int)tr->active_clip, clip);
     tr->active_clip = (uint8_t)clip;

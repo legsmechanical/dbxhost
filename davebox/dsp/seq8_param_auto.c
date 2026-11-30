@@ -2175,6 +2175,7 @@ static void pa_serialize_locked(seq8_instance_t *inst, FILE *fp) {
         if (e->step_ticks) fprintf(fp, ",\"st\":%d", (int)e->step_ticks);
         if (e->scale_off)  fprintf(fp, ",\"sc\":%d", pa_scale_pct(e));   /* sparse: 100 % writes nothing */
         if (e->scale_ctr1) fprintf(fp, ",\"cc\":%d", (int)e->scale_ctr1 - 1);   /* bipolar centre; absent = unipolar */
+        if (e->rest1) fprintf(fp, ",\"rv\":%d", (int)e->rest1 - 1);   /* its own give-back; absent = its first point */
         fprintf(fp, ",\"p\":\"");
         {   /* read once: the SPI thread may move a lane onto its block meanwhile */
             const pa_point_t *pts = __atomic_load_n(&e->points, __ATOMIC_ACQUIRE);
@@ -2306,6 +2307,8 @@ static int pa_parse_locked(seq8_instance_t *inst, const char *buf, size_t blen) 
                     e->scale_off = (int8_t)(sc - 100);
                     int cc = pa_json_int(obj, end, "cc", -1);     /* absent = unipolar */
                     e->scale_ctr1 = (cc >= 0 && cc <= PA_VAL_MAX) ? (uint16_t)(cc + 1) : 0;
+                    int rv = pa_json_int(obj, end, "rv", -1);     /* absent = its first point */
+                    e->rest1 = (rv >= 0 && rv <= PA_VAL_MAX) ? (uint16_t)(rv + 1) : 0;
                 }
                 const char *pp = strstr(obj, "\"p\":\"");
                 if (pp && pp < end) {
@@ -3069,6 +3072,7 @@ static void pa_write_cell(seq8_instance_t *inst, int track, int clip, const char
 static int pa_rest_value(const seq8_instance_t *inst, const pa_entry_t *e, uint16_t *out) {
     if (!e || e->target >= PA_MAX_TARGETS) return 0;
     if ((inst->pa_knob_valid >> e->target) & 1u) { *out = inst->pa_knob[e->target]; return 1; }
+    if (e->rest1) { *out = (uint16_t)(e->rest1 - 1); return 1; }
     if (!e->count) return 0;
     *out = pa_scaled(e, e->points[0].val);
     return 1;

@@ -240,6 +240,10 @@ typedef struct {
      * with the scale as an optional 4th token of pa_scale. Stored as centre+1
      * so a zeroed entry — every fresh one, every v1 file — reads as UNIPOLAR. */
     uint16_t scale_ctr1;
+    /* What the lane gives back when no resting value was recorded for its
+     * target (pa_knob), + 1; 0: its first point's (pa_rest_value). A song's
+     * combined lane holds the give-back of the region that ended its span */
+    uint16_t rest1;
     /* The points: the lane's own (pts_inl), or its block once it has grown
      * past PA_ENTRY_POINTS (pblk, made by the feeder; pcap points usable).
      * Never copy a lane with = or memcpy: pa_entry_copy keeps each lane's
