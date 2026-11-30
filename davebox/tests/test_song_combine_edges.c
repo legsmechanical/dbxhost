@@ -29,7 +29,9 @@
  *      of the span (its key what it sounds) into a live note of that key
  *      that sounds another pitch; another key sounding the carried pitch
  *      (not struck again, live); the same key out of the span sounding
- *      another pitch (ends it, live) — a baked note keeps its clip keys. */
+ *      another pitch (ends it, live) — a baked note keeps its clip keys.
+ *  11. a pitch two keys held ringing out of the span: the key that held it
+ *      last ends it there. */
 #include "unroll_fuzz.h"
 
 static void wait_jobs(hx_t *h) {
@@ -384,7 +386,39 @@ int main(void) {
         hx_destroy(h);
     }
 
+    /* ======= 11. a pitch two keys held, ringing out of the span: key 60
+     * (harmony +12: 60, 72) struck, then key 72 (72, 84) — 72 not struck
+     * again, held by key 72 once key 60 ends. The copy's one note of 72 was
+     * struck by key 60 and held last by key 72; past the span a live key 72
+     * ends it, as live (key 72's note, not key 60's) ======= */
+    {
+        hx_t *h = fresh();
+        seq8_instance_t *I = (seq8_instance_t *)h->inst;
+        song_note(h, 7, 2, 0, 40);
+        clip_t *a = &I->tracks[1].clips[0], *b = &I->tracks[1].clips[1];
+        a->note_count = 0;
+        clip_insert_note(a, 8 * 24, 2 * 24, 60, 100);
+        clip_insert_note(a, 9 * 24, 12 * 24, 72, 100);  /* rings past its region's end, to step 21 */
+        clip_build_steps_from_notes(a);
+        a->pfx_params.harmonize_1 = 12;
+        b->note_count = 0;
+        clip_insert_note(b, 1 * 24, 2 * 24, 72, 100);
+        clip_build_steps_from_notes(b);
+        region_at(h, 0, 16, 1, 0);
+        region_at(h, 16, 16, 1, 0);                      /* the span */
+        region_at(h, 32, 16, 1, 1);                      /* live after it: key 72 at step 33 */
+        region_at(h, 48, 4, 7, 2);
+        play_pc(h, 52, g_a, &g_an);
+        int off = -1;
+        for (int i = 0; i < g_an; i++) if (g_a[i].kind == 3 && g_a[i].a == 84 && g_a[i].tick >= ST(32) && off < 0) off = (int)g_a[i].tick;
+        HX_ASSERT(off == (int)ST(33), "control: live, key 72 ends the carried key-72 note at step 33");
+        HX_ASSERT(combine(h, 0, 16) == SONG_JOB_OK, "combined");
+        play_pc(h, 52, g_b, &g_bn);
+        HX_ASSERT(!cmp_onoff(1), "a pitch two keys held, out of the span: the key that held it last ends it, as before");
+        hx_destroy(h);
+    }
+
     printf("PASS: song combine edges (a chain into and on from the span, Iter, ratchet hits, the Program, pressure, save / load; "
-           "no chain; pressure held after a gap; Make unique's give-back; pressure held into the span and across a gap in it; a table groove's early notes at the edges; combined again; a carried note's key struck baked)\n");
+           "no chain; pressure held after a gap; Make unique's give-back; pressure held into the span and across a gap in it; a table groove's early notes at the edges; combined again; a carried note's key struck baked; the key that held a pitch last)\n");
     return 0;
 }
