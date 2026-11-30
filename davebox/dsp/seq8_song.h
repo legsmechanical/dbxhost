@@ -119,6 +119,10 @@ typedef struct {
     uint8_t  copied;               /* UQB copying: made, its sample (an Audio clip) still loading */
     uint32_t foff;                 /* UQB from a Session slot: the steps into it its region was entered
                                     * at (an Audio copy's Free time counts from there: song_au_origin) */
+    uint8_t  fcomb;                /* FLATTEN for a Combine: the span start..start+len written, with every
+                                    * effect, into row `row` (built through row `fscr`), and held for the
+                                    * Combine's swap: no region changes */
+    uint8_t  fscr;
 } song_job_t;
 
 /* The Unroll or print at the head of the queue (seq8_unroll.c): the region it
@@ -199,6 +203,13 @@ typedef struct {
     uint8_t  unote[32], ulane[32], uocc[32];   /* (uocc: the note's n-th lane in a region: two lanes may play one note) */
     uint32_t hn, hi, he;                    /* the sort: notes, build index, end */
     uint32_t p2, tk, rend, made, fcap;      /* the walk: the next note, the tick, the region's end; notes made; their row's size */
+    /* the RANGE form (a Combine's copy): only the track's regions inside
+     * steps [ca, cb) — regions i0 .. i0 + rn - 1 — written over that whole
+     * span (a0 = ca, gaps silent), every effect written in, into the rows
+     * the Combine holds (crow the copy's, cscr the one walked through);
+     * left there for the Combine's swap. Whole-track Flatten: comb 0, i0 0 */
+    uint8_t  comb, i0, crow, cscr;
+    uint32_t ca, cb;
 } song_flat_t;
 
 /* A unique edit (seq8_song.c, "unique regions"): Make unique, Split, a
@@ -208,7 +219,8 @@ typedef struct {
  * (song_uq_swap) — or, when any copy failed or the region changed meanwhile,
  * lets every row go and changes nothing. One at a time. Runtime only. */
 enum { SONG_UQ_NONE = 0, SONG_UQ_MAKE, SONG_UQ_SPLIT, SONG_UQ_ASSIGN, SONG_UQ_PASTE,
-       SONG_UQ_EDIT };             /* an insert, a remove, a clear or a paste cutting into a unique region */
+       SONG_UQ_EDIT,               /* an insert, a remove, a clear or a paste cutting into a unique region */
+       SONG_UQ_COMBINE };          /* every region in [start, start + len) made one unique region, baked */
 /* the edit a SONG_UQ_EDIT (or PASTE) runs once the region it cuts is in parts */
 enum { SONG_UQE_NONE = 0, SONG_UQE_CLR, SONG_UQE_INS, SONG_UQE_RM, SONG_UQE_PASTE };
 /* What a copy is for: the edit's copy (a split's second half), a split's
@@ -238,6 +250,10 @@ typedef struct {
     uint8_t  xsrow[SONG_TRACKS];       /* X's rows as they were */
     uint8_t  row2[SONG_TRACKS], loop2[SONG_TRACKS];
     uint32_t off2[SONG_TRACKS];
+    /* a Combine: the regions in [start, start + len) as they were (song_comb_sig),
+     * and the color the one region takes (the held anchor's) */
+    uint32_t csig;
+    uint8_t  ccolor;
 } song_uq_t;
 
 typedef struct {
@@ -323,7 +339,14 @@ enum { SONG_JOB_OK = 0, SONG_JOB_FULL, SONG_JOB_ROWS, SONG_JOB_QUEUE, SONG_JOB_E
        SONG_JOB_LINKED,                    /* an edit that would copy or write a linked region (not yet supported) */
        SONG_JOB_MOVED,                     /* a unique edit's region changed while its copies were built */
        SONG_JOB_UFULL,                     /* SONG_UQ_MAX unique regions already */
-       SONG_JOB_NOROW };                   /* no hidden row free on the tracks for a copy */
+       SONG_JOB_NOROW,                     /* no hidden row free on the tracks for a copy */
+       /* a Combine's refusals, each its own reason on the screen (Flatten
+        * answers the first three as SONG_JOB_DIFFERS, the fourth as NOTES) */
+       SONG_JOB_PROGRAM,                   /* the regions' clips send different Programs / Banks */
+       SONG_JOB_COND,                      /* the Conductor's regions respond differently */
+       SONG_JOB_REMIX,                     /* a Slicer clip with REMIX on (not written in yet) */
+       SONG_JOB_LANES,                     /* more drum notes than a drum clip has lanes */
+       SONG_JOB_AUDIO };                   /* an Audio track in the range */
 
 /* The hidden rows any track's regions use, one bit per row. */
 static inline uint64_t song_hid_mask(const song_t *s) {

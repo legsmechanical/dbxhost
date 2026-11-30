@@ -894,7 +894,8 @@ static void song_job_step(seq8_instance_t *inst) {
     if (song_job_run(inst, &s->job[s->job_tail % SONG_JOBS])) {
         const int t = s->job[s->job_tail % SONG_JOBS].t;
         const int quiet = s->job[s->job_tail % SONG_JOBS].quiet;
-        const int build = s->job[s->job_tail % SONG_JOBS].kind == SONG_JOB_UQB;
+        const int build = s->job[s->job_tail % SONG_JOBS].kind == SONG_JOB_UQB
+                          || (s->job[s->job_tail % SONG_JOBS].kind == SONG_JOB_FLATTEN && s->job[s->job_tail % SONG_JOBS].fcomb);
         song_job_paid(s, &s->job[s->job_tail % SONG_JOBS]);
         s->job_tail++;
         if (s->rel_after[t]) song_rel_after(inst, t);   /* a copy cancelled or made: a kept row may go */
@@ -914,7 +915,8 @@ static int song_job_run_all(seq8_instance_t *inst) {
         if (!song_job_run(inst, &s->job[s->job_tail % SONG_JOBS])) return 0;
         const int t = s->job[s->job_tail % SONG_JOBS].t;
         const int quiet = s->job[s->job_tail % SONG_JOBS].quiet;
-        const int build = s->job[s->job_tail % SONG_JOBS].kind == SONG_JOB_UQB;
+        const int build = s->job[s->job_tail % SONG_JOBS].kind == SONG_JOB_UQB
+                          || (s->job[s->job_tail % SONG_JOBS].kind == SONG_JOB_FLATTEN && s->job[s->job_tail % SONG_JOBS].fcomb);
         song_job_paid(s, &s->job[s->job_tail % SONG_JOBS]);
         s->job_tail++;
         if (s->rel_after[t]) song_rel_after(inst, t);
@@ -2406,11 +2408,13 @@ static int song_uq_edit(seq8_instance_t *inst, int kind, uint32_t a, uint32_t b,
     return 1;
 }
 
+static int song_comb_apply(seq8_instance_t *inst);
 /* The edit under way, applied (its copies all built): SONG_JOB_OK, or why
  * not — nothing changed then. */
 static int song_uq_apply(seq8_instance_t *inst) {
     song_t *s = &inst->song;
     song_uq_t *q = &s->uq;
+    if (q->op == SONG_UQ_COMBINE) return song_comb_apply(inst);   /* (no one region to find: a range) */
     const int k = song_sr_id(s, q->id);
     uint8_t old[SONG_TRACKS];
     memset(old, SONG_RG_NONE, sizeof old);
@@ -2688,6 +2692,226 @@ static void song_uq_assign(seq8_instance_t *inst, int k, uint8_t mask, const int
     song_uq_queue(inst, p, n);
 }
 
+/* ---- Combine ---------------------------------------------------------------
+ *
+ * Two held regions, and everything between them, made ONE unique region
+ * from the first one's start to the last one's end: every track a copy of
+ * its own in one hidden row index, gaps between the regions silent, and
+ * every play effect (NOTE FX, HARMONY, DELAY, SEQ ARP) written into the
+ * notes — BAKED. A linked region is walked from its Session clip, read and
+ * never written; a unique one from its row. Each track's copy is Flatten's
+ * range form (seq8_flatten.c), a song job of its own built into rows held
+ * for it while the song plays on as it was; then one swap puts the region in
+ * on every track at once, or — any copy refused, or the range changed
+ * meanwhile — lets every row go and changes nothing. */
+
+/* The regions in [a, b) and every track's entries there, folded into one
+ * number; 0 when anything crosses an edge (the range is not regions). */
+static uint32_t song_comb_sig(const song_t *s, uint32_t a, uint32_t b) {
+    uint32_t h = 2166136261u;
+    int any = 0;
+#define CBH(v) do { h ^= (uint32_t)(v); h *= 16777619u; } while (0)
+    for (int k = 0; k < s->sr_n; k++) {
+        const song_sr_t *w = &s->sr[k];
+        const uint32_t e = w->start + w->len;
+        if (e <= a || w->start >= b) continue;
+        if (w->start < a || e > b) return 0;
+        CBH(w->id); CBH(w->start); CBH(w->len); CBH(w->flags); CBH(w->tracks);
+        any = 1;
+    }
+    for (int t = 0; t < SONG_TRACKS; t++)
+        for (int i = 0; i < s->rg_n[t]; i++) {
+            const song_rg_t *r = &s->rg[t][i];
+            const uint32_t e = song_rg_end(r);
+            if (e <= a || r->start >= b) continue;
+            if (r->start < a || e > b) return 0;
+            CBH(t); CBH(r->start); CBH(r->len); CBH(r->off);
+            CBH((uint32_t)r->row | (uint32_t)r->lnk << 8 | (uint32_t)r->loop << 16 | (uint32_t)r->id << 24);
+        }
+#undef CBH
+    return any ? (h | 1u) : 0;
+}
+
+/* What one track's copy may take from the song's memory: its two rows grown
+ * to the span (a drum track's: a lane each per note its lanes play). */
+static size_t song_comb_cost(const seq8_instance_t *inst, int t, uint32_t a, uint32_t b) {
+    const song_t *s = &inst->song;
+    const seq8_track_t *tr = &inst->tracks[t];
+    const uint32_t cap = (b - a + 1 + SEQ_STEPS - 1) / SEQ_STEPS * SEQ_STEPS;
+    size_t one = 0;
+    if (cap > SEQ_STEPS) for (int k = 0; k < CB_N; k++) one += cb_have(k, cap > CLIP_CAP_MAX ? CLIP_CAP_MAX : cap);
+    if (tr->pad_mode != PAD_MODE_DRUM) return 2 * one;
+    uint8_t seen[128] = { 0 };
+    int units = 0;
+    for (int i = 0; i < s->rg_n[t]; i++) {
+        const song_rg_t *r = &s->rg[t][i];
+        if (song_rg_end(r) <= a || r->start >= b) continue;
+        const int sc = SONG_RG_LINKED(r) ? SONG_RG_SLOT(r) : song_job_root(s, t, CLIP_HID0 + r->row);
+        const drum_clip_t *dc = tr->drum_clips[sc];
+        for (int l = 0; dc && l < DRUM_LANES; l++)
+            if (dl_owned(dc, l) && !seen[dl_r(dc, l)->midi_note & 0x7F]++) units++;
+    }
+    return 2 * (size_t)(units ? units : 1) * one;
+}
+
+/* Combine the regions over steps pa and pb (two different regions, either
+ * order) and all between: queued, answered once by its swap. */
+static void song_combine(seq8_instance_t *inst, uint32_t pa, uint32_t pb) {
+    song_t *s = &inst->song;
+    const int ka = song_sr_at(s, pa), kb = song_sr_at(s, pb);
+    if (ka < 0 || kb < 0 || ka == kb) { song_refuse(s, SONG_JOB_MOVED); return; }
+    if (s->uq.op) { song_refuse(s, SONG_JOB_QUEUE); return; }
+    const int k0 = ka < kb ? ka : kb, k1 = ka < kb ? kb : ka;
+    const uint32_t a = s->sr[k0].start, b = s->sr[k1].start + s->sr[k1].len;
+    uint8_t mask = 0;
+    int nu = 0;
+    for (int k = k0; k <= k1; k++) {
+        mask |= s->sr[k].tracks;
+        nu += (s->sr[k].flags & SONG_SR_UNIQUE) != 0;
+    }
+    const uint32_t sig = song_comb_sig(s, a, b);
+    if (!sig || !mask) { song_refuse(s, SONG_JOB_MOVED); return; }
+    if (song_uq_count(s) - nu + 1 > SONG_UQ_MAX) { song_refuse(s, SONG_JOB_UFULL); return; }
+    /* the copy's row and the row it is walked through: one index each across the tracks */
+    const int h = song_shared_row(inst, mask, 0, 0);
+    const int h2 = h >= 0 ? song_shared_row(inst, mask, 0, 1ull << h) : -1;
+    if (h < 0 || h2 < 0) { song_refuse(s, SONG_JOB_NOROW); return; }
+    int n = 0;
+    size_t cost = 0;
+    for (int t = 0; t < SONG_TRACKS; t++) {
+        if (!((mask >> t) & 1u)) continue;
+        if (inst->tracks[t].pad_mode == PAD_MODE_AUDIO) { song_refuse(s, SONG_JOB_AUDIO); return; }
+        n++;
+        cost += song_comb_cost(inst, t, a, b);
+    }
+    if (n + 1 > song_queue_room(s)) { song_refuse(s, SONG_JOB_QUEUE); return; }
+    if (!song_affords(inst, cost)) { song_refuse(s, SONG_JOB_FULL); return; }
+    {
+        song_sr_t w;
+        memset(&w, 0, sizeof w);
+        w.start = a; w.len = b - a;
+        song_uq_open(s, SONG_UQ_COMBINE, &w);
+    }
+    s->uq.csig = sig;
+    s->uq.ccolor = s->sr[ka].color;                 /* the held anchor's; 0: the unique default */
+    for (int t = 0; t < SONG_TRACKS; t++) {
+        if (!((mask >> t) & 1u)) continue;
+        song_job_t *j = &s->job[s->job_head % SONG_JOBS];
+        memset(j, 0, sizeof *j);
+        j->t = (uint8_t)t; j->kind = SONG_JOB_FLATTEN; j->fcomb = 1;
+        j->start = a; j->len = b - a;
+        j->row = (uint8_t)h; j->fscr = (uint8_t)h2;
+        j->quiet = 1;
+        j->cost = (uint32_t)song_comb_cost(inst, t, a, b);
+        s->promised += j->cost;
+        s->hold[t] |= (1ull << h) | (1ull << h2);
+        s->uq.want |= (uint8_t)(1u << t);
+        s->uq.need[t] = 1;
+        s->uq.row[t] = (uint8_t)h;
+        s->uq.stage[t] = (uint8_t)h2;               /* (let go at the swap) */
+        s->job_head++;
+    }
+    song_uq_close(inst);
+}
+
+/* Track t, on the combined region at the playhead, goes on from its copy on
+ * this very tick: what is sounding finishes its gate, and the echoes its
+ * old regions still had queued go — they are notes of the copy now, and
+ * would sound twice. Its program is not sent again when it is the same. */
+static void song_comb_relaunch(seq8_instance_t *inst, int t) {
+    song_t *s = &inst->song;
+    seq8_track_t *tr = &inst->tracks[t];
+    const uint32_t pos = song_pos(inst);
+    const int i = song_rg_at(s, t, pos);
+    if (i < 0 || SONG_RG_LINKED(&s->rg[t][i])) return;
+    const song_rg_t *r = &s->rg[t][i];
+    const int c = CLIP_HID0 + r->row;
+    const uint32_t el = (pos - r->start + r->off) * (uint32_t)TICKS_PER_STEP + inst->master_tick_in_step;
+    clip_t *nc = &tr->clips[c];
+    const clip_t *oc = &tr->clips[tr->active_clip];
+    const int16_t p = nc->program, bm = nc->bank_msb, bl = nc->bank_lsb;
+    const int same = oc->program == p && oc->bank_msb == bm && oc->bank_lsb == bl;
+    song_carry_hand_off(inst, tr);
+    {
+        int k = 0;
+        for (int q = 0; q < tr->pfx.event_count; q++)
+            if (!(tr->pfx.events[q].flags & PFX_EV_ECHO)) tr->pfx.events[k++] = tr->pfx.events[q];
+        tr->pfx.event_count = k;
+    }
+    if (tr->pad_mode == PAD_MODE_DRUM && tr->drum_clips[tr->active_clip]) {
+        /* a drum lane's echoes: its queued note-ons (its note-offs stay, and
+         * what a swing parked) */
+        const drum_clip_t *odc = tr->drum_clips[tr->active_clip];
+        for (int l = 0; l < DRUM_LANES; l++) {
+            if (!dl_owned(odc, l)) continue;
+            drum_pfx_t *px = &tr->drum_lane_pfx[l];
+            int k = 0;
+            for (int q = 0; q < px->event_count; q++) {
+                const pfx_event_t *ev = &px->events[q];
+                if ((ev->msg[0] & 0xF0) == 0x90 && ev->msg[2] && !(ev->flags & PFX_EV_BYPASS_SWING)) continue;
+                px->events[k++] = *ev;
+            }
+            px->event_count = k;
+        }
+    }
+    if (same) nc->program = nc->bank_msb = nc->bank_lsb = -1;   /* nothing to send: it is already there */
+    track_launch_at(inst, t, c, el);
+    nc->program = p; nc->bank_msb = bm; nc->bank_lsb = bl;
+    s->cur[t] = (uint8_t)i;
+    s->cur_row[t] = r->row;
+    s->cur_lnk[t] = 0;
+    s->cur_start[t] = r->start;
+    s->lnk_on &= (uint8_t)~(1u << t);
+    s->replace &= (uint8_t)~(1u << t);
+    s->done &= (uint8_t)~(1u << t);
+    s->stop_mask &= (uint8_t)~(1u << t);
+}
+
+/* The Combine's swap (its copies all built): the regions in the range out,
+ * the one region in, on every track at once. SONG_JOB_OK, or why not —
+ * nothing changed then. */
+static int song_comb_apply(seq8_instance_t *inst) {
+    song_t *s = &inst->song;
+    song_uq_t *q = &s->uq;
+    const uint32_t a = q->start, b = q->start + q->len;
+    uint64_t old[SONG_TRACKS] = { 0 };
+    if (!q->csig || song_comb_sig(s, a, b) != q->csig) return SONG_JOB_MOVED;
+    for (int t = 0; t < SONG_TRACKS; t++) {
+        for (int i = s->rg_n[t] - 1; i >= 0; i--) {
+            const song_rg_t *r = &s->rg[t][i];
+            if (song_rg_end(r) <= a || r->start >= b) continue;
+            if (!SONG_RG_LINKED(r)) old[t] |= 1ull << r->row;
+            song_rg_remove(inst, t, i, 0);
+        }
+    }
+    for (int k = s->sr_n - 1; k >= 0; k--)
+        if (s->sr[k].start >= a && s->sr[k].start < b) song_sr_remove(s, k);
+    song_sr_t w;
+    memset(&w, 0, sizeof w);
+    w.start = a; w.len = b - a;
+    w.id = song_sr_new_id(s);
+    w.flags = SONG_SR_UNIQUE | SONG_SR_BAKED;
+    w.color = q->ccolor;
+    song_sr_put(s, &w);
+    for (int t = 0; t < SONG_TRACKS; t++) {
+        if (!((q->want >> t) & 1u)) continue;
+        song_rg_t r;
+        memset(&r, 0, sizeof r);
+        r.start = a; r.len = b - a; r.off = 0;
+        r.row = q->row[t]; r.loop = 1; r.id = w.id;
+        song_rg_insert(s, t, &r);
+    }
+    if (s->run == SONG_RUNNING && !s->enter) {
+        const uint32_t pos = song_pos(inst);
+        if (pos >= a && pos < b)
+            for (int t = 0; t < SONG_TRACKS; t++) if ((q->want >> t) & 1u) song_comb_relaunch(inst, t);
+    }
+    /* the rows the old regions played go, once nothing plays them */
+    for (int t = 0; t < SONG_TRACKS; t++)
+        for (int x = 0; x < SONG_ROWS; x++) if ((old[t] >> x) & 1u) song_row_release(inst, t, x);
+    return SONG_JOB_OK;
+}
+
 /* Paste the region starting at `src` at `at` (on the beat: rounded down to
  * one): a linked region, or any cut, at once; a unique region's copies are
  * built first. */
@@ -2843,6 +3067,7 @@ static int song_set_param(seq8_instance_t *inst, const char *key, const char *va
      * make queues its copy quietly (song_fill_push) */
     const int wide = !strcmp(key, "song_link") || !strcmp(key, "song_link_row") || !strcmp(key, "song_len")
                      || !strcmp(key, "song_unique") || !strcmp(key, "song_split") || !strcmp(key, "song_paste")
+                     || !strcmp(key, "song_combine")
                      || ((!strcmp(key, "song_clr") || !strcmp(key, "song_ins") || !strcmp(key, "song_rm")) && val[0] == '-');
     inst->song.wide = (uint8_t)wide;
     const int r = song_set_param_in(inst, key, val);
@@ -2928,6 +3153,14 @@ static int song_set_param_in(seq8_instance_t *inst, const char *key, const char 
         song_nums(val, a, 4);
         if (a[0] < 0 || a[1] < 0 || a[2] < 0 || a[2] > 1 || a[3] < 0 || a[3] > 1) { song_answer(s); return 1; }
         song_paste_do(inst, (uint32_t)a[0], (uint32_t)a[1], a[2], a[3]);
+        return 1;
+    }
+    if (!strcmp(key, "song_combine")) {
+        /* "a b": the regions over steps a and b, and everything between,
+         * made one unique region, baked; answered once, when it is in */
+        song_nums(val, a, 2);
+        if (a[0] < 0 || a[1] < 0) { song_refuse(s, SONG_JOB_MOVED); return 1; }
+        song_combine(inst, (uint32_t)a[0], (uint32_t)a[1]);
         return 1;
     }
     if (!strcmp(key, "song_play")) { song_play(inst, (uint32_t)(my_atoi(val) < 0 ? 0 : my_atoi(val))); return 1; }

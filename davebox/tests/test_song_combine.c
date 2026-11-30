@@ -1,0 +1,453 @@
+/* tests/test_song_combine.c — Combine (song_combine "a b"): the regions over
+ * steps a and b, and everything between them, made ONE unique region from the
+ * first one's start to the last one's end, baked:
+ *   1. two linked regions with a gap: one region, UNIQUE | BAKED, every track
+ *      a copy in one row index, looping its span; the copies hold no play
+ *      effects (they are in the notes); the song plays note for note as it
+ *      did — notes, harmonies, echoes, an arpeggio, the gap silent — note-ons
+ *      and note-offs on the same ticks. The Session clips are never written.
+ *      Answered once, when it is in.
+ *   2. a unique region, a linked one and a region between; the second held
+ *      BEFORE the anchor: the span is min start .. max end; the anchor's
+ *      color is the result's (an anchor without one: the unique default).
+ *   3. a drum track: lanes on their own lengths, an echo on a lane.
+ *   4. while the song plays over it: the track goes on from the copy on the
+ *      very tick, not a note lost or doubled (its queued echoes are notes now).
+ *   5. made longer, the combined region repeats only its span.
+ *   6. refusals, nothing changed and no row left held: a Program that
+ *      differs (PROGRAM), the Conductor's responses (COND), REMIX on (REMIX),
+ *      33 drum notes (LANES), an Audio track (AUDIO), one region, a gap, the range changed while the copies
+ *      were built (MOVED), 64 unique regions (UFULL), no two rows free on a
+ *      track (NOROW) — with two free, combining two unique regions is allowed
+ *      (the count goes down).
+ *   7. save and load: the BAKED flag, the row, the color, and it plays the same.
+ *   8. the old regions' rows are let go; a Session clip edited after: the
+ *      combined region does not hear it. */
+#include "unroll_fuzz.h"
+
+static void wait_jobs(hx_t *h) {
+    seq8_instance_t *I = (seq8_instance_t *)h->inst;
+    for (int k = 0; k < 40000 && (I->song.fl.busy || I->song.ur.busy || I->song.job_head != I->song.job_tail); k++) {
+        hx_render(h, 1);
+        if (k > 400) usleep(100);
+    }
+    HX_ASSERT(!I->song.fl.busy && I->song.job_head == I->song.job_tail, "the jobs never finished");
+}
+static void keyf(hx_t *h, const char *k, const char *fmt, int a, int b, int c) {
+    char v[64];
+    snprintf(v, sizeof v, fmt, a, b, c);
+    hx_set_param(h, k, v);
+}
+static void link1(hx_t *h, int start, int t, int c) {
+    keyf(h, "song_link", "%d %d %d", start, t, c);
+    hx_set_param(h, "song_link_done", "");
+}
+static int combine(hx_t *h, int a, int b) {
+    seq8_instance_t *I = (seq8_instance_t *)h->inst;
+    const uint32_t seq = I->song.job_seq;
+    keyf(h, "song_combine", "%d %d", a, b, 0);
+    wait_jobs(h);
+    char m[96];
+    snprintf(m, sizeof m, "Combine answered %u times", I->song.job_seq - seq);
+    HX_ASSERT(I->song.job_seq == seq + 1, m);
+    return I->song.job_err;
+}
+static int sr_at(seq8_instance_t *I, uint32_t start) {
+    for (int k = 0; k < I->song.sr_n; k++) if (I->song.sr[k].start == start) return k;
+    return -1;
+}
+static const song_rg_t *ent(seq8_instance_t *I, int t, uint32_t start) {
+    for (int i = 0; i < I->song.rg_n[t]; i++) if (I->song.rg[t][i].start == start) return &I->song.rg[t][i];
+    return NULL;
+}
+static uint64_t held(seq8_instance_t *I) {
+    uint64_t m = 0;
+    for (int t = 0; t < SONG_TRACKS; t++) m |= I->song.hold[t];
+    return m;
+}
+static int n_unique(seq8_instance_t *I) {
+    int n = 0;
+    for (int k = 0; k < I->song.sr_n; k++) n += (I->song.sr[k].flags & SONG_SR_UNIQUE) != 0;
+    return n;
+}
+/* note-ons AND note-offs (pitch, tick), compared exactly — but for the one
+ * thing a note cannot hold: a note that playback struck and ended on the same
+ * tick (an echo cut by the next note's Retrig the tick it sounds) is a note of
+ * one tick, the shortest a clip has, so its end is a tick later */
+static int cmp_onoff(int verbose) {
+    static ev_t A[EV_MAX], B[EV_MAX];
+    int an = 0, bn = 0, bad = 0;
+    for (int i = 0; i < g_an; i++) if (g_a[i].kind == 0 || g_a[i].kind == 3) A[an++] = g_a[i];
+    for (int i = 0; i < g_bn; i++) if (g_b[i].kind == 0 || g_b[i].kind == 3) B[bn++] = g_b[i];
+    for (int x = 0; x < an; x++) {
+        if (A[x].kind != 3) continue;
+        int on = 0, off = 0;
+        for (int y = 0; y < an; y++) {
+            if (A[y].tick != A[x].tick || A[y].a != A[x].a) continue;
+            on += A[y].kind == 0; off += A[y].kind == 3;
+        }
+        if (on && on == off) A[x].tick++;
+    }
+    qsort(A, (size_t)an, sizeof *A, evcmp); qsort(B, (size_t)bn, sizeof *B, evcmp);
+    int i = 0, j = 0;
+    while (i < an || j < bn) {
+        const int c = i >= an ? 1 : j >= bn ? -1 : evcmp(&A[i], &B[j]);
+        if (!c) { i++; j++; continue; }
+        bad++;
+        if (verbose && bad <= 8) {
+            const ev_t *e = c < 0 ? &A[i] : &B[j];
+            printf("    only %s: %s %u v%u @%u (step %u+%u)\n", c < 0 ? "before" : "combined", e->kind ? "off" : "on",
+                   e->a, e->b, e->tick, e->tick / 24, e->tick % 24);
+        }
+        if (c < 0) i++; else j++;
+    }
+    if (verbose && bad) printf("    (%d before, %d combined, %d differ)\n", an, bn, bad);
+    return bad;
+}
+static int ons(const ev_t *e, int n) { int c = 0; for (int i = 0; i < n; i++) c += !e[i].kind; return c; }
+static int session_sig(seq8_instance_t *I) {
+    uint32_t h = 1;
+    for (int t = 0; t < 8; t++)
+        for (int c = 0; c < NUM_CLIPS; c++) {
+            const clip_t *cl = &I->tracks[t].clips[c];
+            h = h * 31u + cl->note_count; h = h * 31u + cl->length;
+            for (int i = 0; i < cl->note_count; i++) h = h * 31u + cl->notes[i].tick + cl->notes[i].pitch * 7u + cl->notes[i].gate;
+            const uint8_t *p = (const uint8_t *)&cl->pfx_params;
+            for (size_t k = 0; k < sizeof cl->pfx_params; k++) h = h * 31u + p[k];
+        }
+    return (int)h;
+}
+
+/* Track 1, slot 0: notes, a harmony, echoes (3/16, 2 repeats — never landing
+ * on a note's own tick: an echo is timed in samples, a note in ticks, so which
+ * goes first on one tick is a race playback itself does not decide); slot 1: other
+ * notes, velocity -10, an arpeggio. Track 2, slot 0: a note a bar with NOTE FX
+ * gate 50 %. Track 7, slot 2: a region after the range, so the song runs on. */
+static void content(hx_t *h) {
+    seq8_instance_t *I = (seq8_instance_t *)h->inst;
+    song_note(h, 1, 0, 0, 60); song_note(h, 1, 0, 5, 64); song_note(h, 1, 0, 9, 67);
+    clip_t *a = &I->tracks[1].clips[0];
+    a->pfx_params.harmonize_1 = 7;
+    a->pfx_params.repeat_times = 2; a->pfx_params.delay_level = 100; a->pfx_params.delay_time_idx = 10;
+    song_note(h, 1, 1, 0, 62); song_note(h, 1, 1, 4, 65); song_note(h, 1, 1, 8, 69);
+    clip_t *b = &I->tracks[1].clips[1];
+    b->pfx_params.velocity_offset = -10;
+    b->pfx_params.seq_arp_style = 1; b->pfx_params.seq_arp_rate = 1; b->pfx_params.seq_arp_gate = 41;
+    song_note(h, 2, 0, 0, 48); song_note(h, 2, 0, 8, 50);
+    I->tracks[2].clips[0].pfx_params.gate_time = 50;
+    song_note(h, 2, 1, 2, 52);
+    song_note(h, 7, 2, 0, 40);
+}
+
+int main(void) {
+    /* ================= 1. two linked regions with a gap ================= */
+    {
+        hx_t *h = hx_create(NULL);
+        seq8_instance_t *I = (seq8_instance_t *)h->inst;
+        song_t *s = &I->song;
+        HX_NO_LEAD(h);
+        hx_set_param(h, "bpm", "120");
+        content(h);
+        hx_set_param(h, "song_link_row", "0 0"); hx_set_param(h, "song_link_done", "");   /* S1: bars 1 */
+        link1(h, 32, 1, 1); link1(h, 32, 2, 1);                                         /* S2: bar 3 */
+        link1(h, 64, 7, 2);
+        HX_ASSERT(s->sr_n == 3 && s->sr[0].len == 16 && s->sr[1].start == 32, "setup: two regions and a gap");
+        hx_set_param(h, "song_color", "32 9");                                          /* (not the anchor) */
+        play(h, 64, g_a, &g_an);
+        const int sess = session_sig(I);
+        const uint64_t old1 = song_track_rows(s, 1) | song_track_rows(s, 2);
+        HX_ASSERT(!old1, "setup: linked regions hold no rows");
+        const uint32_t seq = s->job_seq;
+        hx_set_param(h, "song_combine", "4 40");
+        HX_ASSERT(s->job_seq == seq && s->uq.op == SONG_UQ_COMBINE, "Combine answered before its copies were built");
+        const uint32_t rev = s->rev;
+        for (int k = 0; k < 20000 && (uint8_t)(s->job_head - s->job_tail) > 1; k++) hx_render(h, 1);
+        HX_ASSERT(s->rev == rev && s->sr_n == 3, "a copy being built changed the song");
+        wait_jobs(h);
+        HX_ASSERT(s->job_seq == seq + 1 && s->job_err == SONG_JOB_OK, "Combine: one answer, OK");
+        const int k = sr_at(I, 0);
+        HX_ASSERT(k >= 0 && s->sr_n == 2 && s->sr[k].len == 48, "one region, bar 1 to the end of bar 3");
+        HX_ASSERT(s->sr[k].flags == (SONG_SR_UNIQUE | SONG_SR_BAKED), "UNIQUE | BAKED");
+        HX_ASSERT(s->sr[k].color == 0, "the anchor had no color: the unique default");
+        HX_ASSERT(s->sr[k].tracks == 0x06, "tracks 1 and 2");
+        const song_rg_t *a = ent(I, 1, 0), *b = ent(I, 2, 0);
+        HX_ASSERT(a && b && !SONG_RG_LINKED(a) && !SONG_RG_LINKED(b) && a->row == b->row, "copies in one row index");
+        HX_ASSERT(a->len == 48 && a->loop == 1 && !a->off && a->id == s->sr[k].id, "each its span, looping from its top");
+        const clip_t *ca = &I->tracks[1].clips[CLIP_HID0 + a->row];
+        HX_ASSERT((uint32_t)ca->length * ca->ticks_per_step == 48u * TICKS_PER_STEP, "the copy is exactly the span");
+        HX_ASSERT(!ca->pfx_params.harmonize_1 && !ca->pfx_params.repeat_times && !ca->pfx_params.seq_arp_style
+                  && !ca->pfx_params.velocity_offset, "baked: the copy holds no play effects");
+        HX_ASSERT(I->tracks[2].clips[CLIP_HID0 + b->row].pfx_params.gate_time == 100, "baked: track 2's gate is in its notes");
+        HX_ASSERT(!held(I) && !s->uq.op && !s->promised, "rows or memory still held after the swap");
+        HX_ASSERT(session_sig(I) == sess, "a Session clip was written");
+        play(h, 64, g_b, &g_bn);
+        HX_ASSERT(ons(g_a, g_an) > 12, "control: the song plays notes");
+        HX_ASSERT(!cmp_onoff(1), "combined, it plays note for note as the regions did");
+        /* a Session edit after: the combined region does not hear it */
+        song_note(h, 1, 0, 2, 72);
+        play(h, 64, g_b, &g_bn);
+        HX_ASSERT(!cmp_onoff(1), "a Session edit reached the combined region");
+        hx_destroy(h);
+    }
+
+    /* ======= 2. unique + a region between + linked, held in reverse; the anchor's color ======= */
+    {
+        hx_t *h = hx_create(NULL);
+        seq8_instance_t *I = (seq8_instance_t *)h->inst;
+        song_t *s = &I->song;
+        HX_NO_LEAD(h);
+        hx_set_param(h, "bpm", "120");
+        content(h);
+        hx_set_param(h, "song_link_row", "0 0"); hx_set_param(h, "song_link_done", "");
+        hx_set_param(h, "song_len", "0 32");
+        link1(h, 32, 1, 1);
+        link1(h, 48, 2, 1); link1(h, 48, 1, 0);
+        link1(h, 96, 7, 2);
+        hx_set_param(h, "song_unique", "0");
+        wait_jobs(h);
+        HX_ASSERT(s->sr_n == 4 && (s->sr[0].flags & SONG_SR_UNIQUE), "setup: a unique region, two linked");
+        const uint64_t uqrows = song_track_rows(s, 1) | song_track_rows(s, 2);
+        hx_set_param(h, "song_color", "50 14");                     /* the anchor's */
+        play(h, 96, g_a, &g_an);
+        HX_ASSERT(combine(h, 50, 2) == SONG_JOB_OK, "combined, held B before A");
+        const int k = sr_at(I, 0);
+        HX_ASSERT(s->sr_n == 2 && k >= 0 && s->sr[k].len == 64, "min start .. max end, the region between in it");
+        HX_ASSERT(s->sr[k].color == 14, "the anchor's color");
+        HX_ASSERT(n_unique(I) == 1, "one unique region");
+        const song_rg_t *a = ent(I, 1, 0);
+        HX_ASSERT(a && !((uqrows >> a->row) & 1u), "a row of its own");
+        for (int x = 0; x < SONG_ROWS; x++)
+            if (((uqrows >> x) & 1u) && x != a->row) HX_ASSERT(!I->tracks[1].clips[CLIP_HID0 + x].note_count, "an old row was not let go");
+        HX_ASSERT(!held(I), "rows held");
+        play(h, 96, g_b, &g_bn);
+        HX_ASSERT(!cmp_onoff(1), "unique + linked combined: as it played");
+        /* ---- 5. made longer: it repeats only its span ---- */
+        hx_set_param(h, "song_len", "0 96");                         /* to the region at 96 */
+        HX_ASSERT(s->sr[sr_at(I, 0)].len == 96, "setup: lengthened");
+        play(h, 96, g_b, &g_bn);
+        {
+            static ev_t want[EV_MAX];
+            int n = 0;
+            for (int i = 0; i < g_an && n < EV_MAX; i++)
+                if ((g_a[i].kind == 0 || g_a[i].kind == 3) && g_a[i].tick < ST(64)) want[n++] = g_a[i];
+            const int one = n;
+            for (int i = 0; i < one && n < EV_MAX; i++)
+                if (want[i].tick + ST(64) < ST(96)) { want[n] = want[i]; want[n].tick += ST(64); n++; }
+            int bn = 0;
+            static ev_t got[EV_MAX];
+            for (int i = 0; i < g_bn; i++) if ((g_b[i].kind == 0 || g_b[i].kind == 3) && g_b[i].tick < ST(96)) got[bn++] = g_b[i];
+            /* (a note-off past 64 that the first pass made rings into the second: compare note-ons) */
+            int wa = 0, wb = 0;
+            static ev_t A[EV_MAX], B[EV_MAX];
+            for (int i = 0; i < n; i++) if (!want[i].kind) A[wa++] = want[i];
+            for (int i = 0; i < bn; i++) if (!got[i].kind) B[wb++] = got[i];
+            qsort(A, (size_t)wa, sizeof *A, evcmp); qsort(B, (size_t)wb, sizeof *B, evcmp);
+            int ok = wa == wb && wa > 10;
+            for (int i = 0; ok && i < wa; i++) ok = !evcmp(&A[i], &B[i]);
+            HX_ASSERT(ok, "lengthened, the combined region repeats its span");
+        }
+        hx_destroy(h);
+    }
+
+    /* ================= 3. a drum track ================= */
+    {
+        hx_t *h = hx_create(NULL);
+        seq8_instance_t *I = (seq8_instance_t *)h->inst;
+        song_t *s = &I->song;
+        HX_NO_LEAD(h);
+        hx_set_param(h, "bpm", "120");
+        hx_set_param(h, "t2_l1_note_add", "0 100 6");
+        hx_set_param(h, "t2_l3_note_add", "24 100 6");
+        dl_rt(I->tracks[2].drum_clips[0], 3)->clip.length = 3;
+        dl_rt(I->tracks[2].drum_clips[0], 1)->pfx_params.repeat_times = 2;
+        dl_rt(I->tracks[2].drum_clips[0], 1)->pfx_params.delay_level = 100;
+        dl_rt(I->tracks[2].drum_clips[0], 1)->pfx_params.delay_time_idx = 10;
+        I->tracks[2].active_clip = 1;                 /* (a lane write goes to the active clip) */
+        hx_set_param(h, "t2_l5_note_add", "48 90 6");
+        hx_set_param(h, "t2_l1_note_add", "12 80 6");
+        I->tracks[2].active_clip = 0;
+        song_note(h, 7, 2, 0, 40);
+        link1(h, 0, 2, 0);
+        link1(h, 32, 2, 1);
+        link1(h, 64, 7, 2);
+        HX_ASSERT(s->sr_n == 3, "setup: two drum regions");
+        play(h, 64, g_a, &g_an);
+        HX_ASSERT(combine(h, 0, 32) == SONG_JOB_OK, "drum combined");
+        const song_rg_t *a = ent(I, 2, 0);
+        HX_ASSERT(a && a->len == 48 && I->tracks[2].drum_clips[CLIP_HID0 + a->row], "the drum copy, its span");
+        play(h, 64, g_b, &g_bn);
+        HX_ASSERT(ons(g_a, g_an) > 6 && !cmp_notes(1), "drum combined: as it played");
+        hx_destroy(h);
+    }
+
+    /* ================= 4. while the song plays over it ================= */
+    for (int at = 6; at <= 40; at += 17) {
+        hx_t *h = hx_create(NULL);
+        seq8_instance_t *I = (seq8_instance_t *)h->inst;
+        song_t *s = &I->song;
+        HX_NO_LEAD(h);
+        hx_set_param(h, "bpm", "120");
+        content(h);
+        hx_set_param(h, "song_link_row", "0 0"); hx_set_param(h, "song_link_done", "");
+        hx_set_param(h, "song_len", "0 32");
+        link1(h, 32, 1, 1); link1(h, 32, 2, 1);
+        link1(h, 64, 7, 2);
+        play(h, 64, g_a, &g_an);
+        hx_clear_capture(h);
+        g_seen = 0; g_bn = 0;
+        song_play_from(h, 0);
+        while (song_now(h) < ST(at) + 5) { hx_render(h, 1); drain(g_b, &g_bn, song_now(h) ? song_now(h) - 1 : 0); }
+        hx_set_param(h, "song_combine", "0 32");
+        int on_copy = -1;
+        while (I->playing && song_now(h) < ST(64)) {
+            hx_render(h, 1);
+            drain(g_b, &g_bn, song_now(h) ? song_now(h) - 1 : 0);
+            if (on_copy < 0 && !s->uq.op && s->job_head == s->job_tail) {
+                const song_rg_t *r = ent(I, 1, 0);
+                on_copy = r && I->tracks[1].active_clip == CLIP_HID0 + r->row && I->tracks[1].clip_playing;
+            }
+        }
+        hx_set_param(h, "transport", "stop");
+        for (int i = 0; i < 64; i++) { hx_render(h, 1); drain(g_b, &g_bn, song_now(h)); }
+        char m[96];
+        snprintf(m, sizeof m, "combined at step %d while playing", at);
+        HX_ASSERT(s->sr_n == 2 && (s->sr[0].flags & SONG_SR_BAKED) && s->job_err == SONG_JOB_OK, m);
+        snprintf(m, sizeof m, "combined at step %d: not a note lost or doubled", at);
+        HX_ASSERT(!cmp_notes(1), m);
+        HX_ASSERT(on_copy == 1, "the track goes on from the copy once it is in");
+        hx_destroy(h);
+    }
+
+    /* ================= 6. refusals ================= */
+    {
+        hx_t *h = hx_create(NULL);
+        seq8_instance_t *I = (seq8_instance_t *)h->inst;
+        song_t *s = &I->song;
+        HX_NO_LEAD(h);
+        hx_set_param(h, "bpm", "120");
+        content(h);
+        I->tracks[1].clips[0].program = 5;
+        I->tracks[1].clips[1].program = 9;
+        hx_set_param(h, "song_link_row", "0 0"); hx_set_param(h, "song_link_done", "");
+        link1(h, 32, 1, 1);
+        link1(h, 64, 7, 2);
+        const int n0 = s->sr_n;
+        HX_ASSERT(combine(h, 0, 32) == SONG_JOB_PROGRAM && s->sr_n == n0, "Program differs: refused (PROGRAM), nothing changed");
+        HX_ASSERT(!held(I) && !s->uq.op && !s->promised, "...nothing held");
+        HX_ASSERT(SONG_RG_LINKED(ent(I, 1, 0)) && SONG_RG_LINKED(ent(I, 1, 32)), "...the regions as they were");
+        I->tracks[1].clips[1].program = 5;
+        HX_ASSERT(combine(h, 0, 4) == SONG_JOB_MOVED && s->sr_n == n0, "one region: refused");
+        HX_ASSERT(combine(h, 0, 20) == SONG_JOB_MOVED && s->sr_n == n0, "a gap: refused");
+        /* the range changed while the copies were built */
+        hx_set_param(h, "song_combine", "0 32");
+        hx_render(h, 1);
+        HX_ASSERT(s->uq.op == SONG_UQ_COMBINE, "setup: building");
+        hx_set_param(h, "song_len", "32 8");
+        wait_jobs(h);
+        HX_ASSERT(s->job_err == SONG_JOB_MOVED && s->sr_n == n0 && !held(I), "changed meanwhile: refused, nothing changed");
+        HX_ASSERT(s->sr[1].len == 8, "...the edit kept");
+        HX_ASSERT(combine(h, 0, 32) == SONG_JOB_OK && s->sr_n == n0 - 1, "then it combines");
+        hx_destroy(h);
+    }
+    {   /* the other reasons: the Conductor's responses, REMIX, too many drum notes, an Audio track */
+        hx_t *h = hx_create(NULL);
+        seq8_instance_t *I = (seq8_instance_t *)h->inst;
+        song_t *s = &I->song;
+        HX_NO_LEAD(h);
+        hx_set_param(h, "bpm", "120");
+        content(h);
+        hx_set_param(h, "song_link_row", "0 0"); hx_set_param(h, "song_link_done", "");
+        link1(h, 32, 1, 1);
+        link1(h, 64, 7, 2);
+        const int n0 = s->sr_n;
+        I->conductor_track = 1;
+        I->tracks[1].clips[1].cond_resp[3] = 0;   /* (on by default) */
+        HX_ASSERT(combine(h, 0, 32) == SONG_JOB_COND && s->sr_n == n0 && !held(I), "the Conductor responds differently: COND");
+        I->tracks[1].clips[1].cond_resp[3] = 1;
+        I->conductor_track = -1;
+        I->tracks[1].clips[1].pfx_params.rmx_on = 1;
+        HX_ASSERT(combine(h, 0, 32) == SONG_JOB_REMIX && s->sr_n == n0 && !held(I), "REMIX on: REMIX");
+        I->tracks[1].clips[1].pfx_params.rmx_on = 0;
+        I->tracks[2].pad_mode = PAD_MODE_AUDIO;
+        HX_ASSERT(combine(h, 0, 32) == SONG_JOB_AUDIO && s->sr_n == n0 && !held(I) && !s->uq.op, "an Audio track: AUDIO");
+        I->tracks[2].pad_mode = PAD_MODE_MELODIC_SCALE;
+        hx_destroy(h);
+    }
+    {
+        hx_t *h = hx_create(NULL);
+        seq8_instance_t *I = (seq8_instance_t *)h->inst;
+        song_t *s = &I->song;
+        HX_NO_LEAD(h);
+        hx_set_param(h, "bpm", "120");
+        char k[32];
+        for (int l = 0; l < DRUM_LANES; l++) { snprintf(k, sizeof k, "t2_l%d_note_add", l); hx_set_param(h, k, "0 100 6"); }
+        I->tracks[2].active_clip = 1;
+        hx_set_param(h, "t2_l0_note_add", "0 100 6");
+        dl_rt(I->tracks[2].drum_clips[1], 0)->midi_note = 120;   /* a 33rd note */
+        I->tracks[2].active_clip = 0;
+        song_note(h, 7, 2, 0, 40);
+        link1(h, 0, 2, 0); link1(h, 32, 2, 1); link1(h, 64, 7, 2);
+        const int n0 = s->sr_n;
+        HX_ASSERT(combine(h, 0, 32) == SONG_JOB_LANES && s->sr_n == n0 && !held(I), "33 drum notes: LANES");
+        hx_destroy(h);
+    }
+    for (int full = 0; full < 2; full++) {   /* near and at 64 unique regions */
+        hx_t *h = hx_create(NULL);
+        seq8_instance_t *I = (seq8_instance_t *)h->inst;
+        song_t *s = &I->song;
+        HX_NO_LEAD(h);
+        hx_set_param(h, "bpm", "120");
+        song_note(h, 1, 0, 0, 60);
+        song_note(h, 2, 0, 0, 50);
+        for (int r = 0; r < SONG_UQ_MAX + 2; r++) link1(h, r * 16, r < SONG_UQ_MAX ? 1 : 2, 0);   /* (64 entries a track) */
+        const int want = full ? SONG_UQ_MAX : SONG_UQ_MAX - 2;
+        for (int r = 0; r < want; r++) { keyf(h, "song_unique", "%d", r * 16, 0, 0); wait_jobs(h); }
+        HX_ASSERT(n_unique(I) == want, "setup: unique regions");
+        const int n0 = s->sr_n;
+        if (!full) {
+            /* two rows free on the track: its copy's and the one it is walked through */
+            HX_ASSERT(combine(h, 0, 16) == SONG_JOB_OK && n_unique(I) == want - 1, "62 unique: two unique ones combine, one fewer");
+        } else {
+            HX_ASSERT(combine(h, SONG_UQ_MAX * 16, (SONG_UQ_MAX + 1) * 16) == SONG_JOB_UFULL && s->sr_n == n0,
+                      "two linked regions at 64 unique: refused (UFULL)");
+            /* every row of track 1 is a unique region's: no room for the copy */
+            HX_ASSERT(combine(h, 0, 16) == SONG_JOB_NOROW && s->sr_n == n0, "64 unique on one track: no row (NOROW)");
+        }
+        HX_ASSERT(!held(I) && !s->uq.op, "rows held");
+        hx_destroy(h);
+    }
+
+    /* ================= 7. save and load ================= */
+    {
+        hx_t *h = hx_create(NULL);
+        seq8_instance_t *I = (seq8_instance_t *)h->inst;
+        HX_NO_LEAD(h);
+        hx_set_param(h, "bpm", "120");
+        content(h);
+        hx_set_param(h, "song_link_row", "0 0"); hx_set_param(h, "song_link_done", "");
+        link1(h, 32, 1, 1); link1(h, 32, 2, 1);
+        link1(h, 64, 7, 2);
+        hx_set_param(h, "song_color", "0 21");
+        HX_ASSERT(combine(h, 0, 32) == SONG_JOB_OK, "combined");
+        play(h, 64, g_a, &g_an);
+        song_save_blob(I, song_blob);
+        const int row = ent(I, 1, 0)->row;
+        hx_destroy(h);                                 /* (one instance at a time: the pools are the process's) */
+        hx_t *h2 = hx_create(NULL);
+        seq8_instance_t *I2 = (seq8_instance_t *)h2->inst;
+        HX_NO_LEAD(h2);
+        hx_set_param(h2, "bpm", "120");
+        song_load_blob(I2, song_blob);
+        const int k = sr_at(I2, 0);
+        HX_ASSERT(k >= 0 && I2->song.sr[k].flags == (SONG_SR_UNIQUE | SONG_SR_BAKED) && I2->song.sr[k].len == 48
+                  && I2->song.sr[k].color == 21, "loaded: one region, UNIQUE | BAKED, its color");
+        HX_ASSERT(ent(I2, 1, 0) && ent(I2, 1, 0)->row == row, "loaded: its row");
+        play(h2, 64, g_b, &g_bn);
+        HX_ASSERT(!cmp_onoff(1), "loaded, it plays the same");
+        hx_destroy(h2);
+    }
+
+    printf("PASS: song combine (two linked regions and a gap, baked, note for note; unique + linked held in reverse, "
+           "the anchor's color; a drum track; while playing; made longer; refusals and their reasons; near and at 64 unique; save / load)\n");
+    return 0;
+}
