@@ -36,6 +36,7 @@ enum { FLL_COUNT = 0, FLL_GROW, FLL_WRITE };
 /* Region i of the walk: the track's region i0 + i (i0 0 for a whole-track
  * Flatten; a Combine's range starts at its first region inside it). Every
  * index here is the walk's. */
+
 static const song_rg_t *fl_rg(const song_t *s, int i) {
     return &s->rg[s->fl.t][s->fl.i0 + i];
 }
@@ -64,9 +65,8 @@ static const drum_lane_t *fl_dlane(const seq8_instance_t *inst, int i) {
     const song_t *s = &inst->song;
     const song_flat_t *f = &s->fl;
     const drum_clip_t *dc = inst->tracks[f->t].drum_clips[fl_src_slot(s, f->t, i)];
-    int n = 0;
     for (int l = 0; dc && l < DRUM_LANES; l++)
-        if (dl_owned(dc, l) && dl_r(dc, l)->midi_note == f->unote[f->ui] && n++ == f->uocc[f->ui]) return dl_r(dc, l);
+        if (l == f->uocc[f->ui] && dl_owned(dc, l) && dl_r(dc, l)->midi_note == f->unote[f->ui]) return dl_r(dc, l);
     return NULL;
 }
 /* Region i's clip of the unit: the region's clip, or its lane of the note. */
@@ -231,7 +231,14 @@ static int fl_wi_note(song_unroll_t *u, const clip_t *src, clip_t *dst, int64_t 
     const uint32_t r = src->step_ratchet[sidx] < 2 ? 1u : src->step_ratchet[sidx];
     const uint32_t sub = r > 1 ? u->tps / r : 0;
     uint32_t g = r > 1 ? (sub ? sub : 1u) : gate;
-    if (inst->song.fl.drum) { const uint32_t lg = (GATE_TICKS * (uint32_t)fx->gate_time + 50u) / 100u; if (lg > g) g = lg; }   /* a ratchet's hit too */
+    /* a drum lane's hit sounds at least its lane's own GATE_TICKS x Gate
+     * (drum_pfx_note_off): the one clip's lane plays that floor at its own
+     * Gate (f->ugt) — the regions' own where they share it, else their
+     * lowest, and this region's floor written into the hit (a ratchet's too) */
+    if (inst->song.fl.drum && (uint32_t)fx->gate_time != inst->song.fl.ugt) {
+        const uint32_t lg = (GATE_TICKS * (uint32_t)fx->gate_time + 50u) / 100u;
+        if (lg > g) g = lg;
+    }
     if (g > 65535u) g = 65535u;
     const uint32_t end = u->xo + (u->Rx ? u->Rx : u->R);
     int made = 0;
@@ -245,7 +252,11 @@ static int fl_wi_note(song_unroll_t *u, const clip_t *src, clip_t *dst, int64_t 
             int ni;
             if (!dst || (ni = clip_insert_note(dst, tk, (uint16_t)g, gen[gi], (uint8_t)vel)) < 0) continue;
             dst->notes[ni].pad[0] = gen[0];        /* its primary: a scale-aware echo moves every copy by the primary's degrees */
-            dst->notes[ni].pad[1] = n->pitch;      /* its source's key (playback's retrigger guard) */
+            dst->notes[ni].suppress_until_wrap = k ? 1 : 0;   /* (a ratchet's later hit: fl_after; this row is never played) */
+            /* its source's key (playback's retrigger guard): a written-in
+             * copy's note keeps the key it was struck by; 0xFF, a strike of
+             * its own (an echo's or arpeggio's note written in before) */
+            dst->notes[ni].pad[1] = n->pad[1] == FL_PAD_OWN ? 0xFF : (n->pad[1] & FL_PAD_KEY) ? (uint8_t)(n->pad[1] & 0x7F) : n->pitch;
             const uint16_t d = note_step(tk, dst->cap, u->tps_out);
             if (ur_own[d]) continue;
             ur_own[d] = 2;
@@ -271,7 +282,12 @@ _Static_assert(CLIP_NOTE_CAP(CLIP_CAP_MAX) <= 65536, "fl_ix holds note indices i
  * in the order playback plays them (a heapsort alone is not stable, and which
  * of two strikes on a tick comes first decides what a shared pitch does) */
 static int fl_after(const note_t *nt, uint16_t a, uint16_t b) {
-    return nt[a].tick != nt[b].tick ? nt[a].tick > nt[b].tick : a > b;
+    if (nt[a].tick != nt[b].tick) return nt[a].tick > nt[b].tick;
+    /* a ratchet's later hit (marked in the row being sorted:
+     * suppress_until_wrap) before a note struck on its tick — playback fires
+     * the hits it scheduled before it plays the tick's notes */
+    if (nt[a].suppress_until_wrap != nt[b].suppress_until_wrap) return nt[b].suppress_until_wrap;
+    return a > b;
 }
 static void fl_sift(const note_t *nt, uint32_t i, uint32_t n) {
     for (;;) {
@@ -338,52 +354,50 @@ static fl_ev_t fl_ev_pop(void) {
     return top;
 }
 
-/* What goes out, as playback sends it (pfx_note_on / pfx_emit): each pitch
- * counts the sources sounding it, and goes out when the first starts and ends
- * when the last stops — a pitch already sounding is not struck again. A note
- * of the clip is a source keyed by its own pitch (before NOTE FX), sounding
- * all its copies; the same key struck again ends its copies first (the
- * retrigger guard). An echo or an arpeggio's note is a source of its own.
- * Sources start in time order; their ends wait in a heap, and an end on a
- * tick goes before a start on it. */
-static uint32_t fl_on_t[128];
-static uint8_t fl_ref[128], fl_on_v[128], fl_on_k[128];   /* (fl_on_k: what struck it first, FL_K_*) */
-static struct { uint32_t t, id; uint8_t g[MAX_GEN_NOTES], n, live; } fl_src[128];
+/* What is struck, as playback strikes it, one note per strike, each keyed
+ * as playback keys it — so the copy plays as the regions did: playback
+ * counts each pitch's notes and strikes it once while any sounds, as it did
+ * live. A note of the clip is keyed by its own pitch before NOTE FX (its
+ * key): the copies one strike of it makes are written each with that key
+ * (note_t pad[1] = FL_PAD_KEY | key, which playback strikes as one note of
+ * that key: seq8_render.c), and the same key struck again ends them first
+ * (the retrigger guard). An echo or an arpeggio's note is a strike of its
+ * own (FL_PAD_OWN). Sources start in time order; their ends wait in a heap,
+ * and an end on a tick goes before a start on it. Saved with the note (its
+ * fifth field), so a copy loaded from a file plays the same. */
+static struct { uint32_t t, id; uint8_t live; } fl_src[128];
 static uint32_t fl_src_id;
-typedef struct { uint32_t t, id; uint8_t key, kind; } fl_off_t;   /* kind 0: source key's end (id), 1: a pitch's own */
+typedef struct { uint32_t t, id; uint8_t key, kind; } fl_off_t;   /* kind 0: source key's end (id), 1: an echo's own (id: its note) */
 #define FL_OFFQ 8192
 static fl_off_t fl_offq[FL_OFFQ];
 static uint32_t fl_offn;
 
-/* What a written-in note's pitch was sounded by, kept in its pad (playback
- * reads it back across a baked region's edge, pfx_active_t.skey / ekey):
- * pad[0] what struck it first, pad[1] what held it last, each FL_K_KEY | the
- * clip key (a note of the clip, keyed as live) or FL_K_OWN (an echo's or an
- * arpeggio's note: no key); 0, not known. A copy loaded from a file has 0. */
-#define FL_K_KEY 0x80
-#define FL_K_OWN 0x01
-static void fl_write_k(song_flat_t *f, clip_t *d, uint32_t t, uint32_t g, uint8_t p, uint8_t v, uint8_t k0, uint8_t k1);
-static void fl_write(song_flat_t *f, clip_t *d, uint32_t t, uint32_t g, uint8_t p, uint8_t v) { fl_write_k(f, d, t, g, p, v, 0, 0); }
-static void fl_write_k(song_flat_t *f, clip_t *d, uint32_t t, uint32_t g, uint8_t p, uint8_t v, uint8_t k0, uint8_t k1) {
+static int fl_write_k(song_flat_t *f, clip_t *d, uint32_t t, uint32_t g, uint8_t p, uint8_t v, uint8_t k) {
     f->made++;
-    if (!d) return;
+    if (!d) return -1;
     if (g < 1) g = 1;
     /* a drum lane written in plays at its regions' lowest Gate (f->ugt), so
      * its own floor never lengthens a note: the gate stored is what that
      * Gate scales back to the length it sounded (each region's floor is in it) */
-    if (f->drum && f->ugt && f->ugt != 100) { const uint32_t n = g * 100u > 50u ? g * 100u - 50u : 0u; g = (n + f->ugt - 1u) / f->ugt; if (g < 1) g = 1; }
+    if (f->drum && f->ugt && f->ugt != 100 && !k) {   /* (a struck note, k: its gate is played as written, seq8_render.c) */
+        /* the stored gate that Gate plays as exactly g (compute_effective_gate_ticks) */
+        const uint32_t want = g;
+        uint32_t x = (want * 100u + f->ugt - 1u) / f->ugt;
+        while (x > 1u && (((x - 1u) * f->ugt + 50u) / 100u) >= want) x--;
+        while (((x * f->ugt + 50u) / 100u) < want) x++;
+        g = x < 1u ? 1u : x;
+    }
     if (g > 65535u) g = 65535u;
     const int ni = clip_insert_note(d, t, (uint16_t)g, p, v);
-    if (ni >= 0) { d->notes[ni].pad[0] = k0; d->notes[ni].pad[1] = k1; }
+    if (ni >= 0) { d->notes[ni].pad[0] = 0; d->notes[ni].pad[1] = k; }
+    return ni;
 }
-/* k: what strikes it, FL_K_* */
-static void fl_inc(uint8_t p, uint32_t t, uint8_t v, uint8_t k) {
-    if (fl_ref[p]++ == 0) { fl_on_t[p] = t; fl_on_v[p] = v; fl_on_k[p] = k; }
-}
-/* k: what lets it go (the last to: what held it last), FL_K_* */
-static void fl_dec(song_flat_t *f, clip_t *d, uint8_t p, uint32_t t, uint8_t k) {
-    if (!fl_ref[p]) return;
-    if (--fl_ref[p] == 0) fl_write_k(f, d, fl_on_t[p], t > fl_on_t[p] ? t - fl_on_t[p] : 1u, p, fl_on_v[p], fl_on_k[p], k);
+static void fl_write(song_flat_t *f, clip_t *d, uint32_t t, uint32_t g, uint8_t p, uint8_t v) { (void)fl_write_k(f, d, t, g, p, v, 0); }
+/* a written note ended at t (no longer than it was) */
+static void fl_cut(clip_t *d, int ni, uint32_t t) {
+    if (!d || ni < 0 || ni >= d->note_count) return;
+    note_t *n = &d->notes[ni];
+    if (n->tick + n->gate > t) n->gate = (uint16_t)(t > n->tick ? t - n->tick : 1u);
 }
 static void fl_off_push(uint32_t t, uint8_t key, uint8_t kind, uint32_t id) {
     if (fl_offn >= FL_OFFQ) { fl_evlost++; return; }
@@ -406,41 +420,39 @@ static fl_off_t fl_off_pop(void) {
 }
 /* every end up to and including tick t */
 static void fl_settle(song_flat_t *f, clip_t *d, uint32_t t) {
+    (void)f; (void)d;
     while (fl_offn && fl_offq[0].t <= t) {
         const fl_off_t o = fl_off_pop();
-        if (o.kind) { fl_dec(f, d, o.key, o.t, FL_K_OWN); continue; }
-        if (!fl_src[o.key].live || fl_src[o.key].id != o.id) continue;   /* struck again since: already ended */
-        for (int k = 0; k < fl_src[o.key].n; k++) fl_dec(f, d, fl_src[o.key].g[k], o.t, (uint8_t)(FL_K_KEY | o.key));
-        fl_src[o.key].live = 0;
+        if (o.kind) continue;
+        if (fl_src[o.key].live && fl_src[o.key].id == o.id) fl_src[o.key].live = 0;   /* (struck again since: already ended) */
     }
 }
 /* a copy p of the clip's note keyed `key`, struck on t for g */
 static void fl_src_on(song_flat_t *f, clip_t *d, uint32_t t, uint8_t key, uint8_t p, uint8_t v, uint32_t g) {
     if (p > 127 || key > 127) return;
-    if (f->drum) { fl_write(f, d, t, g, p, v); return; }   /* a drum lane: each note its own (no pitch count) */
+    if (f->drum) { (void)fl_write_k(f, d, t, g, p, v, (uint8_t)(FL_PAD_KEY | f->uocc[f->ui])); return; }   /* a drum lane: each note its own, keyed on the lane it played on */
     fl_settle(f, d, t);
-    if (fl_src[key].live && fl_src[key].t != t) {      /* the same key again: its copies end first */
-        for (int k = 0; k < fl_src[key].n; k++) fl_dec(f, d, fl_src[key].g[k], t, (uint8_t)(FL_K_KEY | key));
-        fl_src[key].live = 0;
-    }
+    /* the same key again: its copies end first — written whole all the
+     * same: played on its key, the copy's strike ends them there itself, as
+     * live (its retrigger guard; a note cut short to the tick would end by
+     * its own gate first, and the pitch another key holds would go too) */
+    if (fl_src[key].live && fl_src[key].t != t) fl_src[key].live = 0;
     if (!fl_src[key].live) {
-        fl_src[key].live = 1; fl_src[key].t = t; fl_src[key].n = 0; fl_src[key].id = ++fl_src_id;
+        fl_src[key].live = 1; fl_src[key].t = t; fl_src[key].id = ++fl_src_id;
         fl_off_push(t + (g ? g : 1u), key, 0, fl_src[key].id);
     }
-    if (fl_src[key].n < MAX_GEN_NOTES) fl_src[key].g[fl_src[key].n++] = p;
-    fl_inc(p, t, v, (uint8_t)(FL_K_KEY | key));
+    (void)fl_write_k(f, d, t, g ? g : 1u, p, v, (uint8_t)(FL_PAD_KEY | key));
 }
 /* a source of its own (an echo, an arpeggio's note) */
 static void fl_out(song_flat_t *f, clip_t *d, uint32_t t, uint32_t g, uint8_t p, uint8_t v) {
     if (p > 127) return;
-    if (f->drum) { fl_write(f, d, t, g, p, v); return; }
+    if (f->drum) { (void)fl_write_k(f, d, t, g, p, v, FL_PAD_OWN); return; }   /* (an echo: a strike of no lane) */
     fl_settle(f, d, t);
-    fl_inc(p, t, v, FL_K_OWN);
-    fl_off_push(t + (g ? g : 1u), p, 1, 0);
+    const int ni = fl_write_k(f, d, t, g ? g : 1u, p, v, FL_PAD_OWN);
+    fl_off_push(t + (g ? g : 1u), p, 1, ni < 0 ? 0xFFFFFFFFu : (uint32_t)ni);
 }
 static void fl_out_flush(song_flat_t *f, clip_t *d) {
     fl_settle(f, d, UINT32_MAX);
-    for (int p = 0; p < 128; p++) if (fl_ref[p]) { fl_ref[p] = 1; fl_dec(f, d, (uint8_t)p, fl_on_t[p] + 1u, FL_K_OWN); }
 }
 
 static void fl_pend_flush(song_flat_t *f, clip_t *d) {
@@ -463,7 +475,7 @@ static void fl_echo_drop(song_flat_t *f, clip_t *d, uint32_t t) {
     uint32_t k = 0;
     static fl_off_t keep[FL_OFFQ];
     for (uint32_t i = 0; i < fl_offn; i++) {
-        if (fl_offq[i].kind && fl_offq[i].t > t) fl_dec(f, d, fl_offq[i].key, t, FL_K_OWN);
+        if (fl_offq[i].kind && fl_offq[i].t > t) { if (fl_offq[i].id != 0xFFFFFFFFu) fl_cut(d, (int)fl_offq[i].id, t); }
         else keep[k++] = fl_offq[i];
     }
     fl_offn = 0;
@@ -589,7 +601,7 @@ static int fl_walk(seq8_instance_t *inst, const clip_t *T, clip_t *d) {
     song_flat_t *f = &s->fl;
     uint32_t b = 0;
     if (!f->ri && !f->rin && !f->made) {         /* (a pass begins) */
-        memset(fl_ref, 0, sizeof fl_ref); memset(fl_src, 0, sizeof fl_src); fl_offn = 0;
+        memset(fl_src, 0, sizeof fl_src); fl_offn = 0;
         fl_evn = 0; fl_last_t = UINT32_MAX;
     }
     while (f->ri < f->rn) {
@@ -619,7 +631,8 @@ static int fl_walk(seq8_instance_t *inst, const clip_t *T, clip_t *d) {
                  * this tick are the same strike) */
                 if (fl_fx.delay_retrig && (f->drum || !(nt == fl_last_t && n->pad[1] == fl_last_k))) fl_echo_drop(f, d, nt);
                 fl_last_t = nt; fl_last_k = n->pad[1];
-                fl_src_on(f, d, n->tick, n->pad[1], n->pitch, n->vel, n->gate);
+                if (n->pad[1] == 0xFF) fl_out(f, d, n->tick, n->gate, n->pitch, n->vel);
+                else fl_src_on(f, d, n->tick, n->pad[1], n->pitch, n->vel, n->gate);
                 fl_echoes(inst, f, d, T, f->p2, 0);
                 f->p2++;
             }
@@ -1367,6 +1380,18 @@ static void fl_unit_settings(seq8_instance_t *inst, int k, int walked) {
     dst->pp_dir_state = +1;
 }
 
+/* A drum unit written in plays at the lowest Gate of its regions' lanes
+ * (f->ugt; a lane's Gate is also the shortest a hit of it sounds, so the one
+ * lane keeps the regions' at that Gate exactly). */
+static void fl_drum_ugt(seq8_instance_t *inst) {
+    song_flat_t *f = &inst->song.fl;
+    clip_pfx_params_t p;
+    f->ugt = 0;
+    for (int i = 0; i < f->rn; i++)
+        if (fl_usrc(inst, i)) { fl_upfx(inst, i, &p); if (p.gate_time >= 1 && (!f->ugt || p.gate_time < f->ugt)) f->ugt = (uint16_t)p.gate_time; }
+    if (!f->ugt) f->ugt = 100;
+}
+
 /* The next unit begins (f->ui): kept live, or written in, and its step.
  * Past the last: the rows are settled (FL_UDONE). 0 = abandoned. */
 static int fl_unit_begin(seq8_instance_t *inst) {
@@ -1384,9 +1409,7 @@ static int fl_unit_begin(seq8_instance_t *inst) {
     f->anywi |= f->wi;
     if (f->drum && f->wi) {
         f->uwi |= 1u << f->ui;
-        f->ugt = 100;                             /* the lowest Gate of the regions' lanes of the unit */
-        clip_pfx_params_t p;
-        for (int i = 0; i < f->rn; i++) if (fl_usrc(inst, i)) { fl_upfx(inst, i, &p); if (p.gate_time >= 1 && p.gate_time < f->ugt) f->ugt = (uint8_t)p.gate_time; }
+        fl_drum_ugt(inst);                        /* the lowest Gate of the regions' lanes of the unit */
     }
     f->phase = FL_COUNT;
     return 1;
@@ -1463,17 +1486,17 @@ static int song_flatten_run(seq8_instance_t *inst, const song_job_t *j) {
         f->drum = tr->pad_mode == PAD_MODE_DRUM;
         f->un = 1;
         if (f->drum) {
-            /* a unit per note any region's lanes play (two lanes of one note:
-             * two units, the note's first lane and its second), on the lane it
-             * sits on in the first region that has it (else the next free one) */
+            /* a unit per note and lane any region plays it on (the lane a
+             * region's note sits on is what playback keys it on: a hit there
+             * ends that lane's note; the same note on another lane rings on),
+             * written to that lane in the one clip (else the next free one) */
             uint32_t used = 0;
             f->un = 0;
             for (int i = 0; i < f->rn; i++) {
                 const drum_clip_t *dc = tr->drum_clips[fl_src_slot(s, f->t, i)];
-                uint8_t occ[128] = { 0 };
                 for (int l = 0; dc && l < DRUM_LANES; l++) {
                     if (!dl_owned(dc, l)) continue;
-                    const uint8_t note = dl_r(dc, l)->midi_note & 0x7F, oc = occ[note]++;
+                    const uint8_t note = dl_r(dc, l)->midi_note & 0x7F, oc = (uint8_t)l;
                     int seen = 0;
                     for (int k = 0; k < f->un; k++) seen |= f->unote[k] == note && f->uocc[k] == oc;
                     if (seen) continue;
@@ -1507,9 +1530,7 @@ static int song_flatten_run(seq8_instance_t *inst, const song_job_t *j) {
                 f->anywi = 1;
                 if (f->drum) {
                     f->uwi |= 1u << f->ui;
-                    f->ugt = 100;
-                    clip_pfx_params_t p;
-                    for (int i = 0; i < f->rn; i++) if (fl_usrc(inst, i)) { fl_upfx(inst, i, &p); if (p.gate_time >= 1 && p.gate_time < f->ugt) f->ugt = (uint8_t)p.gate_time; }
+                    fl_drum_ugt(inst);
                 }
                 f->ri = 0; f->rin = 0; f->notes = 0;
                 return 0;

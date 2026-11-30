@@ -211,12 +211,12 @@ typedef struct {
      * order into a second row (fx_row), which becomes the region's */
     uint8_t  ord, fx_row, fx_set, sorted;
     /* what is walked: a melodic track's clips, one unit; a drum track's lanes,
-     * one unit per note any region's lanes play (each region's lane of that
-     * note, wherever it sits), written to lane ulane of the one clip */
+     * one unit per note and lane any region plays it on, written to lane
+     * ulane of the one clip */
     uint8_t  drum, un, ui, dcset, anywi;
-    uint8_t  ugt;                           /* a drum lane written in: the lowest Gate of its regions' lanes (its own) */
+    uint16_t ugt;                           /* a drum lane written in: the lowest Gate of its regions' lanes (its own) */
     uint32_t uwi;                           /* drum units written in (bit per unit) */           /* (dcset: bit 0 the first row's drum clip ready, bit 1 the second's) */
-    uint8_t  unote[32], ulane[32], uocc[32];   /* (uocc: the note's n-th lane in a region: two lanes may play one note) */
+    uint8_t  unote[32], ulane[32], uocc[32];   /* (uocc: the lane its regions play the note on: playback keys a drum note on its lane) */
     uint32_t hn, hi, he;                    /* the sort: notes, build index, end */
     uint32_t p2, tk, rend, made, fcap;      /* the walk: the next note, the tick, the region's end; notes made; their row's size */
     /* the RANGE form (a Combine's copy): only the track's regions inside

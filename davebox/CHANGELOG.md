@@ -54,6 +54,11 @@ the section into a versioned heading at release time.
   clips?" as the Move does, and a Move instrument another track already plays is refused.
 
 ### Fixed
+- Drums: two lanes playing the same note no longer leave one of them hanging. A hit on one used
+  to end the other's note-off bookkeeping, so that note never got its note-off (a stuck note on
+  a synth, and a stray note-off at the next play).
+- Drums: a hit ringing on into the next song section keeps its own lane's Gate (it took the next
+  clip's).
 - **Audio in unique song regions repeats only its own part**: a unique region on an Audio track
   made longer, and each part of a split, an insert or an overwrite, now repeats only its own stretch
   of the recording, as on every other track type, in every Sync mode. It used to run on into the

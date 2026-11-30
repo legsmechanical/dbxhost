@@ -705,9 +705,13 @@ static void seq8_serialize_body(seq8_instance_t *inst, FILE *fp, int off_thread)
                         fprintf(fp, ",\"t%dc%d_n\":\"", t, c);
                         wrote = 1;
                     }
-                    fprintf(fp, "%u:%d:%d:%d;",
+                    fprintf(fp, "%u:%d:%d:%d",
                             (unsigned)n->tick, (int)n->pitch,
                             (int)n->vel, (int)n->gate);
+                    /* a written-in copy's note: how it is struck (FL_PAD_*,
+                     * seq8_flatten.c) — a fifth field an older build skips */
+                    if (n->pad[1] & (FL_PAD_KEY | FL_PAD_OWN)) fprintf(fp, ":%d", (int)n->pad[1]);
+                    fputc(';', fp);
                 }
                 if (wrote) fputc('"', fp);
             }
@@ -812,9 +816,11 @@ static void seq8_serialize_body(seq8_instance_t *inst, FILE *fp, int off_thread)
                     const note_t *n = &lv.notes[ni];
                     if (!n->active) continue;
                     if (!wrote) { fprintf(fp, ",\"t%dc%dl%d_n\":\"", t, c, l); wrote = 1; }
-                    fprintf(fp, "%u:%d:%d:%d;",
+                    fprintf(fp, "%u:%d:%d:%d",
                             (unsigned)n->tick, (int)n->pitch,
                             (int)n->vel, (int)n->gate);
+                    if (n->pad[1] & (FL_PAD_KEY | FL_PAD_OWN)) fprintf(fp, ":%d", (int)n->pad[1]);   /* (as a melodic note's) */
+                    fputc(';', fp);
                 }
                 if (wrote) fputc('"', fp);
                 /* v=34 per-step trig conditions (sparse at array level) */
@@ -1623,7 +1629,8 @@ static void seq8_load_state(seq8_instance_t *inst) {
                 cl->ticks_per_step = valid ? (uint16_t)raw_tps : TICKS_PER_STEP;
             }
 
-            /* note list: "tick:pitch:vel:gate;" */
+            /* note list: "tick:pitch:vel:gate[:strike];" (strike: a written-in
+             * copy's note_t pad[1], FL_PAD_*) */
             {
                 char nkey[32];
                 snprintf(nkey, sizeof(nkey), "t%dc%d_n", t, c);
@@ -1648,13 +1655,16 @@ static void seq8_load_state(seq8_instance_t *inst) {
                         p++;
                         int gate_val = 0;
                         while (*p >= '0' && *p <= '9') gate_val = gate_val*10 + (*p++ - '0');
+                        int strike = 0;
+                        if (*p == ':') { p++; while (*p >= '0' && *p <= '9') strike = strike*10 + (*p++ - '0'); }
                         if (*p == ';') p++;
                         if ((uint32_t)tick_val < max_tick) {
                             int gmax_ld = (int)cl->cap * cl->ticks_per_step; if (gmax_ld > 65535) gmax_ld = 65535;
-                            clip_insert_note(cl, (uint32_t)tick_val,
+                            const int ni = clip_insert_note(cl, (uint32_t)tick_val,
                                              (uint16_t)clamp_i(gate_val, 1, gmax_ld),
                                              (uint8_t)clamp_i(pitch_val, 0, 127),
                                              (uint8_t)clamp_i(vel_val, 0, 127));
+                            if (ni >= 0 && (strike & (FL_PAD_KEY | FL_PAD_OWN)) && strike < 256) cl->notes[ni].pad[1] = (uint8_t)strike;
                         }
                     }
                 }
@@ -2081,14 +2091,17 @@ static void seq8_load_state(seq8_instance_t *inst) {
                         p++;
                         int gate_val = 0;
                         while (*p >= '0' && *p <= '9') gate_val = gate_val*10 + (*p++ - '0');
+                        int strike = 0;
+                        if (*p == ':') { p++; while (*p >= '0' && *p <= '9') strike = strike*10 + (*p++ - '0'); }
                         if (*p == ';') p++;
                         if ((uint32_t)tick_val < max_tick) {
                             int gmax_ld = (int)dlc->cap * dlc->ticks_per_step;
                             if (gmax_ld > 65535) gmax_ld = 65535;
-                            clip_insert_note(dlc, (uint32_t)tick_val,
+                            const int ni = clip_insert_note(dlc, (uint32_t)tick_val,
                                              (uint16_t)clamp_i(gate_val, 1, gmax_ld),
                                              (uint8_t)clamp_i(pitch_val, 0, 127),
                                              (uint8_t)clamp_i(vel_val, 0, 127));
+                            if (ni >= 0 && (strike & (FL_PAD_KEY | FL_PAD_OWN)) && strike < 256) dlc->notes[ni].pad[1] = (uint8_t)strike;
                         }
                     }
                 }

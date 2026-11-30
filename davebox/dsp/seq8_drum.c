@@ -223,6 +223,13 @@ static double drum_pfx_spc(seq8_instance_t *inst, drum_pfx_t *px) {
     return ((double)inst->sample_rate * 60.0) / (bpm * 480.0);
 }
 
+static uint64_t drum_pfx_gate_smp(seq8_instance_t *inst, drum_pfx_t *px);
+/* The lane's Gate as it was when its sounding note struck (a song section's
+ * edge loads the next clip's lane settings while the note rings on into it:
+ * the note keeps its own clip's Gate). */
+static uint64_t drum_pfx_an_gate(seq8_instance_t *inst, drum_pfx_t *px, const pfx_active_t *an) {
+    return an->gate_override_smp ? an->gate_override_smp : drum_pfx_gate_smp(inst, px);
+}
 static uint64_t drum_pfx_gate_smp(seq8_instance_t *inst, drum_pfx_t *px) {
     double sp  = drum_pfx_spc(inst, px);
     double raw = (double)(GATE_TICKS * TICKS_TO_480PPQN) * sp;
@@ -345,10 +352,21 @@ static int drum_post_off(seq8_instance_t *inst, seq8_track_t *tr, drum_pfx_t *px
 
 static void drum_pfx_note_on(seq8_instance_t *inst, seq8_track_t *tr,
                              drum_pfx_t *px, uint8_t pitch, uint8_t vel) {
-    /* The lane's note still ringing from the last song section ends here. */
-    if (tr->carry_count && !inst->post_returning) {
-        song_carry_end_lane(inst, tr, (uint8_t)(px - tr->drum_lane_pfx));
-        song_carry_end_note(inst, tr, pitch);      /* (across a baked region's edge: by its note) */
+    /* The lane it is keyed on (pfx_active_t.skey): live, its own; a
+     * written-in copy's note, the lane its regions played it on (its pad);
+     * not known, a baked copy's note without one. Every note that lane still
+     * has sounding ends here, as live (song_drum_lane_ends). */
+    const uint8_t nsl = inst->note_slane;
+    inst->note_slane = 0;
+    const int lidx = (int)(px - tr->drum_lane_pfx);
+    const uint16_t dsk = (nsl & FL_PAD_KEY) ? (uint16_t)(0x100 | (nsl & 0x7F)) : (nsl & FL_PAD_OWN) ? 0x200
+                         : song_track_baked(inst, (int)(tr - inst->tracks)) ? 0 : (uint16_t)(0x100 | lidx);
+    if (!inst->post_returning) {
+        if (dsk & 0x100) song_drum_lane_ends(inst, tr, px, dsk);
+        if (tr->carry_count) {
+            if (!dsk) song_carry_end_lane(inst, tr, (uint8_t)lidx);
+            song_carry_end_note(inst, tr, pitch);      /* (a carried note whose lane is not known: by its note) */
+        }
     }
     /* POST: the lane's note into the module first; what it makes comes back
      * to the lane whose note it is (post_handback). */
@@ -381,7 +399,7 @@ static void drum_pfx_note_on(seq8_instance_t *inst, seq8_track_t *tr,
         drum_pfx_send(px, (uint8_t)(0x80 | an->channel), an->gen_notes[0], 0);
         /* ...and its echoes' offs, as a note-off would: the record is
          * overwritten below (see the melodic retrigger guard in pfx_note_on) */
-        drum_pfx_sched_delay_offs(px, an, an->on_time, drum_pfx_gate_smp(inst, px));
+        drum_pfx_sched_delay_offs(px, an, an->on_time, drum_pfx_an_gate(inst, px, an));
         an->active = 0;   /* ended: its echoes' offs are queued, not waiting on it */
     }
 
@@ -418,6 +436,8 @@ static void drum_pfx_note_on(seq8_instance_t *inst, seq8_track_t *tr,
     an->orig_velocity = (uint8_t)v;
     an->gen_count     = 1;
     an->gen_notes[0]  = pitch;
+    an->gate_override_smp = drum_pfx_gate_smp(inst, px);   /* (its clip's Gate: drum_pfx_an_gate) */
+    an->skey          = dsk;
 
     double sp = drum_pfx_spc(inst, px);
     drum_pfx_send(px, (uint8_t)(0x90 | ch), pitch, (uint8_t)v);
@@ -442,7 +462,7 @@ static void drum_pfx_note_off(seq8_instance_t *inst, seq8_track_t *tr,
     (void)pitch;
 
     uint64_t now      = px->sample_counter;
-    uint64_t gate_smp = drum_pfx_gate_smp(inst, px);
+    uint64_t gate_smp = drum_pfx_an_gate(inst, px, an);
     uint64_t off_time = an->on_time + gate_smp;
     uint8_t  off_s    = (uint8_t)(0x80 | an->channel);
 
@@ -480,7 +500,7 @@ static void drum_pfx_note_off_imm(seq8_instance_t *inst, seq8_track_t *tr,
     (void)pitch;
 
     drum_pfx_send(px, (uint8_t)(0x80 | an->channel), an->gen_notes[0], 0);
-    drum_pfx_sched_delay_offs(px, an, an->on_time, drum_pfx_gate_smp(inst, px));
+    drum_pfx_sched_delay_offs(px, an, an->on_time, drum_pfx_an_gate(inst, px, an));
     an->active = 0;
 }
 

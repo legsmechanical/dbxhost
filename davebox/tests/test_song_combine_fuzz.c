@@ -5,8 +5,7 @@
  * a cc lane), placed as two to four song-wide regions (each a random set of
  * tracks, lengths on the beat, gaps between some, some made unique). The song
  * plays, two of its regions are combined (either order), it plays again, and
- * must sound the same: note-ons and note-offs exact (cmp_live: the two
- * timings within a tick it counts instead), cc lanes within a step
+ * must sound the same: note-ons and note-offs exact, cc lanes within a step
  * (unroll_fuzz.h). FUZZFX=1 adds echoes, 2 arpeggios, 3 both (an echo is
  * timed in samples, so one landing within a tick of its tick is counted).
  * A linked region carrying its clip straight on across the combined span's
@@ -14,14 +13,12 @@
  * live: the combined region goes on across it unlaunched too (song_rg_t.cin /
  * cout) and must sound the same — those songs are counted, and fail like any.
  * FUZZAT=1 adds pad pressure, FUZZNOREST=1 cc targets with no resting value.
- * Not in the suite yet (each still fails; the work that exposes, written up
- * with this unit's commits):
- *   FUZZDRUM=1  track 2 a drum track (lanes of their own geometry, Iter,
- *               ratchet, gate, velocity; the second clip some of the first's
- *               notes on other lanes);
- *   FUZZMID=1   the song played from a step past its start (a region's, or
- *               inside one), combined while it plays at a random tick from
- *               there; FUZZMID=2 the same from step 0. */
+ * FUZZDRUM=1: track 2 a drum track (lanes of their own geometry, Iter,
+ * ratchet, gate, velocity; the second clip some of the first's notes on other
+ * lanes). FUZZMID=1: the song played from a step past its start (a region's,
+ * or inside one), combined while it plays at a random tick from there;
+ * FUZZMID=2 the same from step 0. Each is a unit of the suite of its own
+ * (test_song_combine_fuzz_drum.c, _mid.c, _mid0.c). */
 #include "unroll_fuzz.h"
 #ifndef FUZZ_AT                            /* the suite's other two runs set these (test_song_combine_fuzz_at.c, _norest.c) */
 #define FUZZ_AT 0
@@ -36,56 +33,17 @@
 #define FUZZ_MID 0
 #endif
 
-static long g_total, g_jitter, g_offtick, g_reattack, g_edge;
+static long g_total, g_jitter, g_edge, g_loaded;
+
 static int g_fx, g_at, g_norest, g_drum, g_mid;
-/* note-ons AND note-offs (pitch, tick), exact — but for two timings within a
- * tick, counted, not failed:
- *   - a note-off: playback sends it a gate's samples after its note-on went
- *     out, and a note-on goes out at the start of the block its tick falls in
- *     (pfx_active_t.on_time), so two notes ending on one tick can be sent a
- *     tick apart (seen: a copy's notes of one strike, written to end on one
- *     tick, ending on two — their note-ons in different places in their
- *     blocks). Where a pitch's note-off goes then is not the copy's to say.
- *   - FUZZFX: an echo is timed in samples, a note in ticks (on or off). */
-/* Is pitch p sounding just before tick t in the sorted on/off list e? */
-static int sounding(const ev_t *e, int n, uint8_t p, uint32_t t) {
-    int c = 0;
-    for (int i = 0; i < n && e[i].tick < t; i++) {
-        if (e[i].a != p) continue;
-        if ((e[i].kind & 7) == 0) c++;
-        else if ((e[i].kind & 7) == 3 && c > 0) c--;
-    }
-    return c > 0;
-}
-/* A re-attack — a pitch's note-off and note-on on one tick — in X and not
- * in Y, where Y has the pitch sounding through that tick: taken out of X
- * (marked), counted. The copy holds one note per stretch a pitch sounds;
- * where two of the clip's notes held one pitch at once (two keys across the
- * span's end, or one key struck twice on a tick), live a later strike
- * re-attacks it or not by which note it is keyed to, and the copy cannot
- * say. The pitch sounds over the same time in both; only whether its attack
- * repeats there differs. */
-static void reattacks(ev_t *X, int xn, const ev_t *Y, int yn) {
-    for (int i = 0; i < xn; i++) {
-        if (X[i].kind != 0) continue;
-        const uint32_t t = X[i].tick;
-        const uint8_t p = X[i].a;
-        int xo = 0, xf = 0, yo = 0, yf = 0;
-        for (int q = 0; q < xn; q++) if (X[q].tick == t && X[q].a == p) { xo += X[q].kind == 0; xf += X[q].kind == 3; }
-        for (int q = 0; q < yn; q++) if (Y[q].tick == t && Y[q].a == p) { yo += (Y[q].kind & 7) == 0; yf += (Y[q].kind & 7) == 3; }
-        if (xo <= yo || xf <= yf || !sounding(Y, yn, p, t) || !sounding(Y, yn, p, t + 1)) continue;
-        /* one pair over: this on, and an off on its tick */
-        for (int q = 0; q < xn; q++)
-            if (X[q].tick == t && X[q].a == p && X[q].kind == 3) { X[q].kind |= 8; X[i].kind |= 8; g_reattack++; break; }
-    }
-}
+/* note-ons AND note-offs (pitch, tick), exact. FUZZFX: an echo is timed in
+ * samples, a note in ticks, so one landing within a tick of its tick (on or
+ * off) is counted, not failed. */
 static int cmp_live(int verbose) {
     static ev_t A[EV_MAX], B[EV_MAX]; int an = 0, bn = 0, bad = 0;
     for (int i = 0; i < g_an; i++) if (g_a[i].kind == 0 || g_a[i].kind == 3) A[an++] = g_a[i];
     for (int i = 0; i < g_bn; i++) if (g_b[i].kind == 0 || g_b[i].kind == 3) B[bn++] = g_b[i];
     qsort(A, an, sizeof *A, evcmp); qsort(B, bn, sizeof *B, evcmp);
-    reattacks(A, an, B, bn);
-    reattacks(B, bn, A, an);
     int i = 0, j = 0;
     for (;;) {
         while (i < an && (A[i].kind & 8)) i++;             /* (accounted for) */
@@ -93,16 +51,16 @@ static int cmp_live(int verbose) {
         if (i >= an && j >= bn) break;
         const int c = i >= an ? 1 : j >= bn ? -1 : evcmp(&A[i], &B[j]);
         if (c == 0) { i++; j++; continue; }
-        /* the one a tick from the other's: a note-off (or FUZZFX, an echo) */
+        /* FUZZFX: an echo a tick from where the other play has it */
         ev_t *x = c > 0 ? &B[j] : &A[i], *Y = c > 0 ? A : B;
         const int yn = c > 0 ? an : bn, y0 = c > 0 ? i : j;
-        if (g_fx || x->kind == 3) {
+        if (g_fx) {
             int k = -1;
             for (int q = y0; q < yn && Y[q].tick <= x->tick + 1 && k < 0; q++)
                 if (Y[q].kind < 8 && Y[q].a == x->a && Y[q].kind == x->kind && (x->kind || Y[q].b == x->b) && Y[q].tick + 1 >= x->tick) k = q;
             if (k >= 0) {
                 Y[k].kind |= 8;
-                if (x->kind == 3 && !g_fx) g_offtick++; else g_jitter++;
+                g_jitter++;
                 if (c > 0) j++; else i++;
                 continue;
             }
@@ -368,6 +326,62 @@ static int fuzz(int s0, int s1, int verbose) {
             for (int cc = 21; cc <= 22 && !bad; cc++) bad = cmp_cc((uint8_t)cc, ST(end), 0) != 0;
             if (!bad) bad = cmp_cc(255, ST(end), 0) != 0;   /* pad pressure */
             if (g_ev_lost) { bad = 1; printf("  seed %d: %ld events past the capture list\n", seed, g_ev_lost); g_ev_lost = 0; }
+            /* saved and loaded, the combined song plays the same (how each
+             * written-in note is struck is saved with it) */
+            if (!bad && !g_mid && (seed & 3) == 0) {
+                /* saved and loaded, the combined region's copies come back
+                 * note for note, each struck as it was (pad[1], the note's
+                 * fifth field) — so it plays as it did. (Its play is not
+                 * compared after a load: the fuzz's hand-made Session clips
+                 * do not all survive a project load to the bit, and the
+                 * regions around it play them.) */
+                static note_t keep[2][4096];
+                int kn[2] = { 0, 0 }, kr[2] = { -1, -1 };
+                for (int t = 1; t <= 2; t++)
+                    for (int x = 0; x < I->song.rg_n[t]; x++)
+                        if (!SONG_RG_LINKED(&I->song.rg[t][x]) && I->song.rg[t][x].start == I->song.sr[i < j ? i : j].start) kr[t - 1] = I->song.rg[t][x].row;
+                for (int t = 1; t <= 2; t++) {
+                    if (kr[t - 1] < 0) continue;
+                    const seq8_track_t *tr = &I->tracks[t];
+                    const int c = CLIP_HID0 + kr[t - 1];
+                    if (tr->pad_mode == PAD_MODE_DRUM) {
+                        const drum_clip_t *dc = tr->drum_clips[c];
+                        for (int l = 0; dc && l < DRUM_LANES; l++)
+                            for (int q = 0; dl_owned(dc, l) && q < dl_r(dc, l)->clip.note_count && kn[t - 1] < 4096; q++)
+                                if (dl_r(dc, l)->clip.notes[q].active) keep[t - 1][kn[t - 1]++] = dl_r(dc, l)->clip.notes[q];
+                    } else
+                        for (int q = 0; q < tr->clips[c].note_count && kn[t - 1] < 4096; q++)
+                            if (tr->clips[c].notes[q].active) keep[t - 1][kn[t - 1]++] = tr->clips[c].notes[q];
+                }
+                song_save_blob(I, song_blob);
+                song_load_blob(I, song_blob);
+                for (int t = 1; t <= 2 && !bad; t++) {
+                    if (kr[t - 1] < 0) continue;
+                    const seq8_track_t *tr = &I->tracks[t];
+                    const int c = CLIP_HID0 + kr[t - 1];
+                    int n = 0, diff = 0;
+                    if (tr->pad_mode == PAD_MODE_DRUM) {
+                        const drum_clip_t *dc = tr->drum_clips[c];
+                        for (int l = 0; dc && l < DRUM_LANES; l++)
+                            for (int q = 0; dl_owned(dc, l) && q < dl_r(dc, l)->clip.note_count; q++) {
+                                const note_t *nn = &dl_r(dc, l)->clip.notes[q];
+                                if (!nn->active) continue;
+                                diff |= n >= kn[t - 1] || nn->tick != keep[t - 1][n].tick || nn->gate != keep[t - 1][n].gate
+                                        || nn->pitch != keep[t - 1][n].pitch || nn->vel != keep[t - 1][n].vel || nn->pad[1] != keep[t - 1][n].pad[1];
+                                n++;
+                            }
+                    } else
+                        for (int q = 0; q < tr->clips[c].note_count; q++) {
+                            const note_t *nn = &tr->clips[c].notes[q];
+                            if (!nn->active) continue;
+                            diff |= n >= kn[t - 1] || nn->tick != keep[t - 1][n].tick || nn->gate != keep[t - 1][n].gate
+                                    || nn->pitch != keep[t - 1][n].pitch || nn->vel != keep[t - 1][n].vel || nn->pad[1] != keep[t - 1][n].pad[1];
+                            n++;
+                        }
+                    if (diff || n != kn[t - 1]) { bad = 1; printf("  seed %d: track %d's copy not as it was after a load (%d notes, %d before)\n", seed, t, n, kn[t - 1]); }
+                }
+                g_loaded++;
+            }
         }
         g_edge += edge && err == SONG_JOB_OK;
         if (bad && getenv("FUZZWIN")) {
@@ -417,8 +431,8 @@ static int fuzz(int s0, int s1, int verbose) {
         }
         hx_destroy(h);
     }
-    printf("  combine fuzz %d..%d (fx %d): %d failed, %d refused (too many notes), %ld with a linked chain across an edge, %ld note-ons and -offs compared, %ld note-offs a tick off, %ld re-attacks of a sounding pitch, %ld echoes a tick off\n",
-           s0, s1, g_fx, fails, refused, g_edge, g_total, g_offtick, g_reattack, g_jitter);
+    printf("  combine fuzz %d..%d (fx %d): %d failed, %d refused (too many notes), %ld with a linked chain across an edge, %ld note-ons and -offs compared, %ld echoes a tick off, %ld saved and loaded\n",
+           s0, s1, g_fx, fails, refused, g_edge, g_total, g_jitter, g_loaded);
     return fails;
 }
 
@@ -433,6 +447,6 @@ int main(int argc, char **argv) {
     const int fails = fuzz(s0, s1, 1);
     HX_ASSERT(fails == 0, "combine fuzz: every song sounds the same combined");
     printf("PASS: song combine fuzz (seeds %d..%d%s%s%s%s)\n", s0, s1, g_at ? ", pad pressure" : "", g_norest ? ", no resting values" : "",
-           g_drum ? ", a drum track" : "", g_mid ? ", from a step past the start, combined while it plays" : "");
+           g_drum ? ", a drum track" : "", g_mid == 1 ? ", from a step past the start, combined while it plays" : g_mid ? ", combined while it plays" : "");
     return 0;
 }

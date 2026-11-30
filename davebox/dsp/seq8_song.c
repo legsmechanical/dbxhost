@@ -1484,6 +1484,26 @@ static int32_t song_clip_tick(const seq8_track_t *tr) {
     return ((int32_t)tr->current_step - (int32_t)lc->loop_start) * (int32_t)tps + (int32_t)tr->tick_in_step;
 }
 
+/* Clip c of track t launched at el, its passes (Iter) counted from e0, where
+ * what plays it launched: each lane's own on a drum track. */
+static void song_set_passes(seq8_track_t *tr, int c, uint32_t el, uint32_t e0) {
+    if (tr->pad_mode == PAD_MODE_DRUM && tr->drum_clips[c]) {
+        drum_clip_t *dc = tr->drum_clips[c];
+        for (int l = 0; l < DRUM_LANES; l++) {
+            if (!dl_owned(dc, l)) continue;
+            clip_t *lc = &dl_rt(dc, l)->clip;
+            const uint32_t cyc = (uint32_t)playback_cycle_steps(lc->playback_dir, lc->playback_audio_reverse, lc->length)
+                                 * (lc->ticks_per_step ? lc->ticks_per_step : TICKS_PER_STEP);
+            if (cyc) lc->loop_cycle = (uint16_t)(el / cyc - e0 / cyc);
+        }
+    } else if (tr->pad_mode != PAD_MODE_DRUM) {
+        clip_t *nc = &tr->clips[c];
+        const uint32_t cyc = (uint32_t)playback_cycle_steps(nc->playback_dir, nc->playback_audio_reverse, nc->length)
+                             * (nc->ticks_per_step ? nc->ticks_per_step : TICKS_PER_STEP);
+        if (cyc) nc->loop_cycle = (uint16_t)(el / cyc - e0 / cyc);
+    }
+}
+
 /* Track t to what the song holds at pos, from this tick. ring_over: the song
  * got here by itself, so what is sounding finishes its gate. */
 static void song_place_track(seq8_instance_t *inst, int t, uint32_t pos, int ring_over) {
@@ -1532,14 +1552,19 @@ static void song_place_track(seq8_instance_t *inst, int t, uint32_t pos, int rin
     if (SONG_RG_LINKED(&s->rg[t][i])) {
         /* a link plays the Session clip itself, looping to fill the region,
          * its phase counted from the region's start (Iter, direction and
-         * lanes restart there) */
+         * lanes restart there). Played from inside it (not got to by the
+         * song), it is where it would be had the song played to here: its
+         * phase and passes from where it launched — the region's start, or
+         * the start of the chain carrying the clip straight on into it */
         const song_rg_t *r = &s->rg[t][i];
-        const uint32_t el = (r->off + (pos - r->start)) * (uint32_t)TICKS_PER_STEP;
+        uint32_t el = (r->off + (pos - r->start)) * (uint32_t)TICKS_PER_STEP, e0 = r->off * (uint32_t)TICKS_PER_STEP;
+        if (!ring_over) { song_chain_pos(inst, t, i, &el, &e0); el += (pos - r->start) * (uint32_t)TICKS_PER_STEP; }
         s->cur_row[t] = SONG_RG_NONE;
         s->cur_lnk[t] = r->lnk;
         s->cur_start[t] = r->start;
         s->lnk_on |= (uint8_t)(1u << t);
         track_launch_at(inst, t, SONG_RG_SLOT(r), el);
+        if (!ring_over && el != e0) song_set_passes(tr, SONG_RG_SLOT(r), el, e0);
         song_at_hold(inst, t, SONG_RG_SLOT(r));
         return;
     }
@@ -2429,22 +2454,7 @@ static void song_edge_go_on(seq8_instance_t *inst, int t, int i) {
     nc->program = p; nc->bank_msb = bm; nc->bank_lsb = bl;
     song_uq_claims(inst, t, oldc, c, el, ntok);
     song_at_onto(tr, c);
-    if (el != e0) {                              /* its passes since the chain launched it */
-        if (tr->pad_mode == PAD_MODE_DRUM && tr->drum_clips[c]) {
-            drum_clip_t *dc = tr->drum_clips[c];
-            for (int l = 0; l < DRUM_LANES; l++) {
-                if (!dl_owned(dc, l)) continue;
-                clip_t *lc = &dl_rt(dc, l)->clip;
-                const uint32_t cyc = (uint32_t)playback_cycle_steps(lc->playback_dir, lc->playback_audio_reverse, lc->length)
-                                     * (lc->ticks_per_step ? lc->ticks_per_step : TICKS_PER_STEP);
-                if (cyc) lc->loop_cycle = (uint16_t)(el / cyc - e0 / cyc);
-            }
-        } else if (tr->pad_mode != PAD_MODE_DRUM) {
-            const uint32_t cyc = (uint32_t)playback_cycle_steps(nc->playback_dir, nc->playback_audio_reverse, nc->length)
-                                 * (nc->ticks_per_step ? nc->ticks_per_step : TICKS_PER_STEP);
-            if (cyc) nc->loop_cycle = (uint16_t)(el / cyc - e0 / cyc);
-        }
-    }
+    if (el != e0) song_set_passes(tr, c, el, e0);   /* its passes since the chain launched it */
     if (SONG_RG_LINKED(r) && el > e0) {          /* the hits the copy before could not hold */
         if (tr->pad_mode == PAD_MODE_DRUM && tr->drum_clips[c]) {
             drum_clip_t *dc = tr->drum_clips[c];
@@ -3614,9 +3624,18 @@ static int song_comb_apply(seq8_instance_t *inst) {
                 else song_comb_relaunch(inst, t);
             }
     }
-    /* the rows the old regions played go, once nothing plays them */
-    for (int t = 0; t < SONG_TRACKS; t++)
+    /* the rows the old regions played go, once nothing plays them. A track
+     * past the span's last region, in a gap, still holds that region's row
+     * as its clip while what it played rings on (carried): let go of the
+     * clip, not of what rings — the combined region rang it so too */
+    for (int t = 0; t < SONG_TRACKS; t++) {
+        seq8_track_t *tr = &inst->tracks[t];
+        if (!tr->clip_playing && tr->active_clip >= CLIP_HID0 && ((old[t] >> (tr->active_clip - CLIP_HID0)) & 1u)) {
+            tr->active_clip = 0;
+            tr->will_relaunch = 0;
+        }
         for (int x = 0; x < SONG_ROWS; x++) if ((old[t] >> x) & 1u) song_row_release(inst, t, x);
+    }
     return SONG_JOB_OK;
 }
 

@@ -911,10 +911,11 @@ static void render_block_body(void *instance, int16_t *out_lr, int frames) {
                         uint8_t  _rp_vel   = tr->ratchet_pending[rp].vel;
                         uint16_t _rp_gate  = tr->ratchet_pending[rp].gate;
                         uint8_t  _rp_lane  = tr->ratchet_pending[rp].lane_idx;
-                        /* Silence any same-pitch play_pending entry first */
+                        /* Silence any same-pitch play_pending entry first (a drum
+                         * lane's: its own — another lane may play the same note) */
                         int _pp2;
                         for (_pp2 = 0; _pp2 < (int)tr->play_pending_count; _pp2++) {
-                            if (tr->play_pending[_pp2].pitch == _rp_pitch) {
+                            if (tr->play_pending[_pp2].pitch == _rp_pitch && tr->play_pending[_pp2].lane_idx == _rp_lane) {
                                 if (_rp_lane != 0xFF)
                                     drum_pfx_note_off(inst, tr, &tr->drum_lane_pfx[_rp_lane], _rp_pitch);
                                 else
@@ -1131,15 +1132,21 @@ static void render_block_body(void *instance, int16_t *out_lr, int frames) {
                             if (!step_trig_pass(dlc, _sidx, _g.cycle, &dpx->rng)) continue;
                             uint8_t _gvel = groove_note(inst, tr, &_g, n->vel, &inst->swing_step_delay);
                             inst->groove_ahead = _g.ahead; inst->park_explicit = 1;
+                            /* this lane's note still pending ends first — this lane's
+                             * own: two lanes may play one note, and ending the other's
+                             * entry left its record sounding with no note-off to come */
                             { int pp; for (pp = 0; pp < (int)tr->play_pending_count; pp++) {
-                                if (tr->play_pending[pp].pitch == lane_note) {
+                                if (tr->play_pending[pp].pitch == lane_note && tr->play_pending[pp].lane_idx == (uint8_t)l) {
                                     drum_pfx_note_off(inst, tr, dpx, lane_note);
                                     tr->play_pending[pp] = tr->play_pending[tr->play_pending_count - 1];
                                     tr->play_pending_count--;
                                     break;
                                 }
                             }}
-                            int eff_gate = (int)compute_effective_gate_ticks(
+                            /* a written-in copy's note (FL_PAD_*): its gate is what it
+                             * sounded, its Gate already in it; the lane's Gate is still
+                             * its floor (drum_pfx_note_off) */
+                            int eff_gate = (n->pad[1] & (FL_PAD_KEY | FL_PAD_OWN)) ? (int)n->gate : (int)compute_effective_gate_ticks(
                                 dlc->ticks_per_step, n->gate,
                                 lane->pfx_params.note_length_mode,
                                 lane->pfx_params.gate_time);
@@ -1155,6 +1162,7 @@ static void render_block_body(void *instance, int16_t *out_lr, int frames) {
                                 : (uint16_t)eff_gate;
                             if (_sub_gate < 1) _sub_gate = 1;
                             pp_push(inst, tr, lane_note, lane_note, _sub_gate, (uint8_t)l);
+                            inst->note_slane = n->pad[1];   /* (a written-in copy's note: the lane it played on) */
                             drum_pfx_note_on(inst, tr, dpx, lane_note, _gvel);
                             if (_ratch > 1) {
                                 int _k;
@@ -1204,6 +1212,7 @@ static void render_block_body(void *instance, int16_t *out_lr, int frames) {
                     /* only the notes listed for cct's section (a long clip) */
                     const uint16_t *_cand = _rmx ? NULL : nidx_for(inst, tr, cl, cct, &_cn);
                     uint16_t _lim = _cand ? _cn : _nn;
+                    uint8_t _kstruck[16] = { 0 };          /* (the written-in keys struck this pass) */
                     for (_k = 0; _k < _lim; _k++) {
                         ni2 = _cand ? _cand[_k] : _k;
                         const note_t *n = &_notes[ni2];
@@ -1232,10 +1241,31 @@ static void render_block_body(void *instance, int16_t *out_lr, int frames) {
                          * re-fire; held notes ring at their old pitch until they
                          * naturally re-trigger. When preview is off emit_pitch == raw,
                          * so normal playback is unchanged. */
-                        uint8_t emit_pitch = (inst->xpose_preview_active && !pad_mode_sampled(tr->pad_mode))
-                                             ? inst->xpose_lut[n->pitch] : n->pitch;
+                        /* A written-in copy's note (Flatten, Combine) is struck as
+                         * the note it was baked from was: keyed on that note's key
+                         * (pad[1], FL_PAD_KEY), every copy that one strike made
+                         * sounding together — so the same key struck again ends
+                         * them, and a pitch another key sounds is not struck again,
+                         * as live. The others of its strike on this tick go with
+                         * it (skipped when their turn comes). */
+                        const uint8_t _pk = _rmx ? 0 : n->pad[1];
+                        uint8_t _np = n->pitch;
+                        if (_pk & FL_PAD_KEY) {
+                            const uint8_t _key = _pk & 0x7F;
+                            if ((_kstruck[_key >> 3] >> (_key & 7)) & 1u) continue;
+                            _kstruck[_key >> 3] |= (uint8_t)(1u << (_key & 7));
+                            inst->note_gen_n = 0;
+                            for (int _q = 0; _q < _lim && inst->note_gen_n < MAX_GEN_NOTES; _q++) {
+                                const note_t *_m = &_notes[_cand ? _cand[_q] : _q];
+                                if (!_m->active || _m->pad[1] != _pk || note_audio_reverse_cmp_tick(_m, cl, tr->pfx.quantize) != cct) continue;
+                                inst->note_gen[inst->note_gen_n++] = _m->pitch;
+                            }
+                            _np = _key;
+                        }
+                        uint8_t emit_pitch = (inst->xpose_preview_active && !pad_mode_sampled(tr->pad_mode) && !(_pk & FL_PAD_KEY))
+                                             ? inst->xpose_lut[n->pitch] : _np;
                         { int pp; for (pp = 0; pp < (int)tr->play_pending_count; pp++) {
-                            if (tr->play_pending[pp].src_pitch == n->pitch) {
+                            if (tr->play_pending[pp].src_pitch == _np) {
                                 pfx_note_off(inst, tr, tr->play_pending[pp].pitch);
                                 tr->play_pending[pp] = tr->play_pending[tr->play_pending_count - 1];
                                 tr->play_pending_count--;
@@ -1257,7 +1287,7 @@ static void render_block_body(void *instance, int16_t *out_lr, int frames) {
                             ? (uint16_t)(cl->ticks_per_step / _ratch)
                             : (uint16_t)eff_gate;
                         if (_sub_gate < 1) _sub_gate = 1;
-                        pp_push(inst, tr, emit_pitch, n->pitch, _sub_gate, 0xFF);
+                        pp_push(inst, tr, emit_pitch, _np, _sub_gate, 0xFF);
                         /* A Slicer's hit carries its step's own Dir / pitch,
                          * a remix's on top, and a remixed ROLL repeat's level —
                          * to the chop's next hit (au_track_t.nm_*) */
@@ -1285,8 +1315,7 @@ static void render_block_body(void *instance, int16_t *out_lr, int frames) {
                                 _at->nm_vg[_sl] = (float)_xvg / 100.0f;
                             }
                         }
-                        /* (a baked copy's note: what struck it and what held it last, its pad — FL_K_*) */
-                        inst->note_skey = _rmx ? 0 : (uint16_t)(n->pad[0] | n->pad[1] << 8);
+                        inst->note_skey = (_pk & FL_PAD_KEY) ? 1 : 0;   /* (its key known: pfx_active_t.skey) */
                         pfx_note_on(inst, tr, emit_pitch, _gvel);
                         pfx_set_gate_override(inst, tr, emit_pitch,
                             pfx_ticks_to_smp(inst, tr, (uint32_t)_sub_gate));
