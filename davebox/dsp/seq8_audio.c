@@ -3750,7 +3750,7 @@ static void au_save_state(void *vinst, FILE *fp) {
             FOR_LIVE_CLIPS(inst, c) {
                 const au_clip_t *cl = au_slot(inst, t, c);
                 {   /* a combined song region's composite: its parts (bounded: read once) */
-                    const int np = __atomic_load_n(&cl->npart, __ATOMIC_RELAXED);
+                    const int np = __atomic_load_n(&cl->npart, __ATOMIC_ACQUIRE);   /* (published last, released: its parts are whole) */
                     if (np > 0 && np <= AU_PARTS) {
                         fprintf(fp, ",\"t%dc%d_aup\":\"ps=%u", t, c, (unsigned)cl->pspan);
                         for (l = 0; l < np; l++)

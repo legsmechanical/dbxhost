@@ -1316,11 +1316,12 @@ static int song_au_origin(seq8_instance_t *inst, int t, int src, int c, uint32_t
         uint8_t row[AU_PARTS]; uint32_t pst[AU_PARTS], pln[AU_PARTS], poff[AU_PARTS];
         int n = 0;
         if (song_comp_window(sa, off, len, 0, row, pst, pln, poff, &n, AU_PARTS) < 0) return -1;
-        da->npart = (uint8_t)n; da->pspan = len;
+        da->pspan = len;
         for (int k = 0; k < AU_PARTS; k++) {
             da->prow[k] = k < n ? row[k] : 0; da->pst[k] = k < n ? pst[k] : 0;
             da->pln[k] = k < n ? pln[k] : 0; da->poff[k] = k < n ? poff[k] : 0;
         }
+        __atomic_store_n(&da->npart, (uint8_t)n, __ATOMIC_RELEASE);   /* the count last (au_save_state acquires it) */
         return 1;
     }
     if (!da->name[0] || !Ls || !span || src == c) return 1;
@@ -3456,12 +3457,14 @@ static int song_comb_apply(seq8_instance_t *inst) {
             au_clip_reset(inst, t, c);
             clip_init(&inst->tracks[t].clips[c]);
             au_clip_t *cl = au_slot(inst, t, c);
-            cl->npart = s->cnp[t];
             cl->pspan = b - a;
             for (int k = 0; k < s->cnp[t]; k++) {
                 cl->prow[k] = s->cprow[t][k]; cl->pst[k] = s->cpst[t][k];
                 cl->pln[k] = s->cpln[t][k]; cl->poff[k] = s->cpoff[t][k];
             }
+            /* the count last, released: the save worker reads it (acquire)
+             * and then the parts, so it never sees a half-written composite */
+            __atomic_store_n(&cl->npart, s->cnp[t], __ATOMIC_RELEASE);
         }
         song_rg_t r;
         memset(&r, 0, sizeof r);
