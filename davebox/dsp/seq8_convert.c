@@ -290,6 +290,7 @@ static int conv_kind(const char *v) {
 }
 static void set_param(void *instance, const char *key, const char *val);
 static void song_track_converting(seq8_instance_t *inst, int t);
+static void song_parts_sync(seq8_instance_t *inst);
 
 /* A clip slice by slice back to a fresh clip (clip_init), `cl->cap` steps
  * and every note slot cleared; *pos carries on from where the last block
@@ -835,6 +836,7 @@ static void convert_track_from_audio(seq8_instance_t *inst, int t) {
      * far past the ±4 a pitched track allows (found by review) */
     tr->tarp.octaves = (int8_t)clamp_i(tr->tarp.octaves, -4, 4);
     pfx_sync_from_clip(tr);
+    song_parts_sync(inst);                /* a combined region's composite went with its clips: its parts' rows go */
     inst->state_dirty = 1;
 }
 

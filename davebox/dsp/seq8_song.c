@@ -26,6 +26,98 @@ static void au_warp_carry(seq8_instance_t *inst, int t, int oldc, int c, int32_t
 static int song_au_origin(seq8_instance_t *inst, int t, int src, int c, uint32_t off, uint32_t len, uint32_t foff);
 static void song_uq_swap(seq8_instance_t *inst);
 static int  song_uq_count(const song_t *s);
+static void song_parts_sync(seq8_instance_t *inst);
+static void song_row_release(seq8_instance_t *inst, int t, int h);
+
+/* ---- composites: an Audio track's combined region --------------------------
+ *
+ * A combined region's clip on an Audio track is a COMPOSITE (au_clip_t
+ * npart): the regions it was made of stay what plays — each a PART, a hidden
+ * row of the track played from its own place — and between them silence. The
+ * song plays the part under the playhead as a region of its own (song_view),
+ * so each sounds exactly as its region did, its sample carried on where two
+ * parts meet; made longer the composite repeats its span, as any copy does;
+ * cut, each piece keeps only the parts in it (song_comp_window). */
+static const au_clip_t *song_comp(const seq8_instance_t *inst, int t, const song_rg_t *r) {
+    if (SONG_RG_LINKED(r) || r->row >= SONG_ROWS || inst->tracks[t].pad_mode != PAD_MODE_AUDIO) return NULL;
+    const au_clip_t *a = &inst->au_store[t][CLIP_HID0 + r->row];
+    return a->npart && a->pspan ? a : NULL;
+}
+/* What entry i of track t plays at step pos: the entry itself, or — a
+ * composite — its part there as a region of its own (start, length, offset,
+ * row). 0: silence, between two parts. */
+static int song_view(const seq8_instance_t *inst, int t, int i, uint32_t pos, song_rg_t *v) {
+    const song_rg_t *r = &inst->song.rg[t][i];
+    const au_clip_t *a = song_comp(inst, t, r);
+    *v = *r;
+    if (!a) return 1;
+    const uint32_t loc = (pos - r->start + r->off) % a->pspan;
+    for (int k = 0; k < a->npart; k++) {
+        if (loc < a->pst[k] || loc >= a->pst[k] + a->pln[k]) continue;
+        const uint32_t in = loc - a->pst[k], e = r->start + r->len;
+        v->start = pos - in;
+        v->len = (pos + (a->pln[k] - in) < e ? pos + (a->pln[k] - in) : e) - v->start;
+        v->off = a->poff[k]; v->row = a->prow[k]; v->loop = 1; v->lnk = 0;
+        return 1;
+    }
+    return 0;
+}
+/* Has the part under the playhead changed (entry i at pos) since track t was
+ * placed? Only a composite has parts. */
+static int song_part_moved(const seq8_instance_t *inst, int t, int i, uint32_t pos) {
+    const song_t *s = &inst->song;
+    if (i < 0 || i >= s->rg_n[t] || !song_comp(inst, t, &s->rg[t][i])) return 0;
+    song_rg_t v;
+    if (!song_view(inst, t, i, pos, &v)) return s->cur_row[t] != SONG_RG_GAP;
+    return s->cur_row[t] != v.row || s->cur_start[t] != v.start;
+}
+/* Composite a's parts over its window [o, o + L) of its loop, placed from
+ * `base` steps: appended to the part arrays (n of them, at most max). -1:
+ * more parts than that. */
+static int song_comp_window(const au_clip_t *a, uint32_t o, uint32_t L, uint32_t base, uint8_t *row,
+                            uint32_t *pst, uint32_t *pln, uint32_t *poff, int *n, int max) {
+    uint32_t x = o % a->pspan, done = 0;
+    while (done < L) {
+        int k = -1;
+        uint32_t nx = a->pspan, step;
+        for (int q = 0; q < a->npart && k < 0; q++) {
+            if (x >= a->pst[q] && x < a->pst[q] + a->pln[q]) k = q;
+            else if (a->pst[q] > x && a->pst[q] < nx) nx = a->pst[q];
+        }
+        if (k >= 0) {
+            step = a->pst[k] + a->pln[k] - x;
+            if (step > L - done) step = L - done;
+            if (*n >= max) return -1;
+            row[*n] = a->prow[k]; pst[*n] = base + done; pln[*n] = step; poff[*n] = a->poff[k] + (x - a->pst[k]);
+            (*n)++;
+        } else {
+            step = nx - x;                         /* silence to the next part (or the loop's end) */
+            if (step > L - done) step = L - done;
+        }
+        done += step;
+        x += step;
+        if (x >= a->pspan) x = 0;
+    }
+    return 0;
+}
+/* Every composite's parts, track by track, into song_t.prows; a row no
+ * composite names any more, and no region uses or edit holds, goes. Runs
+ * with every song change (song_changed). */
+static void song_parts_sync(seq8_instance_t *inst) {
+    song_t *s = &inst->song;
+    for (int t = 0; t < SONG_TRACKS; t++) {
+        uint64_t m = 0;
+        for (int i = 0; i < s->rg_n[t]; i++) {
+            const au_clip_t *a = song_comp(inst, t, &s->rg[t][i]);
+            for (int k = 0; a && k < a->npart; k++) m |= 1ull << (a->prow[k] & (SONG_ROWS - 1));
+        }
+        const uint64_t gone = s->prows[t] & ~m;
+        __atomic_store_n(&s->prows[t], m, __ATOMIC_RELAXED);
+        for (int h = 0; gone && h < SONG_ROWS; h++)
+            if (((gone >> h) & 1u) && !((song_track_rows(s, t) >> h) & 1u) && !((s->hold[t] >> h) & 1u))
+                song_row_release(inst, t, h);
+    }
+}
 
 static void follow_request_start(seq8_instance_t *inst, uint8_t kind);
 static void follow_request_stop(seq8_instance_t *inst);
@@ -95,6 +187,7 @@ static void song_sr_reconcile(song_t *s) {
 
 static void song_changed(seq8_instance_t *inst) {
     song_sr_reconcile(&inst->song);
+    song_parts_sync(inst);
     inst->song.rev++;
     inst->state_dirty = 1;
     rui_touch(inst);
@@ -158,6 +251,7 @@ static void song_dc_release(seq8_instance_t *inst, drum_clip_t *dc) {
 static void song_row_release(seq8_instance_t *inst, int t, int h) {
     const int c = CLIP_HID0 + h;
     seq8_track_t *tr = &inst->tracks[t];
+    if ((inst->song.prows[t] >> h) & 1u) return;   /* a composite's part: kept while one names it */
     const int keep = song_fill_forget(inst, t, h);   /* a pending copy into or out of it settles first */
     if (tr->active_clip == c) {
         song_carry_silence(inst, tr);
@@ -931,6 +1025,11 @@ static int song_job_run_all(seq8_instance_t *inst) {
 static void song_reset(seq8_instance_t *inst) {
     song_t *s = &inst->song;
     const uint32_t rev = s->rev;
+    for (int t = 0; t < SONG_TRACKS; t++) {        /* a composite's parts go with the song */
+        const uint64_t m = s->prows[t];
+        __atomic_store_n(&s->prows[t], 0, __ATOMIC_RELAXED);
+        for (int h = 0; h < SONG_ROWS; h++) if (((m >> h) & 1u) && hid_row_inited(inst, CLIP_HID0 + h)) song_row_release(inst, t, h);
+    }
     if (s->lnk_on) song_release_tracks(inst);  /* a track a link left on a Session clip goes back */
     s->job_tail = s->job_head;                 /* the queue goes: nothing is copied for a song that is gone */
     for (int t = 0; t < SONG_TRACKS; t++) {
@@ -1083,15 +1182,36 @@ static int song_same_place(const seq8_track_t *tr, int c, uint32_t x, uint32_t y
  * passes, or the second starts elsewhere in the clip, as a copied piece
  * may), it relaunches at the second's own phase, so playing through and
  * starting inside the second region always sound the same. */
+static int song_continues_part(const seq8_instance_t *inst, int t, int i);
 static int song_continues(const seq8_instance_t *inst, int t, int i) {
     const song_t *s = &inst->song;
     const int c = s->cur[t];
+    if (song_continues_part(inst, t, i)) return 1;
     if (i < 0 || c == SONG_RG_NONE || i != c + 1 || i >= s->rg_n[t]) return 0;
     const song_rg_t *a = &s->rg[t][c], *b = &s->rg[t][i];
     if (!(SONG_RG_LINKED(a) && SONG_RG_LINKED(b) && a->lnk == b->lnk && s->cur_lnk[t] == a->lnk
           && s->cur_start[t] == a->start && song_rg_end(a) == b->start)) return 0;
     return song_same_place(&inst->tracks[t], SONG_RG_SLOT(b), (a->off + a->len) * (uint32_t)TICKS_PER_STEP,
                            b->off * (uint32_t)TICKS_PER_STEP);
+}
+
+/* ...or a composite's part carrying straight on into the next piece of the
+ * same part (a combined region split inside one of its parts: both pieces
+ * name its row): the same row, end to start, at the same place in it — it
+ * plays on, as the part did before the cut. */
+static int song_continues_part(const seq8_instance_t *inst, int t, int i) {
+    const song_t *s = &inst->song;
+    if (i < 0 || i >= s->rg_n[t] || s->cur_lnk[t] || s->cur_row[t] >= SONG_ROWS || s->cur[t] == SONG_RG_NONE) return 0;
+    const song_rg_t *r = &s->rg[t][i];
+    if (!song_comp(inst, t, r) && !(s->cur[t] < s->rg_n[t] && song_comp(inst, t, &s->rg[t][s->cur[t]]))) return 0;
+    song_rg_t b;
+    const uint32_t pos = r->start;                  /* (only at its start: where the last piece ended) */
+    if (song_pos(inst) != pos || !song_view(inst, t, i, pos, &b) || b.row != s->cur_row[t] || b.start != pos) return 0;
+    if (s->cur[t] >= s->rg_n[t] || song_rg_end(&s->rg[t][s->cur[t]]) != pos) return 0;
+    song_rg_t a;
+    if (!song_view(inst, t, s->cur[t], pos - 1, &a) || a.row != b.row || a.start != s->cur_start[t]) return 0;
+    return song_same_place(&inst->tracks[t], CLIP_HID0 + b.row, (a.off + (pos - a.start)) * (uint32_t)TICKS_PER_STEP,
+                           b.off * (uint32_t)TICKS_PER_STEP);
 }
 
 /* An Audio track's sample, kept playing over a clip change: the launch
@@ -1118,6 +1238,18 @@ static int song_au_origin(seq8_instance_t *inst, int t, int src, int c, uint32_t
     const uint32_t stps = sc->ticks_per_step ? sc->ticks_per_step : TICKS_PER_STEP;
     const uint32_t Ls = (uint32_t)sc->length * stps, span = len * (uint32_t)TICKS_PER_STEP;
     uint32_t tps = 0;
+    if (sa->npart && sa->pspan && src != c) {
+        /* a composite: the parts its window holds, a composite of its own */
+        uint8_t row[AU_PARTS]; uint32_t pst[AU_PARTS], pln[AU_PARTS], poff[AU_PARTS];
+        int n = 0;
+        if (song_comp_window(sa, off, len, 0, row, pst, pln, poff, &n, AU_PARTS) < 0) return -1;
+        da->npart = (uint8_t)n; da->pspan = len;
+        for (int k = 0; k < AU_PARTS; k++) {
+            da->prow[k] = k < n ? row[k] : 0; da->pst[k] = k < n ? pst[k] : 0;
+            da->pln[k] = k < n ? pln[k] : 0; da->poff[k] = k < n ? poff[k] : 0;
+        }
+        return 1;
+    }
     if (!da->name[0] || !Ls || !span || src == c) return 1;
     for (int k = 5; k >= 0 && !tps; k--)
         if (span % TPS_VALUES[k] == 0 && span / TPS_VALUES[k] <= dc->cap) tps = TPS_VALUES[k];
@@ -1179,14 +1311,16 @@ static uint32_t song_au_len(const seq8_track_t *tr, int c);
 static double song_au_rest(seq8_instance_t *inst, int t) {
     const song_t *s = &inst->song;
     if (s->run != SONG_RUNNING || s->cur[t] == SONG_RG_NONE || s->cur[t] >= s->rg_n[t]) return -1.0;
-    const song_rg_t *r = &s->rg[t][s->cur[t]];
+    song_rg_t rv, nv;                            /* (a composite: its parts) */
+    if (!song_view(inst, t, s->cur[t], song_pos(inst), &rv)) return -1.0;
+    const song_rg_t *r = &rv;
     if (SONG_RG_LINKED(r)) return -1.0;
     {
         const uint32_t end = r->start + r->len;
         const uint32_t at = s->loop_set && s->loop_on && s->loop_b == end ? s->loop_a : end;
         const int i = song_rg_at(s, t, at);
-        if (i >= 0 && !SONG_RG_LINKED(&s->rg[t][i]) && s->rg[t][i].row == r->row) {
-            const song_rg_t *nx = &s->rg[t][i];
+        if (i >= 0 && song_view(inst, t, i, at, &nv) && !SONG_RG_LINKED(&nv) && nv.row == r->row) {
+            const song_rg_t *nx = &nv;
             const uint32_t nl = song_au_len(&inst->tracks[t], CLIP_HID0 + nx->row);
             if (!nl || ((uint64_t)(at - nx->start + nx->off) * TICKS_PER_STEP) % nl == 0) return -1.0;
         }
@@ -1307,6 +1441,20 @@ static void song_place_track(seq8_instance_t *inst, int t, uint32_t pos, int rin
         tr->next_early_mask    = 0;
         return;
     }
+    song_rg_t vv;
+    if (!song_view(inst, t, i, pos, &vv)) {
+        /* between a composite's parts: silence, as a gap */
+        s->cur_row[t] = SONG_RG_GAP;
+        s->cur_lnk[t] = 0;
+        s->cur_start[t] = 0;
+        tr->clip_playing       = 0;
+        tr->will_relaunch      = 0;
+        tr->queued_clip        = -1;
+        tr->pending_page_stop  = 0;
+        tr->step_dispatch_mask = 0;
+        tr->next_early_mask    = 0;
+        return;
+    }
     if (SONG_RG_LINKED(&s->rg[t][i])) {
         /* a link plays the Session clip itself, looping to fill the region,
          * its phase counted from the region's start (Iter, direction and
@@ -1321,7 +1469,7 @@ static void song_place_track(seq8_instance_t *inst, int t, uint32_t pos, int rin
         return;
     }
     {
-        const song_rg_t *r = &s->rg[t][i];
+        const song_rg_t *r = &vv;                  /* (a composite: its part there) */
         const int c = CLIP_HID0 + r->row;
         const uint32_t el = (r->off + (pos - r->start)) * (uint32_t)TICKS_PER_STEP;
         s->cur_row[t] = r->row;
@@ -1382,6 +1530,18 @@ static void song_recur(seq8_instance_t *inst) {
     for (int t = 0; t < SONG_TRACKS; t++) {
         int found = -1;
         if (s->cur[t] == SONG_RG_NONE) continue;
+        for (int i = 0; i < s->rg_n[t] && found < 0; i++) {
+            /* a composite by the part it was playing (or its silence) */
+            const song_rg_t *r = &s->rg[t][i];
+            song_rg_t v;
+            if (s->cur_lnk[t] || !song_comp(inst, t, r) || pos < r->start || pos >= song_rg_end(r)) continue;
+            const int on = song_view(inst, t, i, pos, &v);
+            if (on ? (v.row == s->cur_row[t] && v.start == s->cur_start[t]) : s->cur_row[t] == SONG_RG_GAP) {
+                s->cur[t] = (uint8_t)i;
+                found = -2;
+            }
+        }
+        if (found == -2) continue;
         for (int i = 0; i < s->rg_n[t]; i++) {
             /* a copy is known by its row, a link by its slot (with its start:
              * one slot may be linked by many regions) */
@@ -1505,7 +1665,7 @@ static void song_tick(seq8_instance_t *inst) {
             for (int t = 0; t < NUM_TRACKS; t++) {
                 const int i = song_rg_at(s, t, pos);
                 if ((s->off >> t) & 1u) continue;
-                if ((i < 0 ? SONG_RG_NONE : (uint8_t)i) != s->cur[t] || ((s->replace >> t) & 1u)) {
+                if ((i < 0 ? SONG_RG_NONE : (uint8_t)i) != s->cur[t] || ((s->replace >> t) & 1u) || song_part_moved(inst, t, i, pos)) {
                     if (song_continues(inst, t, i)) {     /* the same clip plays on: no relaunch */
                         s->cur[t] = (uint8_t)i;
                         s->cur_start[t] = s->rg[t][i].start;
@@ -2082,9 +2242,12 @@ static void song_uq_relaunch(seq8_instance_t *inst, int t, int same_content) {
     const uint32_t pos = song_pos(inst);
     const int i = song_rg_at(s, t, pos);
     if (i < 0 || SONG_RG_LINKED(&s->rg[t][i])) return;
-    const song_rg_t *r = &s->rg[t][i];
+    song_rg_t rv;
+    if (!song_view(inst, t, i, pos, &rv)) { s->cur[t] = SONG_RG_NONE; s->replace |= (uint8_t)(1u << t); return; }
+    const song_rg_t *r = &rv;                    /* (a composite: its part there) */
     if (!s->cur_lnk[t] && s->cur_row[t] == r->row && s->cur_start[t] == r->start && tr->active_clip == CLIP_HID0 + r->row) {
         s->cur[t] = (uint8_t)i;
+        s->replace &= (uint8_t)~(1u << t);       /* (it plays on: an entry replaced around it is not a new place) */
         return;
     }
     const int c = CLIP_HID0 + r->row;
@@ -2288,7 +2451,7 @@ static int song_uq_xplan(const seq8_instance_t *inst, int k, uint32_t a, uint32_
     for (int t = 0; t < SONG_TRACKS; t++) {
         if (!((w->tracks >> t) & 1u)) continue;
         const song_rg_t *r = &s->rg[t][song_rg_of(s, t, w->id)];
-        if (a > S && song_uq_unrolls(inst, t, CLIP_HID0 + r->row, r->off, a - S, r->loop)) m1 |= (uint8_t)(1u << t);
+        if (a > S && (song_uq_unrolls(inst, t, CLIP_HID0 + r->row, r->off, a - S, r->loop) || song_comp(inst, t, r))) m1 |= (uint8_t)(1u << t);
     }
     const int h2 = song_shared_row(inst, w->tracks, 0, also);
     const int h1 = m1 ? song_shared_row(inst, m1, 0, also | (h2 >= 0 ? 1ull << h2 : 0)) : SONG_RG_NONE;
@@ -2298,7 +2461,7 @@ static int song_uq_xplan(const seq8_instance_t *inst, int k, uint32_t a, uint32_
         const song_rg_t *r = &s->rg[t][song_rg_of(s, t, w->id)];
         const int src = CLIP_HID0 + r->row;
         const uint32_t o2 = r->off + (b - S);
-        if ((m1 >> t) & 1u) p[(*n)++] = song_uq_p(t, src, S, a - S, r->off, r->loop, h1, 2, SONG_UQR_FIRST);
+        if ((m1 >> t) & 1u) p[(*n)++] = song_uq_p(t, src, S, a - S, r->off, r->loop, h1, song_comp(inst, t, r) ? 1 : 2, SONG_UQR_FIRST);
         p[(*n)++] = song_uq_p(t, src, b, E - b, o2, r->loop, h2,
                               song_uq_unrolls(inst, t, src, o2, E - b, r->loop) ? 2 : 1, SONG_UQR_SECOND);
     }
@@ -2537,6 +2700,16 @@ static void song_uq_swap(seq8_instance_t *inst) {
         err = song_uq_apply(inst);
         s->wide = 0;
     }
+    if (q->op == SONG_UQ_COMBINE)
+        for (int t = 0; t < SONG_TRACKS; t++) {
+            for (int k = 0; k < s->cnp[t]; k++) {
+                const int h = s->cprow[t][k];
+                if (!s->cbuilt[t][k] || !((s->hold[t] >> h) & 1u)) continue;   /* (applied: no longer held) */
+                s->hold[t] &= ~(1ull << h);
+                if (!((song_track_rows(s, t) >> h) & 1u)) song_row_release(inst, t, h);
+            }
+            s->cnp[t] = 0;
+        }
     for (int t = 0; t < SONG_TRACKS; t++) {
         const uint8_t rows[4] = { q->row[t], q->row1[t], q->stage[t], q->row2[t] };
         if (!((q->want >> t) & 1u)) continue;
@@ -2607,7 +2780,7 @@ static void song_uq_split(seq8_instance_t *inst, uint32_t pos) {
         if (!((w.tracks >> t) & 1u)) continue;
         const song_rg_t *r = &s->rg[t][song_rg_of(s, t, w.id)];
         if (SONG_RG_LINKED(r)) { if (song_uq_unrolls(inst, t, SONG_RG_SLOT(r), r->off, w.len, 1)) mst |= (uint8_t)(1u << t); }
-        else if (song_uq_unrolls(inst, t, CLIP_HID0 + r->row, r->off, w.len, r->loop)) m1 |= (uint8_t)(1u << t);
+        else if (song_uq_unrolls(inst, t, CLIP_HID0 + r->row, r->off, w.len, r->loop) || song_comp(inst, t, r)) m1 |= (uint8_t)(1u << t);
     }
     const int h2 = song_shared_row(inst, w.tracks, 0, 0);
     const int h1 = m1 ? song_shared_row(inst, m1, 0, h2 >= 0 ? 1ull << h2 : 0) : SONG_RG_NONE;
@@ -2627,8 +2800,9 @@ static void song_uq_split(seq8_instance_t *inst, uint32_t pos) {
                 p[n++].foff = r->off;
             }
         } else if ((m1 >> t) & 1u) {
-            p[n++] = song_uq_p(t, CLIP_HID0 + r->row, cut, end - cut, r->off + d, r->loop, h2, 2, SONG_UQR_MAIN);
-            p[n++] = song_uq_p(t, CLIP_HID0 + r->row, w.start, d, r->off, r->loop, h1, 2, SONG_UQR_FIRST);
+            const int md = song_comp(inst, t, r) ? 1 : 2;   /* (a composite: copied, its window) */
+            p[n++] = song_uq_p(t, CLIP_HID0 + r->row, cut, end - cut, r->off + d, r->loop, h2, md, SONG_UQR_MAIN);
+            p[n++] = song_uq_p(t, CLIP_HID0 + r->row, w.start, d, r->off, r->loop, h1, md, SONG_UQR_FIRST);
         } else
             p[n++] = song_uq_p(t, CLIP_HID0 + r->row, cut, end - cut, r->off + d, r->loop, h2, 1, SONG_UQR_MAIN);
     }
@@ -2794,13 +2968,53 @@ static void song_combine(seq8_instance_t *inst, uint32_t pa, uint32_t pb) {
     if (h < 0 || h2 < 0) { song_refuse(s, SONG_JOB_NOROW); return; }
     int n = 0;
     size_t cost = 0;
+    /* an Audio track: a COMPOSITE, its parts the regions in the range as they
+     * play — a unique one's row named as it is, a linked one copied (its
+     * span, from its Session clip: never written) into a row of its own */
+    uint8_t cnp[SONG_TRACKS] = { 0 }, cprow[SONG_TRACKS][AU_PARTS], cbuilt[SONG_TRACKS][AU_PARTS];
+    uint32_t cpst[SONG_TRACKS][AU_PARTS], cpln[SONG_TRACKS][AU_PARTS], cpoff[SONG_TRACKS][AU_PARTS];
+    song_uq_plan_t pp[AU_PARTS * 2];
+    int npp = 0;
     for (int t = 0; t < SONG_TRACKS; t++) {
         if (!((mask >> t) & 1u)) continue;
-        if (inst->tracks[t].pad_mode == PAD_MODE_AUDIO) { song_refuse(s, SONG_JOB_AUDIO); return; }
-        n++;
-        cost += song_comb_cost(inst, t, a, b);
+        if (inst->tracks[t].pad_mode != PAD_MODE_AUDIO) {
+            n++;
+            cost += song_comb_cost(inst, t, a, b);
+            continue;
+        }
+        int np = 0;
+        uint64_t taken = (1ull << h) | (1ull << h2);
+        for (int i = 0; i < s->rg_n[t]; i++) {
+            const song_rg_t *r = &s->rg[t][i];
+            if (song_rg_end(r) <= a || r->start >= b) continue;
+            const au_clip_t *ca = song_comp(inst, t, r);
+            if (ca) {
+                int got = np;
+                if (song_comp_window(ca, r->off, r->len, r->start - a, cprow[t], cpst[t], cpln[t], cpoff[t], &got, AU_PARTS) < 0) {
+                    song_refuse(s, SONG_JOB_PARTS); return;
+                }
+                for (int k = np; k < got; k++) cbuilt[t][k] = 0;
+                np = got;
+                continue;
+            }
+            if (np >= AU_PARTS || npp >= AU_PARTS * 2) { song_refuse(s, SONG_JOB_PARTS); return; }
+            cpst[t][np] = r->start - a; cpln[t][np] = r->len; cbuilt[t][np] = 0;
+            if (SONG_RG_LINKED(r)) {
+                const int rr = song_shared_row(inst, (uint8_t)(1u << t), 0, taken);
+                if (rr < 0) { song_refuse(s, SONG_JOB_NOROW); return; }
+                taken |= 1ull << rr;
+                pp[npp] = song_uq_p(t, SONG_RG_SLOT(r), r->start, r->len, r->off, 1, rr, 0, 0xFF);
+                pp[npp++].foff = r->off;
+                cprow[t][np] = (uint8_t)rr; cpoff[t][np] = 0; cbuilt[t][np] = 1;
+            } else {
+                cprow[t][np] = r->row; cpoff[t][np] = r->off;
+            }
+            np++;
+        }
+        cnp[t] = (uint8_t)np;
     }
-    if (n + 1 > song_queue_room(s)) { song_refuse(s, SONG_JOB_QUEUE); return; }
+    if (n + npp + 1 > song_queue_room(s)) { song_refuse(s, SONG_JOB_QUEUE); return; }
+    for (int x = 0; x < npp; x++) cost += song_uq_cost(inst, pp[x].t, pp[x].src, pp[x].len, song_uq_plan_unrolls(inst, &pp[x]));
     if (!song_affords(inst, cost)) { song_refuse(s, SONG_JOB_FULL); return; }
     {
         song_sr_t w;
@@ -2810,8 +3024,37 @@ static void song_combine(seq8_instance_t *inst, uint32_t pa, uint32_t pb) {
     }
     s->uq.csig = sig;
     s->uq.ccolor = s->sr[ka].color;                 /* the held anchor's; 0: the unique default */
+    memcpy(s->cnp, cnp, sizeof cnp);
+    for (int t = 0; t < SONG_TRACKS; t++)
+        for (int k = 0; k < cnp[t]; k++) {
+            s->cprow[t][k] = cprow[t][k]; s->cbuilt[t][k] = cbuilt[t][k];
+            s->cpst[t][k] = cpst[t][k]; s->cpln[t][k] = cpln[t][k]; s->cpoff[t][k] = cpoff[t][k];
+        }
+    for (int x = 0; x < npp; x++) {
+        /* a linked Audio region's copy: built as Make unique builds one (its
+         * row held; its part of no row bookkeeping but its own) */
+        const song_uq_plan_t *q = &pp[x];
+        song_job_t *j = &s->job[s->job_head % SONG_JOBS];
+        const int un = song_uq_plan_unrolls(inst, q);
+        memset(j, 0, sizeof *j);
+        j->t = q->t; j->kind = SONG_JOB_UQB; j->src = q->src;
+        j->start = q->start; j->len = q->len; j->off = q->off;
+        j->row = q->row; j->loop = (uint8_t)!un; j->eloop = q->eloop; j->role = 0xFF; j->foff = q->foff;
+        j->quiet = 1;
+        j->cost = (uint32_t)song_uq_cost(inst, q->t, q->src, q->len, un);
+        s->promised += j->cost;
+        s->hold[q->t] |= 1ull << q->row;
+        s->uq.need[q->t]++;
+        s->job_head++;
+    }
     for (int t = 0; t < SONG_TRACKS; t++) {
         if (!((mask >> t) & 1u)) continue;
+        if (inst->tracks[t].pad_mode == PAD_MODE_AUDIO) {
+            s->hold[t] |= 1ull << h;                 /* its composite's row */
+            s->uq.want |= (uint8_t)(1u << t);
+            s->uq.row[t] = (uint8_t)h;
+            continue;
+        }
         song_job_t *j = &s->job[s->job_head % SONG_JOBS];
         memset(j, 0, sizeof *j);
         j->t = (uint8_t)t; j->kind = SONG_JOB_FLATTEN; j->fcomb = 1;
@@ -2911,16 +3154,38 @@ static int song_comb_apply(seq8_instance_t *inst) {
     song_sr_put(s, &w);
     for (int t = 0; t < SONG_TRACKS; t++) {
         if (!((q->want >> t) & 1u)) continue;
+        if (inst->tracks[t].pad_mode == PAD_MODE_AUDIO) {
+            /* the composite, into its row (no sample: its parts play) */
+            const int c = CLIP_HID0 + q->row[t];
+            hid_row_ensure(inst, q->row[t]);
+            au_clip_reset(inst, t, c);
+            clip_init(&inst->tracks[t].clips[c]);
+            au_clip_t *cl = au_slot(inst, t, c);
+            cl->npart = s->cnp[t];
+            cl->pspan = b - a;
+            for (int k = 0; k < s->cnp[t]; k++) {
+                cl->prow[k] = s->cprow[t][k]; cl->pst[k] = s->cpst[t][k];
+                cl->pln[k] = s->cpln[t][k]; cl->poff[k] = s->cpoff[t][k];
+                s->hold[t] &= ~(1ull << s->cprow[t][k]);   /* (its built parts: named now) */
+            }
+        }
         song_rg_t r;
         memset(&r, 0, sizeof r);
         r.start = a; r.len = b - a; r.off = 0;
         r.row = q->row[t]; r.loop = 1; r.id = w.id;
         song_rg_insert(s, t, &r);
     }
+    song_parts_sync(inst);                           /* (the old rows a composite names stay) */
     if (s->run == SONG_RUNNING && !s->enter) {
         const uint32_t pos = song_pos(inst);
         if (pos >= a && pos < b)
-            for (int t = 0; t < SONG_TRACKS; t++) if ((q->want >> t) & 1u) song_comb_relaunch(inst, t);
+            for (int t = 0; t < SONG_TRACKS; t++) {
+                if (!((q->want >> t) & 1u) || ((s->off >> t) & 1u)) continue;
+                /* an Audio track: the part under the playhead holds what it was
+                 * playing, so its sample carries on (song_uq_relaunch) */
+                if (inst->tracks[t].pad_mode == PAD_MODE_AUDIO) song_uq_relaunch(inst, t, 1);
+                else song_comb_relaunch(inst, t);
+            }
     }
     /* the rows the old regions played go, once nothing plays them */
     for (int t = 0; t < SONG_TRACKS; t++)
@@ -3739,6 +4004,16 @@ static void song_serialize(const seq8_instance_t *inst, FILE *fp) {
             fputc('"', fp);
         }
     }
+    {   /* the rows composites name as parts (only when there are any) */
+        uint64_t pm[SONG_TRACKS];
+        int any = 0;
+        for (int t = 0; t < SONG_TRACKS; t++) any |= (pm[t] = __atomic_load_n(&s->prows[t], __ATOMIC_RELAXED)) != 0;
+        if (any) {
+            fputs(",\"sgp\":\"", fp);
+            for (int t = 0; t < SONG_TRACKS; t++) fprintf(fp, "%s%llu", t ? "." : "", (unsigned long long)pm[t]);
+            fputc('"', fp);
+        }
+    }
     {
         int last = -1;
         for (int r = 0; r < SONG_SCENES; r++) if (s->scene_bars[r]) last = r;
@@ -3841,6 +4116,19 @@ static void song_parse(seq8_instance_t *inst, const char *buf) {
             if (*p == ';') p++;
         }
     }
+    if (json_str_value(buf, "sgp", &p)) {
+        /* a composite's parts: their rows in use (and loaded) before the
+         * clips are read; song_parts_sync settles them once the song changes */
+        for (int t = 0; t < SONG_TRACKS && *p && *p != '"'; t++) {
+            char *e;
+            const unsigned long long m = strtoull(p, &e, 10);
+            if (e == p) break;
+            p = e;
+            s->prows[t] = (uint64_t)m;
+            for (int h = 0; h < SONG_ROWS; h++) if ((m >> h) & 1u) hid_row_ensure(inst, h);
+            if (*p == '.') p++;
+        }
+    }
     song_sr_reconcile(s);                            /* entries and regions agree, or part */
     if (json_str_value(buf, "scb", &p)) {
         for (int r = 0; r < SONG_SCENES && *p && *p != '"'; r++) {
@@ -3895,6 +4183,7 @@ static int song_edge(const seq8_instance_t *inst, int t) {
     if (s->loop_set && s->loop_on && next >= s->loop_b && next - 1 < s->loop_b) return 1;
     {
         const int i = song_rg_at(s, t, next);
-        return ((i < 0 ? SONG_RG_NONE : (uint8_t)i) != s->cur[t] || ((s->replace >> t) & 1u)) && !song_continues(inst, t, i);
+        return (((i < 0 ? SONG_RG_NONE : (uint8_t)i) != s->cur[t] || ((s->replace >> t) & 1u)) && !song_continues(inst, t, i))
+               || song_part_moved(inst, t, i, next);
     }
 }

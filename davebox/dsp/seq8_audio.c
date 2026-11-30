@@ -3749,6 +3749,16 @@ static void au_save_state(void *vinst, FILE *fp) {
                 fprintf(fp, ",\"t%d_ain\":\"len=%d ovr=%d\"", t, ai->in_len, ai->in_ovr);
             FOR_LIVE_CLIPS(inst, c) {
                 const au_clip_t *cl = au_slot(inst, t, c);
+                {   /* a combined song region's composite: its parts (bounded: read once) */
+                    const int np = __atomic_load_n(&cl->npart, __ATOMIC_RELAXED);
+                    if (np > 0 && np <= AU_PARTS) {
+                        fprintf(fp, ",\"t%dc%d_aup\":\"ps=%u", t, c, (unsigned)cl->pspan);
+                        for (l = 0; l < np; l++)
+                            fprintf(fp, " a%d=%u b%d=%u", l, (unsigned)(cl->pst[l] + 65536u * (cl->prow[l] & 63u)),
+                                    l, (unsigned)((cl->pln[l] & 0xFFFFu) + 65536u * (cl->poff[l] & 0x7FFFu)));
+                        fputc('"', fp);
+                    }
+                }
                 if (au_clip_default(cl)) continue;
                 fprintf(fp, ",\"t%dc%d_aud\":\"rs=%u p=%d dt=%d g=%d dr=%d nu=%d sh=0 sy=%d bpm=%u", t, c,
                         (unsigned)cl->rstart, cl->pitch, cl->detune, cl->gain_db, cl->dir, cl->nudge_ms,
@@ -3914,6 +3924,24 @@ static void au_load_state(void *vinst, const char *buf) {
             FOR_LIVE_CLIPS(inst, c) {
                 au_clip_t *cl = au_slot(inst, t, c);
                 long sy;
+                snprintf(key, sizeof key, "t%dc%d_aup", t, c);
+                if (json_str_value(buf, key, &p)) {          /* a composite: its parts */
+                    n = au_read_kv(&p, kv);
+                    cl->pspan = (uint32_t)clamp_i((int)au_kv(kv, n, "ps", 0), 0, SONG_MAX_STEPS);
+                    cl->npart = 0;
+                    for (l = 0; cl->pspan && l < AU_PARTS; l++) {
+                        char ka[8], kb[8];
+                        snprintf(ka, sizeof ka, "a%d", l); snprintf(kb, sizeof kb, "b%d", l);
+                        const long va = au_kv(kv, n, ka, -1), vb = au_kv(kv, n, kb, -1);
+                        if (va < 0 || vb < 0) break;
+                        const uint32_t pst = (uint32_t)(va & 0xFFFF), pln = (uint32_t)(vb & 0xFFFF);
+                        if (!pln || pst + pln > cl->pspan || (cl->npart && pst < cl->pst[cl->npart - 1] + cl->pln[cl->npart - 1])) break;
+                        cl->prow[l] = (uint8_t)((va >> 16) & 63);
+                        cl->pst[l] = pst; cl->pln[l] = pln; cl->poff[l] = (uint32_t)((vb >> 16) & 0x7FFF);
+                        cl->npart = (uint8_t)(l + 1);
+                    }
+                    if (!cl->npart) cl->pspan = 0;
+                }
                 snprintf(key, sizeof key, "t%dc%d_aud", t, c);
                 if (!json_str_value(buf, key, &p)) continue;
                 n = au_read_kv(&p, kv);

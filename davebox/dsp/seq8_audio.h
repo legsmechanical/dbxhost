@@ -23,6 +23,7 @@
 
 #define AU_MAX_SLICES      128
 #define AU_SEGS            8            /* a song copy's runs of its source's time (au_clip_t sat / slen) */
+#define AU_PARTS           16           /* a combined song region's parts on an Audio track (au_clip_t npart) */
 #define AU_SLC             NUM_CLIPS    /* au_store's extra column: a Slicer track's sample + chops */
 #define AU_NOTE_BASE       0            /* chop k is note k */
 #define AU_PIN_FULL        32           /* a streamed clip's first 32 chops pin two chunks each end, the rest
@@ -200,6 +201,18 @@ typedef struct {
     uint32_t     olen, ols, fbase;
     uint8_t      nseg;
     uint32_t     osat[AU_SEGS], osln[AU_SEGS];
+    /* A COMBINED song region's clip on an Audio track (a COMPOSITE): no sample
+     * of its own, but `npart` parts over its span of `pspan` steps, each
+     * `pln` steps from step `pst` playing hidden row `prow` of the track
+     * (an Audio copy, its own span) from `poff` steps into it; between parts,
+     * silence. The song plays each part as a region of its own
+     * (song_view), so a part sounds as the region it came from did, and the
+     * composite, made longer, repeats its span as any copy does. Its parts'
+     * rows are the song's (song_t.prows), shared by every composite that
+     * names them. Saved as t<t>c<c>_aup. */
+    uint8_t      npart;
+    uint8_t      prow[AU_PARTS];
+    uint32_t     pspan, pst[AU_PARTS], pln[AU_PARTS], poff[AU_PARTS];
     uint8_t      jmpq;               /* retired (jump quantize): as `jump` */
     uint8_t      sync;               /* Loop: AU_SYNC_* */
     uint16_t     bpm10;              /* the sample's own Tempo x10 (AU_BPM10_*); 0 = not known yet (guessed when it loads) */

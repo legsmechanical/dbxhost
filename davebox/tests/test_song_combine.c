@@ -16,7 +16,7 @@
  *   5. made longer, the combined region repeats only its span.
  *   6. refusals, nothing changed and no row left held: a Program that
  *      differs (PROGRAM), the Conductor's responses (COND), REMIX on (REMIX),
- *      33 drum notes (LANES), an Audio track (AUDIO), one region, a gap, the range changed while the copies
+ *      33 drum notes (LANES), one region, a gap, the range changed while the copies
  *      were built (MOVED), 64 unique regions (UFULL), no two rows free on a
  *      track (NOROW) — with two free, combining two unique regions is allowed
  *      (the count goes down).
@@ -368,9 +368,6 @@ int main(void) {
         I->tracks[1].clips[1].pfx_params.rmx_on = 1;
         HX_ASSERT(combine(h, 0, 32) == SONG_JOB_REMIX && s->sr_n == n0 && !held(I), "REMIX on: REMIX");
         I->tracks[1].clips[1].pfx_params.rmx_on = 0;
-        I->tracks[2].pad_mode = PAD_MODE_AUDIO;
-        HX_ASSERT(combine(h, 0, 32) == SONG_JOB_AUDIO && s->sr_n == n0 && !held(I) && !s->uq.op, "an Audio track: AUDIO");
-        I->tracks[2].pad_mode = PAD_MODE_MELODIC_SCALE;
         hx_destroy(h);
     }
     {

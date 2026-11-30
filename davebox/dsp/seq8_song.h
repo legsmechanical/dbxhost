@@ -24,6 +24,8 @@
 #define SONG_PA_TICK        12     /* a song lane point's unit, in master ticks (half a step) */
 #define SONG_JOBS           128    /* region copies waiting for the audio thread (power of 2 under 256: u8 indices) */
 #define SONG_RG_NONE        0xFF
+#define AU_PARTS            16     /* (= seq8_audio.h's: song_t holds a Combine's parts before the audio header) */
+#define SONG_RG_GAP         0xFE   /* song_t.cur_row: between a composite's parts (silence) */
 
 /* A track's region. Two kinds, told apart by `lnk`:
  *   a COPY (lnk 0): plays its own hidden row, CLIP_HID0 + row, which the job
@@ -335,6 +337,17 @@ typedef struct {
     uint32_t       job_seq;                       /* bumped when one ends, either way */
     uint8_t        rec_err;                       /* kept for the UI's song_ms readback */
     uint32_t       rec_seq;
+    /* saved ("sgp"): each track's hidden rows a COMPOSITE names as a part (an
+     * Audio track's combined region, au_clip_t npart) — in use as any
+     * region's row is, kept while any composite of the track names them
+     * (song_parts_sync lets the rest go) */
+    uint64_t       prows[SONG_TRACKS];
+    /* a Combine's Audio tracks: each one's parts, as the composite will hold
+     * them (a part from a linked region: a copy built into row prow) */
+    uint8_t        cnp[SONG_TRACKS];
+    uint8_t        cprow[SONG_TRACKS][AU_PARTS];
+    uint8_t        cbuilt[SONG_TRACKS][AU_PARTS];  /* that row is a copy this Combine built (let go if it fails) */
+    uint32_t       cpst[SONG_TRACKS][AU_PARTS], cpln[SONG_TRACKS][AU_PARTS], cpoff[SONG_TRACKS][AU_PARTS];
 } song_t;
 
 enum { SONG_JOB_OK = 0, SONG_JOB_FULL, SONG_JOB_ROWS, SONG_JOB_QUEUE, SONG_JOB_EMPTY,
@@ -351,13 +364,15 @@ enum { SONG_JOB_OK = 0, SONG_JOB_FULL, SONG_JOB_ROWS, SONG_JOB_QUEUE, SONG_JOB_E
        SONG_JOB_COND,                      /* the Conductor's regions respond differently */
        SONG_JOB_REMIX,                     /* a Slicer clip with REMIX on (not written in yet) */
        SONG_JOB_LANES,                     /* more drum notes than a drum clip has lanes */
-       SONG_JOB_AUDIO };                   /* an Audio track in the range */
+       SONG_JOB_AUDIO,                     /* (retired: an Audio track combines into a composite) */
+       SONG_JOB_PARTS };                   /* an Audio track's combined region: more than AU_PARTS parts */
 
 /* The hidden rows any track's regions use, one bit per row. */
 static inline uint64_t song_hid_mask(const song_t *s) {
     uint64_t m = 0;
     /* read once and bounded: the save worker calls this against a live song */
     for (int t = 0; t < SONG_TRACKS; t++) {
+        m |= __atomic_load_n(&s->prows[t], __ATOMIC_RELAXED);   /* (a composite's parts) */
         const int n = __atomic_load_n(&s->rg_n[t], __ATOMIC_RELAXED);
         for (int i = 0; i < n && i < SONG_ROWS; i++)
             if (!SONG_RG_LINKED(&s->rg[t][i])) m |= 1ull << (s->rg[t][i].row & (SONG_ROWS - 1));
@@ -367,7 +382,7 @@ static inline uint64_t song_hid_mask(const song_t *s) {
 
 /* The rows track t's regions use (a link uses none). */
 static inline uint64_t song_track_rows(const song_t *s, int t) {
-    uint64_t m = 0;
+    uint64_t m = s->prows[t];                      /* (a composite's parts) */
     for (int i = 0; i < s->rg_n[t] && i < SONG_ROWS; i++)
         if (!SONG_RG_LINKED(&s->rg[t][i])) m |= 1ull << (s->rg[t][i].row & (SONG_ROWS - 1));
     return m;

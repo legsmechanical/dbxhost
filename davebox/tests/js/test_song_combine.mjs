@@ -174,7 +174,7 @@ step('⭐ letting go of the anchor while the second is held: it ends; the second
 
 step('⭐⭐ a refusal says why: CAN NOT COMBINE and the reason; the song read again', () => {
     for (const [err, why] of [[12, 'PROGRAMS DIFFER'], [13, 'CONDUCTOR DIFFERS'], [14, 'REMIX IS ON'],
-                              [15, 'TOO MANY DRUM NOTES'], [16, 'AUDIO TRACK'], [11, 'NO ROOM FOR A COPY'], [9, 'REGION CHANGED']]) {
+                              [15, 'TOO MANY DRUM NOTES'], [17, 'TOO MANY PARTS'], [11, 'NO ROOM FOR A COPY'], [9, 'REGION CHANGED']]) {
         refuse.push(err);
         stepDown(0); stepDown(4); tick(HOLD); click(); stepUp(4); stepUp(0);
         tick(6);
