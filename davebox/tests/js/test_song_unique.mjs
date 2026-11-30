@@ -464,6 +464,24 @@ step('⭐⭐ conversion waits: one per track with its own timeout, given back wh
     delete rig.dsp.t6_convert_undo;
 });
 
+step('⭐⭐ a press it took goes with its release: held through the end, let go after, nothing happens', () => {
+    reset();
+    startUnique();
+    stepUp(1);
+    /* pressed while it runs, held past its end */
+    stepDown(8); note(68, 100); cc(DELETE_B, 127); cc(COPY, 127); cc(SHIFT, 127); cc(JOG, 127);
+    defer = false; answer(); tick(8);
+    assert(popup() === 'MADE UNIQUE|U1', 'setup: finished ' + popup());
+    S.actionPopupLines = [];
+    const sr0 = srText();
+    stepUp(8); note(68, 0); cc(DELETE_B, 0); cc(COPY, 0); cc(SHIFT, 0); cc(JOG, 0);
+    tick(8);
+    assert(!keys().length, 'a release of a press it took wrote: ' + JSON.stringify(take()));
+    assert(srText() === sr0 && !S.songHeld && !S.songDlg && !S.copySrc && !S.shiftHeld, 'a release of a press it took did something: ' + srText());
+    assert(popup() === '', 'a release of a press it took said something: ' + popup());
+    reset();
+});
+
 finish('test_song_unique');
 }
 main();
