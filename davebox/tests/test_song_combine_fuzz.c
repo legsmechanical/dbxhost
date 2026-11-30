@@ -51,7 +51,43 @@ static int tie(const ev_t *x, const ev_t *y) {
     const double ds = ((double)x->blk - (double)y->blk) * 128.0;
     return (ds < 0 ? -ds : ds) < spt + 128.0;
 }
+/* FUZZAUDIBLE (a measure, not a suite rule): compare what a synth would
+ * SOUND. Each play becomes notes per pitch: an on starts one (ending one
+ * still sounding: a re-attack), an off ends the sounding one, an off with
+ * nothing sounding is silent. Notes match on pitch and velocity, start and
+ * end each within a tick. */
+typedef struct { uint32_t s, e; uint8_t p, v, used; } an_t;
+static int an_build(const ev_t *E, int n, an_t *N) {
+    static int open_[128]; int nn = 0;
+    for (int k = 0; k < 128; k++) open_[k] = -1;
+    for (int i = 0; i < n; i++) {
+        const ev_t *x = &E[i];
+        if (x->kind == 0) {
+            if (open_[x->a] >= 0) N[open_[x->a]].e = x->tick;
+            N[nn] = (an_t){ x->tick, 0xFFFFFFFFu, x->a, x->b, 0 }; open_[x->a] = nn++;
+        } else if (x->kind == 3 && open_[x->a] >= 0) { N[open_[x->a]].e = x->tick; open_[x->a] = -1; }
+    }
+    return nn;
+}
+static uint32_t ad(uint32_t a, uint32_t b) { return a > b ? a - b : b - a; }
+static int cmp_audible(int verbose) {
+    static ev_t A[EV_MAX], B[EV_MAX]; static an_t NA[EV_MAX], NB[EV_MAX]; int an = 0, bn = 0, bad = 0;
+    for (int i = 0; i < g_an; i++) if (g_a[i].kind == 0 || g_a[i].kind == 3) A[an++] = g_a[i];
+    for (int i = 0; i < g_bn; i++) if (g_b[i].kind == 0 || g_b[i].kind == 3) B[bn++] = g_b[i];
+    qsort(A, an, sizeof *A, evcmp); qsort(B, bn, sizeof *B, evcmp);
+    const int na = an_build(A, an, NA), nb = an_build(B, bn, NB);
+    for (int i = 0; i < na; i++) {
+        int k = -1;
+        for (int j = 0; j < nb && k < 0; j++)
+            if (!NB[j].used && NB[j].p == NA[i].p && NB[j].v == NA[i].v && ad(NB[j].s, NA[i].s) <= 1 && ad(NB[j].e, NA[i].e) <= 1) k = j;
+        if (k >= 0) { NB[k].used = 1; NA[i].used = 1; }
+    }
+    for (int i = 0; i < na; i++) if (!NA[i].used) { bad++; if (verbose && bad <= 20) printf("    heard only before: %u v%u %u..%u\n", NA[i].p, NA[i].v, NA[i].s, NA[i].e); }
+    for (int j = 0; j < nb; j++) if (!NB[j].used) { bad++; if (verbose && bad <= 20) printf("    heard only combined: %u v%u %u..%u\n", NB[j].p, NB[j].v, NB[j].s, NB[j].e); }
+    return bad;
+}
 static int cmp_live(int verbose) {
+    if (getenv("FUZZAUDIBLE")) return cmp_audible(verbose);
     static ev_t A[EV_MAX], B[EV_MAX]; int an = 0, bn = 0, bad = 0;
     for (int i = 0; i < g_an; i++) if (g_a[i].kind == 0 || g_a[i].kind == 3) A[an++] = g_a[i];
     for (int i = 0; i < g_bn; i++) if (g_b[i].kind == 0 || g_b[i].kind == 3) B[bn++] = g_b[i];
