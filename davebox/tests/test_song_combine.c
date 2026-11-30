@@ -31,7 +31,9 @@
  *  12. a cc lane with no resting value recorded: given back past the combined
  *      region as the region that ended its span gave it back (saved too).
  *  13. pad pressure the region before the span left, held into its leading
- *      stretch. */
+ *      stretch.
+ *  14. pad pressure across the same clip launched again (or carried straight
+ *      on): not sent back to 0, as playback does not. */
 #include "unroll_fuzz.h"
 
 static void wait_jobs(hx_t *h) {
@@ -546,6 +548,30 @@ int main(void) {
         HX_ASSERT(combine(h, 16, 32) == SONG_JOB_OK, "combined");
         play(h, 64, g_b, &g_bn);
         HX_ASSERT(!cmp_cc(255, ST(64), 1), "pressure held into the combined region as before");
+        hx_destroy(h);
+    }
+
+    /* ======= 14. pad pressure across a launch of the same clip again: playback
+     * sends it back to 0 only when the clip changes, so it holds ======= */
+    for (int chain = 0; chain < 2; chain++) {
+        hx_t *h = hx_create(NULL);
+        seq8_instance_t *I = (seq8_instance_t *)h->inst;
+        HX_NO_LEAD(h);
+        hx_set_param(h, "bpm", "120");
+        song_note(h, 1, 0, 0, 60); song_note(h, 7, 2, 0, 40);
+        I->tracks[1].clips[0].ticks_per_step = 12; I->tracks[1].clips[0].length = 5;   /* 60 ticks a pass */
+        for (int i = 0; i < 20; i++) hx_render(h, 1);
+        at_auto_t *aa = at_w(I, &I->tracks[1], 0);
+        HX_ASSERT(aa, "setup: a pressure lane");
+        aa->pitch[0] = AT_LANE_CHAN; aa->count[0] = 3;
+        aa->ticks[0][0] = 8; aa->vals[0][0] = 58; aa->ticks[0][1] = 38; aa->vals[0][1] = 121; aa->ticks[0][2] = 50; aa->vals[0][2] = 90;
+        /* chain 1: 20 steps = 8 passes, so the clip carries straight on; 0: it is launched again */
+        link1(h, 0, 1, 0); hx_set_param(h, "song_len", chain ? "0 20" : "0 22");
+        link1(h, chain ? 20 : 22, 1, 0); link1(h, 48, 7, 2);
+        play(h, 48, g_a, &g_an);
+        HX_ASSERT(combine(h, 0, chain ? 20 : 22) == SONG_JOB_OK, "combined");
+        play(h, 48, g_b, &g_bn);
+        HX_ASSERT(!cmp_cc(255, ST(48), 1), chain ? "pressure carried straight on, as before" : "pressure held across the same clip launched again");
         hx_destroy(h);
     }
 

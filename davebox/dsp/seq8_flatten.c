@@ -505,6 +505,18 @@ static int fl_walk_begin(seq8_instance_t *inst, const clip_t *T) {
     return 1;
 }
 
+/* WHAT A BAKE ONTO TICKS CANNOT HOLD. Playback times a DELAY echo, and a
+ * note's end (pfx_note_off: its on time plus its gate, in samples), in
+ * SAMPLES, while notes and arpeggio steps fire on TICKS. When an echo or a
+ * note's end lands on the very tick of a note-on or an arpeggio step, which
+ * goes first depends on where that tick falls inside the audio blocks at the
+ * tempo of that play — so live, Retrig may or may not drop an echo due then,
+ * an arpeggio may or may not take its next step on a note still held, and an
+ * echo struck and cut by a Retrig on one tick is a note of no length (a
+ * written note is a tick at least). This walk takes one order for every
+ * such tie (echoes due on a tick before its notes, offs before ons) and is
+ * exact everywhere else; Bake and whole-track Flatten take the same. A test
+ * comparing a bake with live playback keeps its echoes off its notes' ticks. */
 /* Every region, in order, from f->ri: its notes, echoes and arpeggio into d
  * (NULL: counted). 1 = done. */
 static int fl_walk(seq8_instance_t *inst, const clip_t *T, clip_t *d) {
@@ -1034,6 +1046,7 @@ static int fl_at_hist(seq8_instance_t *inst, at_auto_t *da) {
     if (f->hph == 0) {
         f->hph = 2;
         const int p = fl_prev_launch(inst);
+        if (p) f->alc = (uint8_t)fl_src_slot(s, f->t, p);   /* (the clip on before the span) */
         if (!p || fl_at_lane(inst, p, f->apitch[f->al]) < 0 || !fl_region_setup(inst, p, 0)) return 1;
         ur_lane_begin(u, &tr->clips[fl_src_slot(s, f->t, p)]);
         u->lbase = 0;
@@ -1047,7 +1060,10 @@ static int fl_at_hist(seq8_instance_t *inst, at_auto_t *da) {
         if (!(f->drum ? ur_at_walk_drum(u, sa, l, NULL) : ur_at_walk(u, NULL, sa, l, NULL))) return 0;
         f->hph = 2;
         const uint32_t xo0 = (fl_rg(s, 0)->start - f->a0) * (uint32_t)TICKS_PER_STEP;
-        if (u->lpts && u->lval && xo0) fl_at_pt(f, da, 0, (uint8_t)u->lval);   /* held from the span's start */
+        /* held from the span's start: over a stretch before the track's
+         * first region in it, or into that region when it is the same clip
+         * launched again (no release: at_auto_release) */
+        if (u->lpts && u->lval && (xo0 || (uint8_t)fl_src_slot(s, f->t, 0) == f->alc)) fl_at_pt(f, da, 0, (uint8_t)u->lval);
     }
     return 1;
 }
@@ -1069,13 +1085,20 @@ static int fl_at_pass(seq8_instance_t *inst, at_auto_t *da) {
             const uint32_t xo = (fl_rg(s, f->ri)->start - f->a0) * (uint32_t)TICKS_PER_STEP;
             /* each launch sends what was sent back to 0 (at_auto_release):
              * the last value held up to it */
+            /* pressure is sent back to 0 only when the launch changes the
+             * clip (at_auto_release): the same clip launched again — a link
+             * to it, or one it carries straight on into — holds what it had */
+            const uint8_t sc = (uint8_t)fl_src_slot(s, f->t, f->ri);
+            const int cont = sc == f->alc;
+            f->alc = sc;
             if (f->have && xo) fl_at_pt(f, da, xo - 1u, (uint8_t)f->lastv);
-            if (f->have && f->lastv && l < 0) fl_at_pt(f, da, xo, 0);
+            if (f->have && f->lastv && l < 0 && !cont) fl_at_pt(f, da, xo, 0);
             if (l < 0) { f->ri++; continue; }
             if (!fl_region_setup(inst, f->ri, 0)) { f->ri++; continue; }
             ur_lane_begin(u, &tr->clips[fl_src_slot(s, f->t, f->ri)]);
             u->lbase = f->need;
-            if (f->have) { u->at_def = 1; u->at_v = 0; }   /* released at the launch: 0 until its first point */
+            if (f->have) { u->at_def = 1; u->at_v = cont ? (uint8_t)f->lastv : 0; }   /* released at the launch: 0 until its first point
+                                                                                  * (carried straight on: what it held) */
             f->rin = 1;
         }
         if (!(f->drum ? ur_at_walk_drum(u, sa, l, da) : ur_at_walk(u, NULL, sa, l, da))) return 0;
@@ -1618,7 +1641,7 @@ static int song_flatten_run(seq8_instance_t *inst, const song_job_t *j) {
             }
         }
         f->al = 0; f->lph = FLL_COUNT;
-        f->ri = 0; f->rin = 0; f->have = 0; f->need = 0; f->hph = 0;
+        f->ri = 0; f->rin = 0; f->have = 0; f->need = 0; f->hph = 0; f->alc = 0xFF;
         f->phase = FL_AT;
         return 0;
     }
@@ -1637,14 +1660,14 @@ static int song_flatten_run(seq8_instance_t *inst, const song_job_t *j) {
                     if (f->need > AT_MAX_POINTS) { fl_abandon(inst, SONG_JOB_NOTES); return 1; }
                     __atomic_store_n(&da->count[f->al], 0, __ATOMIC_RELEASE);
                     da->pitch[f->al] = f->apitch[f->al];
-                    f->ri = 0; f->rin = 0; f->have = 0; f->need = 0; f->hph = 0;
+                    f->ri = 0; f->rin = 0; f->have = 0; f->need = 0; f->hph = 0; f->alc = 0xFF;
                     f->lph = FLL_WRITE;
                 }
                 if (!fl_at_pass(inst, da)) return 0;
                 __atomic_store_n(&da->count[f->al], (uint16_t)f->need, __ATOMIC_RELEASE);
                 f->al++;
                 f->lph = FLL_COUNT;
-                f->ri = 0; f->rin = 0; f->have = 0; f->need = 0; f->hph = 0;
+                f->ri = 0; f->rin = 0; f->have = 0; f->need = 0; f->hph = 0; f->alc = 0xFF;
             }
         }
         f->phase = FL_SWAP;

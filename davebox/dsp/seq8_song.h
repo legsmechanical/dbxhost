@@ -217,6 +217,7 @@ typedef struct {
      * for its lane's last value: hph 1 walking region hp, 2 done) */
     uint8_t  hph, hq;
     int8_t   hp;
+    uint8_t  alc;                          /* pressure: the clip the last launch put on (0xFF none) */
 } song_flat_t;
 
 /* A unique edit (seq8_song.c, "unique regions"): Make unique, Split, a
