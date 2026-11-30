@@ -6,7 +6,8 @@
  * on the 16 steps; REMIX T1 REVERSE 9 (sources moved, some chops reversed).
  * Two linked regions and the song plays; they are combined; it plays again:
  * the Slicer's audio, frame for frame, as before. The Session clip keeps
- * its REMIX and its notes. */
+ * its REMIX and its notes. Combined while it plays (the copy's remix built
+ * beside the live one, which is put back): frame for frame too. */
 #include "harness.h"
 #include "song_test_util.h"
 #include <sys/stat.h>
@@ -50,13 +51,16 @@ static void region_at(hx_t *h, int start, int len, int t, int c) {
 }
 #define NB 2400
 static int16_t F[NB * 128], G[NB * 128];
-/* the song from 0 for NB blocks: the Slicer's slot, left channel */
-static void take(hx_t *h, int16_t *out) {
+/* the song from 0 for NB blocks: the Slicer's slot, left channel (at >= 0:
+ * the two regions combined at that block, while it plays) */
+static void take_at(hx_t *h, int16_t *out, int at) {
     seq8_instance_t *I = (seq8_instance_t *)h->inst;
     const int slot = I->tracks[5].pfx.slot;
     hx_stub_feed_reset();
     song_play_from(h, 0);
     for (int b = 0; b < NB; b++) {
+        if (b == at) hx_set_param(h, "song_combine", "0 16");
+        if (at >= 0 && b >= at && (I->song.fl.busy || I->song.job_head != I->song.job_tail)) usleep(100);
         hx_render(h, 1);
         const int16_t *x = hx_stub_feed(slot, NULL, NULL) > 0 ? hx_stub_feed_last(slot) : NULL;
         for (int f = 0; f < 128; f++) out[b * 128 + f] = x ? x[f * 2] : 0;
@@ -65,17 +69,13 @@ static void take(hx_t *h, int16_t *out) {
     hx_set_param(h, "transport", "stop");
     for (int i = 0; i < 64; i++) hx_render(h, 1);
 }
+static void take(hx_t *h, int16_t *out) { take_at(h, out, -1); }
 
-int main(void) {
+static note_t own[MAX_NOTES_PER_CLIP];
+static uint16_t own_n;
+/* the Slicer song: two linked regions of its REMIXed clip, a region after */
+static hx_t *song(void) {
     char p[400];
-    snprintf(g_root, sizeof g_root, "/tmp/hx_combine_remix_%d", (int)getpid());
-    mkdir(g_root, 0775);
-    snprintf(p, sizeof p, "%s/src", g_root); mkdir(p, 0775);
-    snprintf(p, sizeof p, "%s/proj", g_root); mkdir(p, 0775);
-    snprintf(p, sizeof p, "%s/proj/dAVEBOx", g_root); mkdir(p, 0775);
-    snprintf(p, sizeof p, "%s/src/bar.wav", g_root); write_bar(p);
-    au_warp_manual = 0;
-
     hx_t *h = hx_create(NULL); HX_NO_LEAD(h);
     seq8_instance_t *I = (seq8_instance_t *)h->inst;
     hx_set_param(h, "bpm", "120");
@@ -95,13 +95,28 @@ int main(void) {
     hx_set_param(h, "t5_remix_var", "24");              /* T1 REVERSE 9 */
     hx_set_param(h, "t5_remix_on", "1");
     HX_ASSERT(cl->pfx_params.rmx_on, "setup: REMIX on");
-    const uint16_t own_n = cl->note_count;
-    static note_t own[MAX_NOTES_PER_CLIP];
+    own_n = cl->note_count;
     memcpy(own, cl->notes, sizeof own);
     song_note(h, 7, 2, 0, 40);
     region_at(h, 0, 16, 5, 0);
     region_at(h, 16, 16, 5, 0);
     region_at(h, 32, 4, 7, 2);
+    return h;
+}
+
+int main(void) {
+    char p[400];
+    snprintf(g_root, sizeof g_root, "/tmp/hx_combine_remix_%d", (int)getpid());
+    mkdir(g_root, 0775);
+    snprintf(p, sizeof p, "%s/src", g_root); mkdir(p, 0775);
+    snprintf(p, sizeof p, "%s/proj", g_root); mkdir(p, 0775);
+    snprintf(p, sizeof p, "%s/proj/dAVEBOx", g_root); mkdir(p, 0775);
+    snprintf(p, sizeof p, "%s/src/bar.wav", g_root); write_bar(p);
+    au_warp_manual = 0;
+
+    hx_t *h = song();
+    seq8_instance_t *I = (seq8_instance_t *)h->inst;
+    clip_t *cl = &I->tracks[5].clips[0];
     take(h, F);
     long loud = 0;
     for (int x = 0; x < NB * 128; x++) loud += F[x] != 0;
@@ -125,6 +140,26 @@ int main(void) {
     if (first >= 0) printf("    first difference at frame %d (block %d): before %d, combined %d\n", first, first / 128, F[first], G[first]);
     HX_ASSERT(first < 0, "the combined region sounds as the remix did, frame for frame");
     hx_destroy(h);
-    printf("PASS: song combine remix (a Slicer's REMIX written into the combined copy: as it sounded, its Session clip untouched)\n");
+
+    /* combined while the Slicer plays its REMIX: the copy's remix is built
+     * from the same clip on the same thread, and the live remix (its notes,
+     * the setting it latched) is put back — so it plays on untouched until
+     * the swap, and the copy from there: frame for frame */
+    for (int at = 0; at < 2; at++) {
+        h = song();
+        I = (seq8_instance_t *)h->inst;
+        take(h, F);
+        const int blk = at ? 1500 : 300;                /* in the first region; in the second */
+        take_at(h, G, blk);
+        wait_jobs(h);
+        HX_ASSERT(I->song.job_err == SONG_JOB_OK && I->song.sr_n == 2, "combined while playing");
+        first = -1;
+        for (int x = 0; x < NB * 128 && first < 0; x++) if (F[x] != G[x]) first = x;
+        if (first >= 0) printf("    combined at block %d: first difference at frame %d (block %d): before %d, combined %d\n",
+                               blk, first, first / 128, F[first], G[first]);
+        HX_ASSERT(first < 0, "combined while its REMIX plays: frame for frame");
+        hx_destroy(h);
+    }
+    printf("PASS: song combine remix (a Slicer's REMIX written into the combined copy: as it sounded, its Session clip untouched; combined while it plays)\n");
     return 0;
 }

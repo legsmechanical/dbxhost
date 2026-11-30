@@ -182,13 +182,19 @@ static void fl_rmx_sound(seq8_instance_t *inst, int t, const clip_t *src, uint16
 
 /* Slot c of track t's notes as its REMIX plays them, into ur_rmx_n: built as
  * playback builds them (au_rmx_slicer_build), the track's own remix state
- * put back after, so what it is playing is untouched. */
+ * put back after, so what it is playing is untouched. What the build writes
+ * is exactly what is kept: the fields below and the remixed notes. (Its
+ * scratch, inst->rmx_w, carries nothing from one rmx_bar_ex to the next:
+ * every track in it is emptied where that call first writes it.) */
 static void fl_rmx_build(seq8_instance_t *inst, int t, int c) {
     au_track_t *at = &inst->au_trk[t];
     static note_t sn[AU_RMX_SN];
     static uint8_t sv[AU_RMX_SN], sr[AU_RMX_SN];
     static int8_t ss[AU_RMX_SN];
-    const au_track_t keep = *at;
+    const uint8_t on = at->rmx_on, type = at->rmx_type, var = at->rmx_var, rvel = at->rmx_rvel;
+    const uint8_t sclip = at->rmx_sclip, slive = at->rmx_slive;
+    const uint16_t snn = at->rmx_sn_n;
+    const rmx_dials_t dl = at->rmx_dl;
     memcpy(sn, inst->rmx_sn[t], sizeof sn); memcpy(sv, inst->rmx_sv[t], sizeof sv);
     memcpy(sr, inst->rmx_sr[t], sizeof sr); memcpy(ss, inst->rmx_ss[t], sizeof ss);
     au_rmx_slicer_build(inst, t, c);
@@ -196,8 +202,8 @@ static void fl_rmx_build(seq8_instance_t *inst, int t, int c) {
     memcpy(ur_rmx_n, inst->rmx_sn[t], (size_t)ur_rmx_nn * sizeof(note_t));
     memcpy(ur_rmx_sr, inst->rmx_sr[t], ur_rmx_nn);
     memcpy(ur_rmx_ss, inst->rmx_ss[t], ur_rmx_nn);
-    at->rmx_on = keep.rmx_on; at->rmx_type = keep.rmx_type; at->rmx_var = keep.rmx_var; at->rmx_rvel = keep.rmx_rvel;
-    at->rmx_dl = keep.rmx_dl; at->rmx_sclip = keep.rmx_sclip; at->rmx_slive = keep.rmx_slive; at->rmx_sn_n = keep.rmx_sn_n;
+    at->rmx_on = on; at->rmx_type = type; at->rmx_var = var; at->rmx_rvel = rvel;
+    at->rmx_dl = dl; at->rmx_sclip = sclip; at->rmx_slive = slive; at->rmx_sn_n = snn;
     memcpy(inst->rmx_sn[t], sn, sizeof sn); memcpy(inst->rmx_sv[t], sv, sizeof sv);
     memcpy(inst->rmx_sr[t], sr, sizeof sr); memcpy(inst->rmx_ss[t], ss, sizeof ss);
 }
