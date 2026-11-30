@@ -101,13 +101,14 @@ static hx_t *song(void) {
     memcpy(own, cl->notes, sizeof own);
     song_note(h, 7, 2, 0, 40);
     if (g_lead) {
-        /* slot 1: the same chops under another REMIX (T1 REVERSE 3), played
+        /* slot 1: the same chops under another REMIX (T1 REVERSE 3, ROLL), played
          * first — what the track plays live while the span's copy is built */
         hx_set_param(h, "clip_copy", "5 0 5 1");
         clip_t *c1 = &I->tracks[5].clips[1];
         HX_ASSERT(c1->note_count == own_n, "setup: the chops copied to slot 1");
         c1->pfx_params = cl->pfx_params;
         c1->pfx_params.rmx_var = 18;
+        c1->pfx_params.rmx_roll = 100;                  /* (ROLL: its repeats make it more notes than slot 0's) */
         region_at(h, 0, 16, 5, 1);
     }
     const int o = g_lead ? 16 : 0;
