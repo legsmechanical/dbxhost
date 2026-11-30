@@ -372,8 +372,10 @@ static int fuzz(int s0, int s1, int verbose) {
                         for (int q = 0; q < tr->clips[c].note_count; q++) {
                             const note_t *nn = &tr->clips[c].notes[q];
                             if (!nn->active) continue;
+                            /* (and when an echo's went out: pad[0], a seventh field) */
                             diff |= n >= kn[t - 1] || nn->tick != keep[t - 1][n].tick || nn->gate != keep[t - 1][n].gate
-                                    || nn->pitch != keep[t - 1][n].pitch || nn->vel != keep[t - 1][n].vel || nn->pad[1] != keep[t - 1][n].pad[1];
+                                    || nn->pitch != keep[t - 1][n].pitch || nn->vel != keep[t - 1][n].vel || nn->pad[1] != keep[t - 1][n].pad[1]
+                                    || nn->pad[0] != keep[t - 1][n].pad[0];
                             n++;
                         }
                     if (diff || n != kn[t - 1]) { bad = 1; printf("  seed %d: track %d's copy not as it was after a load (%d notes, %d before)\n", seed, t, n, kn[t - 1]); }
