@@ -6,11 +6,13 @@
  * plays, two of its regions are combined (either order), it plays again,
  * and the Audio track's output must be frame for frame what it was.
  *
- * The suite runs Vintage, Warp and REMIX. Loop (Pitch) and Free (AUFZ_ALL=1)
- * fail about one seed in four, and not because of Combine: made unique
- * instead (every linked region, stopped), the same songs differ the same way
- * (74 of 300 seeds, all in those two modes) — an Audio copy's place or rate
- * in the sample at a region's start, which Combine's linked parts inherit. */
+ * Every play mode. With AUFZ_UQ defined (test_song_combine_audio_fuzz_uq.c)
+ * every linked region is made unique instead of the Combine, the same
+ * comparison: a copy plays as its linked region did. Both once failed about
+ * one seed in four in Loop (Pitch) and Free: a region the song launched
+ * while the track's sample sounded let it go at the top of the block, not
+ * on the launch tick's frame as a copy does — and a region of the same clip
+ * launched again did not start its sample again at all. */
 #include "song_test_util.h"
 #include <sys/stat.h>
 #include <unistd.h>
@@ -72,7 +74,7 @@ static void take(hx_t *h, int16_t *out, int nb, int at, const char *k, const cha
 }
 
 int main(int argc, char **argv) {
-    const int s0 = argc > 1 ? atoi(argv[1]) : 1, s1 = argc > 2 ? atoi(argv[2]) : 120;
+    const int s0 = argc > 1 ? atoi(argv[1]) : 1, s1 = argc > 2 ? atoi(argv[2]) : 300;
     char pth[400];
     snprintf(g_root, sizeof g_root, "/tmp/hx_aucombfz_%d", (int)getpid());
     mkdir(g_root, 0775);
@@ -85,8 +87,7 @@ int main(int argc, char **argv) {
     au_warp_manual = 1;                                 /* Warp by hand, one service a block: repeatable */
     for (int seed = s0; seed <= s1; seed++) {
         rs = (uint32_t)seed * 2654435761u;
-        int mode = (int)rnd(M_N);
-        if (!getenv("AUFZ_ALL") && (mode == M_PITCH || mode == M_FREE)) mode = mode == M_PITCH ? M_VINTAGE : M_WARP;
+        const int mode = (int)rnd(M_N);
         hx_t *h = hx_create(NULL);
         HX_NO_LEAD(h);
         seq8_instance_t *I = (seq8_instance_t *)h->inst;
@@ -139,9 +140,27 @@ int main(int argc, char **argv) {
         HX_ASSERT(heard > nb * 128 / 8, "control: the Audio track is heard");
         g_heard += heard;
         const uint32_t seq = I->song.job_seq;
+#ifdef AUFZ_UQ
+        /* every linked region made unique, one at a time, each answered OK */
+        int uerr = SONG_JOB_OK, nu = 0;
+        for (int k = 0; k < I->song.sr_n && uerr == SONG_JOB_OK; k++) {
+            if (I->song.sr[k].flags & SONG_SR_UNIQUE) continue;
+            char u[16];
+            snprintf(u, sizeof u, "%u", I->song.sr[k].start);
+            const uint32_t q = I->song.job_seq;
+            hx_set_param(h, "song_unique", u);
+            wait_jobs(h);
+            uerr = I->song.job_seq == q + 1 ? I->song.job_err : -1;
+            nu++;
+        }
+        dn += snprintf(desc + dn, sizeof desc - dn, " (made unique instead: %d)", nu);
+        const int err = uerr;
+        if (uerr == SONG_JOB_OK) I->song.job_seq = seq + 1;    /* (as one answer, below) */
+#else
         hx_set_param(h, "song_combine", v);
         wait_jobs(h);
         const int err = I->song.job_err;
+#endif
         tried++;
         if (I->song.job_seq != seq + 1 || err != SONG_JOB_OK) {
             if (err == SONG_JOB_PARTS || err == SONG_JOB_UFULL) { refused++; hx_destroy(h); continue; }
@@ -155,6 +174,10 @@ int main(int argc, char **argv) {
     }
     printf("  audio combine fuzz %d..%d: %d failed of %d, %d refused (parts / SONG FULL), %ld frames heard\n", s0, s1, fails, tried, refused, g_heard);
     HX_ASSERT(fails == 0, "audio combine fuzz: every song sounds the same combined");
-    printf("PASS: song combine audio fuzz (seeds %d..%d: %s)\n", s0, s1, getenv("AUFZ_ALL") ? "every play mode" : "Vintage, Warp, REMIX");
+#ifdef AUFZ_UQ
+    printf("PASS: song audio fuzz, every linked region made unique (seeds %d..%d, every play mode)\n", s0, s1);
+#else
+    printf("PASS: song combine audio fuzz (seeds %d..%d, every play mode)\n", s0, s1);
+#endif
     return 0;
 }

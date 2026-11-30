@@ -3524,13 +3524,14 @@ static void au_loop_start_in(au_track_t *at, au_clip_t *cl, const au_sample_t *s
 }
 
 /* FREE on Tape: the voice that loops rs..re (au_free_range: Start..End) on
- * its own (v->loop) at `step`, `wait` frames from now (the launch tick's frame). */
+ * its own (v->loop) at `step`, `wait` frames from now (the launch tick's
+ * frame). What sounds is let go from frame `rel_at` (a start in the song:
+ * the tick's frame, so it plays to there). */
 static void au_free_start(au_track_t *at, au_clip_t *cl, const au_sample_t *s, int c, uint32_t rs, uint32_t re,
-                          double step, uint32_t wait, double ph0, int rev) {
+                          double step, uint32_t wait, double ph0, int rev, uint32_t rel_at) {
     int i;
     if (!s || re <= rs + 32) return;
-    /* (a song copy's start again — rev >= 0 — lets what sounds play to its tick) */
-    for (i = 0; i < AU_VOICES; i++) if (at->v[i].active) au_voice_release_at(&at->v[i], 64, rev >= 0 ? wait : 0);
+    for (i = 0; i < AU_VOICES; i++) if (at->v[i].active) au_voice_release_at(&at->v[i], 64, rel_at);
     au_voice_t *v = au_voice_alloc(at);
     memset(v, 0, sizeof *v);
     v->smp = s;

@@ -1194,8 +1194,10 @@ static void au_render(seq8_instance_t *inst, int frames) {
                     if (lv) au_voice_release(lv, 64);
                     au_warp_off(inst, t);
                 } else if (!at->free_on || at->loop_clip != c) {
-                    /* (a song copy's Tape start lets what sounds play on to its tick: au_free_start) */
-                    if (lv && !(tape && forg && ticked)) au_voice_release(lv, 64);
+                    /* (a Tape start in the song — a copy's, or a clip a region
+                     * launched — lets what sounds play on to its tick: au_free_start) */
+                    const int fkeep = tape && ticked && (forg || inst->song.run == SONG_RUNNING);
+                    if (lv && !fkeep) au_voice_release(lv, 64);
                     au_warp_off(inst, t);
                     if (ticked) {                       /* the launch tick: from here on its own */
                         at->free_on = 1;
@@ -1205,7 +1207,8 @@ static void au_render(seq8_instance_t *inst, int frames) {
                             double ph0 = forg ? au_free_copy_ph(cl, s, rs, re, fT, st * fpt, st * 44100.0, &pass)
                                               : au_free_ph0(cl, s, rs, re, fL, st * 44100.0);
                             uint32_t wait = inst->au_last_tick_off;
-                            au_free_start(at, cl, s, c, rs, re, st, wait, ph0, forg ? au_rev_pass(au_dir(cl), (uint32_t)pass) : -1);
+                            au_free_start(at, cl, s, c, rs, re, st, wait, ph0, forg ? au_rev_pass(au_dir(cl), (uint32_t)pass) : -1,
+                                          fkeep ? wait : 0);
                             at->free_left = 1.0 + (double)wait * st / R - adv;
                         } else {
                             /* the stretcher starts AU_WARP_LEAD ahead of its
@@ -1229,7 +1232,7 @@ static void au_render(seq8_instance_t *inst, int frames) {
                     if (lv) {                           /* Speed, Pitch, Detune at once */
                         lv->step = lv->step < 0 ? -st : st;
                     } else if (!cl->shot) au_free_start(at, cl, s, c, rs, re, st, 0,
-                                                        au_free_ph0(cl, s, rs, re, fL, st * 44100.0), -1);   /* lost to a kill: on again */
+                                                        au_free_ph0(cl, s, rs, re, fL, st * 44100.0), -1, 0);   /* lost to a kill: on again */
                     at->free_left -= adv;
                 } else {
                     if (lv) au_voice_release(lv, 64);
@@ -1423,7 +1426,13 @@ static void au_render(seq8_instance_t *inst, int frames) {
                         const int own = org && ((at->ownwrap && lpw >= 0 && pw < lpw) || at->loop_clip != c
                                                 || pseg != at->lseg || at->last_tick < 0);
                         at->lseg = (int8_t)pseg;
-                        if (!lv || at->loop_clip != c || s < s0 || (lv->step < 0) != (prev != 0)
+                        /* (the song launched a clip — a region entered, not
+                         * carried on into: song_continues — while a voice
+                         * sounds: the clip's sample starts where the clip now
+                         * is, on the tick's frame, as a copy's does, and what
+                         * sounded plays to there; the same clip again too) */
+                        const int again = !org && lv && at->last_tick < 0 && inst->song.run == SONG_RUNNING;
+                        if (!lv || at->loop_clip != c || s < s0 || (lv->step < 0) != (prev != 0) || again
                             || (org && (s - s0 > jump || at->last_tick < 0))) {
                             /* where the sample is at this block's first frame,
                              * before the tick (negative: it starts after it).
@@ -1432,7 +1441,7 @@ static void au_render(seq8_instance_t *inst, int frames) {
                             /* (in frames, not through a division by fpt: a
                              * start on a frame must land on it, not a hair
                              * before and read the one before) */
-                            if (own) {
+                            if (own || again) {
                                 /* a song copy: on the tick's own frame, from
                                  * where its span is then (in frames, not
                                  * through a division by fpt: a start on a

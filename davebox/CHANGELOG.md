@@ -62,6 +62,10 @@ the section into a versioned heading at release time.
   a synth, and a stray note-off at the next play).
 - Drums: a hit ringing on into the next song section keeps its own lane's Gate (it took the next
   clip's).
+- Audio in the song, Loop (Pitch) and Free: a region that starts its clip again (the same clip
+  after a region that stopped partway through it) now plays its sample from the top, and the
+  sample before a region plays right up to the region's first tick instead of fading a moment
+  early, so a region made unique or combined sounds exactly as it did.
 - **Audio in unique song regions repeats only its own part**: a unique region on an Audio track
   made longer, and each part of a split, an insert or an overwrite, now repeats only its own stretch
   of the recording, as on every other track type, in every Sync mode. It used to run on into the
