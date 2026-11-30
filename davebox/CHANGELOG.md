@@ -60,6 +60,9 @@ the section into a versioned heading at release time.
 - **Stuck notes with SEQ ARP**: a quantized or swung note still sounding when a clip with SEQ ARP
   took over (a song region launching it, or a clip switch) could lose its note-off and hang on the
   instrument until Stop; it now ends on time.
+- **Stuck notes in a Combined region with SEQ ARP**: a copy could hold a note until Stop — one
+  written in as ringing on for 16 bars, or an echo or arpeggio still sounding as the song left the
+  copy into a region with SEQ ARP on. Both now end as they did live.
 - **Combine and Make unique on a Slicer track**: a ratchet's later hits, a chop laid early for the
   next step and a written-in REMIX's flips, pitches and ROLL levels keep the sound they had, even
   where they land on a step of the copy that holds another one.

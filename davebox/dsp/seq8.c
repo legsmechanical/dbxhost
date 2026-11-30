@@ -546,7 +546,7 @@ typedef struct { uint8_t k; uint64_t delay; } groove_early_t;
 #define PFX_EV_OWN          0x20  /* a note's own queued note-off (not an echo's): a next note of the pitch may bring it forward */
 #define PFX_EV_WAITS        0x08  /* an echo's on whose off waits for its note's end: the one a full queue may drop then */
 #define PFX_EV_PRE          0x40  /* the song's recorder (seq8_record.c): queued by what sounded before the span it records */
-#define PFX_EV_ARP          0x80  /* SEQ ARP's own output, parked: it fires as the arp's (arp_emitting), so it is never marked as gone past the arp (arp_bypass_on) */
+#define PFX_EV_ARP          0x80  /* SEQ ARP's own output, parked, or a written-in copy's own note's off handed to the queue (song_tail_out): it fires as the arp's (arp_emitting) — never counted as gone past the arp (arp_past), never taken by it */
 
 typedef struct {
     uint64_t fire_at;
@@ -788,11 +788,14 @@ typedef struct {
      * pfx_send with arp_emitting=1 (no further chain processing). */
     arp_engine_t arp;
     uint8_t      arp_emitting;
-    /* Pitches sent out while the arp was OFF that are still sounding (one bit
-     * per pitch). Their note-off may arrive after the arp came on, and the arp
+    /* Per pitch, how many notes went out PAST the arp (sent while it was
+     * off, sent straight from the queue, or a written-in copy's own) and have
+     * not ended. Their note-off may arrive after the arp came on, and the arp
      * would swallow it — the note then hung until a reset or Stop (device,
-     * 2026-10-16). pfx_send lets such an off through. */
-    uint8_t      arp_bypass_on[16];
+     * 2026-10-16). pfx_send lets such an off through. A count, not a bit: one
+     * of two such notes ending must not let the other's off be swallowed, nor
+     * a note the arp did take have its off let through. */
+    uint8_t      arp_past[128];
     uint8_t      seq_arp_sync;   /* 0=free, 1=sync to global rate boundary */
     /* Runtime */
     uint64_t    sample_counter;
@@ -5225,7 +5228,6 @@ static void pfx_send(play_fx_t *fx, uint8_t status, uint8_t d1, uint8_t d2) {
         uint8_t st = status & 0xF0;
         int is_on  = (st == 0x90 && d2 > 0);
         int is_off = (st == 0x80 || (st == 0x90 && d2 == 0));
-        uint8_t bit = (uint8_t)(1u << (d1 & 7));
         /* No SEQ ARP on Audio: its octaves and intervals would move slices. */
         if (fx->arp.style != 0 && !(arp_absorbs(fx) && !g_inst->in_queue_drain) && !(g_inst && fx->track_idx < NUM_TRACKS &&
                                     pad_mode_sampled(g_inst->tracks[fx->track_idx].pad_mode))) {
@@ -5237,7 +5239,7 @@ static void pfx_send(play_fx_t *fx, uint8_t status, uint8_t d1, uint8_t d2) {
                 arp_release_note(&fx->arp, d1);
                 /* A note that went out before the arp came on: its off must
                  * reach the instrument, or it hangs. */
-                if (!(fx->arp_bypass_on[d1 >> 3] & bit)) return;   /* (pfx_emit unmarks it, at the off that ends it) */
+                if (!fx->arp_past[d1]) return;   /* (pfx_emit counts it off) */
             }
             /* CC and other messages pass through. */
         }   /* (what goes past it is marked where it goes out: pfx_emit) */
@@ -5478,22 +5480,27 @@ static void pa_ring_push(seq8_instance_t *inst, uint16_t target, uint16_t val);
 /* Route a MIDI message directly to the track's output bus, bypassing all
  * pfx_send hooks (ARP, looper, merge, swing). Used for already-deferred events. */
 static void rec_emit(play_fx_t *fx, uint8_t status, uint8_t d1, uint8_t d2);
+/* A note going out past SEQ ARP, or its off (arp_past). */
+static inline void arp_past_count(play_fx_t *fx, uint8_t status, uint8_t d1, uint8_t d2) {
+    const uint8_t st = status & 0xF0;
+    if (st == 0x90 && d2 > 0) { if (fx->arp_past[d1] < 255) fx->arp_past[d1]++; }
+    else if ((st == 0x80 || st == 0x90) && fx->arp_past[d1]) fx->arp_past[d1]--;
+}
 static void pfx_emit(play_fx_t *fx, uint8_t status, uint8_t d1, uint8_t d2) {
-    /* the recorder's copy: captured, never sent (seq8_record.c) */
-    if (g_inst && g_inst->rec_on && fx == &g_inst->tracks[g_inst->rec_t].pfx) { rec_emit(fx, status, d1, d2); return; }
     /* A pitch sounding past SEQ ARP — not its own note: one sent with the arp
      * off, or one the queue sends straight here (a swing-parked or quantized
      * note-on, PFX_EV_BYPASS_SWING) — is marked until the off that ends it,
      * so that off reaches the instrument even if the arp is on by then
-     * (pfx_send). Two sources on one pitch: the first off does not end it
-     * (the refcount gate), so it does not unmark it. Marked in pfx_send
-     * alone, and unmarked by any off, a note sounding as a region launched a
-     * clip with its arp on lost its off there: a stuck note. */
-    if (!fx->arp_emitting && d1 < 128) {
-        const uint8_t st = status & 0xF0, bit = (uint8_t)(1u << (d1 & 7));
-        if (st == 0x90 && d2 > 0) fx->arp_bypass_on[d1 >> 3] |= bit;
-        else if ((st == 0x80 || st == 0x90) && fx->pitch_refcount[d1] <= 1) fx->arp_bypass_on[d1 >> 3] &= (uint8_t)~bit;
-    }
+     * (pfx_send). Counted (arp_past), so two such notes on one pitch each
+     * keep their off. Marked in pfx_send alone, as one bit any off
+     * cleared, a note sounding as a region launched a
+     * clip with its arp on lost its off there: a stuck note. Marked before
+     * the recorder takes it, too: the recorder plays the span through this
+     * very path, and a note it lost the off of was written in as ringing on
+     * for 16 bars (REC_TAIL), a stuck note in the combined copy. */
+    if (!fx->arp_emitting && d1 < 128) arp_past_count(fx, status, d1, d2);
+    /* the recorder's copy: captured, never sent (seq8_record.c) */
+    if (g_inst && g_inst->rec_on && fx == &g_inst->tracks[g_inst->rec_t].pfx) { rec_emit(fx, status, d1, d2); return; }
     if (!g_host) return;
     /* Conductor track emits NO MIDI. This is the single hardware-send choke
      * point (all three routes flow through here, reached both from pfx_send and
@@ -6116,6 +6123,11 @@ static void pfx_q_fire(play_fx_t *fx, uint64_t now) {
             const uint8_t ae = fx->arp_emitting;
             fx->arp_emitting = (fx->events[f].flags & PFX_EV_ARP) ? 1 : ae;   /* (the arp's own, as it was sent) */
             pfx_emit(fx, fx->events[f].msg[0], fx->events[f].msg[1], fx->events[f].msg[2]);
+            fx->arp_emitting = ae;
+        } else if (fx->events[f].flags & PFX_EV_ARP) {   /* (a copy's own note's off, handed on: song_tail_out) */
+            const uint8_t ae = fx->arp_emitting;
+            fx->arp_emitting = 1;
+            pfx_send(fx, fx->events[f].msg[0], fx->events[f].msg[1], fx->events[f].msg[2]);
             fx->arp_emitting = ae;
         } else
             pfx_send(fx, fx->events[f].msg[0], fx->events[f].msg[1], fx->events[f].msg[2]);

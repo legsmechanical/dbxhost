@@ -91,6 +91,19 @@ static int sn_stuck(const char *who) {
             }
     return n;
 }
+/* A note the last play() held to its end (the stop ended it) that another
+ * play of the same song — `ref`, what it had sounding at its end — had
+ * ended by then: held on too long, a stuck note until Stop. */
+static int sn_held(const uint8_t ref[16][128], const char *who) {
+    int n = 0;
+    for (int ch = 0; ch < 16; ch++)
+        for (int p = 0; p < 128; p++)
+            if (g_sn_end[ch][p] && !g_sn[ch][p] && !ref[ch][p]) {
+                if (who) printf("    %s: held to the end, ch%d %d from tick %u\n", who, ch + 1, p, g_sn_on[ch][p]);
+                n++;
+            }
+    return n;
+}
 static int unroll(hx_t *h, int t, int i) {
     seq8_instance_t *inst = (seq8_instance_t *)h->inst;
     char v[16];

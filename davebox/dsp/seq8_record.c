@@ -707,10 +707,13 @@ static void song_tail_out(seq8_instance_t *inst, int t, const clip_t *cl) {
     play_fx_t *fx = &tr->pfx;
     const uint8_t ch = tr->channel;
     /* its echoes and arpeggios still sounding: their offs queued as an
-     * echo's are (a Retrig after cuts them, as live) */
+     * echo's are (a Retrig after cuts them, as live), but sent as the notes
+     * were, past the arpeggiator (PFX_EV_ARP, own_send): a SEQ ARP playing
+     * after the copy took one for an off of its own and kept it, and the
+     * note never ended — a stuck note */
     for (int i = 0; i < (int)tr->own_pending_count && fx->event_count < MAX_PFX_EVENTS; i++)
         pfx_q_insert(fx, fx->sample_counter + (uint64_t)((double)tr->own_pending[i].ticks * spt + 0.5),
-                     (uint8_t)(0x80 | ch), tr->own_pending[i].pitch, 0, 0);
+                     (uint8_t)(0x80 | ch), tr->own_pending[i].pitch, 0, PFX_EV_ARP);
     tr->own_pending_count = 0;
     for (uint16_t i = 0; i < cl->note_count; i++) {
         const note_t *n = &cl->notes[i];
