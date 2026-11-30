@@ -3276,24 +3276,25 @@ static void song_combine(seq8_instance_t *inst, uint32_t pa, uint32_t pb) {
     const uint32_t sig = song_comb_sig(inst, a, b);
     if (!sig || !mask) { song_refuse(s, SONG_JOB_MOVED); return; }
     if (song_uq_count(s) - nu + 1 > SONG_UQ_MAX) { song_refuse(s, SONG_JOB_UFULL); return; }
-    {   /* the rows it leaves in use: its copy's, and an Audio track's parts copied
-         * from linked regions, less the unique rows that only its range used.
-         * An Audio track keeps a plain unique region's row (a part of its
-         * composite, as it was): only a composite's own row goes there. */
+    /* the row indices it frees: the unique rows only its range used (an
+     * Audio track keeps a plain unique region's row, a part of its
+     * composite, as it was: only a composite's own row goes there). What it
+     * takes is counted once the rows are chosen, below. */
+    uint64_t gone = 0;
+    {
         uint64_t inr = 0, out = 0;
-        int newrows = 1;
         for (int t = 0; t < SONG_TRACKS; t++) {
             const int au = inst->tracks[t].pad_mode == PAD_MODE_AUDIO;
             out |= s->prows[t] | s->hold[t];
             for (int i = 0; i < s->rg_n[t]; i++) {
                 const song_rg_t *r = &s->rg[t][i];
                 const int in = !(song_rg_end(r) <= a || r->start >= b);
-                if (SONG_RG_LINKED(r)) { newrows += in && au; continue; }
+                if (SONG_RG_LINKED(r)) continue;
                 if (in && !(au && !song_comp(inst, t, r))) inr |= 1ull << r->row;
                 else out |= 1ull << r->row;
             }
         }
-        if (song_uq_rows(s) - __builtin_popcountll(inr & ~out) + newrows > SONG_UQ_MAX) { song_refuse(s, SONG_JOB_UFULL); return; }
+        gone = inr & ~out;
     }
     /* the copy's row and the row it is walked through: one index each across the tracks */
     const int h = song_shared_row(inst, mask, 0, 0);
@@ -3334,7 +3335,10 @@ static void song_combine(seq8_instance_t *inst, uint32_t pa, uint32_t pb) {
             cpst[t][np] = r->start - a; cpln[t][np] = r->len; cbuilt[t][np] = 0;
             if (SONG_RG_LINKED(r)) {
                 const int rr = song_shared_row(inst, (uint8_t)(1u << t), 0, taken);
-                if (rr < 0) { song_refuse(s, SONG_JOB_NOROW); return; }
+                if (rr < 0) {                    /* every index busy on this track: past the cap, SONG FULL */
+                    song_refuse(s, song_uq_rows(s) - __builtin_popcountll(gone) + 2 > SONG_UQ_MAX ? SONG_JOB_UFULL : SONG_JOB_NOROW);
+                    return;
+                }
                 taken |= 1ull << rr;
                 pp[npp] = song_uq_p(t, SONG_RG_SLOT(r), r->start, r->len, r->off, 1, rr, 0, 0xFF);
                 pp[npp++].foff = r->off;
@@ -3345,6 +3349,17 @@ static void song_combine(seq8_instance_t *inst, uint32_t pa, uint32_t pb) {
             np++;
         }
         cnp[t] = (uint8_t)np;
+    }
+    {   /* the row indices in use once it is in, exactly: those in use now
+         * (every track's, one index counted once), less what it frees, and
+         * the copy's row and each linked Audio part's copy row (an index
+         * another track already uses costs nothing). The walk's row (h2) is
+         * held only while the copies are built. */
+        uint64_t use = song_hid_mask(s);
+        for (int t = 0; t < SONG_TRACKS; t++) use |= s->hold[t];
+        use = (use & ~gone) | (1ull << h);
+        for (int x = 0; x < npp; x++) use |= 1ull << pp[x].row;
+        if (__builtin_popcountll(use) > SONG_UQ_MAX) { song_refuse(s, SONG_JOB_UFULL); return; }
     }
     if (n + npp + 1 > song_queue_room(s)) { song_refuse(s, SONG_JOB_QUEUE); return; }
     for (int x = 0; x < npp; x++) cost += song_uq_cost(inst, pp[x].t, pp[x].src, pp[x].len, song_uq_plan_unrolls(inst, &pp[x]));

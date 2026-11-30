@@ -368,16 +368,23 @@ int main(void) {
             hx_destroy(h);
         }
     }
-    /* ---- near the cap: each linked region an Audio Combine copies takes a row
-     * index of its own, beside the composite's: 59 unique regions leave room
-     * for the three (62), 60 do not (SONG FULL, nothing changed) ---- */
+    /* ---- near the cap, counted exactly (one row index once, whichever
+     * tracks use it): each linked region an Audio Combine copies takes a row
+     * of the Audio track's own, beside the composite's.
+     *   - the unique regions on the Audio track itself: its copies need
+     *     indices it does not use — 59 leave room for the three (62), 60 do
+     *     not (SONG FULL, nothing changed);
+     *   - the unique regions on another track (60): the Audio track's rows
+     *     take indices that track already uses, costing nothing — it
+     *     combines, and the song still uses 60 ---- */
     g_mode = M_PITCH;
-    for (int nu = 59; nu <= 60; nu++) {
+    for (int v = 0; v < 3; v++) {
+        const int own = v < 2, nu = v == 0 ? 59 : 60, ut = own ? 4 : 1;
         hx_t *h = rig();
         seq8_instance_t *I = (seq8_instance_t *)h->inst;
         song_note(h, 1, 0, 0, 60);
         for (int r = 0; r < nu; r++) {
-            key(h, "song_link", "%d %d %d", r * 16, 1, 0); hx_set_param(h, "song_link_done", "");
+            key(h, "song_link", "%d %d %d", r * 16, ut, 0); hx_set_param(h, "song_link_done", "");
             key(h, "song_len", "%d %d", r * 16, 16, 0);
             key(h, "song_unique", "%d", r * 16, 0, 0);
             wait_jobs(h);
@@ -388,12 +395,15 @@ int main(void) {
         }
         int n = 0;
         for (int k = 0; k < I->song.sr_n; k++) n += (I->song.sr[k].flags & SONG_SR_UNIQUE) != 0;
-        snprintf(m, sizeof m, "setup: %d unique regions (%d), two linked Audio ones after", nu, n);
-        HX_ASSERT(n == nu && I->song.sr_n == nu + 2, m);
+        snprintf(m, sizeof m, "setup: %d unique regions on track %d (%d), two linked Audio ones after", nu, ut, n);
+        HX_ASSERT(n == nu && I->song.sr_n == nu + 2 && song_uq_rows(&I->song) == nu, m);
         const int n0 = I->song.sr_n;
         const int e = combine(h, nu * 16, (nu + 1) * 16);
-        snprintf(m, sizeof m, "%d unique regions: the Audio Combine %s (answered %d)", nu, nu == 60 ? "refused, SONG FULL" : "combines", e);
-        HX_ASSERT(nu == 60 ? (e == SONG_JOB_UFULL && I->song.sr_n == n0) : (e == SONG_JOB_OK && I->song.sr_n == n0 - 1), m);
+        const int refused = own && nu == 60;
+        snprintf(m, sizeof m, "%d unique regions on track %d: the Audio Combine %s (answered %d, %d rows in use)", nu, ut,
+                 refused ? "refused, SONG FULL" : "combines", e, song_uq_rows(&I->song));
+        HX_ASSERT(refused ? (e == SONG_JOB_UFULL && I->song.sr_n == n0) : (e == SONG_JOB_OK && I->song.sr_n == n0 - 1), m);
+        HX_ASSERT(song_uq_rows(&I->song) == (refused ? nu : own ? nu + 3 : nu), m);
         uint64_t held = 0;
         for (int t = 0; t < SONG_TRACKS; t++) held |= I->song.hold[t];
         HX_ASSERT(!held && !I->song.uq.op, "rows held");
