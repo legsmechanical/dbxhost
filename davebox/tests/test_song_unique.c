@@ -101,6 +101,10 @@ static void take_at(hx_t *h, uint32_t end, on_t *out, int *n, int64_t at, const 
     int guard = 4000000, sent = 0;
     while (I->playing && song_now(h) < ST(end) && guard-- > 0) {
         if (at >= 0 && !sent && song_now(h) >= (uint32_t)at) { hx_set_param(h, k, v); sent = 1; }
+        /* an edit's Audio copy waits on the loader thread: give it time
+         * while the edit is under way, or a fast build plays the song out
+         * before the copy is in and the edit lands after the stop */
+        if (sent && (I->song.uq.op || I->song.job_head != I->song.job_tail)) usleep(200);
         hx_render(h, 1);
         drain(out, n, song_now(h) ? song_now(h) - 1 : 0);
     }
