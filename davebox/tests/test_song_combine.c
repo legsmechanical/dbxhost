@@ -367,7 +367,7 @@ int main(void) {
      * the span (its chain, lanes and pressure are read back from there), or
      * that region itself — REGION CHANGED, nothing changed; untouched, it
      * combines */
-    for (int v = 0; v < 4; v++) {
+    for (int v = 0; v < 5; v++) {
         hx_t *h = hx_create(NULL);
         seq8_instance_t *I = (seq8_instance_t *)h->inst;
         song_t *s = &I->song;
@@ -389,14 +389,15 @@ int main(void) {
         HX_ASSERT(s->uq.op == SONG_UQ_COMBINE && s->uq.done[1] == s->uq.need[1] && s->uq.done[2] < s->uq.need[2],
                   "setup: track 1's copy built, track 2's not yet");
         static const char *const what[] = { "a Session clip in the range", "the clip of the region before the span",
-                                            "the region before the span", "nothing" };
+                                            "the region before the span", "a note moved (no count changed)", "nothing" };
         if (v == 0) song_note(h, 1, 1, 6, 71);
         if (v == 1) song_note(h, 1, 0, 6, 71);
         if (v == 2) hx_set_param(h, "song_len", "0 8");
+        if (v == 3) I->tracks[1].clips[1].notes[0].tick += 6;
         wait_jobs(h);
         char m[160];
         snprintf(m, sizeof m, "%s edited after track 1's copy: answered %d, %d regions", what[v], s->job_err, s->sr_n);
-        if (v < 3) HX_ASSERT(s->job_err == SONG_JOB_MOVED && s->sr_n == n0 && !held(I) && !s->uq.op, m);
+        if (v < 4) HX_ASSERT(s->job_err == SONG_JOB_MOVED && s->sr_n == n0 && !held(I) && !s->uq.op, m);
         else HX_ASSERT(s->job_err == SONG_JOB_OK && s->sr_n == n0 - 1, m);
         hx_destroy(h);
     }
