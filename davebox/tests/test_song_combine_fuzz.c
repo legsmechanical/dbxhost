@@ -15,7 +15,7 @@
  * FUZZAT=1 adds pad pressure, FUZZNOREST=1 cc targets with no resting value.
  * FUZZDRUM=1: track 2 a drum track (lanes of their own geometry, Iter,
  * ratchet, gate, velocity; the second clip some of the first's notes on other
- * lanes). FUZZMID=1: the song played from a step past its start (a region's,
+ * lanes; FUZZDRUM=2 also other notes on some of the first's lanes). FUZZMID=1: the song played from a step past its start (a region's,
  * or inside one), combined while it plays at a random tick from there;
  * FUZZMID=2 the same from step 0. Each is a unit of the suite of its own
  * (test_song_combine_fuzz_drum.c, _mid.c, _mid0.c). */
@@ -138,10 +138,14 @@ static int fuzz(int s0, int s1, int verbose) {
                     HX_ASSERT(dc, "setup: the drum clip");
                     const int nl = 1 + rnd(3);
                     for (int q = 0; q < nl; q++) {
-                        const int l = c ? 6 + 2 * q : 1 + 2 * q;
+                        /* (the second clip's lanes: sometimes the first's own lanes,
+                         * playing another note on them — FUZZDRUM=2) */
+                        const int same = c && g_drum > 1 && rnd(3) == 0;
+                        const int l = c && !same ? 6 + 2 * q : 1 + 2 * q;
                         drum_lane_t *ln = dl_w(I, dc, l);
                         HX_ASSERT(ln, "setup: a lane");
-                        if (c && ntn && rnd(2)) ln->midi_note = (uint8_t)nts[rnd((uint32_t)ntn)];
+                        if (same) ln->midi_note = (uint8_t)(48 + rnd(8));
+                        else if (c && ntn && rnd(2)) ln->midi_note = (uint8_t)nts[rnd((uint32_t)ntn)];
                         if (!c && ntn < 4) nts[ntn++] = ln->midi_note;
                         clip_t *cl = &ln->clip;
                         const int tps = TPS[rnd(4)];
