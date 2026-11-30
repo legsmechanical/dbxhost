@@ -17,9 +17,8 @@
  *   6. refusals, nothing changed and no row left held: a Program that
  *      differs (PROGRAM), the Conductor's responses (COND), REMIX on (REMIX),
  *      33 drum notes (LANES), one region, a gap, the range changed while the copies
- *      were built (MOVED), 64 unique regions (UFULL), no two rows free on a
- *      track (NOROW) — with two free, combining two unique regions is allowed
- *      (the count goes down).
+ *      were built (MOVED), past 62 unique regions (UFULL) — and at 62, SONG
+ *      FULL, a Combine of unique regions always runs (two rows are kept free).
  *   7. save and load: the BAKED flag, the row, the color, and it plays the same.
  *   8. the old regions' rows are let go; a Session clip edited after: the
  *      combined region does not hear it.
@@ -394,7 +393,7 @@ int main(void) {
         HX_ASSERT(combine(h, 0, 32) == SONG_JOB_LANES && s->sr_n == n0 && !held(I), "33 drum notes: LANES");
         hx_destroy(h);
     }
-    for (int full = 0; full < 2; full++) {   /* near and at 64 unique regions */
+    for (int full = 0; full < 2; full++) {   /* SONG FULL: 62 unique regions, then a Combine (always possible) */
         hx_t *h = hx_create(NULL);
         seq8_instance_t *I = (seq8_instance_t *)h->inst;
         song_t *s = &I->song;
@@ -402,20 +401,16 @@ int main(void) {
         hx_set_param(h, "bpm", "120");
         song_note(h, 1, 0, 0, 60);
         song_note(h, 2, 0, 0, 50);
-        for (int r = 0; r < SONG_UQ_MAX + 2; r++) link1(h, r * 16, r < SONG_UQ_MAX ? 1 : 2, 0);   /* (64 entries a track) */
-        const int want = full ? SONG_UQ_MAX : SONG_UQ_MAX - 2;
-        for (int r = 0; r < want; r++) { keyf(h, "song_unique", "%d", r * 16, 0, 0); wait_jobs(h); }
-        HX_ASSERT(n_unique(I) == want, "setup: unique regions");
+        for (int r = 0; r < SONG_UQ_MAX + 2; r++) link1(h, r * 16, r < SONG_UQ_MAX ? 1 : 2, 0);
+        for (int r = 0; r < SONG_UQ_MAX; r++) { keyf(h, "song_unique", "%d", r * 16, 0, 0); wait_jobs(h); }
+        HX_ASSERT(n_unique(I) == SONG_UQ_MAX && SONG_UQ_MAX == 62, "setup: 62 unique regions (SONG FULL)");
         const int n0 = s->sr_n;
-        if (!full) {
-            /* two rows free on the track: its copy's and the one it is walked through */
-            HX_ASSERT(combine(h, 0, 16) == SONG_JOB_OK && n_unique(I) == want - 1, "62 unique: two unique ones combine, one fewer");
-        } else {
-            HX_ASSERT(combine(h, SONG_UQ_MAX * 16, (SONG_UQ_MAX + 1) * 16) == SONG_JOB_UFULL && s->sr_n == n0,
-                      "two linked regions at 64 unique: refused (UFULL)");
-            /* every row of track 1 is a unique region's: no room for the copy */
-            HX_ASSERT(combine(h, 0, 16) == SONG_JOB_NOROW && s->sr_n == n0, "64 unique on one track: no row (NOROW)");
-        }
+        keyf(h, "song_unique", "%d", SONG_UQ_MAX * 16, 0, 0); wait_jobs(h);
+        HX_ASSERT(s->job_err == SONG_JOB_UFULL && s->sr_n == n0, "a 63rd: SONG FULL");
+        HX_ASSERT(combine(h, SONG_UQ_MAX * 16, (SONG_UQ_MAX + 1) * 16) == SONG_JOB_UFULL && s->sr_n == n0,
+                  "two linked regions at 62 unique: refused (UFULL)");
+        if (!full) HX_ASSERT(combine(h, 0, 16) == SONG_JOB_OK && n_unique(I) == SONG_UQ_MAX - 1, "two unique ones combine, one fewer");
+        else HX_ASSERT(combine(h, 0, (SONG_UQ_MAX - 1) * 16) == SONG_JOB_OK && n_unique(I) == 1, "all 62 combine into one");
         HX_ASSERT(!held(I) && !s->uq.op, "rows held");
         hx_destroy(h);
     }
@@ -526,6 +521,6 @@ int main(void) {
     }
 
     printf("PASS: song combine (two linked regions and a gap, baked, note for note; unique + linked held in reverse, "
-           "the anchor's color; a drum track; while playing; made longer; refusals and their reasons; near and at 64 unique; save / load; one clip's effects, queued echoes, its Program; a coarse step; an emptied drum clip)\n");
+           "the anchor's color; a drum track; while playing; made longer; refusals and their reasons; SONG FULL at 62 and Combine then; save / load; one clip's effects, queued echoes, its Program; a coarse step; an emptied drum clip)\n");
     return 0;
 }

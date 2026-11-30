@@ -89,11 +89,11 @@ const JOB_REASONS = { 1: 'SONG FULL', 2: 'SONG FULL', 3: 'TOO MANY AT ONCE', 4: 
                       /* a Combine's own (dsp/seq8_song.h SONG_JOB_PROGRAM ..) */
                       12: 'PROGRAMS DIFFER', 13: 'CONDUCTOR DIFFERS', 14: 'REMIX IS ON',
                       15: 'TOO MANY DRUM NOTES', 17: 'TOO MANY PARTS' };
-const JOB_UFULL = 10;                    /* the engine's SONG_JOB_UFULL: 64 unique regions */
+const JOB_UFULL = 10;                    /* the engine's SONG_JOB_UFULL: 62 unique regions */
 const SONG_FULL_MS = 2500;
-/* The capacity card: unique regions are 64 at most. */
+/* The capacity card: unique regions are 62 at most. */
 export function songFullCard() {
-    showActionPopupFor(SONG_FULL_MS, 'SONG FULL', '64 UNIQUE REGIONS', 'COMBINE OR DELETE ONE');
+    showActionPopupFor(SONG_FULL_MS, 'SONG FULL', '62 UNIQUE REGIONS', 'COMBINE OR DELETE ONE');
 }
 
 /* ---- the mirror ---------------------------------------------------------- */

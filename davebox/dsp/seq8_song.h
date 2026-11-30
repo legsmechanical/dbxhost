@@ -235,7 +235,9 @@ enum { SONG_UQE_NONE = 0, SONG_UQE_CLR, SONG_UQE_INS, SONG_UQE_RM, SONG_UQE_PAST
  * linked region written out whole, before its second half is taken from it). */
 enum { SONG_UQR_MAIN = 0, SONG_UQR_FIRST = 1, SONG_UQR_STAGE = 2,
        SONG_UQR_SECOND = 3 };      /* the part after the cut of a region an edit cuts into */
-#define SONG_UQ_MAX         64     /* unique regions: each takes one hidden row index */
+#define SONG_UQ_MAX         62     /* unique regions, and hidden row indices in use: each unique region takes
+                                    * one; two of the 64 stay free so a Combine (its copy and the row it is
+                                    * walked through) can always run when the song is full (song_uq_full) */
 typedef struct {
     uint8_t  op, err, id;
     uint8_t  want;                     /* tracks the edit builds for */

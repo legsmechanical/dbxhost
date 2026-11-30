@@ -26,6 +26,7 @@ static void au_warp_carry(seq8_instance_t *inst, int t, int oldc, int c, int32_t
 static int song_au_origin(seq8_instance_t *inst, int t, int src, int c, uint32_t off, uint32_t len, uint32_t foff);
 static void song_uq_swap(seq8_instance_t *inst);
 static int  song_uq_count(const song_t *s);
+static int  song_uq_full(const song_t *s, int regions, int rows);
 static void song_parts_sync(seq8_instance_t *inst);
 static void song_row_release(seq8_instance_t *inst, int t, int h);
 
@@ -573,7 +574,7 @@ static int song_shift_err(const seq8_instance_t *inst, int t, uint32_t at, int64
         const uint32_t a = inst->song.sr[k].start, x = a + inst->song.sr[k].len;
         if (!(by > 0 ? (a < at && x > at) : (a < at && x > at + n))) continue;
         if (inst->song.sr_n >= SONG_SR_MAX) return SONG_JOB_FULL;
-        if ((inst->song.sr[k].flags & SONG_SR_UNIQUE) && song_uq_count(&inst->song) >= SONG_UQ_MAX) return SONG_JOB_UFULL;
+        if ((inst->song.sr[k].flags & SONG_SR_UNIQUE) && song_uq_full(&inst->song, 1, 1)) return SONG_JOB_UFULL;
     }
     return SONG_JOB_OK;
 }
@@ -2032,6 +2033,19 @@ static int song_uq_count(const song_t *s) {
     for (int k = 0; k < s->sr_n; k++) n += (s->sr[k].flags & SONG_SR_UNIQUE) != 0;
     return n;
 }
+/* Hidden row indices in use on any track: regions', a composite's parts',
+ * and rows an edit holds. */
+static int song_uq_rows(const song_t *s) {
+    uint64_t m = song_hid_mask(s);
+    for (int t = 0; t < SONG_TRACKS; t++) m |= s->hold[t];
+    return __builtin_popcountll(m);
+}
+/* Would `regions` more unique regions, taking `rows` more row indices, pass
+ * SONG_UQ_MAX? Kept under it, two indices are always free on every track:
+ * the two a Combine needs, so Combine is the way out of SONG FULL. */
+static int song_uq_full(const song_t *s, int regions, int rows) {
+    return song_uq_count(s) + regions > SONG_UQ_MAX || song_uq_rows(s) + rows > SONG_UQ_MAX;
+}
 
 /* A row index free on every track of `mask` (no region of theirs uses it, no
  * job holds it): a locked one first; -1 none. */
@@ -2337,7 +2351,7 @@ static int song_paste_err(const seq8_instance_t *inst, int k, uint32_t at, int m
         const int across = mode == 1 ? (a < at && e > at) : (a < at && e > at + L);
         if (across && (s->sr[x].flags & SONG_SR_UNIQUE)) newu++;
     }
-    if (song_uq_count(s) + newu > SONG_UQ_MAX) return SONG_JOB_UFULL;
+    if (song_uq_full(s, newu, newu)) return SONG_JOB_UFULL;
     if (s->sr_n + 2 > SONG_SR_MAX) return SONG_JOB_FULL;
     {
         const int e = mode == 1 ? song_shift_err(inst, -1, at, (int64_t)L) : song_split_err_m(inst, 0xFF, at, at + L, 0);
@@ -2553,7 +2567,7 @@ static int song_uq_edit(seq8_instance_t *inst, int kind, uint32_t a, uint32_t b,
     if (k < 0) return 0;
     if (s->uq.op) { song_refuse(s, SONG_JOB_QUEUE); return 1; }
     const song_sr_t X = s->sr[k];
-    if (X.start < a && song_uq_count(s) >= SONG_UQ_MAX) { song_refuse(s, SONG_JOB_UFULL); return 1; }
+    if (X.start < a && song_uq_full(s, 1, 1)) { song_refuse(s, SONG_JOB_UFULL); return 1; }
     if (s->sr_n >= SONG_SR_MAX) { song_refuse(s, SONG_JOB_FULL); return 1; }
     for (int t = 0; t < SONG_TRACKS; t++)
         if (((X.tracks >> t) & 1u) && s->rg_n[t] >= SONG_ROWS) { song_refuse(s, SONG_JOB_FULL); return 1; }
@@ -2735,7 +2749,7 @@ static void song_uq_make(seq8_instance_t *inst, uint32_t pos) {
     if (k < 0 || (s->sr[k].flags & SONG_SR_UNIQUE)) { song_answer(s); return; }
     if (s->uq.op) { song_refuse(s, SONG_JOB_QUEUE); return; }
     const song_sr_t w = s->sr[k];
-    if (song_uq_count(s) >= SONG_UQ_MAX) { song_refuse(s, SONG_JOB_UFULL); return; }
+    if (song_uq_full(s, 1, 1)) { song_refuse(s, SONG_JOB_UFULL); return; }
     const int h = song_shared_row(inst, w.tracks, 0, 0);
     if (h < 0) { song_refuse(s, SONG_JOB_NOROW); return; }
     for (int t = 0; t < SONG_TRACKS; t++) {
@@ -2770,7 +2784,7 @@ static void song_uq_split(seq8_instance_t *inst, uint32_t pos) {
     const uint32_t cut = pos - pos % 4u, end = w.start + w.len, d = cut - w.start;
     if (cut <= w.start || cut >= end) { song_answer(s); return; }
     if (s->uq.op) { song_refuse(s, SONG_JOB_QUEUE); return; }
-    if (song_uq_count(s) >= SONG_UQ_MAX) { song_refuse(s, SONG_JOB_UFULL); return; }
+    if (song_uq_full(s, 1, 1)) { song_refuse(s, SONG_JOB_UFULL); return; }
     if (s->sr_n >= SONG_SR_MAX) { song_refuse(s, SONG_JOB_FULL); return; }
     for (int t = 0; t < SONG_TRACKS; t++)
         if (((w.tracks >> t) & 1u) && s->rg_n[t] >= SONG_ROWS) { song_refuse(s, SONG_JOB_FULL); return; }
@@ -2845,6 +2859,7 @@ static void song_uq_assign(seq8_instance_t *inst, int k, uint8_t mask, const int
         if (song_rg_of(s, t, w.id) < 0) fresh |= (uint8_t)(1u << t);
         if (hreg < 0 || (((song_track_rows(s, t) | s->hold[t]) >> hreg) & 1u)) clash |= (uint8_t)(1u << t);
     }
+    if (clash && song_uq_full(s, 0, 1)) { song_refuse(s, SONG_JOB_UFULL); return; }   /* (another row index) */
     if (clash && (alt = song_shared_row(inst, clash, 0, 0)) < 0) { song_refuse(s, SONG_JOB_NOROW); return; }
     for (int t = 0; t < SONG_TRACKS; t++)
         if (((fresh >> t) & 1u) && (s->rg_n[t] >= SONG_ROWS || !song_track_fits(s, t, w.start, w.start + w.len))) { song_refuse(s, SONG_JOB_FULL); return; }
@@ -2963,6 +2978,23 @@ static void song_combine(seq8_instance_t *inst, uint32_t pa, uint32_t pb) {
     const uint32_t sig = song_comb_sig(s, a, b);
     if (!sig || !mask) { song_refuse(s, SONG_JOB_MOVED); return; }
     if (song_uq_count(s) - nu + 1 > SONG_UQ_MAX) { song_refuse(s, SONG_JOB_UFULL); return; }
+    {   /* the rows it leaves in use: its copy's, and an Audio track's parts copied
+         * from linked regions, less the unique rows that only its range used */
+        uint64_t inr = 0, out = 0;
+        int newrows = 1;
+        for (int t = 0; t < SONG_TRACKS; t++) {
+            out |= s->prows[t] | s->hold[t];
+            for (int i = 0; i < s->rg_n[t]; i++) {
+                const song_rg_t *r = &s->rg[t][i];
+                const int in = !(song_rg_end(r) <= a || r->start >= b);
+                if (SONG_RG_LINKED(r)) { newrows += in && inst->tracks[t].pad_mode == PAD_MODE_AUDIO; continue; }
+                if (in && !song_comp(inst, t, r)) inr |= 1ull << r->row;
+                else if (!in) out |= 1ull << r->row;
+                else inr |= 1ull << r->row;
+            }
+        }
+        if (song_uq_rows(s) - __builtin_popcountll(inr & ~out) + newrows > SONG_UQ_MAX) { song_refuse(s, SONG_JOB_UFULL); return; }
+    }
     /* the copy's row and the row it is walked through: one index each across the tracks */
     const int h = song_shared_row(inst, mask, 0, 0);
     const int h2 = h >= 0 ? song_shared_row(inst, mask, 0, 1ull << h) : -1;

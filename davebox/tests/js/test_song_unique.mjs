@@ -230,11 +230,11 @@ step('⭐ a cut onto its own place does nothing; Copy + an empty step says so', 
     reset();
 });
 
-step('⭐⭐ 64 unique regions: the SONG FULL card (12), and the mirror read again', () => {
+step('⭐⭐ 62 unique regions: the SONG FULL card (12), and the mirror read again', () => {
     refuse.push(10);
     stepDown(1); tick(HOLD); jog(3); click(); stepUp(1);
     tick(6);
-    assert(popup() === 'SONG FULL|64 UNIQUE REGIONS|COMBINE OR DELETE ONE', popup());
+    assert(popup() === 'SONG FULL|62 UNIQUE REGIONS|COMBINE OR DELETE ONE', popup());
     settle();
     assert(srText() === '0+32 64+32', 'the refused Make unique stayed on screen: ' + srText());
     reset();

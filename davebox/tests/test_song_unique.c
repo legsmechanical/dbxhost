@@ -17,7 +17,7 @@
  *     moves its rows.
  *   - a clip assigned into a unique region: that track gets a copy, the region
  *     stays unique.
- *   - 64 unique regions: the next is refused, nothing changed; a region that
+ *   - 62 unique regions: the next is refused, nothing changed; a region that
  *     changed while its copies were built: refused, nothing changed.
  *   - unique regions and their rows save and load (sgv 3). */
 #include "song_test_util.h"
@@ -741,7 +741,7 @@ int main(void) {
         HX_ASSERT(!strcmp(I->au_store[6][CLIP_HID0 + r->row].name, "beat.wav"), "the Audio copy has not the clip's sample");
     }
 
-    /* ================= 64 unique regions, then SONG FULL ================= */
+    /* ================= SONG_UQ_MAX (62) unique regions, then SONG FULL ================= */
     hx_set_param(h, "song_clear", "");
     for (int k = 0; k < SONG_UQ_MAX; k++) {
         link1(h, k * 16, k & 1 ? 4 : 1, k & 1 ? 1 : 0);   /* (two tracks: a track's store holds 64 regions) */
@@ -749,7 +749,7 @@ int main(void) {
         wait_jobs(h);
         if (s->job_err) { char m[64]; snprintf(m, sizeof m, "unique region %d refused (%d)", k, s->job_err); HX_ASSERT(0, m); }
     }
-    HX_ASSERT(n_unique(I) == SONG_UQ_MAX, "setup: 64 unique regions");
+    HX_ASSERT(n_unique(I) == SONG_UQ_MAX, "setup: SONG_UQ_MAX unique regions");
     link1(h, 64 * 16, 3, 0);
     {
         const uint32_t rev = s->rev;
@@ -883,12 +883,14 @@ int main(void) {
         link1(h, k * 16, 1, 0);
         key(h, "song_unique", "%d", k * 16, 0, 0, 0);
         wait_jobs(h);
-        HX_ASSERT(!s->job_err, "setup: 64 unique regions on one track");
+        HX_ASSERT(!s->job_err, "setup: SONG_UQ_MAX unique regions on one track");
     }
     {
         const uint32_t rev = s->rev;
         link1(h, 0, 1, 1);                               /* a replace, every row of track 1 in use */
-        HX_ASSERT(s->job_err == SONG_JOB_NOROW && s->rev == rev && !held(I), "a replace with no row free: not NOROW, or not refused whole");
+        /* (a replace takes another row index: past SONG_UQ_MAX it would take one
+         * of the two a Combine needs) */
+        HX_ASSERT(s->job_err == SONG_JOB_UFULL && s->rev == rev && !held(I), "a replace with no row to spare: not UFULL, or not refused whole");
     }
 
     hx_destroy(h);
