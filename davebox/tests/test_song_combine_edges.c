@@ -13,7 +13,11 @@
  *      launched again after a gap (song_rg_t.cat).
  *   4. a lane copied by Make unique gives back what its source gives back
  *      (its source's first point, with no resting value recorded), so a
- *      Combine over it sounds as before. */
+ *      Combine over it sounds as before.
+ *   5. pressure held into the span's start from the same clip before it,
+ *      launched again there (the copy's held first point).
+ *   6. pressure held across a gap inside the span to the same clip launched
+ *      again (the joined lane's hold point before the launch). */
 #include "unroll_fuzz.h"
 
 static void wait_jobs(hx_t *h) {
@@ -226,7 +230,45 @@ int main(void) {
         hx_destroy(h);
     }
 
+    /* ======= 5. pressure held into the span's start: the region before it is
+     * the same clip, launched again there (not carried on) — no release, so
+     * the copy holds what it left until its own first point ======= */
+    /* ======= 6. ...and across a gap inside the span: the same clip launched
+     * again after it holds what it left until the launch, then jumps to its
+     * first point (no glide across the gap) ======= */
+    for (int sec = 5; sec <= 6; sec++) {
+        hx_t *h = fresh();
+        seq8_instance_t *I = (seq8_instance_t *)h->inst;
+        song_note(h, 1, 0, 0, 60); song_note(h, 7, 2, 0, 40);
+        clip_t *c = &I->tracks[1].clips[0];
+        c->ticks_per_step = 12; c->length = 5;          /* 60 ticks a pass */
+        for (int i = 0; i < 20; i++) hx_render(h, 1);
+        at_auto_t *aa = at_w(I, &I->tracks[1], 0);
+        HX_ASSERT(aa, "setup: a pressure lane");
+        aa->pitch[0] = AT_LANE_CHAN; aa->count[0] = 3;
+        if (sec == 5) { aa->ticks[0][0] = 8; aa->vals[0][0] = 58; }    /* its first point a little in */
+        else          { aa->ticks[0][0] = 0; aa->vals[0][0] = 20; }    /* its first point on its first tick */
+        aa->ticks[0][1] = 38; aa->vals[0][1] = 121; aa->ticks[0][2] = 50; aa->vals[0][2] = 90;
+        if (sec == 5) {
+            region_at(h, 0, 22, 1, 0);                   /* 8.8 passes: launched again at 22 */
+            region_at(h, 22, 12, 1, 0);
+            region_at(h, 34, 12, 1, 0);
+            region_at(h, 48, 4, 7, 2);
+        } else {
+            region_at(h, 0, 8, 1, 0);
+            region_at(h, 16, 8, 1, 0);                   /* after a gap: the same clip */
+            region_at(h, 28, 4, 7, 2);
+        }
+        const int end = sec == 5 ? 52 : 32;
+        play_pc(h, end, g_a, &g_an);
+        HX_ASSERT(combine(h, sec == 5 ? 22 : 0, sec == 5 ? 34 : 16) == SONG_JOB_OK, "combined");
+        play_pc(h, end, g_b, &g_bn);
+        HX_ASSERT(!cmp_cc(255, ST(end), 1), sec == 5 ? "pressure held into the span's start, as before"
+                                                     : "pressure held across the gap, then its first point, as before");
+        hx_destroy(h);
+    }
+
     printf("PASS: song combine edges (a chain into and on from the span, Iter, ratchet hits, the Program, pressure, save / load; "
-           "no chain; pressure held after a gap; Make unique's give-back)\n");
+           "no chain; pressure held after a gap; Make unique's give-back; pressure held into the span and across a gap in it)\n");
     return 0;
 }

@@ -438,7 +438,24 @@ int main(void) {
         song_play_from(h, 0);
         while (song_now(h) < ST(2) + 3) { hx_render(h, 1); drain(g_b, &g_bn, song_now(h) ? song_now(h) - 1 : 0); }
         hx_set_param(h, "song_combine", "0 24");
-        while (I->playing && song_now(h) < ST(48)) { hx_render(h, 1); drain(g_b, &g_bn, song_now(h) ? song_now(h) - 1 : 0); }
+        /* at the swap: the echoes queued before it are gone from the track's
+         * queue (they are the copy's notes now; a doubled strike of a sounding
+         * pitch never reaches the wire, so only the queue shows it) */
+        int echo_before = 0, echo_after = -1;
+        while (I->playing && song_now(h) < ST(48)) {
+            int qd = 0;
+            for (int q = 0; q < I->tracks[3].pfx.event_count; q++) qd += (I->tracks[3].pfx.events[q].flags & PFX_EV_ECHO) != 0;
+            const int was = s->sr_n;
+            hx_render(h, 1);
+            drain(g_b, &g_bn, song_now(h) ? song_now(h) - 1 : 0);
+            if (echo_after < 0 && was != s->sr_n) {
+                echo_before = qd;
+                echo_after = 0;
+                for (int q = 0; q < I->tracks[3].pfx.event_count; q++) echo_after += (I->tracks[3].pfx.events[q].flags & PFX_EV_ECHO) != 0;
+            }
+        }
+        HX_ASSERT(echo_before > 0, "setup: echoes were queued when the swap came");
+        HX_ASSERT(echo_after == 0, "the echoes queued at the swap went (the copy's notes play them)");
         int pcs = 0;
         for (int i = 0; i < hx_stub_event_count(); i++) {
             const hx_midi_event *e = hx_stub_event(i);
