@@ -58,7 +58,7 @@ static char g_root[256];
  * level. Such a note carries its own sound in the copy (clip_t.xs). Seeds
  * 1..300: Combine 52 differed before that, 0 since; Make unique 1 (seed 19:
  * a remixed region after another, still a frame off). */
-static int g_ratch, g_laid;
+static int g_ratch, g_laid, g_roll;
 static long g_heard, g_loaded;
 #define MAXB 9000
 static int16_t F[MAXB * 128], G[MAXB * 128];
@@ -105,6 +105,10 @@ int main(int argc, char **argv) {
 #define SLFZ_HARD_ON 0
 #endif
     g_laid = SLFZ_HARD_ON || getenv("SLFZ_HARD") != NULL;
+#ifndef SLFZ_ROLL_ON
+#define SLFZ_ROLL_ON 0
+#endif
+    g_roll = SLFZ_ROLL_ON || getenv("SLFZ_ROLL") != NULL;
 #ifdef SLFZ_RATCH
     g_ratch = 1;                                    /* (ratchets and coarse steps: Make unique writes them so) */
 #else
@@ -191,11 +195,15 @@ int main(int argc, char **argv) {
             const int rmx = rnd(2) == 0;
             if (rmx) {
                 pp->rmx_on = 1; pp->rmx_type = (uint8_t)rnd(2); pp->rmx_var = (uint8_t)rnd(25); pp->rmx_rev = (uint8_t)rnd(100);
+                /* (SLFZ_ROLL: a third of the remixes ROLL, their repeats at
+                 * their own levels — off the random stream, so the songs are
+                 * the same songs) */
+                if (g_roll && (seed + c) % 3 == 0) { pp->rmx_roll = (uint8_t)(40 + (seed * 7 + c * 13) % 60); pp->rmx_rvel = 1; }
                 remixed++;
             }
             dn += snprintf(desc + dn, sizeof desc - dn, " | c%d len %d x%d, %d notes%s%s", c, len, TPS_VALUES[res], n,
                            laid ? " (chops laid)" : "", rmx ? " REMIX" : "");
-            if (rmx) dn += snprintf(desc + dn, sizeof desc - dn, " T%d V%d R%d", pp->rmx_type, pp->rmx_var, pp->rmx_rev);
+            if (rmx) dn += snprintf(desc + dn, sizeof desc - dn, " T%d V%d R%d%s", pp->rmx_type, pp->rmx_var, pp->rmx_rev, pp->rmx_roll ? " ROLL" : "");
         }
         song_note(h, 1, 0, 0, 60); song_note(h, 1, 0, 3, 64);
         song_note(h, 7, 2, 0, 40);
