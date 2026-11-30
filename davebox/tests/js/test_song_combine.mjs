@@ -11,7 +11,7 @@ import { rig, bootSong, step, assert, finish, JOG, JOG_TURN } from './_song_rig.
 
 async function main() {
 const r = await bootSong();
-const { S, song, cc, tick, chord, frame, list, stepDown, stepUp, take } = r;
+const { S, song, cc, note, tick, chord, frame, list, stepDown, stepUp, take } = r;
 
 let rev = 1, seq = 1;
 const digest = (lenSteps, o) => {
@@ -94,10 +94,21 @@ step('⭐⭐ click: song_combine for the two regions; the mirror shows one baked
     reset();
 });
 
+step('⭐ the second step held short of the hold time: no Combine yet', () => {
+    stepDown(0); tick(4); stepDown(4); tick(2);
+    assert(headerText() !== 'S1 + S2' && !S.songHeld.b.combine, 'combined before the hold time');
+    tick(HOLD);
+    assert(headerText() === 'S1 + S2', 'no Combine after the hold time: ' + headerText());
+    stepUp(4); stepUp(0);
+    reset();
+});
+
 step('⭐⭐ letting go of the second step before the click: back to the first step\'s own menu', () => {
     stepDown(0); stepDown(4); tick(HOLD);
     assert(headerText() === 'S1 + S2', 'setup: the Combine menu ' + headerText());
-    stepUp(4); tick();
+    note(16 + 4, 0);                                 /* (no tick: the menu is there at once) */
+    assert(S.songHeld && S.songHeld.menu && !S.songHeld.b, 'the first step\'s menu not back at once');
+    tick();
     assert(headerText() === 'S1  BARS 1-2  LINKED', 'header ' + headerText());
     assert(labels() === 'Split here,Insert...,Delete,Make unique,Color=Default', 'rows ' + labels());
     assert(!keys().length, 'letting go of the second step wrote (a resize?)');

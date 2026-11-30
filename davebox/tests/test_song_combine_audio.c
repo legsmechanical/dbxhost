@@ -347,6 +347,14 @@ int main(void) {
             snprintf(m, sizeof m, "%s combined while playing (step %d): frame %d is %d, %d before", MNAME[g_mode], at ? 30 : 6,
                      d, d >= 0 ? G[d] : 0, d >= 0 ? F[d] : 0);
             HX_ASSERT(d < 0, m);
+            /* the combined region deleted: its parts' rows go (no composite names them) */
+            {
+                seq8_instance_t *I = (seq8_instance_t *)h->inst;
+                const int pr0 = au_slot(I, 4, CLIP_HID0 + rg_at(I, 0)->row)->prow[0];
+                hx_set_param(h, "song_clr", "-1 0 40");
+                for (int i = 0; i < 8; i++) hx_render(h, 1);
+                HX_ASSERT(!I->song.prows[4] && !au_slot(I, 4, CLIP_HID0 + pr0)->name[0], "deleted: its parts' rows outlived it");
+            }
             hx_destroy(h);
         }
     }

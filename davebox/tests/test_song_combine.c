@@ -22,7 +22,13 @@
  *      (the count goes down).
  *   7. save and load: the BAKED flag, the row, the color, and it plays the same.
  *   8. the old regions' rows are let go; a Session clip edited after: the
- *      combined region does not hear it. */
+ *      combined region does not hear it.
+ *   9. regions of one clip (its effects the same throughout): baked all the
+ *      same; combined while its echoes are queued, none doubled; the same
+ *      Program not sent again at the swap.
+ *  10. a coarse step (1/8) and a span it does not divide: the copy is exactly
+ *      the span, and made longer repeats exactly it.
+ *  11. a drum region whose clip was emptied since: a copy of silence. */
 #include "unroll_fuzz.h"
 
 static void wait_jobs(hx_t *h) {
@@ -414,6 +420,81 @@ int main(void) {
         hx_destroy(h);
     }
 
+    /* ======= 9. one clip's effects throughout: still baked (not kept live); echoes
+     * queued at the swap go (they are notes now); the same Program not sent again ======= */
+    {
+        hx_t *h = hx_create(NULL);
+        seq8_instance_t *I = (seq8_instance_t *)h->inst;
+        song_t *s = &I->song;
+        HX_NO_LEAD(h);
+        hx_set_param(h, "bpm", "120");
+        song_note(h, 3, 0, 0, 60); song_note(h, 3, 0, 5, 64);
+        clip_t *c = &I->tracks[3].clips[0];
+        c->pfx_params.repeat_times = 3; c->pfx_params.delay_level = 100; c->pfx_params.delay_time_idx = 10;   /* 3/16: never on a note's tick */
+        c->program = 7;
+        song_note(h, 7, 2, 0, 40);
+        link1(h, 0, 3, 0); link1(h, 24, 3, 0); link1(h, 48, 7, 2);
+        play(h, 48, g_a, &g_an);
+        hx_clear_capture(h);
+        g_seen = 0; g_bn = 0;
+        song_play_from(h, 0);
+        while (song_now(h) < ST(2) + 3) { hx_render(h, 1); drain(g_b, &g_bn, song_now(h) ? song_now(h) - 1 : 0); }
+        hx_set_param(h, "song_combine", "0 24");
+        while (I->playing && song_now(h) < ST(48)) { hx_render(h, 1); drain(g_b, &g_bn, song_now(h) ? song_now(h) - 1 : 0); }
+        int pcs = 0;
+        for (int i = 0; i < hx_stub_event_count(); i++) {
+            const hx_midi_event *e = hx_stub_event(i);
+            if (e->kind != HX_PARAM_SET && (e->bytes[1] & 0xF0) == 0xC0) pcs++;
+        }
+        hx_set_param(h, "transport", "stop");
+        for (int i = 0; i < 64; i++) hx_render(h, 1);
+        HX_ASSERT(s->sr_n == 2 && s->job_err == SONG_JOB_OK, "combined while its echoes were queued");
+        HX_ASSERT(!cmp_notes(1), "not an echo doubled across the swap");
+        HX_ASSERT(pcs == 1, "the same Program sent again at the swap");
+        const song_rg_t *r = ent(I, 3, 0);
+        HX_ASSERT(r && !I->tracks[3].clips[CLIP_HID0 + r->row].pfx_params.repeat_times && I->tracks[3].clips[CLIP_HID0 + r->row].program == 7,
+                  "one clip's effects throughout: baked all the same, its Program kept");
+        hx_destroy(h);
+    }
+    /* ======= 10. a coarse step and a span it does not divide: the copy is exactly the span ======= */
+    {
+        hx_t *h = hx_create(NULL);
+        seq8_instance_t *I = (seq8_instance_t *)h->inst;
+        HX_NO_LEAD(h);
+        hx_set_param(h, "bpm", "120");
+        song_note(h, 1, 0, 0, 60); song_note(h, 1, 0, 1, 62);
+        I->tracks[1].clips[0].ticks_per_step = 48; I->tracks[1].clips[0].length = 4;
+        song_note(h, 7, 2, 0, 40);
+        link1(h, 0, 1, 0); hx_set_param(h, "song_len", "0 4");
+        link1(h, 8, 1, 0); hx_set_param(h, "song_len", "8 5");
+        link1(h, 32, 7, 2);
+        play(h, 32, g_a, &g_an);
+        HX_ASSERT(combine(h, 0, 8) == SONG_JOB_OK, "combined");
+        const song_rg_t *r = ent(I, 1, 0);
+        const clip_t *cc = &I->tracks[1].clips[CLIP_HID0 + r->row];
+        HX_ASSERT(r->len == 13 && (uint32_t)cc->length * cc->ticks_per_step == 13u * TICKS_PER_STEP, "the copy is exactly 13 steps");
+        hx_set_param(h, "song_len", "0 26");
+        play(h, 32, g_b, &g_bn);
+        int n13 = 0, n26 = 0;
+        for (int i = 0; i < g_bn; i++) if (!g_b[i].kind) { n13 += g_b[i].tick < ST(13); n26 += g_b[i].tick >= ST(13) && g_b[i].tick < ST(26); }
+        HX_ASSERT(n13 > 0 && n13 == n26, "made longer, it repeats exactly its 13 steps");
+        hx_destroy(h);
+    }
+    /* ======= 11. a drum region whose clip was emptied since: a copy of silence, still on the track ======= */
+    {
+        hx_t *h = hx_create(NULL);
+        seq8_instance_t *I = (seq8_instance_t *)h->inst;
+        HX_NO_LEAD(h);
+        hx_set_param(h, "t2_l1_note_add", "0 100 6");
+        song_note(h, 1, 0, 0, 60);
+        link1(h, 0, 2, 0); link1(h, 0, 1, 0); link1(h, 32, 1, 0);
+        drum_clip_t *dc = I->tracks[2].drum_clips[0];
+        song_dc_release(I, dc); drum_lanes_init(I, dc);
+        HX_ASSERT(combine(h, 0, 32) == SONG_JOB_OK, "combined with an emptied drum clip");
+        HX_ASSERT(ent(I, 2, 0) && I->tracks[2].drum_clips[CLIP_HID0 + ent(I, 2, 0)->row], "the drum track's copy: an empty drum clip");
+        hx_destroy(h);
+    }
+
     /* ================= 7. save and load ================= */
     {
         hx_t *h = hx_create(NULL);
@@ -445,6 +526,6 @@ int main(void) {
     }
 
     printf("PASS: song combine (two linked regions and a gap, baked, note for note; unique + linked held in reverse, "
-           "the anchor's color; a drum track; while playing; made longer; refusals and their reasons; near and at 64 unique; save / load)\n");
+           "the anchor's color; a drum track; while playing; made longer; refusals and their reasons; near and at 64 unique; save / load; one clip's effects, queued echoes, its Program; a coarse step; an emptied drum clip)\n");
     return 0;
 }

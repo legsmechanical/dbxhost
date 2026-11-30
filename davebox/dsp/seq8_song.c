@@ -2704,7 +2704,8 @@ static void song_uq_swap(seq8_instance_t *inst) {
         for (int t = 0; t < SONG_TRACKS; t++) {
             for (int k = 0; k < s->cnp[t]; k++) {
                 const int h = s->cprow[t][k];
-                if (!s->cbuilt[t][k] || !((s->hold[t] >> h) & 1u)) continue;   /* (applied: no longer held) */
+                if (!s->cbuilt[t][k] || !((s->hold[t] >> h) & 1u)) continue;
+                /* (applied, a composite names it: song_track_rows has it, it stays) */
                 s->hold[t] &= ~(1ull << h);
                 if (!((song_track_rows(s, t) >> h) & 1u)) song_row_release(inst, t, h);
             }
@@ -3166,7 +3167,6 @@ static int song_comb_apply(seq8_instance_t *inst) {
             for (int k = 0; k < s->cnp[t]; k++) {
                 cl->prow[k] = s->cprow[t][k]; cl->pst[k] = s->cpst[t][k];
                 cl->pln[k] = s->cpln[t][k]; cl->poff[k] = s->cpoff[t][k];
-                s->hold[t] &= ~(1ull << s->cprow[t][k]);   /* (its built parts: named now) */
             }
         }
         song_rg_t r;

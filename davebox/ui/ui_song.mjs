@@ -1218,7 +1218,7 @@ export function songOnStepRelease(k) {
          * after the Combine came up, back to the first step's own menu */
         const b = h.b;
         h.b = null;
-        if (b.combine) { if (!h.menu) h.menu = { sel: 0 }; S.screenDirty = true; }
+        if (b.combine) { if (!h.menu) h.menu = { sel: 0 }; S.screenDirty = true; }   /* (at once, not a poll later) */
         else resize(k);
         invalidateLEDCache();
         forceRedraw();
