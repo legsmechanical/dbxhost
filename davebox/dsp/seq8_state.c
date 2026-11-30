@@ -711,9 +711,22 @@ static void seq8_serialize_body(seq8_instance_t *inst, FILE *fp, int off_thread)
                     /* a written-in copy's note: how it is struck (FL_PAD_*,
                      * seq8_flatten.c) — a fifth field an older build skips */
                     if (n->pad[1] & (FL_PAD_KEY | FL_PAD_OWN)) fprintf(fp, ":%d", (int)n->pad[1]);
+                    else if (n->pad[0] && n->pad[0] <= cl->xs_n) fprintf(fp, ":0");
+                    /* ...and a Slicer note's own sound (clip_t.xs): a sixth */
+                    if (n->pad[0] && n->pad[0] <= cl->xs_n) fprintf(fp, ":%d", (int)n->pad[0]);
                     fputc(';', fp);
                 }
                 if (wrote) fputc('"', fp);
+            }
+            /* a written copy's notes' own sounds (clip_t.xs): "dir,semi,start,len,level;" */
+            {
+                const uint8_t xn = cl->xs_n <= CLIP_XS ? cl->xs_n : CLIP_XS;
+                if (xn) {
+                    fprintf(fp, ",\"t%dc%d_xs\":\"", t, c);
+                    for (uint8_t q = 0; q < xn; q++)
+                        fprintf(fp, "%d,%d,%d,%d,%d;", (int)cl->xs[q][0], (int)(int8_t)cl->xs[q][1], (int)cl->xs[q][2], (int)cl->xs[q][3], (int)cl->xs[q][4]);
+                    fputc('"', fp);
+                }
             }
             /* v=34 per-step trig conditions (sparse at array level).
              * ⚠ Written whether or not the clip has notes: a condition can sit
@@ -1655,8 +1668,10 @@ static void seq8_load_state(seq8_instance_t *inst) {
                         p++;
                         int gate_val = 0;
                         while (*p >= '0' && *p <= '9') gate_val = gate_val*10 + (*p++ - '0');
-                        int strike = 0;
+                        int strike = 0, snd = 0;
                         if (*p == ':') { p++; while (*p >= '0' && *p <= '9') strike = strike*10 + (*p++ - '0'); }
+                        if (*p == ':') { p++; while (*p >= '0' && *p <= '9') snd = snd*10 + (*p++ - '0'); }   /* (its own sound: clip_t.xs) */
+                        while (*p && *p != ';' && *p != '"') p++;
                         if (*p == ';') p++;
                         if ((uint32_t)tick_val < max_tick) {
                             int gmax_ld = (int)cl->cap * cl->ticks_per_step; if (gmax_ld > 65535) gmax_ld = 65535;
@@ -1665,6 +1680,7 @@ static void seq8_load_state(seq8_instance_t *inst) {
                                              (uint8_t)clamp_i(pitch_val, 0, 127),
                                              (uint8_t)clamp_i(vel_val, 0, 127));
                             if (ni >= 0 && (strike & (FL_PAD_KEY | FL_PAD_OWN)) && strike < 256) cl->notes[ni].pad[1] = (uint8_t)strike;
+                            if (ni >= 0 && snd >= 1 && snd <= CLIP_XS) cl->notes[ni].pad[0] = (uint8_t)snd;
                         }
                     }
                 }
@@ -1965,6 +1981,27 @@ static void seq8_load_state(seq8_instance_t *inst) {
                 parse_step_hex_arr(buf, k, _cl->step_xstart, _cl->cap, 99);
                 snprintf(k, sizeof(k), "t%dc%d_sxl", t, c);
                 parse_step_hex_arr(buf, k, _cl->step_xlen, _cl->cap, 99);
+                /* its notes' own sounds (clip_t.xs) */
+                _cl->xs_n = 0;
+                snprintf(k, sizeof(k), "t%dc%d_xs", t, c);
+                const char *xp = json_str_at(buf, k);
+                while (xp && *xp && *xp != '"' && _cl->xs_n < CLIP_XS) {
+                    int v[5] = { 0, 0, 0, 0, 0 };
+                    for (int q = 0; q < 5 && *xp != ';'; q++) {
+                        int sg = 1, a = 0;
+                        if (*xp == '-') { sg = -1; xp++; }
+                        while (*xp >= '0' && *xp <= '9') a = a * 10 + (*xp++ - '0');
+                        v[q] = a * sg;
+                        if (*xp == ',') xp++;
+                    }
+                    if (*xp == ';') xp++; else break;
+                    _cl->xs[_cl->xs_n][0] = (uint8_t)clamp_i(v[0], 0, AU_SDIR_REV);
+                    _cl->xs[_cl->xs_n][1] = (uint8_t)(int8_t)clamp_i(v[1], -48, 48);
+                    _cl->xs[_cl->xs_n][2] = (uint8_t)clamp_i(v[2], 0, 99);
+                    _cl->xs[_cl->xs_n][3] = (uint8_t)clamp_i(v[3], 0, 99);
+                    _cl->xs[_cl->xs_n][4] = (uint8_t)clamp_i(v[4], 0, 127);
+                    _cl->xs_n++;
+                }
             }
         }
     }

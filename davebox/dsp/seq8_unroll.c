@@ -99,8 +99,48 @@ static uint8_t ur_own[CLIP_CAP_MAX];
 static note_t ur_rmx_n[AU_RMX_SN];
 static uint8_t ur_rmx_sr[AU_RMX_SN];
 static int8_t ur_rmx_ss[AU_RMX_SN];
+static uint8_t ur_rmx_sv[AU_RMX_SN];      /* (a ROLL repeat's level: rmx_sv) */
 static uint16_t ur_rmx_nn, ur_rmx_ni;
 enum { URL_COUNT = 0, URL_GROW, URL_WRITE };
+
+static void fl_rmx_sound(seq8_instance_t *inst, int t, const clip_t *src, uint16_t sidx, uint8_t pitch,
+                         uint8_t *xrev, uint8_t *xsemi);
+/* A Slicer copy being written: each note's own sound (Dir, semitones, chop
+ * start, length) by its index in the copy, as it sounded where it came from;
+ * once the copy is written, a note whose step holds another sound is given
+ * its own (clip_snd_settle: clip_t.xs). SPI thread, one copy at a time. */
+static uint8_t ur_nsnd[CLIP_NOTE_CAP(CLIP_CAP_MAX)][5];
+static void ur_snd(int ni, const clip_t *src, const note_t *n, uint16_t sidx, int rmx, int t) {
+    if (ni < 0 || (uint32_t)ni >= CLIP_NOTE_CAP(CLIP_CAP_MAX) || !g_inst) return;
+    uint8_t *x = ur_nsnd[ni];
+    if (!rmx && n->pad[0] && n->pad[0] <= src->xs_n) { memcpy(x, src->xs[n->pad[0] - 1], 5); return; }   /* (a copy's note with its own) */
+    x[0] = src->step_xrev[sidx]; x[1] = src->step_xsemi[sidx]; x[2] = src->step_xstart[sidx]; x[3] = src->step_xlen[sidx];
+    x[4] = 0;
+    if (rmx) { fl_rmx_sound(g_inst, t, src, sidx, n->pitch, &x[0], &x[1]); x[4] = ur_rmx_sv[ur_rmx_ni]; }   /* (a ROLL repeat: its level) */
+}
+/* Every note of copy cl whose step holds another sound than its own
+ * (ur_nsnd by note index) given its own in the clip's list. 0 = more
+ * sounds than a clip holds. */
+static int clip_snd_settle(clip_t *cl, const uint8_t (*nsnd)[5]) {
+    const uint16_t tps = cl->ticks_per_step ? cl->ticks_per_step : TICKS_PER_STEP;
+    cl->xs_n = 0;
+    for (uint16_t i = 0; i < cl->note_count; i++) {
+        note_t *n = &cl->notes[i];
+        n->pad[0] = 0;
+        if (!n->active) continue;
+        const uint16_t d = note_step(n->tick, cl->cap, tps);
+        const uint8_t *x = nsnd[i];
+        if (x[0] == cl->step_xrev[d] && x[1] == cl->step_xsemi[d] && x[2] == cl->step_xstart[d] && x[3] == cl->step_xlen[d] && !x[4]) continue;
+        int k = 0;
+        while (k < cl->xs_n && memcmp(cl->xs[k], x, 5)) k++;
+        if (k == cl->xs_n) {
+            if (cl->xs_n >= CLIP_XS) return 0;
+            memcpy(cl->xs[cl->xs_n++], x, 5);
+        }
+        n->pad[0] = (uint8_t)(k + 1);
+    }
+    return 1;
+}
 
 /* Does step sidx's Iter condition let it play on pass p? (step_trig_pass
  * without the random roll: Random stays a step setting.) */
@@ -326,7 +366,9 @@ static int ur_notes(song_unroll_t *u, const clip_t *src, clip_t *dst) {
                             if (!dst) { u->notes++; continue; }
                             const uint32_t w = ur_place(u, dst, (uint32_t)((int64_t)u->xo + o), 0, 0, 0);
                             spent += 4u;
-                            if (clip_insert_note(dst, w, rc >= 2 ? n->gate : (uint16_t)rsp, n->pitch, n->vel) < 0) continue;
+                            const int rni = clip_insert_note(dst, w, rc >= 2 ? n->gate : (uint16_t)rsp, n->pitch, n->vel);
+                            if (rni < 0) continue;
+                            ur_snd(rni, src, n, sidx, u->rmx, u->t);
                             const uint16_t d = note_step(w, dst->cap, u->tps_out);
                             if (ur_own[d] >= 2) continue;
                             ur_own[d] = 2;
@@ -362,7 +404,9 @@ static int ur_notes(song_unroll_t *u, const clip_t *src, clip_t *dst) {
                     const uint32_t w = ur_place(u, dst, (uint32_t)F, !(m && u->aud), F - ed + dl, dl);
                     spent += 4u;
                     if (u->wi) { (void)fl_wi_note(u, src, dst, w, n, sidx); continue; }   /* Flatten: its effects written in */
-                    if (clip_insert_note(dst, w, u->lenb ? u->lenb : n->gate, n->pitch, n->vel) < 0) continue;
+                    const int wni = clip_insert_note(dst, w, u->lenb ? u->lenb : n->gate, n->pitch, n->vel);
+                    if (wni < 0) continue;
+                    ur_snd(wni, src, n, sidx, u->rmx, u->t);
                     const uint16_t d = note_step(w, dst->cap, u->tps_out);
                     const uint8_t mine = w >= (uint32_t)d * u->tps_out ? 2 : 1;
                     if (ur_own[d] >= mine) continue;   /* the step's settings are a note's on its start, or the first early one's */
@@ -1106,6 +1150,8 @@ static int song_unroll_run(seq8_instance_t *inst, const song_job_t *j) {
         clip_t *dst = u->drum ? &tr->drum_clips[CLIP_HID0 + u->dst_row]->lane_p[u->lane]->clip
                               : &tr->clips[CLIP_HID0 + u->dst_row];
         if (!ur_notes(u, src, dst)) return 0;
+        /* a Slicer note sounding otherwise than its written step: its own sound */
+        if (tr->pad_mode == PAD_MODE_SLICER && !u->drum && !clip_snd_settle(dst, ur_nsnd)) { ur_abandon(inst, SONG_JOB_NOTES); return 1; }
         clip_build_steps_from_notes(dst);
         inst->note_epoch_t[u->t]++;
         if (u->drum) {                            /* the next lane, or the clip's automation */

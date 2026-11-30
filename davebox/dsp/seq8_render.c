@@ -916,6 +916,13 @@ static void track_play_tick(seq8_instance_t *inst, int t) {
                      * the flip then turns the result (Josh, 2026-11-15) */
                     _xrev = (uint8_t)(cl->step_xrev[_sidx] <= AU_SDIR_REV ? cl->step_xrev[_sidx] : AU_SDIR_SLICE);
                     _xst = cl->step_xstart[_sidx]; _xln = cl->step_xlen[_sidx];
+                    /* a written copy's note with a sound of its own (clip_t.xs) */
+                    if (!_rmx && n->pad[0] && n->pad[0] <= cl->xs_n) {
+                        const uint8_t *_xn = cl->xs[n->pad[0] - 1];
+                        _xrev = _xn[0] <= AU_SDIR_REV ? _xn[0] : AU_SDIR_SLICE;
+                        _xs = (int)(int8_t)_xn[1]; _xst = _xn[2]; _xln = _xn[3];
+                        if (_xn[4]) _xvg = _xn[4];
+                    }
                     if (_rmx) {
                         if (inst->rmx_sr[t][ni2]) _xrev ^= AU_NM_RMX;
                         _xs += inst->rmx_ss[t][ni2];

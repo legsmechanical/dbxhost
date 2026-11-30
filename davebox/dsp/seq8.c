@@ -849,6 +849,7 @@ typedef struct {
  * it is struck — pad[1]: FL_PAD_KEY | the clip key it was struck by live, or
  * FL_PAD_OWN, a strike of no key (an echo's or an arpeggio's note); 0, an
  * ordinary note (keyed on its own pitch). Saved as the note's fifth field. */
+#define CLIP_XS    32                 /* a clip's note sounds (clip_t.xs) */
 #define FL_PAD_KEY 0x80
 #define FL_PAD_OWN 0x40
 /* ...and an echo the copy's span still had to sound past its end, stored past
@@ -1119,6 +1120,13 @@ typedef struct {
     /* Program change / bank select for THIS clip (2026-09-03): -1 = unset.
      * Sent on launch (clip_send_program) and when set (tN_cC_program …). */
     int16_t  program, bank_msb, bank_lsb;
+    /* A Slicer step holds ONE sound (Dir, pitch, chop start and length). A
+     * written copy's note that sounded otherwise than its step — a
+     * ratchet's later hit, a note early for the next step, a written-in
+     * REMIX (a ROLL repeat's level too) — carries its own: note_t pad[0] = 1 + an index into these
+     * (0: its step's). Saved with the clip (_xs) and the note (sixth field). */
+    uint8_t  xs_n;
+    uint8_t  xs[CLIP_XS][5];              /* Dir (AU_SDIR_*), semitones (int8), start, length, level % (0: the one level) */
     clip_grid_t grid;                     /* the step arrays' own storage (256 steps) */
 } clip_t;
 
@@ -8640,6 +8648,7 @@ static void clip_init_fields(clip_t *cl) {
     }
     cl->loop_cycle = 0;
     cl->note_count = 0;
+    cl->xs_n = 0;
     memset(cl->occ_cache, 0, sizeof(cl->occ_cache));
     cl->occ_dirty = 0;
     cl->playback_dir = 0;       /* Forward */

@@ -49,17 +49,17 @@ static void key3(hx_t *h, const char *k, int a, int b, int c, int n) {
     hx_set_param(h, k, v);
 }
 static char g_root[256];
-/* SLFZ_HARD=1 (not in the suite): the chops laid on the steps at their own
- * places (micro-timed notes), ratchets, and clips at a coarser step too. A
- * Slicer's sound is a STEP's setting, and these put two notes that sounded
- * differently on one written step: a ratchet's later hit or a note early
- * for the next step (read with that step's sound), a written-in REMIX's
- * per-note flip and semitones. Seeds 1..300 measured 2026-11-30: Combine
- * 52 differ (a ratchet's hits, written as notes), Make unique 1 (a laid
- * chop early for a remixed step) — by a frame or a semitone. What the
- * written copy should hold there is not decided. */
+/* SLFZ_HARD=1 (SLFZ_HARD_ON: test_song_combine_slicer_fuzz_hard.c): the
+ * chops laid on the steps at their own places (micro-timed notes), ratchets,
+ * and clips at a coarser step too. A Slicer's sound is a STEP's setting, and
+ * these put two notes that sounded differently on one written step: a
+ * ratchet's later hit or a note early for the next step (read with that
+ * step's sound), a written-in REMIX's per-note flip, semitones and ROLL
+ * level. Such a note carries its own sound in the copy (clip_t.xs). Seeds
+ * 1..300: Combine 52 differed before that, 0 since; Make unique 1 (seed 19:
+ * a remixed region after another, still a frame off). */
 static int g_ratch, g_laid;
-static long g_heard;
+static long g_heard, g_loaded;
 #define MAXB 9000
 static int16_t F[MAXB * 128], G[MAXB * 128];
 /* the song from 0 for nb blocks: the Slicer's slot, left channel */
@@ -101,7 +101,10 @@ int main(int argc, char **argv) {
     snprintf(pth, sizeof pth, "%s/proj/dAVEBOx", g_root); mkdir(pth, 0775);
     snprintf(pth, sizeof pth, "%s/src/ramp.wav", g_root); write_ramp(pth);
     int fails = 0, refused = 0, tried = 0, remixed = 0;
-    g_laid = getenv("SLFZ_HARD") != NULL;
+#ifndef SLFZ_HARD_ON
+#define SLFZ_HARD_ON 0
+#endif
+    g_laid = SLFZ_HARD_ON || getenv("SLFZ_HARD") != NULL;
 #ifdef SLFZ_RATCH
     g_ratch = 1;                                    /* (ratchets and coarse steps: Make unique writes them so) */
 #else
@@ -258,15 +261,41 @@ int main(int argc, char **argv) {
             fails++;
             printf("  seed %d: frame %d (step %.2f) is %d, %d before — %s\n", seed, d, d / 5512.5, G[d], F[d], desc);
         }
+        /* saved and loaded, every copy's notes keep their own sounds
+         * (clip_t.xs, a note's sixth field) — not played after: the fuzz's
+         * hand-made Session clips do not all survive a load */
+        if ((seed & 3) == 0) {
+            static note_t kn[64][256]; static uint8_t kx[64][CLIP_XS][5]; static int kc[64], kxn[64];
+            for (int r = 0; r < SONG_ROWS; r++) {
+                const clip_t *cl = &I->tracks[5].clips[CLIP_HID0 + r];
+                kc[r] = cl->note_count < 256 ? cl->note_count : 256; kxn[r] = cl->xs_n;
+                memcpy(kn[r], cl->notes, (size_t)kc[r] * sizeof(note_t)); memcpy(kx[r], cl->xs, sizeof kx[r]);
+            }
+            song_save_blob(I, song_blob);
+            song_load_blob(I, song_blob);
+            for (int r = 0; r < SONG_ROWS; r++) {
+                if (!((song_hid_mask(&I->song) >> r) & 1u)) continue;
+                const clip_t *cl = &I->tracks[5].clips[CLIP_HID0 + r];
+                int bad = cl->xs_n != kxn[r] || memcmp(cl->xs, kx[r], (size_t)kxn[r] * 5);
+                for (int q = 0, m = 0; q < kc[r] && !bad; q++) {
+                    if (!kn[r][q].active) continue;
+                    while (m < cl->note_count && !cl->notes[m].active) m++;
+                    bad = m >= cl->note_count || cl->notes[m].tick != kn[r][q].tick || cl->notes[m].pad[0] != kn[r][q].pad[0];
+                    m++;
+                }
+                if (bad) { fails++; printf("  seed %d: row %d's notes' own sounds not as they were after a load\n", seed, r); }
+                g_loaded += kxn[r];
+            }
+        }
         hx_destroy(h);
     }
-    printf("  slicer %s fuzz %d..%d: %d failed of %d, %d refused, %d clips remixed, %ld frames heard\n",
+    printf("  slicer %s fuzz %d..%d: %d failed of %d, %d refused, %d clips remixed, %ld frames heard, %ld own sounds saved and loaded\n",
 #ifdef SLFZ_UQ
            "make-unique",
 #else
            "combine",
 #endif
-           s0, s1, fails, tried, refused, remixed, g_heard);
+           s0, s1, fails, tried, refused, remixed, g_heard, g_loaded);
     HX_ASSERT(g_heard > 0, "control: the Slicer is heard");
     HX_ASSERT(fails == 0, "slicer fuzz: every song sounds the same after");
     printf("PASS: song %s slicer fuzz (seeds %d..%d)\n",

@@ -203,6 +203,7 @@ static void fl_rmx_build(seq8_instance_t *inst, int t, int c) {
     memcpy(ur_rmx_n, inst->rmx_sn[t], (size_t)ur_rmx_nn * sizeof(note_t));
     memcpy(ur_rmx_sr, inst->rmx_sr[t], ur_rmx_nn);
     memcpy(ur_rmx_ss, inst->rmx_ss[t], ur_rmx_nn);
+    memcpy(ur_rmx_sv, inst->rmx_sv[t], ur_rmx_nn);
     at->rmx_on = on; at->rmx_type = type; at->rmx_var = var; at->rmx_rvel = rvel;
     at->rmx_dl = dl; at->rmx_sclip = sclip; at->rmx_slive = slive; at->rmx_sn_n = snn;
     memcpy(inst->rmx_sn[t], sn, sizeof sn); memcpy(inst->rmx_sv[t], sv, sizeof sv);
@@ -253,6 +254,7 @@ static int fl_wi_note(song_unroll_t *u, const clip_t *src, clip_t *dst, int64_t 
             int ni;
             if (!dst || (ni = clip_insert_note(dst, tk, (uint16_t)g, gen[gi], (uint8_t)vel)) < 0) continue;
             dst->notes[ni].pad[0] = gen[0];        /* its primary: a scale-aware echo moves every copy by the primary's degrees */
+            ur_snd(ni, src, n, sidx, u->rmx, u->t);   /* (a Slicer's: its own sound) */
             dst->notes[ni].suppress_until_wrap = k ? 1 : 0;   /* (a ratchet's later hit: fl_after; this row is never played) */
             /* its source's key (playback's retrigger guard): a written-in
              * copy's note keeps the key it was struck by; 0xFF, a strike of
@@ -384,6 +386,10 @@ typedef struct { uint32_t t, id; uint8_t key, kind; } fl_off_t;   /* kind 0: sou
 static fl_off_t fl_offq[FL_OFFQ];
 static uint32_t fl_offn;
 
+/* the row walked's note being written (its sound, ur_nsnd, goes with it to
+ * the second row: fl_nsnd); -1 none */
+static int32_t fl_wsrc = -1;
+static uint8_t fl_nsnd[CLIP_NOTE_CAP(CLIP_CAP_MAX)][5];
 static int fl_write_k(song_flat_t *f, clip_t *d, uint32_t t, uint32_t g, uint8_t p, uint8_t v, uint8_t k) {
     f->made++;
     if (!d) return -1;
@@ -402,6 +408,7 @@ static int fl_write_k(song_flat_t *f, clip_t *d, uint32_t t, uint32_t g, uint8_t
     if (g > 65535u) g = 65535u;
     const int ni = clip_insert_note(d, t, (uint16_t)g, p, v);
     if (ni >= 0) { d->notes[ni].pad[0] = 0; d->notes[ni].pad[1] = k; }
+    if (ni >= 0 && fl_wsrc >= 0 && (uint32_t)ni < CLIP_NOTE_CAP(CLIP_CAP_MAX)) memcpy(fl_nsnd[ni], ur_nsnd[fl_wsrc], 5);
     return ni;
 }
 static void fl_write(song_flat_t *f, clip_t *d, uint32_t t, uint32_t g, uint8_t p, uint8_t v) { (void)fl_write_k(f, d, t, g, p, v, 0); }
@@ -643,8 +650,10 @@ static int fl_walk(seq8_instance_t *inst, const clip_t *T, clip_t *d) {
                  * this tick are the same strike) */
                 if (fl_fx.delay_retrig && (f->drum || !(nt == fl_last_t && n->pad[1] == fl_last_k))) fl_echo_drop(f, d, nt);
                 fl_last_t = nt; fl_last_k = n->pad[1];
+                fl_wsrc = fl_ix[f->p2];
                 if (n->pad[1] == 0xFF) fl_out(f, d, n->tick, n->gate, n->pitch, n->vel);
                 else fl_src_on(f, d, n->tick, n->pad[1], n->pitch, n->vel, n->gate);
+                fl_wsrc = -1;
                 fl_echoes(inst, f, d, T, f->p2, 0);
                 f->p2++;
             }
@@ -1590,6 +1599,7 @@ static int song_flatten_run(seq8_instance_t *inst, const song_job_t *j) {
             f->phase = FL_SORT;
             return 0;
         }
+        if (tr->pad_mode == PAD_MODE_SLICER && !clip_snd_settle(dst, ur_nsnd)) { fl_abandon(inst, SONG_JOB_NOTES); return 1; }
         clip_build_steps_from_notes(dst);
         inst->note_epoch_t[f->t]++;
         f->ui++;
@@ -1643,6 +1653,8 @@ static int song_flatten_run(seq8_instance_t *inst, const song_job_t *j) {
             if (!rec_write(D)) return 0;
         } else
         if (!fl_walk(inst, fl_udst(inst, f->dst_row), D)) return 0;
+        /* a Slicer note sounding otherwise than its written step: its own sound */
+        if (tr->pad_mode == PAD_MODE_SLICER && !f->rec && !clip_snd_settle(D, fl_nsnd)) { fl_abandon(inst, SONG_JOB_NOTES); return 1; }
         clip_build_steps_from_notes(D);
         inst->note_epoch_t[f->t]++;
         if (!f->drum) {                           /* the row written first goes; this one is the region's */

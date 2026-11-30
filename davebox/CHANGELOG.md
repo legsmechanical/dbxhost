@@ -57,6 +57,9 @@ the section into a versioned heading at release time.
   clips?" as the Move does, and a Move instrument another track already plays is refused.
 
 ### Fixed
+- **Combine and Make unique on a Slicer track**: a ratchet's later hits, a chop laid early for the
+  next step and a written-in REMIX's flips, pitches and ROLL levels keep the sound they had, even
+  where they land on a step of the copy that holds another one.
 - **Combine and Flatten with MIDI DELAY or SEQ ARP**: the regions' echoes and arpeggios are now
   written in as they played — the player itself plays the span to write them, so where an echo
   falls against a note, what Retrig drops and where an arpeggio steps all come out as before. Echoes
