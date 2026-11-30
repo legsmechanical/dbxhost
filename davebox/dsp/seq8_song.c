@@ -3201,18 +3201,20 @@ static void song_combine(seq8_instance_t *inst, uint32_t pa, uint32_t pb) {
     if (!sig || !mask) { song_refuse(s, SONG_JOB_MOVED); return; }
     if (song_uq_count(s) - nu + 1 > SONG_UQ_MAX) { song_refuse(s, SONG_JOB_UFULL); return; }
     {   /* the rows it leaves in use: its copy's, and an Audio track's parts copied
-         * from linked regions, less the unique rows that only its range used */
+         * from linked regions, less the unique rows that only its range used.
+         * An Audio track keeps a plain unique region's row (a part of its
+         * composite, as it was): only a composite's own row goes there. */
         uint64_t inr = 0, out = 0;
         int newrows = 1;
         for (int t = 0; t < SONG_TRACKS; t++) {
+            const int au = inst->tracks[t].pad_mode == PAD_MODE_AUDIO;
             out |= s->prows[t] | s->hold[t];
             for (int i = 0; i < s->rg_n[t]; i++) {
                 const song_rg_t *r = &s->rg[t][i];
                 const int in = !(song_rg_end(r) <= a || r->start >= b);
-                if (SONG_RG_LINKED(r)) { newrows += in && inst->tracks[t].pad_mode == PAD_MODE_AUDIO; continue; }
-                if (in && !song_comp(inst, t, r)) inr |= 1ull << r->row;
-                else if (!in) out |= 1ull << r->row;
-                else inr |= 1ull << r->row;
+                if (SONG_RG_LINKED(r)) { newrows += in && au; continue; }
+                if (in && !(au && !song_comp(inst, t, r))) inr |= 1ull << r->row;
+                else out |= 1ull << r->row;
             }
         }
         if (song_uq_rows(s) - __builtin_popcountll(inr & ~out) + newrows > SONG_UQ_MAX) { song_refuse(s, SONG_JOB_UFULL); return; }
