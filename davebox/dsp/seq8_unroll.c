@@ -176,6 +176,10 @@ static void ur_restart(seq8_instance_t *inst) {
 /* ---- notes -------------------------------------------------------------- */
 
 static int fl_wi_note(song_unroll_t *u, const clip_t *src, clip_t *dst, int64_t F, const note_t *n, uint16_t sidx);   /* seq8_flatten.c */
+static void fl_rmx_build(seq8_instance_t *inst, int t, int c);                                                          /* seq8_flatten.c */
+static void fl_rmx_sound(seq8_instance_t *inst, int t, const clip_t *src, uint16_t sidx, uint8_t pitch,
+                         uint8_t *xrev, uint8_t *xsemi);                                                                /* seq8_flatten.c */
+static seq8_instance_t *ur_inst;                  /* the unique copy's instance (a REMIX written in reads its slices) */
 
 /* Map one playback cycle: where each step of the window plays, and which way
  * the playhead is moving there (from the top: clip_anchor_pos at 0). */
@@ -330,6 +334,7 @@ static int ur_notes(song_unroll_t *u, const clip_t *src, clip_t *dst) {
                             dst->step_ratchet[d] = (uint8_t)(rc >= 2 ? rc : 0);
                             dst->step_xrev[d] = src->step_xrev[sidx]; dst->step_xsemi[d] = src->step_xsemi[sidx];
                             dst->step_xstart[d] = src->step_xstart[sidx]; dst->step_xlen[d] = src->step_xlen[sidx];
+                            if (u->rmx) fl_rmx_sound(ur_inst, u->t, src, sidx, n->pitch, &dst->step_xrev[d], &dst->step_xsemi[d]);
                         }
                         continue;
                     }
@@ -366,6 +371,7 @@ static int ur_notes(song_unroll_t *u, const clip_t *src, clip_t *dst) {
                     dst->step_ratchet[d] = src->step_ratchet[sidx];
                     dst->step_xrev[d] = src->step_xrev[sidx]; dst->step_xsemi[d] = src->step_xsemi[sidx];
                     dst->step_xstart[d] = src->step_xstart[sidx]; dst->step_xlen[d] = src->step_xlen[sidx];
+                    if (u->rmx) fl_rmx_sound(ur_inst, u->t, src, sidx, n->pitch, &dst->step_xrev[d], &dst->step_xsemi[d]);
                 }
             }
         }
@@ -876,6 +882,7 @@ static int song_unroll_run(seq8_instance_t *inst, const song_job_t *j) {
     }
     seq8_track_t *tr = &inst->tracks[u->t];
     const int sc = u->sc;
+    ur_inst = inst;
     if (u->drum && !tr->drum_clips[sc]) { ur_abandon(inst, SONG_JOB_EMPTY); return 1; }
     const clip_t *src = u->drum ? &dl_r(tr->drum_clips[sc], u->lane)->clip : &tr->clips[sc];
     if (u->phase != UR_SETUP && ((u->phase != UR_LSETUP && ((!u->uq && ur_region(s, u) < 0) || !ur_src_same(u, src)))
@@ -985,6 +992,11 @@ static int song_unroll_run(seq8_instance_t *inst, const song_job_t *j) {
             if (u->tps_out != u->tps) u->qo = 0;   /* (a finer step: quantize in the positions) */
         }
         ur_len(u, src->pfx_params.note_length_mode);
+        /* a unique copy of a Slicer clip with REMIX on: the remix written into
+         * its notes, REMIX off in the copy (as Combine and Bake write it) — a
+         * live remix is built over its clip's length, which the copy's is not */
+        u->rmx = u->uq && tr->pad_mode == PAD_MODE_SLICER && src->pfx_params.rmx_on;
+        if (u->rmx) fl_rmx_build(inst, u->t, sc);
         u->phase = UR_COUNT;
         return 0;
     }
@@ -1075,6 +1087,7 @@ static int song_unroll_run(seq8_instance_t *inst, const song_job_t *j) {
         /* the clip's settings: what is not its notes travels; it plays forward from its top */
         dst->pfx_params = src->pfx_params;
         dst->pfx_params.note_length_mode = u->lenm;
+        if (u->rmx) dst->pfx_params.rmx_on = 0;   /* (written in) */
         clip_copy_program(dst, src);
         clip_copy_cond_fields(dst, src);
         dst->ticks_per_step = u->tps_out;
