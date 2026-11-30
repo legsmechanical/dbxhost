@@ -522,8 +522,8 @@ int main(int argc, char **argv) {
         if (!in && known[k] >= s0 && known[k] <= s1) { printf("  seed %d: sounds the same now — take it off the known-open list\n", known[k]); odd++; }
     }
     printf("  KNOWN-OPEN (fx %d%s): %d of %d seeds differ at a span's edge, as listed (%ld combined again)\n", g_fx, g_recomb ? ", combined again" : "", fails, s1 - s0 + 1, g_recombined);
-    HX_ASSERT(odd == 0, "combine fuzz (effects): the songs that differ are exactly the known-open ones");
     HX_ASSERT(g_stuck == 0, "combine fuzz (effects): no live play leaves a note sounding");
+    HX_ASSERT(odd == 0, "combine fuzz (effects): the songs that differ are exactly the known-open ones");
     printf("PASS: song combine fuzz, effects %d (seeds %d..%d, %d known open)\n", g_fx, s0, s1, fails);
     return 0;
 #else
