@@ -1697,7 +1697,7 @@ typedef struct {
     /* Song: notes still sounding from an earlier section. Same countdown as
      * play_pending, but no clip owns them any more (song_carry_*).
      * Runtime only, empty without a song. */
-    struct { uint8_t pitch; uint16_t ticks_remaining; uint8_t lane_idx; } carry[SONG_CARRY_MAX];
+    struct { uint8_t pitch; uint16_t ticks_remaining; uint8_t lane_idx; uint8_t baked; } carry[SONG_CARRY_MAX];
     uint32_t song_origin;    /* SONG_ORIGIN_TICKS. Runtime only. */
     uint8_t  carry_count;
     /* v=34 Ratchet: deferred note-on schedule for step_ratchet sub-hits 1..r-1.
@@ -4332,6 +4332,9 @@ static void silence_track_notes_v2(seq8_instance_t *inst, seq8_track_t *tr);
 static void pp_push(seq8_instance_t *inst, seq8_track_t *tr, uint8_t pitch, uint8_t src_pitch, uint16_t ticks, uint8_t lane);
 static void song_carry_end_pitch(seq8_instance_t *inst, seq8_track_t *tr, uint8_t pitch);
 static void song_carry_end_lane(seq8_instance_t *inst, seq8_track_t *tr, uint8_t lane);
+static void song_carry_end_out(seq8_instance_t *inst, seq8_track_t *tr, const uint8_t *gen, int gc);
+static int  song_track_baked(const seq8_instance_t *inst, int t);
+static void song_carry_end_note(seq8_instance_t *inst, seq8_track_t *tr, uint8_t pitch);
 static void song_carry_silence(seq8_instance_t *inst, seq8_track_t *tr);
 static void song_carry_hand_off(seq8_instance_t *inst, seq8_track_t *tr);
 static void song_carry_tick(seq8_instance_t *inst, seq8_track_t *tr);
@@ -6673,6 +6676,10 @@ static void pfx_note_on(seq8_instance_t *inst, seq8_track_t *tr,
      * That freeze is intentional (matches on/off pairing; a loop is a frozen
      * recording), not a gap. */
     conductor_transpose_gen(inst, t_idx, gen, gc);
+
+    /* ...and one still ringing from a BAKED region, or ringing into one, ends
+     * here when this note sounds its pitch (song_carry_end_out). */
+    if (tr->carry_count && !inst->post_returning) song_carry_end_out(inst, tr, gen, gc);
 
     /* Retrigger guard: if this note is already active, clean up first. */
     if (an->active) {
@@ -14252,13 +14259,51 @@ static void song_carry_end(seq8_instance_t *inst, seq8_track_t *tr, uint8_t pitc
     }
 }
 
+/* (a note of a BAKED region, or one ringing out of one, is not keyed by the
+ * clip note it came from: song_carry_end_out matches those by what sounds) */
 static void song_carry_end_pitch(seq8_instance_t *inst, seq8_track_t *tr, uint8_t pitch) {
     int c;
+    if (song_track_baked(inst, (int)(tr - inst->tracks))) return;
     for (c = 0; c < (int)tr->carry_count; c++) {
-        if (tr->carry[c].lane_idx != 0xFF || tr->carry[c].pitch != pitch) continue;
+        if (tr->carry[c].lane_idx != 0xFF || tr->carry[c].pitch != pitch || tr->carry[c].baked) continue;
         tr->carry[c] = tr->carry[--tr->carry_count];
         song_carry_end(inst, tr, pitch, 0xFF);
         return;
+    }
+}
+
+/* A carried note and a new one across a BAKED region's edge (either is the
+ * baked one). Between two regions playing their clips live, a carried note
+ * ends when the same CLIP note strikes again (song_carry_end_pitch: the key,
+ * before NOTE FX). A baked region's notes are what sounded — NOTE FX already
+ * in them — so the key they came from is gone: across its edge the carried
+ * note ends when the new one sounds a pitch it is sounding. The same, for
+ * the same clip on both sides of the edge (the case that ends a carry). */
+static void song_carry_end_out(seq8_instance_t *inst, seq8_track_t *tr, const uint8_t *gen, int gc) {
+    const int baked = song_track_baked(inst, (int)(tr - inst->tracks));
+    for (int c = 0; c < (int)tr->carry_count; c++) {
+        if (tr->carry[c].lane_idx != 0xFF || !(baked || tr->carry[c].baked)) continue;
+        const uint8_t key = tr->carry[c].pitch;
+        const pfx_active_t *an = &tr->pfx.active_notes[key & 0x7F];
+        int hit = 0;
+        for (int i = 0; an->active && i < an->gen_count && !hit; i++)
+            for (int k = 0; k < gc && !hit; k++) hit = an->gen_notes[i] == gen[k];
+        if (!hit) continue;
+        tr->carry[c] = tr->carry[--tr->carry_count];
+        song_carry_end(inst, tr, key, 0xFF);
+        c--;
+    }
+}
+/* ...a drum lane's: by its note (a baked drum clip's lanes are the notes'
+ * own, not the lanes they sat on) */
+static void song_carry_end_note(seq8_instance_t *inst, seq8_track_t *tr, uint8_t pitch) {
+    const int baked = song_track_baked(inst, (int)(tr - inst->tracks));
+    for (int c = 0; c < (int)tr->carry_count; c++) {
+        if (tr->carry[c].lane_idx == 0xFF || !(baked || tr->carry[c].baked) || tr->carry[c].pitch != pitch) continue;
+        const uint8_t lane = tr->carry[c].lane_idx;
+        tr->carry[c] = tr->carry[--tr->carry_count];
+        song_carry_end(inst, tr, pitch, lane);
+        c--;
     }
 }
 
@@ -14266,8 +14311,9 @@ static void song_carry_end_pitch(seq8_instance_t *inst, seq8_track_t *tr, uint8_
  * whatever its pitch. */
 static void song_carry_end_lane(seq8_instance_t *inst, seq8_track_t *tr, uint8_t lane) {
     int c;
+    if (song_track_baked(inst, (int)(tr - inst->tracks))) return;   /* (song_carry_end_note) */
     for (c = 0; c < (int)tr->carry_count; c++) {
-        if (tr->carry[c].lane_idx != lane) continue;
+        if (tr->carry[c].lane_idx != lane || tr->carry[c].baked) continue;
         {
             uint8_t pitch = tr->carry[c].pitch;
             tr->carry[c] = tr->carry[--tr->carry_count];
@@ -14355,6 +14401,7 @@ static void silence_track_notes_v2(seq8_instance_t *inst, seq8_track_t *tr) {
  * the note that does not fit, at the boundary, with its note-off. */
 static void song_carry_hand_off(seq8_instance_t *inst, seq8_track_t *tr) {
     int pp;
+    const uint8_t baked = (uint8_t)song_track_baked(inst, (int)(tr - inst->tracks));
     if (tr->pfx.arp.style != 0 && tr->pad_mode != PAD_MODE_DRUM && !pad_mode_sampled(tr->pad_mode)) {
         silence_track_sounding(inst, tr);
         return;
@@ -14366,6 +14413,7 @@ static void song_carry_hand_off(seq8_instance_t *inst, seq8_track_t *tr) {
             tr->carry[c].pitch           = pitch;
             tr->carry[c].ticks_remaining = tr->play_pending[pp].ticks_remaining;
             tr->carry[c].lane_idx        = tr->pad_mode == PAD_MODE_DRUM ? lane : 0xFF;
+            tr->carry[c].baked           = baked;
         } else {
             song_carry_end(inst, tr, pitch, tr->pad_mode == PAD_MODE_DRUM ? lane : 0xFF);
         }

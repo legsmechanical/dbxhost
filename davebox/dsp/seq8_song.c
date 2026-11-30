@@ -2754,6 +2754,22 @@ static size_t song_comb_cost(const seq8_instance_t *inst, int t, uint32_t a, uin
     return 2 * (size_t)(units ? units : 1) * one;
 }
 
+/* Is track t playing a BAKED region's copy (its play effects in its notes)?
+ * A carried note across such a region's edge is matched by what it sounds
+ * (song_carry_end_out). */
+static int song_track_baked(const seq8_instance_t *inst, int t) {
+    const song_t *s = &inst->song;
+    const int c = inst->tracks[t].active_clip;
+    if (c < CLIP_HID0 || t < 0 || t >= SONG_TRACKS) return 0;
+    for (int i = 0; i < s->rg_n[t]; i++) {
+        const song_rg_t *r = &s->rg[t][i];
+        if (SONG_RG_LINKED(r) || CLIP_HID0 + r->row != c) continue;
+        const int k = r->id ? song_sr_id(s, r->id) : -1;
+        return k >= 0 && (s->sr[k].flags & SONG_SR_BAKED);
+    }
+    return 0;
+}
+
 /* Combine the regions over steps pa and pb (two different regions, either
  * order) and all between: queued, answered once by its swap. */
 static void song_combine(seq8_instance_t *inst, uint32_t pa, uint32_t pb) {

@@ -210,6 +210,11 @@ typedef struct {
      * left there for the Combine's swap. Whole-track Flatten: comb 0, i0 0 */
     uint8_t  comb, i0, crow, cscr;
     uint32_t ca, cb;
+    /* a Combine's joined lane, as its span starts: what the target holds,
+     * played up to there (the track's last region before the span, walked
+     * for its lane's last value: hph 1 walking region hp, 2 done) */
+    uint8_t  hph, hq;
+    int8_t   hp;
 } song_flat_t;
 
 /* A unique edit (seq8_song.c, "unique regions"): Make unique, Split, a

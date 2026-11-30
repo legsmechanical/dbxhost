@@ -214,12 +214,18 @@ static int fl_region_setup(seq8_instance_t *inst, int i, int notes);
 static uint16_t fl_ix[CLIP_NOTE_CAP(CLIP_CAP_MAX)];
 _Static_assert(CLIP_NOTE_CAP(CLIP_CAP_MAX) <= 65536, "fl_ix holds note indices in 16 bits");
 
+/* by tick, then by the order they were written in: notes on one tick go out
+ * in the order playback plays them (a heapsort alone is not stable, and which
+ * of two strikes on a tick comes first decides what a shared pitch does) */
+static int fl_after(const note_t *nt, uint16_t a, uint16_t b) {
+    return nt[a].tick != nt[b].tick ? nt[a].tick > nt[b].tick : a > b;
+}
 static void fl_sift(const note_t *nt, uint32_t i, uint32_t n) {
     for (;;) {
         uint32_t c = 2 * i + 1;
         if (c >= n) return;
-        if (c + 1 < n && nt[fl_ix[c + 1]].tick > nt[fl_ix[c]].tick) c++;
-        if (nt[fl_ix[c]].tick <= nt[fl_ix[i]].tick) return;
+        if (c + 1 < n && fl_after(nt, fl_ix[c + 1], fl_ix[c])) c++;
+        if (!fl_after(nt, fl_ix[c], fl_ix[i])) return;
         const uint16_t q = fl_ix[c]; fl_ix[c] = fl_ix[i]; fl_ix[i] = q;
         i = c;
     }
@@ -661,6 +667,26 @@ static void fl_abandon(seq8_instance_t *inst, int err) {
     memset(&s->ur, 0, sizeof s->ur);
 }
 
+/* The first region of the chain region i is in (i itself when it is none):
+ * a linked region carrying straight on from the one before it — the same
+ * Session slot, end to start, its phase where the clip already is
+ * (song_continues) — is not launched again, so its passes, its arpeggio and
+ * its lanes go on from where the chain was launched. Only a Combine walks
+ * links; a chain may begin before its range (indices below 0). */
+static int fl_chain(const seq8_instance_t *inst, int i) {
+    const song_t *s = &inst->song;
+    const song_flat_t *f = &s->fl;
+    if (!f->comb) return i;
+    while (f->i0 + i - 1 >= 0) {
+        const song_rg_t *a = fl_rg(s, i - 1), *b = fl_rg(s, i);
+        if (!(SONG_RG_LINKED(a) && SONG_RG_LINKED(b) && a->lnk == b->lnk && a->start + a->len == b->start
+              && song_same_place(&inst->tracks[f->t], SONG_RG_SLOT(b), (a->off + a->len) * (uint32_t)TICKS_PER_STEP,
+                                 b->off * (uint32_t)TICKS_PER_STEP))) break;
+        i--;
+    }
+    return i;
+}
+
 /* Region i of the track walked with the Unroll engine: what it plays, from
  * its offset, for as long as it plays (its length; a play-once region to its
  * content's end), landing at its place in the one clip. 0 = it plays nothing. */
@@ -700,6 +726,16 @@ static int fl_region_setup(seq8_instance_t *inst, int i, int notes) {
         if (u->R > r->len * (uint32_t)TICKS_PER_STEP) u->R = r->len * (uint32_t)TICKS_PER_STEP;
     }
     u->k0 = u->kp = u->el0 / u->cyc;
+    {   /* a region the clip carries straight on into: its passes count from the chain's launch */
+        const int c = fl_chain(inst, i);
+        if (c != i) {
+            const song_rg_t *rc = fl_rg(s, c);
+            const uint32_t e0 = rc->off * (uint32_t)TICKS_PER_STEP;
+            u->el0 = u->pos0 = e0 + (r->start - rc->start) * (uint32_t)TICKS_PER_STEP;
+            u->kp = e0 / u->cyc;
+            u->k0 = u->pos0 / u->cyc;
+        }
+    }
     u->kN = (u->pos0 + u->R - 1) / u->cyc + 1;
     u->k = u->k0;
     u->tps_out = f->tps_out;
@@ -860,6 +896,56 @@ static void fl_scale_pick(seq8_instance_t *inst) {
     fl_sc_set(f);
 }
 
+/* A Combine's joined lane where its span starts, before the track's first
+ * region in it: played up to there, the target holds what the track's last
+ * region before the span left — its lane's last value (hq 0: that region
+ * has the lane), or, when it launched without the lane, the give-back of the
+ * lane before it (hq 1: the last earlier region with one). Walked as a
+ * region, counting (bounded per block like any). 1 = known (or none). */
+static int fl_lane_hist(seq8_instance_t *inst, pa_entry_t *d) {
+    song_t *s = &inst->song;
+    song_flat_t *f = &s->fl;
+    song_unroll_t *u = &s->ur;
+    const uint16_t tgt = f->tgt[f->ti];
+    if (f->hph == 0) {
+        f->hph = 2;
+        int p = 0, q = 0;
+        for (int i = -1; f->i0 + i >= 0 && !p; i--) if (fl_launches(inst, i)) p = i;
+        if (!p) return 1;                          /* nothing played before: its rest (the walk's own rule) */
+        f->hq = 0;
+        if (!fl_entry(inst, p, tgt)) {
+            for (int i = p - 1; f->i0 + i >= 0 && !q; i--) if (fl_launches(inst, i) && fl_entry(inst, i, tgt)) q = i;
+            if (!q) return 1;
+            f->hq = 1;
+            p = q;
+        }
+        if (!fl_region_setup(inst, p, 0)) return 1;
+        ur_lane_begin(u, &inst->tracks[f->t].clips[fl_src_slot(s, f->t, p)]);
+        u->lsc = fl_entry(inst, p, tgt);           /* its values as they play */
+        u->lstp = (uint8_t)pa_target_stepped(inst, tgt);
+        u->lrok = 0;
+        u->lbase = 0;
+        f->hp = (int8_t)p;
+        f->hph = 1;
+    }
+    if (f->hph != 1) return 1;
+    {
+        const pa_entry_t *e = fl_entry(inst, f->hp, tgt);
+        if (!ur_lane_walk(inst, u, &inst->tracks[f->t].clips[fl_src_slot(s, f->t, f->hp)], e, NULL)) return 0;
+        f->hph = 2;
+        uint16_t gv = 0;
+        const int gb = fl_give_back(inst, e, &gv);
+        if (!u->lpts && !gb) return 1;
+        uint16_t hv = u->lpts ? u->lval : gv;     /* (a lane of no point gives back at once) */
+        if (f->hq && gb) hv = gv;                  /* a launch without the lane gave it back */
+        const uint32_t xo0 = (fl_rg(s, 0)->start - f->a0) * (uint32_t)TICKS_PER_STEP;
+        if (xo0) fl_pt(f, d, 0, hv);               /* held from the span's start */
+        if (f->hq) f->pend = 0;                    /* (no lane on since: nothing more to give back) */
+        else { f->pend = gb ? 1 : 2; f->pendv = gv; }
+    }
+    return 1;
+}
+
 /* The joined lane of target f->tgt[f->ti], region by region from f->ri: its
  * points counted (d NULL) or written. 1 = every region done. */
 static int fl_lane_pass(seq8_instance_t *inst, pa_entry_t *d) {
@@ -867,6 +953,7 @@ static int fl_lane_pass(seq8_instance_t *inst, pa_entry_t *d) {
     song_flat_t *f = &s->fl;
     song_unroll_t *u = &s->ur;
     const uint16_t tgt = f->tgt[f->ti];
+    if (f->comb && !f->ri && !f->rin && !fl_lane_hist(inst, d)) return 0;
     while (f->ri < f->rn) {
         const pa_entry_t *e = fl_entry(inst, f->ri, tgt);
         const seq8_track_t *tr = &inst->tracks[f->t];
@@ -979,8 +1066,24 @@ static void fl_lanes_begin(seq8_instance_t *inst) {
             if (!dup && f->tn < FL_TARGETS) f->tgt[f->tn++] = e->target;
         }
     }
+    /* a Combine whose span starts before the track's first region in it: a
+     * lane of the track's last region before the span held its value over
+     * that stretch, so the joined lane holds it too (fl_lane_hist), and gives
+     * it back where the first region launches without it */
+    if (f->comb && fl_rg(s, 0)->start > f->a0) {
+        int p = 0;
+        for (int i = -1; f->i0 + i >= 0 && !p; i--) if (fl_launches(inst, i)) p = i;
+        const int sc = p ? fl_src_slot(s, f->t, p) : -1;
+        for (int k = 0; p && k < PA_MAX_ENTRIES; k++) {
+            const pa_entry_t *e = &inst->pa_entries[k];
+            if (!(e->used && e->track == f->t && e->clip == sc && e->count && (e->flags & PA_FLAG_ACTIVE))) continue;
+            int dup = 0;
+            for (int q = 0; q < f->tn; q++) dup |= f->tgt[q] == e->target;
+            if (!dup && f->tn < FL_TARGETS) f->tgt[f->tn++] = e->target;
+        }
+    }
     f->ti = 0; f->lph = FLL_COUNT;
-    f->ri = 0; f->rin = 0; f->have = 0; f->pend = 0; f->need = 0;
+    f->ri = 0; f->rin = 0; f->have = 0; f->pend = 0; f->need = 0; f->hph = 0;
     f->phase = FL_LANES;
 }
 
@@ -1416,7 +1519,7 @@ static int song_flatten_run(seq8_instance_t *inst, const song_job_t *j) {
                 pa_lock(inst); pa_write_begin(inst);
                 d->count = 0;
                 pa_write_end(inst); pa_unlock(inst);
-                f->ri = 0; f->rin = 0; f->have = 0; f->pend = 0; f->need = 0;
+                f->ri = 0; f->rin = 0; f->have = 0; f->pend = 0; f->need = 0; f->hph = 0;
                 f->lph = FLL_WRITE;
             }
             pa_lock(inst); pa_write_begin(inst);
@@ -1440,7 +1543,7 @@ static int song_flatten_run(seq8_instance_t *inst, const song_job_t *j) {
             pa_mark_dirty(inst);
             f->ti++;
             f->lph = FLL_COUNT;
-            f->ri = 0; f->rin = 0; f->have = 0; f->pend = 0; f->need = 0;
+            f->ri = 0; f->rin = 0; f->have = 0; f->pend = 0; f->need = 0; f->hph = 0;
         }
         /* the pressure lanes any region has, by pitch */
         f->an = 0;
