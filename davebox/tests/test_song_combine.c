@@ -331,6 +331,42 @@ int main(void) {
         hx_destroy(h);
     }
 
+    /* ...a note still sounding at the swap, its echoes waiting for its end
+     * (their note-offs go out then): the echoes the copy holds as notes are
+     * struck from its record, so its end sends no offs for them */
+    for (int at = 0; at < 2; at++) {
+        hx_t *h = hx_create(NULL);
+        seq8_instance_t *I = (seq8_instance_t *)h->inst;
+        song_t *s = &I->song;
+        HX_NO_LEAD(h);
+        hx_set_param(h, "bpm", "120");
+        clip_t *c = &I->tracks[1].clips[0];
+        c->note_count = 0;
+        clip_insert_note(c, 4 * 24, 10 * 24, 64, 100);   /* steps 4..14 */
+        clip_build_steps_from_notes(c);
+        c->pfx_params.repeat_times = 2; c->pfx_params.delay_level = 100; c->pfx_params.delay_time_idx = 10;
+        c->pfx_params.fb_note = 5;                      /* (the echoes another pitch: 69, 74) */
+        song_note(h, 7, 2, 0, 40);
+        link1(h, 0, 1, 0); hx_set_param(h, "song_len", "0 16");
+        link1(h, 16, 1, 0); hx_set_param(h, "song_len", "16 16");
+        link1(h, 32, 7, 2);
+        play(h, 36, g_a, &g_an);
+        hx_clear_capture(h);
+        g_seen = 0; g_bn = 0;
+        song_play_from(h, 0);
+        const uint32_t when = ST(at ? 8 : 5) + 5;      /* the note sounding; its echoes queued (or one sounded) */
+        while (song_now(h) < when) { hx_render(h, 1); drain(g_b, &g_bn, song_now(h) ? song_now(h) - 1 : 0); }
+        hx_set_param(h, "song_combine", "0 16");
+        while (I->playing && song_now(h) < ST(36)) { hx_render(h, 1); drain(g_b, &g_bn, song_now(h) ? song_now(h) - 1 : 0); }
+        hx_set_param(h, "transport", "stop");
+        for (int i = 0; i < 64; i++) hx_render(h, 1);
+        char m[96];
+        snprintf(m, sizeof m, "combined at step %d, its note sounding, echoes waiting", at ? 8 : 5);
+        HX_ASSERT(s->job_err == SONG_JOB_OK && s->sr_n == 2, m);
+        HX_ASSERT(!cmp_onoff(1), m);
+        hx_destroy(h);
+    }
+
     /* ================= 6. refusals ================= */
     {
         hx_t *h = hx_create(NULL);
