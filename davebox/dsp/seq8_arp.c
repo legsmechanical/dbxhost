@@ -399,7 +399,7 @@ static void arp_fire_step(seq8_instance_t *inst, seq8_track_t *tr) {
 static void arp_tick(seq8_instance_t *inst, seq8_track_t *tr) {
     play_fx_t    *fx = &tr->pfx;
     arp_engine_t *a  = &fx->arp;
-    if (a->style == 0) return;
+    if (a->style == 0 || arp_absorbs(fx)) return;   /* (a Combine's copy: it only takes) */
 
     /* Drain deferred retrigger (set by arp_add_note when retrigger=1, or by
      * render_block on active-clip wrap). Anchors step_pos to current tick. */

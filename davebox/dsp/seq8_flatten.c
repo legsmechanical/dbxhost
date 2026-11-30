@@ -278,7 +278,7 @@ static int fl_region_setup(seq8_instance_t *inst, int i, int notes);
 #define REC_BUDGET 1536                /* ticks the recorder plays per audio block */
 #endif
 static int  rec_needed(seq8_instance_t *inst);
-static void rec_begin(seq8_instance_t *inst, int row);
+static void rec_begin(seq8_instance_t *inst);
 static int  rec_run(seq8_instance_t *inst, int budget);
 static int  rec_write(clip_t *d);
 static uint32_t rec_count(void);
@@ -1385,13 +1385,20 @@ static void fl_unit_settings(seq8_instance_t *inst, int k, int walked) {
         if (f->wi || walked) {
             clip_pfx_params_init(&dst->pfx_params);   /* every region's effects are in the notes */
             /* ...but DELAY's Retrig: a note of it drops the echoes still
-             * queued from before it, as its first region's did */
+             * queued from before it, as its first region's did; and a
+             * Combine's its SEQ ARP, which takes what still comes from the
+             * region before as that region's did (arp_absorbs) */
             dst->pfx_params.delay_retrig = c0->pfx_params.delay_retrig;
+            if (f->comb && walked && !f->drum) {
+                clip_pfx_params_t p0;
+                fl_upfx(inst, i0, &p0);
+                dst->pfx_params.seq_arp_style = p0.seq_arp_style;
+            }
         }
         else dst->pfx_params = c0->pfx_params;    /* the same on every region: live, as it was */
         dst->program = pb[0]; dst->bank_msb = pb[1]; dst->bank_lsb = pb[2];
         clip_copy_cond_fields(dst, c0);
-        if (walked) {                             /* a Slicer step's sound, where the notes were first written */
+        if (walked && f->dst_set) {               /* a Slicer step's sound, where the notes were first written */
             const clip_t *T = &tr->clips[CLIP_HID0 + f->dst_row];
             const uint32_t n = T->cap < dst->cap ? T->cap : dst->cap;
             memcpy(dst->step_xrev, T->step_xrev, n); memcpy(dst->step_xsemi, T->step_xsemi, n);
@@ -1422,7 +1429,7 @@ static void fl_drum_ugt(seq8_instance_t *inst) {
  * Past the last: the rows are settled (FL_UDONE). 0 = abandoned. */
 static int fl_unit_begin(seq8_instance_t *inst) {
     song_flat_t *f = &inst->song.fl;
-    f->wi = 0; f->ord = 0; f->notes = 0; f->cap = 0; f->fcap = 0; f->ugt = 0;
+    f->wi = 0; f->ord = 0; f->notes = 0; f->cap = 0; f->fcap = 0; f->ugt = 0; f->rec = 0;
     f->ri = 0; f->rin = 0;
     if (f->ui >= f->un) { f->phase = FL_UDONE; return 1; }
     const clip_t *c0 = NULL;
@@ -1434,6 +1441,12 @@ static int fl_unit_begin(seq8_instance_t *inst) {
     if (f->wi && !fl_wi_setup(inst)) return 0;
     if (f->drum && f->wi) fl_drum_ugt(inst);     /* the lowest Gate of the regions' lanes of the unit */
     f->phase = FL_COUNT;
+    /* echoes or arpeggios: the span as the song plays it, recorded (seq8_record.c) */
+    if (f->wi && !f->drum && inst->tracks[f->t].pad_mode != PAD_MODE_SLICER && rec_needed(inst)) {
+        f->rec = 1; f->made = 0;
+        rec_begin(inst);
+        f->phase = FL_FXC;
+    }
     return 1;
 }
 
@@ -1609,8 +1622,7 @@ static int song_flatten_run(seq8_instance_t *inst, const song_job_t *j) {
     case FL_SORT: {
         if (!fl_sort_step(f, fl_udst(inst, f->dst_row))) return 0;
         f->ri = 0; f->rin = 0; f->made = 0; fl_evlost = 0;
-        f->rec = !f->drum && rec_needed(inst);   /* (no echo, no arpeggio: the walk's copy is exact) */
-        if (f->rec) rec_begin(inst, f->dst_row);
+        f->rec = 0;                               /* (no echo, no arpeggio: the walk's copy is exact) */
         f->phase = FL_FXC;
         return 0;
     }
@@ -1658,9 +1670,8 @@ static int song_flatten_run(seq8_instance_t *inst, const song_job_t *j) {
         clip_build_steps_from_notes(D);
         inst->note_epoch_t[f->t]++;
         if (!f->drum) {                           /* the row written first goes; this one is the region's */
-            s->hold[f->t] &= ~(1ull << f->dst_row);
-            song_row_release(inst, f->t, f->dst_row);
-            f->dst_row = f->fx_row; f->fx_set = 0;
+            if (f->dst_set) { s->hold[f->t] &= ~(1ull << f->dst_row); song_row_release(inst, f->t, f->dst_row); }
+            f->dst_row = f->fx_row; f->dst_set = 1; f->fx_set = 0;
             f->dcset = 0;
         }
         f->ui++;

@@ -411,7 +411,12 @@ static int fuzz(int s0, int s1, int verbose) {
                     if (!SONG_RG_LINKED(r)) {
                         const clip_t *cl = &I->tracks[t].clips[CLIP_HID0 + r->row];
                         printf("     copy L%u tps%u:", cl->length, cl->ticks_per_step);
-                        for (int q = 0; q < cl->note_count && q < 60; q++) printf(" %u/g%u/p%u/v%u/a%d/k%u", cl->notes[q].tick, cl->notes[q].gate, cl->notes[q].pitch, cl->notes[q].vel, cl->notes[q].active, cl->notes[q].pad[1]);
+                        unsigned dw0 = 0, dw1 = 0; const int dw = getenv("FUZZDBGW") && sscanf(getenv("FUZZDBGW"), "%u,%u", &dw0, &dw1) == 2;
+                        for (int q = 0, k = 0; q < cl->note_count && k < 60; q++) {
+                            if (dw && (cl->notes[q].tick < dw0 || cl->notes[q].tick > dw1)) continue;
+                            k++;
+                            printf(" %u/g%u/p%u/v%u/a%d/k%u/r%u", cl->notes[q].tick, cl->notes[q].gate, cl->notes[q].pitch, cl->notes[q].vel, cl->notes[q].active, cl->notes[q].pad[1], cl->notes[q].pad[0]);
+                        }
                         printf("\n     steps:"); for (int q = 0; q < cl->length && q < 110; q++) printf("%d%s", cl->steps[q] ? cl->step_note_count[q] : 0, q % 8 == 7 ? " " : "");
                         printf(" pfx q%d gt%d lm%d\n", cl->pfx_params.quantize, cl->pfx_params.gate_time, cl->pfx_params.note_length_mode);
                         printf("     iter:"); for (int q = 0; q < 110; q++) if (cl->step_iter[q] || cl->step_random[q] || cl->step_ratchet[q]) printf(" %d=%02x/%d/%d", q, cl->step_iter[q], cl->step_random[q], cl->step_ratchet[q]);
@@ -424,7 +429,7 @@ static int fuzz(int s0, int s1, int verbose) {
         if (bad) {
             fails++;
             if (verbose) {
-                printf("  seed %d: err %d sr_n %d —%s\n", seed, err, I->song.sr_n, desc);
+                printf("  seed %d: err %d sr_n %d%s —%s\n", seed, err, I->song.sr_n, edge ? " (a chain across an edge)" : "", desc);
                 if (err == SONG_JOB_OK) { cmp_live(1); for (int cc = 21; cc <= 22; cc++) cmp_cc((uint8_t)cc, ST(end), 1); cmp_cc(255, ST(end), 1); }
             }
         }

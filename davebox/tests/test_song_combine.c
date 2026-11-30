@@ -274,7 +274,26 @@ int main(void) {
             for (int i = 0; i < bn; i++) if (!got[i].kind) B[wb++] = got[i];
             qsort(A, (size_t)wa, sizeof *A, evcmp); qsort(B, (size_t)wb, sizeof *B, evcmp);
             int ok = wa == wb && wa > 10;
-            for (int i = 0; ok && i < wa; i++) ok = !evcmp(&A[i], &B[i]);
+            /* (an echo goes out at the block its samples fall in: a pass
+             * that starts at another place in the block grid may put one on
+             * the neighbouring tick — the tie the Combine fuzz forgives, and
+             * only that: same pitch and velocity, a tick apart) */
+            for (int i = 0; ok && i < wa; i++) {
+                if (!evcmp(&A[i], &B[i])) continue;
+                int t = -1;
+                for (int j = 0; j < wb && t < 0; j++)
+                    if (B[j].a == A[i].a && B[j].b == A[i].b && B[j].kind == A[i].kind && (B[j].tick + 1 == A[i].tick || A[i].tick + 1 == B[j].tick)) t = j;
+                ok = t >= 0;
+            }
+            if (!ok && getenv("TDBG")) {
+                printf("want %d got %d\n", wa, wb);
+                for (int i = 0, j = 0; i < wa || j < wb; ) {
+                    const int c = i >= wa ? 1 : j >= wb ? -1 : evcmp(&A[i], &B[j]);
+                    if (!c) { i++; j++; continue; }
+                    if (c < 0) { printf("  only want: %u@%u\n", A[i].a, A[i].tick); i++; }
+                    else { printf("  only got: %u@%u\n", B[j].a, B[j].tick); j++; }
+                }
+            }
             HX_ASSERT(ok, "lengthened, the combined region repeats its span");
         }
         hx_destroy(h);

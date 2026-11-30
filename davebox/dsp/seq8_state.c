@@ -714,6 +714,9 @@ static void seq8_serialize_body(seq8_instance_t *inst, FILE *fp, int off_thread)
                     else if (n->pad[0] && n->pad[0] <= cl->xs_n) fprintf(fp, ":0");
                     /* ...and a Slicer note's own sound (clip_t.xs): a sixth */
                     if (n->pad[0] && n->pad[0] <= cl->xs_n) fprintf(fp, ":%d", (int)n->pad[0]);
+                    /* ...and a written-in copy's note of no strike, its off's
+                     * place among the notes on its tick (own_due): a seventh */
+                    else if ((n->pad[1] == FL_PAD_OWN || n->pad[1] == FL_PAD_OFF) && n->pad[0]) fprintf(fp, ":0:%d", (int)n->pad[0]);
                     fputc(';', fp);
                 }
                 if (wrote) fputc('"', fp);
@@ -1668,19 +1671,21 @@ static void seq8_load_state(seq8_instance_t *inst) {
                         p++;
                         int gate_val = 0;
                         while (*p >= '0' && *p <= '9') gate_val = gate_val*10 + (*p++ - '0');
-                        int strike = 0, snd = 0;
+                        int strike = 0, snd = 0, rank = 0;
                         if (*p == ':') { p++; while (*p >= '0' && *p <= '9') strike = strike*10 + (*p++ - '0'); }
                         if (*p == ':') { p++; while (*p >= '0' && *p <= '9') snd = snd*10 + (*p++ - '0'); }   /* (its own sound: clip_t.xs) */
+                        if (*p == ':') { p++; while (*p >= '0' && *p <= '9') rank = rank*10 + (*p++ - '0'); }   /* (its off's place: own_due) */
                         while (*p && *p != ';' && *p != '"') p++;
                         if (*p == ';') p++;
                         if ((uint32_t)tick_val < max_tick) {
                             int gmax_ld = (int)cl->cap * cl->ticks_per_step; if (gmax_ld > 65535) gmax_ld = 65535;
                             const int ni = clip_insert_note(cl, (uint32_t)tick_val,
-                                             (uint16_t)clamp_i(gate_val, 1, gmax_ld),
+                                             (uint16_t)clamp_i(gate_val, strike == FL_PAD_OWN ? 0 : 1, gmax_ld),
                                              (uint8_t)clamp_i(pitch_val, 0, 127),
                                              (uint8_t)clamp_i(vel_val, 0, 127));
                             if (ni >= 0 && (strike & (FL_PAD_KEY | FL_PAD_OWN)) && strike < 256) cl->notes[ni].pad[1] = (uint8_t)strike;
                             if (ni >= 0 && snd >= 1 && snd <= CLIP_XS) cl->notes[ni].pad[0] = (uint8_t)snd;
+                            else if (ni >= 0 && (strike == FL_PAD_OWN || strike == FL_PAD_OFF) && rank > 0 && rank < 256) cl->notes[ni].pad[0] = (uint8_t)rank;
                         }
                     }
                 }

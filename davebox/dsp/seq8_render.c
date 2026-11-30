@@ -233,7 +233,7 @@ static void track_launch_at(seq8_instance_t *inst, int t, int clip, uint32_t ela
      * the same automation" — the parameters sat where the old
      * clip's lanes left them). Audio thread: direct. */
     /* ONE decision for both halves — see pa_switch_track. */
-    pa_switch_track(inst, t, (int)tr->active_clip, clip);
+    if (!inst->rec_on) pa_switch_track(inst, t, (int)tr->active_clip, clip);   /* (the recorder's copy: notes only) */
     tr->active_clip  = (uint8_t)clip;
     if (!song) tr->queued_clip = -1;
     tr->clip_playing = 1;
@@ -487,6 +487,12 @@ static void track_play_tick(seq8_instance_t *inst, int t) {
         }
     }
 
+    /* a written-in copy's echoes and arpeggios; coming round (its region
+     * made longer than it), they end, so each pass sounds as the span did */
+    if (tr->own_pending_count && tr->clip_playing && cl->loop_cycle > 0 && tr->current_step == cl->loop_start && tr->tick_in_step == 0
+            && tr->pad_mode != PAD_MODE_DRUM)
+        own_silence(tr);
+    if (tr->own_pending_count) own_tick(tr);
     /* Gate countdown: decrement each play_pending slot; fire note-off at 0.
      * Runs before note-on so a gate expiring at step boundary doesn't double-fire. */
     {
@@ -526,6 +532,8 @@ static void track_play_tick(seq8_instance_t *inst, int t) {
                 uint8_t  _rp_vel   = tr->ratchet_pending[rp].vel;
                 uint16_t _rp_gate  = tr->ratchet_pending[rp].gate;
                 uint8_t  _rp_lane  = tr->ratchet_pending[rp].lane_idx;
+                const uint8_t _rp_pk = inst->rec_pre;   /* (the recorder: the hit is its strike's) */
+                if (inst->rec_on) inst->rec_pre = tr->ratchet_pending[rp].pre;
                 /* Silence any same-pitch play_pending entry first (a drum
                  * lane's: its own — another lane may play the same note) */
                 int _pp2;
@@ -568,6 +576,7 @@ static void track_play_tick(seq8_instance_t *inst, int t) {
                         pfx_ticks_to_smp(inst, tr, (uint32_t)_rp_gate));
                 }
                 inst->swing_step_delay = _rp_held; inst->park_explicit = _rp_held_x;
+                inst->rec_pre = _rp_pk;
                 /* Push to play_pending for the sub-hit's own gate countdown */
                 pp_push(inst, tr, _rp_pitch, _rp_pitch, _rp_gate, _rp_lane);
                 /* Drop slot via swap-and-pop */
@@ -790,6 +799,7 @@ static void track_play_tick(seq8_instance_t *inst, int t) {
                             tr->ratchet_pending[_ri].ticks_until_fire = (uint16_t)(_k * _sub_gate);
                             tr->ratchet_pending[_ri].gate             = _sub_gate;
                             tr->ratchet_pending[_ri].lane_idx         = (uint8_t)l;
+                            tr->ratchet_pending[_ri].pre              = inst->rec_pre;
                             tr->ratchet_pending[_ri].has_park = (uint8_t)(inst->groove.kind == GROOVE_TABLE);
                             tr->ratchet_pending[_ri].park     = inst->swing_step_delay;
                         }
@@ -829,12 +839,15 @@ static void track_play_tick(seq8_instance_t *inst, int t) {
             const uint16_t *_cand = _rmx ? NULL : nidx_for(inst, tr, cl, cct, &_cn);
             uint16_t _lim = _cand ? _cn : _nn;
             uint8_t _kstruck[16] = { 0 };          /* (the written-in keys struck this pass) */
+            int _seen = 0;                         /* (notes on this tick so far: own_due) */
             for (_k = 0; _k < _lim; _k++) {
                 ni2 = _cand ? _cand[_k] : _k;
                 const note_t *n = &_notes[ni2];
                 if (!n->active || (n->suppress_until_wrap && !_g.crossed)) continue;
                 if (note_audio_reverse_cmp_tick(n, cl, tr->pfx.quantize) != cct) continue;
                 if (!groove_pass_claims(inst, tr, &_g, 0xFF, ni2)) continue;
+                if (tr->own_pending_count) own_due(tr, _seen);   /* (a copy's echo ending between its notes) */
+                _seen++;
                 /* v=34 trig conditions (Iter + Random) — per-note; a
                  * remixed note answers to the step it came from */
                 uint32_t _stk = n->tick;
@@ -865,6 +878,19 @@ static void track_play_tick(seq8_instance_t *inst, int t) {
                  * as live. The others of its strike on this tick go with
                  * it (skipped when their turn comes). */
                 const uint8_t _pk = _rmx ? 0 : n->pad[1];
+                if (_pk == FL_PAD_OFF || (_pk == FL_PAD_OWN && tr->pad_mode != PAD_MODE_SLICER)) {
+                    /* a written-in copy's note of no strike (an echo's, an
+                     * arpeggio's): out as the queue or the arpeggiator sent
+                     * it (own_push); a stray off as its span sent it */
+                    uint8_t _og[MAX_GEN_NOTES];
+                    const int _osa = inst->scale_aware && (tr->pad_mode == PAD_MODE_MELODIC_SCALE || tr->pad_mode == PAD_MODE_CONDUCT);
+                    if (pfx_build_gen_notes(inst, _osa, &tr->pfx, (int)n->pitch, (int)tr->transpose, _og) > 0) {
+                        if (_pk == FL_PAD_OFF && (n->pad[0] & OWN_ONQ)) own_queue(tr, 0x80, _og[0], 0, ((n->pad[0] >> 5) & 3) + 1);
+                        else if (_pk == FL_PAD_OFF) pfx_emit(&tr->pfx, (uint8_t)(0x80 | tr->channel), _og[0], 0);
+                        else own_push(tr, _og[0], n->vel, n->gate, n->pad[0]);
+                    }
+                    continue;
+                }
                 uint8_t _np = n->pitch;
                 if (_pk & FL_PAD_KEY) {
                     const uint8_t _key = _pk & 0x7F;
@@ -939,6 +965,7 @@ static void track_play_tick(seq8_instance_t *inst, int t) {
                     }
                 }
                 inst->note_skey = (_pk & FL_PAD_KEY) ? 1 : 0;   /* (its key known: pfx_active_t.skey) */
+                inst->note_own = _pk == FL_PAD_OWN;
                 pfx_note_on(inst, tr, emit_pitch, _gvel);
                 pfx_set_gate_override(inst, tr, emit_pitch,
                     pfx_ticks_to_smp(inst, tr, (uint32_t)_sub_gate));
@@ -958,6 +985,7 @@ static void track_play_tick(seq8_instance_t *inst, int t) {
                         tr->ratchet_pending[_ri].ticks_until_fire = (uint16_t)(_k * _sub_gate);
                         tr->ratchet_pending[_ri].gate             = _sub_gate;
                         tr->ratchet_pending[_ri].lane_idx         = 0xFF;
+                        tr->ratchet_pending[_ri].pre              = inst->rec_pre;
                             tr->ratchet_pending[_ri].has_park = (uint8_t)(inst->groove.kind == GROOVE_TABLE);
                             tr->ratchet_pending[_ri].park     = inst->swing_step_delay;
                     }
@@ -984,6 +1012,7 @@ static void track_play_tick(seq8_instance_t *inst, int t) {
     drum_repeat2_tick(inst, tr);
     /* TRACK ARP + SEQ ARP: tarp fires first (live arp → pfx chain →
      * SEQ ARP held buffer), then SEQ ARP fires from combined buffer. */
+    if (tr->own_pending_count) own_due(tr, -1);
     tarp_tick(inst, tr);
     arp_tick(inst, tr);
 

@@ -545,11 +545,13 @@ typedef struct { uint8_t k; uint64_t delay; } groove_early_t;
 #define PFX_EV_HELD         0x10  /* a note-off moved past its note's swung note-on (its length kept): a next note of the pitch brings it forward; a Retrig flush keeps it. Not BYPASS: it fires through pfx_send, so Live Merge, the looper and SEQ ARP see it */
 #define PFX_EV_OWN          0x20  /* a note's own queued note-off (not an echo's): a next note of the pitch may bring it forward */
 #define PFX_EV_WAITS        0x08  /* an echo's on whose off waits for its note's end: the one a full queue may drop then */
+#define PFX_EV_PRE          0x40  /* the song's recorder (seq8_record.c): queued by what sounded before the span it records */
 
 typedef struct {
     uint64_t fire_at;
     uint8_t  msg[3];
     uint8_t  flags;
+    uint16_t rec_off;              /* the song's recorder: what a note-off ends (seq8_record.c) */
 } pfx_event_t;
 
 typedef struct {
@@ -576,6 +578,7 @@ typedef struct {
      * ends when its key strikes again (song_carry_end_pitch), as live; one
      * not known, when the new note sounds its pitch (song_carry_end_out). */
     uint16_t skey;
+    uint8_t  pre;                      /* the recorder: struck before the span it records (seq8_record.c) */
     double   spc;
     int      stored_repeat_count;
     struct {
@@ -850,15 +853,16 @@ typedef struct {
  * FL_PAD_OWN, a strike of no key (an echo's or an arpeggio's note); 0, an
  * ordinary note (keyed on its own pitch). Saved as the note's fifth field. */
 #define CLIP_XS    32                 /* a clip's note sounds (clip_t.xs) */
+#define OWN_PENDING_MAX 128
 #define FL_PAD_KEY 0x80
 #define FL_PAD_OWN 0x40
 /* ...and an echo the copy's span still had to sound past its end, stored past
  * its length: its TAIL (seq8_record.c song_tail_out), a strike of its own */
 #define FL_PAD_TAIL 0x60
-/* ...and an echo sounding across its end: how long past it it still sounds
- * (stored at the end, its gate the rest): handed to the queue as an echo's
- * own pending note-off, which a Retrig after cuts */
-#define FL_PAD_TOFF 0x70
+/* ...and an off its span sent with nothing of its pitch sounding (a stray,
+ * which goes out as it is): sent so again, on its tick, before what the tick
+ * strikes */
+#define FL_PAD_OFF 0x50
 
 /* Note index by section (long regions). A clip's notes are listed per section
  * of SEQ_NB_STEPS steps, so a tick checks only the notes that could play in
@@ -1723,6 +1727,12 @@ typedef struct {
     /* Note-centric playback: per-note gate countdown (render state, not persisted) */
     struct { uint8_t pitch; uint16_t ticks_remaining; uint8_t lane_idx; uint8_t src_pitch; } play_pending[PLAY_PENDING_MAX];
     uint8_t  play_pending_count;
+    /* A written-in copy's notes of no strike (FL_PAD_OWN: an echo's, an
+     * arpeggio's) sounding, each ended when its count runs out, as the queue
+     * and the arpeggiator end them live: past every strike rule and the
+     * arpeggiator (own_push). Runtime only. */
+    struct { uint8_t pitch, when; uint16_t ticks; } own_pending[OWN_PENDING_MAX];
+    uint8_t  own_pending_count;
     /* Song: notes still sounding from an earlier section. Same countdown as
      * play_pending, but no clip owns them any more (song_carry_*).
      * Runtime only, empty without a song. */
@@ -1745,6 +1755,7 @@ typedef struct {
         int8_t   xsemi;
         uint8_t  xstart, xlen;
         uint8_t  xvg;        /* ...its level, % (a ROLL repeat's) */
+        uint8_t  pre;        /* the recorder: struck before the span it records */
     } ratchet_pending[24];
     uint8_t  ratchet_pending_count;
     /* Per-track tick position within current step; wraps at cl->ticks_per_step */
@@ -2058,6 +2069,7 @@ typedef struct {
     int      pre_returning;           /* 1 while pre_handback plays a PRE effect's output: live_note_on/off must not send it back in */
     int      post_returning;          /* 1 while post_handback plays a POST module's output: it goes through the track's effects, not back into the module */
     uint8_t  note_skey;               /* the next pfx_note_on is a written-in copy's note struck by its key (FL_PAD_KEY); read once */
+    uint8_t  note_own;                /* ...or one of no strike (FL_PAD_OWN: an echo's, an arpeggio's): read once */
     uint8_t  note_slane;              /* the next drum_pfx_note_on: a written-in copy's note's pad[1] (FL_PAD_*: the lane it played on); read once */
     uint8_t  note_gen_n;              /* ...and the pitches that strike made, as they sound (its NOTE FX in them): read once */
     uint8_t  note_gen[MAX_GEN_NOTES];
@@ -2068,6 +2080,8 @@ typedef struct {
      * (rec_emit), never sent. rec_tag: the key of the strike sending now. */
     uint8_t  rec_on, rec_t;
     uint16_t rec_tag;
+    uint8_t  rec_pre;                 /* ...what is sent now comes from before the span it records (a leftover) */
+    uint16_t rec_off;                 /* ...what a note-off sent now ends (seq8_record.c REC_OFF_*: kind << 8 | key) */
     int      in_queue_drain;          /* set inside pfx_q_fire/drum_pfx_q_fire so re-entered pfx_send/drum_pfx_send skip the swing block (preserving arp/looper/merge hooks but preventing re-queue) */
     lead_ev_t lead_q[LEAD_RING];      /* THE LEAD: what is held LEAD_BLOCKS (lead_hold) */
     lead_pa_t lead_pa[LEAD_PA_RING];  /* the held parameter writes' words */
@@ -5191,6 +5205,16 @@ static int looper_capture_store(seq8_instance_t *inst, uint32_t tick, uint8_t tr
     return ei;
 }
 
+/* A Combine's copy carries its first region's SEQ ARP (seq8_flatten.c): what
+ * the arpeggiator played is in its notes, so playing it the arpeggiator
+ * only TAKES what still comes out of the queue from before it (an echo of
+ * the region before, which the region's arpeggiator took live) and plays
+ * nothing — its notes, struck or not, go past it. */
+static int song_track_baked(const seq8_instance_t *inst, int t);
+static int arp_absorbs(const play_fx_t *fx) {
+    if (!g_inst || fx->arp.style == 0 || fx->track_idx >= NUM_TRACKS) return 0;
+    return g_inst->tracks[fx->track_idx].clip_playing && song_track_baked(g_inst, fx->track_idx);
+}
 static void pfx_send(play_fx_t *fx, uint8_t status, uint8_t d1, uint8_t d2) {
     /* SEQ ARP is the last chain stage. Any note-on/off coming out of the
      * upstream stages (NOTE FX → HARMZ → MIDI DLY immediate emit and queued
@@ -5202,7 +5226,7 @@ static void pfx_send(play_fx_t *fx, uint8_t status, uint8_t d1, uint8_t d2) {
         int is_off = (st == 0x80 || (st == 0x90 && d2 == 0));
         uint8_t bit = (uint8_t)(1u << (d1 & 7));
         /* No SEQ ARP on Audio: its octaves and intervals would move slices. */
-        if (fx->arp.style != 0 && !(g_inst && fx->track_idx < NUM_TRACKS &&
+        if (fx->arp.style != 0 && !(arp_absorbs(fx) && !g_inst->in_queue_drain) && !(g_inst && fx->track_idx < NUM_TRACKS &&
                                     pad_mode_sampled(g_inst->tracks[fx->track_idx].pad_mode))) {
             if (is_on) {
                 arp_add_note(&fx->arp, d1, d2);
@@ -5753,6 +5777,7 @@ static int pfx_q_evict_echo(pfx_event_t *ev, int *n, pfx_active_t *const *rec, i
 
 static void pfx_q_insert(play_fx_t *fx, uint64_t fire_at,
                          uint8_t s, uint8_t d1, uint8_t d2, uint8_t flags) {
+    if (g_inst && g_inst->rec_on && g_inst->rec_pre) flags |= PFX_EV_PRE;   /* (the recorder: a leftover's) */
     if (fx->event_count >= MAX_PFX_EVENTS) {
         /* an echo's own event: its caller made room first, or handles none */
         if (pfx_ev_echo_on(s, d2, flags) || pfx_ev_echo_off(s, d2, flags)) return;
@@ -5784,6 +5809,7 @@ static void pfx_q_insert(play_fx_t *fx, uint64_t fire_at,
     fx->events[lo].msg[1]   = d1;
     fx->events[lo].msg[2]   = d2;
     fx->events[lo].flags    = flags;
+    fx->events[lo].rec_off  = (g_inst && g_inst->rec_on) ? g_inst->rec_off : 0;
     fx->event_count++;
 }
 
@@ -6064,16 +6090,25 @@ static inline uint64_t groove_note_park(const seq8_instance_t *inst, int t) {
 
 static void pfx_q_fire(play_fx_t *fx, uint64_t now) {
     if (g_inst) g_inst->in_queue_drain = 1;
+    const uint8_t rpk = g_inst ? g_inst->rec_pre : 0;
+    const uint16_t rok = g_inst ? g_inst->rec_off : 0;
     int f = 0;
     while (f < fx->event_count && fx->events[f].fire_at <= now) {
         if (g_inst) g_inst->au_echo = (fx->events[f].flags & PFX_EV_ECHO) ? 1 : 0;
+        if (g_inst && g_inst->rec_on) {
+            g_inst->rec_pre = (fx->events[f].flags & PFX_EV_PRE) ? 1 : 0;
+            /* (a note's own queued off ends that strike's note, as queued; any
+             * other, an echo's) */
+            g_inst->rec_off = (fx->events[f].flags & (PFX_EV_OWN | PFX_EV_HELD | PFX_EV_KEEP))
+                              ? (fx->events[f].rec_off ? fx->events[f].rec_off : (uint16_t)(2u << 8)) : 0;
+        }
         if (fx->events[f].flags & PFX_EV_BYPASS_SWING)
             pfx_emit(fx, fx->events[f].msg[0], fx->events[f].msg[1], fx->events[f].msg[2]);
         else
             pfx_send(fx, fx->events[f].msg[0], fx->events[f].msg[1], fx->events[f].msg[2]);
         f++;
     }
-    if (g_inst) g_inst->au_echo = 0;
+    if (g_inst) { g_inst->au_echo = 0; g_inst->rec_pre = rpk; g_inst->rec_off = rok; }
     if (f > 0) {
         fx->event_count -= f;
         if (fx->event_count > 0)
@@ -6619,6 +6654,8 @@ static void pfx_offs_before(pfx_event_t *ev, int *n, uint8_t ch, uint8_t pitch, 
  * One already sounding is cut: its off is returned in offs[] for the caller to
  * send now. What is not an echo stays: what swing holds back, a note's own
  * off. Returns how many offs; one cancelled has pitch 0xFF. */
+static void rec_key_end(uint8_t key);   /* (seq8_record.c) */
+static uint8_t pfx_retrig_pre[MAX_PFX_EVENTS];   /* (the recorder: which offs a leftover's echoes) */
 static int pfx_retrig_drop(pfx_event_t *ev, int *n, pfx_active_t *const *rec, int nrec,
                            uint8_t (*offs)[2]) {
     struct { uint64_t at; uint8_t ch, pitch, waits; } on[MAX_PFX_EVENTS];
@@ -6628,6 +6665,7 @@ static int pfx_retrig_drop(pfx_event_t *ev, int *n, pfx_active_t *const *rec, in
         const uint8_t st = e.msg[0] & 0xF0;
         if (e.flags & (PFX_EV_BYPASS_SWING | PFX_EV_HELD | PFX_EV_OWN)) { ev[k++] = e; continue; }
         if (st == 0x80 || (st == 0x90 && e.msg[2] == 0)) {
+            pfx_retrig_pre[no] = (e.flags & PFX_EV_PRE) != 0;
             offs[no][0] = (uint8_t)(0x80 | (e.msg[0] & 0x0F)); offs[no][1] = e.msg[1]; no++;
         } else if (st == 0x90) {
             on[nn].at = e.fire_at; on[nn].ch = e.msg[0] & 0x0F; on[nn].pitch = e.msg[1];
@@ -6660,6 +6698,8 @@ static int pfx_retrig_drop(pfx_event_t *ev, int *n, pfx_active_t *const *rec, in
 static void pfx_note_on(seq8_instance_t *inst, seq8_track_t *tr,
                         uint8_t orig_note, uint8_t vel) {
     const uint8_t nsk = inst->note_skey;    /* (read once, whatever this call does) */
+    const uint8_t nown = inst->note_own;
+    inst->note_own = 0;
     const int ngn = inst->note_gen_n;
     uint8_t ngen[MAX_GEN_NOTES];
     memcpy(ngen, inst->note_gen, sizeof ngen);
@@ -6742,13 +6782,21 @@ static void pfx_note_on(seq8_instance_t *inst, seq8_track_t *tr,
      * here when this note sounds its pitch (song_carry_end_out). */
     /* its key, as a carried note matches it (pfx_active_t.skey) */
     const uint16_t skey = kknown ? (uint16_t)(0x100 | (orig_note & 0x7F)) : 0;
-    if (tr->carry_count && !inst->post_returning) {
+    /* (a written-in copy's echo or arpeggio note ends nothing: live it came
+     * out of the queue or the arpeggiator, past these rules) */
+    if (tr->carry_count && !inst->post_returning && !nown) {
         song_carry_end_out(inst, tr, gen, gc, skey);
         if (an->active) song_carry_rekey(inst, tr, orig_note);   /* (a carried note of this key it did not end) */
     }
 
     /* Retrigger guard: if this note is already active, clean up first. */
     if (an->active) {
+        const uint8_t rpk = inst->rec_pre;
+        const uint16_t rok = inst->rec_off;
+        if (inst->rec_on) {                /* (the recorder: the note's own, as its off) */
+            inst->rec_pre = an->pre; inst->rec_off = (uint16_t)(1u << 8 | orig_note);
+            if (tr == &inst->tracks[inst->rec_t]) rec_key_end(orig_note);
+        }
         uint8_t off_s = (uint8_t)(0x80 | an->channel);
         int i;
         for (i = 0; i < an->gen_count; i++)
@@ -6764,6 +6812,7 @@ static void pfx_note_on(seq8_instance_t *inst, seq8_track_t *tr,
                              an->gate_override_smp ? an->gate_override_smp
                                                    : pfx_gate_smp(inst, tr));
         an->active = 0;   /* ended: its echoes' offs are queued, not waiting on it */
+        inst->rec_pre = rpk; inst->rec_off = rok;
     }
 
     /* Delay retrig: when enabled, a new note-on drops in-flight delay echoes,
@@ -6800,8 +6849,12 @@ static void pfx_note_on(seq8_instance_t *inst, seq8_track_t *tr,
         int qi, nrec = 0, p;
         for (p = 0; p < 128; p++) if (fx->active_notes[p].active) rec[nrec++] = &fx->active_notes[p];
         const int no = pfx_retrig_drop(fx->events, &fx->event_count, rec, nrec, offs);
+        const uint8_t rpk = inst->rec_pre;
+        const uint16_t rok = inst->rec_off;
+        if (inst->rec_on) inst->rec_off = 0;
         for (qi = 0; qi < no; qi++) {
             if (offs[qi][1] == 0xFF) continue;
+            if (inst->rec_on) inst->rec_pre = pfx_retrig_pre[qi];
             /* Behind its own parked note-on, if one is kept; bypass-flagged
              * like it, and pfx_q_insert puts it AFTER equal times. The ring
              * cannot be full here: what is kept plus these is at most the
@@ -6810,6 +6863,7 @@ static void pfx_note_on(seq8_instance_t *inst, seq8_track_t *tr,
             if (at) pfx_q_insert(fx, at, offs[qi][0], offs[qi][1], 0, PFX_EV_BYPASS_SWING);
             else    pfx_send(fx, offs[qi][0], offs[qi][1], 0);
         }
+        inst->rec_pre = rpk; inst->rec_off = rok;
     }
 
     /* Store active-note record. */
@@ -6821,6 +6875,7 @@ static void pfx_note_on(seq8_instance_t *inst, seq8_track_t *tr,
     an->orig_velocity = (uint8_t)v;
     an->gen_count     = gc;
     an->skey          = skey;
+    an->pre           = inst->rec_on ? inst->rec_pre : 0;
     memcpy(an->gen_notes, gen, (size_t)gc);
     pfx_cond_stamp(inst, an);   /* A1-stamp */
 
@@ -6833,7 +6888,7 @@ static void pfx_note_on(seq8_instance_t *inst, seq8_track_t *tr,
     {
         /* not when SEQ ARP takes the note: it does not sound itself, and
          * what is queued of its pitch is the arp's own output — left alone */
-        const int arp_takes = fx->arp.style != 0 && !pad_mode_sampled(tr->pad_mode);
+        const int arp_takes = fx->arp.style != 0 && !pad_mode_sampled(tr->pad_mode) && !arp_absorbs(fx);
         const uint64_t sounds = now + ((inst->emit_bypass_swing || inst->in_queue_drain) ? 0
                                        : groove_park_now(inst, (int)fx->track_idx));
         if (!arp_takes)
@@ -6858,14 +6913,14 @@ static void pfx_note_on(seq8_instance_t *inst, seq8_track_t *tr,
          * from inside a drain, which would re-enter it */
         if (sounds <= now && !inst->in_queue_drain && !arp_takes) pfx_q_fire(fx, now);
     }
-    inst->rec_tag = nsk ? (uint16_t)(0x100 | (orig_note & 0x7F)) : 0;   /* (the recorder: struck by its key) */
+    inst->rec_tag = skey;                /* (the recorder: struck by its key, as playback keys it) */
     for (i = 0; i < gc; i++)
         pfx_send(fx, on_s, gen[i], (uint8_t)v);
     inst->rec_tag = 0;
     /* held back by swing or a groove slot? Its own parked note-on — the one
      * just queued, at now + the park — not another note's of the pitch */
     if (gc > 0 && g_inst && !inst->emit_bypass_swing && !inst->in_queue_drain
-            && !(fx->arp.style != 0 && !pad_mode_sampled(tr->pad_mode))) {   /* SEQ ARP took it: nothing of its own parked */
+            && !(fx->arp.style != 0 && !pad_mode_sampled(tr->pad_mode) && !arp_absorbs(fx))) {   /* SEQ ARP took it: nothing of its own parked */
         const uint64_t want = now + groove_park_now(inst, (int)fx->track_idx);
         const uint64_t at = pfx_parked_on_at(fx->events, fx->event_count, ch, gen[0]);
         if (want > now && at == want) an->on_park_at = at;
@@ -6945,8 +7000,20 @@ static void conductor_apply_now_retrigger(seq8_instance_t *inst) {
 /* Process a note-off. Sends/queues note-offs for harmony copies and all
  * delay repeat echoes. Echoes never re-enter the chain. SEQ ARP captures
  * each emitted note-off via pfx_send, mirroring the note-on flow. */
-static void pfx_note_off(seq8_instance_t *inst, seq8_track_t *tr,
-                         uint8_t orig_note) {
+static void pfx_note_off_in(seq8_instance_t *inst, seq8_track_t *tr, uint8_t orig_note);
+static void pfx_note_off(seq8_instance_t *inst, seq8_track_t *tr, uint8_t orig_note) {
+    /* (the recorder: a note's off is its own, before the span or in it) */
+    const uint8_t rpk = inst->rec_pre;
+    const uint16_t rok = inst->rec_off;
+    if (inst->rec_on && orig_note < 128) {
+        inst->rec_pre = tr->pfx.active_notes[orig_note].pre; inst->rec_off = (uint16_t)(1u << 8 | orig_note);
+        if (tr->pfx.active_notes[orig_note].active && tr == &inst->tracks[inst->rec_t]) rec_key_end(orig_note);
+    }
+    pfx_note_off_in(inst, tr, orig_note);
+    inst->rec_pre = rpk; inst->rec_off = rok;
+}
+static void pfx_note_off_in(seq8_instance_t *inst, seq8_track_t *tr,
+                            uint8_t orig_note) {
     /* POST: a note the module has gets its off there, at its gate's end. A
      * pitch it does not have is one of the module's own, coming back. */
     if (post_takes(inst, tr) && orig_note < 128 && tr->post.held[orig_note]) {
@@ -7014,8 +7081,19 @@ static void pfx_note_off(seq8_instance_t *inst, seq8_track_t *tr,
 /* Immediate note-off for live pad releases — bypasses gate_smp minimum.
  * gate_smp is a sequencer concept (note rings for its step duration); pads
  * should stop the moment the finger lifts regardless of how long gate_time is. */
-static void pfx_note_off_imm(seq8_instance_t *inst, seq8_track_t *tr,
-                              uint8_t orig_note) {
+static void pfx_note_off_imm_in(seq8_instance_t *inst, seq8_track_t *tr, uint8_t orig_note);
+static void pfx_note_off_imm(seq8_instance_t *inst, seq8_track_t *tr, uint8_t orig_note) {
+    const uint8_t rpk = inst->rec_pre;
+    const uint16_t rok = inst->rec_off;
+    if (inst->rec_on && orig_note < 128) {
+        inst->rec_pre = tr->pfx.active_notes[orig_note].pre; inst->rec_off = (uint16_t)(1u << 8 | orig_note);
+        if (tr->pfx.active_notes[orig_note].active && tr == &inst->tracks[inst->rec_t]) rec_key_end(orig_note);
+    }
+    pfx_note_off_imm_in(inst, tr, orig_note);
+    inst->rec_pre = rpk; inst->rec_off = rok;
+}
+static void pfx_note_off_imm_in(seq8_instance_t *inst, seq8_track_t *tr,
+                                uint8_t orig_note) {
     if (post_takes(inst, tr) && orig_note < 128 && tr->post.held[orig_note]) {
         post_raw_off(tr, orig_note, 0);
         return;
@@ -14534,8 +14612,66 @@ static void pp_push(seq8_instance_t *inst, seq8_track_t *tr, uint8_t pitch, uint
     tr->note_active = 1;
 }
 
+/* A written-in copy's note of no strike (FL_PAD_OWN): out as the queue or
+ * the arpeggiator sent it live — past the arpeggiator (it is what one
+ * played, or an echo it never took) and every strike rule — its off when its
+ * `ticks` run out (own_tick). */
+static void own_send(seq8_track_t *tr, uint8_t status, uint8_t pitch, uint8_t vel) {
+    const uint8_t ae = tr->pfx.arp_emitting;
+    tr->pfx.arp_emitting = 1;
+    pfx_send(&tr->pfx, (uint8_t)(status | tr->channel), pitch, vel);
+    tr->pfx.arp_emitting = ae;
+}
+/* `when` (note_t.pad[0] of the copy's note, seq8_record.c): bit 7 its on was
+ * queued at a block's start, (bits 5-6) + 1 blocks after its tick's — bit 4
+ * its off so, (bits 2-3) + 1 blocks after its own tick's; an off sent on its
+ * tick goes after (bits 0-3) of the copy's notes struck there (own_due). */
+#define OWN_ONQ   0x80
+#define OWN_OFFQ  0x10
+static void own_queue(seq8_track_t *tr, uint8_t status, uint8_t pitch, uint8_t vel, int k) {
+    pfx_q_insert(&tr->pfx, tr->pfx.sample_counter + (uint64_t)k * MOVE_FRAMES_PER_BLOCK,
+                 (uint8_t)(status | tr->channel), pitch, vel, PFX_EV_BYPASS_SWING);
+}
+static void own_push(seq8_track_t *tr, uint8_t pitch, uint8_t vel, uint16_t ticks, uint8_t when) {
+    if (tr->own_pending_count >= OWN_PENDING_MAX) {    /* (full: the one nearest its end ends now) */
+        int v = 0;
+        for (int i = 1; i < (int)tr->own_pending_count; i++) if (tr->own_pending[i].ticks < tr->own_pending[v].ticks) v = i;
+        own_send(tr, 0x80, tr->own_pending[v].pitch, 0);
+        tr->own_pending[v] = tr->own_pending[--tr->own_pending_count];
+    }
+    if (when & OWN_ONQ) own_queue(tr, 0x90, pitch, vel, ((when >> 5) & 3) + 1);
+    else own_send(tr, 0x90, pitch, vel);
+    tr->own_pending[tr->own_pending_count].pitch = pitch;
+    tr->own_pending[tr->own_pending_count].ticks = ticks;
+    tr->own_pending[tr->own_pending_count].when = when;
+    tr->own_pending_count++;
+}
+/* Each tick: the counts run down. Those run out go when as many of the
+ * copy's notes on the tick have been played as went out before them live
+ * (own_due): before any, here. */
+static void own_due(seq8_track_t *tr, int played);
+static void own_tick(seq8_track_t *tr) {
+    for (int i = 0; i < (int)tr->own_pending_count; i++)
+        if (tr->own_pending[i].ticks > 0) tr->own_pending[i].ticks--;
+    own_due(tr, 0);
+}
+static void own_due(seq8_track_t *tr, int played) {
+    for (int i = 0; i < (int)tr->own_pending_count; ) {
+        const uint8_t w = tr->own_pending[i].when;
+        if (tr->own_pending[i].ticks == 0 && ((w & OWN_OFFQ) || played < 0 || (w & 15) <= played)) {
+            if (w & OWN_OFFQ) own_queue(tr, 0x80, tr->own_pending[i].pitch, 0, ((w >> 2) & 3) + 1);
+            else own_send(tr, 0x80, tr->own_pending[i].pitch, 0);
+            tr->own_pending[i] = tr->own_pending[--tr->own_pending_count];
+        } else i++;
+    }
+}
+static void own_silence(seq8_track_t *tr) {
+    while (tr->own_pending_count) own_send(tr, 0x80, tr->own_pending[--tr->own_pending_count].pitch, 0);
+}
+
 /* Cut off all sounding notes via note-centric play_pending. */
 static void silence_track_notes_v2(seq8_instance_t *inst, seq8_track_t *tr) {
+    if (tr->own_pending_count) own_silence(tr);
     if (tr->carry_count) song_carry_silence(inst, tr);
     silence_track_sounding(inst, tr);
 }
@@ -14547,7 +14683,7 @@ static void silence_track_notes_v2(seq8_instance_t *inst, seq8_track_t *tr) {
 static void song_carry_hand_off(seq8_instance_t *inst, seq8_track_t *tr) {
     int pp;
     const uint8_t baked = (uint8_t)song_track_baked(inst, (int)(tr - inst->tracks));
-    if (tr->pfx.arp.style != 0 && tr->pad_mode != PAD_MODE_DRUM && !pad_mode_sampled(tr->pad_mode)) {
+    if (tr->pfx.arp.style != 0 && tr->pad_mode != PAD_MODE_DRUM && !pad_mode_sampled(tr->pad_mode) && !arp_absorbs(&tr->pfx)) {
         silence_track_sounding(inst, tr);
         return;
     }
