@@ -26,8 +26,9 @@ __attribute__((constructor)) static void ev_lost_watch(void) { atexit(ev_lost_ch
  * kept over every play() — its stop too — so a note a play leaves sounding
  * is seen (sn_stuck). */
 static uint32_t g_sn_on[16][128];
-static uint8_t g_sn[16][128], g_sn_end[16][128];   /* (g_sn_end: as the play reached its end, before the stop) */
+static uint8_t g_sn[16][128], g_sn_end[16][128];   /* (g_sn_end: a bar past the play's end, before the stop) */
 static uint32_t g_sn_tick;
+#define SN_GRACE (16u * TICKS_PER_STEP)   /* a bar past the end (play) */
 static void sn_track(const hx_midi_event *e) {
     const uint8_t st = e->bytes[1] & 0xF0, ch = e->bytes[1] & 0x0F, p = e->bytes[2] & 0x7F;
     if (st == 0x90 && e->bytes[3] > 0) { g_sn[ch][p] = 1; g_sn_on[ch][p] = g_sn_tick; }
@@ -62,6 +63,16 @@ static void play(hx_t *h, uint32_t end, ev_t *out, int *n) {
          * long song's lanes would fill it, and every event after went unseen) */
         if (hx_stub_event_count() > 4096) { hx_clear_capture(h); g_seen = 0; }
     }
+    /* A bar more, tracked, not captured: what a note held to the end does
+     * then (sn_held) — one ending on its own gate just past the end is not
+     * held; one still on a bar later is */
+    while (inst->playing && song_now(h) < ST(end) + SN_GRACE && guard-- > 0) {
+        hx_render(h, 1);
+        g_sn_tick = song_now(h);
+        for (; g_seen < hx_stub_event_count(); g_seen++)
+            if (hx_stub_event(g_seen)->kind != HX_PARAM_SET) sn_track(hx_stub_event(g_seen));
+        if (hx_stub_event_count() > 4096) { hx_clear_capture(h); g_seen = 0; }
+    }
     memcpy(g_sn_end, g_sn, sizeof g_sn);
     hx_set_param(h, "transport", "stop");
     for (int i = 0; i < 64; i++) {
@@ -91,9 +102,11 @@ static int sn_stuck(const char *who) {
             }
     return n;
 }
-/* A note the last play() held to its end (the stop ended it) that another
- * play of the same song — `ref`, what it had sounding at its end — had
- * ended by then: held on too long, a stuck note until Stop. */
+/* A note the last play() still held a bar past its end (the stop ended it)
+ * that another play of the same song — `ref`, what it had sounding then —
+ * had ended: held on too long, a stuck note until Stop. (A bar, so a note
+ * ending on its own gate just past the end is not counted: a drum lane's hit
+ * at the very end that kept its gate where live an echo cut it short.) */
 static int sn_held(const uint8_t ref[16][128], const char *who) {
     int n = 0;
     for (int ch = 0; ch < 16; ch++)
