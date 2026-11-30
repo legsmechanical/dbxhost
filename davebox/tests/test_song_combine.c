@@ -333,6 +333,8 @@ int main(void) {
             for (int k = 0; k < 40; k++) hx_render(h, 1);
             HX_ASSERT(I->playing, "setup: playing");
             hx_set_param(h, "song_combine", "0 32");
+            HX_ASSERT(s->job_seq == seq + 1 && s->job_err == SONG_JOB_PLAYING && !s->uq.op && !held(I),
+                      "asked while playing: refused at once, nothing built");
         } else {
             hx_set_param(h, "song_combine", "0 32");
             HX_ASSERT(s->uq.op == SONG_UQ_COMBINE, "setup: its copies being built");
