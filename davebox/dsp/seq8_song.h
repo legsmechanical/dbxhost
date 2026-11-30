@@ -382,7 +382,8 @@ enum { SONG_JOB_OK = 0, SONG_JOB_FULL, SONG_JOB_ROWS, SONG_JOB_QUEUE, SONG_JOB_E
        SONG_JOB_REMIX,                     /* (retired: a Slicer clip's REMIX is written in; kept so the codes after keep their numbers) */
        SONG_JOB_LANES,                     /* more drum notes than a drum clip has lanes */
        SONG_JOB_AUDIO,                     /* (retired: an Audio track combines into a composite) */
-       SONG_JOB_PARTS };                   /* an Audio track's combined region: more than AU_PARTS parts */
+       SONG_JOB_PARTS,                     /* an Audio track's combined region: more than AU_PARTS parts */
+       SONG_JOB_PLAYING };                 /* a Combine asked for, or due to swap, while the transport runs */
 
 /* The hidden rows any track's regions use, one bit per row. */
 static inline uint64_t song_hid_mask(const song_t *s) {

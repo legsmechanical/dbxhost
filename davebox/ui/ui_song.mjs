@@ -88,7 +88,7 @@ const JOB_REASONS = { 1: 'SONG FULL', 2: 'SONG FULL', 3: 'TOO MANY AT ONCE', 4: 
                       11: 'NO ROOM FOR A COPY',
                       /* a Combine's own (dsp/seq8_song.h SONG_JOB_PROGRAM ..) */
                       12: 'PROGRAMS DIFFER', 13: 'CONDUCTOR DIFFERS',
-                      15: 'TOO MANY DRUM NOTES', 17: 'TOO MANY PARTS' };
+                      15: 'TOO MANY DRUM NOTES', 17: 'TOO MANY PARTS', 18: 'TRANSPORT RUNNING' };
 const JOB_UFULL = 10;                    /* the engine's SONG_JOB_UFULL: 62 unique regions */
 const SONG_FULL_MS = 2500;
 /* The capacity card: unique regions are 62 at most. */
@@ -167,6 +167,7 @@ function readJobs(jobs, err, seq) {
     m.jerr = err;
     const f = linkInFlight;
     linkInFlight = null;
+    if (f && f.combine && !err) showActionPopup('COMBINED', f.combine.name || '');
     if (err) {
         /* a refused edit says which; either way the song is read again (the
          * screen showed the write as done) */
@@ -295,6 +296,34 @@ function songWrite(key, val) {
 function songEdit(title, key, val) {
     linkWrite(key, val, { edit: title });
 }
+/* A Combine asked for and not answered yet (queued, or its copies being
+ * built): until its swap, its refusal, or the wait for its answer giving up
+ * (songFlush) — so a job that failed or was abandoned cannot keep it. */
+export function songCombining() {
+    return !!(linkInFlight && linkInFlight.combine) || linkQ.some((e) => e.flight && e.flight.combine);
+}
+/* COMBINING on the screen for the whole of it (Josh, 2026-11-30), held a
+ * little at a time: the card goes by itself once the Combine is over. */
+function combineCard() { showActionPopupFor(400, 'COMBINING'); }
+/* While it runs every input waits (Josh, 2026-11-30): pads, steps, buttons,
+ * knobs, the jog, the transport. A press is dropped, its release with it; a
+ * release of what was down before (a held step, Shift) still goes through,
+ * so nothing is left held. Returns true when it took the message. */
+const combineHeld = new Set();
+export function songCombineLock(status, d1, d2) {
+    const k = status & 0xF0;
+    const id = (k === 0xB0 ? 1000 : 0) + d1;
+    const press = (k === 0x90 && d2 > 0) || (k === 0xB0 && d2 > 0);
+    const release = k === 0x80 || ((k === 0x90 || k === 0xB0) && d2 === 0);
+    if (release && combineHeld.delete(id)) return true;
+    if (!songCombining()) return false;
+    if (k === 0xA0 || k === 0xD0) return true;   /* (pressure) */
+    if (!press) return false;
+    if (!(k === 0xB0 && (d1 === MoveMainKnob || (d1 >= 71 && d1 <= 79)))) combineHeld.add(id);   /* (a turn has no release) */
+    combineCard();
+    return true;
+}
+
 /* An edit not answered yet (queued or in flight). */
 function editPending() {
     return !!(linkInFlight && linkInFlight.edit) || linkQ.some((e) => e.flight && e.flight.edit);
@@ -321,9 +350,17 @@ function linkWrite(key, val, flight) {
 export function songFlush() {
     if (linkInFlight) {
         const age = nowMs() - linkInFlight.ms;
-        if (age < LINK_ANSWER_MS || (S.song.jobs > 0 && age < LINK_JOBS_MS)) return;
+        if (age < LINK_ANSWER_MS || (S.song.jobs > 0 && age < LINK_JOBS_MS)) {
+            if (linkInFlight.combine) combineCard();
+            return;
+        }
+        if (linkInFlight.combine) {               /* (no answer: it is over, the song read again) */
+            showActionPopup('CAN NOT COMBINE', 'NO ANSWER');
+            S.song.rev = -1;
+        }
     }
     linkInFlight = null;                              /* (never answered: do not wedge) */
+    if (songCombining()) combineCard();               /* (queued behind another edit) */
     if (!linkQ.length || linkSentTick === S.tickCount) return;
     if (linkQ[0].flight && S.song.jseq < 0) return;   /* no answer could be told apart yet */
     const e = linkQ.shift();
@@ -932,8 +969,10 @@ function doUnique(i) {
 function doCombine(h) {
     const m = S.song, i = heldRegion(h), j = combineRegion(h);
     if (i < 0 || j < 0 || i === j) return;
+    if (S.playing) return;                 /* (only stopped: the menu is not there while it plays) */
     const lo = Math.min(i, j), hi = Math.max(i, j), [a, b] = combineSpan(i, j);
-    songEdit('CAN NOT COMBINE', 'song_combine', m.sr[i].start + ' ' + m.sr[j].start);
+    const w0 = { name: null };
+    linkWrite('song_combine', m.sr[i].start + ' ' + m.sr[j].start, { edit: 'CAN NOT COMBINE', combine: w0 });
     let tracks = 0;
     for (let x = lo; x <= hi; x++) tracks |= m.sr[x].tracks;
     const w = { id: -1, start: a, len: b - a, flags: SR_UNIQUE | SR_BAKED, tracks,
@@ -942,7 +981,8 @@ function doCombine(h) {
     mirrorLen();
     S.songHeld = null;                     /* (both releases are still swallowed: songStepsDown) */
     if (h.linked) linkWrite('song_link_done', '');
-    showActionPopup('COMBINED', songRegionName(w, lo));
+    w0.name = songRegionName(w, lo);       /* (said once it is in: COMBINING until then) */
+    combineCard();
     edited();
 }
 
@@ -1048,7 +1088,8 @@ function doPaste(g, mode) {
  * region, nothing else done with it. */
 function holdTick() {
     const h = S.songHeld;
-    if (h && h.b && !h.b.combine && !songModalUp() && !S.songLoopHold && nowMs() - h.b.t0 >= STEP_HOLD_MS) {
+    if (h && h.b && h.b.combine && S.playing) { h.b.combine = false; h.b.dead = true; S.screenDirty = true; }   /* (started: the menu goes) */
+    if (h && h.b && !h.b.combine && !h.b.dead && !S.playing && !songModalUp() && !S.songLoopHold && nowMs() - h.b.t0 >= STEP_HOLD_MS) {
         /* the second step held: Combine, while both regions are still there */
         const i = heldRegion(h), j = combineRegion(h);
         if (i >= 0 && j >= 0 && i !== j) { h.b.combine = true; S.screenDirty = true; invalidateLEDCache(); }
@@ -1187,7 +1228,7 @@ export function songOnStepPress(k) {
              * the Combine menu a step does nothing. */
             const pos = stepTarget(k), i = heldRegion(h), j = songRegionAt(pos);
             h.b = null;
-            if (i >= 0 && j >= 0 && j !== i && !holdAssigned(h))
+            if (i >= 0 && j >= 0 && j !== i && !holdAssigned(h) && !S.playing)   /* (playing: no Combine, the resize at once as ever) */
                 h.b = { btn: k, pos, t0: nowMs(), rs: S.song.sr[j].start, combine: false };
             else resize(k);
         }
@@ -1217,7 +1258,7 @@ export function songOnStepRelease(k) {
          * Combine: that second step was a tap, and a tap resizes — now,
          * while its region is still the held one (its own release is then
          * the song's, and does nothing) */
-        if (h.b && !h.b.combine) resize(h.b.btn);
+        if (h.b && !h.b.combine && !h.b.dead) resize(h.b.btn);
         S.songHeld = null;
         if (h.linked) linkWrite('song_link_done', '');
         invalidateLEDCache();
@@ -1228,7 +1269,7 @@ export function songOnStepRelease(k) {
         const b = h.b;
         h.b = null;
         if (b.combine) { if (!h.menu) h.menu = { sel: 0 }; S.screenDirty = true; }   /* (at once, not a poll later) */
-        else resize(k);
+        else if (!b.dead) resize(k);
         invalidateLEDCache();
         forceRedraw();
     }

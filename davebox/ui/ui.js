@@ -90,6 +90,7 @@ import { applyBankPick, heldStepJog, bankMapArmable, bankMapScreenNow, bankMapBe
     bankMapRelease, bankMapFollowView } from './ui_input_cc.mjs';
 import { standDownBankDisplay } from './ui_state.mjs';
 import { _onCCMsg, syncCoRunShift } from './ui_input_cc.mjs';
+import { songCombineLock } from './ui_song.mjs';
 import { soundChainTakesPad, soundSetChainPadReplay, soundActive, soundOpen, soundResting, soundExit, soundOnCC, soundOnNote, soundOnMidiRaw,
          installGateMemoInvalidation, soundSeqMirror } from './ui_sound.mjs';
 import { soundModeCovered } from './ui_render.mjs';
@@ -594,6 +595,8 @@ function _onMidiInternalImpl(data) {
     /* LOW BATTERY is over everything: it takes every press until a jog click
      * dismisses it, and the click's release with it (ui_battery). */
     if (lowBatteryInput(status, d1, d2)) return;
+    /* A COMBINE being built: every input waits (ui_song songCombineLock). */
+    if (songCombineLock(status, d1, d2)) return;
     /* RECORD's speaker-feedback question (an Audio track's input take,
      * ui_audio_rec): jog click Yes, Back No, every other button held off —
      * ahead of the jog's own press handling (the bank map takes a press). */

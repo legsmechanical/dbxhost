@@ -11,8 +11,8 @@
  *      BEFORE the anchor: the span is min start .. max end; the anchor's
  *      color is the result's (an anchor without one: the unique default).
  *   3. a drum track: lanes on their own lengths, an echo on a lane.
- *   4. while the song plays over it: the track goes on from the copy on the
- *      very tick, not a note lost or doubled (its queued echoes are notes now).
+ *   4. only with the transport stopped: asked for while it plays, or the
+ *      transport started while its copies are built, refused (PLAYING).
  *   5. made longer, the combined region repeats only its span.
  *   6. refusals, nothing changed and no row left held: a Program that
  *      differs (PROGRAM), the Conductor's responses (COND),
@@ -25,8 +25,7 @@
  *   8. the old regions' rows are let go; a Session clip edited after: the
  *      combined region does not hear it.
  *   9. regions of one clip (its effects the same throughout): baked all the
- *      same; combined while its echoes are queued, none doubled; the same
- *      Program not sent again at the swap.
+ *      same, sounding as before, its Program sent once (at its start).
  *  10. a coarse step (1/8) and a span it does not divide: the copy is exactly
  *      the span, and made longer repeats exactly it.
  *  11. a drum region whose clip was emptied since: a copy of silence.
@@ -116,6 +115,25 @@ static int cmp_onoff(int verbose) {
     }
     if (verbose && bad) printf("    (%d before, %d combined, %d differ)\n", an, bn, bad);
     return bad;
+}
+/* play() counting the Program changes that go out */
+static int g_pcs;
+static void play_pcs(hx_t *h, uint32_t end, ev_t *out, int *n) {
+    seq8_instance_t *inst = (seq8_instance_t *)h->inst;
+    hx_clear_capture(h);
+    g_seen = 0; *n = 0; g_pcs = 0;
+    song_play_from(h, 0);
+    while (inst->playing && song_now(h) < ST(end)) {
+        hx_render(h, 1);
+        for (int i = g_seen; i < hx_stub_event_count(); i++) {
+            const hx_midi_event *e = hx_stub_event(i);
+            if (e->kind != HX_PARAM_SET && (e->bytes[1] & 0xF0) == 0xC0) g_pcs++;
+        }
+        drain(out, n, song_now(h) ? song_now(h) - 1 : 0);
+    }
+    hx_set_param(h, "transport", "stop");
+    for (int i = 0; i < 64; i++) hx_render(h, 1);
+    for (int t = 0; t < NUM_TRACKS; t++) { inst->tracks[t].pfx.event_count = 0; memset(inst->tracks[t].pfx.pitch_refcount, 0, 128); }
 }
 static int ons(const ev_t *e, int n) { int c = 0; for (int i = 0; i < n; i++) c += !e[i].kind; return c; }
 static int session_sig(seq8_instance_t *I) {
@@ -293,8 +311,11 @@ int main(void) {
         hx_destroy(h);
     }
 
-    /* ================= 4. while the song plays over it ================= */
-    for (int at = 6; at <= 40; at += 17) {
+    /* ================= 4. only with the transport stopped: asked for while
+     * it plays, refused (PLAYING), nothing changed; the transport started
+     * while the copies are built (a clock from outside), refused at the swap,
+     * nothing changed, no row held; stopped again, it combines ================= */
+    for (int v = 0; v < 2; v++) {
         hx_t *h = hx_create(NULL);
         seq8_instance_t *I = (seq8_instance_t *)h->inst;
         song_t *s = &I->song;
@@ -305,65 +326,28 @@ int main(void) {
         hx_set_param(h, "song_len", "0 32");
         link1(h, 32, 1, 1); link1(h, 32, 2, 1);
         link1(h, 64, 7, 2);
-        play(h, 64, g_a, &g_an);
-        hx_clear_capture(h);
-        g_seen = 0; g_bn = 0;
-        song_play_from(h, 0);
-        while (song_now(h) < ST(at) + 5) { hx_render(h, 1); drain(g_b, &g_bn, song_now(h) ? song_now(h) - 1 : 0); }
-        hx_set_param(h, "song_combine", "0 32");
-        int on_copy = -1;
-        while (I->playing && song_now(h) < ST(64)) {
-            hx_render(h, 1);
-            drain(g_b, &g_bn, song_now(h) ? song_now(h) - 1 : 0);
-            if (on_copy < 0 && !s->uq.op && s->job_head == s->job_tail) {
-                const song_rg_t *r = ent(I, 1, 0);
-                on_copy = r && I->tracks[1].active_clip == CLIP_HID0 + r->row && I->tracks[1].clip_playing;
-            }
+        const int n0 = s->sr_n;
+        const uint32_t seq = s->job_seq;
+        if (!v) {
+            song_play_from(h, 0);
+            for (int k = 0; k < 40; k++) hx_render(h, 1);
+            HX_ASSERT(I->playing, "setup: playing");
+            hx_set_param(h, "song_combine", "0 32");
+        } else {
+            hx_set_param(h, "song_combine", "0 32");
+            HX_ASSERT(s->uq.op == SONG_UQ_COMBINE, "setup: its copies being built");
+            song_play_from(h, 0);                        /* (as an outside start would) */
         }
+        for (int k = 0; k < 400; k++) hx_render(h, 1);
+        wait_jobs(h);
+        char m[120];
+        snprintf(m, sizeof m, "%s: answered %u times, %d (want PLAYING), %d regions", v ? "started while it was built" : "asked while playing",
+                 s->job_seq - seq, s->job_err, s->sr_n);
+        HX_ASSERT(s->job_seq == seq + 1 && s->job_err == SONG_JOB_PLAYING && s->sr_n == n0, m);
+        HX_ASSERT(!held(I) && !s->uq.op && !s->promised, "...nothing held");
         hx_set_param(h, "transport", "stop");
-        for (int i = 0; i < 64; i++) hx_render(h, 1);      /* (as play() stops: what the stop ends is not compared) */
-        char m[96];
-        snprintf(m, sizeof m, "combined at step %d while playing", at);
-        HX_ASSERT(s->sr_n == 2 && (s->sr[0].flags & SONG_SR_BAKED) && s->job_err == SONG_JOB_OK, m);
-        snprintf(m, sizeof m, "combined at step %d: not a note lost or doubled", at);
-        HX_ASSERT(!cmp_onoff(1), m);
-        HX_ASSERT(on_copy == 1, "the track goes on from the copy once it is in");
-        hx_destroy(h);
-    }
-
-    /* ...a note still sounding at the swap, its echoes waiting for its end
-     * (their note-offs go out then): the echoes the copy holds as notes are
-     * struck from its record, so its end sends no offs for them */
-    for (int at = 0; at < 2; at++) {
-        hx_t *h = hx_create(NULL);
-        seq8_instance_t *I = (seq8_instance_t *)h->inst;
-        song_t *s = &I->song;
-        HX_NO_LEAD(h);
-        hx_set_param(h, "bpm", "120");
-        clip_t *c = &I->tracks[1].clips[0];
-        c->note_count = 0;
-        clip_insert_note(c, 4 * 24, 10 * 24, 64, 100);   /* steps 4..14 */
-        clip_build_steps_from_notes(c);
-        c->pfx_params.repeat_times = 2; c->pfx_params.delay_level = 100; c->pfx_params.delay_time_idx = 10;
-        c->pfx_params.fb_note = 5;                      /* (the echoes another pitch: 69, 74) */
-        song_note(h, 7, 2, 0, 40);
-        link1(h, 0, 1, 0); hx_set_param(h, "song_len", "0 16");
-        link1(h, 16, 1, 0); hx_set_param(h, "song_len", "16 16");
-        link1(h, 32, 7, 2);
-        play(h, 36, g_a, &g_an);
-        hx_clear_capture(h);
-        g_seen = 0; g_bn = 0;
-        song_play_from(h, 0);
-        const uint32_t when = ST(at ? 8 : 5) + 5;      /* the note sounding; its echoes queued (or one sounded) */
-        while (song_now(h) < when) { hx_render(h, 1); drain(g_b, &g_bn, song_now(h) ? song_now(h) - 1 : 0); }
-        hx_set_param(h, "song_combine", "0 16");
-        while (I->playing && song_now(h) < ST(36)) { hx_render(h, 1); drain(g_b, &g_bn, song_now(h) ? song_now(h) - 1 : 0); }
-        hx_set_param(h, "transport", "stop");
-        for (int i = 0; i < 64; i++) hx_render(h, 1);
-        char m[96];
-        snprintf(m, sizeof m, "combined at step %d, its note sounding, echoes waiting", at ? 8 : 5);
-        HX_ASSERT(s->job_err == SONG_JOB_OK && s->sr_n == 2, m);
-        HX_ASSERT(!cmp_onoff(1), m);
+        for (int k = 0; k < 64; k++) hx_render(h, 1);
+        HX_ASSERT(combine(h, 0, 32) == SONG_JOB_OK && s->sr_n == n0 - 1, "stopped, it combines");
         hx_destroy(h);
     }
 
@@ -495,8 +479,8 @@ int main(void) {
         hx_destroy(h);
     }
 
-    /* ======= 9. one clip's effects throughout: still baked (not kept live); echoes
-     * queued at the swap go (they are notes now); the same Program not sent again ======= */
+    /* ======= 9. one clip's effects throughout: still baked (not kept live),
+     * playing as before, its Program sent once ======= */
     {
         hx_t *h = hx_create(NULL);
         seq8_instance_t *I = (seq8_instance_t *)h->inst;
@@ -509,40 +493,14 @@ int main(void) {
         c->program = 7;
         song_note(h, 7, 2, 0, 40);
         link1(h, 0, 3, 0); link1(h, 24, 3, 0); link1(h, 48, 7, 2);
-        play(h, 48, g_a, &g_an);
-        hx_clear_capture(h);
-        g_seen = 0; g_bn = 0;
-        song_play_from(h, 0);
-        while (song_now(h) < ST(2) + 3) { hx_render(h, 1); drain(g_b, &g_bn, song_now(h) ? song_now(h) - 1 : 0); }
-        hx_set_param(h, "song_combine", "0 24");
-        /* at the swap: the echoes queued before it are gone from the track's
-         * queue (they are the copy's notes now; a doubled strike of a sounding
-         * pitch never reaches the wire, so only the queue shows it) */
-        int echo_before = 0, echo_after = -1;
-        while (I->playing && song_now(h) < ST(48)) {
-            int qd = 0;
-            for (int q = 0; q < I->tracks[3].pfx.event_count; q++) qd += (I->tracks[3].pfx.events[q].flags & PFX_EV_ECHO) != 0;
-            const int was = s->sr_n;
-            hx_render(h, 1);
-            drain(g_b, &g_bn, song_now(h) ? song_now(h) - 1 : 0);
-            if (echo_after < 0 && was != s->sr_n) {
-                echo_before = qd;
-                echo_after = 0;
-                for (int q = 0; q < I->tracks[3].pfx.event_count; q++) echo_after += (I->tracks[3].pfx.events[q].flags & PFX_EV_ECHO) != 0;
-            }
-        }
-        HX_ASSERT(echo_before > 0, "setup: echoes were queued when the swap came");
-        HX_ASSERT(echo_after == 0, "the echoes queued at the swap went (the copy's notes play them)");
-        int pcs = 0;
-        for (int i = 0; i < hx_stub_event_count(); i++) {
-            const hx_midi_event *e = hx_stub_event(i);
-            if (e->kind != HX_PARAM_SET && (e->bytes[1] & 0xF0) == 0xC0) pcs++;
-        }
-        hx_set_param(h, "transport", "stop");
-        for (int i = 0; i < 64; i++) hx_render(h, 1);
-        HX_ASSERT(s->sr_n == 2 && s->job_err == SONG_JOB_OK, "combined while its echoes were queued");
-        HX_ASSERT(!cmp_onoff(1), "not an echo doubled across the swap");
-        HX_ASSERT(pcs == 1, "the same Program sent again at the swap");
+        play_pcs(h, 48, g_a, &g_an);
+        const int pcs0 = g_pcs;
+        HX_ASSERT(combine(h, 0, 24) == SONG_JOB_OK && s->sr_n == 2, "combined");
+        play_pcs(h, 48, g_b, &g_bn);
+        HX_ASSERT(!cmp_onoff(1), "one clip's echoes throughout: as before");
+        /* (live, the second region's launch sends the same Program again;
+         * the one region sends it once, at its start) */
+        { char m[80]; snprintf(m, sizeof m, "its Program sent at the region's start (%d; %d before)", g_pcs, pcs0); HX_ASSERT(pcs0 == 2 && g_pcs == 1, m); }
         const song_rg_t *r = ent(I, 3, 0);
         HX_ASSERT(r && !I->tracks[3].clips[CLIP_HID0 + r->row].pfx_params.repeat_times && I->tracks[3].clips[CLIP_HID0 + r->row].program == 7,
                   "one clip's effects throughout: baked all the same, its Program kept");
@@ -697,6 +655,6 @@ int main(void) {
     }
 
     printf("PASS: song combine (two linked regions and a gap, baked, note for note; unique + linked held in reverse, "
-           "the anchor's color; a drum track; while playing; made longer; refusals and their reasons; SONG FULL at 62 and Combine then; save / load; one clip's effects, queued echoes, its Program; a coarse step; an emptied drum clip)\n");
+           "the anchor's color; a drum track; only stopped; made longer; refusals and their reasons; SONG FULL at 62 and Combine then; save / load; one clip's effects, its Program; a coarse step; an emptied drum clip)\n");
     return 0;
 }

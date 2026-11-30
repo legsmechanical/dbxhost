@@ -3,9 +3,8 @@
  * values), one play mode a seed (Loop (Pitch), Vintage, Warp, REMIX, Free),
  * placed as two to four regions (lengths on the beat, some offset, gaps
  * between some, some made unique), a melodic region beside them. The song
- * plays, two of its regions are combined (either order), it plays again —
- * stopped, or (every other seed) combined while it plays — and the Audio
- * track's output must be frame for frame what it was.
+ * plays, two of its regions are combined (either order), it plays again,
+ * and the Audio track's output must be frame for frame what it was.
  *
  * The suite runs Vintage, Warp and REMIX. Loop (Pitch) and Free (AUFZ_ALL=1)
  * fail about one seed in four, and not because of Combine: made unique
@@ -82,7 +81,7 @@ int main(int argc, char **argv) {
     snprintf(pth, sizeof pth, "%s/proj/dAVEBOx", g_root); mkdir(pth, 0775);
     snprintf(pth, sizeof pth, "%s/src/ramp.wav", g_root); write_ramp(pth, 6.0, 1);
     snprintf(pth, sizeof pth, "%s/src/ramp8.wav", g_root); write_ramp(pth, 6.0, 8);
-    int fails = 0, refused = 0, tried = 0, playing = 0;
+    int fails = 0, refused = 0, tried = 0;
     au_warp_manual = 1;                                 /* Warp by hand, one service a block: repeatable */
     for (int seed = s0; seed <= s1; seed++) {
         rs = (uint32_t)seed * 2654435761u;
@@ -133,17 +132,14 @@ int main(int argc, char **argv) {
         if (i == j) j = (i + 1) % nsr;
         char v[32];
         snprintf(v, sizeof v, "%u %u", I->song.sr[i].start, I->song.sr[j].start);
-        const int live = seed & 1;
-        const int cat = live ? (int)rnd((uint32_t)nb) : -1;
-        dn += snprintf(desc + dn, sizeof desc - dn, " | combine %s%s", v, live ? " while playing" : "");
+        dn += snprintf(desc + dn, sizeof desc - dn, " | combine %s", v);
         take(h, F, nb, -1, NULL, NULL);
         long heard = 0;
         for (int x = 0; x < nb * 128; x++) heard += F[x] != 0;
         HX_ASSERT(heard > nb * 128 / 8, "control: the Audio track is heard");
         g_heard += heard;
         const uint32_t seq = I->song.job_seq;
-        if (live) take(h, G, nb, cat, "song_combine", v);
-        else { hx_set_param(h, "song_combine", v); wait_jobs(h); }
+        hx_set_param(h, "song_combine", v);
         wait_jobs(h);
         const int err = I->song.job_err;
         tried++;
@@ -151,15 +147,14 @@ int main(int argc, char **argv) {
             if (err == SONG_JOB_PARTS || err == SONG_JOB_UFULL) { refused++; hx_destroy(h); continue; }
             fails++; printf("  seed %d: answered %d (%u answers) —%s\n", seed, err, I->song.job_seq - seq, desc); hx_destroy(h); continue;
         }
-        if (!live) take(h, G, nb, -1, NULL, NULL);
-        else playing++;
+        take(h, G, nb, -1, NULL, NULL);
         int d = -1;
         for (int x = 0; x < nb * 128 && d < 0; x++) if (F[x] != G[x]) d = x;
         if (d >= 0) { fails++; printf("  seed %d: frame %d (step %.2f) is %d, %d before —%s\n", seed, d, d / 5512.5, G[d], F[d], desc); }
         hx_destroy(h);
     }
-    printf("  audio combine fuzz %d..%d: %d failed of %d, %d refused (parts / SONG FULL), %d combined while playing, %ld frames heard\n", s0, s1, fails, tried, refused, playing, g_heard);
+    printf("  audio combine fuzz %d..%d: %d failed of %d, %d refused (parts / SONG FULL), %ld frames heard\n", s0, s1, fails, tried, refused, g_heard);
     HX_ASSERT(fails == 0, "audio combine fuzz: every song sounds the same combined");
-    printf("PASS: song combine audio fuzz (seeds %d..%d: %s, stopped and while playing)\n", s0, s1, getenv("AUFZ_ALL") ? "every play mode" : "Vintage, Warp, REMIX");
+    printf("PASS: song combine audio fuzz (seeds %d..%d: %s)\n", s0, s1, getenv("AUFZ_ALL") ? "every play mode" : "Vintage, Warp, REMIX");
     return 0;
 }

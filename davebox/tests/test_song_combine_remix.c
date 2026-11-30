@@ -6,8 +6,7 @@
  * on the 16 steps; REMIX T1 REVERSE 9 (sources moved, some chops reversed).
  * Two linked regions and the song plays; they are combined; it plays again:
  * the Slicer's audio, frame for frame, as before. The Session clip keeps
- * its REMIX and its notes. Combined while it plays (the copy's remix built
- * beside the live one, which is put back): frame for frame too. */
+ * its REMIX and its notes. */
 #include "harness.h"
 #include "song_test_util.h"
 #include <sys/stat.h>
@@ -155,43 +154,6 @@ int main(void) {
     HX_ASSERT(first < 0, "the combined region sounds as the remix did, frame for frame");
     hx_destroy(h);
 
-    /* combined while the Slicer plays its REMIX: the copy's remix is built
-     * from the same clip on the same thread, and the live remix (its notes,
-     * the setting it latched) is put back — so it plays on untouched until
-     * the swap, and the copy from there: frame for frame */
-    for (int at = 0; at < 2; at++) {
-        h = song();
-        I = (seq8_instance_t *)h->inst;
-        take(h, F);
-        const int blk = at ? 1500 : 300;                /* in the first region; in the second */
-        take_at(h, G, blk);
-        wait_jobs(h);
-        HX_ASSERT(I->song.job_err == SONG_JOB_OK && I->song.sr_n == 2, "combined while playing");
-        first = -1;
-        for (int x = 0; x < NB * 128 && first < 0; x++) if (F[x] != G[x]) first = x;
-        if (first >= 0) printf("    combined at block %d: first difference at frame %d (block %d): before %d, combined %d\n",
-                               blk, first, first / 128, F[first], G[first]);
-        HX_ASSERT(first < 0, "combined while its REMIX plays: frame for frame");
-        hx_destroy(h);
-    }
-    /* combined while ANOTHER clip's REMIX plays (slot 1, its own setting, in
-     * a region before the span): the build of slot 0's remix must leave the
-     * live one as it was — the region playing sounds on as before */
-    g_lead = 1; g_comb = "16 32";
-    {
-        h = song();
-        I = (seq8_instance_t *)h->inst;
-        take(h, F);
-        take_at(h, G, 300);
-        wait_jobs(h);
-        HX_ASSERT(I->song.job_err == SONG_JOB_OK && I->song.sr_n == 3, "combined while another clip plays");
-        first = -1;
-        for (int x = 0; x < NB * 128 && first < 0; x++) if (F[x] != G[x]) first = x;
-        if (first >= 0) printf("    another clip playing: first difference at frame %d (block %d): before %d, combined %d\n",
-                               first, first / 128, F[first], G[first]);
-        HX_ASSERT(first < 0, "combined while another clip's REMIX plays: it plays on untouched, frame for frame");
-        hx_destroy(h);
-    }
-    printf("PASS: song combine remix (a Slicer's REMIX written into the combined copy: as it sounded, its Session clip untouched; combined while it plays, and while another clip's REMIX plays)\n");
+    printf("PASS: song combine remix (a Slicer's REMIX written into the combined copy: as it sounded, its Session clip untouched)\n");
     return 0;
 }

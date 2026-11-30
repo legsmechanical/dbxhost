@@ -6,7 +6,6 @@
  * REMIX, Free:
  *   - combined, the song is frame for frame what it was (a unique region, a
  *     gap, a linked region of another sample);
- *   - combined while the song plays over it: frame for frame, no restart;
  *   - made longer it repeats its span (its parts and its silence);
  *   - split, each half plays as before, and made longer repeats only itself;
  *   - it saves and loads (its parts' rows with it);
@@ -347,16 +346,10 @@ int main(void) {
             HX_ASSERT(!I->song.prows[4], "the parts' rows outlived the song");
             hx_destroy(h);
         }
-        /* ---- combined while the song plays over it: frame for frame ---- */
-        for (int at = 0; at < 2; at++) {
+        /* ---- the combined region deleted: its parts' rows go (no composite names them) ---- */
+        {
             hx_t *h = song();
-            take(h, F, NB, -1, NULL, NULL, NULL);
-            take(h, G, NB, at ? (int)(30 * STEP_F / 128) : (int)(6 * STEP_F / 128), "song_combine", "0 24", NULL);
-            wait_jobs(h);
-            const int d = diff_at(F, G, 0, NB * 128);
-            snprintf(m, sizeof m, "%s combined while playing (step %d): frame %d is %d, %d before", MNAME[g_mode], at ? 30 : 6,
-                     d, d >= 0 ? G[d] : 0, d >= 0 ? F[d] : 0);
-            HX_ASSERT(d < 0, m);
+            HX_ASSERT(combine(h, 0, 24) == SONG_JOB_OK, "combined");
             /* the combined region deleted: its parts' rows go (no composite names them) */
             {
                 seq8_instance_t *I = (seq8_instance_t *)h->inst;
@@ -480,6 +473,6 @@ int main(void) {
         hx_destroy(h);
     }
     printf("PASS: song combine on an Audio track: a composite of its regions, frame for frame in every play mode "
-           "(stopped, while playing, made longer, split, save / load, deleted; the rows its copies take, at the cap; at the cap on the Audio track itself; 16 parts a track, not song-wide)\n");
+           "(made longer, split, save / load, deleted; the rows its copies take, at the cap; at the cap on the Audio track itself; 16 parts a track, not song-wide)\n");
     return 0;
 }

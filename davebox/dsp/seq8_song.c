@@ -3123,9 +3123,10 @@ static void song_uq_assign(seq8_instance_t *inst, int k, uint8_t mask, const int
  * notes — BAKED. A linked region is walked from its Session clip, read and
  * never written; a unique one from its row. Each track's copy is Flatten's
  * range form (seq8_flatten.c), a song job of its own built into rows held
- * for it while the song plays on as it was; then one swap puts the region in
- * on every track at once, or — any copy refused, or the range changed
- * meanwhile — lets every row go and changes nothing. */
+ * for it; then one swap puts the region in on every track at once, or — any
+ * copy refused, the range changed meanwhile, or the transport started — lets
+ * every row go and changes nothing. Only with the transport stopped (Josh,
+ * 2026-11-30): the UI takes no input while it runs. */
 
 /* A clip as the bake reads it, folded into h: its notes, steps, play
  * effects, Program, its drum lanes, its cc lanes' and pressure's points (an
@@ -3275,6 +3276,9 @@ static void song_combine(seq8_instance_t *inst, uint32_t pa, uint32_t pb) {
     const int ka = song_sr_at(s, pa), kb = song_sr_at(s, pb);
     if (ka < 0 || kb < 0 || ka == kb) { song_refuse(s, SONG_JOB_MOVED); return; }
     if (s->uq.op) { song_refuse(s, SONG_JOB_QUEUE); return; }
+    /* only with the transport stopped (Josh, 2026-11-30): the UI offers it so;
+     * a request that arrives while it runs is refused */
+    if (inst->playing || s->run == SONG_RUNNING) { song_refuse(s, SONG_JOB_PLAYING); return; }
     const int k0 = ka < kb ? ka : kb, k1 = ka < kb ? kb : ka;
     const uint32_t a = s->sr[k0].start, b = s->sr[k1].start + s->sr[k1].len;
     uint8_t mask = 0;
@@ -3431,92 +3435,6 @@ static void song_combine(seq8_instance_t *inst, uint32_t pa, uint32_t pb) {
     song_uq_close(inst);
 }
 
-/* Track t, on the combined region at the playhead, goes on from its copy on
- * this very tick: what is sounding finishes its gate, and the echoes its
- * old regions still had queued go — they are notes of the copy now, and
- * would sound twice. Its program is not sent again when it is the same. */
-static void song_comb_relaunch(seq8_instance_t *inst, int t) {
-    song_t *s = &inst->song;
-    seq8_track_t *tr = &inst->tracks[t];
-    const uint32_t pos = song_pos(inst);
-    const int i = song_rg_at(s, t, pos);
-    if (i < 0 || SONG_RG_LINKED(&s->rg[t][i])) return;
-    const song_rg_t *r = &s->rg[t][i];
-    const int c = CLIP_HID0 + r->row;
-    const uint32_t el = (pos - r->start + r->off) * (uint32_t)TICKS_PER_STEP + inst->master_tick_in_step;
-    clip_t *nc = &tr->clips[c];
-    const clip_t *oc = &tr->clips[tr->active_clip];
-    const int16_t p = nc->program, bm = nc->bank_msb, bl = nc->bank_lsb;
-    const int same = oc->program == p && oc->bank_msb == bm && oc->bank_lsb == bl;
-    song_carry_hand_off(inst, tr);
-    {
-        /* each echo still to sound goes, and its note-off with it: one that
-         * waits for its note's end is struck from that note's record (it
-         * would be queued when the note ends), one already queued — at the
-         * strike, or at its note's end — goes from the queue (the latest of
-         * its pitch: a later echo ends later) */
-        play_fx_t *fx = &tr->pfx;
-        uint8_t drop[128] = { 0 };
-        int k = 0;
-        for (int q = 0; q < fx->event_count; q++) {
-            const pfx_event_t *ev = &fx->events[q];
-            if (!(ev->flags & PFX_EV_ECHO)) { fx->events[k++] = *ev; continue; }
-            if ((ev->msg[0] & 0xF0) != 0x90 || !ev->msg[2]) continue;
-            const uint8_t p = ev->msg[1] & 0x7F;
-            int struck = 0;
-            for (int n = 0; n < 128 && !struck; n++) {
-                pfx_active_t *an = &fx->active_notes[n];
-                if (!an->active) continue;
-                for (int i = 0; i < an->stored_repeat_count && !struck; i++) {
-                    if (an->reps[i].fire_at != ev->fire_at) continue;
-                    for (int j = 0; j < an->reps[i].qn && !struck; j++)
-                        if (an->reps[i].qpitch[j] == p && ((an->reps[i].waits >> j) & 1u)) {
-                            an->reps[i].waits &= (uint8_t)~(1u << j);
-                            struck = 1;
-                        }
-                }
-            }
-            if (!struck && drop[p] < 255) drop[p]++;
-        }
-        fx->event_count = k;
-        for (int q = fx->event_count - 1; q >= 0; q--) {
-            const pfx_event_t *ev = &fx->events[q];
-            const int off = (ev->msg[0] & 0xF0) == 0x80 || ((ev->msg[0] & 0xF0) == 0x90 && !ev->msg[2]);
-            if (!off || (ev->flags & (PFX_EV_OWN | PFX_EV_HELD | PFX_EV_KEEP)) || !drop[ev->msg[1] & 0x7F]) continue;
-            drop[ev->msg[1] & 0x7F]--;
-            memmove(&fx->events[q], &fx->events[q + 1], (size_t)(fx->event_count - q - 1) * sizeof fx->events[0]);
-            fx->event_count--;
-        }
-    }
-    if (tr->pad_mode == PAD_MODE_DRUM && tr->drum_clips[tr->active_clip]) {
-        /* a drum lane's echoes: its queued note-ons (its note-offs stay, and
-         * what a swing parked) */
-        const drum_clip_t *odc = tr->drum_clips[tr->active_clip];
-        for (int l = 0; l < DRUM_LANES; l++) {
-            if (!dl_owned(odc, l)) continue;
-            drum_pfx_t *px = &tr->drum_lane_pfx[l];
-            int k = 0;
-            for (int q = 0; q < px->event_count; q++) {
-                const pfx_event_t *ev = &px->events[q];
-                if ((ev->msg[0] & 0xF0) == 0x90 && ev->msg[2] && !(ev->flags & PFX_EV_BYPASS_SWING)) continue;
-                px->events[k++] = *ev;
-            }
-            px->event_count = k;
-        }
-    }
-    if (same) nc->program = nc->bank_msb = nc->bank_lsb = -1;   /* nothing to send: it is already there */
-    track_launch_at(inst, t, c, el);
-    nc->program = p; nc->bank_msb = bm; nc->bank_lsb = bl;
-    s->cur[t] = (uint8_t)i;
-    s->cur_row[t] = r->row;
-    s->cur_lnk[t] = 0;
-    s->cur_start[t] = r->start;
-    s->lnk_on &= (uint8_t)~(1u << t);
-    s->replace &= (uint8_t)~(1u << t);
-    s->done &= (uint8_t)~(1u << t);
-    s->stop_mask &= (uint8_t)~(1u << t);
-}
-
 /* The Combine's swap (its copies all built): the regions in the range out,
  * the one region in, on every track at once. SONG_JOB_OK, or why not —
  * nothing changed then. */
@@ -3526,6 +3444,9 @@ static int song_comb_apply(seq8_instance_t *inst) {
     const uint32_t a = q->start, b = q->start + q->len;
     uint64_t old[SONG_TRACKS] = { 0 };
     if (!q->csig || song_comb_sig(inst, a, b) != q->csig) return SONG_JOB_MOVED;
+    /* the transport started while the copies were built (a clock or a start
+     * from outside): nothing changes under it — the Combine is refused */
+    if (inst->playing || s->run == SONG_RUNNING) return SONG_JOB_PLAYING;
     /* each track's edges a linked clip carried straight on across (the
      * copy was walked so: its passes from the chain's launch): kept on the
      * combined region, so it goes on across them unlaunched, as it did */
@@ -3613,29 +3534,9 @@ static int song_comb_apply(seq8_instance_t *inst) {
         song_rg_insert(s, t, &r);
     }
     song_parts_sync(inst);                           /* (the old rows a composite names stay) */
-    if (s->run == SONG_RUNNING && !s->enter) {
-        const uint32_t pos = song_pos(inst);
-        if (pos >= a && pos < b)
-            for (int t = 0; t < SONG_TRACKS; t++) {
-                if (!((q->want >> t) & 1u) || ((s->off >> t) & 1u)) continue;
-                /* an Audio track: the part under the playhead holds what it was
-                 * playing, so its sample carries on (song_uq_relaunch) */
-                if (inst->tracks[t].pad_mode == PAD_MODE_AUDIO) song_uq_relaunch(inst, t, 1);
-                else song_comb_relaunch(inst, t);
-            }
-    }
-    /* the rows the old regions played go, once nothing plays them. A track
-     * past the span's last region, in a gap, still holds that region's row
-     * as its clip while what it played rings on (carried): let go of the
-     * clip, not of what rings — the combined region rang it so too */
-    for (int t = 0; t < SONG_TRACKS; t++) {
-        seq8_track_t *tr = &inst->tracks[t];
-        if (!tr->clip_playing && tr->active_clip >= CLIP_HID0 && ((old[t] >> (tr->active_clip - CLIP_HID0)) & 1u)) {
-            tr->active_clip = 0;
-            tr->will_relaunch = 0;
-        }
+    /* the rows the old regions played go (the transport is stopped: nothing plays them) */
+    for (int t = 0; t < SONG_TRACKS; t++)
         for (int x = 0; x < SONG_ROWS; x++) if ((old[t] >> x) & 1u) song_row_release(inst, t, x);
-    }
     return SONG_JOB_OK;
 }
 

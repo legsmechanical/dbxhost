@@ -15,10 +15,8 @@
  * FUZZAT=1 adds pad pressure, FUZZNOREST=1 cc targets with no resting value.
  * FUZZDRUM=1: track 2 a drum track (lanes of their own geometry, Iter,
  * ratchet, gate, velocity; the second clip some of the first's notes on other
- * lanes; FUZZDRUM=2 also other notes on some of the first's lanes). FUZZMID=1: the song played from a step past its start (a region's,
- * or inside one), combined while it plays at a random tick from there;
- * FUZZMID=2 the same from step 0. Each is a unit of the suite of its own
- * (test_song_combine_fuzz_drum.c, _mid.c, _mid0.c). */
+ * lanes; FUZZDRUM=2 also other notes on some of the first's lanes): a unit
+ * of the suite of its own (test_song_combine_fuzz_drum.c). */
 #include "unroll_fuzz.h"
 #ifndef FUZZ_AT                            /* the suite's other two runs set these (test_song_combine_fuzz_at.c, _norest.c) */
 #define FUZZ_AT 0
@@ -29,13 +27,10 @@
 #ifndef FUZZ_DRUM
 #define FUZZ_DRUM 0
 #endif
-#ifndef FUZZ_MID
-#define FUZZ_MID 0
-#endif
 
 static long g_total, g_jitter, g_edge, g_loaded;
 
-static int g_fx, g_at, g_norest, g_drum, g_mid;
+static int g_fx, g_at, g_norest, g_drum;
 /* note-ons AND note-offs (pitch, tick), exact. FUZZFX: an echo is timed in
  * samples, a note in ticks, so one landing within a tick of its tick (on or
  * off) is counted, not failed. */
@@ -87,32 +82,6 @@ static void wait_jobs(hx_t *h) {
     seq8_instance_t *I = (seq8_instance_t *)h->inst;
     for (int k = 0; k < 60000 && (I->song.fl.busy || I->song.ur.busy || I->song.job_head != I->song.job_tail); k++) hx_render(h, 1);
 }
-/* FUZZMID: the song from step `from` (not 0), and — comb set — combined
- * while it plays, at tick `at`; as fplay otherwise */
-static void fplay_mid(hx_t *h, uint32_t from, uint32_t end, ev_t *out, int *n, uint32_t at, const char *comb) {
-    seq8_instance_t *I = (seq8_instance_t *)h->inst;
-    hx_clear_capture(h);
-    g_seen = 0; *n = 0;
-    char v[16];
-    snprintf(v, sizeof v, "%u", from);
-    hx_set_param(h, "song_play", v);
-    int guard = 4000000, sent = !comb;
-    /* (the clock counts from the play's start: the song's step `from` is its 0) */
-    while (I->playing && song_now(h) < ST(end - from) && guard-- > 0) {
-        if (!sent && song_now(h) + ST(from) >= at) { hx_set_param(h, "song_combine", comb); sent = 1; }
-        hx_render(h, 1);
-        drain(out, n, song_now(h) ? song_now(h) - 1 : 0);
-        if (hx_stub_event_count() > 4096) { hx_clear_capture(h); g_seen = 0; }
-    }
-    hx_set_param(h, "transport", "stop");
-    for (int i = 0; i < 64; i++) hx_render(h, 1);
-    for (int t = 0; t < NUM_TRACKS; t++) {
-        I->tracks[t].pfx.event_count = 0;
-        for (int l = 0; l < DRUM_LANES; l++) I->tracks[t].drum_lane_pfx[l].event_count = 0;
-        memset(I->tracks[t].pfx.pitch_refcount, 0, sizeof I->tracks[t].pfx.pitch_refcount);
-    }
-}
-
 static int fuzz(int s0, int s1, int verbose) {
     static const int TPS[] = { 12, 24, 48, 96 };
     int fails = 0, refused = 0;
@@ -269,11 +238,7 @@ static int fuzz(int s0, int s1, int verbose) {
         { char v[32]; snprintf(v, sizeof v, "%d 7 1", end); hx_set_param(h, "song_link", v); hx_set_param(h, "song_link_done", ""); }
         const int nsr = I->song.sr_n - 1;
         if (nsr < 2) { hx_destroy(h); continue; }
-        /* FUZZMID: from a step past the song's start (a region's, or inside one) */
-        uint32_t from = g_mid ? (rnd(2) ? I->song.sr[rnd((uint32_t)nsr)].start : 1 + rnd((uint32_t)end - 1)) : 0;
-        if (g_mid == 2) from = 0;                   /* (FUZZMID=2: from the start, combined while it plays) */
-        if (g_mid) fplay_mid(h, from, (uint32_t)end, g_a, &g_an, 0, NULL);
-        else fplay(h, (uint32_t)end, g_a, &g_an);
+        fplay(h, (uint32_t)end, g_a, &g_an);
         int ons = 0;
         for (int i = 0; i < g_an; i++) ons += g_a[i].kind == 0 || g_a[i].kind == 3;
         g_total += ons;
@@ -296,13 +261,7 @@ static int fuzz(int s0, int s1, int verbose) {
         snprintf(v, sizeof v, "%u %u", I->song.sr[i].start, I->song.sr[j].start);
         dn += snprintf(desc + dn, sizeof desc - dn, " | combine %s", v);
         const uint32_t seq = I->song.job_seq;
-        /* FUZZMID: combined while it plays, somewhere from `from` on (the B
-         * play is that play; compared after) */
-        const uint32_t cat = g_mid ? ST(from) + rnd(ST((uint32_t)end - from)) : 0;
-        if (g_mid) {
-            dn += snprintf(desc + dn, sizeof desc - dn, " | from %u, combined at tick %u", from, cat);
-            fplay_mid(h, from, (uint32_t)end, g_b, &g_bn, cat, v);
-        } else hx_set_param(h, "song_combine", v);
+        hx_set_param(h, "song_combine", v);
         wait_jobs(h);
         const int err = I->song.job_err;
         int bad = I->song.job_seq != seq + 1;
@@ -325,14 +284,14 @@ static int fuzz(int s0, int s1, int verbose) {
             for (int t = 0; t < NUM_TRACKS; t++) { I->tracks[t].pfx.event_count = 0; memset(I->tracks[t].pfx.pitch_refcount, 0, 128); }
         }
         if (!bad) {
-            if (!g_mid) fplay(h, (uint32_t)end, g_b, &g_bn);
+            fplay(h, (uint32_t)end, g_b, &g_bn);
             bad = cmp_live(0) != 0;
             for (int cc = 21; cc <= 22 && !bad; cc++) bad = cmp_cc((uint8_t)cc, ST(end), 0) != 0;
             if (!bad) bad = cmp_cc(255, ST(end), 0) != 0;   /* pad pressure */
             if (g_ev_lost) { bad = 1; printf("  seed %d: %ld events past the capture list\n", seed, g_ev_lost); g_ev_lost = 0; }
             /* saved and loaded, the combined song plays the same (how each
              * written-in note is struck is saved with it) */
-            if (!bad && !g_mid && (seed & 3) == 0) {
+            if (!bad && (seed & 3) == 0) {
                 /* saved and loaded, the combined region's copies come back
                  * note for note, each struck as it was (pad[1], the note's
                  * fifth field) — so it plays as it did. (Its play is not
@@ -447,10 +406,9 @@ int main(int argc, char **argv) {
     g_at = getenv("FUZZAT") ? atoi(getenv("FUZZAT")) : FUZZ_AT;
     g_norest = getenv("FUZZNOREST") ? atoi(getenv("FUZZNOREST")) : FUZZ_NOREST;
     g_drum = getenv("FUZZDRUM") ? atoi(getenv("FUZZDRUM")) : FUZZ_DRUM;
-    g_mid = getenv("FUZZMID") ? atoi(getenv("FUZZMID")) : FUZZ_MID;
     const int fails = fuzz(s0, s1, 1);
     HX_ASSERT(fails == 0, "combine fuzz: every song sounds the same combined");
-    printf("PASS: song combine fuzz (seeds %d..%d%s%s%s%s)\n", s0, s1, g_at ? ", pad pressure" : "", g_norest ? ", no resting values" : "",
-           g_drum ? ", a drum track" : "", g_mid == 1 ? ", from a step past the start, combined while it plays" : g_mid ? ", combined while it plays" : "");
+    printf("PASS: song combine fuzz (seeds %d..%d%s%s%s)\n", s0, s1, g_at ? ", pad pressure" : "", g_norest ? ", no resting values" : "",
+           g_drum ? ", a drum track" : "");
     return 0;
 }

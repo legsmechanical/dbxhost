@@ -8,7 +8,8 @@
  * held region itself resizes at once, as before, and never combines; a newer
  * press takes over from a pending second step; under the Combine menu a step
  * does nothing; the second held before the anchor; the anchor's color; the
- * engine's refusals said. */
+ * engine's refusals said. Only with the transport stopped; while it runs,
+ * every input waits under COMBINING, gone at its answer, refusal or abandon. */
 import { rig, bootSong, step, assert, finish, JOG, JOG_TURN } from './_song_rig.mjs';
 
 async function main() {
@@ -22,6 +23,7 @@ const digest = (lenSteps, o) => {
 };
 const ANSWERED = /^song_(link|link_row|len|clr|ins|rm|unique|split|paste|color|combine)$/;
 const refuse = [], waiting = [];
+let holdCombine = false;                             /* a Combine's answer held back (its copies still being built) */
 const answer = () => { const err = waiting.shift(); seq++; digest(96, { err }); };
 {
     const base = globalThis.host_module_set_param;
@@ -29,6 +31,7 @@ const answer = () => { const err = waiting.shift(); seq++; digest(96, { err }); 
         base(k, v);
         if (!ANSWERED.test(k)) return;
         waiting.push(refuse.length ? refuse.shift() : 0);
+        if (holdCombine && k === 'song_combine') return;
         answer();
     };
 }
@@ -87,6 +90,8 @@ step('⭐⭐ click: song_combine for the two regions; the mirror shows one baked
     assert(srText() === '0+96b', 'mirror ' + srText());
     const w = S.song.sr[0];
     assert(w.flags === 3 && w.tracks === 7 && w.slot.every((x) => x === -1) && w.color === 0, JSON.stringify(w));
+    assert(popup() === 'COMBINING', 'until its answer: ' + popup());
+    tick(8);
     assert(popup() === 'COMBINED|C1', popup());
     assert(!S.songHeld, 'the hold outlived the click');
     stepUp(4); stepUp(0);
@@ -246,6 +251,91 @@ step('⭐⭐ a refusal says why: CAN NOT COMBINE and the reason; the song read a
         assert(srText() === '0+32 64+32', 'the refused Combine stayed on screen: ' + srText());
         reset();
     }
+});
+
+step('⭐⭐ while the transport runs, no Combine: the second step resizes at once, as before, and no menu comes', () => {
+    S.playing = true;
+    stepDown(0); stepDown(4);
+    assert(JSON.stringify(keys()) === JSON.stringify(['song_len=0 64']), 'playing: the second step did not resize at once: ' + JSON.stringify(take()));
+    tick(HOLD);
+    assert(headerText() !== 'S1 + S2' && !(S.songHeld && S.songHeld.b), 'playing: the Combine menu came: ' + headerText());
+    stepUp(4); stepUp(0);
+    assert(!keys().length, 'a release wrote');
+    S.playing = false;
+    reset();
+    /* the menu up, and the transport starts: it goes, and nothing combines */
+    stepDown(0); stepDown(4); tick(HOLD);
+    assert(headerText() === 'S1 + S2', 'setup: the Combine menu ' + headerText());
+    S.playing = true; tick();
+    assert(headerText() !== 'S1 + S2', 'the menu outlived the start: ' + headerText());
+    click();
+    stepUp(4); stepUp(0);
+    assert(!keys().some((k) => /^song_(combine|len)/.test(k)), 'combined or resized once it started');
+    S.playing = false;
+    reset();
+});
+
+const PLAY = 85, KNOB1 = 71, DELETE = 119, COPY = 60;
+const startHeld = () => {
+    holdCombine = true;
+    stepDown(0); stepDown(4); tick(HOLD); click();
+    assert(JSON.stringify(keys()) === JSON.stringify(['song_combine=0 64']), 'setup: the Combine sent');
+    tick(8);
+};
+step('⭐⭐ while it runs: COMBINING the whole time, and every input waits — then it is over and they go again', () => {
+    startHeld();
+    for (let i = 0; i < 5; i++) { assert(popup() === 'COMBINING', 'not COMBINING while it runs: ' + popup()); tick(20); }
+    /* every kind of input: a step, a pad, Play, a knob, the jog, Delete + a step, Copy */
+    stepUp(4); stepUp(0);                                /* (releases of what was held go through) */
+    const before = srText();
+    stepDown(8); stepUp(8);
+    note(68, 100); note(68, 0);
+    cc(PLAY, 127); cc(PLAY, 0);
+    cc(KNOB1, 1); cc(JOG_TURN, 1);
+    click();
+    cc(DELETE, 127); stepDown(2); stepUp(2); cc(DELETE, 0);
+    cc(COPY, 127); cc(COPY, 0);
+    tick(4);
+    assert(!keys().length, 'an input while it ran wrote: ' + JSON.stringify(take()));
+    assert(srText() === before && !S.songHeld, 'an input while it ran changed the song: ' + srText());
+    assert(popup() === 'COMBINING', popup());
+    holdCombine = false; answer(); tick(8);
+    assert(popup() === 'COMBINED|C1', 'finished: ' + popup());
+    tick(60);
+    assert(popup() !== 'COMBINING', 'the card came back');
+    stepDown(0);
+    assert(S.songHeld && S.songHeld.btn === 0, 'input after it: a step press is not taken');
+    stepUp(0);
+    reset();
+});
+
+step('⭐⭐ a refused Combine: the card goes, the reason said, input back', () => {
+    refuse.push(18);
+    startHeld();
+    assert(popup() === 'COMBINING', popup());
+    holdCombine = false; answer(); tick(8);
+    assert(popup() === 'CAN NOT COMBINE|TRANSPORT RUNNING', 'refused: ' + popup());
+    stepUp(4); stepUp(0);
+    settle();
+    assert(srText() === '0+32 64+32', 'the refused Combine stayed on screen: ' + srText());
+    stepDown(0); stepDown(2);
+    assert(JSON.stringify(keys()) === JSON.stringify(['song_len=0 48']), 'input after the refusal does nothing');
+    stepUp(2); stepUp(0);
+    reset();
+});
+
+step('⭐⭐ an abandoned Combine (never answered): the card goes, said, input back', () => {
+    startHeld();
+    stepUp(4); stepUp(0);
+    tick(400);                                            /* (well past the wait for an answer) */
+    assert(!song.songCombining(), 'still combining after the wait gave up');
+    assert(popup() === 'CAN NOT COMBINE|NO ANSWER' || popup() === '', 'abandoned: ' + popup());
+    waiting.length = 0; holdCombine = false;
+    settle();
+    stepDown(0); stepDown(2);
+    assert(JSON.stringify(keys()) === JSON.stringify(['song_len=0 48']), 'input after it was abandoned does nothing');
+    stepUp(2); stepUp(0);
+    reset();
 });
 
 finish('test_song_combine');
