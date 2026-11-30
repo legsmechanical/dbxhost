@@ -5,7 +5,8 @@
 #define UNROLL_FUZZ_H
 #include "song_test_util.h"
 #define ST(n) ((uint32_t)(n) * TICKS_PER_STEP)
-typedef struct { uint32_t tick; uint8_t kind, a, b; } ev_t;
+typedef struct { uint32_t tick; uint8_t kind, a, b; uint32_t blk; } ev_t;   /* blk: the audio block it went out in, from the play's start */
+static uint32_t g_blk;
 #define EV_MAX 65536
 static ev_t g_a[EV_MAX], g_b[EV_MAX];
 static int g_an, g_bn, g_seen;
@@ -26,10 +27,10 @@ static void drain(ev_t *out, int *n, uint32_t tick) {
         if (e->kind == HX_PARAM_SET) continue;
         const uint8_t st = e->bytes[1] & 0xF0;
         if (*n >= EV_MAX) { g_ev_lost++; continue; }
-        if (st == 0x90 && e->bytes[3] > 0) out[(*n)++] = (ev_t){ tick, 0, e->bytes[2], e->bytes[3] };
-        else if (st == 0xB0) out[(*n)++] = (ev_t){ tick, 1, e->bytes[2], e->bytes[3] };
-        else if (st == 0xD0) out[(*n)++] = (ev_t){ tick, 2, e->bytes[2], 0 };   /* channel pressure: kind 2, value in a */
-        else if (st == 0x80 || st == 0x90) out[(*n)++] = (ev_t){ tick, 3, e->bytes[2], 0 };   /* note-off: kind 3 */
+        if (st == 0x90 && e->bytes[3] > 0) out[(*n)++] = (ev_t){ tick, 0, e->bytes[2], e->bytes[3], g_blk };
+        else if (st == 0xB0) out[(*n)++] = (ev_t){ tick, 1, e->bytes[2], e->bytes[3], g_blk };
+        else if (st == 0xD0) out[(*n)++] = (ev_t){ tick, 2, e->bytes[2], 0, g_blk };   /* channel pressure: kind 2, value in a */
+        else if (st == 0x80 || st == 0x90) out[(*n)++] = (ev_t){ tick, 3, e->bytes[2], 0, g_blk };   /* note-off: kind 3 */
     }
 }
 static void play(hx_t *h, uint32_t end, ev_t *out, int *n) {
@@ -38,8 +39,10 @@ static void play(hx_t *h, uint32_t end, ev_t *out, int *n) {
     g_seen = 0; *n = 0;
     song_play_from(h, 0);
     int guard = 4000000;
+    g_blk = 0;
     while (inst->playing && song_now(h) < ST(end) && guard-- > 0) {
         hx_render(h, 1);
+        g_blk++;
         drain(out, n, song_now(h) ? song_now(h) - 1 : 0);
         /* the stub's capture holds 8192 events: drained, it starts again (a
          * long song's lanes would fill it, and every event after went unseen) */

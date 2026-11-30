@@ -30,14 +30,27 @@
 #ifndef FUZZ_FX
 #define FUZZ_FX 0
 #endif
+#ifndef FUZZ_RECOMB
+#define FUZZ_RECOMB 0
+#endif
 
 static long g_total, g_jitter, g_edge, g_loaded;
-static int g_fail[512], g_failn;
+static int g_fail[512], g_failn, g_recomb;
+static long g_recombined;
 
 static int g_fx, g_at, g_norest, g_drum;
 /* note-ons AND note-offs (pitch, tick), exact. FUZZFX: an echo is timed in
- * samples, a note in ticks, so one landing within a tick of its tick (on or
- * off) is counted, not failed. */
+ * samples, a note in ticks, so the two plays may put one event on
+ * neighbouring ticks — only that is forgiven (tie()): the same event (pitch,
+ * on or off, velocity), its ticks one apart, and where it went out in the two
+ * plays less than a tick's samples apart, but for the block it goes out in
+ * (128 frames): the one rounding a tick-stored copy of a sample-timed event
+ * makes. */
+static int tie(const ev_t *x, const ev_t *y) {
+    const double spt = 44100.0 * 60.0 / (120.0 * 96.0);   /* samples a tick (the fuzz plays at 120) */
+    const double ds = ((double)x->blk - (double)y->blk) * 128.0;
+    return (ds < 0 ? -ds : ds) < spt + 128.0;
+}
 static int cmp_live(int verbose) {
     static ev_t A[EV_MAX], B[EV_MAX]; int an = 0, bn = 0, bad = 0;
     for (int i = 0; i < g_an; i++) if (g_a[i].kind == 0 || g_a[i].kind == 3) A[an++] = g_a[i];
@@ -56,7 +69,7 @@ static int cmp_live(int verbose) {
         if (g_fx && !getenv("FUZZNOTIE")) {   /* (FUZZNOTIE: no tie forgiven, to count what it forgives) */
             int k = -1;
             for (int q = y0; q < yn && Y[q].tick <= x->tick + 1 && k < 0; q++)
-                if (Y[q].kind < 8 && Y[q].a == x->a && Y[q].kind == x->kind && (x->kind || Y[q].b == x->b) && Y[q].tick + 1 >= x->tick) k = q;
+                if (Y[q].kind < 8 && Y[q].a == x->a && Y[q].kind == x->kind && (x->kind || Y[q].b == x->b) && Y[q].tick + 1 >= x->tick && tie(x, &Y[q])) k = q;
             if (k >= 0) {
                 Y[k].kind |= 8;
                 g_jitter++;
@@ -293,6 +306,24 @@ static int fuzz(int s0, int s1, int verbose) {
             for (int cc = 21; cc <= 22 && !bad; cc++) bad = cmp_cc((uint8_t)cc, ST(end), 0) != 0;
             if (!bad) bad = cmp_cc(255, ST(end), 0) != 0;   /* pad pressure */
             if (g_ev_lost) { bad = 1; printf("  seed %d: %ld events past the capture list\n", seed, g_ev_lost); g_ev_lost = 0; }
+            /* FUZZRECOMB: the combined region combined again with the
+             * region after it — its tail (the echoes it rings on past its
+             * end) now inside the new span — and it still plays the same */
+            if (!bad && g_recomb) {
+                const int lo = i < j ? i : j;
+                if (lo + 1 < I->song.sr_n - 1) {
+                    char w[32];
+                    snprintf(w, sizeof w, "%u %u", I->song.sr[lo].start, I->song.sr[lo + 1].start);
+                    const uint32_t q = I->song.job_seq;
+                    hx_set_param(h, "song_combine", w);
+                    wait_jobs(h);
+                    if (I->song.job_seq == q + 1 && I->song.job_err == SONG_JOB_OK) {
+                        fplay(h, (uint32_t)end, g_b, &g_bn);
+                        bad = cmp_live(0) != 0;
+                        g_recombined++;
+                    }
+                }
+            }
             /* saved and loaded, the combined song plays the same (how each
              * written-in note is struck is saved with it) */
             if (!bad && (seed & 3) == 0) {
@@ -411,6 +442,7 @@ int main(int argc, char **argv) {
     g_at = getenv("FUZZAT") ? atoi(getenv("FUZZAT")) : FUZZ_AT;
     g_norest = getenv("FUZZNOREST") ? atoi(getenv("FUZZNOREST")) : FUZZ_NOREST;
     g_drum = getenv("FUZZDRUM") ? atoi(getenv("FUZZDRUM")) : FUZZ_DRUM;
+    g_recomb = getenv("FUZZRECOMB") ? atoi(getenv("FUZZRECOMB")) : FUZZ_RECOMB;
 #ifdef FUZZ_FX_KNOWN
     /* FX (test_song_combine_fuzz_fx*.c): the songs that still differ are
      * named, KNOWN-OPEN, and must be exactly these — one fixed or one more
@@ -432,7 +464,7 @@ int main(int argc, char **argv) {
         for (int i = 0; i < g_failn; i++) in |= known[k] == g_fail[i];
         if (!in && known[k] >= s0 && known[k] <= s1) { printf("  seed %d: sounds the same now — take it off the known-open list\n", known[k]); odd++; }
     }
-    printf("  KNOWN-OPEN (fx %d): %d of %d seeds differ at a span's edge, as listed\n", g_fx, fails, s1 - s0 + 1);
+    printf("  KNOWN-OPEN (fx %d%s): %d of %d seeds differ at a span's edge, as listed (%ld combined again)\n", g_fx, g_recomb ? ", combined again" : "", fails, s1 - s0 + 1, g_recombined);
     HX_ASSERT(odd == 0, "combine fuzz (effects): the songs that differ are exactly the known-open ones");
     printf("PASS: song combine fuzz, effects %d (seeds %d..%d, %d known open)\n", g_fx, s0, s1, fails);
     return 0;
