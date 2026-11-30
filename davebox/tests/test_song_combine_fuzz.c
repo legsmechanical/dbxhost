@@ -21,42 +21,81 @@
 #define FUZZ_NOREST 0
 #endif
 
-static long g_total, g_restrike, g_jitter, g_edge;
+static long g_total, g_jitter, g_offtick, g_reattack, g_edge;
 static int g_fx, g_at, g_norest;
+/* note-ons AND note-offs (pitch, tick), exact — but for two timings within a
+ * tick, counted, not failed:
+ *   - a note-off: playback sends it a gate's samples after its note-on went
+ *     out, and a note-on goes out at the start of the block its tick falls in
+ *     (pfx_active_t.on_time), so two notes ending on one tick can be sent a
+ *     tick apart (seen: a copy's notes of one strike, written to end on one
+ *     tick, ending on two — their note-ons in different places in their
+ *     blocks). Where a pitch's note-off goes then is not the copy's to say.
+ *   - FUZZFX: an echo is timed in samples, a note in ticks (on or off). */
+/* Is pitch p sounding just before tick t in the sorted on/off list e? */
 static int sounding(const ev_t *e, int n, uint8_t p, uint32_t t) {
     int c = 0;
-    for (int i = 0; i < n && e[i].tick <= t; i++) {
+    for (int i = 0; i < n && e[i].tick < t; i++) {
         if (e[i].a != p) continue;
-        if (e[i].kind == 0 && e[i].tick < t) c++;
-        else if (e[i].kind == 3 && e[i].tick < t && c > 0) c--;
+        if ((e[i].kind & 7) == 0) c++;
+        else if ((e[i].kind & 7) == 3 && c > 0) c--;
     }
     return c > 0;
 }
-/* note-ons exact; a note-on only in the combined play of a pitch the live
- * play had sounding then (live, a sounding pitch is not struck again; a note
- * written in is its own) is counted, as Flatten's fuzz counts it */
+/* A re-attack — a pitch's note-off and note-on on one tick — in X and not
+ * in Y, where Y has the pitch sounding through that tick: taken out of X
+ * (marked), counted. The copy holds one note per stretch a pitch sounds;
+ * where two of the clip's notes held one pitch at once (two keys across the
+ * span's end, or one key struck twice on a tick), live a later strike
+ * re-attacks it or not by which note it is keyed to, and the copy cannot
+ * say. The pitch sounds over the same time in both; only whether its attack
+ * repeats there differs. */
+static void reattacks(ev_t *X, int xn, const ev_t *Y, int yn) {
+    for (int i = 0; i < xn; i++) {
+        if (X[i].kind != 0) continue;
+        const uint32_t t = X[i].tick;
+        const uint8_t p = X[i].a;
+        int xo = 0, xf = 0, yo = 0, yf = 0;
+        for (int q = 0; q < xn; q++) if (X[q].tick == t && X[q].a == p) { xo += X[q].kind == 0; xf += X[q].kind == 3; }
+        for (int q = 0; q < yn; q++) if (Y[q].tick == t && Y[q].a == p) { yo += (Y[q].kind & 7) == 0; yf += (Y[q].kind & 7) == 3; }
+        if (xo <= yo || xf <= yf || !sounding(Y, yn, p, t) || !sounding(Y, yn, p, t + 1)) continue;
+        /* one pair over: this on, and an off on its tick */
+        for (int q = 0; q < xn; q++)
+            if (X[q].tick == t && X[q].a == p && X[q].kind == 3) { X[q].kind |= 8; X[i].kind |= 8; g_reattack++; break; }
+    }
+}
 static int cmp_live(int verbose) {
     static ev_t A[EV_MAX], B[EV_MAX]; int an = 0, bn = 0, bad = 0;
-    for (int i = 0; i < g_an; i++) if (!g_a[i].kind) A[an++] = g_a[i];
-    for (int i = 0; i < g_bn; i++) if (!g_b[i].kind) B[bn++] = g_b[i];
+    for (int i = 0; i < g_an; i++) if (g_a[i].kind == 0 || g_a[i].kind == 3) A[an++] = g_a[i];
+    for (int i = 0; i < g_bn; i++) if (g_b[i].kind == 0 || g_b[i].kind == 3) B[bn++] = g_b[i];
     qsort(A, an, sizeof *A, evcmp); qsort(B, bn, sizeof *B, evcmp);
+    reattacks(A, an, B, bn);
+    reattacks(B, bn, A, an);
     int i = 0, j = 0;
-    while (i < an || j < bn) {
-        int c = i >= an ? 1 : j >= bn ? -1 : evcmp(&A[i], &B[j]);
+    for (;;) {
+        while (i < an && (A[i].kind & 8)) i++;             /* (accounted for) */
+        while (j < bn && (B[j].kind & 8)) j++;
+        if (i >= an && j >= bn) break;
+        const int c = i >= an ? 1 : j >= bn ? -1 : evcmp(&A[i], &B[j]);
         if (c == 0) { i++; j++; continue; }
-        if (c > 0 && sounding(g_a, g_an, B[j].a, B[j].tick)) { g_restrike++; j++; continue; }
-        if (g_fx && c > 0) {
+        /* the one a tick from the other's: a note-off (or FUZZFX, an echo) */
+        ev_t *x = c > 0 ? &B[j] : &A[i], *Y = c > 0 ? A : B;
+        const int yn = c > 0 ? an : bn, y0 = c > 0 ? i : j;
+        if (g_fx || x->kind == 3) {
             int k = -1;
-            for (int q = i; q < an && A[q].tick <= B[j].tick + 1; q++)
-                if (A[q].a == B[j].a && A[q].b == B[j].b && A[q].tick + 1 >= B[j].tick && !A[q].kind) { k = q; break; }
-            if (k >= 0) { A[k].kind = 9; g_jitter++; j++; continue; }
+            for (int q = y0; q < yn && Y[q].tick <= x->tick + 1 && k < 0; q++)
+                if (Y[q].kind < 8 && Y[q].a == x->a && Y[q].kind == x->kind && (x->kind || Y[q].b == x->b) && Y[q].tick + 1 >= x->tick) k = q;
+            if (k >= 0) {
+                Y[k].kind |= 8;
+                if (x->kind == 3 && !g_fx) g_offtick++; else g_jitter++;
+                if (c > 0) j++; else i++;
+                continue;
+            }
         }
-        if (c < 0 && A[i].kind == 9) { i++; continue; }
         bad++;
-        if (verbose && bad <= 30) {
-            if (c < 0) printf("    only before: pitch %u v%u @%u (step %u+%u)\n", A[i].a, A[i].b, A[i].tick, A[i].tick / 24, A[i].tick % 24);
-            else       printf("    only combined: pitch %u v%u @%u (step %u+%u)\n", B[j].a, B[j].b, B[j].tick, B[j].tick / 24, B[j].tick % 24);
-        }
+        if (verbose && bad <= 30)
+            printf("    only %s: %s %u v%u @%u (step %u+%u)\n", c < 0 ? "before" : "combined", x->kind ? "off" : "on",
+                   x->a, x->b, x->tick, x->tick / 24, x->tick % 24);
         if (c < 0) i++; else j++;
     }
     return bad;
@@ -183,7 +222,7 @@ static int fuzz(int s0, int s1, int verbose) {
         if (nsr < 2) { hx_destroy(h); continue; }
         fplay(h, (uint32_t)end, g_a, &g_an);
         int ons = 0;
-        for (int i = 0; i < g_an; i++) ons += !g_a[i].kind;
+        for (int i = 0; i < g_an; i++) ons += g_a[i].kind == 0 || g_a[i].kind == 3;
         g_total += ons;
         int i = (int)rnd((uint32_t)nsr), j = (int)rnd((uint32_t)nsr);
         if (i == j) j = (i + 1) % nsr;
@@ -281,8 +320,8 @@ static int fuzz(int s0, int s1, int verbose) {
         }
         hx_destroy(h);
     }
-    printf("  combine fuzz %d..%d (fx %d): %d failed, %d refused (too many notes), %ld with a linked chain across an edge, %ld note-ons compared, %ld re-strikes of a sounding pitch, %ld echoes a tick off\n",
-           s0, s1, g_fx, fails, refused, g_edge, g_total, g_restrike, g_jitter);
+    printf("  combine fuzz %d..%d (fx %d): %d failed, %d refused (too many notes), %ld with a linked chain across an edge, %ld note-ons and -offs compared, %ld note-offs a tick off, %ld re-attacks of a sounding pitch, %ld echoes a tick off\n",
+           s0, s1, g_fx, fails, refused, g_edge, g_total, g_offtick, g_reattack, g_jitter);
     return fails;
 }
 
