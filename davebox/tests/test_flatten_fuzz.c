@@ -232,10 +232,13 @@ static int fuzz(int s0, int s1, int verbose) {
 int main(int argc, char **argv) {
     const int s0 = argc > 1 ? atoi(argv[1]) : 1, s1 = argc > 2 ? atoi(argv[2]) : 150;
     g_cc_unsent_ok = 1;
-    g_fx = getenv("FLFX") ? atoi(getenv("FLFX")) : 0;
+#ifndef FLATTEN_FX
+#define FLATTEN_FX 0
+#endif
+    g_fx = getenv("FLFX") ? atoi(getenv("FLFX")) : FLATTEN_FX;
     if (getenv("FLWIN")) sscanf(getenv("FLWIN"), "%u,%u", &g_w0, &g_w1);
     const int fails = fuzz(s0, s1, 1);
     HX_ASSERT(fails == 0, "flatten fuzz: every song sounds the same flattened");
-    printf("PASS: flatten fuzz (seeds %d..%d)\n", s0, s1);
+    printf("PASS: flatten fuzz (seeds %d..%d%s)\n", s0, s1, g_fx == 3 ? ", echoes and arpeggios" : g_fx == 1 ? ", echoes" : g_fx == 2 ? ", arpeggios" : "");
     return 0;
 }

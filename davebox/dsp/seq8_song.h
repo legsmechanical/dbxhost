@@ -232,6 +232,7 @@ typedef struct {
     uint8_t  hph, hq;
     int8_t   hp;
     uint8_t  alc;                          /* pressure: the clip the last launch put on (0xFF none) */
+    uint8_t  rec;                          /* the unit's effects played by the recorder (seq8_record.c) */
 } song_flat_t;
 
 /* A unique edit (seq8_song.c, "unique regions"): Make unique, Split, a

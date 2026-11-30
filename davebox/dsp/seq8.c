@@ -851,6 +851,13 @@ typedef struct {
  * ordinary note (keyed on its own pitch). Saved as the note's fifth field. */
 #define FL_PAD_KEY 0x80
 #define FL_PAD_OWN 0x40
+/* ...and an echo the copy's span still had to sound past its end, stored past
+ * its length: its TAIL (seq8_record.c song_tail_out), a strike of its own */
+#define FL_PAD_TAIL 0x60
+/* ...and an echo sounding across its end: how long past it it still sounds
+ * (stored at the end, its gate the rest): handed to the queue as an echo's
+ * own pending note-off, which a Retrig after cuts */
+#define FL_PAD_TOFF 0x70
 
 /* Note index by section (long regions). A clip's notes are listed per section
  * of SEQ_NB_STEPS steps, so a tick checks only the notes that could play in
@@ -2047,6 +2054,12 @@ typedef struct {
     uint8_t  note_gen_n;              /* ...and the pitches that strike made, as they sound (its NOTE FX in them): read once */
     uint8_t  note_gen[MAX_GEN_NOTES];
     uint8_t  in_tick;                 /* inside render's per-tick loop: a Move note-off sent now is heard */
+    /* THE RECORDER (seq8_record.c): a song job playing a scratch copy of
+     * track rec_t through the real engine, faster than real time. While
+     * rec_on, that track's slot holds the copy and what it sends is captured
+     * (rec_emit), never sent. rec_tag: the key of the strike sending now. */
+    uint8_t  rec_on, rec_t;
+    uint16_t rec_tag;
     int      in_queue_drain;          /* set inside pfx_q_fire/drum_pfx_q_fire so re-entered pfx_send/drum_pfx_send skip the swing block (preserving arp/looper/merge hooks but preventing re-queue) */
     lead_ev_t lead_q[LEAD_RING];      /* THE LEAD: what is held LEAD_BLOCKS (lead_hold) */
     lead_pa_t lead_pa[LEAD_PA_RING];  /* the held parameter writes' words */
@@ -4271,6 +4284,7 @@ static int mute_is_audio(const seq8_instance_t *inst, int t) {
 }
 /* The note paths' gate: muted, and muted the MIDI way. */
 static int note_mute(seq8_instance_t *inst, int t) {
+    if (inst->rec_on) return 0;                  /* the recorder hears every note (a mute stays live) */
     if (inst->cv[t].run) return 1;               /* converting a clip a block: never heard half converted */
     return effective_mute(inst, t) && !mute_is_audio(inst, t);
 }
@@ -5434,7 +5448,10 @@ static void pa_ring_push(seq8_instance_t *inst, uint16_t target, uint16_t val);
 
 /* Route a MIDI message directly to the track's output bus, bypassing all
  * pfx_send hooks (ARP, looper, merge, swing). Used for already-deferred events. */
+static void rec_emit(play_fx_t *fx, uint8_t status, uint8_t d1, uint8_t d2);
 static void pfx_emit(play_fx_t *fx, uint8_t status, uint8_t d1, uint8_t d2) {
+    /* the recorder's copy: captured, never sent (seq8_record.c) */
+    if (g_inst && g_inst->rec_on && fx == &g_inst->tracks[g_inst->rec_t].pfx) { rec_emit(fx, status, d1, d2); return; }
     if (!g_host) return;
     /* Conductor track emits NO MIDI. This is the single hardware-send choke
      * point (all three routes flow through here, reached both from pfx_send and
@@ -6833,8 +6850,10 @@ static void pfx_note_on(seq8_instance_t *inst, seq8_track_t *tr,
          * from inside a drain, which would re-enter it */
         if (sounds <= now && !inst->in_queue_drain && !arp_takes) pfx_q_fire(fx, now);
     }
+    inst->rec_tag = nsk ? (uint16_t)(0x100 | (orig_note & 0x7F)) : 0;   /* (the recorder: struck by its key) */
     for (i = 0; i < gc; i++)
         pfx_send(fx, on_s, gen[i], (uint8_t)v);
+    inst->rec_tag = 0;
     /* held back by swing or a groove slot? Its own parked note-on — the one
      * just queued, at now + the park — not another note's of the pitch */
     if (gc > 0 && g_inst && !inst->emit_bypass_swing && !inst->in_queue_drain
@@ -11790,6 +11809,7 @@ static void clip_send_program(seq8_track_t *tr, const clip_t *cl) {
 #include "seq8_song.c"
 #include "seq8_unroll.c"
 #include "seq8_flatten.c"
+#include "seq8_record.c"
 static void reset_all_loop_cycles(seq8_instance_t *inst);
 
 #include "seq8_set_param.c"

@@ -24,6 +24,7 @@ fixed positions. There are no extern declarations between them and **none compil
 | `seq8_set_param.c` | 1248 | `sp_ctx_t` + the dispatcher shell; branch bodies live in `dsp/setparam/` |
 | `seq8_render.c` | 1146 | `render_block` (audio-callback driver) + master-clock seam helpers |
 | `seq8_param_auto.c` | ~330 | per-parameter automation: store ops, evaluation, its own project file |
+| `seq8_record.c` | ~650 | the recorder: a scratch copy of a track played by the real engine (`track_play_tick`) to write a Combine / Flatten span's echoes and arpeggios in |
 
 ⚠ `seq8_param_auto.h` is the one **header** in this family: the instance struct embeds the
 automation pool, so the types must be visible before it while the functions need the instance

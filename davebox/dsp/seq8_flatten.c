@@ -271,6 +271,17 @@ static int fl_wi_note(song_unroll_t *u, const clip_t *src, clip_t *dst, int64_t 
 
 static int fl_launches(const seq8_instance_t *inst, int i);
 static int fl_region_setup(seq8_instance_t *inst, int i, int notes);
+/* the recorder (seq8_record.c) */
+#ifndef REC_BUDGET
+#define REC_BUDGET 1536                /* ticks the recorder plays per audio block */
+#endif
+static int  rec_needed(seq8_instance_t *inst);
+static void rec_begin(seq8_instance_t *inst, int row);
+static int  rec_run(seq8_instance_t *inst, int budget);
+static int  rec_write(clip_t *d);
+static uint32_t rec_count(void);
+static int  rec_failed(void);
+static uint32_t rec_tend(void);
 
 /* ---- echoes and arpeggios, in time order ---------------------------------- */
 
@@ -1362,7 +1373,12 @@ static void fl_unit_settings(seq8_instance_t *inst, int k, int walked) {
         int16_t pb[3];
         (void)fl_agree(inst, f->t, pb);
         dst = &tr->clips[c];
-        if (f->wi || walked) clip_pfx_params_init(&dst->pfx_params);   /* every region's effects are in the notes */
+        if (f->wi || walked) {
+            clip_pfx_params_init(&dst->pfx_params);   /* every region's effects are in the notes */
+            /* ...but DELAY's Retrig: a note of it drops the echoes still
+             * queued from before it, as its first region's did */
+            dst->pfx_params.delay_retrig = c0->pfx_params.delay_retrig;
+        }
         else dst->pfx_params = c0->pfx_params;    /* the same on every region: live, as it was */
         dst->program = pb[0]; dst->bank_msb = pb[1]; dst->bank_lsb = pb[2];
         clip_copy_cond_fields(dst, c0);
@@ -1583,14 +1599,25 @@ static int song_flatten_run(seq8_instance_t *inst, const song_job_t *j) {
     case FL_SORT: {
         if (!fl_sort_step(f, fl_udst(inst, f->dst_row))) return 0;
         f->ri = 0; f->rin = 0; f->made = 0; fl_evlost = 0;
+        f->rec = !f->drum && rec_needed(inst);   /* (no echo, no arpeggio: the walk's copy is exact) */
+        if (f->rec) rec_begin(inst, f->dst_row);
         f->phase = FL_FXC;
         return 0;
     }
     case FL_FXC: {
+        if (f->rec) {                             /* played once, by the recorder; the notes it made */
+            if (!rec_run(inst, REC_BUDGET)) return 0;
+            if (rec_failed()) { fl_abandon(inst, SONG_JOB_NOTES); return 1; }
+            f->made = rec_count();
+        } else
         if (!fl_walk(inst, fl_udst(inst, f->dst_row), NULL)) return 0;
         if (fl_evlost) { fl_abandon(inst, SONG_JOB_NOTES); return 1; }   /* more echoes in flight than the walk holds */
         {
-            const uint32_t need = f->len_out < CLIP_CAP_MAX ? f->len_out + 1u : f->len_out;
+            uint32_t need = f->len_out < CLIP_CAP_MAX ? f->len_out + 1u : f->len_out;
+            if (f->rec) {                         /* (and its tail past the end: song_tail_out) */
+                const uint32_t tn = (rec_tend() + f->tps_out - 1u) / f->tps_out + 1u;
+                if (tn > need) need = tn;
+            }
             const uint32_t by_len = (need + SEQ_STEPS - 1) / SEQ_STEPS * SEQ_STEPS;
             const uint32_t by_notes = (f->made + MAX_NOTES_PER_CLIP - 1) / MAX_NOTES_PER_CLIP * SEQ_STEPS;
             f->fcap = by_len > by_notes ? by_len : by_notes;
@@ -1612,6 +1639,9 @@ static int song_flatten_run(seq8_instance_t *inst, const song_job_t *j) {
     }
     case FL_FXW: {
         clip_t *D = fl_udst(inst, f->fx_row);
+        if (f->rec) {
+            if (!rec_write(D)) return 0;
+        } else
         if (!fl_walk(inst, fl_udst(inst, f->dst_row), D)) return 0;
         clip_build_steps_from_notes(D);
         inst->note_epoch_t[f->t]++;

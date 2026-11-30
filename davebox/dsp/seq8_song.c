@@ -1504,6 +1504,19 @@ static void song_set_passes(seq8_track_t *tr, int c, uint32_t el, uint32_t e0) {
     }
 }
 
+/* Track t crossing on by itself, at pos, out of the region it plays: a
+ * written-in copy ending there hands its tail on (song_tail_out). */
+static void song_tail_out(seq8_instance_t *inst, int t, const clip_t *cl);
+static void song_tail_at_end(seq8_instance_t *inst, int t, uint32_t pos) {
+    const song_t *s = &inst->song;
+    const seq8_track_t *tr = &inst->tracks[t];
+    const int c = s->cur[t];
+    if (c == SONG_RG_NONE || c >= s->rg_n[t] || !tr->clip_playing) return;
+    const song_rg_t *r = &s->rg[t][c];
+    if (SONG_RG_LINKED(r) || s->cur_lnk[t] || song_rg_end(r) != pos || tr->active_clip != CLIP_HID0 + r->row) return;
+    song_tail_out(inst, t, &tr->clips[tr->active_clip]);
+}
+
 /* Track t to what the song holds at pos, from this tick. ring_over: the song
  * got here by itself, so what is sounding finishes its gate. */
 static void song_place_track(seq8_instance_t *inst, int t, uint32_t pos, int ring_over) {
@@ -1514,6 +1527,7 @@ static void song_place_track(seq8_instance_t *inst, int t, uint32_t pos, int rin
         clip_clear_suppress(&tr->clips[tr->active_clip]);
         memset(tr->drum_last_rec_step, 0xFF, sizeof(tr->drum_last_rec_step));
     }
+    if (ring_over) song_tail_at_end(inst, t, pos);
     song_carry_hand_off(inst, tr);
     if (!ring_over) song_carry_silence(inst, tr);
     /* an Audio track crossing into a part of the same audio (a split's
@@ -2441,6 +2455,7 @@ static void song_edge_go_on(seq8_instance_t *inst, int t, int i) {
     const song_rg_t *r = &s->rg[t][i];
     uint32_t el, e0;
     int c;
+    song_tail_at_end(inst, t, r->start);
     if (SONG_RG_LINKED(r)) { song_chain_pos(inst, t, i, &el, &e0); c = SONG_RG_SLOT(r); }
     else { c = CLIP_HID0 + r->row; el = e0 = r->off * (uint32_t)TICKS_PER_STEP; }
     clip_t *nc = &tr->clips[c];

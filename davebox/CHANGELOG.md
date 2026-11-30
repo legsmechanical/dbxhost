@@ -57,6 +57,10 @@ the section into a versioned heading at release time.
   clips?" as the Move does, and a Move instrument another track already plays is refused.
 
 ### Fixed
+- **Combine and Flatten with MIDI DELAY or SEQ ARP**: the regions' echoes and arpeggios are now
+  written in as they played — the player itself plays the span to write them, so where an echo
+  falls against a note, what Retrig drops and where an arpeggio steps all come out as before. Echoes
+  still ringing at a combined region's end ring on into what follows it, as they did.
 - Drums: two lanes playing the same note no longer leave one of them hanging. A hit on one used
   to end the other's note-off bookkeeping, so that note never got its note-off (a stuck note on
   a synth, and a stray note-off at the next play).

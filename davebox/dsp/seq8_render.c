@@ -436,6 +436,670 @@ static inline int track_play_order(const seq8_instance_t *inst, int i) {
     return (i <= c) ? i - 1 : i;
 }
 
+/* One master tick of track t's playback, before any track advances: its
+ * gate countdown, ratchet sub-hits, a queued launch, automation, the notes
+ * due, the input engines, SEQ ARP and pad pressure. Also run, on a scratch
+ * copy of a track, by the song's recorder (seq8_record.c: inst->rec_on). */
+static void track_play_tick(seq8_instance_t *inst, int t) {
+    seq8_track_t *tr = &inst->tracks[t];
+    clip_t *cl = &tr->clips[tr->active_clip];
+
+    /* Safety net: snap playhead into window before emission. Catches
+     * any OOB write that slips past per-handler clamps so out-of-window
+     * notes can never fire. Logs once per snap event as a breadcrumb. */
+    if (tr->clip_playing) {
+        if (tr->pad_mode == PAD_MODE_DRUM && tr->drum_clips[tr->active_clip]) {
+            int _dl;
+            for (_dl = 0; _dl < DRUM_LANES; _dl++) {
+                const clip_t *_dlc = &dl_r(tr->drum_clips[tr->active_clip], _dl)->clip;
+                drum_lane_t *_dlc_w = dl_rt(tr->drum_clips[tr->active_clip], _dl);
+                uint16_t _dle = (uint16_t)(_dlc->loop_start + _dlc->length);
+                if (tr->drum_current_step[_dl] < _dlc->loop_start
+                        || tr->drum_current_step[_dl] >= _dle) {
+#if SEQ8_DEBUG_PROBES
+                    char _msg[160];
+                    snprintf(_msg, sizeof(_msg),
+                        "WINDOW SNAP: t%d lane%d playhead %u -> %u (window [%u,%u))",
+                        t, _dl, (unsigned)tr->drum_current_step[_dl],
+                        (unsigned)_dlc->loop_start,
+                        (unsigned)_dlc->loop_start, (unsigned)_dle);
+                    seq8_ilog(inst, _msg);
+#endif
+                    tr->drum_current_step[_dl] = initial_clip_step(_dlc->loop_start, _dlc->length, _dlc->playback_dir);
+                    if (_dlc_w) _dlc_w->clip.pp_dir_state = initial_pp_dir(_dlc->playback_dir);   /* unowned: already +1 */
+                }
+            }
+        } else {
+            uint16_t _le = (uint16_t)(cl->loop_start + cl->length);
+            if (tr->current_step < cl->loop_start || tr->current_step >= _le) {
+#if SEQ8_DEBUG_PROBES
+                char _msg[160];
+                snprintf(_msg, sizeof(_msg),
+                    "WINDOW SNAP: t%d melodic playhead %u -> %u (window [%u,%u))",
+                    t, (unsigned)tr->current_step,
+                    (unsigned)cl->loop_start,
+                    (unsigned)cl->loop_start, (unsigned)_le);
+                seq8_ilog(inst, _msg);
+#endif
+                tr->current_step = initial_clip_step(cl->loop_start, cl->length, cl->playback_dir);
+                cl->pp_dir_state = initial_pp_dir(cl->playback_dir);
+            }
+        }
+    }
+
+    /* Gate countdown: decrement each play_pending slot; fire note-off at 0.
+     * Runs before note-on so a gate expiring at step boundary doesn't double-fire. */
+    {
+        int pp;
+        for (pp = 0; pp < (int)tr->play_pending_count; ) {
+            if (tr->play_pending[pp].ticks_remaining > 0)
+                tr->play_pending[pp].ticks_remaining--;
+            if (tr->play_pending[pp].ticks_remaining == 0) {
+                if (tr->pad_mode == PAD_MODE_DRUM && tr->play_pending[pp].lane_idx != 0xFF)
+                    drum_pfx_note_off(inst, tr, &tr->drum_lane_pfx[tr->play_pending[pp].lane_idx], tr->play_pending[pp].pitch);
+                else
+                    pfx_note_off(inst, tr, tr->play_pending[pp].pitch);
+                tr->play_pending[pp] = tr->play_pending[tr->play_pending_count - 1];
+                tr->play_pending_count--;
+            } else {
+                pp++;
+            }
+        }
+        tr->note_active = (tr->play_pending_count > 0) ? 1 : 0;
+    }
+    if (tr->carry_count) song_carry_tick(inst, tr);
+
+    /* v=34 Ratchet sub-hit fire: any ratchet_pending slot whose
+     * ticks_until_fire reaches 0 fires its note-on now and is moved
+     * into play_pending for its own gate countdown. Same-pitch
+     * play_pending entries are silenced first to avoid stuck voices
+     * when the previous sub-hit's gate hasn't elapsed yet. Runs
+     * after the gate countdown above so a clean note-off at the
+     * sub-hit boundary fires before the next sub-hit's note-on. */
+    {
+        int rp;
+        for (rp = 0; rp < (int)tr->ratchet_pending_count; ) {
+            if (tr->ratchet_pending[rp].ticks_until_fire > 0)
+                tr->ratchet_pending[rp].ticks_until_fire--;
+            if (tr->ratchet_pending[rp].ticks_until_fire == 0) {
+                uint8_t  _rp_pitch = tr->ratchet_pending[rp].pitch;
+                uint8_t  _rp_vel   = tr->ratchet_pending[rp].vel;
+                uint16_t _rp_gate  = tr->ratchet_pending[rp].gate;
+                uint8_t  _rp_lane  = tr->ratchet_pending[rp].lane_idx;
+                /* Silence any same-pitch play_pending entry first (a drum
+                 * lane's: its own — another lane may play the same note) */
+                int _pp2;
+                for (_pp2 = 0; _pp2 < (int)tr->play_pending_count; _pp2++) {
+                    if (tr->play_pending[_pp2].pitch == _rp_pitch && tr->play_pending[_pp2].lane_idx == _rp_lane) {
+                        if (_rp_lane != 0xFF)
+                            drum_pfx_note_off(inst, tr, &tr->drum_lane_pfx[_rp_lane], _rp_pitch);
+                        else
+                            pfx_note_off(inst, tr, _rp_pitch);
+                        tr->play_pending[_pp2] = tr->play_pending[tr->play_pending_count - 1];
+                        tr->play_pending_count--;
+                        break;
+                    }
+                }
+                /* Fire note-on (melodic/drum split by lane_idx). Under a
+                 * table groove the sub-hit waits as long as the step's
+                 * first hit did, not as long as the slot it happens to
+                 * fire in says. */
+                uint64_t _rp_held = inst->swing_step_delay;
+                uint8_t  _rp_held_x = inst->park_explicit;
+                if (tr->ratchet_pending[rp].has_park && inst->groove.kind == GROOVE_TABLE) {
+                    inst->swing_step_delay = tr->ratchet_pending[rp].park;
+                    inst->park_explicit = 1;
+                }
+                if (_rp_lane != 0xFF)
+                    drum_pfx_note_on(inst, tr, &tr->drum_lane_pfx[_rp_lane], _rp_pitch, _rp_vel);
+                else {
+                    /* a Slicer step's sub-hit: its sound again */
+                    if (tr->ratchet_pending[rp].xon && _rp_pitch >= AU_NOTE_BASE && _rp_pitch - AU_NOTE_BASE < AU_MAX_SLICES) {
+                        au_track_t *_at = &inst->au_trk[t];
+                        int _sl = _rp_pitch - AU_NOTE_BASE;
+                        _at->nm_on[_sl] = 1; _at->nm_rev[_sl] = tr->ratchet_pending[rp].xrev;
+                        _at->nm_semi[_sl] = tr->ratchet_pending[rp].xsemi;
+                        _at->nm_start[_sl] = tr->ratchet_pending[rp].xstart;
+                        _at->nm_len[_sl] = tr->ratchet_pending[rp].xlen;
+                        _at->nm_vg[_sl] = (float)tr->ratchet_pending[rp].xvg / 100.0f;
+                    }
+                    pfx_note_on(inst, tr, _rp_pitch, _rp_vel);
+                    pfx_set_gate_override(inst, tr, _rp_pitch,
+                        pfx_ticks_to_smp(inst, tr, (uint32_t)_rp_gate));
+                }
+                inst->swing_step_delay = _rp_held; inst->park_explicit = _rp_held_x;
+                /* Push to play_pending for the sub-hit's own gate countdown */
+                pp_push(inst, tr, _rp_pitch, _rp_pitch, _rp_gate, _rp_lane);
+                /* Drop slot via swap-and-pop */
+                tr->ratchet_pending[rp] = tr->ratchet_pending[tr->ratchet_pending_count - 1];
+                tr->ratchet_pending_count--;
+            } else {
+                rp++;
+            }
+        }
+    }
+
+    if (inst->master_tick_in_step == 0) {
+        /* Quantized boundary: launch queued clip (only if not waiting for page stop) */
+        if (tr->queued_clip >= 0 && !tr->pending_page_stop &&
+            inst->global_tick % QUANT_STEPS[inst->launch_quant] == 0) {
+            track_launch_at(inst, t, (int)tr->queued_clip, TRACK_LAUNCH_HAND);
+            cl = &tr->clips[tr->active_clip];
+            if (tr->record_armed) {
+                memset(tr->drum_last_rec_step, 0xFF, sizeof(tr->drum_last_rec_step));
+                tr->recording    = 1;
+                tr->record_armed = 0;
+            }
+        }
+
+        /* Press-Record during playback: arm at next bar boundary so
+         * recording starts at the top of the next 16-step page rather
+         * than mid-page. Adaptive arms additionally reset the clip's
+         * playhead to loop_start so the boundary becomes the new step 0
+         * (avoids the "empty leading page" in adaptive mode). Fixed-mode
+         * arms never enter this path — JS sends recording=1 directly
+         * for them since the existing clip grid is the meaningful frame. */
+        if (tr->recording_pending_page && inst->global_tick % 16 == 0) {
+            tr->recording_pending_page = 0;
+            tr->recording              = 1;
+            if (tr->recording_adaptive_arm) {
+                tr->recording_adaptive_arm = 0;
+                if (tr->pad_mode == PAD_MODE_DRUM && tr->drum_clips[tr->active_clip]) {
+                    int _dl;
+                    for (_dl = 0; _dl < DRUM_LANES; _dl++) {
+                        const clip_t *_dlc = &dl_r(tr->drum_clips[tr->active_clip], _dl)->clip;
+                        drum_lane_t *_dlc_w = dl_rt(tr->drum_clips[tr->active_clip], _dl);
+                        tr->drum_current_step[_dl] = initial_clip_step(_dlc->loop_start, _dlc->length, _dlc->playback_dir);
+                        if (_dlc_w) _dlc_w->clip.pp_dir_state = initial_pp_dir(_dlc->playback_dir);   /* unowned: already +1 */
+                        tr->drum_tick_in_step[_dl] = 0;
+                    }
+                } else if (tr->pad_mode != PAD_MODE_DRUM) {
+                    clip_t *_mcl = &tr->clips[tr->active_clip];
+                    tr->current_step = initial_clip_step(_mcl->loop_start, _mcl->length, _mcl->playback_dir);
+                    _mcl->pp_dir_state = initial_pp_dir(_mcl->playback_dir);
+                    tr->tick_in_step = 0;
+                }
+            }
+        }
+
+        /* Page stop: silence at next main clock bar boundary (global_tick % 16). */
+        if (tr->pending_page_stop && inst->global_tick % 16 == 0) {
+            tr->pending_page_stop = 0;
+            tr->clip_playing      = 0;
+            silence_track_notes_v2(inst, tr);
+            if (tr->queued_clip >= 0) {
+                pa_switch_track(inst, t, (int)tr->active_clip, (int)tr->queued_clip);
+                tr->active_clip  = (uint8_t)tr->queued_clip;
+                tr->queued_clip  = -1;
+                tr->clip_playing = 1;
+                PA_LANE_CLOCK_RESET(tr);
+                PA_LANE_ORIGIN_AT_LAUNCH(inst, tr);
+                clip_send_program(tr, &tr->clips[tr->active_clip]);
+                /* Clear lingering recording-suppressor flags on the
+                 * newly-launched clip — see queued-launch path above. */
+                if (tr->pad_mode == PAD_MODE_DRUM && tr->drum_clips[tr->active_clip]) {
+                    int _dl;
+                    for (_dl = 0; _dl < DRUM_LANES; _dl++) {
+                        const clip_t *_nc = &dl_r(tr->drum_clips[tr->active_clip], _dl)->clip;
+                        drum_lane_t *_nc_w = dl_rt(tr->drum_clips[tr->active_clip], _dl);
+                        if (_nc_w) clip_clear_suppress(&_nc_w->clip);   /* unowned: no notes */
+                        /* Launch 1-bar restarts EVERYTHING from its beginning,
+                         * drum lanes included (Josh, 2026-09-26); every other
+                         * setting keeps each lane in step with the song. */
+                        if (inst->launch_quant == 5) {
+                            tr->drum_current_step[_dl] = initial_clip_step(_nc->loop_start, _nc->length, _nc->playback_dir);
+                            if (_nc_w) _nc_w->clip.pp_dir_state = initial_pp_dir(_nc->playback_dir);   /* unowned: already +1 */
+                            tr->drum_tick_in_step[_dl] = 0;
+                        } else {
+                            drum_lane_anchor_dc(inst, tr, tr->drum_clips[tr->active_clip], _dl);
+                        }
+                    }
+                } else if (tr->pad_mode != PAD_MODE_DRUM) {
+                    pfx_sync_from_clip(tr);
+                    cl = &tr->clips[tr->active_clip];
+                    clip_clear_suppress(cl);
+                    /* a one-shot clip always plays from its top */
+                    if (inst->launch_quant < 5 && !au_shot(inst, t, tr->active_clip)) {
+                        melodic_anchor_playhead(inst, tr, cl);
+                    } else {
+                        tr->current_step = initial_clip_step(cl->loop_start, cl->length, cl->playback_dir);
+                        cl->pp_dir_state = initial_pp_dir(cl->playback_dir);
+                        tr->tick_in_step = 0;
+                    }
+                }
+                if (tr->record_armed) {
+                    memset(tr->drum_last_rec_step, 0xFF, sizeof(tr->drum_last_rec_step));
+                    tr->recording    = 1;
+                    tr->record_armed = 0;
+                }
+            }
+        }
+    }
+
+    /* PARAMETER AUTOMATION, BEFORE THIS TICK'S NOTES. A step's lock is
+     * the value its note is meant to be played with, so it has to
+     * reach the instrument first: a chain parameter written here (see
+     * pa_emit_chain) precedes the note-on below in the same render
+     * call, and the synth voices that note with it. Evaluated after
+     * the notes — as this was until 2026-10-06 — the value trailed
+     * its own step. After the launch block above, which decides
+     * active_clip. Not on the recorder's copy (seq8_record.c): it plays
+     * notes only, and its lanes stay what they are. */
+    if (tr->clip_playing && !inst->rec_on &&
+        (tr->pad_mode != PAD_MODE_DRUM || tr->drum_clips[tr->active_clip])) {
+        clip_t    *_acl = &tr->clips[tr->active_clip];
+        uint32_t   _tps = _acl->ticks_per_step;
+        /* Playhead: melodic uses the track step counter. On drum that is
+         * frozen (only per-lane counters advance), and automation is one
+         * timeline for the whole clip — the master clock wrapped to the
+         * LONGEST LANE's window (pa_drum_clip_tick, the one owner). */
+        uint32_t   _winlen = (uint32_t)_acl->length * _tps;
+        uint32_t   _ct  = (tr->pad_mode == PAD_MODE_DRUM)
+                          ? pa_drum_clip_tick(inst, tr, (int)tr->active_clip, &_tps, &_winlen)
+                          : ((uint32_t)tr->current_step * _tps + tr->tick_in_step);
+        /* Per-parameter automation (Front 3). It reads its own store and
+         * emits the MIDI targets itself, writes the chain parameters it
+         * has been told how to address, and stages the rest for JS.
+         * pa_playback_scan is audio-thread safe — it allocates nothing
+         * and discards any pass a concurrent edit overlapped. */
+        uint64_t _hold;
+        uint32_t _lead = groove_track_lead(inst, tr, &_hold);
+        pa_playback_scan_lead(inst, tr, t, (int)tr->active_clip, _ct,
+                              _winlen, _lead, _hold, pa_emit_midi);
+        /* And the knobs under a hand while Record is on: written along
+         * the same playhead, one cell at a time. */
+        pa_record_tick(inst, tr, t, (int)tr->active_clip, _ct, _tps, _winlen);
+    }
+
+    /* Note-on: drum and melodic paths share the same note-firing logic but
+     * drum iterates all 32 lanes, applying each lane's pfx params before scanning. */
+    if (tr->pad_mode == PAD_MODE_DRUM && tr->drum_clips[tr->active_clip]) {
+        if (tr->clip_playing && !note_mute(inst, t)) {
+            int l;
+            for (l = 0; l < DRUM_LANES; l++) {
+                /* an unowned lane has no notes: nothing to fire */
+                drum_lane_t *lane = dl_rt(tr->drum_clips[tr->active_clip], l);
+                if (!lane) continue;
+                clip_t      *dlc  = &lane->clip;
+                drum_pfx_t  *dpx  = &tr->drum_lane_pfx[l];
+                if (dlc->note_count == 0) continue;
+                if (effective_drum_mute(tr, l)) continue;
+                uint8_t  lane_note = lane->midi_note;
+                int _gp, _gn = groove_track_early_n(inst, tr);
+                for (_gp = 0; _gp <= _gn; _gp++) {
+                groove_pass_t _g;
+                if (!groove_pass(inst, tr, dlc, tr->drum_current_step[l], tr->drum_tick_in_step[l], _gp, &_g)) continue;
+                uint32_t cct = _g.cct;
+                uint16_t ni2, _dk, _dn = 0;
+                /* a grown lane: only the notes listed for cct's section */
+                const uint16_t *_dcand = nidx_for_x(&lane->nidx, dlc, cct,
+                        inst->note_epoch + inst->note_epoch_t[t], lane->pfx_params.quantize, &_dn);
+                const uint16_t _dlim = _dcand ? _dn : dlc->note_count;
+                for (_dk = 0; _dk < _dlim; _dk++) {
+                    ni2 = _dcand ? _dcand[_dk] : _dk;
+                    note_t *n = &dlc->notes[ni2];
+                    /* a suppressed note comes back at the wrap; an
+                     * early pass past the wrap is already there */
+                    if (!n->active || (n->suppress_until_wrap && !_g.crossed)) continue;
+                    if (note_audio_reverse_cmp_tick(n, dlc, lane->pfx_params.quantize) != cct) continue;
+                    if (!groove_pass_claims(inst, tr, &_g, (uint8_t)l, ni2)) continue;
+                    /* v=34 trig conditions (Iter + Random) — per-note */
+                    uint16_t _sidx = note_step(n->tick, dlc->cap, dlc->ticks_per_step);
+                    if (!step_trig_pass(dlc, _sidx, _g.cycle, &dpx->rng)) continue;
+                    uint8_t _gvel = groove_note(inst, tr, &_g, n->vel, &inst->swing_step_delay);
+                    inst->groove_ahead = _g.ahead; inst->park_explicit = 1;
+                    /* this lane's note still pending ends first — this lane's
+                     * own: two lanes may play one note, and ending the other's
+                     * entry left its record sounding with no note-off to come */
+                    { int pp; for (pp = 0; pp < (int)tr->play_pending_count; pp++) {
+                        if (tr->play_pending[pp].pitch == lane_note && tr->play_pending[pp].lane_idx == (uint8_t)l) {
+                            drum_pfx_note_off(inst, tr, dpx, lane_note);
+                            tr->play_pending[pp] = tr->play_pending[tr->play_pending_count - 1];
+                            tr->play_pending_count--;
+                            break;
+                        }
+                    }}
+                    /* a written-in copy's note (FL_PAD_*): its gate is what it
+                     * sounded, its Gate already in it; the lane's Gate is still
+                     * its floor (drum_pfx_note_off) */
+                    int eff_gate = (n->pad[1] & (FL_PAD_KEY | FL_PAD_OWN)) ? (int)n->gate : (int)compute_effective_gate_ticks(
+                        dlc->ticks_per_step, n->gate,
+                        lane->pfx_params.note_length_mode,
+                        lane->pfx_params.gate_time);
+                    if (eff_gate < 1) eff_gate = 1;
+                    /* v=34 Ratchet: r evenly-spaced sub-hits tiling exactly one
+                     * step (Elektron-style). Sub-interval = TPS / r, regardless
+                     * of the step's Leng. Sub-hit 0 fires now (below); 1..r-1
+                     * are scheduled. ratchet < 2 = no ratchet (single emit). */
+                    uint8_t  _ratch    = dlc->step_ratchet[_sidx];
+                    if (_ratch < 2) _ratch = 1;
+                    uint16_t _sub_gate = (_ratch > 1)
+                        ? (uint16_t)(dlc->ticks_per_step / _ratch)
+                        : (uint16_t)eff_gate;
+                    if (_sub_gate < 1) _sub_gate = 1;
+                    pp_push(inst, tr, lane_note, lane_note, _sub_gate, (uint8_t)l);
+                    inst->note_slane = n->pad[1];   /* (a written-in copy's note: the lane it played on) */
+                    drum_pfx_note_on(inst, tr, dpx, lane_note, _gvel);
+                    if (_ratch > 1) {
+                        int _k;
+                        for (_k = 1; _k < _ratch; _k++) {
+                            if (tr->ratchet_pending_count >= 24) break;
+                            int _ri = (int)tr->ratchet_pending_count++;
+                            tr->ratchet_pending[_ri].pitch            = lane_note;
+                            tr->ratchet_pending[_ri].vel              = _gvel;
+                            tr->ratchet_pending[_ri].ticks_until_fire = (uint16_t)(_k * _sub_gate);
+                            tr->ratchet_pending[_ri].gate             = _sub_gate;
+                            tr->ratchet_pending[_ri].lane_idx         = (uint8_t)l;
+                            tr->ratchet_pending[_ri].has_park = (uint8_t)(inst->groove.kind == GROOVE_TABLE);
+                            tr->ratchet_pending[_ri].park     = inst->swing_step_delay;
+                        }
+                    }
+                }
+                inst->swing_step_delay = _g.saved; inst->park_explicit = _g.saved_x; inst->groove_ahead = 0;
+                }
+            }
+        }
+    } else {
+        /* Melodic note-centric note-on: scan active clip's notes[]. */
+        /* REMIX on a Slicer: the clip's notes remixed, rebuilt at each
+         * bar line of the loop window (au_rmx_slicer_build) */
+        const note_t *_notes = cl->notes;
+        uint16_t _nn = cl->note_count;
+        int _rmx = 0;
+        if (tr->pad_mode == PAD_MODE_SLICER) {
+            au_track_t *_at = &inst->au_trk[t];
+            if (!tr->clip_playing) {
+                if (_at->rmx_sclip != 0xFF) { _at->rmx_sclip = 0xFF; _at->rmx_slive = 0; }
+            } else {
+                uint32_t _tps = cl->ticks_per_step ? cl->ticks_per_step : TICKS_PER_STEP;
+                uint32_t _rel = (uint32_t)((int)tr->current_step - (int)cl->loop_start) * _tps + tr->tick_in_step;
+                if (_at->rmx_sclip != tr->active_clip || _rel % AU_RMX_BAR == 0)
+                    au_rmx_slicer_build(inst, t, (int)tr->active_clip);
+                if (_at->rmx_slive) { _notes = inst->rmx_sn[t]; _nn = _at->rmx_sn_n; _rmx = 1; }
+            }
+        }
+        if (tr->clip_playing && !note_mute(inst, t)) {
+            int _gp, _gn = groove_track_early_n(inst, tr);
+            for (_gp = 0; _gp <= _gn; _gp++) {
+            groove_pass_t _g;
+            if (!groove_pass(inst, tr, cl, tr->current_step, tr->tick_in_step, _gp, &_g)) continue;
+            uint32_t cct = _g.cct;
+            uint16_t ni2, _k, _cn = 0;
+            /* only the notes listed for cct's section (a long clip) */
+            const uint16_t *_cand = _rmx ? NULL : nidx_for(inst, tr, cl, cct, &_cn);
+            uint16_t _lim = _cand ? _cn : _nn;
+            uint8_t _kstruck[16] = { 0 };          /* (the written-in keys struck this pass) */
+            for (_k = 0; _k < _lim; _k++) {
+                ni2 = _cand ? _cand[_k] : _k;
+                const note_t *n = &_notes[ni2];
+                if (!n->active || (n->suppress_until_wrap && !_g.crossed)) continue;
+                if (note_audio_reverse_cmp_tick(n, cl, tr->pfx.quantize) != cct) continue;
+                if (!groove_pass_claims(inst, tr, &_g, 0xFF, ni2)) continue;
+                /* v=34 trig conditions (Iter + Random) — per-note; a
+                 * remixed note answers to the step it came from */
+                uint32_t _stk = n->tick;
+                if (_rmx) {
+                    uint16_t _id = (uint16_t)(n->pad[0] | (n->pad[1] << 8));
+                    if (_id < cl->note_count) _stk = cl->notes[_id].tick;
+                }
+                uint16_t _sidx = note_step(_stk, cl->cap, cl->ticks_per_step);
+                if (!step_trig_pass(cl, _sidx, _g.cycle, &tr->pfx.rng)) continue;
+                uint8_t _gvel = groove_note(inst, tr, &_g, n->vel, &inst->swing_step_delay);
+                    inst->groove_ahead = _g.ahead; inst->park_explicit = 1;
+                /* Transpose preview: emit the remapped pitch, but key the
+                 * "kill the previous instance of this note" check on the RAW
+                 * source pitch (stable across LUT changes) and turn off the
+                 * note at its STORED emitted pitch. If we matched on emit_pitch
+                 * instead, a LUT change mid-sweep would orphan the old pending
+                 * (its mapped pitch no longer matches), accumulating un-killed
+                 * pendings until play_pending overflows → stuck notes. With raw
+                 * matching, each clip note kills its own prior instance on
+                 * re-fire; held notes ring at their old pitch until they
+                 * naturally re-trigger. When preview is off emit_pitch == raw,
+                 * so normal playback is unchanged. */
+                /* A written-in copy's note (Flatten, Combine) is struck as
+                 * the note it was baked from was: keyed on that note's key
+                 * (pad[1], FL_PAD_KEY), every copy that one strike made
+                 * sounding together — so the same key struck again ends
+                 * them, and a pitch another key sounds is not struck again,
+                 * as live. The others of its strike on this tick go with
+                 * it (skipped when their turn comes). */
+                const uint8_t _pk = _rmx ? 0 : n->pad[1];
+                uint8_t _np = n->pitch;
+                if (_pk & FL_PAD_KEY) {
+                    const uint8_t _key = _pk & 0x7F;
+                    if ((_kstruck[_key >> 3] >> (_key & 7)) & 1u) continue;
+                    _kstruck[_key >> 3] |= (uint8_t)(1u << (_key & 7));
+                    inst->note_gen_n = 0;
+                    for (int _q = 0; _q < _lim && inst->note_gen_n < MAX_GEN_NOTES; _q++) {
+                        const note_t *_m = &_notes[_cand ? _cand[_q] : _q];
+                        if (!_m->active || _m->pad[1] != _pk || note_audio_reverse_cmp_tick(_m, cl, tr->pfx.quantize) != cct) continue;
+                        inst->note_gen[inst->note_gen_n++] = _m->pitch;
+                    }
+                    _np = _key;
+                }
+                uint8_t emit_pitch = (inst->xpose_preview_active && !pad_mode_sampled(tr->pad_mode) && !(_pk & FL_PAD_KEY))
+                                     ? inst->xpose_lut[n->pitch] : _np;
+                { int pp; for (pp = 0; pp < (int)tr->play_pending_count; pp++) {
+                    if (tr->play_pending[pp].src_pitch == _np) {
+                        pfx_note_off(inst, tr, tr->play_pending[pp].pitch);
+                        tr->play_pending[pp] = tr->play_pending[tr->play_pending_count - 1];
+                        tr->play_pending_count--;
+                        break;
+                    }
+                }}
+                int eff_gate = (int)compute_effective_gate_ticks(
+                    cl->ticks_per_step, n->gate,
+                    cl->pfx_params.note_length_mode,
+                    tr->pfx.gate_time);
+                if (eff_gate < 1) eff_gate = 1;
+                /* v=34 Ratchet: r evenly-spaced sub-hits tiling exactly one
+                 * step (Elektron-style). Sub-interval = TPS / r, regardless
+                 * of the step's Leng. Sub-hit 0 fires now (below); 1..r-1
+                 * scheduled. ratchet < 2 = no ratchet (single emit). */
+                uint8_t  _ratch    = cl->step_ratchet[_sidx];
+                if (_ratch < 2) _ratch = 1;
+                uint16_t _sub_gate = (_ratch > 1)
+                    ? (uint16_t)(cl->ticks_per_step / _ratch)
+                    : (uint16_t)eff_gate;
+                if (_sub_gate < 1) _sub_gate = 1;
+                pp_push(inst, tr, emit_pitch, _np, _sub_gate, 0xFF);
+                /* A Slicer's hit carries its step's own Dir / pitch,
+                 * a remix's on top, and a remixed ROLL repeat's level —
+                 * to the chop's next hit (au_track_t.nm_*) */
+                uint8_t _xon = 0, _xrev = 0, _xvg = 100, _xst = 0, _xln = 0;
+                int8_t  _xsemi = 0;
+                if (tr->pad_mode == PAD_MODE_SLICER && emit_pitch >= AU_NOTE_BASE && emit_pitch - AU_NOTE_BASE < AU_MAX_SLICES) {
+                    int _xs = (int)(int8_t)cl->step_xsemi[_sidx];
+                    /* the step's Dir (AU_SDIR_*) and REMIX's flip, packed
+                     * apart (AU_NM_*): the Dir overrides the slice's Revrs,
+                     * the flip then turns the result (Josh, 2026-11-15) */
+                    _xrev = (uint8_t)(cl->step_xrev[_sidx] <= AU_SDIR_REV ? cl->step_xrev[_sidx] : AU_SDIR_SLICE);
+                    _xst = cl->step_xstart[_sidx]; _xln = cl->step_xlen[_sidx];
+                    if (_rmx) {
+                        if (inst->rmx_sr[t][ni2]) _xrev ^= AU_NM_RMX;
+                        _xs += inst->rmx_ss[t][ni2];
+                        if (inst->rmx_sv[t][ni2]) _xvg = inst->rmx_sv[t][ni2];
+                    }
+                    _xsemi = (int8_t)(_xs < -48 ? -48 : _xs > 48 ? 48 : _xs);
+                    _xon = 1;
+                    {
+                        au_track_t *_at = &inst->au_trk[t];
+                        int _sl = emit_pitch - AU_NOTE_BASE;
+                        _at->nm_on[_sl] = 1; _at->nm_rev[_sl] = _xrev; _at->nm_semi[_sl] = _xsemi;
+                        _at->nm_start[_sl] = _xst; _at->nm_len[_sl] = _xln;
+                        _at->nm_vg[_sl] = (float)_xvg / 100.0f;
+                    }
+                }
+                inst->note_skey = (_pk & FL_PAD_KEY) ? 1 : 0;   /* (its key known: pfx_active_t.skey) */
+                pfx_note_on(inst, tr, emit_pitch, _gvel);
+                pfx_set_gate_override(inst, tr, emit_pitch,
+                    pfx_ticks_to_smp(inst, tr, (uint32_t)_sub_gate));
+                if (_ratch > 1) {
+                    int _k;
+                    for (_k = 1; _k < _ratch; _k++) {
+                        if (tr->ratchet_pending_count >= 24) break;
+                        int _ri = (int)tr->ratchet_pending_count++;
+                        tr->ratchet_pending[_ri].pitch            = emit_pitch;
+                        tr->ratchet_pending[_ri].vel              = _gvel;
+                        tr->ratchet_pending[_ri].xon   = _xon;
+                        tr->ratchet_pending[_ri].xrev  = _xrev;
+                        tr->ratchet_pending[_ri].xsemi = _xsemi;
+                        tr->ratchet_pending[_ri].xvg   = _xvg;
+                        tr->ratchet_pending[_ri].xstart = _xst;
+                        tr->ratchet_pending[_ri].xlen   = _xln;
+                        tr->ratchet_pending[_ri].ticks_until_fire = (uint16_t)(_k * _sub_gate);
+                        tr->ratchet_pending[_ri].gate             = _sub_gate;
+                        tr->ratchet_pending[_ri].lane_idx         = 0xFF;
+                            tr->ratchet_pending[_ri].has_park = (uint8_t)(inst->groove.kind == GROOVE_TABLE);
+                            tr->ratchet_pending[_ri].park     = inst->swing_step_delay;
+                    }
+                }
+            }
+            inst->swing_step_delay = _g.saved; inst->park_explicit = _g.saved_x; inst->groove_ahead = 0;
+            }
+        }
+    }
+
+    /* Conductor offset is now driven from the Conductor's own
+     * pfx_note_on / pfx_note_off (covers sequenced + live pad). This
+     * per-tick safety only handles MUTE: a muted Conductor snaps to
+     * zero immediately, even mid-gate (no note-off fires when muted).
+     * Solo elsewhere never counts (effective_mute). */
+    if (t == inst->conductor_track && tr->pad_mode == PAD_MODE_CONDUCT &&
+            effective_mute(inst, t)) {
+        conductor_clear_offset(inst);
+        inst->conductor_held = 0;
+    }
+
+    /* Drum Repeat: fire held-rate-pad retriggers independent of sequencer. */
+    drum_repeat_tick(inst, tr);
+    drum_repeat2_tick(inst, tr);
+    /* TRACK ARP + SEQ ARP: tarp fires first (live arp → pfx chain →
+     * SEQ ARP held buffer), then SEQ ARP fires from combined buffer. */
+    tarp_tick(inst, tr);
+    arp_tick(inst, tr);
+
+    /* Aftertouch automation playback. AFTER the notes, unlike the
+     * parameter automation above: pressure belongs to a note that is
+     * already sounding. */
+    if (tr->clip_playing &&
+        (tr->pad_mode != PAD_MODE_DRUM || tr->drum_clips[tr->active_clip])) {
+        clip_t    *_acl = &tr->clips[tr->active_clip];
+        uint32_t   _tps = _acl->ticks_per_step;
+        uint32_t   _winlen = (uint32_t)_acl->length * _tps;
+        uint32_t   _ct  = (tr->pad_mode == PAD_MODE_DRUM)
+                          ? pa_drum_clip_tick(inst, tr, (int)tr->active_clip, &_tps, &_winlen)
+                          : ((uint32_t)tr->current_step * _tps + tr->tick_in_step);
+
+        /* Pad-pressure aftertouch automation playback (interpolated;
+         * independent of the live AftTch toggle — recorded AT always
+         * plays). Per-lane emit-on-change; cache reset on clip change. */
+        {
+            const at_auto_t *_at = at_r(tr, tr->active_clip);
+            if (tr->at_last_clip != tr->active_clip) {
+                at_auto_release(tr);   /* the old clip's pressure back to 0 */
+                tr->at_last_clip = tr->active_clip;
+            }
+            uint8_t _ach = tr->channel & 0x0F;
+            int _al;
+            for (_al = 0; _al < AT_MAX_LANES; _al++) {
+                uint8_t _ak = _at->pitch[_al];
+                if (_ak == AT_LANE_FREE) continue;
+                int _adef;
+                int _av = at_auto_eval(_at, _al, _at->loop_len ? _ct % _at->loop_len : _ct, &_adef);
+                if (!_adef) continue;
+                if ((uint8_t)_av == tr->at_last_sent[_al]) continue;
+                tr->at_last_sent[_al] = (uint8_t)_av;
+                if (_ak == AT_LANE_CHAN)
+                    pfx_send(&tr->pfx, (uint8_t)(0xD0 | _ach), (uint8_t)_av, 0);
+                else
+                    pfx_send(&tr->pfx, (uint8_t)(0xA0 | _ach), _ak, (uint8_t)_av);
+            }
+        }
+    }
+}
+
+/* ...and its tick and step advance, after every track has played the tick. */
+static void track_advance_tick(seq8_instance_t *inst, int t) {
+    seq8_track_t *tr = &inst->tracks[t];
+    if (tr->pad_mode == PAD_MODE_DRUM && tr->drum_clips[tr->active_clip]) {
+        /* Drum: advance per-lane tick counters independently. */
+        /* Lazy lanes: an unowned lane still advances its playhead
+         * from the shared default geometry, but keeps no state of its
+         * own — its pingpong direction never changes (Forward), and
+         * its Iter count is the container's empty_loop_cycle, bumped
+         * ONCE per tick pass however many unowned lanes wrap. */
+        drum_clip_t *adc = tr->drum_clips[tr->active_clip];
+        int l, empty_wrapped = 0;
+        for (l = 0; l < DRUM_LANES; l++) {
+            const clip_t *dlc = &dl_r(adc, l)->clip;
+            drum_lane_t *dlc_w = dl_rt(adc, l);
+            tr->drum_tick_in_step[l]++;
+            if (tr->drum_tick_in_step[l] >= dlc->ticks_per_step) {
+                tr->drum_tick_in_step[l] = 0;
+                if (tr->clip_playing) {
+                    uint16_t ns2; int8_t pp_new; uint8_t wrapped;
+                    advance_clip_step(tr->drum_current_step[l],
+                                      dlc->loop_start, dlc->length,
+                                      dlc->playback_dir, dlc->playback_audio_reverse,
+                                      dlc->pp_dir_state,
+                                      &ns2, &pp_new, &wrapped);
+                    if (dlc_w) {
+                        clip_t *wc = &dlc_w->clip;
+                        wc->pp_dir_state = pp_new;
+                        if (wrapped) {
+                            uint16_t ni2;
+                            for (ni2 = 0; ni2 < wc->note_count; ni2++)
+                                wc->notes[ni2].suppress_until_wrap = 0;
+                            wc->loop_cycle++;   /* v=34 Iter counter */
+                        }
+                    } else if (wrapped) {
+                        empty_wrapped = 1;
+                    }
+                    tr->drum_current_step[l] = ns2;
+                }
+            }
+        }
+        if (empty_wrapped) adc->empty_loop_cycle++;   /* v=34 Iter counter, unowned lanes */
+    } else {
+        clip_t *cl = &tr->clips[tr->active_clip];
+        tr->tick_in_step++;
+        if (tr->tick_in_step >= cl->ticks_per_step) {
+            tr->tick_in_step = 0;
+            if (tr->clip_playing) {
+                uint16_t ns2; int8_t pp_new; uint8_t wrapped;
+                advance_clip_step(tr->current_step,
+                                  cl->loop_start, cl->length,
+                                  cl->playback_dir, cl->playback_audio_reverse,
+                                  cl->pp_dir_state,
+                                  &ns2, &pp_new, &wrapped);
+                cl->pp_dir_state = pp_new;
+                if (wrapped) {
+                    uint16_t ni2;
+                    for (ni2 = 0; ni2 < cl->note_count; ni2++)
+                        cl->notes[ni2].suppress_until_wrap = 0;
+                    memset(tr->live_recorded_steps, 0, 32);
+                    /* SEQ ARP retrigger=1: restart pattern on clip wrap. */
+                    if (tr->pfx.arp.style != 0 && tr->pfx.arp.retrigger)
+                        tr->pfx.arp.pending_retrigger = 1;
+                    cl->loop_cycle++;   /* v=34 Iter counter */
+                    /* One-shot (an Audio clip's): its length once per
+                     * launch, then the clip stops (Josh, 2026-11-10) —
+                     * on the grid; a Free one stops when its own pass
+                     * ends (au_render) */
+                    if (au_shot(inst, t, tr->active_clip) && !inst->au_store[t][tr->active_clip].freerun) {
+                        tr->clip_playing = 0;
+                        silence_track_notes_v2(inst, tr);
+                    }
+                }
+                tr->current_step = ns2;
+            }
+        }
+        tr->current_clip_tick = playback_audible_cct(cl, tr->current_step, tr->tick_in_step);
+    }
+}
+
 static void render_block_body(void *instance, int16_t *out_lr, int frames) {
     seq8_instance_t *inst = (seq8_instance_t *)instance;
     if (!inst) return;
@@ -824,585 +1488,8 @@ static void render_block_body(void *instance, int16_t *out_lr, int frames) {
             }
         }
 
-        for (int _oi = 0; _oi < NUM_TRACKS; _oi++) {   /* A1-order */
-            t = track_play_order(inst, _oi);
-            seq8_track_t *tr = &inst->tracks[t];
-            clip_t *cl = &tr->clips[tr->active_clip];
-
-            /* Safety net: snap playhead into window before emission. Catches
-             * any OOB write that slips past per-handler clamps so out-of-window
-             * notes can never fire. Logs once per snap event as a breadcrumb. */
-            if (tr->clip_playing) {
-                if (tr->pad_mode == PAD_MODE_DRUM && tr->drum_clips[tr->active_clip]) {
-                    int _dl;
-                    for (_dl = 0; _dl < DRUM_LANES; _dl++) {
-                        const clip_t *_dlc = &dl_r(tr->drum_clips[tr->active_clip], _dl)->clip;
-                        drum_lane_t *_dlc_w = dl_rt(tr->drum_clips[tr->active_clip], _dl);
-                        uint16_t _dle = (uint16_t)(_dlc->loop_start + _dlc->length);
-                        if (tr->drum_current_step[_dl] < _dlc->loop_start
-                                || tr->drum_current_step[_dl] >= _dle) {
-#if SEQ8_DEBUG_PROBES
-                            char _msg[160];
-                            snprintf(_msg, sizeof(_msg),
-                                "WINDOW SNAP: t%d lane%d playhead %u -> %u (window [%u,%u))",
-                                t, _dl, (unsigned)tr->drum_current_step[_dl],
-                                (unsigned)_dlc->loop_start,
-                                (unsigned)_dlc->loop_start, (unsigned)_dle);
-                            seq8_ilog(inst, _msg);
-#endif
-                            tr->drum_current_step[_dl] = initial_clip_step(_dlc->loop_start, _dlc->length, _dlc->playback_dir);
-                            if (_dlc_w) _dlc_w->clip.pp_dir_state = initial_pp_dir(_dlc->playback_dir);   /* unowned: already +1 */
-                        }
-                    }
-                } else {
-                    uint16_t _le = (uint16_t)(cl->loop_start + cl->length);
-                    if (tr->current_step < cl->loop_start || tr->current_step >= _le) {
-#if SEQ8_DEBUG_PROBES
-                        char _msg[160];
-                        snprintf(_msg, sizeof(_msg),
-                            "WINDOW SNAP: t%d melodic playhead %u -> %u (window [%u,%u))",
-                            t, (unsigned)tr->current_step,
-                            (unsigned)cl->loop_start,
-                            (unsigned)cl->loop_start, (unsigned)_le);
-                        seq8_ilog(inst, _msg);
-#endif
-                        tr->current_step = initial_clip_step(cl->loop_start, cl->length, cl->playback_dir);
-                        cl->pp_dir_state = initial_pp_dir(cl->playback_dir);
-                    }
-                }
-            }
-
-            /* Gate countdown: decrement each play_pending slot; fire note-off at 0.
-             * Runs before note-on so a gate expiring at step boundary doesn't double-fire. */
-            {
-                int pp;
-                for (pp = 0; pp < (int)tr->play_pending_count; ) {
-                    if (tr->play_pending[pp].ticks_remaining > 0)
-                        tr->play_pending[pp].ticks_remaining--;
-                    if (tr->play_pending[pp].ticks_remaining == 0) {
-                        if (tr->pad_mode == PAD_MODE_DRUM && tr->play_pending[pp].lane_idx != 0xFF)
-                            drum_pfx_note_off(inst, tr, &tr->drum_lane_pfx[tr->play_pending[pp].lane_idx], tr->play_pending[pp].pitch);
-                        else
-                            pfx_note_off(inst, tr, tr->play_pending[pp].pitch);
-                        tr->play_pending[pp] = tr->play_pending[tr->play_pending_count - 1];
-                        tr->play_pending_count--;
-                    } else {
-                        pp++;
-                    }
-                }
-                tr->note_active = (tr->play_pending_count > 0) ? 1 : 0;
-            }
-            if (tr->carry_count) song_carry_tick(inst, tr);
-
-            /* v=34 Ratchet sub-hit fire: any ratchet_pending slot whose
-             * ticks_until_fire reaches 0 fires its note-on now and is moved
-             * into play_pending for its own gate countdown. Same-pitch
-             * play_pending entries are silenced first to avoid stuck voices
-             * when the previous sub-hit's gate hasn't elapsed yet. Runs
-             * after the gate countdown above so a clean note-off at the
-             * sub-hit boundary fires before the next sub-hit's note-on. */
-            {
-                int rp;
-                for (rp = 0; rp < (int)tr->ratchet_pending_count; ) {
-                    if (tr->ratchet_pending[rp].ticks_until_fire > 0)
-                        tr->ratchet_pending[rp].ticks_until_fire--;
-                    if (tr->ratchet_pending[rp].ticks_until_fire == 0) {
-                        uint8_t  _rp_pitch = tr->ratchet_pending[rp].pitch;
-                        uint8_t  _rp_vel   = tr->ratchet_pending[rp].vel;
-                        uint16_t _rp_gate  = tr->ratchet_pending[rp].gate;
-                        uint8_t  _rp_lane  = tr->ratchet_pending[rp].lane_idx;
-                        /* Silence any same-pitch play_pending entry first (a drum
-                         * lane's: its own — another lane may play the same note) */
-                        int _pp2;
-                        for (_pp2 = 0; _pp2 < (int)tr->play_pending_count; _pp2++) {
-                            if (tr->play_pending[_pp2].pitch == _rp_pitch && tr->play_pending[_pp2].lane_idx == _rp_lane) {
-                                if (_rp_lane != 0xFF)
-                                    drum_pfx_note_off(inst, tr, &tr->drum_lane_pfx[_rp_lane], _rp_pitch);
-                                else
-                                    pfx_note_off(inst, tr, _rp_pitch);
-                                tr->play_pending[_pp2] = tr->play_pending[tr->play_pending_count - 1];
-                                tr->play_pending_count--;
-                                break;
-                            }
-                        }
-                        /* Fire note-on (melodic/drum split by lane_idx). Under a
-                         * table groove the sub-hit waits as long as the step's
-                         * first hit did, not as long as the slot it happens to
-                         * fire in says. */
-                        uint64_t _rp_held = inst->swing_step_delay;
-                        uint8_t  _rp_held_x = inst->park_explicit;
-                        if (tr->ratchet_pending[rp].has_park && inst->groove.kind == GROOVE_TABLE) {
-                            inst->swing_step_delay = tr->ratchet_pending[rp].park;
-                            inst->park_explicit = 1;
-                        }
-                        if (_rp_lane != 0xFF)
-                            drum_pfx_note_on(inst, tr, &tr->drum_lane_pfx[_rp_lane], _rp_pitch, _rp_vel);
-                        else {
-                            /* a Slicer step's sub-hit: its sound again */
-                            if (tr->ratchet_pending[rp].xon && _rp_pitch >= AU_NOTE_BASE && _rp_pitch - AU_NOTE_BASE < AU_MAX_SLICES) {
-                                au_track_t *_at = &inst->au_trk[t];
-                                int _sl = _rp_pitch - AU_NOTE_BASE;
-                                _at->nm_on[_sl] = 1; _at->nm_rev[_sl] = tr->ratchet_pending[rp].xrev;
-                                _at->nm_semi[_sl] = tr->ratchet_pending[rp].xsemi;
-                                _at->nm_start[_sl] = tr->ratchet_pending[rp].xstart;
-                                _at->nm_len[_sl] = tr->ratchet_pending[rp].xlen;
-                                _at->nm_vg[_sl] = (float)tr->ratchet_pending[rp].xvg / 100.0f;
-                            }
-                            pfx_note_on(inst, tr, _rp_pitch, _rp_vel);
-                            pfx_set_gate_override(inst, tr, _rp_pitch,
-                                pfx_ticks_to_smp(inst, tr, (uint32_t)_rp_gate));
-                        }
-                        inst->swing_step_delay = _rp_held; inst->park_explicit = _rp_held_x;
-                        /* Push to play_pending for the sub-hit's own gate countdown */
-                        pp_push(inst, tr, _rp_pitch, _rp_pitch, _rp_gate, _rp_lane);
-                        /* Drop slot via swap-and-pop */
-                        tr->ratchet_pending[rp] = tr->ratchet_pending[tr->ratchet_pending_count - 1];
-                        tr->ratchet_pending_count--;
-                    } else {
-                        rp++;
-                    }
-                }
-            }
-
-            if (inst->master_tick_in_step == 0) {
-                /* Quantized boundary: launch queued clip (only if not waiting for page stop) */
-                if (tr->queued_clip >= 0 && !tr->pending_page_stop &&
-                    inst->global_tick % QUANT_STEPS[inst->launch_quant] == 0) {
-                    track_launch_at(inst, t, (int)tr->queued_clip, TRACK_LAUNCH_HAND);
-                    cl = &tr->clips[tr->active_clip];
-                    if (tr->record_armed) {
-                        memset(tr->drum_last_rec_step, 0xFF, sizeof(tr->drum_last_rec_step));
-                        tr->recording    = 1;
-                        tr->record_armed = 0;
-                    }
-                }
-
-                /* Press-Record during playback: arm at next bar boundary so
-                 * recording starts at the top of the next 16-step page rather
-                 * than mid-page. Adaptive arms additionally reset the clip's
-                 * playhead to loop_start so the boundary becomes the new step 0
-                 * (avoids the "empty leading page" in adaptive mode). Fixed-mode
-                 * arms never enter this path — JS sends recording=1 directly
-                 * for them since the existing clip grid is the meaningful frame. */
-                if (tr->recording_pending_page && inst->global_tick % 16 == 0) {
-                    tr->recording_pending_page = 0;
-                    tr->recording              = 1;
-                    if (tr->recording_adaptive_arm) {
-                        tr->recording_adaptive_arm = 0;
-                        if (tr->pad_mode == PAD_MODE_DRUM && tr->drum_clips[tr->active_clip]) {
-                            int _dl;
-                            for (_dl = 0; _dl < DRUM_LANES; _dl++) {
-                                const clip_t *_dlc = &dl_r(tr->drum_clips[tr->active_clip], _dl)->clip;
-                                drum_lane_t *_dlc_w = dl_rt(tr->drum_clips[tr->active_clip], _dl);
-                                tr->drum_current_step[_dl] = initial_clip_step(_dlc->loop_start, _dlc->length, _dlc->playback_dir);
-                                if (_dlc_w) _dlc_w->clip.pp_dir_state = initial_pp_dir(_dlc->playback_dir);   /* unowned: already +1 */
-                                tr->drum_tick_in_step[_dl] = 0;
-                            }
-                        } else if (tr->pad_mode != PAD_MODE_DRUM) {
-                            clip_t *_mcl = &tr->clips[tr->active_clip];
-                            tr->current_step = initial_clip_step(_mcl->loop_start, _mcl->length, _mcl->playback_dir);
-                            _mcl->pp_dir_state = initial_pp_dir(_mcl->playback_dir);
-                            tr->tick_in_step = 0;
-                        }
-                    }
-                }
-
-                /* Page stop: silence at next main clock bar boundary (global_tick % 16). */
-                if (tr->pending_page_stop && inst->global_tick % 16 == 0) {
-                    tr->pending_page_stop = 0;
-                    tr->clip_playing      = 0;
-                    silence_track_notes_v2(inst, tr);
-                    if (tr->queued_clip >= 0) {
-                        pa_switch_track(inst, t, (int)tr->active_clip, (int)tr->queued_clip);
-                        tr->active_clip  = (uint8_t)tr->queued_clip;
-                        tr->queued_clip  = -1;
-                        tr->clip_playing = 1;
-                        PA_LANE_CLOCK_RESET(tr);
-                        PA_LANE_ORIGIN_AT_LAUNCH(inst, tr);
-                        clip_send_program(tr, &tr->clips[tr->active_clip]);
-                        /* Clear lingering recording-suppressor flags on the
-                         * newly-launched clip — see queued-launch path above. */
-                        if (tr->pad_mode == PAD_MODE_DRUM && tr->drum_clips[tr->active_clip]) {
-                            int _dl;
-                            for (_dl = 0; _dl < DRUM_LANES; _dl++) {
-                                const clip_t *_nc = &dl_r(tr->drum_clips[tr->active_clip], _dl)->clip;
-                                drum_lane_t *_nc_w = dl_rt(tr->drum_clips[tr->active_clip], _dl);
-                                if (_nc_w) clip_clear_suppress(&_nc_w->clip);   /* unowned: no notes */
-                                /* Launch 1-bar restarts EVERYTHING from its beginning,
-                                 * drum lanes included (Josh, 2026-09-26); every other
-                                 * setting keeps each lane in step with the song. */
-                                if (inst->launch_quant == 5) {
-                                    tr->drum_current_step[_dl] = initial_clip_step(_nc->loop_start, _nc->length, _nc->playback_dir);
-                                    if (_nc_w) _nc_w->clip.pp_dir_state = initial_pp_dir(_nc->playback_dir);   /* unowned: already +1 */
-                                    tr->drum_tick_in_step[_dl] = 0;
-                                } else {
-                                    drum_lane_anchor_dc(inst, tr, tr->drum_clips[tr->active_clip], _dl);
-                                }
-                            }
-                        } else if (tr->pad_mode != PAD_MODE_DRUM) {
-                            pfx_sync_from_clip(tr);
-                            cl = &tr->clips[tr->active_clip];
-                            clip_clear_suppress(cl);
-                            /* a one-shot clip always plays from its top */
-                            if (inst->launch_quant < 5 && !au_shot(inst, t, tr->active_clip)) {
-                                melodic_anchor_playhead(inst, tr, cl);
-                            } else {
-                                tr->current_step = initial_clip_step(cl->loop_start, cl->length, cl->playback_dir);
-                                cl->pp_dir_state = initial_pp_dir(cl->playback_dir);
-                                tr->tick_in_step = 0;
-                            }
-                        }
-                        if (tr->record_armed) {
-                            memset(tr->drum_last_rec_step, 0xFF, sizeof(tr->drum_last_rec_step));
-                            tr->recording    = 1;
-                            tr->record_armed = 0;
-                        }
-                    }
-                }
-            }
-
-            /* PARAMETER AUTOMATION, BEFORE THIS TICK'S NOTES. A step's lock is
-             * the value its note is meant to be played with, so it has to
-             * reach the instrument first: a chain parameter written here (see
-             * pa_emit_chain) precedes the note-on below in the same render
-             * call, and the synth voices that note with it. Evaluated after
-             * the notes — as this was until 2026-10-06 — the value trailed
-             * its own step. After the launch block above, which decides
-             * active_clip. */
-            if (tr->clip_playing &&
-                (tr->pad_mode != PAD_MODE_DRUM || tr->drum_clips[tr->active_clip])) {
-                clip_t    *_acl = &tr->clips[tr->active_clip];
-                uint32_t   _tps = _acl->ticks_per_step;
-                /* Playhead: melodic uses the track step counter. On drum that is
-                 * frozen (only per-lane counters advance), and automation is one
-                 * timeline for the whole clip — the master clock wrapped to the
-                 * LONGEST LANE's window (pa_drum_clip_tick, the one owner). */
-                uint32_t   _winlen = (uint32_t)_acl->length * _tps;
-                uint32_t   _ct  = (tr->pad_mode == PAD_MODE_DRUM)
-                                  ? pa_drum_clip_tick(inst, tr, (int)tr->active_clip, &_tps, &_winlen)
-                                  : ((uint32_t)tr->current_step * _tps + tr->tick_in_step);
-                /* Per-parameter automation (Front 3). It reads its own store and
-                 * emits the MIDI targets itself, writes the chain parameters it
-                 * has been told how to address, and stages the rest for JS.
-                 * pa_playback_scan is audio-thread safe — it allocates nothing
-                 * and discards any pass a concurrent edit overlapped. */
-                uint64_t _hold;
-                uint32_t _lead = groove_track_lead(inst, tr, &_hold);
-                pa_playback_scan_lead(inst, tr, t, (int)tr->active_clip, _ct,
-                                      _winlen, _lead, _hold, pa_emit_midi);
-                /* And the knobs under a hand while Record is on: written along
-                 * the same playhead, one cell at a time. */
-                pa_record_tick(inst, tr, t, (int)tr->active_clip, _ct, _tps, _winlen);
-            }
-
-            /* Note-on: drum and melodic paths share the same note-firing logic but
-             * drum iterates all 32 lanes, applying each lane's pfx params before scanning. */
-            if (tr->pad_mode == PAD_MODE_DRUM && tr->drum_clips[tr->active_clip]) {
-                if (tr->clip_playing && !note_mute(inst, t)) {
-                    int l;
-                    for (l = 0; l < DRUM_LANES; l++) {
-                        /* an unowned lane has no notes: nothing to fire */
-                        drum_lane_t *lane = dl_rt(tr->drum_clips[tr->active_clip], l);
-                        if (!lane) continue;
-                        clip_t      *dlc  = &lane->clip;
-                        drum_pfx_t  *dpx  = &tr->drum_lane_pfx[l];
-                        if (dlc->note_count == 0) continue;
-                        if (effective_drum_mute(tr, l)) continue;
-                        uint8_t  lane_note = lane->midi_note;
-                        int _gp, _gn = groove_track_early_n(inst, tr);
-                        for (_gp = 0; _gp <= _gn; _gp++) {
-                        groove_pass_t _g;
-                        if (!groove_pass(inst, tr, dlc, tr->drum_current_step[l], tr->drum_tick_in_step[l], _gp, &_g)) continue;
-                        uint32_t cct = _g.cct;
-                        uint16_t ni2, _dk, _dn = 0;
-                        /* a grown lane: only the notes listed for cct's section */
-                        const uint16_t *_dcand = nidx_for_x(&lane->nidx, dlc, cct,
-                                inst->note_epoch + inst->note_epoch_t[t], lane->pfx_params.quantize, &_dn);
-                        const uint16_t _dlim = _dcand ? _dn : dlc->note_count;
-                        for (_dk = 0; _dk < _dlim; _dk++) {
-                            ni2 = _dcand ? _dcand[_dk] : _dk;
-                            note_t *n = &dlc->notes[ni2];
-                            /* a suppressed note comes back at the wrap; an
-                             * early pass past the wrap is already there */
-                            if (!n->active || (n->suppress_until_wrap && !_g.crossed)) continue;
-                            if (note_audio_reverse_cmp_tick(n, dlc, lane->pfx_params.quantize) != cct) continue;
-                            if (!groove_pass_claims(inst, tr, &_g, (uint8_t)l, ni2)) continue;
-                            /* v=34 trig conditions (Iter + Random) — per-note */
-                            uint16_t _sidx = note_step(n->tick, dlc->cap, dlc->ticks_per_step);
-                            if (!step_trig_pass(dlc, _sidx, _g.cycle, &dpx->rng)) continue;
-                            uint8_t _gvel = groove_note(inst, tr, &_g, n->vel, &inst->swing_step_delay);
-                            inst->groove_ahead = _g.ahead; inst->park_explicit = 1;
-                            /* this lane's note still pending ends first — this lane's
-                             * own: two lanes may play one note, and ending the other's
-                             * entry left its record sounding with no note-off to come */
-                            { int pp; for (pp = 0; pp < (int)tr->play_pending_count; pp++) {
-                                if (tr->play_pending[pp].pitch == lane_note && tr->play_pending[pp].lane_idx == (uint8_t)l) {
-                                    drum_pfx_note_off(inst, tr, dpx, lane_note);
-                                    tr->play_pending[pp] = tr->play_pending[tr->play_pending_count - 1];
-                                    tr->play_pending_count--;
-                                    break;
-                                }
-                            }}
-                            /* a written-in copy's note (FL_PAD_*): its gate is what it
-                             * sounded, its Gate already in it; the lane's Gate is still
-                             * its floor (drum_pfx_note_off) */
-                            int eff_gate = (n->pad[1] & (FL_PAD_KEY | FL_PAD_OWN)) ? (int)n->gate : (int)compute_effective_gate_ticks(
-                                dlc->ticks_per_step, n->gate,
-                                lane->pfx_params.note_length_mode,
-                                lane->pfx_params.gate_time);
-                            if (eff_gate < 1) eff_gate = 1;
-                            /* v=34 Ratchet: r evenly-spaced sub-hits tiling exactly one
-                             * step (Elektron-style). Sub-interval = TPS / r, regardless
-                             * of the step's Leng. Sub-hit 0 fires now (below); 1..r-1
-                             * are scheduled. ratchet < 2 = no ratchet (single emit). */
-                            uint8_t  _ratch    = dlc->step_ratchet[_sidx];
-                            if (_ratch < 2) _ratch = 1;
-                            uint16_t _sub_gate = (_ratch > 1)
-                                ? (uint16_t)(dlc->ticks_per_step / _ratch)
-                                : (uint16_t)eff_gate;
-                            if (_sub_gate < 1) _sub_gate = 1;
-                            pp_push(inst, tr, lane_note, lane_note, _sub_gate, (uint8_t)l);
-                            inst->note_slane = n->pad[1];   /* (a written-in copy's note: the lane it played on) */
-                            drum_pfx_note_on(inst, tr, dpx, lane_note, _gvel);
-                            if (_ratch > 1) {
-                                int _k;
-                                for (_k = 1; _k < _ratch; _k++) {
-                                    if (tr->ratchet_pending_count >= 24) break;
-                                    int _ri = (int)tr->ratchet_pending_count++;
-                                    tr->ratchet_pending[_ri].pitch            = lane_note;
-                                    tr->ratchet_pending[_ri].vel              = _gvel;
-                                    tr->ratchet_pending[_ri].ticks_until_fire = (uint16_t)(_k * _sub_gate);
-                                    tr->ratchet_pending[_ri].gate             = _sub_gate;
-                                    tr->ratchet_pending[_ri].lane_idx         = (uint8_t)l;
-                                    tr->ratchet_pending[_ri].has_park = (uint8_t)(inst->groove.kind == GROOVE_TABLE);
-                                    tr->ratchet_pending[_ri].park     = inst->swing_step_delay;
-                                }
-                            }
-                        }
-                        inst->swing_step_delay = _g.saved; inst->park_explicit = _g.saved_x; inst->groove_ahead = 0;
-                        }
-                    }
-                }
-            } else {
-                /* Melodic note-centric note-on: scan active clip's notes[]. */
-                /* REMIX on a Slicer: the clip's notes remixed, rebuilt at each
-                 * bar line of the loop window (au_rmx_slicer_build) */
-                const note_t *_notes = cl->notes;
-                uint16_t _nn = cl->note_count;
-                int _rmx = 0;
-                if (tr->pad_mode == PAD_MODE_SLICER) {
-                    au_track_t *_at = &inst->au_trk[t];
-                    if (!tr->clip_playing) {
-                        if (_at->rmx_sclip != 0xFF) { _at->rmx_sclip = 0xFF; _at->rmx_slive = 0; }
-                    } else {
-                        uint32_t _tps = cl->ticks_per_step ? cl->ticks_per_step : TICKS_PER_STEP;
-                        uint32_t _rel = (uint32_t)((int)tr->current_step - (int)cl->loop_start) * _tps + tr->tick_in_step;
-                        if (_at->rmx_sclip != tr->active_clip || _rel % AU_RMX_BAR == 0)
-                            au_rmx_slicer_build(inst, t, (int)tr->active_clip);
-                        if (_at->rmx_slive) { _notes = inst->rmx_sn[t]; _nn = _at->rmx_sn_n; _rmx = 1; }
-                    }
-                }
-                if (tr->clip_playing && !note_mute(inst, t)) {
-                    int _gp, _gn = groove_track_early_n(inst, tr);
-                    for (_gp = 0; _gp <= _gn; _gp++) {
-                    groove_pass_t _g;
-                    if (!groove_pass(inst, tr, cl, tr->current_step, tr->tick_in_step, _gp, &_g)) continue;
-                    uint32_t cct = _g.cct;
-                    uint16_t ni2, _k, _cn = 0;
-                    /* only the notes listed for cct's section (a long clip) */
-                    const uint16_t *_cand = _rmx ? NULL : nidx_for(inst, tr, cl, cct, &_cn);
-                    uint16_t _lim = _cand ? _cn : _nn;
-                    uint8_t _kstruck[16] = { 0 };          /* (the written-in keys struck this pass) */
-                    for (_k = 0; _k < _lim; _k++) {
-                        ni2 = _cand ? _cand[_k] : _k;
-                        const note_t *n = &_notes[ni2];
-                        if (!n->active || (n->suppress_until_wrap && !_g.crossed)) continue;
-                        if (note_audio_reverse_cmp_tick(n, cl, tr->pfx.quantize) != cct) continue;
-                        if (!groove_pass_claims(inst, tr, &_g, 0xFF, ni2)) continue;
-                        /* v=34 trig conditions (Iter + Random) — per-note; a
-                         * remixed note answers to the step it came from */
-                        uint32_t _stk = n->tick;
-                        if (_rmx) {
-                            uint16_t _id = (uint16_t)(n->pad[0] | (n->pad[1] << 8));
-                            if (_id < cl->note_count) _stk = cl->notes[_id].tick;
-                        }
-                        uint16_t _sidx = note_step(_stk, cl->cap, cl->ticks_per_step);
-                        if (!step_trig_pass(cl, _sidx, _g.cycle, &tr->pfx.rng)) continue;
-                        uint8_t _gvel = groove_note(inst, tr, &_g, n->vel, &inst->swing_step_delay);
-                            inst->groove_ahead = _g.ahead; inst->park_explicit = 1;
-                        /* Transpose preview: emit the remapped pitch, but key the
-                         * "kill the previous instance of this note" check on the RAW
-                         * source pitch (stable across LUT changes) and turn off the
-                         * note at its STORED emitted pitch. If we matched on emit_pitch
-                         * instead, a LUT change mid-sweep would orphan the old pending
-                         * (its mapped pitch no longer matches), accumulating un-killed
-                         * pendings until play_pending overflows → stuck notes. With raw
-                         * matching, each clip note kills its own prior instance on
-                         * re-fire; held notes ring at their old pitch until they
-                         * naturally re-trigger. When preview is off emit_pitch == raw,
-                         * so normal playback is unchanged. */
-                        /* A written-in copy's note (Flatten, Combine) is struck as
-                         * the note it was baked from was: keyed on that note's key
-                         * (pad[1], FL_PAD_KEY), every copy that one strike made
-                         * sounding together — so the same key struck again ends
-                         * them, and a pitch another key sounds is not struck again,
-                         * as live. The others of its strike on this tick go with
-                         * it (skipped when their turn comes). */
-                        const uint8_t _pk = _rmx ? 0 : n->pad[1];
-                        uint8_t _np = n->pitch;
-                        if (_pk & FL_PAD_KEY) {
-                            const uint8_t _key = _pk & 0x7F;
-                            if ((_kstruck[_key >> 3] >> (_key & 7)) & 1u) continue;
-                            _kstruck[_key >> 3] |= (uint8_t)(1u << (_key & 7));
-                            inst->note_gen_n = 0;
-                            for (int _q = 0; _q < _lim && inst->note_gen_n < MAX_GEN_NOTES; _q++) {
-                                const note_t *_m = &_notes[_cand ? _cand[_q] : _q];
-                                if (!_m->active || _m->pad[1] != _pk || note_audio_reverse_cmp_tick(_m, cl, tr->pfx.quantize) != cct) continue;
-                                inst->note_gen[inst->note_gen_n++] = _m->pitch;
-                            }
-                            _np = _key;
-                        }
-                        uint8_t emit_pitch = (inst->xpose_preview_active && !pad_mode_sampled(tr->pad_mode) && !(_pk & FL_PAD_KEY))
-                                             ? inst->xpose_lut[n->pitch] : _np;
-                        { int pp; for (pp = 0; pp < (int)tr->play_pending_count; pp++) {
-                            if (tr->play_pending[pp].src_pitch == _np) {
-                                pfx_note_off(inst, tr, tr->play_pending[pp].pitch);
-                                tr->play_pending[pp] = tr->play_pending[tr->play_pending_count - 1];
-                                tr->play_pending_count--;
-                                break;
-                            }
-                        }}
-                        int eff_gate = (int)compute_effective_gate_ticks(
-                            cl->ticks_per_step, n->gate,
-                            cl->pfx_params.note_length_mode,
-                            tr->pfx.gate_time);
-                        if (eff_gate < 1) eff_gate = 1;
-                        /* v=34 Ratchet: r evenly-spaced sub-hits tiling exactly one
-                         * step (Elektron-style). Sub-interval = TPS / r, regardless
-                         * of the step's Leng. Sub-hit 0 fires now (below); 1..r-1
-                         * scheduled. ratchet < 2 = no ratchet (single emit). */
-                        uint8_t  _ratch    = cl->step_ratchet[_sidx];
-                        if (_ratch < 2) _ratch = 1;
-                        uint16_t _sub_gate = (_ratch > 1)
-                            ? (uint16_t)(cl->ticks_per_step / _ratch)
-                            : (uint16_t)eff_gate;
-                        if (_sub_gate < 1) _sub_gate = 1;
-                        pp_push(inst, tr, emit_pitch, _np, _sub_gate, 0xFF);
-                        /* A Slicer's hit carries its step's own Dir / pitch,
-                         * a remix's on top, and a remixed ROLL repeat's level —
-                         * to the chop's next hit (au_track_t.nm_*) */
-                        uint8_t _xon = 0, _xrev = 0, _xvg = 100, _xst = 0, _xln = 0;
-                        int8_t  _xsemi = 0;
-                        if (tr->pad_mode == PAD_MODE_SLICER && emit_pitch >= AU_NOTE_BASE && emit_pitch - AU_NOTE_BASE < AU_MAX_SLICES) {
-                            int _xs = (int)(int8_t)cl->step_xsemi[_sidx];
-                            /* the step's Dir (AU_SDIR_*) and REMIX's flip, packed
-                             * apart (AU_NM_*): the Dir overrides the slice's Revrs,
-                             * the flip then turns the result (Josh, 2026-11-15) */
-                            _xrev = (uint8_t)(cl->step_xrev[_sidx] <= AU_SDIR_REV ? cl->step_xrev[_sidx] : AU_SDIR_SLICE);
-                            _xst = cl->step_xstart[_sidx]; _xln = cl->step_xlen[_sidx];
-                            if (_rmx) {
-                                if (inst->rmx_sr[t][ni2]) _xrev ^= AU_NM_RMX;
-                                _xs += inst->rmx_ss[t][ni2];
-                                if (inst->rmx_sv[t][ni2]) _xvg = inst->rmx_sv[t][ni2];
-                            }
-                            _xsemi = (int8_t)(_xs < -48 ? -48 : _xs > 48 ? 48 : _xs);
-                            _xon = 1;
-                            {
-                                au_track_t *_at = &inst->au_trk[t];
-                                int _sl = emit_pitch - AU_NOTE_BASE;
-                                _at->nm_on[_sl] = 1; _at->nm_rev[_sl] = _xrev; _at->nm_semi[_sl] = _xsemi;
-                                _at->nm_start[_sl] = _xst; _at->nm_len[_sl] = _xln;
-                                _at->nm_vg[_sl] = (float)_xvg / 100.0f;
-                            }
-                        }
-                        inst->note_skey = (_pk & FL_PAD_KEY) ? 1 : 0;   /* (its key known: pfx_active_t.skey) */
-                        pfx_note_on(inst, tr, emit_pitch, _gvel);
-                        pfx_set_gate_override(inst, tr, emit_pitch,
-                            pfx_ticks_to_smp(inst, tr, (uint32_t)_sub_gate));
-                        if (_ratch > 1) {
-                            int _k;
-                            for (_k = 1; _k < _ratch; _k++) {
-                                if (tr->ratchet_pending_count >= 24) break;
-                                int _ri = (int)tr->ratchet_pending_count++;
-                                tr->ratchet_pending[_ri].pitch            = emit_pitch;
-                                tr->ratchet_pending[_ri].vel              = _gvel;
-                                tr->ratchet_pending[_ri].xon   = _xon;
-                                tr->ratchet_pending[_ri].xrev  = _xrev;
-                                tr->ratchet_pending[_ri].xsemi = _xsemi;
-                                tr->ratchet_pending[_ri].xvg   = _xvg;
-                                tr->ratchet_pending[_ri].xstart = _xst;
-                                tr->ratchet_pending[_ri].xlen   = _xln;
-                                tr->ratchet_pending[_ri].ticks_until_fire = (uint16_t)(_k * _sub_gate);
-                                tr->ratchet_pending[_ri].gate             = _sub_gate;
-                                tr->ratchet_pending[_ri].lane_idx         = 0xFF;
-                                    tr->ratchet_pending[_ri].has_park = (uint8_t)(inst->groove.kind == GROOVE_TABLE);
-                                    tr->ratchet_pending[_ri].park     = inst->swing_step_delay;
-                            }
-                        }
-                    }
-                    inst->swing_step_delay = _g.saved; inst->park_explicit = _g.saved_x; inst->groove_ahead = 0;
-                    }
-                }
-            }
-
-            /* Conductor offset is now driven from the Conductor's own
-             * pfx_note_on / pfx_note_off (covers sequenced + live pad). This
-             * per-tick safety only handles MUTE: a muted Conductor snaps to
-             * zero immediately, even mid-gate (no note-off fires when muted).
-             * Solo elsewhere never counts (effective_mute). */
-            if (t == inst->conductor_track && tr->pad_mode == PAD_MODE_CONDUCT &&
-                    effective_mute(inst, t)) {
-                conductor_clear_offset(inst);
-                inst->conductor_held = 0;
-            }
-
-            /* Drum Repeat: fire held-rate-pad retriggers independent of sequencer. */
-            drum_repeat_tick(inst, tr);
-            drum_repeat2_tick(inst, tr);
-            /* TRACK ARP + SEQ ARP: tarp fires first (live arp → pfx chain →
-             * SEQ ARP held buffer), then SEQ ARP fires from combined buffer. */
-            tarp_tick(inst, tr);
-            arp_tick(inst, tr);
-
-            /* Aftertouch automation playback. AFTER the notes, unlike the
-             * parameter automation above: pressure belongs to a note that is
-             * already sounding. */
-            if (tr->clip_playing &&
-                (tr->pad_mode != PAD_MODE_DRUM || tr->drum_clips[tr->active_clip])) {
-                clip_t    *_acl = &tr->clips[tr->active_clip];
-                uint32_t   _tps = _acl->ticks_per_step;
-                uint32_t   _winlen = (uint32_t)_acl->length * _tps;
-                uint32_t   _ct  = (tr->pad_mode == PAD_MODE_DRUM)
-                                  ? pa_drum_clip_tick(inst, tr, (int)tr->active_clip, &_tps, &_winlen)
-                                  : ((uint32_t)tr->current_step * _tps + tr->tick_in_step);
-
-                /* Pad-pressure aftertouch automation playback (interpolated;
-                 * independent of the live AftTch toggle — recorded AT always
-                 * plays). Per-lane emit-on-change; cache reset on clip change. */
-                {
-                    const at_auto_t *_at = at_r(tr, tr->active_clip);
-                    if (tr->at_last_clip != tr->active_clip) {
-                        at_auto_release(tr);   /* the old clip's pressure back to 0 */
-                        tr->at_last_clip = tr->active_clip;
-                    }
-                    uint8_t _ach = tr->channel & 0x0F;
-                    int _al;
-                    for (_al = 0; _al < AT_MAX_LANES; _al++) {
-                        uint8_t _ak = _at->pitch[_al];
-                        if (_ak == AT_LANE_FREE) continue;
-                        int _adef;
-                        int _av = at_auto_eval(_at, _al, _at->loop_len ? _ct % _at->loop_len : _ct, &_adef);
-                        if (!_adef) continue;
-                        if ((uint8_t)_av == tr->at_last_sent[_al]) continue;
-                        tr->at_last_sent[_al] = (uint8_t)_av;
-                        if (_ak == AT_LANE_CHAN)
-                            pfx_send(&tr->pfx, (uint8_t)(0xD0 | _ach), (uint8_t)_av, 0);
-                        else
-                            pfx_send(&tr->pfx, (uint8_t)(0xA0 | _ach), _ak, (uint8_t)_av);
-                    }
-                }
-            }
-        }
+        for (int _oi = 0; _oi < NUM_TRACKS; _oi++)   /* A1-order */
+            track_play_tick(inst, track_play_order(inst, _oi));
 
         /* Conductor "Now": retrigger sounding responder notes at the new pitch
          * when the offset changed. Runs once here, AFTER the note-processing
@@ -1412,84 +1499,7 @@ static void render_block_body(void *instance, int16_t *out_lr, int frames) {
         conductor_apply_now_retrigger(inst);
 
         /* Per-track tick advance and step advance */
-        for (t = 0; t < NUM_TRACKS; t++) {
-            seq8_track_t *tr = &inst->tracks[t];
-            if (tr->pad_mode == PAD_MODE_DRUM && tr->drum_clips[tr->active_clip]) {
-                /* Drum: advance per-lane tick counters independently. */
-                /* Lazy lanes: an unowned lane still advances its playhead
-                 * from the shared default geometry, but keeps no state of its
-                 * own — its pingpong direction never changes (Forward), and
-                 * its Iter count is the container's empty_loop_cycle, bumped
-                 * ONCE per tick pass however many unowned lanes wrap. */
-                drum_clip_t *adc = tr->drum_clips[tr->active_clip];
-                int l, empty_wrapped = 0;
-                for (l = 0; l < DRUM_LANES; l++) {
-                    const clip_t *dlc = &dl_r(adc, l)->clip;
-                    drum_lane_t *dlc_w = dl_rt(adc, l);
-                    tr->drum_tick_in_step[l]++;
-                    if (tr->drum_tick_in_step[l] >= dlc->ticks_per_step) {
-                        tr->drum_tick_in_step[l] = 0;
-                        if (tr->clip_playing) {
-                            uint16_t ns2; int8_t pp_new; uint8_t wrapped;
-                            advance_clip_step(tr->drum_current_step[l],
-                                              dlc->loop_start, dlc->length,
-                                              dlc->playback_dir, dlc->playback_audio_reverse,
-                                              dlc->pp_dir_state,
-                                              &ns2, &pp_new, &wrapped);
-                            if (dlc_w) {
-                                clip_t *wc = &dlc_w->clip;
-                                wc->pp_dir_state = pp_new;
-                                if (wrapped) {
-                                    uint16_t ni2;
-                                    for (ni2 = 0; ni2 < wc->note_count; ni2++)
-                                        wc->notes[ni2].suppress_until_wrap = 0;
-                                    wc->loop_cycle++;   /* v=34 Iter counter */
-                                }
-                            } else if (wrapped) {
-                                empty_wrapped = 1;
-                            }
-                            tr->drum_current_step[l] = ns2;
-                        }
-                    }
-                }
-                if (empty_wrapped) adc->empty_loop_cycle++;   /* v=34 Iter counter, unowned lanes */
-            } else {
-                clip_t *cl = &tr->clips[tr->active_clip];
-                tr->tick_in_step++;
-                if (tr->tick_in_step >= cl->ticks_per_step) {
-                    tr->tick_in_step = 0;
-                    if (tr->clip_playing) {
-                        uint16_t ns2; int8_t pp_new; uint8_t wrapped;
-                        advance_clip_step(tr->current_step,
-                                          cl->loop_start, cl->length,
-                                          cl->playback_dir, cl->playback_audio_reverse,
-                                          cl->pp_dir_state,
-                                          &ns2, &pp_new, &wrapped);
-                        cl->pp_dir_state = pp_new;
-                        if (wrapped) {
-                            uint16_t ni2;
-                            for (ni2 = 0; ni2 < cl->note_count; ni2++)
-                                cl->notes[ni2].suppress_until_wrap = 0;
-                            memset(tr->live_recorded_steps, 0, 32);
-                            /* SEQ ARP retrigger=1: restart pattern on clip wrap. */
-                            if (tr->pfx.arp.style != 0 && tr->pfx.arp.retrigger)
-                                tr->pfx.arp.pending_retrigger = 1;
-                            cl->loop_cycle++;   /* v=34 Iter counter */
-                            /* One-shot (an Audio clip's): its length once per
-                             * launch, then the clip stops (Josh, 2026-11-10) —
-                             * on the grid; a Free one stops when its own pass
-                             * ends (au_render) */
-                            if (au_shot(inst, t, tr->active_clip) && !inst->au_store[t][tr->active_clip].freerun) {
-                                tr->clip_playing = 0;
-                                silence_track_notes_v2(inst, tr);
-                            }
-                        }
-                        tr->current_step = ns2;
-                    }
-                }
-                tr->current_clip_tick = playback_audible_cct(cl, tr->current_step, tr->tick_in_step);
-            }
-        }
+        for (t = 0; t < NUM_TRACKS; t++) track_advance_tick(inst, t);
         /* Master tick advance: drives global_tick and launch-quant boundary */
         inst->master_tick_in_step++;
         if (inst->master_tick_in_step >= TICKS_PER_STEP) {
