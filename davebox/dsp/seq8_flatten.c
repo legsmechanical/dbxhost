@@ -1540,7 +1540,6 @@ static int song_flatten_run(seq8_instance_t *inst, const song_job_t *j) {
             if (f->lph == FLL_COUNT) {
                 if (!f->ri && !f->rin && !f->need) fl_scale_pick(inst);
                 if (!fl_lane_pass(inst, NULL)) return 0;
-                if (f->comb) f->need++;               /* (room for its lead-in point: below) */
                 if (f->need > PA_POINTS_MAX) { fl_abandon(inst, SONG_JOB_NOTES); return 1; }
                 f->lph = FLL_GROW;
             }
@@ -1586,15 +1585,6 @@ static int song_flatten_run(seq8_instance_t *inst, const song_job_t *j) {
                     uint16_t gv;
                     if (le && fl_give_back(inst, le, &gv)) d->rest1 = (uint16_t)(gv + 1);
                     else if (!le && f->have) d->rest1 = (uint16_t)(f->lastv + 1);
-                    /* its lead-in: before a first point a lane plays its rest,
-                     * which is this give-back now — so it starts with a point
-                     * at 0 holding its first value, the flat lead-in its
-                     * regions' lanes had */
-                    if (d->rest1 && d->count && d->points[0].tick > 0 && d->count < d->pcap) {
-                        memmove(&d->points[1], &d->points[0], (size_t)d->count * sizeof d->points[0]);
-                        d->points[0].tick = 0;
-                        d->count++;
-                    }
                 }
                 d->last_sent_valid = 0;
                 inst->pg_want[di] = 0;

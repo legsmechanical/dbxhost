@@ -29,7 +29,9 @@
  *      the span, and made longer repeats exactly it.
  *  11. a drum region whose clip was emptied since: a copy of silence.
  *  12. a cc lane with no resting value recorded: given back past the combined
- *      region as the region that ended its span gave it back. */
+ *      region as the region that ended its span gave it back (saved too).
+ *  13. pad pressure the region before the span left, held into its leading
+ *      stretch. */
 #include "unroll_fuzz.h"
 
 static void wait_jobs(hx_t *h) {
@@ -512,6 +514,38 @@ int main(void) {
         HX_ASSERT(combine(h, 0, 16) == SONG_JOB_OK, "combined");
         play(h, 48, g_b, &g_bn);
         HX_ASSERT(!cmp_cc(21, ST(48), 1), "past the combined region the lane is given back as before");
+        song_save_blob(I, song_blob);
+        hx_destroy(h);
+        h = hx_create(NULL);
+        I = (seq8_instance_t *)h->inst;
+        HX_NO_LEAD(h);
+        hx_set_param(h, "bpm", "120");
+        song_load_blob(I, song_blob);
+        play(h, 48, g_b, &g_bn);
+        HX_ASSERT(!cmp_cc(21, ST(48), 1), "...and after save / load");
+        hx_destroy(h);
+    }
+    /* ======= 13. pad pressure the region before the span left, held into its
+     * leading stretch (the track's first region in it starts later) ======= */
+    {
+        hx_t *h = hx_create(NULL);
+        seq8_instance_t *I = (seq8_instance_t *)h->inst;
+        HX_NO_LEAD(h);
+        hx_set_param(h, "bpm", "120");
+        song_note(h, 1, 0, 0, 60); song_note(h, 1, 1, 0, 62); song_note(h, 2, 0, 0, 50);
+        for (int i = 0; i < 20; i++) hx_render(h, 1);
+        at_auto_t *aa = at_w(I, &I->tracks[1], 0);
+        HX_ASSERT(aa, "setup: a pressure lane");
+        aa->pitch[0] = AT_LANE_CHAN; aa->count[0] = 2;
+        aa->ticks[0][0] = 0; aa->vals[0][0] = 20; aa->ticks[0][1] = 300; aa->vals[0][1] = 90;
+        link1(h, 0, 1, 0);                               /* pressure, ending at 90 */
+        link1(h, 16, 2, 0);                              /* the span's start: track 2 only */
+        link1(h, 32, 1, 1);                              /* track 1's first region in it: no pressure */
+        link1(h, 48, 2, 0);
+        play(h, 64, g_a, &g_an);
+        HX_ASSERT(combine(h, 16, 32) == SONG_JOB_OK, "combined");
+        play(h, 64, g_b, &g_bn);
+        HX_ASSERT(!cmp_cc(255, ST(64), 1), "pressure held into the combined region as before");
         hx_destroy(h);
     }
 
