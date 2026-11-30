@@ -17,7 +17,9 @@
  *   6. refusals, nothing changed and no row left held: a Program that
  *      differs (PROGRAM), the Conductor's responses (COND),
  *      33 drum notes (LANES), one region, a gap, the range changed while the copies
- *      were built (MOVED), past 62 unique regions (UFULL) — and at 62, SONG
+ *      were built (MOVED) — or, after a track's copy was built, a Session clip
+ *      it plays, the region before the span or that region's clip (MOVED),
+ *      past 62 unique regions (UFULL) — and at 62, SONG
  *      FULL, a Combine of unique regions always runs (two rows are kept free).
  *   7. save and load: the BAKED flag, the row, the color, and it plays the same.
  *   8. the old regions' rows are let go; a Session clip edited after: the
@@ -358,6 +360,44 @@ int main(void) {
         HX_ASSERT(s->job_err == SONG_JOB_MOVED && s->sr_n == n0 && !held(I), "changed meanwhile: refused, nothing changed");
         HX_ASSERT(s->sr[1].len == 8, "...the edit kept");
         HX_ASSERT(combine(h, 0, 32) == SONG_JOB_OK && s->sr_n == n0 - 1, "then it combines");
+        hx_destroy(h);
+    }
+    /* what the bake read changed after a track's copy was built, before the
+     * swap: a Session clip the range plays, the clip of the region before
+     * the span (its chain, lanes and pressure are read back from there), or
+     * that region itself — REGION CHANGED, nothing changed; untouched, it
+     * combines */
+    for (int v = 0; v < 4; v++) {
+        hx_t *h = hx_create(NULL);
+        seq8_instance_t *I = (seq8_instance_t *)h->inst;
+        song_t *s = &I->song;
+        HX_NO_LEAD(h);
+        hx_set_param(h, "bpm", "120");
+        content(h);
+        link1(h, 0, 1, 0);                                   /* the region before the span: track 1, slot 0 */
+        keyf(h, "song_link", "%d %d %d", 16, 1, 1); keyf(h, "song_link", "%d %d %d", 16, 2, 1);
+        hx_set_param(h, "song_link_done", "");
+        keyf(h, "song_link", "%d %d %d", 48, 1, 1); keyf(h, "song_link", "%d %d %d", 48, 2, 0);
+        hx_set_param(h, "song_link_done", "");
+        link1(h, 80, 7, 2);
+        const int n0 = s->sr_n;
+        HX_ASSERT(n0 == 4, "setup: a region before, two to combine, one after");
+        hx_set_param(h, "song_combine", "16 48");
+        HX_ASSERT(s->uq.op == SONG_UQ_COMBINE, "setup: building");
+        int k;
+        for (k = 0; k < 20000 && !(s->uq.done[1] == s->uq.need[1] && s->uq.done[2] < s->uq.need[2]); k++) hx_render(h, 1);
+        HX_ASSERT(s->uq.op == SONG_UQ_COMBINE && s->uq.done[1] == s->uq.need[1] && s->uq.done[2] < s->uq.need[2],
+                  "setup: track 1's copy built, track 2's not yet");
+        static const char *const what[] = { "a Session clip in the range", "the clip of the region before the span",
+                                            "the region before the span", "nothing" };
+        if (v == 0) song_note(h, 1, 1, 6, 71);
+        if (v == 1) song_note(h, 1, 0, 6, 71);
+        if (v == 2) hx_set_param(h, "song_len", "0 8");
+        wait_jobs(h);
+        char m[160];
+        snprintf(m, sizeof m, "%s edited after track 1's copy: answered %d, %d regions", what[v], s->job_err, s->sr_n);
+        if (v < 3) HX_ASSERT(s->job_err == SONG_JOB_MOVED && s->sr_n == n0 && !held(I) && !s->uq.op, m);
+        else HX_ASSERT(s->job_err == SONG_JOB_OK && s->sr_n == n0 - 1, m);
         hx_destroy(h);
     }
     {   /* the other reasons: the Conductor's responses, too many drum notes, an Audio track */

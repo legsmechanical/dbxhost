@@ -3117,12 +3117,76 @@ static void song_uq_assign(seq8_instance_t *inst, int k, uint8_t mask, const int
  * on every track at once, or — any copy refused, or the range changed
  * meanwhile — lets every row go and changes nothing. */
 
-/* The regions in [a, b) and every track's entries there, folded into one
- * number; 0 when anything crosses an edge (the range is not regions). */
-static uint32_t song_comb_sig(const song_t *s, uint32_t a, uint32_t b) {
+/* A clip as the bake reads it, folded into h: its notes, steps, play
+ * effects, Program, its drum lanes, its cc lanes' and pressure's points (an
+ * Audio clip: its settings). Never what playback moves (its pass counters). */
+#define CBH(v) do { h ^= (uint32_t)(v); h *= 16777619u; } while (0)
+static uint32_t song_clip_sig1(const clip_t *c, uint32_t h) {
+    CBH(c->length); CBH(c->loop_start); CBH(c->ticks_per_step);
+    CBH((uint32_t)c->playback_dir << 8 | c->playback_audio_reverse); CBH(c->note_count);
+    CBH((uint32_t)(uint16_t)c->program | (uint32_t)(uint16_t)c->bank_msb << 16); CBH((uint16_t)c->bank_lsb);
+    for (int i = 0; i < c->note_count; i++) {
+        const note_t *n = &c->notes[i];
+        CBH(n->tick); CBH((uint32_t)n->gate | (uint32_t)n->pitch << 16 | (uint32_t)n->vel << 24); CBH(n->active);
+    }
+    const uint32_t ns = (uint32_t)c->loop_start + c->length < c->cap ? (uint32_t)c->loop_start + c->length : c->cap;
+    for (uint32_t k = 0; k < ns; k++) {
+        CBH((uint32_t)c->step_iter[k] | (uint32_t)c->step_random[k] << 8 | (uint32_t)c->step_ratchet[k] << 16);
+        CBH((uint32_t)c->step_xrev[k] | (uint32_t)c->step_xsemi[k] << 8 | (uint32_t)c->step_xstart[k] << 16
+            | (uint32_t)c->step_xlen[k] << 24);
+    }
+    const uint8_t *p = (const uint8_t *)&c->pfx_params;
+    for (size_t k = 0; k < sizeof c->pfx_params; k++) CBH(p[k]);
+    for (int k = 0; k < NUM_TRACKS; k++) CBH((uint32_t)c->cond_resp[k] | (uint32_t)(uint8_t)c->cond_oct[k] << 8 | (uint32_t)c->cond_when[k] << 16);
+    CBH(c->cond_lock);
+    return h;
+}
+static uint32_t song_clip_sig(const seq8_instance_t *inst, int t, int sc, uint32_t h) {
+    const seq8_track_t *tr = &inst->tracks[t];
+    CBH(sc);
+    if (tr->pad_mode == PAD_MODE_AUDIO || tr->pad_mode == PAD_MODE_SLICER) {
+        const au_clip_t *a = &inst->au_store[t][sc];
+        CBH(a->gen); CBH(a->rstart); CBH(a->rend); CBH(a->rspan); CBH(a->rot);
+        CBH((uint32_t)(uint8_t)a->pitch | (uint32_t)(uint8_t)a->detune << 8 | (uint32_t)(uint8_t)a->gain_db << 16 | (uint32_t)a->dir << 24);
+        CBH((uint32_t)a->sync | (uint32_t)a->shot << 8 | (uint32_t)a->freerun << 16); CBH(a->bpm10); CBH(a->speed_pm);
+        CBH((uint32_t)(uint16_t)a->nudge_ms);
+    }
+    h = song_clip_sig1(&tr->clips[sc], h);
+    const drum_clip_t *dc = tr->pad_mode == PAD_MODE_DRUM ? tr->drum_clips[sc] : NULL;
+    for (int l = 0; dc && l < DRUM_LANES; l++) {
+        if (!dl_owned(dc, l)) continue;
+        const drum_lane_t *dl = dl_r(dc, l);
+        CBH(l); CBH(dl->midi_note);
+        const uint8_t *p = (const uint8_t *)&dl->pfx_params;
+        for (size_t k = 0; k < sizeof dl->pfx_params; k++) CBH(p[k]);
+        h = song_clip_sig1(&dl->clip, h);
+    }
+    for (int e = 0; e < PA_MAX_ENTRIES; e++) {
+        const pa_entry_t *pe = &inst->pa_entries[e];
+        if (!pe->used || pe->track != t || pe->clip != sc) continue;
+        CBH(pe->target); CBH(pe->count); CBH(pe->flags); CBH(pe->rest1); CBH(pe->loop_len); CBH(pe->loop_off);
+        for (uint32_t k = 0; k < pe->count; k++) { CBH(pe->points[k].tick); CBH(pe->points[k].val); }
+    }
+    const at_auto_t *at = at_r(tr, sc);
+    for (int l = 0; l < AT_MAX_LANES; l++) {
+        CBH(at->pitch[l]); CBH(at->count[l]);
+        for (int k = 0; k < at->count[l] && k < AT_MAX_POINTS; k++) { CBH(at->ticks[l][k]); CBH(at->vals[l][k]); }
+    }
+    CBH(at->loop_len);
+    return h;
+}
+
+/* What a Combine of [a, b) is made from, folded into one number (taken when
+ * it is asked for, and again at its swap: any difference, and it changes
+ * nothing — REGION CHANGED). The regions in the range and every track's
+ * entries there; on each track with any, every entry before the range too
+ * (a chain carried on into it, and the lanes and pressure it inherits, are
+ * read back from there) and the clips all of those play, as the bake reads
+ * them. 0 when anything crosses an edge (the range is not regions). */
+static uint32_t song_comb_sig(const seq8_instance_t *inst, uint32_t a, uint32_t b) {
+    const song_t *s = &inst->song;
     uint32_t h = 2166136261u;
     int any = 0;
-#define CBH(v) do { h ^= (uint32_t)(v); h *= 16777619u; } while (0)
     for (int k = 0; k < s->sr_n; k++) {
         const song_sr_t *w = &s->sr[k];
         const uint32_t e = w->start + w->len;
@@ -3131,18 +3195,30 @@ static uint32_t song_comb_sig(const song_t *s, uint32_t a, uint32_t b) {
         CBH(w->id); CBH(w->start); CBH(w->len); CBH(w->flags); CBH(w->tracks);
         any = 1;
     }
-    for (int t = 0; t < SONG_TRACKS; t++)
+    for (int t = 0; t < SONG_TRACKS; t++) {
+        int in = 0;
         for (int i = 0; i < s->rg_n[t]; i++) {
             const song_rg_t *r = &s->rg[t][i];
             const uint32_t e = song_rg_end(r);
             if (e <= a || r->start >= b) continue;
             if (r->start < a || e > b) return 0;
+            in = 1;
+        }
+        if (!in) continue;
+        uint8_t seen[CLIP_SLOTS] = { 0 };
+        for (int i = 0; i < s->rg_n[t] && s->rg[t][i].start < b; i++) {
+            const song_rg_t *r = &s->rg[t][i];
             CBH(t); CBH(r->start); CBH(r->len); CBH(r->off);
             CBH((uint32_t)r->row | (uint32_t)r->lnk << 8 | (uint32_t)r->loop << 16 | (uint32_t)r->id << 24);
+            CBH((uint32_t)r->cin | (uint32_t)r->cout << 8 | (uint32_t)r->cat << 16); CBH(r->cq); CBH(r->ce); CBH(r->c0);
+            const int sc = SONG_RG_LINKED(r) ? SONG_RG_SLOT(r) : song_job_root(s, t, CLIP_HID0 + r->row);
+            if (sc < 0 || sc >= CLIP_SLOTS || seen[sc]++) continue;
+            h = song_clip_sig(inst, t, sc, h);
         }
-#undef CBH
+    }
     return any ? (h | 1u) : 0;
 }
+#undef CBH
 
 /* What one track's copy may take from the song's memory: its two rows grown
  * to the span (a drum track's: a lane each per note its lanes play). */
@@ -3197,7 +3273,7 @@ static void song_combine(seq8_instance_t *inst, uint32_t pa, uint32_t pb) {
         mask |= s->sr[k].tracks;
         nu += (s->sr[k].flags & SONG_SR_UNIQUE) != 0;
     }
-    const uint32_t sig = song_comb_sig(s, a, b);
+    const uint32_t sig = song_comb_sig(inst, a, b);
     if (!sig || !mask) { song_refuse(s, SONG_JOB_MOVED); return; }
     if (song_uq_count(s) - nu + 1 > SONG_UQ_MAX) { song_refuse(s, SONG_JOB_UFULL); return; }
     {   /* the rows it leaves in use: its copy's, and an Audio track's parts copied
@@ -3391,7 +3467,7 @@ static int song_comb_apply(seq8_instance_t *inst) {
     song_uq_t *q = &s->uq;
     const uint32_t a = q->start, b = q->start + q->len;
     uint64_t old[SONG_TRACKS] = { 0 };
-    if (!q->csig || song_comb_sig(s, a, b) != q->csig) return SONG_JOB_MOVED;
+    if (!q->csig || song_comb_sig(inst, a, b) != q->csig) return SONG_JOB_MOVED;
     /* each track's edges a linked clip carried straight on across (the
      * copy was walked so: its passes from the chain's launch): kept on the
      * combined region, so it goes on across them unlaunched, as it did */
