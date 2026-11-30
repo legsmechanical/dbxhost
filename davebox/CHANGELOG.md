@@ -31,7 +31,7 @@ the section into a versioned heading at release time.
   everything between into one unique region with every track's play effects written into its
   notes (a Slicer's REMIX too), an Audio track keeping each region's audio as it played (you hear
   no change, nor where a clip played straight on into or out of it). Combine works with the
-  transport stopped; while it runs (about a second at most) the screen says COMBINING and every
+  transport stopped; while it runs (about two seconds at most) the screen says COMBINING and every
   control waits. A
   song holds up to 62 unique regions. Changing a track's type changes its
   copies in unique regions as it changes its clips, clips longer than 16 bars
