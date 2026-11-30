@@ -22,7 +22,12 @@
  *      clip that carried on played them.
  *   8. the combined region combined again with the link before it: the walk
  *      goes on across the edge it kept.
- *   9. ...and with the link after it: the new region keeps the edge in. */
+ *   9. ...and with the link after it: the new region keeps the edge in.
+ *  10. a note ringing into the span from a live region with NOTE FX Octave,
+ *      the span's first note baked to the carried note's key: it does not
+ *      cut the carried note (live, another key does not); and one ringing
+ *      out of the span (its key what it sounds) into a live note of that
+ *      key that sounds another pitch. */
 #include "unroll_fuzz.h"
 
 static void wait_jobs(hx_t *h) {
@@ -313,7 +318,56 @@ int main(void) {
         hx_destroy(h);
     }
 
+    /* ======= 10. a note ringing into the span from a live region with
+     * Octave +1 (key 60, sounding 72), and the span's first note sounding 60
+     * (key 48, Octave +1): live, the new note is another key and the
+     * carried one rings to its gate. Combined, the span's note is baked to 60
+     * — the carried note's KEY — and must not cut it either; then the same
+     * with the octaves the other way (the carried note sounding 48 from key
+     * 60, Octave -1, the span's baked note 60 from key 72) ======= */
+    for (int dir = 0; dir < 3; dir++) {
+        hx_t *h = fresh();
+        seq8_instance_t *I = (seq8_instance_t *)h->inst;
+        song_note(h, 7, 2, 0, 40);
+        clip_t *a = &I->tracks[1].clips[0], *b = &I->tracks[1].clips[1];
+        a->note_count = 0;
+        clip_insert_note(a, 12 * 24, 8 * 24, 60, 100);   /* step 12, eight steps: past its region's end */
+        clip_build_steps_from_notes(a);
+        a->pfx_params.octave_shift = dir ? -1 : 1;
+        b->note_count = 0;
+        clip_insert_note(b, 0, 2 * 24, dir ? 72 : 48, 100);
+        clip_insert_note(b, 8 * 24, 2 * 24, 50, 100);
+        clip_build_steps_from_notes(b);
+        b->pfx_params.octave_shift = dir ? -1 : 1;
+        if (dir == 2) {                                  /* out of the span: Octave +1 (72) into key 72, Octave -1 (60) */
+            a->pfx_params.octave_shift = 1;
+            region_at(h, 0, 16, 1, 0);
+            region_at(h, 16, 16, 1, 0);                  /* the span: two regions of slot 0 */
+            region_at(h, 32, 16, 1, 1);                  /* the live region after it */
+        } else {
+            region_at(h, 0, 16, 1, 0);
+            region_at(h, 16, 16, 1, 1);                  /* the span: two regions of slot 1 */
+            region_at(h, 32, 16, 1, 1);
+        }
+        region_at(h, 48, 4, 7, 2);
+        play_pc(h, 52, g_a, &g_an);
+        const uint32_t edge = dir == 2 ? 32 : 16;
+        {   /* control: live, the carried note ends at its gate (four steps on) */
+            int off = -1;
+            const uint8_t carried = dir == 1 ? 48 : 72;
+            for (int i = 0; i < g_an; i++) if (g_a[i].kind == 3 && g_a[i].a == carried && g_a[i].tick >= ST(edge) && off < 0) off = (int)g_a[i].tick;
+            char m[96];
+            snprintf(m, sizeof m, "control: live, the carried %u ends at tick %d (step %u is %u)", carried, off, edge + 4, ST(edge + 4));
+            HX_ASSERT(off == (int)ST(edge + 4), m);
+        }
+        HX_ASSERT(combine(h, edge == 32 ? 0 : 16, edge == 32 ? 16 : 32) == SONG_JOB_OK, "combined");
+        play_pc(h, 52, g_b, &g_bn);
+        HX_ASSERT(!cmp_onoff(1), dir == 2 ? "out of the span: the carried note rings on, as before"
+                                 : dir ? "Octave -1: the carried note rings on, as before" : "Octave +1: the carried note rings on, as before");
+        hx_destroy(h);
+    }
+
     printf("PASS: song combine edges (a chain into and on from the span, Iter, ratchet hits, the Program, pressure, save / load; "
-           "no chain; pressure held after a gap; Make unique's give-back; pressure held into the span and across a gap in it; a table groove's early notes at the edges; combined again)\n");
+           "no chain; pressure held after a gap; Make unique's give-back; pressure held into the span and across a gap in it; a table groove's early notes at the edges; combined again; a carried note's key struck baked)\n");
     return 0;
 }

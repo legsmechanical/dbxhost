@@ -4333,6 +4333,7 @@ static void pp_push(seq8_instance_t *inst, seq8_track_t *tr, uint8_t pitch, uint
 static void song_carry_end_pitch(seq8_instance_t *inst, seq8_track_t *tr, uint8_t pitch);
 static void song_carry_end_lane(seq8_instance_t *inst, seq8_track_t *tr, uint8_t lane);
 static void song_carry_end_out(seq8_instance_t *inst, seq8_track_t *tr, const uint8_t *gen, int gc);
+static void song_carry_rekey(seq8_instance_t *inst, seq8_track_t *tr, uint8_t key);
 static int  song_track_baked(const seq8_instance_t *inst, int t);
 static void song_carry_end_note(seq8_instance_t *inst, seq8_track_t *tr, uint8_t pitch);
 static void song_carry_silence(seq8_instance_t *inst, seq8_track_t *tr);
@@ -6679,7 +6680,10 @@ static void pfx_note_on(seq8_instance_t *inst, seq8_track_t *tr,
 
     /* ...and one still ringing from a BAKED region, or ringing into one, ends
      * here when this note sounds its pitch (song_carry_end_out). */
-    if (tr->carry_count && !inst->post_returning) song_carry_end_out(inst, tr, gen, gc);
+    if (tr->carry_count && !inst->post_returning) {
+        song_carry_end_out(inst, tr, gen, gc);
+        if (an->active) song_carry_rekey(inst, tr, orig_note);   /* (a carried note of this key it did not end) */
+    }
 
     /* Retrigger guard: if this note is already active, clean up first. */
     if (an->active) {
@@ -14292,6 +14296,29 @@ static void song_carry_end_out(seq8_instance_t *inst, seq8_track_t *tr, const ui
         tr->carry[c] = tr->carry[--tr->carry_count];
         song_carry_end(inst, tr, key, 0xFF);
         c--;
+    }
+}
+/* ...and one carried across such an edge that the new note did not end by
+ * its sound, but whose KEY the new note shares (a baked note's key is what it
+ * sounds, a live one's is before NOTE FX: the same number, two different
+ * notes): its record moves to a free key — its own sounding pitch, else the
+ * highest free — and it rings on, as it did. Playback's retrigger guard is
+ * keyed on the new note's key and would cut it. */
+static void song_carry_rekey(seq8_instance_t *inst, seq8_track_t *tr, uint8_t key) {
+    const int baked = song_track_baked(inst, (int)(tr - inst->tracks));
+    play_fx_t *fx = &tr->pfx;
+    pfx_active_t *an = &fx->active_notes[key & 0x7F];
+    for (int c = 0; c < (int)tr->carry_count; c++) {
+        if (tr->carry[c].lane_idx != 0xFF || tr->carry[c].pitch != key || !(baked || tr->carry[c].baked)) continue;
+        if (!an->active) return;
+        int k = an->gen_count > 0 ? an->gen_notes[0] & 0x7F : -1;
+        if (k < 0 || k == (key & 0x7F) || fx->active_notes[k].active)
+            for (k = 127; k >= 0 && (k == (key & 0x7F) || fx->active_notes[k].active); k--) {}
+        if (k < 0) return;                         /* (every key sounding: the guard decides, as before) */
+        fx->active_notes[k] = *an;
+        an->active = 0;
+        tr->carry[c].pitch = (uint8_t)k;
+        return;
     }
 }
 /* ...a drum lane's: by its note (a baked drum clip's lanes are the notes'
