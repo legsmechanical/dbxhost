@@ -1178,12 +1178,16 @@ export function songOnStepPress(k) {
         }
     } else if (S.songHeld) {
         const h = S.songHeld;
-        if (k !== h.btn && !h.looped) {
+        if (k !== h.btn && !h.looped && !(h.b && h.b.combine)) {
             /* a step on ANOTHER region may be the second step of a Combine:
              * its tap resizes on its release, its hold is the Combine (the
-             * step a gap or the held region's own: the resize, at once) */
+             * step a gap or the held region's own: the resize, at once). A
+             * newer press takes over from a second step still pending (its
+             * release then does nothing): the last step pressed wins. Under
+             * the Combine menu a step does nothing. */
             const pos = stepTarget(k), i = heldRegion(h), j = songRegionAt(pos);
-            if (!h.b && i >= 0 && j >= 0 && j !== i && !holdAssigned(h))
+            h.b = null;
+            if (i >= 0 && j >= 0 && j !== i && !holdAssigned(h))
                 h.b = { btn: k, pos, t0: nowMs(), rs: S.song.sr[j].start, combine: false };
             else resize(k);
         }
@@ -1209,6 +1213,11 @@ export function songOnStepRelease(k) {
     if (l && l.abtn === k) loopFirstUp(l);
     const h = S.songHeld;
     if (h && h.btn === k) {
+        /* the first step let go while a second is still down, short of a
+         * Combine: that second step was a tap, and a tap resizes — now,
+         * while its region is still the held one (its own release is then
+         * the song's, and does nothing) */
+        if (h.b && !h.b.combine) resize(h.b.btn);
         S.songHeld = null;
         if (h.linked) linkWrite('song_link_done', '');
         invalidateLEDCache();

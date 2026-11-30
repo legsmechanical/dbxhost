@@ -3,10 +3,12 @@
  * Combine menu (mockup 09: the two regions' names, one row "Combine" with the
  * span, CLICK BAKE INTO ONE); a click sends song_combine and the mirror shows
  * the one baked region at once; letting go of the second step goes back to
- * the first's own menu; a plain tap of it still resizes (on its release); a
- * second step on a gap or on the held region itself resizes at once, as
- * before, and never combines; the second held before the anchor; the anchor's
- * color; the engine's refusals said. */
+ * the first's own menu; a plain tap of it still resizes (on its release, or
+ * on the first step's if that goes first); a second step on a gap or on the
+ * held region itself resizes at once, as before, and never combines; a newer
+ * press takes over from a pending second step; under the Combine menu a step
+ * does nothing; the second held before the anchor; the anchor's color; the
+ * engine's refusals said. */
 import { rig, bootSong, step, assert, finish, JOG, JOG_TURN } from './_song_rig.mjs';
 
 async function main() {
@@ -181,6 +183,56 @@ step('⭐ letting go of the anchor while the second is held: it ends; the second
     assert(!S.songHeld, 'the hold outlived its step');
     stepUp(4);
     assert(!keys().length && srText() === '0+32 64+32', 'wrote ' + srText());
+});
+
+step('⭐⭐ a newer press takes over from a pending second step: the last step pressed wins', () => {
+    /* B on S2 pending, then C on the gap (bar 3): C resizes at once; B's release does nothing */
+    stepDown(0); stepDown(4); stepDown(2);
+    assert(JSON.stringify(keys()) === JSON.stringify(['song_len=0 48']), 'the gap step did not resize at once');
+    stepUp(4);
+    assert(!keys().length, 'the superseded second step resized on its release');
+    stepUp(2); stepUp(0);
+    assert(!keys().length && srText() === '0+48 64+32', 'wrote ' + srText());
+    reset();
+    /* B on S3 pending, then C on S2: C is the pending one now, and only its release resizes */
+    reset([[1, 0, 16, 0, 1, [0, N, N, N, N, N, N, N]], [2, 32, 16, 0, 1, [1, N, N, N, N, N, N, N]],
+           [3, 64, 32, 0, 1, [2, N, N, N, N, N, N, N]]]);
+    stepDown(0); stepDown(4); stepDown(2);
+    assert(S.songHeld.b && S.songHeld.b.btn === 2 && !keys().length, 'the newer step is not the pending one');
+    stepUp(4);
+    assert(!keys().length, 'the superseded second step resized on its release');
+    tick(HOLD);
+    assert(headerText() === 'S1 + S2', 'the newer step held: not its Combine ' + headerText());
+    stepUp(2);
+    assert(!keys().length, 'letting go of the Combine resized');
+    stepUp(0);
+    reset();
+});
+
+step('⭐⭐ under the Combine menu a third step does nothing', () => {
+    stepDown(0); stepDown(4); tick(HOLD);
+    assert(headerText() === 'S1 + S2', 'setup: the Combine menu ' + headerText());
+    stepDown(2); stepDown(6);                        /* a gap step; a step on S2 */
+    assert(!keys().length && srText() === '0+32 64+32', 'a step under the Combine menu wrote: ' + JSON.stringify(take()));
+    tick();
+    assert(headerText() === 'S1 + S2', 'the Combine menu went: ' + headerText());
+    stepUp(2); stepUp(6);
+    assert(!keys().length, 'its release wrote');
+    click();
+    assert(JSON.stringify(keys()) === JSON.stringify(['song_combine=0 64']), 'the click did not combine');
+    stepUp(4); stepUp(0);
+    reset();
+});
+
+step('⭐⭐ the first step let go before a tapped second: the tap still resizes (on the first\'s release)', () => {
+    stepDown(0); stepDown(4);
+    assert(!keys().length, 'resized on the press');
+    stepUp(0);
+    assert(JSON.stringify(keys()) === JSON.stringify(['song_len=0 64']), 'the tap did not resize');
+    assert(!S.songHeld, 'the hold outlived its step');
+    stepUp(4);
+    assert(!keys().length && srText() === '0+64 64+32', 'the second step\'s release wrote: ' + srText());
+    reset();
 });
 
 step('⭐⭐ a refusal says why: CAN NOT COMBINE and the reason; the song read again', () => {
