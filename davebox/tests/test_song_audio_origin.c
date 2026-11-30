@@ -15,7 +15,9 @@
  *   - off the sample's own tempo a split song is its linked region, frame for
  *     frame; ping-pong hand-overs and an edge during a Warp anchor's wait;
  *   - the origin round-trips save / load, and a project with no song saves no
- *     origin at all. */
+ *     origin at all;
+ *   - (Loop (Pitch), Free) a region launching the clip again starts on its
+ *     tick's frame, the sample before it untouched until then. */
 #include "song_test_util.h"
 #include <sys/stat.h>
 #include <unistd.h>
@@ -179,6 +181,39 @@ int main(void) {
     snprintf(pth, sizeof pth, "%s/proj/dAVEBOx", g_root); mkdir(pth, 0775);
     snprintf(pth, sizeof pth, "%s/src/ramp.wav", g_root); write_ramp(pth, 4.0);
     snprintf(pth, sizeof pth, "%s/src/ramp8.wav", g_root); write_ramp8(pth, 4.0);
+
+    /* ---- a region the song launches while the track's sample sounds — the
+     * same clip again, its first region stopping partway into it — starts
+     * on its tick's frame: the sample before it plays on, untouched, up to
+     * that frame (it used to be let go at the top of the block), and in
+     * Loop (Pitch) the sample starts again from the top (it used to play on
+     * where it was). Against the same song with the first region running on
+     * instead: the two are the same up to the launch tick exactly. ---- */
+    for (int md = 0; md < 2; md++) {
+        char m[200];
+        g_mode = md ? M_FREE : M_PITCH;
+        hx_t *h = rig();
+        const int NB = 22 * 5512 / 128;
+        for (int run = 0; run < 2; run++) {
+            hx_set_param(h, "song_clear", "");
+            key(h, "song_link", "%d %d %d", 0, 4, 0); hx_set_param(h, "song_link_done", "");
+            hx_set_param(h, "song_len", run ? "0 12" : "0 20");
+            if (run) { key(h, "song_link", "%d %d %d", 12, 4, 0); hx_set_param(h, "song_link_done", ""); hx_set_param(h, "song_len", "12 8"); }
+            take(h, run ? G : F, NB, -1, NULL, NULL, NULL);
+        }
+        int k = -1, d = -1;
+        for (int x = 0; x < NB * 128 && k < 0; x++) if (F[x]) k = x - 1;      /* (the ramp's frame 0 is 0) */
+        for (int x = 0; x < NB * 128 && d < 0; x++) if (F[x] != G[x]) d = x;
+        const int want = k + 12 * 5512 + 6;                                    /* step 12's tick: 66150 frames on */
+        snprintf(m, sizeof m, "%s: a region launched again starts on its tick's frame %d, the sample before it untouched until then (first change at %d)",
+                 MNAME[g_mode], want, d);
+        HX_ASSERT(k >= 0 && d >= want && d <= want + 2, m);
+        if (g_mode == M_PITCH) {
+            snprintf(m, sizeof m, "%s: a region launched again plays its sample from the top (%d, %d frames on)", MNAME[g_mode], G[want + 64], 64);
+            HX_ASSERT(G[want + 64] <= 64, m);
+        }
+        hx_destroy(h);
+    }
 
     /* ---- Free at another Speed, and another tempo: a copy plays what its
      * linked region would play over its span (its source's Free, from where
