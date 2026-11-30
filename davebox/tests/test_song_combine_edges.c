@@ -21,7 +21,8 @@
  *   7. a table groove playing steps early: early across the edges, as the
  *      clip that carried on played them.
  *   8. the combined region combined again with the link before it: the walk
- *      goes on across the edge it kept. */
+ *      goes on across the edge it kept.
+ *   9. ...and with the link after it: the new region keeps the edge in. */
 #include "unroll_fuzz.h"
 
 static void wait_jobs(hx_t *h) {
@@ -276,7 +277,9 @@ int main(void) {
      * edges the clip carried on, so its notes went early there too ======= */
     /* ======= 8. the combined region combined again with the link before it:
      * the walk goes on across its kept edge (no pressure released there) ======= */
-    for (int sec = 7; sec <= 8; sec++) {
+    /* ======= 9. ...and with the link after it: the new region starts where
+     * the old one did, so it keeps the edge in ======= */
+    for (int sec = 7; sec <= 9; sec++) {
         hx_t *h = fresh();
         seq8_instance_t *I = (seq8_instance_t *)h->inst;
         clip_setup(h);
@@ -296,12 +299,14 @@ int main(void) {
         region_at(h, 32, 8, 1, 0);
         region_at(h, 40, 20, 1, 0);
         region_at(h, 60, 4, 7, 2);
-        if (sec == 8) {
+        if (sec >= 8) {
             HX_ASSERT(combine(h, 20, 32) == SONG_JOB_OK, "combined once");
             HX_ASSERT(ent(I, 1, 20) && ent(I, 1, 20)->cin == 1, "its edge into it kept");
         }
         play_pc(h, 64, g_a, &g_an);
-        HX_ASSERT(combine(h, sec == 7 ? 20 : 0, sec == 7 ? 32 : 20) == SONG_JOB_OK, sec == 7 ? "combined" : "combined again");
+        HX_ASSERT(combine(h, sec == 7 ? 20 : sec == 8 ? 0 : 20, sec == 7 ? 32 : sec == 8 ? 20 : 40) == SONG_JOB_OK,
+                  sec == 7 ? "combined" : "combined again");
+        if (sec == 9) HX_ASSERT(ent(I, 1, 20) && ent(I, 1, 20)->cin == 1 && ent(I, 1, 20)->len == 40, "the edge in kept by the new region");
         play_pc(h, 64, g_b, &g_bn);
         HX_ASSERT(!cmp_onoff(1), sec == 7 ? "early across the edges, as before" : "combined again, it sounds as before");
         HX_ASSERT(!cmp_cc(255, ST(64), 1), sec == 7 ? "pressure as before" : "combined again: pressure held across the old edge, as before");

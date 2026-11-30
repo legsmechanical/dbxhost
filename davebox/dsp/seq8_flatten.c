@@ -787,9 +787,12 @@ static int fl_region_setup(seq8_instance_t *inst, int i, int notes) {
         u->Rx = f->span - (r->start - f->a0) * (uint32_t)TICKS_PER_STEP;
     u->kN = (u->pos0 + u->R - 1) / u->cyc + 1;
     u->k = u->k0;
-    /* the first region, carried on into from before the span: the ratchet
+    /* the first region, carried on into from before the span, or a link
+     * carried on into from a combined copy (whose end cut them): the ratchet
      * hits the chain still had to play here, from its pass before too */
-    u->rneg = f->comb && notes && f->wi && i == 0 && song_link_cont(inst, f->t, f->i0);
+    u->rneg = f->comb && notes && f->wi
+              && ((i == 0 && song_link_cont(inst, f->t, f->i0))
+                  || (SONG_RG_LINKED(r) && song_edge_cont(inst, f->t, f->i0 + i, NULL, NULL)));
     if (u->rneg && u->k0 > u->kp) u->k = u->k0 - 1;
     u->tps_out = f->tps_out;
     if (notes) fl_upfx(inst, i, &fl_up);
@@ -1133,7 +1136,7 @@ static int fl_at_pass(seq8_instance_t *inst, at_auto_t *da) {
              * clip (at_auto_release): the same clip launched again — a link
              * to it, or one it carries straight on into — holds what it had */
             const uint8_t sc = (uint8_t)fl_src_slot(s, f->t, f->ri);
-            const int cont = sc == f->alc || song_edge_cont(inst, f->t, f->i0 + f->ri, NULL, NULL);
+            const int cont = sc == f->alc || song_edge_cont(inst, f->t, f->i0 + f->ri, NULL, NULL);   /* (or across a combined copy's kept edge) */
             f->alc = sc;
             if (f->have && xo) fl_at_pt(f, da, xo - 1u, (uint8_t)f->lastv);
             if (f->have && f->lastv && l < 0 && !cont) fl_at_pt(f, da, xo, 0);
