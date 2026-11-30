@@ -10,6 +10,16 @@ typedef struct { uint32_t tick; uint8_t kind, a, b; } ev_t;
 static ev_t g_a[EV_MAX], g_b[EV_MAX];
 static int g_an, g_bn, g_seen;
 static long g_ev_lost;                     /* events a full list dropped: a compare past them means nothing */
+/* ...so a unit that dropped any fails, whatever it compared: checked at its
+ * exit (a unit that counts them itself, as the Combine fuzz does, fails the
+ * seed and clears the count) */
+static void ev_lost_check(void) {
+    if (!g_ev_lost) return;
+    printf("FAIL: %ld events past the capture list (EV_MAX): what was compared is not what played\n", g_ev_lost);
+    fflush(stdout);
+    _exit(1);
+}
+__attribute__((constructor)) static void ev_lost_watch(void) { atexit(ev_lost_check); }
 static void drain(ev_t *out, int *n, uint32_t tick) {
     for (; g_seen < hx_stub_event_count(); g_seen++) {
         const hx_midi_event *e = hx_stub_event(g_seen);
