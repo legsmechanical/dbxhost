@@ -568,6 +568,14 @@ typedef struct {
     int16_t  cond_deg;
     int16_t  cond_semi;
     uint8_t  cond_snd;
+    /* What struck it (skey) and what holds it at its end (ekey): 0x100 |
+     * the CLIP key — what a live note is keyed on, both the same — or, on a
+     * BAKED region's copy, where a note is keyed on what it sounds, the keys
+     * of the clip notes it was baked from (its pad, written by the bake,
+     * FL_K_*); 0x200 an echo's or arpeggio's note baked in (no key); 0 not
+     * known (a copy loaded from a file). Across a baked edge a carried note
+     * ends on the same key, as live (song_carry_end_out). */
+    uint16_t skey, ekey;
     double   spc;
     int      stored_repeat_count;
     struct {
@@ -2028,6 +2036,7 @@ typedef struct {
     int      emit_bypass_swing;       /* set to 1 around live-tap emissions; pfx_send/drum_pfx_send skip swing when nonzero */
     int      pre_returning;           /* 1 while pre_handback plays a PRE effect's output: live_note_on/off must not send it back in */
     int      post_returning;          /* 1 while post_handback plays a POST module's output: it goes through the track's effects, not back into the module */
+    uint16_t note_skey;               /* the next pfx_note_on's clip note, as pfx_active_t.skey reads its pad (0: none); read once */
     uint8_t  in_tick;                 /* inside render's per-tick loop: a Move note-off sent now is heard */
     int      in_queue_drain;          /* set inside pfx_q_fire/drum_pfx_q_fire so re-entered pfx_send/drum_pfx_send skip the swing block (preserving arp/looper/merge hooks but preventing re-queue) */
     lead_ev_t lead_q[LEAD_RING];      /* THE LEAD: what is held LEAD_BLOCKS (lead_hold) */
@@ -4332,8 +4341,10 @@ static void silence_track_notes_v2(seq8_instance_t *inst, seq8_track_t *tr);
 static void pp_push(seq8_instance_t *inst, seq8_track_t *tr, uint8_t pitch, uint8_t src_pitch, uint16_t ticks, uint8_t lane);
 static void song_carry_end_pitch(seq8_instance_t *inst, seq8_track_t *tr, uint8_t pitch);
 static void song_carry_end_lane(seq8_instance_t *inst, seq8_track_t *tr, uint8_t lane);
-static void song_carry_end_out(seq8_instance_t *inst, seq8_track_t *tr, const uint8_t *gen, int gc);
+static void song_carry_end_out(seq8_instance_t *inst, seq8_track_t *tr, const uint8_t *gen, int gc, uint16_t skey);
 static void song_carry_rekey(seq8_instance_t *inst, seq8_track_t *tr, uint8_t key);
+/* A baked note's pad byte (FL_K_*, seq8_flatten.c) as pfx_active_t reads it. */
+static inline uint16_t song_fl_key(uint8_t c) { return !c ? 0 : (c & 0x80) ? (uint16_t)(0x100 | (c & 0x7F)) : 0x200; }
 static int  song_track_baked(const seq8_instance_t *inst, int t);
 static void song_carry_end_note(seq8_instance_t *inst, seq8_track_t *tr, uint8_t pitch);
 static void song_carry_silence(seq8_instance_t *inst, seq8_track_t *tr);
@@ -6615,6 +6626,8 @@ static int pfx_retrig_drop(pfx_event_t *ev, int *n, pfx_active_t *const *rec, in
 
 static void pfx_note_on(seq8_instance_t *inst, seq8_track_t *tr,
                         uint8_t orig_note, uint8_t vel) {
+    const uint16_t nsk = inst->note_skey;   /* (read once, whatever this call does) */
+    inst->note_skey = 0;
     /* A Slicer has no velocity (Josh, 2026-11-02: "no velocity modulation"):
      * every chop, played, sequenced or merged, enters at one level, so a DELAY
      * echo's level never follows how hard a pad was hit. */
@@ -6680,8 +6693,12 @@ static void pfx_note_on(seq8_instance_t *inst, seq8_track_t *tr,
 
     /* ...and one still ringing from a BAKED region, or ringing into one, ends
      * here when this note sounds its pitch (song_carry_end_out). */
+    /* its key, as a carried note matches it (pfx_active_t.skey) */
+    const int bkd = song_track_baked(inst, t_idx);
+    const uint16_t skey = bkd ? song_fl_key((uint8_t)nsk) : (uint16_t)(0x100 | (orig_note & 0x7F));
+    const uint16_t ekey = bkd ? song_fl_key((uint8_t)(nsk >> 8)) : skey;
     if (tr->carry_count && !inst->post_returning) {
-        song_carry_end_out(inst, tr, gen, gc);
+        song_carry_end_out(inst, tr, gen, gc, skey);
         if (an->active) song_carry_rekey(inst, tr, orig_note);   /* (a carried note of this key it did not end) */
     }
 
@@ -6758,6 +6775,8 @@ static void pfx_note_on(seq8_instance_t *inst, seq8_track_t *tr,
     an->on_delay      = groove_note_park(inst, (int)fx->track_idx);
     an->orig_velocity = (uint8_t)v;
     an->gen_count     = gc;
+    an->skey          = skey;
+    an->ekey          = ekey;
     memcpy(an->gen_notes, gen, (size_t)gc);
     pfx_cond_stamp(inst, an);   /* A1-stamp */
 
@@ -14279,17 +14298,23 @@ static void song_carry_end_pitch(seq8_instance_t *inst, seq8_track_t *tr, uint8_
 /* A carried note and a new one across a BAKED region's edge (either is the
  * baked one). Between two regions playing their clips live, a carried note
  * ends when the same CLIP note strikes again (song_carry_end_pitch: the key,
- * before NOTE FX). A baked region's notes are what sounded — NOTE FX already
- * in them — so the key they came from is gone: across its edge the carried
- * note ends when the new one sounds a pitch it is sounding. The same, for
- * the same clip on both sides of the edge (the case that ends a carry). */
-static void song_carry_end_out(seq8_instance_t *inst, seq8_track_t *tr, const uint8_t *gen, int gc) {
+ * before NOTE FX); a note of another key sounding its pitch is not struck
+ * again (the pitch is sounding) and ends nothing. A baked region's notes are
+ * keyed on what they sound — NOTE FX already in them — so the clip key each
+ * came from rides with it (pfx_active_t.skey, from the bake's note_t pad[1]):
+ * with both keys known, the carried note ends on the same key, as live. A
+ * copy loaded from a file has lost them: across its edge the carried note
+ * then ends when the new one sounds a pitch it is sounding (the same clip on
+ * both sides of the edge, the case that ends a carry). */
+static void song_carry_end_out(seq8_instance_t *inst, seq8_track_t *tr, const uint8_t *gen, int gc, uint16_t skey) {
     const int baked = song_track_baked(inst, (int)(tr - inst->tracks));
     for (int c = 0; c < (int)tr->carry_count; c++) {
         if (tr->carry[c].lane_idx != 0xFF || !(baked || tr->carry[c].baked)) continue;
         const uint8_t key = tr->carry[c].pitch;
         const pfx_active_t *an = &tr->pfx.active_notes[key & 0x7F];
         int hit = 0;
+        if (an->active && an->ekey && skey) hit = (skey & 0x100) && an->ekey == skey;   /* (no key ends nothing) */
+        else
         for (int i = 0; an->active && i < an->gen_count && !hit; i++)
             for (int k = 0; k < gc && !hit; k++) hit = an->gen_notes[i] == gen[k];
         if (!hit) continue;

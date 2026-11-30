@@ -25,9 +25,11 @@
  *   9. ...and with the link after it: the new region keeps the edge in.
  *  10. a note ringing into the span from a live region with NOTE FX Octave,
  *      the span's first note baked to the carried note's key: it does not
- *      cut the carried note (live, another key does not); and one ringing
- *      out of the span (its key what it sounds) into a live note of that
- *      key that sounds another pitch. */
+ *      cut the carried note (live, another key does not); one ringing out
+ *      of the span (its key what it sounds) into a live note of that key
+ *      that sounds another pitch; another key sounding the carried pitch
+ *      (not struck again, live); the same key out of the span sounding
+ *      another pitch (ends it, live) — a baked note keeps its clip keys. */
 #include "unroll_fuzz.h"
 
 static void wait_jobs(hx_t *h) {
@@ -325,22 +327,34 @@ int main(void) {
      * — the carried note's KEY — and must not cut it either; then the same
      * with the octaves the other way (the carried note sounding 48 from key
      * 60, Octave -1, the span's baked note 60 from key 72) ======= */
-    for (int dir = 0; dir < 3; dir++) {
+    /* dir 0: into the span — Octave +1 (key 60, 72) into key 48, Octave +1
+     *        (60): another key on the carried note's key; rings on.
+     * dir 1: the same with Octave -1 (key 60, 48) into key 72, -1 (60).
+     * dir 2: out of the span — Octave +1 (key 60, 72) into a live key 72,
+     *        Octave -1 (60); rings on.
+     * dir 3: into the span — key 60, Octave +1 (72) into key 72 with no
+     *        Octave (72): another key on its pitch — live it is not struck
+     *        again and the carried note rings on (keyed, not by its sound).
+     * dir 4: out of the span — key 60, Octave +1 (72) into a live key 60
+     *        with no Octave (60): the same key — live it ends the carried
+     *        note there (keyed, not by its sound). */
+    for (int dir = 0; dir < 5; dir++) {
         hx_t *h = fresh();
         seq8_instance_t *I = (seq8_instance_t *)h->inst;
         song_note(h, 7, 2, 0, 40);
         clip_t *a = &I->tracks[1].clips[0], *b = &I->tracks[1].clips[1];
+        static const int bkey[5] = { 48, 72, 72, 72, 60 }, aoct[5] = { 1, -1, 1, 1, 1 }, boct[5] = { 1, -1, -1, 0, 0 };
         a->note_count = 0;
         clip_insert_note(a, 12 * 24, 8 * 24, 60, 100);   /* step 12, eight steps: past its region's end */
         clip_build_steps_from_notes(a);
-        a->pfx_params.octave_shift = dir ? -1 : 1;
+        a->pfx_params.octave_shift = aoct[dir];
         b->note_count = 0;
-        clip_insert_note(b, 0, 2 * 24, dir ? 72 : 48, 100);
+        clip_insert_note(b, 0, 2 * 24, bkey[dir], 100);
         clip_insert_note(b, 8 * 24, 2 * 24, 50, 100);
         clip_build_steps_from_notes(b);
-        b->pfx_params.octave_shift = dir ? -1 : 1;
-        if (dir == 2) {                                  /* out of the span: Octave +1 (72) into key 72, Octave -1 (60) */
-            a->pfx_params.octave_shift = 1;
+        b->pfx_params.octave_shift = boct[dir];
+        const int out = dir == 2 || dir == 4;
+        if (out) {
             region_at(h, 0, 16, 1, 0);
             region_at(h, 16, 16, 1, 0);                  /* the span: two regions of slot 0 */
             region_at(h, 32, 16, 1, 1);                  /* the live region after it */
@@ -351,19 +365,22 @@ int main(void) {
         }
         region_at(h, 48, 4, 7, 2);
         play_pc(h, 52, g_a, &g_an);
-        const uint32_t edge = dir == 2 ? 32 : 16;
-        {   /* control: live, the carried note ends at its gate (four steps on) */
+        const uint32_t edge = out ? 32 : 16, ends = dir == 4 ? edge : edge + 4;
+        {   /* control: live, the carried note ends at its gate (four steps on), or — the same key — at the edge */
             int off = -1;
             const uint8_t carried = dir == 1 ? 48 : 72;
             for (int i = 0; i < g_an; i++) if (g_a[i].kind == 3 && g_a[i].a == carried && g_a[i].tick >= ST(edge) && off < 0) off = (int)g_a[i].tick;
             char m[96];
-            snprintf(m, sizeof m, "control: live, the carried %u ends at tick %d (step %u is %u)", carried, off, edge + 4, ST(edge + 4));
-            HX_ASSERT(off == (int)ST(edge + 4), m);
+            snprintf(m, sizeof m, "control %d: live, the carried %u ends at tick %d (step %u is %u)", dir, carried, off, ends, ST(ends));
+            HX_ASSERT(off == (int)ST(ends), m);
         }
-        HX_ASSERT(combine(h, edge == 32 ? 0 : 16, edge == 32 ? 16 : 32) == SONG_JOB_OK, "combined");
+        HX_ASSERT(combine(h, out ? 0 : 16, out ? 16 : 32) == SONG_JOB_OK, "combined");
         play_pc(h, 52, g_b, &g_bn);
-        HX_ASSERT(!cmp_onoff(1), dir == 2 ? "out of the span: the carried note rings on, as before"
-                                 : dir ? "Octave -1: the carried note rings on, as before" : "Octave +1: the carried note rings on, as before");
+        static const char *const what[5] = { "Octave +1: the carried note rings on, as before", "Octave -1: the carried note rings on, as before",
+                                             "out of the span: the carried note rings on, as before",
+                                             "another key on its pitch: the carried note rings on, as before",
+                                             "out of the span, the same key: the carried note ends there, as before" };
+        HX_ASSERT(!cmp_onoff(1), what[dir]);
         hx_destroy(h);
     }
 

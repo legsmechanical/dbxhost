@@ -347,7 +347,7 @@ static fl_ev_t fl_ev_pop(void) {
  * Sources start in time order; their ends wait in a heap, and an end on a
  * tick goes before a start on it. */
 static uint32_t fl_on_t[128];
-static uint8_t fl_ref[128], fl_on_v[128];
+static uint8_t fl_ref[128], fl_on_v[128], fl_on_k[128];   /* (fl_on_k: what struck it first, FL_K_*) */
 static struct { uint32_t t, id; uint8_t g[MAX_GEN_NOTES], n, live; } fl_src[128];
 static uint32_t fl_src_id;
 typedef struct { uint32_t t, id; uint8_t key, kind; } fl_off_t;   /* kind 0: source key's end (id), 1: a pitch's own */
@@ -355,7 +355,16 @@ typedef struct { uint32_t t, id; uint8_t key, kind; } fl_off_t;   /* kind 0: sou
 static fl_off_t fl_offq[FL_OFFQ];
 static uint32_t fl_offn;
 
-static void fl_write(song_flat_t *f, clip_t *d, uint32_t t, uint32_t g, uint8_t p, uint8_t v) {
+/* What a written-in note's pitch was sounded by, kept in its pad (playback
+ * reads it back across a baked region's edge, pfx_active_t.skey / ekey):
+ * pad[0] what struck it first, pad[1] what held it last, each FL_K_KEY | the
+ * clip key (a note of the clip, keyed as live) or FL_K_OWN (an echo's or an
+ * arpeggio's note: no key); 0, not known. A copy loaded from a file has 0. */
+#define FL_K_KEY 0x80
+#define FL_K_OWN 0x01
+static void fl_write_k(song_flat_t *f, clip_t *d, uint32_t t, uint32_t g, uint8_t p, uint8_t v, uint8_t k0, uint8_t k1);
+static void fl_write(song_flat_t *f, clip_t *d, uint32_t t, uint32_t g, uint8_t p, uint8_t v) { fl_write_k(f, d, t, g, p, v, 0, 0); }
+static void fl_write_k(song_flat_t *f, clip_t *d, uint32_t t, uint32_t g, uint8_t p, uint8_t v, uint8_t k0, uint8_t k1) {
     f->made++;
     if (!d) return;
     if (g < 1) g = 1;
@@ -364,14 +373,17 @@ static void fl_write(song_flat_t *f, clip_t *d, uint32_t t, uint32_t g, uint8_t 
      * Gate scales back to the length it sounded (each region's floor is in it) */
     if (f->drum && f->ugt && f->ugt != 100) { const uint32_t n = g * 100u > 50u ? g * 100u - 50u : 0u; g = (n + f->ugt - 1u) / f->ugt; if (g < 1) g = 1; }
     if (g > 65535u) g = 65535u;
-    (void)clip_insert_note(d, t, (uint16_t)g, p, v);
+    const int ni = clip_insert_note(d, t, (uint16_t)g, p, v);
+    if (ni >= 0) { d->notes[ni].pad[0] = k0; d->notes[ni].pad[1] = k1; }
 }
-static void fl_inc(uint8_t p, uint32_t t, uint8_t v) {
-    if (fl_ref[p]++ == 0) { fl_on_t[p] = t; fl_on_v[p] = v; }
+/* k: what strikes it, FL_K_* */
+static void fl_inc(uint8_t p, uint32_t t, uint8_t v, uint8_t k) {
+    if (fl_ref[p]++ == 0) { fl_on_t[p] = t; fl_on_v[p] = v; fl_on_k[p] = k; }
 }
-static void fl_dec(song_flat_t *f, clip_t *d, uint8_t p, uint32_t t) {
+/* k: what lets it go (the last to: what held it last), FL_K_* */
+static void fl_dec(song_flat_t *f, clip_t *d, uint8_t p, uint32_t t, uint8_t k) {
     if (!fl_ref[p]) return;
-    if (--fl_ref[p] == 0) fl_write(f, d, fl_on_t[p], t > fl_on_t[p] ? t - fl_on_t[p] : 1u, p, fl_on_v[p]);
+    if (--fl_ref[p] == 0) fl_write_k(f, d, fl_on_t[p], t > fl_on_t[p] ? t - fl_on_t[p] : 1u, p, fl_on_v[p], fl_on_k[p], k);
 }
 static void fl_off_push(uint32_t t, uint8_t key, uint8_t kind, uint32_t id) {
     if (fl_offn >= FL_OFFQ) { fl_evlost++; return; }
@@ -396,9 +408,9 @@ static fl_off_t fl_off_pop(void) {
 static void fl_settle(song_flat_t *f, clip_t *d, uint32_t t) {
     while (fl_offn && fl_offq[0].t <= t) {
         const fl_off_t o = fl_off_pop();
-        if (o.kind) { fl_dec(f, d, o.key, o.t); continue; }
+        if (o.kind) { fl_dec(f, d, o.key, o.t, FL_K_OWN); continue; }
         if (!fl_src[o.key].live || fl_src[o.key].id != o.id) continue;   /* struck again since: already ended */
-        for (int k = 0; k < fl_src[o.key].n; k++) fl_dec(f, d, fl_src[o.key].g[k], o.t);
+        for (int k = 0; k < fl_src[o.key].n; k++) fl_dec(f, d, fl_src[o.key].g[k], o.t, (uint8_t)(FL_K_KEY | o.key));
         fl_src[o.key].live = 0;
     }
 }
@@ -408,7 +420,7 @@ static void fl_src_on(song_flat_t *f, clip_t *d, uint32_t t, uint8_t key, uint8_
     if (f->drum) { fl_write(f, d, t, g, p, v); return; }   /* a drum lane: each note its own (no pitch count) */
     fl_settle(f, d, t);
     if (fl_src[key].live && fl_src[key].t != t) {      /* the same key again: its copies end first */
-        for (int k = 0; k < fl_src[key].n; k++) fl_dec(f, d, fl_src[key].g[k], t);
+        for (int k = 0; k < fl_src[key].n; k++) fl_dec(f, d, fl_src[key].g[k], t, (uint8_t)(FL_K_KEY | key));
         fl_src[key].live = 0;
     }
     if (!fl_src[key].live) {
@@ -416,19 +428,19 @@ static void fl_src_on(song_flat_t *f, clip_t *d, uint32_t t, uint8_t key, uint8_
         fl_off_push(t + (g ? g : 1u), key, 0, fl_src[key].id);
     }
     if (fl_src[key].n < MAX_GEN_NOTES) fl_src[key].g[fl_src[key].n++] = p;
-    fl_inc(p, t, v);
+    fl_inc(p, t, v, (uint8_t)(FL_K_KEY | key));
 }
 /* a source of its own (an echo, an arpeggio's note) */
 static void fl_out(song_flat_t *f, clip_t *d, uint32_t t, uint32_t g, uint8_t p, uint8_t v) {
     if (p > 127) return;
     if (f->drum) { fl_write(f, d, t, g, p, v); return; }
     fl_settle(f, d, t);
-    fl_inc(p, t, v);
+    fl_inc(p, t, v, FL_K_OWN);
     fl_off_push(t + (g ? g : 1u), p, 1, 0);
 }
 static void fl_out_flush(song_flat_t *f, clip_t *d) {
     fl_settle(f, d, UINT32_MAX);
-    for (int p = 0; p < 128; p++) if (fl_ref[p]) { fl_ref[p] = 1; fl_dec(f, d, (uint8_t)p, fl_on_t[p] + 1u); }
+    for (int p = 0; p < 128; p++) if (fl_ref[p]) { fl_ref[p] = 1; fl_dec(f, d, (uint8_t)p, fl_on_t[p] + 1u, FL_K_OWN); }
 }
 
 static void fl_pend_flush(song_flat_t *f, clip_t *d) {
@@ -451,7 +463,7 @@ static void fl_echo_drop(song_flat_t *f, clip_t *d, uint32_t t) {
     uint32_t k = 0;
     static fl_off_t keep[FL_OFFQ];
     for (uint32_t i = 0; i < fl_offn; i++) {
-        if (fl_offq[i].kind && fl_offq[i].t > t) fl_dec(f, d, fl_offq[i].key, t);
+        if (fl_offq[i].kind && fl_offq[i].t > t) fl_dec(f, d, fl_offq[i].key, t, FL_K_OWN);
         else keep[k++] = fl_offq[i];
     }
     fl_offn = 0;

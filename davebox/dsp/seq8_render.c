@@ -1285,6 +1285,8 @@ static void render_block_body(void *instance, int16_t *out_lr, int frames) {
                                 _at->nm_vg[_sl] = (float)_xvg / 100.0f;
                             }
                         }
+                        /* (a baked copy's note: what struck it and what held it last, its pad — FL_K_*) */
+                        inst->note_skey = _rmx ? 0 : (uint16_t)(n->pad[0] | n->pad[1] << 8);
                         pfx_note_on(inst, tr, emit_pitch, _gvel);
                         pfx_set_gate_override(inst, tr, emit_pitch,
                             pfx_ticks_to_smp(inst, tr, (uint32_t)_sub_gate));
