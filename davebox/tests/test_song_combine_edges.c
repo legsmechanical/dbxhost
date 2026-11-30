@@ -500,7 +500,7 @@ int main(void) {
             clip_t *dl = &ln->clip;
             dl->note_count = 0; dl->length = 4; dl->ticks_per_step = 24;
             if (c) clip_insert_note(dl, 3 * 24, 12, ln->midi_note, 100);
-            else if (v) { clip_insert_note(dl, 3 * 24 + 20, 2, ln->midi_note, 100); ln->pfx_params.gate_time = 400; }
+            else if (v) { clip_insert_note(dl, 3 * 24 + 20, 1, ln->midi_note, 100); ln->pfx_params.gate_time = 400; }   /* (let go on tick 96, sounding on to its Gate) */
             else clip_insert_note(dl, 3 * 24, 4 * 24, ln->midi_note, 100);      /* slot 0's: step 3, rings past the region */
             if (c) clip_insert_note(dl, 0, 12, ln->midi_note, 100);              /* slot 1's: on its first step */
             clip_build_steps_from_notes(dl);
@@ -511,7 +511,9 @@ int main(void) {
         play_pc(h, 12, g_a, &g_an);
         int off = -1;
         for (int k = 0; k < g_an; k++) if (g_a[k].kind == 3 && g_a[k].a == 37 && off < 0) off = (int)g_a[k].tick;
-        HX_ASSERT(off == (int)ST(4), "control: live, the lane's hit at step 4 ends the note ringing on it");
+        /* (v 1: the hit is another pitch — it brings forward only its own
+         * pitch's queued note-off, so the first note sounds on to its Gate) */
+        { char m[120]; snprintf(m, sizeof m, "control %d: live, the note on the lane ends at %d", v, off); HX_ASSERT(off == (int)(v ? 140 : ST(4)), m); }
         HX_ASSERT(combine(h, 0, 4) == SONG_JOB_OK, "combined");
         play_pc(h, 12, g_b, &g_bn);
         HX_ASSERT(!cmp_onoff(1), "one lane, two notes: the hit ends the other, as before");

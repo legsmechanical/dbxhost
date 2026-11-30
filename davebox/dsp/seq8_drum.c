@@ -362,7 +362,7 @@ static void drum_pfx_note_on(seq8_instance_t *inst, seq8_track_t *tr,
     const uint16_t dsk = (nsl & FL_PAD_KEY) ? (uint16_t)(0x100 | (nsl & 0x7F)) : (nsl & FL_PAD_OWN) ? 0x200
                          : song_track_baked(inst, (int)(tr - inst->tracks)) ? 0 : (uint16_t)(0x100 | lidx);
     if (!inst->post_returning) {
-        if (dsk & 0x100) song_drum_lane_ends(inst, tr, px, dsk);
+        if (dsk & 0x100) song_drum_lane_ends(inst, tr, px, dsk, (uint8_t)clamp_i((int)pitch + (int)tr->transpose, 0, 127));
         if (tr->carry_count) {
             if (!dsk) song_carry_end_lane(inst, tr, (uint8_t)lidx);
             song_carry_end_note(inst, tr, pitch);      /* (a carried note whose lane is not known: by its note) */

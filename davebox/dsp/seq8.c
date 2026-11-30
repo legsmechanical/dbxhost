@@ -4354,7 +4354,7 @@ static void song_carry_end_out(seq8_instance_t *inst, seq8_track_t *tr, const ui
 static void song_carry_rekey(seq8_instance_t *inst, seq8_track_t *tr, uint8_t key);
 static int  song_track_baked(const seq8_instance_t *inst, int t);
 static void song_carry_end_note(seq8_instance_t *inst, seq8_track_t *tr, uint8_t pitch);
-static void song_drum_lane_ends(seq8_instance_t *inst, seq8_track_t *tr, drum_pfx_t *px, uint16_t skey);
+static void song_drum_lane_ends(seq8_instance_t *inst, seq8_track_t *tr, drum_pfx_t *px, uint16_t skey, uint8_t pitch);
 static void song_carry_silence(seq8_instance_t *inst, seq8_track_t *tr);
 static void song_carry_hand_off(seq8_instance_t *inst, seq8_track_t *tr);
 static void song_carry_tick(seq8_instance_t *inst, seq8_track_t *tr);
@@ -14380,17 +14380,17 @@ static void song_carry_end_note(seq8_instance_t *inst, seq8_track_t *tr, uint8_t
  * copy's lanes (the same lane, another note) — ends now; and a note of
  * another lane's in px's own record (carried into a copy whose lane for
  * another note sits there) moves to a free record and rings on. */
-static void song_drum_lane_ends(seq8_instance_t *inst, seq8_track_t *tr, drum_pfx_t *px, uint16_t skey) {
+static void song_drum_lane_ends(seq8_instance_t *inst, seq8_track_t *tr, drum_pfx_t *px, uint16_t skey, uint8_t pitch) {
     const int me = (int)(px - tr->drum_lane_pfx);
     for (int l = 0; l < DRUM_LANES; l++) {
         drum_pfx_t *q = &tr->drum_lane_pfx[l];
         if (l != me && !q->active_note.active && q->active_note.skey == skey && q->event_count) {
-            /* its note already let go, its note-off still queued (the lane's
-             * Gate is longer): it comes now, as the lane's own next hit
-             * brings it forward (drum_pfx_note_on) */
+            /* its note already let go, a note-off of this hit's pitch still
+             * queued (the lane's Gate is longer): it comes now, as the lane's
+             * own next hit brings it forward (drum_pfx_note_on) */
             const uint64_t now = q->sample_counter;
             const uint64_t sounds = now + ((inst->emit_bypass_swing || inst->in_queue_drain) ? 0 : groove_park_now(inst, (int)px->track_idx));
-            pfx_offs_before(q->events, &q->event_count, tr->channel, q->active_note.gen_notes[0], sounds);
+            pfx_offs_before(q->events, &q->event_count, tr->channel, pitch, sounds);
             if (sounds <= now && !inst->in_queue_drain) drum_pfx_q_fire(q, now);
             continue;
         }
