@@ -3230,7 +3230,7 @@ static void song_combine(seq8_instance_t *inst, uint32_t pa, uint32_t pb) {
      * span, from its Session clip: never written) into a row of its own */
     uint8_t cnp[SONG_TRACKS] = { 0 }, cprow[SONG_TRACKS][AU_PARTS], cbuilt[SONG_TRACKS][AU_PARTS];
     uint32_t cpst[SONG_TRACKS][AU_PARTS], cpln[SONG_TRACKS][AU_PARTS], cpoff[SONG_TRACKS][AU_PARTS];
-    song_uq_plan_t pp[AU_PARTS * 2];
+    song_uq_plan_t pp[SONG_TRACKS * AU_PARTS];     /* (each Audio track's own AU_PARTS at most) */
     int npp = 0;
     for (int t = 0; t < SONG_TRACKS; t++) {
         if (!((mask >> t) & 1u)) continue;
@@ -3254,7 +3254,7 @@ static void song_combine(seq8_instance_t *inst, uint32_t pa, uint32_t pb) {
                 np = got;
                 continue;
             }
-            if (np >= AU_PARTS || npp >= AU_PARTS * 2) { song_refuse(s, SONG_JOB_PARTS); return; }
+            if (np >= AU_PARTS || npp >= SONG_TRACKS * AU_PARTS) { song_refuse(s, SONG_JOB_PARTS); return; }
             cpst[t][np] = r->start - a; cpln[t][np] = r->len; cbuilt[t][np] = 0;
             if (SONG_RG_LINKED(r)) {
                 const int rr = song_shared_row(inst, (uint8_t)(1u << t), 0, taken);

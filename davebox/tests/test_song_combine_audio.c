@@ -399,6 +399,40 @@ int main(void) {
         HX_ASSERT(!held && !I->song.uq.op, "rows held");
         hx_destroy(h);
     }
+    /* ---- three Audio tracks, 11 linked regions each in the span (33 parts
+     * copied song-wide): the limit is a track's own 16 parts, so it combines,
+     * each track a composite of its 11 ---- */
+    {
+        hx_t *h = rig();
+        seq8_instance_t *I = (seq8_instance_t *)h->inst;
+        for (int t = 5; t <= 6; t++) {
+            char k[32];
+            snprintf(k, sizeof k, "t%d_convert_to_audio", t); hx_set_param(h, k, "");
+            snprintf(k, sizeof k, "t%d_au_pick", t);
+            snprintf(pth, sizeof pth, "0|%s/src/%s", g_root, g_smp);
+            hx_set_param(h, k, pth);
+            for (int i = 0; i < 4000 && au_slot(I, t, 0)->state != 2; i++) { hx_render(h, 1); usleep(500); }
+            HX_ASSERT(au_slot(I, t, 0)->state == 2, "setup: a second Audio track's sample did not load");
+        }
+        for (int r = 0; r < 11; r++) {
+            for (int t = 4; t <= 6; t++) key(h, "song_link", "%d %d %d", r * 16, t, 0);
+            hx_set_param(h, "song_link_done", "");
+            key(h, "song_len", "%d %d", r * 16, 16, 0);
+        }
+        HX_ASSERT(I->song.sr_n == 11, "setup: 11 linked regions on three Audio tracks");
+        const int e = combine(h, 0, 160);
+        snprintf(m, sizeof m, "33 linked Audio parts over three tracks: answered %d, %d regions", e, I->song.sr_n);
+        HX_ASSERT(e == SONG_JOB_OK && I->song.sr_n == 1, m);
+        for (int t = 4; t <= 6; t++) {
+            const au_clip_t *cl = au_slot(I, t, CLIP_HID0 + I->song.rg[t][0].row);
+            snprintf(m, sizeof m, "track %d: a composite of 11 parts (%d)", t, cl->npart);
+            HX_ASSERT(I->song.rg_n[t] == 1 && cl->npart == 11, m);
+        }
+        uint64_t held = 0;
+        for (int t = 0; t < SONG_TRACKS; t++) held |= I->song.hold[t];
+        HX_ASSERT(!held && !I->song.uq.op, "rows held");
+        hx_destroy(h);
+    }
     /* ---- at the cap on the Audio track itself: a plain unique region's row
      * stays in use as its part, so combining two of them frees no row and
      * takes the composite's — at 62 unique regions (62 rows) that is a 63rd:
@@ -436,6 +470,6 @@ int main(void) {
         hx_destroy(h);
     }
     printf("PASS: song combine on an Audio track: a composite of its regions, frame for frame in every play mode "
-           "(stopped, while playing, made longer, split, save / load, deleted; the rows its copies take, at the cap; at the cap on the Audio track itself)\n");
+           "(stopped, while playing, made longer, split, save / load, deleted; the rows its copies take, at the cap; at the cap on the Audio track itself; 16 parts a track, not song-wide)\n");
     return 0;
 }
