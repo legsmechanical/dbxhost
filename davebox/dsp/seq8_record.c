@@ -80,6 +80,7 @@ static struct {
     int          skn;
     song_flat_t *f;
     uint32_t     tend;                 /* past the last note written's start */
+    uint8_t      tail_arp;             /* the span's end is a gap (or the song's): its arpeggio's tail is the copy's */
     /* what it sounded, as notes (one recording; then written into the row) —
      * and, before it starts, room to sort the row it plays */
     note_t       out[REC_NOTES];
@@ -111,7 +112,7 @@ static void rec_emit(play_fx_t *fx, uint8_t status, uint8_t d1, uint8_t d2) {
     e->stamp = rec.in_tick ? rec.cur : REC_PEND;
     e->on = st == 0x90 && d2 > 0;
     e->pitch = d1; e->vel = d2;
-    e->tag = !e->on ? 0 : fx->arp_emitting ? 0 : g_inst->in_queue_drain ? (g_inst->au_echo ? 0x200 : 0) : g_inst->rec_tag;
+    e->tag = !e->on ? 0 : fx->arp_emitting ? 0x800 : g_inst->in_queue_drain ? (g_inst->au_echo ? 0x200 : 0) : g_inst->rec_tag;
 }
 
 static void rec_out(uint32_t tick, uint32_t gate, uint8_t pitch, uint8_t vel, uint8_t k) {
@@ -126,13 +127,16 @@ static void rec_out(uint32_t tick, uint32_t gate, uint8_t pitch, uint8_t vel, ui
 static void rec_note(uint32_t on, uint32_t off, uint8_t pitch, uint8_t vel, uint16_t tag) {
     /* after the span only an echo is the copy's: its TAIL, ringing on past
      * its end as the queue rang it on (song_tail_out) */
-    if (on >= rec.limit && !(tag & 0x200)) return;
+    if (on >= rec.limit && !((tag & 0x200) || (rec.tail_arp && (tag & 0x800)))) return;
     if (on + 1u > rec.tend) rec.tend = on + 1u;
     if ((tag & 0x400) && on < rec.limit && off > rec.limit) {   /* an echo sounding across the end, its off queued */
         rec_out(rec.limit, off - rec.limit, pitch, vel, FL_PAD_TOFF);
         if (rec.limit + 1u > rec.tend) rec.tend = rec.limit + 1u;
     }
     const uint8_t k = (tag & 0x100) ? (uint8_t)(FL_PAD_KEY | (tag & 0x7F)) : on >= rec.limit ? FL_PAD_TAIL : FL_PAD_OWN;
+    /* (past the end into a gap, the arpeggio the echoes still feed plays on
+     * as the span's last region's — the copy's own effects then are none:
+     * what it played goes, played) */
     rec_out(on, off > on ? off - on : 1u, pitch, vel, k);
 }
 
@@ -337,6 +341,10 @@ static void rec_begin(seq8_instance_t *inst, int row) {
     rec.skn = -1;
     rec.f = f;
     rec.tend = 0;
+    {   /* another region of the track right at the span's end (it brings its own effects) */
+        const int nx = f->i0 + f->rn;
+        rec.tail_arp = !(f->comb && nx < s->rg_n[t] && s->rg[t][nx].start == f->cb);
+    }
     rec.on = 0; rec.oi = 0;
     rec.tps = f->tps_out ? f->tps_out : TICKS_PER_STEP;
 }
