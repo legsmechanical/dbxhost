@@ -17,7 +17,11 @@
  *   5. pressure held into the span's start from the same clip before it,
  *      launched again there (the copy's held first point).
  *   6. pressure held across a gap inside the span to the same clip launched
- *      again (the joined lane's hold point before the launch). */
+ *      again (the joined lane's hold point before the launch).
+ *   7. a table groove playing steps early: early across the edges, as the
+ *      clip that carried on played them.
+ *   8. the combined region combined again with the link before it: the walk
+ *      goes on across the edge it kept. */
 #include "unroll_fuzz.h"
 
 static void wait_jobs(hx_t *h) {
@@ -109,7 +113,7 @@ static void clip_setup(hx_t *h) {
     song_note(h, 7, 2, 0, 40);
     clip_t *c = &I->tracks[1].clips[0];
     c->length = 4;
-    clip_insert_note(c, 3 * 24 + 20, 4, 67, 100);
+    clip_insert_note(c, 3 * 24 + 8, 4, 67, 100);      /* hits at 80, 86, 92, 98: the last in the next pass */
     clip_build_steps_from_notes(c);
     c->step_iter[1] = 3 << 4 | 2;
     c->step_ratchet[3] = 4;
@@ -268,7 +272,43 @@ int main(void) {
         hx_destroy(h);
     }
 
+    /* ======= 7. a table groove playing the even steps early: across the
+     * edges the clip carried on, so its notes went early there too ======= */
+    /* ======= 8. the combined region combined again with the link before it:
+     * the walk goes on across its kept edge (no pressure released there) ======= */
+    for (int sec = 7; sec <= 8; sec++) {
+        hx_t *h = fresh();
+        seq8_instance_t *I = (seq8_instance_t *)h->inst;
+        clip_setup(h);
+        song_note(h, 1, 0, 3, 65);
+        if (sec == 7) {
+            groove_t *g = &I->groove;
+            memset(g->off, 0, sizeof g->off);
+            g->kind = GROOVE_TABLE; g->base = 24; g->n_slots = 2;
+            g->off[0] = (int16_t)(-6 * 16);              /* even steps six ticks early */
+            g->amt = 100;
+            /* (no ratchet: a hit written into a note moves with the groove
+             * of the step it lands on, as Bake and Flatten write it) */
+            I->tracks[1].clips[0].step_ratchet[3] = 0;
+        }
+        region_at(h, 0, 20, 1, 0);
+        region_at(h, 20, 12, 1, 0);
+        region_at(h, 32, 8, 1, 0);
+        region_at(h, 40, 20, 1, 0);
+        region_at(h, 60, 4, 7, 2);
+        if (sec == 8) {
+            HX_ASSERT(combine(h, 20, 32) == SONG_JOB_OK, "combined once");
+            HX_ASSERT(ent(I, 1, 20) && ent(I, 1, 20)->cin == 1, "its edge into it kept");
+        }
+        play_pc(h, 64, g_a, &g_an);
+        HX_ASSERT(combine(h, sec == 7 ? 20 : 0, sec == 7 ? 32 : 20) == SONG_JOB_OK, sec == 7 ? "combined" : "combined again");
+        play_pc(h, 64, g_b, &g_bn);
+        HX_ASSERT(!cmp_onoff(1), sec == 7 ? "early across the edges, as before" : "combined again, it sounds as before");
+        HX_ASSERT(!cmp_cc(255, ST(64), 1), sec == 7 ? "pressure as before" : "combined again: pressure held across the old edge, as before");
+        hx_destroy(h);
+    }
+
     printf("PASS: song combine edges (a chain into and on from the span, Iter, ratchet hits, the Program, pressure, save / load; "
-           "no chain; pressure held after a gap; Make unique's give-back; pressure held into the span and across a gap in it)\n");
+           "no chain; pressure held after a gap; Make unique's give-back; pressure held into the span and across a gap in it; a table groove's early notes at the edges; combined again)\n");
     return 0;
 }

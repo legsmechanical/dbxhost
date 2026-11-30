@@ -780,10 +780,10 @@ static int fl_region_setup(seq8_instance_t *inst, int i, int notes) {
         }
     }
     /* a ratchet's hits, cut where its region stops — unless the clip carries
-     * straight on past there inside the span (no launch drops them) */
+     * straight on into the next link inside the span (no launch drops them;
+     * a combined copy carried on into holds them already) */
     u->Rx = 0;
-    if (f->comb && notes && f->i0 + i + 1 < s->rg_n[f->t] && i + 1 < f->rn
-        && (song_link_cont(inst, f->t, f->i0 + i + 1) || song_edge_cont(inst, f->t, f->i0 + i + 1, NULL, NULL)))
+    if (f->comb && notes && f->i0 + i + 1 < s->rg_n[f->t] && i + 1 < f->rn && song_link_cont(inst, f->t, f->i0 + i + 1))
         u->Rx = f->span - (r->start - f->a0) * (uint32_t)TICKS_PER_STEP;
     u->kN = (u->pos0 + u->R - 1) / u->cyc + 1;
     u->k = u->k0;

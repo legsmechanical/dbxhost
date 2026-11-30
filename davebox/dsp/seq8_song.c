@@ -2355,6 +2355,53 @@ static void song_at_hold(seq8_instance_t *inst, int t, int c) {
     }
 }
 
+/* The ratchet hits clip cl (a drum lane's: lane l, else 0xFF) still had to
+ * play when the chain reached el (ticks from its top; e0 its launch's): the
+ * notes it fired in the step before, as playback fires them, each hit due
+ * from here queued (ratchet_pending) — the copy before could not hold them
+ * past its end. pp is put back. */
+static void song_edge_hits(seq8_instance_t *inst, seq8_track_t *tr, clip_t *cl, uint8_t l, int q, uint32_t el, uint32_t e0) {
+    const uint32_t tps = cl->ticks_per_step ? cl->ticks_per_step : TICKS_PER_STEP;
+    const uint32_t cyc = (uint32_t)playback_cycle_steps(cl->playback_dir, cl->playback_audio_reverse, cl->length) * tps;
+    const int8_t keep_pp = cl->pp_dir_state;
+    for (uint32_t d = tps; d >= 1; d--) {
+        if (d > el - e0) continue;                /* (before the chain's launch: nothing fired) */
+        uint16_t st, tis; int8_t pp;
+        clip_anchor_pos(cl, el - d, &st, &pp, &tis);
+        cl->pp_dir_state = pp;
+        const uint32_t cct = playback_audible_cct(cl, st, tis);
+        const uint32_t cycle = cyc ? (el - d) / cyc - e0 / cyc : 0;
+        for (uint16_t ni = 0; ni < cl->note_count; ni++) {
+            const note_t *n = &cl->notes[ni];
+            if (!n->active || note_audio_reverse_cmp_tick(n, cl, q) != cct) continue;
+            const uint16_t sidx = note_step(n->tick, cl->cap, (uint16_t)tps);
+            const uint32_t r = cl->step_ratchet[sidx];
+            if (r < 2) continue;
+            uint32_t rng = 0;
+            if (cl->step_iter[sidx] && !step_trig_pass(cl, sidx, cycle, &rng)) continue;
+            const uint32_t sub = tps / r ? tps / r : 1;
+            for (uint32_t k = 1; k < r && tr->ratchet_pending_count < 24; k++) {
+                if (k * sub < d) continue;        /* (played before the edge) */
+                const int ri = (int)tr->ratchet_pending_count++;
+                memset(&tr->ratchet_pending[ri], 0, sizeof tr->ratchet_pending[ri]);
+                tr->ratchet_pending[ri].pitch = n->pitch;
+                tr->ratchet_pending[ri].vel = n->vel;
+                tr->ratchet_pending[ri].ticks_until_fire = (uint16_t)(k * sub - d + 1u);   /* (counted down from the next tick) */
+                tr->ratchet_pending[ri].gate = (uint16_t)sub;
+                tr->ratchet_pending[ri].lane_idx = l;
+                tr->ratchet_pending[ri].xvg = 100;
+                if (tr->pad_mode == PAD_MODE_SLICER && n->pitch >= AU_NOTE_BASE && n->pitch - AU_NOTE_BASE < AU_MAX_SLICES) {
+                    tr->ratchet_pending[ri].xon = 1;
+                    tr->ratchet_pending[ri].xrev = (uint8_t)(cl->step_xrev[sidx] <= AU_SDIR_REV ? cl->step_xrev[sidx] : AU_SDIR_SLICE);
+                    tr->ratchet_pending[ri].xsemi = (int8_t)cl->step_xsemi[sidx];
+                    tr->ratchet_pending[ri].xstart = cl->step_xstart[sidx]; tr->ratchet_pending[ri].xlen = cl->step_xlen[sidx];
+                }
+            }
+        }
+    }
+    cl->pp_dir_state = keep_pp;
+}
+
 /* Track t crosses a combined copy's edge (song_edge_cont) playing through:
  * it goes on into region i's clip as the clip carried on before the
  * Combine — what is sounding rings on and echoes still to come sound (the
@@ -2396,6 +2443,14 @@ static void song_edge_go_on(seq8_instance_t *inst, int t, int i) {
                                  * (nc->ticks_per_step ? nc->ticks_per_step : TICKS_PER_STEP);
             if (cyc) nc->loop_cycle = (uint16_t)(el / cyc - e0 / cyc);
         }
+    }
+    if (SONG_RG_LINKED(r) && el > e0) {          /* the hits the copy before could not hold */
+        if (tr->pad_mode == PAD_MODE_DRUM && tr->drum_clips[c]) {
+            drum_clip_t *dc = tr->drum_clips[c];
+            for (int l = 0; l < DRUM_LANES; l++)
+                if (dl_owned(dc, l)) song_edge_hits(inst, tr, &dl_rt(dc, l)->clip, (uint8_t)l, dl_r(dc, l)->pfx_params.quantize, el, e0);
+        } else if (tr->pad_mode != PAD_MODE_DRUM && !(tr->pad_mode == PAD_MODE_SLICER && nc->pfx_params.rmx_on))
+            song_edge_hits(inst, tr, nc, 0xFF, tr->pfx.quantize, el, e0);
     }
     s->cur[t] = (uint8_t)i;
     s->cur_start[t] = r->start;
@@ -3353,6 +3408,9 @@ static int song_comb_apply(seq8_instance_t *inst) {
         if (s->rg[t][f].start == a && song_link_cont(inst, t, f)) {
             edge[t].cin = s->rg[t][f].lnk;
             edge[t].cq = s->rg[t][f].off;
+        } else if (s->rg[t][f].start == a && !SONG_RG_LINKED(&s->rg[t][f]) && song_edge_cont(inst, t, f, NULL, NULL)) {
+            edge[t].cin = s->rg[t][f].cin;            /* a combined copy's own edge, combined again */
+            edge[t].cq = s->rg[t][f].cq;
         }
         {   /* the clip the span's last launch put on (a play-once region past its content launches nothing) */
             int k = l;
@@ -3366,6 +3424,10 @@ static int song_comb_apply(seq8_instance_t *inst) {
             edge[t].cout = s->rg[t][l].lnk;
             edge[t].ce = el / (uint32_t)TICKS_PER_STEP + s->rg[t][l].len;
             edge[t].c0 = e0 / (uint32_t)TICKS_PER_STEP;
+        } else if (song_rg_end(&s->rg[t][l]) == b && !SONG_RG_LINKED(&s->rg[t][l]) && song_edge_cont(inst, t, l + 1, NULL, NULL)) {
+            edge[t].cout = s->rg[t][l].cout;          /* a combined copy's own edge, combined again */
+            edge[t].ce = s->rg[t][l].ce;
+            edge[t].c0 = s->rg[t][l].c0;
         }
     }
     for (int t = 0; t < SONG_TRACKS; t++) {
