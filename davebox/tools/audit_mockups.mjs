@@ -114,7 +114,7 @@ screen('after-global-edit', 'GLOBAL', [
 /* Rows shared by both states. Load is a real action; (CURRENT) is not. */
 const PROJ_ROWS = [
     { label: 'Rename', hdr: true, chevron: true },
-    { label: 'Colour', hdr: true, value: 'Blue' },
+    { label: 'Color', hdr: true, value: 'Blue' },
 ];
 
 /* C1 — the selected project is NOT loaded (incl. every fresh launch): the
@@ -128,7 +128,7 @@ screen('after-project-menu', 'SKETCHBOOK', [
  * un-selectability is how a 1-bit display says "status, not control" — it has
  * no dim state to grey a row with (UI_LANGUAGE §6).
  *
- * ⚠ It keeps a full row's height so Rename and Colour stay where they are in
+ * ⚠ It keeps a full row's height so Rename and Color stay where they are in
  * the other state; the menu must not reflow under your thumb. The cursor starts
  * on Rename because it is the first thing that can be pressed.
  *
@@ -142,7 +142,7 @@ kit.drawKitHeader('LIVE SET A', false);
     kit.hdrPrint(Math.round((128 - kit.hdrWidth(t)) / 2), 11, t, 1);
 })();
 kit.drawKitList([{ label: 'Rename', hdr: true, chevron: true },
-                 { label: 'Colour', hdr: true, value: 'Red' }], 0, { topY: 21 });
+                 { label: 'Color', hdr: true, value: 'Red' }], 0, { topY: 21 });
 shoot('after-project-menu-current');
 
 /* C3 — nothing selected, because the prior project no longer exists. The
@@ -157,9 +157,9 @@ kit.drawKitHeader('PROJECTS', false);
 })();
 shoot('after-projects-empty');
 
-/* C4 — the colour picker becomes a list of the colours, not a `< NAME >` text
+/* C4 — the color picker becomes a list of the colors, not a `< NAME >` text
  * row, so its selection grammar is the one the rest of the app uses. */
-screen('after-project-colour', 'SKETCHBOOK COLOUR', [
+screen('after-project-color', 'SKETCHBOOK COLOR', [
     { label: 'Red', hdr: true },
     { label: 'Blue', hdr: true },
     { label: 'Green', hdr: true },

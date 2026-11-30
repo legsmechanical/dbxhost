@@ -1,10 +1,10 @@
-/* tests/js/test_song_loop_color.mjs — the song loop gesture and region colours
+/* tests/js/test_song_loop_color.mjs — the song loop gesture and region colors
  * through the real dispatch, asserting the step LEDs (the MIDI the UI sends)
  * and the screen:
- *   - region colours at rest: linked default green, unique default white, a
- *     chosen colour; start bright, continuation dim; the playhead White, and
+ *   - region colors at rest: linked default green, unique default white, a
+ *     chosen color; start bright, continuation dim; the playhead White, and
  *     on a white step the step dark.
- *   - the held region's Colour row: click to edit, the jog runs the palette,
+ *   - the held region's Color row: click to edit, the jog runs the palette,
  *     the steps follow at once, song_color written (a spun jog folded into
  *     one queued write), click again to finish; Split / Make unique keep it.
  *   - Loop: hold a step + tap another (at once, the last tap wins), a single
@@ -12,7 +12,7 @@
  *     step, Loop alone toggles, Delete + Loop clears.
  *   - a step held, then Loop: its region looped at once, the menu closed, no
  *     resize after, Loop's release toggles nothing.
- *   - LEDs with Loop held: the loop's steps in their colours at full
+ *   - LEDs with Loop held: the loop's steps in their colors at full
  *     brightness (a gap dim white), the rest dark, the held step blinking.
  *   - LEDs with the loop on at rest: the steps inside it blink at half the
  *     held step's rate; outside steady; the playhead steady. Loop off: steady.
@@ -86,7 +86,7 @@ chord();
 assert(S.songView, 'setup: the song world');
 reset();
 
-step('⭐⭐ region colours at rest: linked green, unique white, a chosen colour; bright start, dim continuation, gaps dark', () => {
+step('⭐⭐ region colors at rest: linked green, unique white, a chosen color; bright start, dim continuation, gaps dark', () => {
     const l = ledsAt(OFF_OFF);
     assert(JSON.stringify(l) === JSON.stringify([GREEN, GREEN_DIM, 0, 0, BLUE, BLUE_DIM, WHITE, 0]), 'leds ' + l);
     const l2 = ledsAt(LOOP_ON);
@@ -114,10 +114,10 @@ step('⭐⭐ the header says LOOP while the song loop is on, nothing while it is
     reset();
 });
 
-step('⭐⭐ the Colour row: click, the jog runs the palette, the steps follow, song_color written; click again ends it', () => {
+step('⭐⭐ the Color row: click, the jog runs the palette, the steps follow, song_color written; click again ends it', () => {
     holdMenu(1);                                      /* bar 2, inside R1 */
     let l = list();
-    assert(l && l.rows[4].label === 'Colour' && l.rows[4].value === 'Default' && !l.rows[4].editing, 'row ' + JSON.stringify(l && l.rows[4]));
+    assert(l && l.rows[4].label === 'Color' && l.rows[4].value === 'Default' && !l.rows[4].editing, 'row ' + JSON.stringify(l && l.rows[4]));
     jog(4); click();
     l = list();
     assert(S.songHeld && l.rows[4].editing, 'not editing: ' + JSON.stringify(l.rows[4]));
@@ -131,7 +131,7 @@ step('⭐⭐ the Colour row: click, the jog runs the palette, the steps follow, 
     const c = ledsAt(OFF_OFF);
     assert(c[0] === 1 && c[1] === 0 /* the held step, blink off */, 'leds ' + c);
     at(HOLD_ON);
-    assert(led(1) === 1, 'the held step blinks in its region colour: ' + led(1));
+    assert(led(1) === 1, 'the held step blinks in its region color: ' + led(1));
     click();
     l = list();
     assert(S.songHeld && !l.rows[4].editing && !S.songDlg, 'the click did not end the edit (or ended the hold)');
@@ -139,11 +139,11 @@ step('⭐⭐ the Colour row: click, the jog runs the palette, the steps follow, 
     assert(list().sel === 3 && S.song.sr[0].color === 1, 'the jog still edits after the click');
     stepUp(1);
     at(OFF_OFF);
-    assert(led(0) === 1 && led(1) === 65, 'the region shows its colour: ' + leds());
+    assert(led(0) === 1 && led(1) === 65, 'the region shows its color: ' + leds());
     reset();
 });
 
-step('⭐ a spun jog folds into one queued colour write', () => {
+step('⭐ a spun jog folds into one queued color write', () => {
     defer = true;
     holdMenu(4);                                      /* R2 */
     jog(4); click(); take();
@@ -160,7 +160,7 @@ step('⭐ a spun jog folds into one queued colour write', () => {
     reset();
 });
 
-step('⭐⭐ Split here keeps the colour on both halves; Make unique keeps a chosen colour, a default one turns white', () => {
+step('⭐⭐ Split here keeps the color on both halves; Make unique keeps a chosen color, a default one turns white', () => {
     holdMenu(5); click(); stepUp(5);                  /* Split here at bar 6 */
     const w = S.song.sr.filter((x) => x.start === 64 || x.start === 80);
     assert(w.length === 2 && w.every((x) => x.color === BLUE), 'halves ' + JSON.stringify(w));
@@ -255,7 +255,7 @@ step('⭐⭐ a step held, then Loop: its region looped at once, no menu, no resi
     reset();
 });
 
-step('⭐⭐ Loop held: the loop\'s steps lit full in their colours (a gap dim white), the rest dark, the held step blinks', () => {
+step('⭐⭐ Loop held: the loop\'s steps lit full in their colors (a gap dim white), the rest dark, the held step blinks', () => {
     cc(LOOP, 127); stepDown(0); stepDown(5); stepUp(5);   /* loop bars 1-6, step 0 still held */
     take();
     let l = ledsAt(OFF_OFF);
@@ -340,7 +340,7 @@ step('⭐⭐ the region menu never draws over its hint row: four rows show, the 
     reset();
 });
 
-step('⭐⭐ a colour turn is never folded into a write queued ahead of another edit (it goes after it)', () => {
+step('⭐⭐ a color turn is never folded into a write queued ahead of another edit (it goes after it)', () => {
     /* the engine busy (copies being built): an answer may take seconds, so
      * everything after the first write waits in the queue, in order. Holds
      * by ticks here (a few hundred ms), never a clock jump past the wait. */
@@ -372,9 +372,9 @@ step('⭐ the palette stops at both ends', () => {
     tick(4);
     assert(!keys().some((x) => /^song_color/.test(x)), 'a turn below Default wrote');
     jog(40);
-    assert(S.song.sr[0].color === 26 && list().rows[4].value === 'Magenta', 'the last colour: ' + S.song.sr[0].color);
+    assert(S.song.sr[0].color === 26 && list().rows[4].value === 'Magenta', 'the last color: ' + S.song.sr[0].color);
     jog(3);
-    assert(S.song.sr[0].color === 26, 'past the last colour: ' + S.song.sr[0].color);
+    assert(S.song.sr[0].color === 26, 'past the last color: ' + S.song.sr[0].color);
     stepUp(1);
     reset();
 });

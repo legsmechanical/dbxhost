@@ -1420,7 +1420,7 @@ Each row shows its cycle, the length it repeats over: whole bars (4 BAR), steps 
 
 With the cursor on a row, the step buttons, pages and screen show that row's lane instead of the clip's notes.
 
-- The step buttons are coloured by the value the lane plays on each step: dim for low, bright for high.
+- The step buttons are colored by the value the lane plays on each step: dim for low, bright for high.
 - A step with a point on it blinks off briefly. That is a lock, the step after a lock (where the lane jumps back), a recorded point, or the lane's first step.
 - Steps past the end of the cycle are dark grey.
 - The playhead shows where the lane is in its own cycle.
@@ -1892,7 +1892,7 @@ The pads are the slices, in time order, 32 to a page. A Slicer holds up to 128 s
 The PAD MODE bank sets how the slices sit on the pads:
 
 - 4 Rows: 8 to a row, from the bottom-left.
-- 16 Pads: the left 4×4, then the right 4×4. These are two banks, the right one in the colours of its partner track: 1 with 5, 2 with 6, 3 with 7, 4 with 8.
+- 16 Pads: the left 4×4, then the right 4×4. These are two banks, the right one in the colors of its partner track: 1 with 5, 2 with 6, 3 with 7, 4 with 8.
 
 From an external keyboard, note 36 plays slice 1.
 

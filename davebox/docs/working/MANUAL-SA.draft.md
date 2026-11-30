@@ -1434,7 +1434,7 @@ Each row shows its cycle, the length it repeats over: whole bars (4 BAR), steps 
 
 With the cursor on a row, the step buttons, pages and screen show that row's lane instead of the clip's notes.
 
-- The step buttons are coloured by the value the lane plays on each step: dim for low, bright for high.
+- The step buttons are colored by the value the lane plays on each step: dim for low, bright for high.
 - A step with a point on it blinks off briefly. That is a lock, the step after a lock (where the lane jumps back), a recorded point, or the lane's first step.
 - Steps past the end of the cycle are dark grey.
 - The playhead shows where the lane is in its own cycle.
@@ -1906,7 +1906,7 @@ The pads are the slices, in time order, 32 to a page. A Slicer holds up to 128 s
 The PAD MODE bank sets how the slices sit on the pads:
 
 - 4 Rows: 8 to a row, from the bottom-left.
-- 16 Pads: the left 4×4, then the right 4×4. These are two banks, the right one in the colours of its partner track: 1 with 5, 2 with 6, 3 with 7, 4 with 8.
+- 16 Pads: the left 4×4, then the right 4×4. These are two banks, the right one in the colors of its partner track: 1 with 5, 2 with 6, 3 with 7, 4 with 8.
 
 From an external keyboard, note 36 plays slice 1.
 
@@ -2700,7 +2700,7 @@ Song Mode arranges your Session clips into a song on a timeline. A song is made 
 | | Song Mode |
 |---|---|
 | Screen | The whole song: each region's name on a strip at the top, one row per track below it, a dotted frame around what the steps show, and a line where the song is playing. A linked track is solid, with a notch where its clip loops; a track with its own copy is dotted. The header shows the bar, and the zoom when a step is not one bar; LOOP while the song loop is on |
-| Steps | The timeline, in each region's colour: bright where a region starts, dim where it continues, dark in a gap, white where the song is playing. While the loop is on, the steps inside it blink |
+| Steps | The timeline, in each region's color: bright where a region starts, dim where it continues, dark in a gap, white where the song is playing. While the loop is on, the steps inside it blink |
 | Pads | Play the selected track's instrument. While you hold a step, your Session clips |
 | Knobs | The selected track's banks |
 | [<] [>] | Change page |
@@ -2725,7 +2725,7 @@ A region from one Session row is named after it (S1 for row 1); a region whose c
 - **Split here** splits the region at the held step. The first part stays as it was; the second becomes a unique region whose copies play every note exactly where it was. At the region's first step there is nothing to split, and the screen says so.
 - **Make unique** (a linked region only) gives every track in the region its own copy, written out to the region's length as it plays there: Iter, direction and drum lanes included, play effects still live. An Audio track's copy shares its sample and plays it from where the region's part starts in the clip. Editing the Session clips no longer changes the region. You can do it while the song plays: you hear no change. Made longer later, a unique region repeats what it held; each part of a split repeats only its own part, and so does each part an insert, a delete or a paste leaves of a unique region. Audio tracks behave the same way: a longer region repeats only its own part of the recording.
 - Hold a region's step and tap a later step to change its length: the region then ends where that step ends, longer or shorter, down to one beat. It never runs into the next region: it stops at its start, and the screen says LENGTH TO NEXT. Its clips loop to fill it. This works with the menu open too.
-- **Colour** sets the region's colour on the steps. Click it, turn the jog through the colours (the steps change as you turn), and click again. Default is white for a unique region and green for a linked one. Split halves and pastes keep the colour; Make unique keeps a colour you chose, and a default one turns white.
+- **Color** sets the region's color on the steps. Click it, turn the jog through the colors (the steps change as you turn), and click again. Default is white for a unique region and green for a linked one. Split halves and pastes keep the color; Make unique keeps a color you chose, and a default one turns white.
 - **Delete** in the menu, or hold [Delete] and press a step in a region, deletes it. If another region follows, the screen asks: **Close the gap** (the default) moves everything after it left by its length, the loop with it; **Leave the gap** leaves the bars empty. Click to choose, [Back] cancels. The last region is deleted at once. Your scenes and clips stay.
 - **Insert...** in the menu inserts empty bars at the held step. Turn the jog to set how much, in steps of the zoom (from one step), and click to insert; [Back] cancels. You can let go of the step first. Inside a region, the region splits there and the new bars open between the two parts, which both keep their clips.
 - Tapping clips while you hold a region's step still puts them in the region, as above.
@@ -2752,7 +2752,7 @@ A region from one Session row is named after it (S1 for row 1); a region whose c
 - Hold [Loop], hold the first step and tap the last: the loop is set at once, from the first to the last. Tap another step while you still hold the first to move the end. You can page with [<] [>] while you hold the first step, and at a finer zoom the loop can start and end on any beat. Playback wraps from the end of the loop to its start.
 - Hold [Loop] and tap one step to loop the region on it, from its start to its end; in a gap, that step alone.
 - Hold a step and press [Loop] to loop that step's region at once (this works with its menu open too, and closes it).
-- While you hold [Loop], the steps show the loop: its steps lit in their regions' colours, a gap in it dim white, the rest dark.
+- While you hold [Loop], the steps show the loop: its steps lit in their regions' colors, a gap in it dim white, the rest dark.
 - Tap [Loop] to turn the loop off or on again; the range is kept. [Delete] + [Loop] clears it.
 
 **The Song menu**

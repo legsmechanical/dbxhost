@@ -58,7 +58,7 @@ A few things worth knowing before the first lesson:
   shows the same map. **Tap a pad** to go to that bank, then **let go** of the
   jog. Letting go without tapping puts the map away without choosing.
 - **There are no track buttons.** While the bank map is up, **Steps 1–8** are the
-  tracks, each lit in its own colour. **Tap one** to switch track. Holding **Shift** and turning the jog also walks
+  tracks, each lit in its own color. **Tap one** to switch track. Holding **Shift** and turning the jog also walks
   through the tracks.
 - **Note/Session is the way home.** From any menu, bank or picker, one press
   takes you to Session View. **Holding Back** returns you to the overview of the

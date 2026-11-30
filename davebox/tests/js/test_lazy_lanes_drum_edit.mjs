@@ -52,7 +52,7 @@ S.clockFollowTicks = true;
 const note = (d1, d2) => globalThis.onMidiMessageInternal(new Uint8Array([d2 > 0 ? 0x90 : 0x80, d1, d2]));
 const STEP = (i) => 16 + i;
 const T = 0, AC = 0;
-/* the last colour step button `i` was given (a note-on to note 16 + i;
+/* the last color step button `i` was given (a note-on to note 16 + i;
  * input_filter's setLED sends only on a change, so read the whole capture
  * since fresh() cleared it) */
 const stepLed = (i) => {

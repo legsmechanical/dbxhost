@@ -2900,7 +2900,7 @@ static int song_set_param_in(seq8_instance_t *inst, const char *key, const char 
         return 1;
     }
     if (!strcmp(key, "song_color")) {
-        /* "pos color": the region over step pos takes that step colour (a pad
+        /* "pos color": the region over step pos takes that step color (a pad
          * palette index, 0 the default for its kind); answered at once */
         song_nums(val, a, 2);
         if (a[0] >= 0 && a[1] >= 0 && a[1] <= 127) {
@@ -3387,7 +3387,7 @@ static int song_get_param(const seq8_instance_t *inst, const char *key, char *ou
     if (!strcmp(key, "song_sr")) {
         /* the song-wide regions: "n|id:start:len:flags:tracks:s0.s1.s2.s3.s4.s5.s6.s7:color;…",
          * tracks a bit per track with a region in it, sT its linked Session
-         * slot (-1: none, or a copy), color its step colour (0: its kind's) */
+         * slot (-1: none, or a copy), color its step color (0: its kind's) */
         int n = snprintf(out, (size_t)out_len, "%d|", s->sr_n);
         for (int k = 0; k < s->sr_n && n < out_len - 96; k++) {
             const song_sr_t *w = &s->sr[k];
@@ -3481,8 +3481,8 @@ static void song_serialize(const seq8_instance_t *inst, FILE *fp) {
         if (sn > 0) {
             fputs(",\"sgw\":\"", fp);
             for (int k = 0; k < sn && k < SONG_SR_MAX; k++) {
-                /* the colour only when one was chosen: a song of default
-                 * colours saves exactly as it did before colours */
+                /* the color only when one was chosen: a song of default
+                 * colors saves exactly as it did before colors */
                 fprintf(fp, "%s%d:%u:%u:%d", k ? ";" : "", s->sr[k].id, (unsigned)s->sr[k].start,
                         (unsigned)s->sr[k].len, s->sr[k].flags);
                 if (s->sr[k].color) fprintf(fp, ":%d", s->sr[k].color);
@@ -3527,7 +3527,7 @@ static void song_parse(seq8_instance_t *inst, const char *buf) {
         /* the song-wide regions: sorted, never overlapping, ids unique */
         uint8_t used[256] = {0};
         while (*p && *p != '"' && s->sr_n < SONG_SR_MAX) {
-            /* id:start:len:flags, then :color (a song saved before colours
+            /* id:start:len:flags, then :color (a song saved before colors
              * has none: the default) */
             int v[5] = {0, 0, 0, 0, 0}, k;
             for (k = 0; k < 4; k++) {

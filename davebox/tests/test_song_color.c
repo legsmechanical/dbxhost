@@ -1,12 +1,12 @@
-/* tests/test_song_color.c — a song-wide region's step colour (song_color):
- *   - a new region has colour 0 (the default for its kind); song_color sets
+/* tests/test_song_color.c — a song-wide region's step color (song_color):
+ *   - a new region has color 0 (the default for its kind); song_color sets
  *     the region over a step, answers once, moves the revision; a gap or an
  *     index past the palette changes nothing (still answered).
  *   - song_sr reads it back as its last field.
  *   - carried by every edit that makes a region from another: Split (both
  *     halves, a linked region's unique half too), Insert across a region
  *     (both halves), a paste (Overwrite and Extend), a cut; Make unique keeps
- *     a chosen colour, and a default one stays 0 (the screen draws a unique
+ *     a chosen color, and a default one stays 0 (the screen draws a unique
  *     region's default as white).
  *   - saved and loaded with the song (sgw's fifth field); a song written
  *     without it loads with the default. */
@@ -35,7 +35,7 @@ static int color_at(seq8_instance_t *I, uint32_t start) {
 }
 static void expect_color(seq8_instance_t *I, uint32_t start, int want, const char *what) {
     char m[160];
-    snprintf(m, sizeof m, "%s: region at %u colour %d (want %d)", what, start, color_at(I, start), want);
+    snprintf(m, sizeof m, "%s: region at %u color %d (want %d)", what, start, color_at(I, start), want);
     HX_ASSERT(color_at(I, start) == want, m);
 }
 static int is_unique(seq8_instance_t *I, uint32_t start) {
@@ -72,8 +72,8 @@ int main(void) {
         hx_set_param(h, "song_color", "500 9");          /* a gap */
         hx_set_param(h, "song_color", "0 128");          /* past the palette */
         hx_set_param(h, "song_color", "0 -1");
-        HX_ASSERT(s->job_seq == seq + 3 && s->rev == rev, "a refused colour moved the song or went unanswered");
-        expect_color(I, 0, 17, "after refused colours");
+        HX_ASSERT(s->job_seq == seq + 3 && s->rev == rev, "a refused color moved the song or went unanswered");
+        expect_color(I, 0, 17, "after refused colors");
     }
     hx_set_param(h, "song_color", "64 1");
 
@@ -82,9 +82,9 @@ int main(void) {
         char out[4096], want[96];
         HX_ASSERT(song_get_param(I, "song_sr", out, sizeof out) > 0, "song_sr");
         snprintf(want, sizeof want, "%d:0:64:0:2:-1.0.-1.-1.-1.-1.-1.-1:17;", s->sr[sr_at(I, 0)].id);
-        HX_ASSERT(strstr(out, want), "song_sr's first region with its colour");
+        HX_ASSERT(strstr(out, want), "song_sr's first region with its color");
         snprintf(want, sizeof want, "%d:64:32:0:4:-1.-1.1.-1.-1.-1.-1.-1:1;", s->sr[sr_at(I, 64)].id);
-        HX_ASSERT(strstr(out, want), "song_sr's second region with its colour");
+        HX_ASSERT(strstr(out, want), "song_sr's second region with its color");
     }
 
     /* ---- Split: both halves keep it (the second, unique, too) ---- */
@@ -117,7 +117,7 @@ int main(void) {
     wait_jobs(h);
     HX_ASSERT(sr_at(I, 216) < 0, "cut: the source stayed");
     expect_color(I, 400, 1, "cut: the moved region");
-    /* a unique region pasted: its copies built, the colour carried */
+    /* a unique region pasted: its copies built, the color carried */
     {
         HX_ASSERT(is_unique(I, 64), "setup: a unique region at 64 (the split's half, moved twice)");
         hx_set_param(h, "song_paste", "64 600 0 0");
@@ -126,11 +126,11 @@ int main(void) {
         HX_ASSERT(is_unique(I, 600), "a unique paste is unique");
     }
 
-    /* ---- Make unique: a chosen colour kept, a default one stays default ---- */
+    /* ---- Make unique: a chosen color kept, a default one stays default ---- */
     hx_set_param(h, "song_unique", "400");
     wait_jobs(h);
     HX_ASSERT(is_unique(I, 400), "made unique");
-    expect_color(I, 400, 1, "make unique keeps a chosen colour");
+    expect_color(I, 400, 1, "make unique keeps a chosen color");
     setk(h, "song_link", "%d %d %d", 800, 1, 0, 0); hx_set_param(h, "song_link_done", "");
     expect_color(I, 800, 0, "setup: a default linked region");
     hx_set_param(h, "song_unique", "800");
@@ -146,7 +146,7 @@ int main(void) {
         const int n = s->sr_n;
         for (int k = 0; k < n; k++) { col[k] = s->sr[k].color; st[k] = s->sr[k].start; }
         song_save_blob(I, blob);
-        HX_ASSERT(strstr(blob, ":17;") || strstr(blob, ":17\""), "the colour was not written");
+        HX_ASSERT(strstr(blob, ":17;") || strstr(blob, ":17\""), "the color was not written");
         hx_destroy(h);
         h = hx_create(NULL);
         I = (seq8_instance_t *)h->inst;
@@ -155,7 +155,7 @@ int main(void) {
         song_load_blob(I, blob);
         HX_ASSERT(s->sr_n == n, "regions lost");
         for (int k = 0; k < n; k++) expect_color(I, st[k], col[k], "loaded");
-        /* a song written without colours: the default */
+        /* a song written without colors: the default */
         song_load_blob(I, "{\"v\":38,\"sgv\":3,\"sgr\":\"1:0:16:0:1:255:1:7\",\"sgw\":\"7:0:16:0\"}");
         HX_ASSERT(s->sr_n == 1, "a four-field region did not load");
         expect_color(I, 0, 0, "a four-field region");
@@ -165,9 +165,9 @@ int main(void) {
 
     /* ---- the edits that cut a region in two: Remove across a linked one
      * (song_rm), Clear or Remove across a unique one (its parts written
-     * first), an Overwrite paste into one: both parts keep the colour.
+     * first), an Overwrite paste into one: both parts keep the color.
      * (A song_clr across a LINKED region is a per-track clear: its entries
-     * leave the region, so there is no song-wide region left to colour.) ---- */
+     * leave the region, so there is no song-wide region left to color.) ---- */
     hx_destroy(h);                                     /* a fresh instance: nothing loaded into it */
     h = hx_create(NULL);
     I = (seq8_instance_t *)h->inst;
@@ -183,7 +183,7 @@ int main(void) {
             hx_set_param(h, "song_len", "0 64");
             if (c >= 1) { hx_set_param(h, "song_unique", "0"); wait_jobs(h); HX_ASSERT(is_unique(I, 0), "setup: unique"); }
             hx_set_param(h, "song_color", "0 21");
-            expect_color(I, 0, 21, "setup: coloured");
+            expect_color(I, 0, 21, "setup: colored");
             if (c == 1) hx_set_param(h, "song_clr", "-1 16 32");
             else hx_set_param(h, "song_rm", "-1 16 16");
             wait_jobs(h);
@@ -195,7 +195,7 @@ int main(void) {
             snprintf(m, sizeof m, "%s: the second part", what[c]);
             expect_color(I, c == 1 ? 32 : 16, 21, m);
         }
-        /* an Overwrite paste into the middle of a region: the part after it keeps its colour */
+        /* an Overwrite paste into the middle of a region: the part after it keeps its color */
         hx_set_param(h, "song_clear", "");
         setk(h, "song_link", "%d %d %d", 0, 1, 0, 0); hx_set_param(h, "song_link_done", "");
         hx_set_param(h, "song_len", "0 64");

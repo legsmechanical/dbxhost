@@ -19,9 +19,9 @@ the section into a versioned heading at release time.
   Session changes the song too. Play from the song start, the loop start or a held step, and loop
   part of the song as in Track View: hold [Loop], hold a step and tap another (or tap one step to
   loop its region), or hold a step and press [Loop]; the steps inside the loop blink and the
-  header says LOOP. Regions show on the steps in their own colour (unique white, linked green, or
+  header says LOOP. Regions show on the steps in their own color (unique white, linked green, or
   one you choose from the region's menu). Hold a region's step to open its menu (Split here,
-  Insert..., Delete, Make unique, Colour), or hold it and tap a later step to change its length. Make
+  Insert..., Delete, Make unique, Color), or hold it and tap a later step to change its length. Make
   unique gives every track in a region its own copy, written out as it plays (you hear no
   change, even while the song plays); Split here makes the second part unique. [Delete] + a step
   deletes a region, and asks whether to close the gap it leaves. [Copy] + a region's step, then a
@@ -226,7 +226,7 @@ From the **Sample** menu and TRACK CONFIG.
   with Lo and Hi shown in the setting's units (BPM, dB…).
 
 #### The HUD
-A full-colour companion to the Move's screen in the browser, opened from the web manager or a
+A full-color companion to the Move's screen in the browser, opened from the web manager or a
 tablet's home screen.
 - **Follows what you do on the Move**, and shows more than the OLED has room for: every knob
   with its value, waveforms with a playhead, every automation lane with its curve, and which
@@ -367,7 +367,7 @@ it on a real Move.
   a view is latched, Capture when armed, Mute when a track is soloed, the exit
   hint with Tap Tempo open, and the Shift shortcut hints. Rec's "stopping at
   the end of the page" and merge-notice flashes stay a faster hard blink, so
-  they still read as urgent. Pads still change colour at once on note on and
+  they still read as urgent. Pads still change color at once on note on and
   note off.
 - **The CHORD bank is now the Pad Mode bank, on every melodic track.** Its
   first knob, **Mode**, picks the pad layout (Scale, Chrom, Piano, Chord,
@@ -625,8 +625,8 @@ it in the Schwung module catalog. It needs Schwung 1.7.3 or newer.
 - **MIDI FX sits above the instrument** in a track's sound menu, so the rows
   follow the signal. The menu still opens on the instrument row.
 - **The bank map's track switches moved to Steps 1–8.** While you hold the jog,
-  Steps 1–8 pick the track, each lit in its track colour with the current track
-  blinking colour / white. The right-hand pads are dark on the map now.
+  Steps 1–8 pick the track, each lit in its track color with the current track
+  blinking color / white. The right-hand pads are dark on the map now.
 - **The bank map is hold-only.** Hold the jog and the map is up; let go and it
   is gone. A click no longer leaves the map on screen, so there is nothing to
   close afterwards. Tap as many pads as you like under one hold. The footer
@@ -765,9 +765,9 @@ it in the Schwung module catalog. It needs Schwung 1.7.3 or newer.
   host now load.
 
 ### Fixed
-- **An exported Live set gives its clips a colour.** Clips were written with no
-  colour, and Live could refuse the bundle with "cannot convert to i: color".
-  Each clip now takes its track's colour.
+- **An exported Live set gives its clips a color.** Clips were written with no
+  color, and Live could refuse the bundle with "cannot convert to i: color".
+  Each clip now takes its track's color.
 - **The quick start matches the device again.** It still described switching
   track with Shift + a bottom-row pad, opening TRACK CONFIG with Shift +
   Note/Session, and turning the jog to change bank. All three now go through the
@@ -791,12 +791,12 @@ it in the Schwung module catalog. It needs Schwung 1.7.3 or newer.
 ### Changed
 - **Shift + a bottom-row pad no longer switches track.** The bank map's track
   pads do that now (hold or click the jog, tap a track); Shift + jog still
-  walks the tracks. The bottom row no longer lights in track colours while
+  walks the tracks. The bottom row no longer lights in track colors while
   Shift is held.
 - **The DRUM LANE bank has its own pad look**, so the pads show whether you are
   on DRUM LANE or ALL LANES. On DRUM LANE the selected lane is the track's
-  colour, lanes with hits are light grey and empty lanes dark grey, and the
-  velocity pads are dim track colour. Every other bank looks as before.
+  color, lanes with hits are light grey and empty lanes dark grey, and the
+  velocity pads are dim track color. Every other bank looks as before.
 
 ## [0.0.15] — 2026-10-08 (test build, not in the Schwung catalog)
 ### Added
@@ -809,7 +809,7 @@ it in the Schwung module catalog. It needs Schwung 1.7.3 or newer.
   when you let go.
 - **Track pads on the bank map.** While the map is up, the top two rows of
   the right-hand pads are the eight tracks (1–4, then 5–8), each in its
-  colour with the current one blinking. Tap one to switch track; the screen
+  color with the current one blinking. Tap one to switch track; the screen
   flashes its number and what it plays. Holding the jog, the map stays up
   for a bank tap next; clicked open, it closes on the track.
 
@@ -1224,7 +1224,7 @@ it in the Schwung module catalog. It needs Schwung 1.7.3 or newer.
   drawn underneath it: every pad and button lit as it is on the Move, the
   buttons and pads you are holding, and knob turns. **Save PNG** and
   **Record** capture the screen, the device or both, and the view shows
-  whichever you pick. Dim pad colours are brightened on the page so they read
+  whichever you pick. Dim pad colors are brightened on the page so they read
   the way they do on the hardware.
 ### Fixed
 - **Move tracks' Volume, Pan and Sends work.** On a Move track, Volume, Pan and Send A/B did
@@ -1274,7 +1274,7 @@ it in the Schwung module catalog. It needs Schwung 1.7.3 or newer.
 - **Back at the top of Move's editor brings you back.** In Move's own
   instrument editor, Back steps out a level as before; at the instrument's main
   screen, where Back used to do nothing, it now returns to dAVEBOx.
-- **The pads keep their usual colours in Move's editor.** They used to switch
+- **The pads keep their usual colors in Move's editor.** They used to switch
   to an inverted scheme while Move's editor was open.
 - **Shift + a bottom-row pad leaves Move's editor for that track.** It used to
   switch dAVEBOx's track while Move's screen stayed on the old one.
@@ -1323,7 +1323,7 @@ it in the Schwung module catalog. It needs Schwung 1.7.3 or newer.
 - **Buses on the instrument editor's Module page** — the same screen as the
   Sound menu's Buses row, for instruments that split their voices.
 - **Step recording shows the tie.** Holding pads and pressing **>** lights the
-  steps the note is held over in the tail colour; the note's own step looks like
+  steps the note is held over in the tail color; the note's own step looks like
   any other note.
 - **A copied clip takes its automation — the parts that fit.** Copying or
   cutting a clip (drum or melodic) to another track brings along automation
@@ -1340,7 +1340,7 @@ it in the Schwung module catalog. It needs Schwung 1.7.3 or newer.
 - **The AUTOMATION bank shows each lane on its own terms.** Every row shows
   the length it repeats over (4 BAR, 13 ST, or CLIP when it follows the clip).
   With the cursor on a row, the step buttons, pages and header show that
-  lane: steps coloured by the value it plays (dim to bright, as in dAVEBOx
+  lane: steps colored by the value it plays (dim to bright, as in dAVEBOx
   Legacy), its own pages on Left / Right with the track overview's position
   bar, and its own playhead. Pressing a step there no longer edits notes.
 - **Hold a step to edit its automation.** On the AUTOMATION bank, hold a step
@@ -1547,7 +1547,7 @@ it in the Schwung module catalog. It needs Schwung 1.7.3 or newer.
 - **The step editor's Note and Oct knobs no longer read as dead.** Both change
   the held step's pitch, but their rings were unlit — the one case where the
   lights actively said a working control did nothing.
-- **The Conductor banks light each knob in its track's colour**, since on those
+- **The Conductor banks light each knob in its track's color**, since on those
   three pages a knob *is* a track.
 - **Editing a step from the revealed step page no longer changes the bank
   underneath.** Hold a step and turn the jog right to open its page: a knob there
@@ -2226,7 +2226,7 @@ it in the Schwung module catalog. It needs Schwung 1.7.3 or newer.
 - **The project screen wears the dAVEBOx wordmark.** It's the first thing you
   see after loading, so its header now always reads "dAVEBOx" — with the real
   lowercase letters — on every project screen: the picker, a project's menu,
-  the colour list, and the copy/delete/rename prompts. Each screen's title
+  the color list, and the copy/delete/rename prompts. Each screen's title
   moved into the body.
 - **The sound editor is now a bank.** Turning the jog right past a track's last
   parameter bank lands on **SOUND + CONFIG** — the same screen Shift + Note/Session
@@ -2258,8 +2258,8 @@ it in the Schwung module catalog. It needs Schwung 1.7.3 or newer.
 - **You can tell the loaded project from the selected one again.** On the project
   pads both were flashing white, which made them impossible to distinguish. The
   loaded project now sits steady white and never blinks; the pad you have
-  selected pulses in its own colour. When they are the same project, that pad
-  pulses white against its colour.
+  selected pulses in its own color. When they are the same project, that pad
+  pulses white against its color.
 - **Launching from stock's Tools menu no longer pauses a few seconds.** The
   launcher was waiting up to four seconds on a save request the returning host
   didn't answer; it now checks first and skips instantly when there's nothing
@@ -2273,9 +2273,9 @@ it in the Schwung module catalog. It needs Schwung 1.7.3 or newer.
   that had already exited.
 - **A white project can no longer be mistaken for the loaded one.** White is
   reserved for "this is the open project" in the picker's pad grammar, so a
-  project that had picked white as its own colour sat there looking current
+  project that had picked white as its own color sat there looking current
   even when it wasn't. White is off the palette now, and any project that had
-  it falls back to blue. New projects also get a round-robin default colour
+  it falls back to blue. New projects also get a round-robin default color
   by pad position instead of all starting blue.
 - **The automation lane opens when you click a CC button.** It was opening but
   drawing nothing — the lane's canvas could end up with no size at all, so you
@@ -2568,7 +2568,7 @@ Lots of stability and correctness work, including: crash fixes around drum-clip 
 
 ## [1.0-beta.6] — 2026-06-25
 ### Features
-- **The AUTO bank is now fully functional on drum tracks.** Step LEDs show the automation gradient and a moving playhead, the per-knob automation graph rescales as you change loop lengths, and the pads stay playable while you edit — gray, with the active lane in your track colour and any lane that's sounding lit dimly, while the right 4×4 block stays dark (the pads play their drum sounds and no longer select lanes on this bank). Per-lane loop length (hold Loop + step buttons **or** the jog wheel), Shift + Step 15 double-and-fill, and the rest of the per-lane loop tools all target the automation lane, exactly like melodic tracks.
+- **The AUTO bank is now fully functional on drum tracks.** Step LEDs show the automation gradient and a moving playhead, the per-knob automation graph rescales as you change loop lengths, and the pads stay playable while you edit — gray, with the active lane in your track color and any lane that's sounding lit dimly, while the right 4×4 block stays dark (the pads play their drum sounds and no longer select lanes on this bank). Per-lane loop length (hold Loop + step buttons **or** the jog wheel), Shift + Step 15 double-and-fill, and the rest of the per-lane loop tools all target the automation lane, exactly like melodic tracks.
 - **Inserting an automation point starts from the value already at that step.** Hold a step that has no point of its own and turn a knob to add one: it now starts from the line's current (interpolated) value instead of jumping to 0, and you can turn up **or** down on that first move to place the point above or below — so new points land on the existing curve and the automation stays smooth. Works on melodic and drum tracks.
 - **Automation graph shows a live playhead.** The automation graph on the AUTO bank — both the resting overview and the knob-touched param view — now draws a moving cursor showing where playback is within the lane's loop, so you can see the curve and the playhead together. Melodic and drum.
 

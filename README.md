@@ -105,7 +105,7 @@ or samples of its own on an Audio or Slicer track.
 - Export a project to an Ableton Live set, Audio tracks and the channel strip
   included, or any clip to a MIDI file; import MIDI files into clips.
 - The browser editor at `move.local:7700` has the sequencer, mixer and sound
-  pages, the full manual, and the **HUD** (heads-up display): a full-colour companion to
+  pages, the full manual, and the **HUD** (heads-up display): a full-color companion to
   the Move's screen that follows what you do, and that you can turn knobs and
   switch tracks from. It works on a tablet or a phone held sideways.
 - Type names by voice: hold Rec on any on-screen keyboard and speak. It runs

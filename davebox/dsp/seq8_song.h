@@ -63,7 +63,7 @@ typedef struct {
     uint8_t  id;                   /* stable, 1..255, unique in the table */
     uint8_t  flags;                /* SONG_SR_* */
     uint8_t  tracks;               /* derived: tracks with an entry in it (bit t) */
-    uint8_t  color;                /* its step colour, a pad palette index; 0: the default for
+    uint8_t  color;                /* its step color, a pad palette index; 0: the default for
                                     * its kind (the screen's choice). Carried by every copy of
                                     * the struct: split halves, pastes, insert halves */
     uint8_t  lnk[SONG_TRACKS];     /* derived: each track's linked slot + 1, 0 none */

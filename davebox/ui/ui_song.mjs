@@ -23,13 +23,13 @@
  * taps while the first is held move the end); hold Loop and tap one step —
  * the region on it (that step alone in a gap). A step held first, then Loop:
  * that region at once. Loop alone toggles it, Delete + Loop clears it. While
- * Loop is held the steps show the loop in its regions' colours.
+ * Loop is held the steps show the loop in its regions' colors.
  *
  * Editing a region: hold a step inside it past the tap/hold threshold (Track
  * View's, STEP_HOLD_MS) with nothing else pressed and its menu comes up (jog
  * to choose, click to do it): Split here (the second half unique), Insert...
  * opens a length on the jog in steps of the zoom, Delete removes it, Make
- * unique (a linked region: every track a copy of its own), Colour (click,
+ * unique (a linked region: every track a copy of its own), Color (click,
  * the jog runs the palette with the steps following, click again). Hold a region's
  * step + tap another step: the region now ends where that step ends (never
  * into the next region). Delete + a step in a region deletes it; with a region
@@ -100,7 +100,7 @@ export function songEmptyMirror() {
 
 /* song_sr: "n|id:start:len:flags:tracks:s0.s1.….s7:color;…" -> [{ id, start,
  * len, flags, tracks, slot[8], color }] or null. slot: the linked Session
- * slot, -1 none; color: the region's step colour, 0 its kind's default. */
+ * slot, -1 none; color: the region's step color, 0 its kind's default. */
 export function parseSongRegions(txt) {
     const s = String(txt), bar = s.indexOf('|');
     if (bar < 0) return null;
@@ -451,7 +451,7 @@ function songAtRest() {
 
 /* ---- LEDs ---------------------------------------------------------------- */
 
-/* A region's step colour: one of the pad palette's colours that has a dim
+/* A region's step color: one of the pad palette's colors that has a dim
  * twin (the palette's bright 1..26, dim at 63 + 2i), or White (dim: the light
  * grey). 0 is the region's kind's default: a unique region white, a linked
  * one green. Brightness says start (bright) or continuation (dim). */
@@ -470,13 +470,13 @@ export function songColorName(c) {
     const e = SONG_COLORS.find((x) => x.c === (c | 0));
     return e ? e.name : String(c);
 }
-/* The colour a region shows (bright). */
+/* The color a region shows (bright). */
 export function songRegionColor(w) {
     const c = w.color | 0;
     if (c) return c;
     return isUnique(w) ? White : SONG_LINKED_GREEN;
 }
-/* A bright colour's dim twin. */
+/* A bright color's dim twin. */
 export function songDimColor(c) {
     if (c === White) return LightGrey;
     if (c >= 1 && c <= 26) return 63 + 2 * c;
@@ -521,11 +521,11 @@ const blink = () => Math.floor(S.clockMs / HOLD_BLINK_MS) % 2 === 1;
 const loopBlink = () => Math.floor(S.clockMs / LOOP_BLINK_MS) % 2 === 1;
 
 /* A step.
- *   Loop held: the loop's steps lit in their regions' colours at full
+ *   Loop held: the loop's steps lit in their regions' colors at full
  *   brightness (a gap inside it dim white), every other step dark; the held
  *   step blinks.
- *   At rest: a region's colour, bright where it starts, dim through it, a gap
- *   dark. With the loop on, the steps inside it blink (that colour and dark,
+ *   At rest: a region's color, bright where it starts, dim through it, a gap
+ *   dark. With the loop on, the steps inside it blink (that color and dark,
  *   a gap dim white and dark). The held step blinks faster; the playhead is
  *   White, steady — on a white step it shows as the step dark. */
 export function songStepColor(k) {
@@ -727,7 +727,7 @@ function drawAssigning(h, start) {
  * no Make unique. */
 const ROWS_LINKED = [{ id: 'split', label: 'Split here' }, { id: 'insert', label: 'Insert...' },
                      { id: 'delete', label: 'Delete' }, { id: 'unique', label: 'Make unique' },
-                     { id: 'color', label: 'Colour' }];
+                     { id: 'color', label: 'Color' }];
 const ROWS_UNIQUE = ROWS_LINKED.filter((r) => r.id !== 'unique');
 const isUnique = (w) => !!(w && (w.flags & (SR_UNIQUE | SR_BAKED)));
 function regionRows(w) { return isUnique(w) ? ROWS_UNIQUE : ROWS_LINKED; }
@@ -750,7 +750,7 @@ function drawRegionMenu(i, sel) {
     drawKitList(rows.map((r) => r.id === 'color'
         ? { label: r.label, hdr: true, value: songColorName(w.color), editing: edit }
         : { label: r.label, hdr: true }), Math.min(sel, rows.length - 1), { visible: 4 });
-    drawKitHintRow(MV_FOOTER_Y, edit ? [['JOG', 'COLOUR'], ['CLICK', 'DONE']] : [['STEP', 'LENGTH'], ['CLICK', 'DO']]);
+    drawKitHintRow(MV_FOOTER_Y, edit ? [['JOG', 'COLOR'], ['CLICK', 'DONE']] : [['STEP', 'LENGTH'], ['CLICK', 'DO']]);
 }
 
 function drawEditDialog(g) {
@@ -903,8 +903,8 @@ function doUnique(i) {
     showActionPopup('MADE UNIQUE', songRegionName(w, i));
 }
 
-/* Colour: the region's colour, written as the jog turns (the steps show it
- * at once). A turn is folded into the colour write queued last for the same
+/* Color: the region's color, written as the jog turns (the steps show it
+ * at once). A turn is folded into the color write queued last for the same
  * place, so a spun jog sends one write, not one per detent — but only when
  * nothing is queued after that write: an edit after it (an insert, a split)
  * may change which region starts there, so the turn goes after it instead. */
@@ -912,7 +912,7 @@ function colorWrite(start, c) {
     const val = start + ' ' + c;
     const e = linkQ[linkQ.length - 1];
     if (e && e.key === 'song_color' && e.val.split(' ')[0] === String(start)) { e.val = val; S.songEditMs = nowMs(); return; }
-    songEdit('CAN NOT COLOUR', 'song_color', val);
+    songEdit('CAN NOT COLOR', 'song_color', val);
 }
 function colorTurn(i, d) {
     const w = S.song.sr[i];
@@ -926,7 +926,7 @@ function colorTurn(i, d) {
 }
 
 /* The menu's choice. The hold ends here: what it opens outlives the step —
- * except Colour, which a click starts and ends on the held step. */
+ * except Color, which a click starts and ends on the held step. */
 function regionDo() {
     const h = S.songHeld, i = heldRegion(h);
     if (i < 0) return;

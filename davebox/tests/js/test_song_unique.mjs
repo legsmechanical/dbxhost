@@ -56,10 +56,10 @@ chord();
 assert(S.songView, 'setup: the song world');
 reset();
 
-step('⭐⭐ a linked region\'s menu: Split here, Insert..., Delete, Make unique, Colour (05b)', () => {
+step('⭐⭐ a linked region\'s menu: Split here, Insert..., Delete, Make unique, Color (05b)', () => {
     stepDown(1); tick(HOLD);
     assert(headerText() === 'S1  BARS 1-2  LINKED', 'header ' + headerText());
-    assert(labels() === 'Split here,Insert...,Delete,Make unique,Colour=Default', 'rows ' + labels());
+    assert(labels() === 'Split here,Insert...,Delete,Make unique,Color=Default', 'rows ' + labels());
     assert(list().sel === 0, 'Split here is not the first row');
     assert(hints() === JSON.stringify([['STEP', 'LENGTH'], ['CLICK', 'DO']]), 'hints ' + hints());
     stepUp(1);
@@ -75,13 +75,13 @@ step('⭐⭐ Make unique: song_unique for the region, the mirror says U1 at once
     assert(popup() === 'MADE UNIQUE|U1', popup());
 });
 
-step('⭐⭐ a unique region\'s menu: no Make unique (05c), the jog stops at Colour', () => {
+step('⭐⭐ a unique region\'s menu: no Make unique (05c), the jog stops at Color', () => {
     reset([[1, 0, 32, 1, 7, [N, N, N, N, N, N, N, N]], [2, 64, 32, 0, 3, [1, 1, N, N, N, N, N, N]]]);
     stepDown(0); tick(HOLD);
     assert(headerText() === 'U1  BARS 1-2  UNIQUE', 'header ' + headerText());
-    assert(labels() === 'Split here,Insert...,Delete,Colour=Default', 'rows ' + labels());
+    assert(labels() === 'Split here,Insert...,Delete,Color=Default', 'rows ' + labels());
     jog(6);
-    assert(list().sel === 3, 'past Colour: ' + list().sel);
+    assert(list().sel === 3, 'past Color: ' + list().sel);
     stepUp(0);
     reset();
 });
