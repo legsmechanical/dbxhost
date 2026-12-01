@@ -338,6 +338,12 @@ typedef struct {
                                                    * to do and leave the clip sounding */
     uint8_t        prev_clip[SONG_TRACKS];        /* each track's Session clip before the song took it */
     uint8_t        done;                          /* a play-once region ran out (bit t) */
+    /* the region clip editor (Edit region clip): while it is open, the song
+     * loops its region in place of the song loop (aud, never saved), and the
+     * track it edits sits on that region's clip whenever the song lets go */
+    uint8_t        aud;                           /* 1: loop [aud_a, aud_b) instead of the song loop */
+    uint32_t       aud_a, aud_b;
+    uint8_t        ed_t, ed_id;                   /* the track and region (sr id) open; ed_id 0 = none */
     uint8_t        rec;                           /* Record on for mute / solo */
     uint8_t        ms_full;                       /* an event did not fit */
     uint16_t       ms_cur;                        /* the next event to play */

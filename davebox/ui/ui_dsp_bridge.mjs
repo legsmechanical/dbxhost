@@ -1767,7 +1767,7 @@ export function liveSendNote(t, type, pitch, vel, rawVel, ext) {
 export function restoreUiSidecar(applyDefaultsNow) {
     if (!S.currentSetUuid) return;   /* no project: nothing to read, nowhere to look */
     /* A project opens in Session, never in the last one's song. */
-    if (S.songView) songLeave();
+    if (S.songView || S.songClipEd) songLeave();   /* (the editor too) */
     songDropQueue();
     S.song = songEmptyMirror();
     S.songPage = 0;

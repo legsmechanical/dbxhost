@@ -1,0 +1,122 @@
+/* tests/test_song_region_edit.c — the region clip editor's engine side.
+ *
+ *   song_edit "t id"  the editor is open on track t's clip in region id:
+ *                     stopped, that clip is the track's active clip at once
+ *                     (a linked region: its Session slot; a unique one: its
+ *                     own hidden row), and it stays there when the song lets
+ *                     go of the tracks (a stop), where without the editor the
+ *                     track goes back to the Session clip it was on.
+ *   song_aud "a b"    playback loops [a, b) in place of the song loop, which
+ *                     is kept as it was; "-1" ends it and the song loop is
+ *                     back. */
+#include "song_test_util.h"
+
+#define ST(n) ((uint32_t)(n) * TICKS_PER_STEP)
+
+static void stop(hx_t *h) {
+    hx_set_param(h, "transport", "stop");
+    song_flush(h);
+    HX_ASSERT(!song_hung(), "a note hung after stop");
+}
+static void link1(hx_t *h, int start, int t, int c) {
+    char v[48];
+    snprintf(v, sizeof v, "%d %d %d", start, t, c);
+    hx_set_param(h, "song_link", v);
+    hx_set_param(h, "song_link_done", "");
+}
+static void wait_jobs(hx_t *h) {
+    seq8_instance_t *inst = (seq8_instance_t *)h->inst;
+    for (int k = 0; k < 8000 && (inst->song.ur.busy || inst->song.job_head != inst->song.job_tail); k++) hx_render(h, 1);
+    HX_ASSERT(!inst->song.ur.busy && inst->song.job_head == inst->song.job_tail, "the jobs never finished");
+}
+static void edit(hx_t *h, int t, int id) {
+    char v[32];
+    snprintf(v, sizeof v, "%d %d", t, id);
+    hx_set_param(h, "song_edit", v);
+}
+/* track t's row in region id (a copy), -1 none */
+static int row_of(seq8_instance_t *I, int t, int id) {
+    for (int i = 0; i < I->song.rg_n[t]; i++)
+        if (I->song.rg[t][i].id == id) return I->song.rg[t][i].row;
+    return -1;
+}
+
+int main(void) {
+    hx_t *h = hx_create(NULL);
+    seq8_instance_t *I = (seq8_instance_t *)h->inst;
+    HX_NO_LEAD(h);
+
+    /* track 1: clip 0 = 60 on 0, 62 on 8 (1 bar); clip 2 = 64 on 0 (1 bar).
+     * R1 [0, 16) links clip 0; R2 [16, 48) links clip 2, then made unique. */
+    song_note(h, 1, 0, 0, 60); song_note(h, 1, 0, 8, 62);
+    song_note(h, 1, 2, 0, 64);
+    link1(h, 0, 1, 0);
+    link1(h, 16, 1, 2);
+    hx_set_param(h, "song_len", "16 32");
+    hx_set_param(h, "song_unique", "16");
+    wait_jobs(h);
+    HX_ASSERT(I->song.sr_n == 2 && I->song.sr[1].start == 16 && I->song.sr[1].len == 32
+              && (I->song.sr[1].flags & 1), "setup: R1 linked, R2 unique, 2 bars");
+    const int id1 = I->song.sr[0].id, id2 = I->song.sr[1].id, row2 = row_of(I, 1, id2);
+    HX_ASSERT(row2 >= 0, "setup: R2 has a copy on track 1");
+    /* the song loop, which the editor must not touch: R1 */
+    hx_set_param(h, "song_loop", "0 16");
+    hx_set_param(h, "song_loop_on", "1");
+    I->tracks[1].active_clip = 3;                      /* the Session clip the track was on */
+
+    /* ---- stopped: the editor puts the track on the region's clip at once ---- */
+    edit(h, 1, id2);
+    HX_ASSERT(I->tracks[1].active_clip == CLIP_HID0 + row2, "a unique region: its own row");
+    edit(h, 1, id1);
+    HX_ASSERT(I->tracks[1].active_clip == 0, "a linked region: its Session slot");
+    edit(h, 1, id2);
+
+    /* ---- the region loops, the song loop does not apply ---- */
+    hx_set_param(h, "song_aud", "16 48");
+    song_cap_reset(h);
+    song_play_from(h, 16);
+    {
+        const uint32_t t0 = song_now(h);
+        song_run_to(h, t0 + ST(64) - 1);
+        const song_on_t w[] = {{t0, 64}, {t0 + ST(16), 64}, {t0 + ST(32), 64}, {t0 + ST(48), 64}};
+        song_expect(w, 4, "the editor's region loops (twice round), nothing of R1");
+        HX_ASSERT(I->song.loop_set && I->song.loop_on && I->song.loop_a == 0 && I->song.loop_b == 16,
+                  "the song loop was changed");
+    }
+    stop(h);
+    HX_ASSERT(I->tracks[1].active_clip == CLIP_HID0 + row2,
+              "after the stop the editor's track is still on the region's clip");
+
+    /* ---- closed: a stop hands the track back to its Session clip ---- */
+    edit(h, 1, 0);
+    hx_set_param(h, "song_aud", "-1");
+    I->tracks[1].active_clip = 3;
+    song_cap_reset(h);
+    song_play_from(h, 0);
+    {
+        const uint32_t t0 = song_now(h);
+        song_run_to(h, t0 + ST(32) - 1);
+        const song_on_t w[] = {{t0, 60}, {t0 + ST(8), 62}, {t0 + ST(16), 60}, {t0 + ST(24), 62}};
+        song_expect(w, 4, "the editor closed: the song loop (R1) is back");
+    }
+    stop(h);
+    HX_ASSERT(I->tracks[1].active_clip == 3, "without the editor the stop hands the track back");
+
+    /* ---- the keys are runtime only, and bad values close ---- */
+    edit(h, 1, id2);
+    hx_set_param(h, "song_aud", "16 48");
+    HX_ASSERT(I->song.ed_id == id2 && I->song.aud, "setup");
+    hx_set_param(h, "song_aud", "48 16");
+    HX_ASSERT(!I->song.aud, "b <= a ends the loop");
+    hx_set_param(h, "song_edit", "9 1");
+    HX_ASSERT(!I->song.ed_id, "a bad track closes the editor");
+    edit(h, 1, id2);
+    hx_set_param(h, "song_aud", "16 48");
+    song_save_blob(I, song_blob);
+    song_load_blob(I, song_blob);
+    HX_ASSERT(!I->song.ed_id && !I->song.aud, "a load keeps the editor's state");
+
+    hx_destroy(h);
+    printf("PASS: the region clip editor: its clip, its loop\n");
+    return 0;
+}

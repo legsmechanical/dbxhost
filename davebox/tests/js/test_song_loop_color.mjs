@@ -75,7 +75,7 @@ const keys = () => take().map(([k, v]) => k + '=' + v);
 const popup = () => S.actionPopupLines.join('|');
 const jog = (n) => { for (let i = 0; i < Math.abs(n); i++) cc(JOG_TURN, n > 0 ? 1 : 127); tick(); };
 const click = () => { cc(JOG, 127); cc(JOG, 0); tick(); };
-const holdMenu = (k) => { stepDown(k); later(OFF_OFF); at(OFF_OFF + 400); tick(8); assert(S.songHeld && S.songHeld.menu, 'setup: no menu'); };   /* past the hold threshold */
+const holdMenu = (k) => { stepDown(k); later(OFF_OFF); at(OFF_OFF + 400); tick(8); assert(S.songHeld && S.songHeld.menu, 'setup: no menu'); cc(JOG_TURN, 1); };   /* (past Edit region clip, the first row) */   /* past the hold threshold */
 const clearLoop = () => { cc(DELETE, 127); cc(LOOP, 127); cc(LOOP, 0); cc(DELETE, 0); tick(); take(); };
 
 for (let t = 0; t < 8; t++) for (let rw = 0; rw < 3; rw++) { S.clipNonEmpty[t][rw] = true; S.clipLength[t][rw] = 16; }
@@ -130,14 +130,14 @@ step('⭐⭐ the Loop button blinks while the song loop is on (with the loop\'s 
 step('⭐⭐ the Color row: click, the jog runs the palette, the steps follow, song_color written; click again ends it', () => {
     holdMenu(1);                                      /* bar 2, inside R1 */
     let l = list();
-    assert(l && l.rows[4].label === 'Color' && l.rows[4].value === 'Default' && !l.rows[4].editing, 'row ' + JSON.stringify(l && l.rows[4]));
+    assert(l && l.rows[5].label === 'Color' && l.rows[5].value === 'Default' && !l.rows[5].editing, 'row ' + JSON.stringify(l && l.rows[5]));
     jog(4); click();
     l = list();
-    assert(S.songHeld && l.rows[4].editing, 'not editing: ' + JSON.stringify(l.rows[4]));
+    assert(S.songHeld && l.rows[5].editing, 'not editing: ' + JSON.stringify(l.rows[5]));
     take();
     jog(2);                                           /* Default -> White -> Red */
     l = list();
-    assert(l.rows[4].value === 'Red' && S.song.sr[0].color === 1, 'value ' + l.rows[4].value + ' color ' + S.song.sr[0].color);
+    assert(l.rows[5].value === 'Red' && S.song.sr[0].color === 1, 'value ' + l.rows[5].value + ' color ' + S.song.sr[0].color);
     tick(4);
     const k = keys();
     assert(k[k.length - 1] === 'song_color=0 1', 'keys ' + JSON.stringify(k));
@@ -147,9 +147,9 @@ step('⭐⭐ the Color row: click, the jog runs the palette, the steps follow, s
     assert(led(1) === 1, 'the held step blinks in its region color: ' + led(1));
     click();
     l = list();
-    assert(S.songHeld && !l.rows[4].editing && !S.songDlg, 'the click did not end the edit (or ended the hold)');
+    assert(S.songHeld && !l.rows[5].editing && !S.songDlg, 'the click did not end the edit (or ended the hold)');
     jog(-1);
-    assert(list().sel === 3 && S.song.sr[0].color === 1, 'the jog still edits after the click');
+    assert(list().sel === 4 && S.song.sr[0].color === 1, 'the jog still edits after the click');
     stepUp(1);
     at(OFF_OFF);
     assert(led(0) === 1 && led(1) === 65, 'the region shows its color: ' + leds());
@@ -360,7 +360,7 @@ step('⭐⭐ the region menu never draws over its hint row: four rows show, the 
     }
     holdMenu(1); jog(4);
     const l = list();
-    assert(l && l.opts.visible === 4 && l.sel === 4, 'not a four-row window on the selection: ' + JSON.stringify(l && l.opts));
+    assert(l && l.opts.visible === 4 && l.sel === 5, 'not a four-row window on the selection: ' + JSON.stringify(l && l.opts));
     stepUp(1);
     reset();
 });
@@ -369,7 +369,7 @@ step('⭐⭐ a color turn is never folded into a write queued ahead of another e
     /* the engine busy (copies being built): an answer may take seconds, so
      * everything after the first write waits in the queue, in order. Holds
      * by ticks here (a few hundred ms), never a clock jump past the wait. */
-    const hold = (k) => { stepDown(k); tick(30); assert(S.songHeld && S.songHeld.menu, 'setup: no menu on step ' + k); };
+    const hold = (k) => { stepDown(k); tick(30); assert(S.songHeld && S.songHeld.menu, 'setup: no menu on step ' + k); cc(JOG_TURN, 1); };
     defer = true; jobs = 1; digest(112); tick(4);
     hold(1); jog(4); click(); jog(1); stepUp(1);      /* R1 White: in flight, unanswered */
     hold(4); jog(4); click(); jog(1); stepUp(4);      /* R2 (at 64) one on: queued */
@@ -393,11 +393,11 @@ step('⭐⭐ a color turn is never folded into a write queued ahead of another e
 step('⭐ the palette stops at both ends', () => {
     holdMenu(1); jog(4); click(); take();
     jog(-1);
-    assert(S.song.sr[0].color === 0 && list().rows[4].value === 'Default', 'below Default: ' + S.song.sr[0].color);
+    assert(S.song.sr[0].color === 0 && list().rows[5].value === 'Default', 'below Default: ' + S.song.sr[0].color);
     tick(4);
     assert(!keys().some((x) => /^song_color/.test(x)), 'a turn below Default wrote');
     jog(40);
-    assert(S.song.sr[0].color === 26 && list().rows[4].value === 'Magenta', 'the last color: ' + S.song.sr[0].color);
+    assert(S.song.sr[0].color === 26 && list().rows[5].value === 'Magenta', 'the last color: ' + S.song.sr[0].color);
     jog(3);
     assert(S.song.sr[0].color === 26, 'past the last color: ' + S.song.sr[0].color);
     stepUp(1);

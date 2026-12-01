@@ -169,6 +169,7 @@ function readJobs(jobs, err, seq) {
     const f = linkInFlight;
     linkInFlight = null;
     if (f && f.lock && !err) showActionPopup(f.lock.done, f.lock.name || '');
+    if (f && f.then && !err) f.then();
     if (err) {
         /* a refused edit says which; either way the song is read again (the
          * screen showed the write as done) */
@@ -202,7 +203,9 @@ function readContent(txt) {
 /* Recorded mutes (no UI in this version, but a song may hold them): read in
  * every view, because the song plays on outside Song mode. */
 export function songPollMs(txt) {
+    clipEdPoll();
     songSyncHidden();
+    clipEdPage();
     if (!txt) return;
     const f = String(txt).split(' ').map((x) => parseInt(x, 10));
     if (f.length < 4 || f.some((x) => isNaN(x))) return;
@@ -458,6 +461,8 @@ export function songLenText(n) {
 /* Into the song world. The caller has the clip world's view in S.sessionView
  * and does the view cleanup after. */
 export function songEnter() {
+    /* from the region clip editor: back to the song, the clip world's view kept */
+    if (S.songClipEd) { songClipEdExit(true); return; }
     S.clipWorldSession = S.sessionView;
     songReturn();
 }
@@ -480,6 +485,7 @@ export function songReturn() {
 export function songLeave() {
     S.songView = false;
     songResetHolds();
+    songClipEdExit(false);
 }
 
 function songResetHolds() {
@@ -817,7 +823,8 @@ function drawAssigning(h, start) {
 
 /* The held region's menu: what a held region can do. A unique region has
  * no Make unique, nor has any while the transport runs. */
-const ROWS_LINKED = [{ id: 'split', label: 'Split here' }, { id: 'insert', label: 'Insert...' },
+const ROWS_LINKED = [{ id: 'edit', label: 'Edit region clip' },
+                     { id: 'split', label: 'Split here' }, { id: 'insert', label: 'Insert...' },
                      { id: 'delete', label: 'Delete' }, { id: 'unique', label: 'Make unique' },
                      { id: 'color', label: 'Color' }];
 const ROWS_UNIQUE = ROWS_LINKED.filter((r) => r.id !== 'unique');
@@ -856,6 +863,13 @@ function drawEditDialog(g) {
     if (g.kind === 'paste') {
         drawKitHeader('PASTE ' + g.name + ' AT ' + posText(g.at), false);
         drawKitList([{ label: 'Overwrite', hdr: true }, { label: 'Extend', hdr: true, value: 'RIPPLE' }], g.sel, {});
+        drawKitHintRow(MV_FOOTER_Y, [['CLICK', 'OK'], ['BACK', 'CANCEL']]);
+        return;
+    }
+    if (g.kind === 'editlink') {
+        drawKitHeader('T' + (g.t + 1) + ' CLIP IS LINKED', false);
+        const rows = [{ label: 'Edit linked clip', hdr: true }, { label: 'Make unique first', hdr: true }];
+        drawKitList(rows.slice(0, g.n), g.sel, {});
         drawKitHintRow(MV_FOOTER_Y, [['CLICK', 'OK'], ['BACK', 'CANCEL']]);
         return;
     }
@@ -1006,11 +1020,11 @@ function doSplit(i, pos) {
 /* Make unique: every track of the linked region a copy of its own. Only
  * with the transport stopped (Josh, 2026-11-30): the menu has no Make unique
  * while it plays; every input waits until it is in (songJobLock). */
-function doUnique(i) {
+function doUnique(i, then) {
     if (S.playing) return;
     const w = S.song.sr[i];
     const l = lockOf('MAKING UNIQUE', 'MADE UNIQUE', 'CAN NOT MAKE UNIQUE');
-    linkWrite('song_unique', String(w.start), { edit: 'CAN NOT MAKE UNIQUE', lock: l });
+    linkWrite('song_unique', String(w.start), { edit: 'CAN NOT MAKE UNIQUE', lock: l, then: then || null });
     w.flags |= SR_UNIQUE;
     w.slot = new Array(8).fill(-1);
     l.name = songRegionName(w, i);         /* (said once it is in: MAKING UNIQUE until then) */
@@ -1079,6 +1093,7 @@ function regionDo() {
     if (row === 'insert') openInsert(h.pos);
     else if (row === 'split') doSplit(i, h.pos);
     else if (row === 'unique') doUnique(i);
+    else if (row === 'edit') openClipEd(i);
     else startDelete(i);
     edited();
 }
@@ -1167,7 +1182,7 @@ function dlgCC(d1, d2) {
         const d = decodeDelta(d2);
         if (!d) return true;
         if (g.kind === 'insert') g.n = Math.max(g.z, Math.min(g.cap, g.n + d * g.z));
-        else g.sel = Math.max(0, Math.min(1, g.sel + (d > 0 ? 1 : -1)));
+        else g.sel = Math.max(0, Math.min((g.n || 2) - 1, g.sel + (d > 0 ? 1 : -1)));
         S.screenDirty = true;
         return true;
     }
@@ -1175,6 +1190,7 @@ function dlgCC(d1, d2) {
         S.songDlg = null;
         if (g.kind === 'insert') doInsert(g);
         else if (g.kind === 'paste') doPaste(g, g.sel);
+        else if (g.kind === 'editlink') clipEdChoose(g);
         else {
             /* the region as the song holds it now (an earlier edit may have
              * been refused and the song read again), never as it was when
@@ -1214,6 +1230,114 @@ export function drawSongScreen() {
     }
     if (!m.sr.length) { drawKitPrompt('SONG', ['EMPTY', 'HOLD A STEP, TAP A CLIP'], null); return; }
     drawOverview(-1);
+}
+
+/* ---- the region clip editor ------------------------------------------------
+ * Edit region clip (Josh, 2026-12-01): the region menu's first row opens the
+ * selected track's clip in that region in Track View — the Session clip a
+ * linked region plays (after asking: it is the same clip everywhere it is
+ * linked, or Make unique first), or the region's own copy. Play there plays
+ * the region on a loop, always from its start (the engine's song_aud loop,
+ * in place of the song loop, which is kept); started while the song plays it
+ * jumps there. Another track: its clip in the same region. Back (Track View
+ * with nothing open over it), or Shift + Note/Session, returns to the song
+ * screen, stopped; Note/Session goes to Session View as everywhere. The
+ * engine keeps the track on that clip while the editor is open (song_edit),
+ * also after a stop, when the song otherwise hands it back. */
+const EDIT_SYNC_POLLS = 8;               /* polls the UI reads the track's clip after a change */
+const trackHas = (w, t) => !!(w && ((w.tracks >> t) & 1));
+function openClipEd(i) {
+    const w = S.song.sr[i], t = S.activeTrack, name = regionLabel(w, i);
+    if (!trackHas(w, t)) { showActionPopup('T' + (t + 1) + ' HAS NO CLIP', 'IN ' + name); return; }
+    if (!isUnique(w) && w.slot[t] >= 0) {
+        /* (Make unique waits for the transport, as in the menu) */
+        S.songDlg = { kind: 'editlink', sel: 0, start: w.start, name, t, n: S.playing ? 1 : 2 };
+        return;
+    }
+    clipEdEnter(w, name);
+}
+function clipEdChoose(g) {
+    const i = S.song.sr.findIndex((x) => x.start === g.start);
+    if (i < 0) { showActionPopup('CAN NOT EDIT', 'REGION MOVED'); return; }
+    const w = S.song.sr[i];
+    if (g.sel === 0) { clipEdEnter(w, g.name); return; }
+    const id = w.id;
+    doUnique(i, () => {
+        const v = S.song.sr.find((x) => x.id === id);
+        if (v) clipEdEnter(v, g.name);
+    });
+}
+function clipEdEnter(w, name) {
+    const t = S.activeTrack;
+    songResetHolds();
+    S.songClipEd = { id: w.id, start: w.start, len: w.len, t, name, sync: EDIT_SYNC_POLLS, was: S.playing, page: false };
+    S.songView = false;
+    S.sessionView = false;
+    host_module_set_param('song_aud', w.start + ' ' + (w.start + w.len));
+    host_module_set_param('song_edit', t + ' ' + w.id);
+    if (S.playing) host_module_set_param('song_play', String(w.start));   /* it always jumps */
+    showActionPopup('EDIT ' + name, 'T' + (t + 1) + (isUnique(w) ? '' : ' LINKED'));
+    invalidateLEDCache();
+    forceRedraw();
+}
+export function songClipEdUp() { return !!S.songClipEd; }
+/* Out of the editor: the engine lets go (and stops, if it plays). Back to
+ * the song screen when `toSong`; the caller puts any other view up. */
+export function songClipEdExit(toSong) {
+    const e = S.songClipEd;
+    if (!e) return;
+    S.songClipEd = null;
+    host_module_set_param('song_edit', e.t + ' 0');
+    host_module_set_param('song_aud', '-1');
+    if (S.playing) host_module_set_param('transport', 'stop');
+    if (toSong) songReturn();
+    invalidateLEDCache();
+    forceRedraw();
+}
+/* Play in the editor: the region from its start, looping. Playing, a plain
+ * press is the ordinary Stop. Returns true when it took the press. */
+export function songClipEdPlay() {
+    const e = S.songClipEd;
+    if (!e || S.sessionView) return false;
+    if (S.playing && !S.shiftHeld) return false;
+    host_module_set_param('song_play', String(e.start));
+    return true;
+}
+/* Every poll, in every view: a track change opens that track's clip in the
+ * region; after a change (or a stop) the clip the engine put the track on is
+ * read for a few polls — stopped, nothing else reads it. */
+function clipEdPoll() {
+    const e = S.songClipEd;
+    if (!e) return;
+    /* the view moved to Session (Note/Session, as everywhere): it is over */
+    if (S.sessionView) { songClipEdExit(false); return; }
+    if (S.activeTrack !== e.t) {
+        e.t = S.activeTrack;
+        const w = S.song.sr.find((x) => x.id === e.id);
+        if (trackHas(w, e.t)) host_module_set_param('song_edit', e.t + ' ' + e.id);
+        else showActionPopup('T' + (e.t + 1) + ' HAS NO CLIP', 'IN ' + e.name);
+        e.sync = EDIT_SYNC_POLLS;
+    }
+    if (S.playing !== e.was) { e.was = S.playing; if (!S.playing) e.sync = EDIT_SYNC_POLLS; }
+    if (S.playing || e.sync <= 0) return;
+    e.sync--;
+    const t = e.t, v = host_module_get_param('t' + t + '_active_clip');
+    if (v === null || v === undefined || v === '') return;
+    const c = parseInt(v, 10) | 0;
+    if (c === S.trackActiveClip[t]) return;
+    S.trackActiveClip[t] = c;
+    S.lastDspActiveClip[t] = c;
+    refreshPerClipBankParams(t);
+    if (S.trackPadMode[t] === 1) { S.pendingDrumResync = 2; S.pendingDrumResyncTrack = t; S.trackCurrentPage[t] = 0; }
+    else e.page = true;                  /* the page its loop starts on, once that is read */
+    forceRedraw();
+}
+function clipEdPage() {
+    const e = S.songClipEd;
+    if (!e || !e.page) return;
+    e.page = false;
+    const t = e.t, c = S.trackActiveClip[t];
+    S.trackCurrentPage[t] = Math.floor((S.clipLoopStart[t][c] | 0) / 16);
 }
 
 /* ---- input ---------------------------------------------------------------- */
@@ -1362,6 +1486,8 @@ export function songBackChord() {
 /* Record in Song mode: not a song gesture in this version, and never the
  * clip world's (a linked region is never recorded into). */
 export function songOnRec() {
+    /* the region clip editor: recording into a region comes with Overdub */
+    if (S.songClipEd && !S.sessionView && !S.shiftHeld) { showActionPopup('RECORD', 'NOT IN THE EDITOR'); return true; }
     if (!songLive() || songModalUp() || !songAtRest() || S.shiftHeld) return false;
     showActionPopup('RECORD', 'NOT IN SONG MODE');
     return true;

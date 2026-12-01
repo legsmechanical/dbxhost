@@ -40,6 +40,11 @@ const settle = () => { S.songEditMs = -1e9; tick(8); };
 const TWO = [[1, 0, 32, 0, 7, [0, 0, 0, N, N, N, N, N]], [2, 64, 32, 0, 3, [1, 1, N, N, N, N, N, N]]];
 const reset = () => { S.songZoom = 16; S.songPage = 0; regions(TWO); rev++; digest(96); settle(); take(); };
 const HOLD = 30;                                     /* ticks: past STEP_HOLD_MS */
+/* A hold that opens the region menu lands on its first row, Edit region
+ * clip (test_song_clip_edit); these tests drive the rows below it, so the
+ * hold steps once past it. */
+const tickHold = () => { const was = !!(S.songHeld && S.songHeld.menu); tick(HOLD);
+    const h = S.songHeld; if (!was && h && h.menu && h.menu.sel === 0 && !h.b) cc(JOG_TURN, 1); };   /* (no tick: the polls keep their phase) */
 const jog = (n) => { for (let i = 0; i < Math.abs(n); i++) cc(JOG_TURN, n > 0 ? 1 : 127); tick(); };
 const click = () => { cc(JOG, 127); cc(JOG, 0); tick(); };
 const headerText = () => { const h = frame().filter((x) => x.fam === 'KitHeader').pop(); return h ? h.d.text : null; };
@@ -57,7 +62,7 @@ assert(S.songView, 'setup: the song world');
 reset();
 
 step('⭐⭐ a TAP on a region\'s step is not a hold: no menu, nothing written', () => {
-    stepDown(0); tick(3); stepUp(0); tick(HOLD);
+    stepDown(0); tick(3); stepUp(0); tickHold();
     assert(!S.songHeld && !list(), 'a tap left something up');
     assert(!keys().length, 'a tap wrote');
 });
@@ -66,28 +71,28 @@ step('⭐⭐ hold a region\'s step: held first, then past the threshold the regi
     stepDown(1);                                     /* bar 2, inside S1 */
     tick(3);
     assert(!list(), 'the menu came up on the press');
-    tick(HOLD);
+    tick(HOLD);                                      /* (on its first row: Edit region clip) */
     assert(headerText() === 'S1  BARS 1-2  LINKED', 'header ' + headerText());
-    assert(labels() === 'Split here,Insert...,Delete,Make unique,Color=Default', 'rows ' + labels());
+    assert(labels() === 'Edit region clip,Split here,Insert...,Delete,Make unique,Color=Default', 'rows ' + labels());
     assert(hints() === JSON.stringify([['STEP', 'LENGTH'], ['CLICK', 'DO']]), 'hints ' + hints());
     assert(list().sel === 0, 'sel ' + list().sel);
     jog(1);
     assert(list().sel === 1, 'the jog did not move: ' + list().sel);
-    jog(5);
-    assert(list().sel === 4, 'past the end: ' + list().sel);
+    jog(6);
+    assert(list().sel === 5, 'past the end: ' + list().sel);
     stepUp(1);
     assert(!S.songHeld && !list() && !keys().length, 'the menu outlived the step, or wrote');
 });
 
 step('⭐ hold a step in a GAP: no menu, the empty-step screen stays', () => {
-    stepDown(3); tick(HOLD);
+    stepDown(3); tickHold();
     const p = prompt();
     assert(p && p.lines[0] === 'EMPTY STEP' && !S.songHeld.menu, JSON.stringify(p));
     stepUp(3); take();
 });
 
 step('⭐⭐ the menu\'s Delete with a region after it: the gap prompt, which outlives the step; Back cancels', () => {
-    stepDown(0); tick(HOLD);
+    stepDown(0); tickHold();
     jog(2); click();
     stepUp(0);
     assert(S.songDlg && S.songDlg.kind === 'gap', 'no gap prompt');
@@ -101,7 +106,7 @@ step('⭐⭐ the menu\'s Delete with a region after it: the gap prompt, which ou
 
 step('⭐⭐ Close the gap: song_rm over the region, the rest pulled left (the loop with it)', () => {
     S.song.loopSet = S.song.loopOn = true; S.song.loopA = 64; S.song.loopB = 96;
-    stepDown(0); tick(HOLD);
+    stepDown(0); tickHold();
     jog(2); click(); stepUp(0);
     click();
     assert(JSON.stringify(keys()) === JSON.stringify(['song_rm=-1 0 32']), 'keys');
@@ -174,8 +179,8 @@ step('⭐⭐ a refused edit under a link in flight: its own title, and the link\
 });
 
 step('⭐⭐ Loop pressed over the region menu: the region is looped, the menu closes, jog and click do nothing', () => {
-    stepDown(0); tick(HOLD);
-    assert(list() && labels() === 'Split here,Insert...,Delete,Make unique,Color=Default', 'setup: the menu');
+    stepDown(0); tickHold();
+    assert(list() && labels() === 'Edit region clip,Split here,Insert...,Delete,Make unique,Color=Default', 'setup: the menu');
     cc(LOOP, 127); tick();
     jog(1); click();
     assert(!S.songDlg && S.songHeld && !S.songHeld.menu, 'the menu stayed or acted: ' + JSON.stringify(S.songHeld && S.songHeld.menu));
@@ -191,7 +196,7 @@ step('⭐⭐ Loop pressed over the region menu: the region is looped, the menu c
 
 step('⭐ the menu does not come up while Loop is held over a step', () => {
     stepDown(0); tick(3);                            /* a step down first, then Loop, held past the threshold */
-    cc(LOOP, 127); tick(HOLD);
+    cc(LOOP, 127); tickHold();
     assert(S.songHeld && !S.songHeld.menu, 'the menu came up under a Loop hold');
     cc(LOOP, 0); tick();
     stepUp(0); tick();
@@ -232,7 +237,7 @@ step('⭐⭐ Delete + two steps in one tick: one edit at a time, the second not 
 });
 
 step('the menu\'s choice ends a hold that had linked with song_link_done (a guard: a link marks the hold used)', () => {
-    stepDown(0); tick(HOLD);
+    stepDown(0); tickHold();
     assert(list(), 'setup: the menu');
     S.songHeld.linked = true;                        /* as if a link had gone out and been taken back */
     jog(2); click();                                 /* Delete: S2 follows, so the prompt */
@@ -244,7 +249,7 @@ step('the menu\'s choice ends a hold that had linked with song_link_done (a guar
 
 step('⭐⭐ the menu goes when a resize leaves the held step outside its region', () => {
     regions([[1, 0, 64, 0, 7, [0, 0, 0, N, N, N, N, N]]]); rev++; digest(64); settle();
-    stepDown(3); tick(HOLD);
+    stepDown(3); tickHold();
     assert(list(), 'setup: the menu');
     stepDown(0); stepUp(0);                          /* the region becomes [0,16) */
     assert(JSON.stringify(keys()) === JSON.stringify(['song_len=0 16']), 'setup: resized');
@@ -292,7 +297,7 @@ step('⭐⭐ hold + tap a later step: the region ends where that step ends; no m
     assert(JSON.stringify(keys()) === JSON.stringify(['song_len=0 48']), 'lengthen');
     assert(srText() === '0+48 64+32', 'mirror ' + srText());
     assert(S.actionPopupLines.join('|') === 'LENGTH|3 BARS', JSON.stringify(S.actionPopupLines));
-    tick(HOLD);
+    tickHold();
     assert(!S.songHeld.menu, 'the menu came up after a resize');
     stepDown(1); stepUp(1);                          /* shorten */
     assert(JSON.stringify(keys()) === JSON.stringify(['song_len=0 32']), 'shorten');
@@ -321,7 +326,7 @@ step('⭐ at 1/4 note a resize lands on a beat', () => {
 });
 
 step('⭐ a resize while the menu is up: the menu stays, its header follows', () => {
-    stepDown(0); tick(HOLD);
+    stepDown(0); tickHold();
     assert(list(), 'setup: the menu');
     stepDown(3); stepUp(3);
     assert(headerText() === 'S1  BARS 1-4  LINKED', 'header ' + headerText());
@@ -331,7 +336,7 @@ step('⭐ a resize while the menu is up: the menu stays, its header follows', ()
 });
 
 step('⭐⭐ Insert...: a length on the jog in zoom steps, outliving the step; click inserts, splitting the region', () => {
-    stepDown(1); tick(HOLD);                         /* bar 2, inside S1 */
+    stepDown(1); tickHold();                         /* bar 2, inside S1 */
     jog(1); click();                                 /* Insert... */
     stepUp(1);
     assert(S.songDlg && S.songDlg.kind === 'insert', 'no insert dialog');
@@ -354,7 +359,7 @@ step('⭐⭐ Insert...: a length on the jog in zoom steps, outliving the step; c
 
 step('⭐ Insert... at 1/4 note: beat-precise, one beat a jog step; Back cancels', () => {
     S.songZoom = 4; tick();
-    stepDown(1); tick(HOLD); jog(1); click(); stepUp(1);
+    stepDown(1); tickHold(); jog(1); click(); stepUp(1);
     const p = prompt();
     assert(p.title === 'INSERT AT BAR 1.2' && p.lines[0] === '1 BEAT' && p.lines[1] === 'JOG: 1/4-NOTE STEPS', JSON.stringify(p));
     jog(1);
@@ -370,7 +375,7 @@ step('⭐ Insert... at 1/4 note: beat-precise, one beat a jog step; Back cancels
 step('⭐⭐ a refused edit says which, and the song is read again', () => {
     S.actionPopupLines = [];
     refuse.push(1);                                  /* the DSP refuses it; the song as it was */
-    stepDown(1); tick(HOLD); jog(1); click(); stepUp(1); click();
+    stepDown(1); tickHold(); jog(1); click(); stepUp(1); click();
     tick(6);
     assert(S.actionPopupLines.join('|') === 'CAN NOT INSERT|SONG FULL', JSON.stringify(S.actionPopupLines));
     settle();
@@ -380,7 +385,7 @@ step('⭐⭐ a refused edit says which, and the song is read again', () => {
 
 step('⭐⭐ pads under a held region step keep linking: the assigning screen, not the menu', () => {
     stepDown(0); tick(HOLD);
-    assert(list() && labels() === 'Split here,Insert...,Delete,Make unique,Color=Default', 'setup: the menu');
+    assert(list() && labels() === 'Edit region clip,Split here,Insert...,Delete,Make unique,Color=Default', 'setup: the menu');
     note(padFor(3, 2), 100); note(padFor(3, 2), 0);
     tick(4);
     assert(headerText() === 'S1  BAR 1', 'header ' + headerText());
@@ -397,7 +402,7 @@ step('⭐⭐ pads under a held region step keep linking: the assigning screen, n
 
 step('a near-full song refuses Insert... with a card', () => {
     regions([[1, 0, 999 * 16, 0, 1, [0, N, N, N, N, N, N, N]]]); rev++; digest(999 * 16); settle();
-    stepDown(0); tick(HOLD); jog(1); click(); stepUp(0);
+    stepDown(0); tickHold(); jog(1); click(); stepUp(0);
     assert(!S.songDlg && S.actionPopupLines.join('|') === 'CAN NOT INSERT|SONG FULL', JSON.stringify(S.actionPopupLines));
     reset();
 });

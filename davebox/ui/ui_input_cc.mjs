@@ -6,7 +6,8 @@
  * Extracted from ui.js (Phase 5b, increment 7 of the modularity refactor).
  */
 
-import { songEnter, songReturn, songLeave, songOnCC, songOnPlay, songOnRec, songModalUp, songCloseOpen, songBackChord, songOwnsClick } from './ui_song.mjs';
+import { songEnter, songReturn, songLeave, songOnCC, songOnPlay, songOnRec, songModalUp, songCloseOpen, songBackChord, songOwnsClick,
+         songClipEdPlay, songClipEdExit, songClipEdUp } from './ui_song.mjs';
 import { inputBankKnob, inputBankReset } from './ui_audio_input.mjs';
 import { auRecPress } from './ui_audio_rec.mjs';
 import {
@@ -3004,6 +3005,13 @@ function _backTap() {
         closeConvertConfirm(); S.screenDirty = true; forceRedraw(); return;
     }
 
+    /* The region clip editor (Track View with nothing over it): back to the song. */
+    if (songClipEdUp() && !S.sessionView && atOverview()) {
+        songClipEdExit(true);
+        _switchViewCleanup();
+        return;
+    }
+
     /* 1. Transient dialogs / pickers / modes (one open at a time). */
     if (S.stepRecActive) {
         stepRecExit();
@@ -3639,6 +3647,8 @@ function _onCC_transport(d1, d2) {
             const _lpPage = _lpIsDr ? (S.drumStepPage[_lpAt] | 0) : (S.trackCurrentPage[_lpAt] | 0);
             const _lpLane = _lpIsDr ? (S.activeDrumLane[_lpAt] | 0) : -1;
             host_module_set_param('transport', 'restart_at:' + _lpAt + ':' + _lpPage + ':' + _lpLane);
+        } else if (songClipEdPlay()) {
+            /* the region clip editor: its region, looping, from its start */
         } else if (songOnPlay()) {
             /* the song's: it starts from the selected section */
         } else if (S.shiftHeld) {

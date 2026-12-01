@@ -39,6 +39,11 @@ const settle = () => { S.songEditMs = -1e9; tick(8); };
 const TWO = [[1, 0, 32, 0, 7, [0, 0, 0, N, N, N, N, N]], [2, 64, 32, 0, 3, [1, 1, N, N, N, N, N, N]]];
 const reset = (l) => { S.songZoom = 16; S.songPage = 0; regions(l || TWO); rev++; digest(96); settle(); take(); S.actionPopupLines = []; };
 const HOLD = 30;
+/* A hold that opens the region menu lands on its first row, Edit region
+ * clip (test_song_clip_edit); these tests drive the rows below it, so the
+ * hold steps once past it. */
+const tickHold = () => { const was = !!(S.songHeld && S.songHeld.menu); tick(HOLD);
+    const h = S.songHeld; if (!was && h && h.menu && h.menu.sel === 0 && !h.b) cc(JOG_TURN, 1); };   /* (no tick: the polls keep their phase) */
 const jog = (n) => { for (let i = 0; i < Math.abs(n); i++) cc(JOG_TURN, n > 0 ? 1 : 127); tick(); };
 const click = () => { cc(JOG, 127); cc(JOG, 0); tick(); };
 const headerText = () => { const h = frame().filter((x) => x.fam === 'KitHeader').pop(); return h ? h.d.text : null; };
@@ -57,18 +62,18 @@ chord();
 assert(S.songView, 'setup: the song world');
 reset();
 
-step('⭐⭐ a linked region\'s menu: Split here, Insert..., Delete, Make unique, Color (05b)', () => {
+step('⭐⭐ a linked region\'s menu: Edit region clip, Split here, Insert..., Delete, Make unique, Color (05b)', () => {
     stepDown(1); tick(HOLD);
     assert(headerText() === 'S1  BARS 1-2  LINKED', 'header ' + headerText());
-    assert(labels() === 'Split here,Insert...,Delete,Make unique,Color=Default', 'rows ' + labels());
-    assert(list().sel === 0, 'Split here is not the first row');
+    assert(labels() === 'Edit region clip,Split here,Insert...,Delete,Make unique,Color=Default', 'rows ' + labels());
+    assert(list().sel === 0, 'Edit region clip is not the first row');
     assert(hints() === JSON.stringify([['STEP', 'LENGTH'], ['CLICK', 'DO']]), 'hints ' + hints());
     stepUp(1);
     assert(!keys().length, 'the menu wrote');
 });
 
 step('⭐⭐ Make unique: song_unique for the region, the mirror says U1 at once', () => {
-    stepDown(1); tick(HOLD);
+    stepDown(1); tickHold();
     jog(3); click(); stepUp(1);
     assert(JSON.stringify(keys()) === JSON.stringify(['song_unique=0']), 'keys');
     assert(srText() === '0+32u 64+32', 'mirror ' + srText());
@@ -84,18 +89,18 @@ const PLAY = 85, KNOB1 = 71, DELETE_B = 119;
 step('⭐⭐ while the transport runs, no Make unique in the menu; up when it starts, it goes', () => {
     reset();
     S.playing = true; tick();
-    stepDown(1); tick(HOLD);
-    assert(labels() === 'Split here,Insert...,Delete,Color=Default', 'playing: rows ' + labels());
+    stepDown(1); tickHold();
+    assert(labels() === 'Edit region clip,Split here,Insert...,Delete,Color=Default', 'playing: rows ' + labels());
     jog(6); click();                                /* (the last row: Color, its edit) */
     click(); stepUp(1);
     assert(!keys().some((k) => /^song_unique/.test(k)), 'playing: made unique');
     S.playing = false; tick();
     reset();
-    stepDown(1); tick(HOLD);
+    stepDown(1); tickHold();
     jog(3);
-    assert(labels() === 'Split here,Insert...,Delete,Make unique,Color=Default' && list().sel === 3, 'setup: on Make unique');
+    assert(labels() === 'Edit region clip,Split here,Insert...,Delete,Make unique,Color=Default' && list().sel === 4, 'setup: on Make unique');
     S.playing = true; tick();
-    assert(labels() === 'Split here,Insert...,Delete,Color=Default', 'the row outlived the start: ' + labels());
+    assert(labels() === 'Edit region clip,Split here,Insert...,Delete,Color=Default', 'the row outlived the start: ' + labels());
     click(); click(); stepUp(1);
     assert(!keys().some((k) => /^song_unique/.test(k)), 'made unique once it started');
     S.playing = false; tick();
@@ -104,7 +109,7 @@ step('⭐⭐ while the transport runs, no Make unique in the menu; up when it st
 
 const startUnique = () => {
     defer = true;
-    stepDown(1); tick(HOLD); jog(3); click();
+    stepDown(1); tickHold(); jog(3); click();
     assert(JSON.stringify(keys()) === JSON.stringify(['song_unique=0']), 'setup: Make unique sent');
     tick(8);
 };
@@ -168,17 +173,17 @@ step('⭐⭐ an abandoned Make unique (never answered): the card goes, said, inp
 
 step('⭐⭐ a unique region\'s menu: no Make unique (05c), the jog stops at Color', () => {
     reset([[1, 0, 32, 1, 7, [N, N, N, N, N, N, N, N]], [2, 64, 32, 0, 3, [1, 1, N, N, N, N, N, N]]]);
-    stepDown(0); tick(HOLD);
+    stepDown(0); tickHold();
     assert(headerText() === 'U1  BARS 1-2  UNIQUE', 'header ' + headerText());
-    assert(labels() === 'Split here,Insert...,Delete,Color=Default', 'rows ' + labels());
+    assert(labels() === 'Edit region clip,Split here,Insert...,Delete,Color=Default', 'rows ' + labels());
     jog(6);
-    assert(list().sel === 3, 'past Color: ' + list().sel);
+    assert(list().sel === 4, 'past Color: ' + list().sel);
     stepUp(0);
     reset();
 });
 
 step('⭐⭐ Split here: song_split at the held step; the second half unique in the mirror', () => {
-    stepDown(1); tick(HOLD); click(); stepUp(1);    /* bar 2 */
+    stepDown(1); tickHold(); click(); stepUp(1);    /* bar 2 */
     assert(JSON.stringify(keys()) === JSON.stringify(['song_split=16']), 'keys');
     assert(srText() === '0+16 16+16u 64+32', 'mirror ' + srText());
     assert(popup() === 'SPLIT|BAR 2', popup());
@@ -187,13 +192,13 @@ step('⭐⭐ Split here: song_split at the held step; the second half unique in 
 
 step('⭐ Split here at the 1/4 zoom: on the beat held', () => {
     S.songZoom = 4; tick();
-    stepDown(5); tick(HOLD); click(); stepUp(5);    /* beat 6: bar 2.2 */
+    stepDown(5); tickHold(); click(); stepUp(5);    /* beat 6: bar 2.2 */
     assert(JSON.stringify(keys()) === JSON.stringify(['song_split=20']), 'keys');
     reset();
 });
 
 step('⭐ Split here at the region\'s start: nothing, and a card says so', () => {
-    stepDown(0); tick(HOLD); click(); stepUp(0);
+    stepDown(0); tickHold(); click(); stepUp(0);
     assert(!keys().length && srText() === '0+32 64+32', 'split at its start: ' + srText());
     assert(popup() === 'CAN NOT SPLIT|AT THE START', popup());
     reset();
@@ -291,7 +296,7 @@ step('⭐ a refusal says why: no row for a copy, too many notes', () => {
     assert(popup() === 'CAN NOT ASSIGN|NO ROOM FOR A COPY', popup());
     reset();
     refuse.push(5);
-    stepDown(5); tick(HOLD); jog(3); click(); stepUp(5);
+    stepDown(5); tickHold(); jog(3); click(); stepUp(5);
     tick(6);
     assert(popup() === 'CAN NOT MAKE UNIQUE|TOO MANY NOTES', popup());
     reset();
@@ -323,7 +328,7 @@ step('⭐ a cut onto its own place does nothing; Copy + an empty step says so', 
 
 step('⭐⭐ 62 unique regions: the SONG FULL card (12), and the mirror read again', () => {
     refuse.push(10);
-    stepDown(1); tick(HOLD); jog(3); click(); stepUp(1);
+    stepDown(1); tickHold(); jog(3); click(); stepUp(1);
     tick(6);
     assert(popup() === 'SONG FULL|62 UNIQUE REGIONS|COMBINE OR DELETE ONE', popup());
     settle();

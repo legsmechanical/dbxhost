@@ -20,8 +20,10 @@ the section into a versioned heading at release time.
   part of the song: hold [Loop] and tap the first and last steps (pages between them are fine),
   or hold a region's step and press [Loop]; the steps inside the loop and the [Loop] button blink,
   and the header says LOOP. Regions show on the steps in their own color (unique white, linked green, or
-  one you choose from the region's menu). Hold a region's step to open its menu (Split here,
-  Insert..., Delete, Make unique, Color), or hold it and tap a later step to change its length. Make
+  one you choose from the region's menu). Hold a region's step to open its menu (Edit region clip,
+  Split here, Insert..., Delete, Make unique, Color), or hold it and tap a later step to change its
+  length. Edit region clip opens the selected track's clip in that region in Track View (asking
+  first when it is a linked Session clip), and [Play] there loops the region. Make
   unique gives every track in a region its own copy, written out as it plays (you hear no
   change); it works with the transport stopped, and while it runs the screen says MAKING UNIQUE
   and every control waits. Split here makes the second part unique. [Delete] + a step

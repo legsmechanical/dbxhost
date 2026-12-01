@@ -13,6 +13,7 @@ static void song_pa_serialize(const seq8_instance_t *inst, FILE *fp);
 static void song_pa_shift(seq8_instance_t *inst, uint32_t at, int64_t by);
 static void song_recur(seq8_instance_t *inst);
 static void song_release_tracks(seq8_instance_t *inst);
+static void song_ed_focus(seq8_instance_t *inst);
 static int  song_fill_push(seq8_instance_t *inst, int t, int src, int dst);
 static int  song_split_at(seq8_instance_t *inst, int t, int i, uint32_t cut);
 static int  song_fill_forget(seq8_instance_t *inst, int t, int row);
@@ -1382,6 +1383,14 @@ static uint32_t song_au_len(const seq8_track_t *tr, int c);
  * region). -1: none — a link, or this same copy again from its top right
  * there (a region after it, or the song's loop turning back onto it): then
  * it comes round by itself. */
+/* The loop playback wraps at: the region clip editor's while it is open,
+ * else the song loop while it is on. 0: none. */
+static int song_lp(const song_t *s, uint32_t *a, uint32_t *b) {
+    if (s->aud) { *a = s->aud_a; *b = s->aud_b; return 1; }
+    if (s->loop_set && s->loop_on) { *a = s->loop_a; *b = s->loop_b; return 1; }
+    return 0;
+}
+
 static double song_au_rest(seq8_instance_t *inst, int t) {
     const song_t *s = &inst->song;
     if (s->run != SONG_RUNNING || s->cur[t] == SONG_RG_NONE || s->cur[t] >= s->rg_n[t]) return -1.0;
@@ -1391,7 +1400,8 @@ static double song_au_rest(seq8_instance_t *inst, int t) {
     if (SONG_RG_LINKED(r)) return -1.0;
     {
         const uint32_t end = r->start + r->len;
-        const uint32_t at = s->loop_set && s->loop_on && s->loop_b == end ? s->loop_a : end;
+        uint32_t la, lb;
+        const uint32_t at = song_lp(s, &la, &lb) && lb == end ? la : end;
         const int i = song_rg_at(s, t, at);
         if (i >= 0 && song_view(inst, t, i, at, &nv) && !SONG_RG_LINKED(&nv) && nv.row == r->row) {
             const song_rg_t *nx = &nv;
@@ -1706,6 +1716,7 @@ static void song_release_tracks(seq8_instance_t *inst) {
     }
     s->stop_mask = 0;
     s->lnk_on = 0;
+    song_ed_focus(inst);                       /* the region clip editor keeps its clip */
 }
 
 /* The song stops without running out (a place in one clip is not a place in
@@ -1777,8 +1788,9 @@ static void song_tick(seq8_instance_t *inst) {
         song_ms_chase(inst, pos);
     } else {
         pos = song_pos(inst);
-        if (s->loop_set && s->loop_on && pos >= s->loop_b && s->prev_pos < s->loop_b) {
-            s->origin += s->loop_b - s->loop_a;
+        uint32_t la, lb;
+        if (song_lp(s, &la, &lb) && pos >= lb && s->prev_pos < lb) {
+            s->origin += lb - la;
             pos = song_pos(inst);
             song_place_all(inst, pos, 1);
             song_ms_chase(inst, pos);
@@ -1876,11 +1888,26 @@ static int song_rec_arm(seq8_instance_t *inst, int t) {
 
 /* The clip a track opens for editing: that region's row. Stopped, it becomes
  * the active clip. */
+static void song_focus_now(seq8_instance_t *inst, int t, int i);
 static void song_focus(seq8_instance_t *inst, int t, int i) {
+    if (inst->playing) return;
+    song_focus_now(inst, t, i);
+}
+/* The region clip editor's track onto its region's clip: when it opens with
+ * the song off, and whenever the song lets go of the tracks (every stop and
+ * end comes through song_release_tracks, the transport perhaps still winding
+ * down — the song no longer plays it either way). */
+static void song_ed_focus(seq8_instance_t *inst) {
+    const song_t *s = &inst->song;
+    if (!s->ed_id || s->ed_t >= NUM_TRACKS) return;
+    for (int i = 0; i < s->rg_n[s->ed_t]; i++)
+        if (s->rg[s->ed_t][i].id == s->ed_id) { song_focus_now(inst, s->ed_t, i); return; }
+}
+static void song_focus_now(seq8_instance_t *inst, int t, int i) {
     const song_t *s = &inst->song;
     seq8_track_t *tr;
     int clip;
-    if (t < 0 || t >= NUM_TRACKS || i < 0 || i >= s->rg_n[t] || inst->playing) return;
+    if (t < 0 || t >= NUM_TRACKS || i < 0 || i >= s->rg_n[t]) return;
     /* a link opens the Session clip it plays: that IS its content */
     clip = SONG_RG_LINKED(&s->rg[t][i]) ? SONG_RG_SLOT(&s->rg[t][i]) : CLIP_HID0 + s->rg[t][i].row;
     {   /* a composite (an Audio track's combined region): what plays — its first
@@ -3768,7 +3795,8 @@ static int song_lane_target(const char **pp, char *tg) {
 /* Keys that are not edits of the regions: they leave a new region growing. */
 static int song_key_keeps_growth(const char *key) {
     return !strcmp(key, "song_play") || !strcmp(key, "song_back") || !strcmp(key, "song_loop")
-        || !strcmp(key, "song_loop_on") || !strcmp(key, "song_loop_clear");
+        || !strcmp(key, "song_loop_on") || !strcmp(key, "song_loop_clear")
+        || !strcmp(key, "song_aud") || !strcmp(key, "song_edit");
 }
 
 /* Consumes the whole song_ prefix: an unknown key is a no-op. Positions and
@@ -4212,6 +4240,24 @@ static int song_set_param_in(seq8_instance_t *inst, const char *key, const char 
         song_changed(inst);
         return 1;
     }
+    if (!strcmp(key, "song_aud")) {
+        /* "a b": the region clip editor's loop, in place of the song loop;
+         * anything else (or b <= a) ends it */
+        a[0] = a[1] = -1;
+        song_nums(val, a, 2);
+        if (a[0] >= 0 && a[1] > a[0]) { s->aud = 1; s->aud_a = (uint32_t)a[0]; s->aud_b = (uint32_t)a[1]; }
+        else { s->aud = 0; s->aud_a = s->aud_b = 0; }
+        return 1;
+    }
+    if (!strcmp(key, "song_edit")) {
+        /* "t id": the region clip editor is open on track t's clip in region
+         * id (stopped: that clip now); "t 0" (or nothing) closes it */
+        a[0] = a[1] = 0;
+        song_nums(val, a, 2);
+        if (a[0] >= 0 && a[0] < NUM_TRACKS && a[1] > 0 && a[1] < 256) { s->ed_t = (uint8_t)a[0]; s->ed_id = (uint8_t)a[1]; if (s->run == SONG_OFF) song_ed_focus(inst); }
+        else s->ed_id = 0;
+        return 1;
+    }
     if (!strcmp(key, "song_focus")) {
         song_nums(val, a, 2);
         song_focus(inst, a[0], a[1]);
@@ -4637,7 +4683,10 @@ static int song_edge(const seq8_instance_t *inst, int t) {
     uint32_t next;
     if (s->run != SONG_RUNNING || s->enter || ((s->off >> t) & 1u)) return 0;
     next = song_pos(inst) + 1;
-    if (s->loop_set && s->loop_on && next >= s->loop_b && next - 1 < s->loop_b) return 1;
+    {
+        uint32_t la, lb;
+        if (song_lp(s, &la, &lb) && next >= lb && next - 1 < lb) return 1;
+    }
     {
         const int i = song_rg_at(s, t, next);
         return (((i < 0 ? SONG_RG_NONE : (uint8_t)i) != s->cur[t] || ((s->replace >> t) & 1u)) && !song_continues(inst, t, i)

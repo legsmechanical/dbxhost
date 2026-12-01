@@ -1,0 +1,191 @@
+/* tests/js/test_song_clip_edit.mjs — Edit region clip (Josh, 2026-12-01),
+ * through the real dispatch: the region menu's first row; on a linked track
+ * a prompt (Edit linked clip / Make unique first — only the first while the
+ * transport runs); a unique region's copy opens at once; a track with no clip
+ * in the region says so. Open: Track View (the song screen gone), the engine
+ * told (song_aud = the region, song_edit = track + region), the track's clip
+ * read back while stopped; Play plays the region from its start (a plain Play
+ * while playing is the ordinary Stop); opened while playing it jumps there;
+ * another track opens its own clip in the region; Rec says no; Back returns
+ * to the song screen (the engine let go, a playing song stopped);
+ * Shift + Note/Session returns too, keeping the clip world's view;
+ * Note/Session goes to Session View and closes it. */
+import { rig, bootSong, step, assert, finish, SHIFT, JOG, JOG_TURN, BACK, NOTE_SESSION } from './_song_rig.mjs';
+
+async function main() {
+const r = await bootSong();
+const { S, cc, tick, chord, frame, list, stepDown, stepUp, take } = r;
+
+let rev = 1, seq = 1;
+const digest = (lenSteps, o) => {
+    o = o || {};
+    rig.dsp.song_digest = [rev, lenSteps, 0, 0, 0, 0, 0, o.err || 0, seq].join(' ') + '|';
+};
+const ANSWERED = /^song_(link|link_row|len|clr|ins|rm|unique|split|paste)$/;
+const waiting = [];
+let defer = false;
+const answer = () => { const err = waiting.shift(); seq++; digest(96, { err }); };
+{
+    const base = globalThis.host_module_set_param;
+    globalThis.host_module_set_param = (k, v) => {
+        base(k, v);
+        if (!ANSWERED.test(k)) return;
+        waiting.push(0);
+        if (!defer) answer();
+    };
+}
+const regions = (l) => {
+    rig.dsp.song_sr = l.length + '|' + l.map((w) => w.slice(0, 5).join(':') + ':' + w[5].join('.') + ';').join('');
+};
+const N = -1;
+const settle = () => { S.songEditMs = -1e9; tick(8); };
+/* S1: Session row 1 on tracks 1-3, bars 1-2 · U2: unique, tracks 1-2, bars 5-6 */
+const SONG = [[1, 0, 32, 0, 7, [0, 0, 0, N, N, N, N, N]], [2, 64, 32, 1, 3, [N, N, N, N, N, N, N, N]]];
+const reset = () => { S.songZoom = 16; S.songPage = 0; regions(SONG); rev++; digest(96); settle(); take(); S.actionPopupLines = []; };
+const HOLD = 30, PLAY = 85, REC = 86;
+const jog = (n) => { for (let i = 0; i < Math.abs(n); i++) cc(JOG_TURN, n > 0 ? 1 : 127); tick(); };
+const click = () => { cc(JOG, 127); cc(JOG, 0); tick(); };
+const tap = (c) => { cc(c, 127); cc(c, 0); tick(); };
+const headerText = () => { const h = frame().filter((x) => x.fam === 'KitHeader').pop(); return h ? h.d.text : null; };
+const labels = () => { const l = list(); return l ? l.rows.map((x) => x.label).join(',') : null; };
+const keys = () => take().map(([k, v]) => k + '=' + v);
+const popup = () => S.actionPopupLines.join('|');
+/* hold a step past the threshold: its region's menu, on its first row */
+const menu = (k) => { stepDown(k); tick(HOLD); assert(S.songHeld && S.songHeld.menu && list(), 'setup: no menu'); };
+/* back to the song screen, whatever is open */
+const home = () => {
+    if (S.songClipEd) { tap(BACK); }
+    if (!S.songView) chord();
+    S.playing = false; S.activeTrack = 0; tick(2);
+    reset();
+};
+
+for (let t = 0; t < 8; t++) for (let rw = 0; rw < 3; rw++) { S.clipNonEmpty[t][rw] = true; S.clipLength[t][rw] = 16; }
+rig.dsp.song_pos = '0 0 0';
+regions([]); digest(0);
+S.sessionView = false; tick(2);
+chord();
+assert(S.songView, 'setup: the song world');
+reset();
+
+step('⭐⭐ the region menu opens on Edit region clip; on a linked track it asks (Edit linked clip / Make unique first); Back cancels', () => {
+    menu(1);
+    assert(list().sel === 0 && labels().split(',')[0] === 'Edit region clip', 'first row: ' + labels());
+    click(); stepUp(1);
+    assert(S.songDlg && S.songDlg.kind === 'editlink', 'no prompt');
+    assert(headerText() === 'T1 CLIP IS LINKED', 'header ' + headerText());
+    assert(labels() === 'Edit linked clip,Make unique first', 'rows ' + labels());
+    jog(3);
+    assert(list().sel === 1, 'past the last row: ' + list().sel);
+    tap(BACK);
+    assert(!S.songDlg && S.songView && !S.songClipEd && !keys().length, 'Back did something');
+    reset();
+});
+
+step('⭐⭐ Edit linked clip: Track View on the clip, the engine told; stopped, the clip read back', () => {
+    rig.dsp.t0_active_clip = '0';
+    S.trackActiveClip[0] = 5;
+    menu(1); click(); stepUp(1);
+    click();                                        /* Edit linked clip */
+    assert(S.songClipEd && !S.songView && !S.sessionView, 'not in the editor');
+    const k = keys();
+    assert(k.includes('song_aud=0 32') && k.includes('song_edit=0 1') && !k.some((x) => /^song_play/.test(x)), 'keys ' + JSON.stringify(k));
+    assert(popup() === 'EDIT S1|T1 LINKED', popup());
+    tick(8);
+    assert(S.trackActiveClip[0] === 0, 'the clip the engine put the track on was not read: ' + S.trackActiveClip[0]);
+});
+
+step('⭐⭐ Play in the editor: the region from its start; a plain Play while it plays is the ordinary Stop', () => {
+    take();
+    tap(PLAY);
+    assert(keys().includes('song_play=0'), 'Play did not play the region');
+    S.playing = true; tick();
+    tap(PLAY);
+    const k = keys();
+    assert(!k.some((x) => /^song_play/.test(x)), 'a Play while playing restarted the region: ' + JSON.stringify(k));
+    S.playing = false; tick();
+    take();
+});
+
+step('⭐⭐ another track: its clip in the same region; one with no clip there says so; Rec says no', () => {
+    S.activeTrack = 2; tick(8);
+    assert(keys().includes('song_edit=2 1'), 'the track change did not open its clip');
+    S.activeTrack = 5; tick(8);
+    assert(!keys().some((x) => /^song_edit/.test(x)) && popup() === 'T6 HAS NO CLIP|IN S1', 'a track with no clip: ' + popup());
+    S.activeTrack = 0; tick(8); take();
+    tap(REC);
+    assert(popup() === 'RECORD|NOT IN THE EDITOR' && !S.recordArmed, 'Rec: ' + popup());
+});
+
+step('⭐⭐ Back: the song screen again, the engine let go', () => {
+    take();
+    tap(BACK);
+    assert(!S.songClipEd && S.songView, 'Back did not return to the song');
+    const k = keys();
+    assert(k.includes('song_edit=0 0') && k.includes('song_aud=-1'), 'keys ' + JSON.stringify(k));
+    reset();
+});
+
+step('⭐⭐ a unique region opens its copy at once (no prompt); Back while playing stops it', () => {
+    menu(4); click(); stepUp(4);
+    assert(S.songClipEd && !S.songDlg, 'a unique region asked');
+    let k = keys();
+    assert(k.includes('song_aud=64 96') && k.includes('song_edit=0 2'), 'keys ' + JSON.stringify(k));
+    assert(popup() === 'EDIT U2|T1', popup());
+    S.playing = true; tick();
+    rig.writes.length = 0;
+    tap(BACK);
+    const stopped = rig.writes.some(([a, b]) => a === 'transport' && b === 'stop');
+    k = keys();
+    assert(S.songView && stopped && k.includes('song_aud=-1'), 'Back while playing: ' + JSON.stringify(k) + ' stop ' + stopped);
+    home();
+});
+
+step('⭐⭐ a track with no clip in the region: a card, no editor', () => {
+    S.activeTrack = 4; tick();
+    menu(1); click(); stepUp(1);
+    assert(!S.songClipEd && !S.songDlg && popup() === 'T5 HAS NO CLIP|IN S1', popup());
+    assert(!keys().some((x) => /^song_(edit|aud)/.test(x)), 'it told the engine');
+    S.activeTrack = 0; tick();
+    reset();
+});
+
+step('⭐⭐ while the transport runs: only Edit linked clip, and opening jumps the song to the region', () => {
+    S.playing = true; tick();
+    menu(1); click(); stepUp(1);
+    assert(S.songDlg && labels() === 'Edit linked clip', 'playing rows ' + labels());
+    click();
+    const k = keys();
+    assert(S.songClipEd && k.includes('song_aud=0 32') && k.includes('song_play=0'), 'it did not jump: ' + JSON.stringify(k));
+    home();
+});
+
+step('⭐⭐ Make unique first: the region made unique, then its copy opens', () => {
+    defer = true;
+    menu(1); click(); stepUp(1);
+    jog(1); click();                                /* Make unique first */
+    assert(!S.songClipEd && keys().includes('song_unique=0'), 'not made unique first');
+    defer = false;
+    answer(); tick(8);
+    const k = keys();
+    assert(S.songClipEd && S.songClipEd.id === 1 && k.includes('song_edit=0 1'), 'the copy did not open after: ' + JSON.stringify(k));
+    home();
+});
+
+step('⭐ Shift + Note/Session in the editor: back to the song, the clip world\'s view kept; Note/Session: Session View, closed', () => {
+    const keep = S.clipWorldSession;
+    menu(4); click(); stepUp(4); take();
+    chord();
+    assert(S.songView && !S.songClipEd && S.clipWorldSession === keep, 'Shift + Note/Session: ' + [S.songView, !!S.songClipEd, S.clipWorldSession]);
+    assert(keys().includes('song_edit=0 0'), 'the engine was not let go');
+    menu(4); click(); stepUp(4); take();
+    tap(NOTE_SESSION); tick(4);
+    assert(S.sessionView && !S.songView && !S.songClipEd && keys().includes('song_aud=-1'), 'Note/Session');
+    S.sessionView = false; tick(2);
+    chord();
+    reset();
+});
+
+finish('test_song_clip_edit');
+}
+main();
