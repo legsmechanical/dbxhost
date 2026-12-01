@@ -700,6 +700,7 @@ function clipSteps(t, slot) {
 }
 
 export const SONG_STRIP_Y = 10, SONG_LANE_Y = 19, SONG_LANE_H = 5;
+const SONG_LOOP_Y = 63;               /* the loop line, under the step ticks (59, 60) */
 
 /* The page the steps show, at the zoom (Josh, 2026-12-01: the whole song
  * squeezed into 128 px could not be read past a few pages): its 16 steps
@@ -710,11 +711,12 @@ export const SONG_STRIP_Y = 10, SONG_LANE_Y = 19, SONG_LANE_H = 5;
 function drawOverview(held) {
     const m = S.song;
     shadow.fill(0);
-    drawKitHeaderParamPages(songTitle('SONG'), headerRight(), true);
+    drawKitHeaderParamPages(songTitle('SONG T' + (S.activeTrack + 1)), headerRight(), true);
     const p0 = songStepPos(0), p1 = songStepPos(16), span = p1 - p0;
     const top = SONG_LANE_Y, rowH = SONG_LANE_H, bot = top + 8 * rowH - 1;
     const bx = (p) => Math.floor((p - p0) * SW / span);
-    const hud = { regions: [], lanes: [[], [], [], [], [], [], [], []], page: { start: p0, end: p1 }, playhead: -1, right: headerRight() };
+    const hud = { regions: [], lanes: [[], [], [], [], [], [], [], []], page: { start: p0, end: p1 }, playhead: -1, right: headerRight(),
+                  track: S.activeTrack, loop: null };
     /* an outline, open on a side that runs on past the page */
     const frameBox = (x, y, w, h, openL, openR) => {
         rect(x, y, w, 1, 1); rect(x, y + h - 1, w, 1, 1);
@@ -761,6 +763,22 @@ function drawOverview(held) {
     for (let k = 0; k <= 16; k++) {
         const x = Math.min(SW - 1, k * 8), bar = (songStepPos(k) % SONG_BAR) === 0;
         px(x, bot + 1, 1); if (bar) px(x, bot + 2, 1);
+    }
+    /* the active track (the pads play it): a mark at the left end of its
+     * row, the pixels under it inverted so it shows on a region too */
+    {
+        const y = top + S.activeTrack * rowH;
+        for (let j = 0; j < rowH - 1; j++) for (let i = 0; i < 2; i++) px(i, y + j, shadow[(y + j) * SW + i] ? 0 : 1);
+    }
+    /* the song loop on the page: a line under the ticks, solid while it is
+     * on, dotted while it is set but off; an end on the page gets a tick up */
+    if (m.loopSet && m.loopB > p0 && m.loopA < p1) {
+        const xa = m.loopA <= p0 ? 0 : bx(m.loopA), xb = m.loopB >= p1 ? SW - 1 : Math.min(SW - 1, bx(m.loopB));
+        const y = SONG_LOOP_Y;
+        for (let x = xa; x <= xb; x++) if (m.loopOn || x % 2 === 0) px(x, y, 1);
+        if (m.loopA >= p0) px(xa, y - 1, 1);
+        if (m.loopB <= p1) px(xb, y - 1, 1);
+        hud.loop = { x0: xa, x1: xb, on: !!m.loopOn };
     }
     if (m.run && m.pos >= p0 && m.pos < p1) {
         const ph = bx(m.pos);

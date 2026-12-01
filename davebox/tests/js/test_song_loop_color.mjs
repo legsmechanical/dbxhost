@@ -102,15 +102,15 @@ step('⭐⭐ the playhead is White; on a white step it is the step dark; steady'
 });
 
 step('⭐⭐ the header says LOOP while the song loop is on, nothing while it is off', () => {
-    assert(header() === 'SONG | BAR 1/7', 'off: ' + header());
+    assert(header() === 'SONG T1 | BAR 1/7', 'off: ' + header());
     loop = { set: 1, on: 1, a: 0, b: 32 }; rev++; digest(112); settle();
-    assert(header() === 'SONG  LOOP | BAR 1/7', 'on: ' + header());
+    assert(header() === 'SONG T1  LOOP | BAR 1/7', 'on: ' + header());
     cc(SHIFT, 127); cc(JOG, 127); cc(JOG, 0); cc(SHIFT, 0); tick();
     const h = frame().filter((x) => x.fam === 'KitHeader').pop();
     assert(h && h.d.text === 'SONG MENU  LOOP', 'the Song menu header: ' + (h && h.d.text));
     cc(BACK, 127); cc(BACK, 0); tick();
     loop = { set: 1, on: 0, a: 0, b: 32 }; rev++; digest(112); settle();
-    assert(header() === 'SONG | BAR 1/7', 'set but off: ' + header());
+    assert(header() === 'SONG T1 | BAR 1/7', 'set but off: ' + header());
     reset();
 });
 

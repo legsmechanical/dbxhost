@@ -103,7 +103,7 @@ step('⭐⭐ the overview: names on the strip, linked lanes solid and notched wh
     const o = overview();
     assert(o, 'no overview drawn');
     assert(JSON.stringify(o.regions.map((x) => x.name)) === JSON.stringify(['S1', 'MIX', 'U3', 'C4']), JSON.stringify(o.regions.map((x) => x.name)));
-    assert(header() === 'SONG | BAR 1/7', 'header ' + header());
+    assert(header() === 'SONG T1 | BAR 1/7', 'header ' + header());
     /* the page: 16 steps of 1 bar = 256 song steps over 128 px, 8 px a step */
     const bx = (p) => Math.floor(p * 128 / 256);
     const l0 = o.lanes[0];
@@ -143,7 +143,7 @@ step('⭐⭐ Shift + < > zooms on the fixed ladder (1/4 .. 8 bars) keeping the p
     tap(RIGHT); assert(S.songZoom === 4, 'zoom in ' + S.songZoom);
     tap(RIGHT); assert(S.songZoom === 4, 'past 1/4: ' + S.songZoom);
     cc(SHIFT, 0); tick();
-    assert(header() === 'SONG | 1/4  1.1', 'header ' + header());
+    assert(header() === 'SONG T1 | 1/4  1.1', 'header ' + header());
     tap(RIGHT); tap(RIGHT);
     assert(S.songPage === 2 && r.song.songStepPos(0) === 128, 'page ' + S.songPage);
     const o = overview();
@@ -153,7 +153,7 @@ step('⭐⭐ Shift + < > zooms on the fixed ladder (1/4 .. 8 bars) keeping the p
     assert(S.songZoom === 8 && r.song.songStepPos(0) === 128, 'zoom out lost the place: ' + S.songZoom + ' ' + r.song.songStepPos(0));
     cc(SHIFT, 127); for (let i = 0; i < 6; i++) tap(LEFT); cc(SHIFT, 0); tick();
     assert(S.songZoom === 128, 'zoom out to 8 bars ' + S.songZoom);
-    assert(/^SONG \| 8 BARS/.test(header()), 'header ' + header());
+    assert(/^SONG T1 \| 8 BARS/.test(header()), 'header ' + header());
     cc(SHIFT, 127); tap(RIGHT); tap(RIGHT); cc(SHIFT, 0); tick();
     assert(S.songZoom === 32, '2 bars ' + S.songZoom);
     S.songZoom = 16; S.songPage = 0; tick();
@@ -344,7 +344,7 @@ step('⭐ Loop + two steps sets the song loop (in song steps), and Play then sta
     rig.writes.length = 0;
     tap(PLAY);
     assert(rig.writes.some(([k, v]) => k === 'song_play' && v === '32'), JSON.stringify(rig.writes));
-    assert(header() === 'SONG  LOOP | BAR 3/7', 'the header names where Play starts (and the loop): ' + header());
+    assert(header() === 'SONG T1  LOOP | BAR 3/7', 'the header names where Play starts (and the loop): ' + header());
 });
 
 step('⭐ Loop + two steps at 1/4 note sets a loop on beats', () => {
@@ -449,6 +449,35 @@ step('⭐⭐ the screen is the page at the zoom: a region running past it is ope
     S.songPage = 4; tick();                        /* past its end: nothing */
     assert(overview().regions.length === 0, 'a region off the page drawn');
     S.songZoom = 16; S.songPage = 0; regions(S4); rev++; digest(112); settle();
+});
+
+step('⭐⭐ the active track: named in the header, a mark at its row\'s left end (inverted over a region); the song loop as a line under the ticks', () => {
+    const LANE = 19, ROWH = 5, LOOPY = 63;
+    const keep = S.activeTrack;
+    S.activeTrack = 2; tick();
+    let o = overview();
+    assert(/^SONG T3/.test(header()) && o.track === 2, 'header ' + header() + ' track ' + o.track);
+    /* row 3: with the mark its first two pixels are the inverse of what is there without it */
+    const y = LANE + 2 * ROWH;
+    const under = [0, 1].map((x) => pix(x, y));
+    S.activeTrack = 5; tick();
+    const bare = [0, 1].map((x) => pix(x, y));
+    assert(under[0] !== bare[0] && under[1] !== bare[1], 'no mark on row 3: ' + under + ' vs ' + bare);
+    /* the loop: on = solid, off = dotted, ends ticked; none = nothing */
+    S.songZoom = 16; S.songPage = 0;
+    rev++; digest(112, { loopSet: 1, loopOn: 1, a: 16, b: 48 }); settle();
+    o = overview();
+    assert(o.loop && o.loop.x0 === 8 && o.loop.x1 === 24 && o.loop.on, 'loop ' + JSON.stringify(o.loop));
+    assert(pix(8, LOOPY) && pix(9, LOOPY) && pix(24, LOOPY) && !pix(25, LOOPY) && !pix(7, LOOPY), 'the solid line');
+    assert(pix(8, LOOPY - 1) && pix(24, LOOPY - 1) && !pix(16, LOOPY - 1), 'the ends');
+    rev++; digest(112, { loopSet: 1, loopOn: 0, a: 16, b: 48 }); settle();
+    assert(pix(8, LOOPY) && !pix(9, LOOPY) && pix(10, LOOPY), 'the dotted line');
+    rev++; digest(112, { loopSet: 1, loopOn: 1, a: 0, b: 512 }); settle();
+    o = overview();
+    assert(o.loop.x0 === 0 && o.loop.x1 === 127 && !pix(127, LOOPY - 1), 'a loop past the page has no end tick there: ' + JSON.stringify(o.loop));
+    rev++; digest(112); settle();
+    assert(overview().loop === null && !pix(40, LOOPY), 'no loop drew a line');
+    S.activeTrack = keep; tick();
 });
 
 step('⭐⭐ lengths as the DSP makes them (song_cs): a 1/8-resolution clip, a drum clip\'s longest lane; the notches too', () => {
