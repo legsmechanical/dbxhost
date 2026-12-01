@@ -338,7 +338,8 @@ static int fl_sort_step(song_flat_t *f, const clip_t *T) {
 
 /* The walk's events (an arpeggio's input: notes and echoes, on and off), a
  * min-heap by tick, ons before offs on one tick (as the bake reads them). */
-typedef struct { uint32_t key; uint16_t gate; uint8_t pitch, vel; } fl_ev_t;
+typedef struct { uint32_t key; uint16_t gate; uint8_t pitch, vel; uint32_t src; } fl_ev_t;   /* src: a drum echo's hit's tick + 1, its off waiting for that hit's end (0: not) */
+static uint32_t fl_ev_src, fl_cur_src;          /* the src pushed; the src of the echo going out (fl_out) */
 #define FL_EVQ 8192
 static fl_ev_t fl_evq[FL_EVQ];
 static uint32_t fl_evn, fl_evlost;
@@ -353,7 +354,7 @@ static void fl_ev_push_g(uint32_t t, int on, uint8_t pitch, uint8_t vel, uint32_
     uint32_t i = fl_evn++;
     const uint32_t key = t * 2u + (on ? 0u : 1u);
     while (i && fl_evq[(i - 1) / 2].key > key) { fl_evq[i] = fl_evq[(i - 1) / 2]; i = (i - 1) / 2; }
-    fl_evq[i] = (fl_ev_t){ key, (uint16_t)(gate > 65535u ? 65535u : gate), pitch, vel };
+    fl_evq[i] = (fl_ev_t){ key, (uint16_t)(gate > 65535u ? 65535u : gate), pitch, vel, fl_ev_src };
 }
 static void fl_ev_push(uint32_t t, int on, uint8_t pitch, uint8_t vel) { fl_ev_push_g(t, on, pitch, vel, 0); }
 static fl_ev_t fl_ev_pop(void) {
@@ -465,9 +466,25 @@ static void fl_src_on(song_flat_t *f, clip_t *d, uint32_t t, uint8_t key, uint8_
     (void)fl_write_k(f, d, t, g ? g : 1u, p, v, (uint8_t)(FL_PAD_KEY | key));
 }
 /* a source of its own (an echo, an arpeggio's note) */
+static uint32_t fl_last_t = UINT32_MAX;          /* the walk's last strike: its tick and source */
+static uint32_t fl_tend;                         /* a drum lane's walk: past its last TAIL echo's start (0 none) */
 static void fl_out(song_flat_t *f, clip_t *d, uint32_t t, uint32_t g, uint8_t p, uint8_t v) {
     if (p > 127) return;
-    if (f->drum) { (void)fl_write_k(f, d, t, g, p, v, FL_PAD_OWN); return; }   /* (an echo: a strike of no lane) */
+    if (f->drum) {                                /* (an echo: a strike of no lane) */
+        /* past the copy's end: its TAIL, stored past its length and handed
+         * to the lane's echo queue when the song leaves the copy there
+         * (song_tail_out) */
+        const int tail = t >= f->len_out * f->tps_out;
+        if (tail && t + 1u > fl_tend) fl_tend = t + 1u;
+        fl_settle(f, d, t);
+        /* its hit still the lane's last (no hit since, which would have
+         * ended it): live, its off waits for that hit's end */
+        const uint8_t w = fl_cur_src && fl_last_t == fl_cur_src - 1u ? FL_PAD_WAIT : 0;
+        const int ni = fl_write_k(f, d, t, g, p, v, (uint8_t)((tail ? FL_PAD_TAIL : FL_PAD_OWN) | w));
+        /* (sounding until its end: a Retrig hit before then cuts it, fl_echo_drop) */
+        fl_off_push(t + (g ? g : 1u), p, 1, ni < 0 ? 0xFFFFFFFFu : (uint32_t)ni);
+        return;
+    }
     fl_settle(f, d, t);
     const int ni = fl_write_k(f, d, t, g ? g : 1u, p, v, FL_PAD_OWN);
     fl_off_push(t + (g ? g : 1u), p, 1, ni < 0 ? 0xFFFFFFFFu : (uint32_t)ni);
@@ -487,12 +504,11 @@ static void fl_pend_flush(song_flat_t *f, clip_t *d) {
 
 /* A note-on under Retrig (its region's): the echoes queued go, and those
  * sounding end now (pfx_note_on's drain; one due on this very tick has just
- * gone out, for a tick). A drum lane: the lane's next note cuts them anyway. */
-static uint32_t fl_last_t = UINT32_MAX;          /* the walk's last strike: its tick and source */
+ * gone out, for a tick). */
 static uint8_t fl_last_k;
 static void fl_echo_drop(song_flat_t *f, clip_t *d, uint32_t t) {
     fl_evn = 0;
-    if (f->drum) return;
+    (void)f;                                      /* (a drum lane's too: its echoes play from its queue, as live, which its next hit does not end) */
     uint32_t k = 0;
     static fl_off_t keep[FL_OFFQ];
     for (uint32_t i = 0; i < fl_offn; i++) {
@@ -520,11 +536,15 @@ static void fl_echoes(seq8_instance_t *inst, song_flat_t *f, clip_t *d, const cl
     const int sa = inst->scale_aware && (tr->pad_mode == PAD_MODE_MELODIC_SCALE || tr->pad_mode == PAD_MODE_CONDUCT);
     const int sampled = pad_mode_sampled(tr->pad_mode);
     int rep_vel = (int)n->vel * fx->delay_level / 127, cumul_pitch = 0, cumul_deg = 0, walk = 0;
+    /* a drum lane's echo of the default Gate: its off waits for its hit's end (fl_out) */
+    fl_ev_src = f->drum && fx->fb_gate_time <= 0 && !to_arp ? n->tick + 1u : 0;
     double cur = (double)dclk, cumul = 0.0;
     for (int rep = 0; rep < fx->repeat_times; rep++) {
         cumul += cur;
         const uint32_t et = n->tick + (uint32_t)(cumul + 0.5);
-        if (et >= limit) break;
+        /* past the one clip's end: gone — but a baked drum lane's in a
+         * Combine ring on past it, as they did live (its TAIL: fl_out) */
+        if (et >= limit && !(f->drum && f->comb)) break;
         if (fx->fb_note_random > 0) {
             const int rng = fx->fb_note_random;
             int lim = rng;
@@ -565,6 +585,7 @@ static void fl_echoes(seq8_instance_t *inst, song_flat_t *f, clip_t *d, const cl
         cur *= (1.0 + fx->fb_clock / 100.0);      /* as playback: each repeat's delay scaled */
         if (cur < 1.0) cur = 1.0;
     }
+    fl_ev_src = 0;
 }
 
 /* Region f->ri's walk begins: its effects, its notes from its start. 0 = it
@@ -623,14 +644,14 @@ static int fl_walk(seq8_instance_t *inst, const clip_t *T, clip_t *d) {
     uint32_t b = 0;
     if (!f->ri && !f->rin && !f->made) {         /* (a pass begins) */
         memset(fl_src, 0, sizeof fl_src); fl_offn = 0;
-        fl_evn = 0; fl_last_t = UINT32_MAX;
+        fl_evn = 0; fl_last_t = UINT32_MAX; fl_tend = 0;
     }
     while (f->ri < f->rn) {
         if (!f->rin) {
             if (!fl_walk_begin(inst, T)) { f->ri++; continue; }
             f->rin = 1;
             if (fl_arp.style)                     /* echoes still queued from before go out as they were (live: into the arp) */
-                while (fl_evn) { const fl_ev_t e = fl_ev_pop(); fl_out(f, d, e.key / 2u, e.gate, e.pitch, e.vel); }
+                while (fl_evn) { const fl_ev_t e = fl_ev_pop(); fl_cur_src = e.src; fl_out(f, d, e.key / 2u, e.gate, e.pitch, e.vel); fl_cur_src = 0; }
         }
         const uint32_t xo = s->ur.xo;
         if (!fl_arp.style) {
@@ -644,7 +665,7 @@ static int fl_walk(seq8_instance_t *inst, const clip_t *T, clip_t *d) {
                  * drum lane strikes first, its Retrig dropping an echo due then */
                 if (fl_evn && (f->drum && fl_fx.delay_retrig ? fl_evq[0].key / 2u < nt : fl_evq[0].key / 2u <= nt)) {
                     const fl_ev_t e = fl_ev_pop();
-                    fl_out(f, d, e.key / 2u, e.gate, e.pitch, e.vel);
+                    fl_cur_src = e.src; fl_out(f, d, e.key / 2u, e.gate, e.pitch, e.vel); fl_cur_src = 0;
                     continue;
                 }
                 const note_t *n = &T->notes[fl_ix[f->p2]];
@@ -741,7 +762,7 @@ static int fl_walk(seq8_instance_t *inst, const clip_t *T, clip_t *d) {
     }
     while (fl_evn) {                              /* echoes still due after the last note */
         const fl_ev_t e = fl_ev_pop();
-        fl_out(f, d, e.key / 2u, e.gate, e.pitch, e.vel);
+        fl_cur_src = e.src; fl_out(f, d, e.key / 2u, e.gate, e.pitch, e.vel); fl_cur_src = 0;
     }
     fl_out_flush(f, d);
     return 1;
@@ -954,7 +975,9 @@ static int fl_comb_val(const seq8_instance_t *inst, int i, int k) {
 /* Does setting k sound in region i? A delay setting with no echoes, a
  * SEQ ARP setting with the arp off, does not. */
 static int fl_set_heard(const clip_pfx_params_t *p, int k) {
-    if (k == 12 || k == 13 || k == 20) return 1;  /* (the switches themselves: always) */
+    /* (the switches themselves: always; and Retrig, which drops the echoes
+     * still ringing from the region before though this one's are off) */
+    if (k == 12 || k == 13 || k == 17 || k == 20) return 1;
     if (k >= 11 && k <= 19) return p->repeat_times > 0 && p->delay_level > 0;
     if (k >= 21 && k <= 25) return p->seq_arp_style != 0;
     return 1;
@@ -992,6 +1015,28 @@ static int fl_comb_refuse(const seq8_instance_t *inst) {
         }
     }
     return 0;
+}
+
+/* The copy's settings automation cannot carry, kept live: where every
+ * region that hears one agrees (fl_comb_refuse), it is theirs — taken from
+ * the first that hears it, not the first region (whose own may be unheard:
+ * its SEQ ARP off, say). */
+static void fl_comb_shared(const seq8_instance_t *inst, clip_pfx_params_t *d) {
+    const song_flat_t *f = &inst->song.fl;
+    int ha = 0, hr = 0, hd = 0;
+    for (int i = 0; i < f->rn; i++) {
+        if (!fl_usrc(inst, i)) continue;
+        clip_pfx_params_t p;
+        fl_upfx(inst, i, &p);
+        if (p.seq_arp_style && !ha) {
+            ha = 1;
+            d->seq_arp_steps_mode = p.seq_arp_steps_mode; d->seq_arp_step_loop_len = p.seq_arp_step_loop_len;
+            memcpy(d->seq_arp_step_vel, p.seq_arp_step_vel, sizeof d->seq_arp_step_vel);
+            memcpy(d->seq_arp_step_int, p.seq_arp_step_int, sizeof d->seq_arp_step_int);
+        }
+        if (p.note_random && !hr) { hr = 1; d->note_random_mode = p.note_random_mode; }
+        if (p.fb_note_random && p.repeat_times > 0 && p.delay_level > 0 && !hd) { hd = 1; d->fb_note_random_mode = p.fb_note_random_mode; }
+    }
 }
 
 /* A drum lane: its regions' lane effects must be the same (a lane's effects
@@ -1615,6 +1660,7 @@ static void fl_unit_settings(seq8_instance_t *inst, int k, int walked) {
             /* a Combine's: its first region's, live; Len written into the
              * notes; the rest of the regions' by its SETTING lanes */
             fl_upfx(inst, i0, &dst->pfx_params);
+            fl_comb_shared(inst, &dst->pfx_params);
             dst->pfx_params.quantize = fl_comb_qo(inst, i0, &dst->pfx_params);
             dst->pfx_params.note_length_mode = 0;
             dst->pfx_params.rmx_on = 0;           /* (the remix is in the notes) */
@@ -1885,8 +1931,8 @@ static int song_flatten_run(seq8_instance_t *inst, const song_job_t *j) {
         if (fl_evlost) { fl_abandon(inst, SONG_JOB_NOTES); return 1; }   /* more echoes in flight than the walk holds */
         {
             uint32_t need = f->len_out < CLIP_CAP_MAX ? f->len_out + 1u : f->len_out;
-            if (f->rec) {                         /* (and its tail past the end: song_tail_out) */
-                const uint32_t tn = (rec_tend() + f->tps_out - 1u) / f->tps_out + 1u;
+            if (f->rec || (f->drum && fl_tend)) { /* (and its tail past the end: song_tail_out) */
+                const uint32_t tn = ((f->rec ? rec_tend() : fl_tend) + f->tps_out - 1u) / f->tps_out + 1u;
                 if (tn > need) need = tn;
             }
             const uint32_t by_len = (need + SEQ_STEPS - 1) / SEQ_STEPS * SEQ_STEPS;

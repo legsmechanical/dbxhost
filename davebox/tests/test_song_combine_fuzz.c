@@ -476,7 +476,7 @@ static int fuzz(int s0, int s1, int verbose) {
                 }
                 for (int x = 0; x < I->song.rg_n[t]; x++) {
                     const song_rg_t *r = &I->song.rg[t][x];
-                    printf("   t%d rg %u+%u lnk%d row%d off%u loop%d cin%d cout%d", t, r->start, r->len, r->lnk, r->row, r->off, r->loop, r->cin, r->cout);
+                    printf("   t%d rg %u+%u lnk%d row%d off%u loop%d cin%d cout%d bk%d", t, r->start, r->len, r->lnk, r->row, r->off, r->loop, r->cin, r->cout, r->bk);
                     if (!SONG_RG_LINKED(r)) {
                         const clip_t *cl = &I->tracks[t].clips[CLIP_HID0 + r->row];
                         printf(" tps%u L%u q%d len%d g%d:", cl->ticks_per_step, cl->length, cl->pfx_params.quantize, cl->pfx_params.note_length_mode, cl->pfx_params.gate_time);

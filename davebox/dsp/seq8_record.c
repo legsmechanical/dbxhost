@@ -170,7 +170,8 @@ static void rec_out(uint32_t tick, uint32_t gate, uint8_t pitch, uint8_t vel, ui
 static void rec_note(uint32_t on, uint32_t off, uint8_t pitch, uint8_t vel, uint16_t tag) {
     if (on >= rec.limit && !((tag & 0x200) || (rec.tail_arp && (tag & 0x800)))) return;
     if (on + 1u > rec.tend) rec.tend = on + 1u;
-    const uint8_t k = (tag & 0x100) ? (uint8_t)(FL_PAD_KEY | (tag & 0x7F)) : on >= rec.limit ? FL_PAD_TAIL : FL_PAD_OWN;
+    const uint8_t k = (tag & 0x100) ? (uint8_t)(FL_PAD_KEY | (tag & 0x7F))
+                    : on >= rec.limit ? (uint8_t)(FL_PAD_TAIL | ((tag & 0x800) ? FL_PAD_ARPT : 0)) : FL_PAD_OWN;
     rec_out(on, off > on ? off - on : k == FL_PAD_OWN ? 0u : 1u, pitch, vel, k);
 }
 
@@ -587,8 +588,11 @@ static int rec_run(seq8_instance_t *inst, int budget) {
         if (rec.lost) break;
         if (rec.x >= (int64_t)rec.limit) {
             /* what the span sounded still sounding, or its echoes still due */
-            int sounding = tr->pfx.event_count > 0;
-            for (int o = 0; o < REC_OPEN && !sounding; o++) sounding = rec.open[o].valid && (rec.open[o].stamp < rec.limit || (rec.open[o].tag & 0x200));
+            int sounding = tr->pfx.event_count > 0
+                           || (rec.tail_arp && tr->pfx.arp.style && tr->pfx.arp.held_count > 0);   /* (an arpeggio playing on into the gap: its tail) */
+            for (int o = 0; o < REC_OPEN && !sounding; o++)
+                sounding = rec.open[o].valid && (rec.open[o].stamp < rec.limit || (rec.open[o].tag & 0x200)
+                                                 || (rec.tail_arp && (rec.open[o].tag & 0x800)));
             if (!sounding || rec.x >= (int64_t)rec.limit + REC_TAIL) {
                 for (int o = 0; o < REC_OPEN; o++)          /* (still sounding: ended where the recording stops) */
                     if (rec.open[o].valid) rec_close(o, (uint32_t)rec.x, rec.seqn, 0);
@@ -700,7 +704,28 @@ static uint32_t rec_tend(void) { return rec.tend > rec.s0 ? rec.tend - rec.s0 : 
  * drops them, a SEQ ARP takes them. */
 static void song_tail_out(seq8_instance_t *inst, int t, const clip_t *cl) {
     seq8_track_t *tr = &inst->tracks[t];
-    if (tr->pad_mode == PAD_MODE_DRUM || pad_mode_sampled(tr->pad_mode)) return;
+    if (tr->pad_mode == PAD_MODE_DRUM) {
+        /* a baked drum copy: each lane's tail echoes into that lane's own
+         * echo queue, as its echoes were queued live (a Retrig there drops
+         * them; one waiting ends no earlier than its hit, drum_echo_queue) */
+        drum_clip_t *dc = tr->drum_clips[tr->active_clip];
+        const double spt = (double)MOVE_FRAMES_PER_BLOCK * (double)rec_thr(inst) / (double)rec_dlt(inst);
+        for (int l = 0; dc && l < DRUM_LANES; l++) {
+            if (!dl_owned(dc, l)) continue;
+            const clip_t *lc = &dl_r(dc, l)->clip;
+            drum_pfx_t *px = &tr->drum_lane_pfx[l];
+            const uint32_t ltps = lc->ticks_per_step ? lc->ticks_per_step : TICKS_PER_STEP;
+            const uint32_t lend = (uint32_t)lc->length * ltps;
+            for (uint16_t i = 0; i < lc->note_count; i++) {
+                const note_t *n = &lc->notes[i];
+                if (!n->active || n->tick < lend || (n->pad[1] & (uint8_t)~FL_PAD_WAIT) != FL_PAD_TAIL) continue;
+                drum_echo_queue(inst, tr, px, px->sample_counter + (uint64_t)((double)(n->tick - lend) * spt + 0.5),
+                                dl_r(dc, l)->midi_note, n->vel, n->gate, n->pad[1] & FL_PAD_WAIT);
+            }
+        }
+        return;
+    }
+    if (pad_mode_sampled(tr->pad_mode)) return;
     const uint32_t tps = cl->ticks_per_step ? cl->ticks_per_step : TICKS_PER_STEP;
     const uint32_t end = (uint32_t)cl->length * tps;
     const double spt = (double)MOVE_FRAMES_PER_BLOCK * (double)rec_thr(inst) / (double)rec_dlt(inst);
@@ -718,12 +743,15 @@ static void song_tail_out(seq8_instance_t *inst, int t, const clip_t *cl) {
     for (uint16_t i = 0; i < cl->note_count; i++) {
         const note_t *n = &cl->notes[i];
         if (!n->active || n->tick < end) continue;
-        if (n->pad[1] != FL_PAD_TAIL) continue;
+        if ((n->pad[1] & (uint8_t)~FL_PAD_ARPT) != FL_PAD_TAIL) continue;
         if (fx->event_count + 2 > MAX_PFX_EVENTS) break;
         const uint64_t on = fx->sample_counter + (uint64_t)((double)(n->tick - end) * spt + 0.5);
         const uint64_t off = on + (uint64_t)((double)(n->gate ? n->gate : 1u) * spt + 0.5);
         const uint8_t p = (uint8_t)clamp_i((int)n->pitch + (int)tr->transpose, 0, 127);
-        pfx_q_insert(fx, on, (uint8_t)(0x90 | ch), p, n->vel ? n->vel : 1, PFX_EV_ECHO);
-        pfx_q_insert(fx, off, (uint8_t)(0x80 | ch), p, 0, 0);
+        /* an arpeggio's note goes out past the arpeggiator, as it did (one
+         * still playing there would take it as a note to arpeggiate) */
+        const int arpn = (n->pad[1] & FL_PAD_ARPT) != 0;
+        pfx_q_insert(fx, on, (uint8_t)(0x90 | ch), p, n->vel ? n->vel : 1, arpn ? PFX_EV_ARP : PFX_EV_ECHO);
+        pfx_q_insert(fx, off, (uint8_t)(0x80 | ch), p, 0, arpn ? PFX_EV_ARP : 0);
     }
 }

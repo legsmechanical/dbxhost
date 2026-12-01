@@ -755,6 +755,14 @@ static void track_play_tick(seq8_instance_t *inst, int t) {
                     /* v=34 trig conditions (Iter + Random) — per-note */
                     uint16_t _sidx = note_step(n->tick, dlc->cap, dlc->ticks_per_step);
                     if (!step_trig_pass(dlc, _sidx, _g.cycle, &dpx->rng)) continue;
+                    if ((n->pad[1] & (uint8_t)~FL_PAD_WAIT) == FL_PAD_OWN) {
+                        /* a written-in copy's echo: from the lane's echo queue,
+                         * as live — it does not cut the hit still sounding on
+                         * the lane (drum_pfx_note_on would), and a Retrig there
+                         * took it out of the copy already (fl_echo_drop) */
+                        drum_echo_queue(inst, tr, dpx, dpx->sample_counter, lane_note, n->vel, n->gate, n->pad[1] & FL_PAD_WAIT);
+                        continue;
+                    }
                     uint8_t _gvel = groove_note(inst, tr, &_g, n->vel, &inst->swing_step_delay);
                     inst->groove_ahead = _g.ahead; inst->park_explicit = 1;
                     /* this lane's note still pending ends first — this lane's

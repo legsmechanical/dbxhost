@@ -60,6 +60,12 @@ the section into a versioned heading at release time.
   clips?" as the Move does, and a Move instrument another track already plays is refused.
 
 ### Fixed
+- **A flattened or baked drum lane's echoes sound as they did live**: they no longer cut the hit
+  still ringing on the lane, an echo ends no earlier than the hit that made it, and echoes still
+  due at the copy's end ring on into what follows. A baked melodic copy's last arpeggio notes past
+  its end play on into a gap as they did, instead of being cut or taken up again by the arpeggiator.
+- **Combine keeps a clip's Retrig** where that clip has no echoes of its own: its first note still
+  clears the echoes ringing from the clip before, as it did.
 - **Stuck notes with SEQ ARP**: a quantized or swung note still sounding when a clip with SEQ ARP
   took over (a song region launching it, or a clip switch) could lose its note-off and hang on the
   instrument until Stop; it now ends on time.

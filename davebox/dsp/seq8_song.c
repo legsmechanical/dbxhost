@@ -3286,7 +3286,9 @@ static size_t song_comb_cost(const seq8_instance_t *inst, int t, uint32_t a, uin
 
 /* Is track t playing a BAKED region's copy (its play effects in its notes)?
  * A carried note across such a region's edge is matched by what it sounds
- * (song_carry_end_out). */
+ * (song_carry_end_out); a drum note there without its lane (FL_PAD_KEY) by
+ * its note. A Combine's baked drum copy is not one: its baked lanes' notes
+ * all carry their lane, and a lane kept live is played as live. */
 static int song_track_baked(const seq8_instance_t *inst, int t) {
     const song_t *s = &inst->song;
     const int c = inst->tracks[t].active_clip;
@@ -3294,7 +3296,7 @@ static int song_track_baked(const seq8_instance_t *inst, int t) {
     for (int i = 0; i < s->rg_n[t]; i++) {
         const song_rg_t *r = &s->rg[t][i];
         if (SONG_RG_LINKED(r) || CLIP_HID0 + r->row != c) continue;
-        if (r->bk) return 1;
+        if (r->bk) return inst->tracks[t].pad_mode != PAD_MODE_DRUM;
         const int k = r->id ? song_sr_id(s, r->id) : -1;
         return k >= 0 && (s->sr[k].flags & SONG_SR_BAKED);   /* (a Combine saved before the mark was per track) */
     }

@@ -350,6 +350,37 @@ static int drum_post_off(seq8_instance_t *inst, seq8_track_t *tr, drum_pfx_t *px
     return 1;
 }
 
+/* A written-in copy's echo on lane px (FL_PAD_OWN, or its TAIL), out from
+ * the lane's echo queue as a live echo goes — not struck on the lane, so the
+ * hit still sounding there rings on: on at `at`, off its gate later; one
+ * that waits (FL_PAD_WAIT: its hit is the lane's sounding one) ends no
+ * earlier than that hit, its off queued at the hit's end as a live echo's is
+ * (drum_pfx_sched_delay_offs). */
+static void drum_echo_queue(seq8_instance_t *inst, seq8_track_t *tr, drum_pfx_t *px, uint64_t at,
+                            uint8_t pitch, uint8_t vel, uint32_t gate_ticks, int wait) {
+    const double spt = drum_pfx_spc(inst, px) * (double)TICKS_TO_480PPQN;
+    const uint8_t p = (uint8_t)clamp_i((int)pitch + (int)tr->transpose, 0, 127);
+    const uint64_t g = (uint64_t)((double)(gate_ticks ? gate_ticks : 1u) * spt + 0.5);
+    if (px->event_count + 2 > DRUM_PFX_MAX_EVENTS) return;
+    pfx_active_t *an = &px->active_note;
+    if (wait && an->active && an->stored_repeat_count < MAX_REPEATS) {
+        const uint64_t lg = drum_pfx_an_gate(inst, px, an);
+        const int k = an->stored_repeat_count++;
+        memset(&an->reps[k], 0, sizeof an->reps[k]);
+        an->reps[k].cumul_delay = at > an->on_time ? at - an->on_time : 0;
+        an->reps[k].gate_factor = lg ? (double)g / (double)lg : 1.0;
+        an->reps[k].velocity = vel;
+        an->reps[k].fire_at = at;
+        an->reps[k].waits = 1;
+        drum_pfx_q_insert(px, at, (uint8_t)(0x90 | tr->channel), p, vel ? vel : 1, PFX_EV_WAITS);
+    } else {
+        drum_pfx_q_insert(px, at, (uint8_t)(0x90 | tr->channel), p, vel ? vel : 1, 0);
+        drum_pfx_q_insert(px, at + g, (uint8_t)(0x80 | tr->channel), p, 0, 0);
+    }
+    if (at <= px->sample_counter && !inst->in_queue_drain)
+        drum_pfx_q_fire(px, px->sample_counter);   /* (due now: out on its own tick, as a hit is) */
+}
+
 static void drum_pfx_note_on(seq8_instance_t *inst, seq8_track_t *tr,
                              drum_pfx_t *px, uint8_t pitch, uint8_t vel) {
     /* The lane it is keyed on (pfx_active_t.skey): live, its own; a

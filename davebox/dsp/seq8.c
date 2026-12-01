@@ -867,6 +867,13 @@ typedef struct {
  * which goes out as it is): sent so again, on its tick, before what the tick
  * strikes */
 #define FL_PAD_OFF 0x50
+/* ...and on a drum lane's echo (FL_PAD_OWN or FL_PAD_TAIL): its off waits
+ * for the end of the hit that made it, as a live drum echo's does (the hit
+ * still sounding when it went out: drum_echo_queue) */
+#define FL_PAD_WAIT 0x08
+/* ...and on a melodic TAIL: an arpeggio's note (not an echo), handed on past
+ * the arpeggiator as it went out (song_tail_out) */
+#define FL_PAD_ARPT 0x04
 
 /* Note index by section (long regions). A clip's notes are listed per section
  * of SEQ_NB_STEPS steps, so a tick checks only the notes that could play in
