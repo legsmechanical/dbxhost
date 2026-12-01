@@ -156,6 +156,7 @@ typedef struct {
     uint32_t Rx;                         /* Combine, written in: where a ratchet's hits stop (0: the region's end) */
     uint8_t  rneg;                       /* ...and a note before the region plays its hits inside it (carried on into) */
     uint8_t  rmx;                        /* ...a Slicer clip with REMIX on: its remixed notes (ur_rmx_n) */
+    uint8_t  fin;                        /* a Combine's region on a finer step than its own: its ratchets carried as Make unique carries them (ur_rx) */
     uint32_t dsig;                       /* a drum clip's lanes as measured (owned, counts, windows): a change mid-job is noticed */                 /* content time the written clip starts at; the region's offset after (steps) */
     uint32_t passes, approx;             /* print: playback cycles in the pattern; notes placed nearest, not exact */
     int8_t   lpp;
@@ -233,6 +234,13 @@ typedef struct {
     int8_t   hp;
     uint8_t  alc;                          /* pressure: the clip the last launch put on (0xFF none) */
     uint8_t  rec;                          /* the unit's effects played by the recorder (seq8_record.c) */
+    /* a Combine's SETTING lanes: a play-effects setting its regions play
+     * differently, written as automation (each region's value from its
+     * start): bit k of sset for f->tgt[k]; sidx[k] its pa_seq_defs index */
+    uint64_t sset;
+    uint8_t  qz;                           /* ...its regions' live quantize differ: every one's in the positions, the copy's 0 */
+    int8_t   spv;                          /* ...the region before the span whose clip set the effects up to the track's first region in it (walk index < 0), or 0 */
+    uint8_t  sidx[FL_TARGETS];
 } song_flat_t;
 
 /* A unique edit (seq8_song.c, "unique regions"): Make unique, Split, a
@@ -371,7 +379,9 @@ typedef struct {
 enum { SONG_JOB_OK = 0, SONG_JOB_FULL, SONG_JOB_ROWS, SONG_JOB_QUEUE, SONG_JOB_EMPTY,
        SONG_JOB_NOTES,                     /* Unroll: more notes or points than a region holds */
        SONG_JOB_LONG,                      /* printed, but its pattern was longer than a print holds: cut */
-       SONG_JOB_DIFFERS,                   /* Flatten: the regions differ in what cannot be written in (Program, Conductor) */
+       SONG_JOB_DIFFERS,                   /* Flatten: the regions differ in what cannot be written in (Program, Conductor);
+                                            * a Combine: in a setting automation cannot carry (a drum lane's effects, SEQ ARP's
+                                            * step pattern or Steps, a random mode) */
        SONG_JOB_LINKED,                    /* an edit that would copy or write a linked region (not yet supported) */
        SONG_JOB_MOVED,                     /* a unique edit's region changed while its copies were built */
        SONG_JOB_UFULL,                     /* SONG_UQ_MAX unique regions already */

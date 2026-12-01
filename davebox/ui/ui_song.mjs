@@ -84,7 +84,7 @@ const ZOOM_UNITS = { 4: '1/4-NOTE', 8: '1/2-BAR', 16: '1-BAR', 32: '2-BAR', 64: 
  * before the write landed, and would put the old song back for a frame. */
 const SONG_ECHO_MS = 250;
 const JOB_REASONS = { 1: 'SONG FULL', 2: 'SONG FULL', 3: 'TOO MANY AT ONCE', 4: 'CLIP IS EMPTY',
-                      5: 'TOO MANY NOTES', 8: 'REGION IS UNIQUE', 9: 'REGION CHANGED',
+                      5: 'TOO MANY NOTES', 7: 'EFFECTS DIFFER', 8: 'REGION IS UNIQUE', 9: 'REGION CHANGED',
                       11: 'NO ROOM FOR A COPY',
                       /* a Combine's own (dsp/seq8_song.h SONG_JOB_PROGRAM ..) */
                       12: 'PROGRAMS DIFFER', 13: 'CONDUCTOR DIFFERS',

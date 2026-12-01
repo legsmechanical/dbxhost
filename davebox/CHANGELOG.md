@@ -28,9 +28,10 @@ the section into a versioned heading at release time.
   deletes a region, and asks whether to close the gap it leaves. [Copy] + a region's step, then a
   step, pastes it there ([Shift] cuts), asking whether to overwrite or extend when it would land on
   another region. Hold a region's step, then hold a step on another region, to Combine them and
-  everything between into one unique region with every track's play effects written into its
-  notes (a Slicer's REMIX too), an Audio track keeping each region's audio as it played (you hear
-  no change, nor where a clip played straight on into or out of it). Combine works with the
+  everything between into one unique region that keeps its play effects live, like any unique
+  region (a setting a later region plays differently becomes automation at its start; a Slicer's
+  REMIX is written into the notes), an Audio track keeping each region's audio as it played. What
+  comes before and after it sounds as it did; inside, the regions play straight on as one clip. Combine works with the
   transport stopped; while it runs (about two seconds at most) the screen says COMBINING and every
   control waits. A
   song holds up to 62 unique regions. Changing a track's type changes its
@@ -60,18 +61,12 @@ the section into a versioned heading at release time.
 - **Stuck notes with SEQ ARP**: a quantized or swung note still sounding when a clip with SEQ ARP
   took over (a song region launching it, or a clip switch) could lose its note-off and hang on the
   instrument until Stop; it now ends on time.
-- **Stuck notes in a Combined region with SEQ ARP**: a copy could hold a note until Stop — one
-  written in as ringing on for 16 bars, or an echo or arpeggio still sounding as the song left the
-  copy into a region with SEQ ARP on. Both now end as they did live.
 - **Combine and Make unique on a Slicer track**: a ratchet's later hits, a chop laid early for the
   next step and a written-in REMIX's flips, pitches and ROLL levels keep the sound they had, even
   where they land on a step of the copy that holds another one.
-- **Combine and Flatten with MIDI DELAY or SEQ ARP**: the regions' echoes and arpeggios are now
-  written in as they played — the player itself plays the span to write them, so where an echo
-  falls against a note, what Retrig drops and where an arpeggio steps all come out as before. Echoes
-  still ringing at a combined region's end ring on into what follows it, as they did; echoes still
-  ringing from the region before it ring on into it, cut by its Retrig or taken by its SEQ ARP as
-  they were, and its echoes go out on the same audio block as before.
+- **Flatten with MIDI DELAY or SEQ ARP**: the regions' echoes and arpeggios are now written in as
+  they played — the player itself plays the span to write them, so where an echo falls against a
+  note, what Retrig drops and where an arpeggio steps all come out as before.
 - Drums: two lanes playing the same note no longer leave one of them hanging. A hit on one used
   to end the other's note-off bookkeeping, so that note never got its note-off (a stuck note on
   a synth, and a stray note-off at the next play).

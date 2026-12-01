@@ -484,10 +484,12 @@ int main(void) {
         hx_destroy(h);
     }
 
-    /* ======= 14. one drum lane, another note in each region: the second
-     * region's hit on the lane ends the note the first left ringing on it, as
-     * playback's lane does — combined, the two notes are two lanes of the
-     * copy, and the hit still ends the other (its lane is the same) ======= */
+    /* ======= 14. one drum lane, another note in each region: live, the
+     * second region's hit on the lane ends the note the first left ringing
+     * on it. Combined, the two notes are two lanes of the one clip (its
+     * effects live, Josh 2026-12-01): a seam inside the span is gone, so the
+     * first note rings on to its own end — and what follows the span sounds
+     * as it did ======= */
     for (int v = 0; v < 2; v++) {   /* v 1: the note itself let go, its lane's longer Gate still sounding it (its off queued) */
         hx_t *h = fresh();
         seq8_instance_t *I = (seq8_instance_t *)h->inst;
@@ -516,7 +518,19 @@ int main(void) {
         { char m[120]; snprintf(m, sizeof m, "control %d: live, the note on the lane ends at %d", v, off); HX_ASSERT(off == (int)(v ? 140 : ST(4)), m); }
         HX_ASSERT(combine(h, 0, 4) == SONG_JOB_OK, "combined");
         play_pc(h, 12, g_b, &g_bn);
-        HX_ASSERT(!cmp_onoff(1), "one lane, two notes: the hit ends the other, as before");
+        {
+            int off2 = -1, bad = 0;
+            for (int k = 0; k < g_bn; k++) if (g_b[k].kind == 3 && g_b[k].a == 37 && off2 < 0) off2 = (int)g_b[k].tick;
+            char m[120]; snprintf(m, sizeof m, "%d: combined, the first note rings on to its own end (%d)", v, off2);
+            HX_ASSERT(off2 == (int)(v ? 140 : 3 * 24 + 4 * 24), m);
+            /* after the span: the same */
+            for (int k = 0; k < g_an; k++) if (g_a[k].tick >= ST(8) && (g_a[k].kind == 0 || g_a[k].kind == 3)) {
+                int hit = 0;
+                for (int q = 0; q < g_bn && !hit; q++) hit = g_b[q].tick == g_a[k].tick && g_b[q].kind == g_a[k].kind && g_b[q].a == g_a[k].a;
+                bad += !hit;
+            }
+            HX_ASSERT(!bad, "one lane, two notes: after the span, as before");
+        }
         hx_destroy(h);
     }
 

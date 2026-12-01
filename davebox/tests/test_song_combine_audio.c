@@ -176,8 +176,8 @@ int main(void) {
             const uint64_t before = song_track_rows(&I->song, 4);
             HX_ASSERT(combine(h, 0, 24) == SONG_JOB_OK, "combined");
             const song_rg_t *r = rg_at(I, 0);
-            HX_ASSERT(I->song.sr_n == 2 && r && r->len == 40 && I->song.sr[0].flags == (SONG_SR_UNIQUE | SONG_SR_BAKED)
-                      && I->song.sr[0].tracks == 0x12, "one region, unique and baked, 0..40, both tracks");
+            HX_ASSERT(I->song.sr_n == 2 && r && r->len == 40 && I->song.sr[0].flags == SONG_SR_UNIQUE
+                      && I->song.sr[0].tracks == 0x12, "one region, unique, 0..40, both tracks");
             const au_clip_t *cl = au_slot(I, 4, CLIP_HID0 + r->row);
             snprintf(m, sizeof m, "%s: a composite of two parts (%d), span 40 (%u)", MNAME[g_mode], cl->npart, cl->pspan);
             HX_ASSERT(cl->npart == 2 && cl->pspan == 40 && !cl->name[0], m);

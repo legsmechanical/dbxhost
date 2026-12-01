@@ -1,16 +1,20 @@
 /* tests/test_song_combine.c — Combine (song_combine "a b"): the regions over
  * steps a and b, and everything between them, made ONE unique region from the
- * first one's start to the last one's end, baked:
- *   1. two linked regions with a gap: one region, UNIQUE | BAKED, every track
- *      a copy in one row index, looping its span; the copies hold no play
- *      effects (they are in the notes); the song plays note for note as it
- *      did — notes, harmonies, echoes, an arpeggio, the gap silent — note-ons
- *      and note-offs on the same ticks. The Session clips are never written.
+ * first one's start to the last one's end, its effects LIVE (Josh,
+ * 2026-12-01: a combined region is a unique region like any other):
+ *   1. two linked regions with a gap: one region, UNIQUE, every track a copy
+ *      in one row index, looping its span; each copy holds its first region's
+ *      play effects, and the settings the second region plays differently as
+ *      SETTING lanes stepping at its start; the song plays note for note as
+ *      it did — notes, harmonies, echoes, an arpeggio, the gap silent —
+ *      note-ons and note-offs on the same ticks. The Session clips are never written.
  *      Answered once, when it is in.
  *   2. a unique region, a linked one and a region between; the second held
  *      BEFORE the anchor: the span is min start .. max end; the anchor's
  *      color is the result's (an anchor without one: the unique default).
- *   3. a drum track: lanes on their own lengths, an echo on a lane.
+ *   3. a drum track: lanes on their own lengths, an echo on a lane (a lane's
+ *      effects differing between the regions: refused, DIFFERS — a lane's
+ *      effects have no automation).
  *   4. only with the transport stopped: asked for while it plays, or the
  *      transport started while its copies are built, refused (PLAYING).
  *   5. made longer, the combined region repeats only its span.
@@ -21,11 +25,11 @@
  *      it plays, the region before the span or that region's clip (MOVED),
  *      past 62 unique regions (UFULL) — and at 62, SONG
  *      FULL, a Combine of unique regions always runs (two rows are kept free).
- *   7. save and load: the BAKED flag, the row, the color, and it plays the same.
+ *   7. save and load: the flags, the row, the color, and it plays the same.
  *   8. the old regions' rows are let go; a Session clip edited after: the
  *      combined region does not hear it.
- *   9. regions of one clip (its effects the same throughout): baked all the
- *      same, sounding as before, its Program sent once (at its start).
+ *   9. regions of one clip (its effects the same throughout): kept live,
+ *      sounding as before, its Program sent once (at its start).
  *  10. a coarse step (1/8) and a span it does not divide: the copy is exactly
  *      the span, and made longer repeats exactly it.
  *  11. a drum region whose clip was emptied since: a copy of silence.
@@ -198,7 +202,7 @@ int main(void) {
         HX_ASSERT(s->job_seq == seq + 1 && s->job_err == SONG_JOB_OK, "Combine: one answer, OK");
         const int k = sr_at(I, 0);
         HX_ASSERT(k >= 0 && s->sr_n == 2 && s->sr[k].len == 48, "one region, bar 1 to the end of bar 3");
-        HX_ASSERT(s->sr[k].flags == (SONG_SR_UNIQUE | SONG_SR_BAKED), "UNIQUE | BAKED");
+        HX_ASSERT(s->sr[k].flags == SONG_SR_UNIQUE, "UNIQUE (its effects live, not baked)");
         HX_ASSERT(s->sr[k].color == 0, "the anchor had no color: the unique default");
         HX_ASSERT(s->sr[k].tracks == 0x06, "tracks 1 and 2");
         const song_rg_t *a = ent(I, 1, 0), *b = ent(I, 2, 0);
@@ -206,9 +210,24 @@ int main(void) {
         HX_ASSERT(a->len == 48 && a->loop == 1 && !a->off && a->id == s->sr[k].id, "each its span, looping from its top");
         const clip_t *ca = &I->tracks[1].clips[CLIP_HID0 + a->row];
         HX_ASSERT((uint32_t)ca->length * ca->ticks_per_step == 48u * TICKS_PER_STEP, "the copy is exactly the span");
-        HX_ASSERT(!ca->pfx_params.harmonize_1 && !ca->pfx_params.repeat_times && !ca->pfx_params.seq_arp_style
-                  && !ca->pfx_params.velocity_offset, "baked: the copy holds no play effects");
-        HX_ASSERT(I->tracks[2].clips[CLIP_HID0 + b->row].pfx_params.gate_time == 100, "baked: track 2's gate is in its notes");
+        HX_ASSERT(ca->pfx_params.harmonize_1 == 7 && ca->pfx_params.repeat_times == 2 && !ca->pfx_params.seq_arp_style
+                  && !ca->pfx_params.velocity_offset, "live: the copy holds its first region's play effects");
+        HX_ASSERT(I->tracks[2].clips[CLIP_HID0 + b->row].pfx_params.gate_time == 50, "live: track 2's gate, its first region's");
+        {   /* the second region's: SETTING lanes, its values from its start */
+            const char *want[] = { "seq:1:harm_interval1", "seq:1:delay_repeats", "seq:1:noteFX_velocity", "seq:1:seq_arp_style", "seq:2:noteFX_gate" };
+            for (int w = 0; w < 5; w++) {
+                const int tt = want[w][4] - '0';
+                const int cc = CLIP_HID0 + (tt == 1 ? a->row : b->row);
+                int found = 0;
+                for (int e = 0; e < PA_MAX_ENTRIES && !found; e++) {
+                    const pa_entry_t *pe = &I->pa_entries[e];
+                    found = pe->used && pe->track == tt && pe->clip == cc && !strcmp(I->pa_targets[pe->target], want[w]) && pe->count >= 2
+                            && pe->points[pe->count - 1].tick == 32u * TICKS_PER_STEP;
+                }
+                char m[96]; snprintf(m, sizeof m, "a SETTING lane %s, stepping at the second region", want[w]);
+                HX_ASSERT(found, m);
+            }
+        }
         HX_ASSERT(!held(I) && !s->uq.op && !s->promised, "rows or memory still held after the swap");
         HX_ASSERT(session_sig(I) == sess, "a Session clip was written");
         play(h, 64, g_b, &g_bn);
@@ -321,6 +340,14 @@ int main(void) {
         link1(h, 32, 2, 1);
         link1(h, 64, 7, 2);
         HX_ASSERT(s->sr_n == 3, "setup: two drum regions");
+        play(h, 64, g_a, &g_an);
+        /* a drum lane's effects have no automation: lane 1 echoing in one
+         * region and not the other, the regions cannot be one clip live —
+         * refused (open: make a lane's effects automatable) */
+        HX_ASSERT(combine(h, 0, 32) == SONG_JOB_DIFFERS && s->sr_n == 3, "drum, a lane's effects differing: refused, nothing changed");
+        dl_rt(I->tracks[2].drum_clips[1], 1)->pfx_params.repeat_times = 2;    /* the same echoes on both: one clip */
+        dl_rt(I->tracks[2].drum_clips[1], 1)->pfx_params.delay_level = 100;
+        dl_rt(I->tracks[2].drum_clips[1], 1)->pfx_params.delay_time_idx = 10;
         play(h, 64, g_a, &g_an);
         HX_ASSERT(combine(h, 0, 32) == SONG_JOB_OK, "drum combined");
         const song_rg_t *a = ent(I, 2, 0);
@@ -500,8 +527,8 @@ int main(void) {
         hx_destroy(h);
     }
 
-    /* ======= 9. one clip's effects throughout: still baked (not kept live),
-     * playing as before, its Program sent once ======= */
+    /* ======= 9. one clip's effects throughout: kept live, playing as
+     * before, its Program sent once ======= */
     {
         hx_t *h = hx_create(NULL);
         seq8_instance_t *I = (seq8_instance_t *)h->inst;
@@ -523,8 +550,8 @@ int main(void) {
          * the one region sends it once, at its start) */
         { char m[80]; snprintf(m, sizeof m, "its Program sent at the region's start (%d; %d before)", g_pcs, pcs0); HX_ASSERT(pcs0 == 2 && g_pcs == 1, m); }
         const song_rg_t *r = ent(I, 3, 0);
-        HX_ASSERT(r && !I->tracks[3].clips[CLIP_HID0 + r->row].pfx_params.repeat_times && I->tracks[3].clips[CLIP_HID0 + r->row].program == 7,
-                  "one clip's effects throughout: baked all the same, its Program kept");
+        HX_ASSERT(r && I->tracks[3].clips[CLIP_HID0 + r->row].pfx_params.repeat_times == 3 && I->tracks[3].clips[CLIP_HID0 + r->row].program == 7,
+                  "one clip's effects throughout: kept live, its Program kept");
         hx_destroy(h);
     }
     /* ======= 10. a coarse step and a span it does not divide: the copy is exactly the span ======= */
@@ -667,15 +694,15 @@ int main(void) {
         hx_set_param(h2, "bpm", "120");
         song_load_blob(I2, song_blob);
         const int k = sr_at(I2, 0);
-        HX_ASSERT(k >= 0 && I2->song.sr[k].flags == (SONG_SR_UNIQUE | SONG_SR_BAKED) && I2->song.sr[k].len == 48
-                  && I2->song.sr[k].color == 21, "loaded: one region, UNIQUE | BAKED, its color");
+        HX_ASSERT(k >= 0 && I2->song.sr[k].flags == SONG_SR_UNIQUE && I2->song.sr[k].len == 48
+                  && I2->song.sr[k].color == 21, "loaded: one region, UNIQUE, its color");
         HX_ASSERT(ent(I2, 1, 0) && ent(I2, 1, 0)->row == row, "loaded: its row");
         play(h2, 64, g_b, &g_bn);
         HX_ASSERT(!cmp_onoff(1), "loaded, it plays the same");
         hx_destroy(h2);
     }
 
-    printf("PASS: song combine (two linked regions and a gap, baked, note for note; unique + linked held in reverse, "
+    printf("PASS: song combine (two linked regions and a gap, effects live, note for note; unique + linked held in reverse, "
            "the anchor's color; a drum track; only stopped; made longer; refusals and their reasons; SONG FULL at 62 and Combine then; save / load; one clip's effects, its Program; a coarse step; an emptied drum clip)\n");
     return 0;
 }

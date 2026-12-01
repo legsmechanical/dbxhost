@@ -5,9 +5,15 @@
  * a cc lane), placed as two to four song-wide regions (each a random set of
  * tracks, lengths on the beat, gaps between some, some made unique). The song
  * plays, two of its regions are combined (either order), it plays again, and
- * must sound the same: note-ons and note-offs exact, cc lanes within a step
- * (unroll_fuzz.h). FUZZFX=1 adds echoes, 2 arpeggios, 3 both (an echo is
- * timed in samples, so one landing within a tick of its tick is counted).
+ * what is struck before the combined span and at or after its end must sound
+ * the same: note-ons and note-offs exact, cc lanes within a step
+ * (unroll_fuzz.h). A note struck INSIDE the span is the one clip's: a seam
+ * there is gone, so an arpeggio plays on and an echo a relaunch cut rings on,
+ * as a live merge would (Josh, 2026-12-01) — and so may its tail past the end
+ * (tail_excused: only where it keeps its own pitch sounding). FUZZSTRICT=1
+ * compares inside too (a measure). FUZZFX=1 adds echoes, 2 arpeggios, 3 both
+ * (an echo is timed in samples, so one landing within a tick of its tick is
+ * counted).
  * A linked region carrying its clip straight on across the combined span's
  * edge (the same Session slot, end to start) is never launched again there
  * live: the combined region goes on across it unlaunched too (song_rg_t.cin /
@@ -75,12 +81,22 @@ static int an_build(const ev_t *E, int n, an_t *N) {
     return nn;
 }
 static uint32_t ad(uint32_t a, uint32_t b) { return a > b ? a - b : b - a; }
+/* The combined span, in ticks [g_sa, g_sb): a note struck inside it is the
+ * one clip's to play as it does (a seam inside it is gone, so a note the seam
+ * cut off may ring); what is struck before it or at or past its end must
+ * sound the same. g_sb 0: no span, everything compared. */
+static uint32_t g_sa, g_sb;
+static void an_inside(an_t *N, int n) {
+    if (!g_sb) return;
+    for (int i = 0; i < n; i++) if (N[i].s >= g_sa && N[i].s < g_sb) N[i].used = 1;
+}
 static int cmp_audible(int verbose) {
     static ev_t A[EV_MAX], B[EV_MAX]; static an_t NA[EV_MAX], NB[EV_MAX]; int an = 0, bn = 0, bad = 0;
     for (int i = 0; i < g_an; i++) if (g_a[i].kind == 0 || g_a[i].kind == 3) A[an++] = g_a[i];
     for (int i = 0; i < g_bn; i++) if (g_b[i].kind == 0 || g_b[i].kind == 3) B[bn++] = g_b[i];
     qsort(A, an, sizeof *A, evcmp); qsort(B, bn, sizeof *B, evcmp);
     const int na = an_build(A, an, NA), nb = an_build(B, bn, NB);
+    an_inside(NA, na); an_inside(NB, nb);
     for (int i = 0; i < na; i++) {
         int k = -1;
         for (int j = 0; j < nb && k < 0; j++)
@@ -91,12 +107,87 @@ static int cmp_audible(int verbose) {
     for (int j = 0; j < nb; j++) if (!NB[j].used) { bad++; if (verbose && bad <= 20) printf("    heard only combined: %u v%u %u..%u\n", NB[j].p, NB[j].v, NB[j].s, NB[j].e); }
     return bad;
 }
+/* ...and, comparing events exactly, a note STRUCK inside the span (its on
+ * and the off that ends it, however long it rings — an echo a seam cut live
+ * rings on in the one clip): accounted for, in either play. */
+static void ev_inside(ev_t *E, int n) {
+    if (!g_sb) return;
+    static int open_[16 * 128];
+    for (int k = 0; k < 16 * 128; k++) open_[k] = -1;
+    for (int i = 0; i < n; i++) {
+        ev_t *x = &E[i];
+        const int key = (x->ch & 15) * 128 + x->a;
+        if (x->kind == 0) {
+            if (open_[key] >= 0 && E[open_[key]].tick >= g_sa && E[open_[key]].tick < g_sb) E[open_[key]].kind |= 8;   /* (re-struck: the one before ends here) */
+            open_[key] = i;
+        } else if (x->kind == 3 && open_[key] >= 0) {
+            ev_t *o = &E[open_[key]];
+            if (o->tick >= g_sa && o->tick < g_sb) { o->kind |= 8; x->kind |= 8; }   /* (struck inside: the one clip's, however long it rings) */
+            open_[key] = -1;
+        } else if (x->kind == 3 && x->tick >= g_sa)
+            x->kind |= 8;                         /* (an off of nothing sounding, in the span or after it: silent) */
+    }
+    for (int k = 0; k < 16 * 128; k++)            /* (still sounding at the play's end) */
+        if (open_[k] >= 0 && E[open_[k]].tick >= g_sa && E[open_[k]].tick < g_sb) E[open_[k]].kind |= 8;
+}
+/* What a note struck inside the span keeps sounding past its end (the one
+ * clip's tail): [on, off] per pitch, in each play. An event after the span
+ * that differs only because one play still sounds such a note of its pitch
+ * (playback never strikes a sounding pitch again) is the tail's, not the
+ * region after's. */
+#define TAILX EV_MAX
+typedef struct { uint32_t a, b; uint8_t p, ch; } tl_t;
+static tl_t g_tl[TAILX];
+static int g_tln;
+static long g_tailx;
+static int ev_offs_first(const void *a, const void *b) {
+    const ev_t *x = a, *y = b;
+    if (x->tick != y->tick) return x->tick < y->tick ? -1 : 1;
+    return (int)(y->kind & 7) - (int)(x->kind & 7);   /* (an off before an on at the same tick: a re-strike ends the one before) */
+}
+static void tail_spans(const ev_t *E0, int n) {
+    static ev_t E[EV_MAX];
+    memcpy(E, E0, (size_t)n * sizeof *E);
+    qsort(E, (size_t)n, sizeof *E, ev_offs_first);
+    static int open_[16 * 128];
+    for (int k = 0; k < 16 * 128; k++) open_[k] = -1;
+    for (int i = 0; i < n; i++) {
+        const ev_t *x = &E[i];
+        const int k = x->kind & 7, key = (x->ch & 15) * 128 + x->a;
+        if (k == 0) {
+            if (open_[key] >= 0 && E[open_[key]].tick >= g_sa && E[open_[key]].tick < g_sb && x->tick >= g_sb && g_tln < TAILX)
+                g_tl[g_tln++] = (tl_t){ E[open_[key]].tick, x->tick, x->a, x->ch };
+            open_[key] = i;
+        } else if (k == 3 && open_[key] >= 0) {
+            if (E[open_[key]].tick >= g_sa && E[open_[key]].tick < g_sb && x->tick >= g_sb && g_tln < TAILX)
+                g_tl[g_tln++] = (tl_t){ E[open_[key]].tick, x->tick, x->a, x->ch };
+            open_[key] = -1;
+        }
+    }
+    for (int k = 0; k < 16 * 128; k++)
+        if (open_[k] >= 0 && E[open_[k]].tick >= g_sa && E[open_[k]].tick < g_sb && g_tln < TAILX)
+            g_tl[g_tln++] = (tl_t){ E[open_[k]].tick, 0xFFFFFFFFu, (uint8_t)(k & 127), (uint8_t)(k >> 7) };
+}
+static int tail_excused(const ev_t *x) {
+    if (!g_sb || x->tick < g_sb) return 0;
+    for (int q = 0; q < g_tln; q++) if (g_tl[q].p == x->a && g_tl[q].ch == x->ch && g_tl[q].b >= g_sb && x->tick >= g_tl[q].a && x->tick <= g_tl[q].b) return 1;
+    return 0;
+}
 static int cmp_live(int verbose) {
     if (getenv("FUZZAUDIBLE")) return cmp_audible(verbose);
     static ev_t A[EV_MAX], B[EV_MAX]; int an = 0, bn = 0, bad = 0;
     for (int i = 0; i < g_an; i++) if (g_a[i].kind == 0 || g_a[i].kind == 3) A[an++] = g_a[i];
     for (int i = 0; i < g_bn; i++) if (g_b[i].kind == 0 || g_b[i].kind == 3) B[bn++] = g_b[i];
     qsort(A, an, sizeof *A, evcmp); qsort(B, bn, sizeof *B, evcmp);
+    g_tln = 0;
+    if (g_sb) { tail_spans(A, an); tail_spans(B, bn); }
+    if (getenv("FUZZTAILS")) { printf("    span %u..%u, %d tails\n", g_sa, g_sb, g_tln); for (int q = 0; q < g_tln; q++) printf("      tail p%u %u..%u\n", g_tl[q].p, g_tl[q].a, g_tl[q].b); }
+    ev_inside(A, an); ev_inside(B, bn);
+    if (getenv("FUZZEV")) {
+        unsigned lo = 0, hi = 0; sscanf(getenv("FUZZEV"), "%u:%u", &lo, &hi);
+        for (int q = 0; q < an; q++) if (A[q].tick >= lo && A[q].tick < hi) printf("    A %u %s %u ch%u v%u%s\n", A[q].tick, (A[q].kind & 7) ? "off" : "on ", A[q].a, A[q].ch, A[q].b, A[q].kind & 8 ? " (inside)" : "");
+        for (int q = 0; q < bn; q++) if (B[q].tick >= lo && B[q].tick < hi) printf("    B %u %s %u ch%u v%u%s\n", B[q].tick, (B[q].kind & 7) ? "off" : "on ", B[q].a, B[q].ch, B[q].b, B[q].kind & 8 ? " (inside)" : "");
+    }
     int i = 0, j = 0;
     for (;;) {
         while (i < an && (A[i].kind & 8)) i++;             /* (accounted for) */
@@ -118,6 +209,7 @@ static int cmp_live(int verbose) {
                 continue;
             }
         }
+        if (tail_excused(x)) { g_tailx++; if (c < 0) i++; else j++; continue; }
         bad++;
         if (verbose && bad <= 30)
             printf("    only %s: %s %u v%u @%u (step %u+%u)\n", c < 0 ? "before" : "combined", x->kind ? "off" : "on",
@@ -139,6 +231,25 @@ static void fplay(hx_t *h, uint32_t end, ev_t *out, int *n) {
 static void wait_jobs(hx_t *h) {
     seq8_instance_t *I = (seq8_instance_t *)h->inst;
     for (int k = 0; k < 60000 && (I->song.fl.busy || I->song.ur.busy || I->song.job_head != I->song.job_tail); k++) hx_render(h, 1);
+}
+static void pfx_trace(hx_t *h, const char *who) {
+    seq8_instance_t *I = (seq8_instance_t *)h->inst;
+        if (getenv("FUZZPFX")) {
+            unsigned lo = 0, hi = 0, tt = 2; sscanf(getenv("FUZZPFX"), "%u:%u:%u", &lo, &hi, &tt);
+            song_play_from(h, 0);
+            uint32_t last = 0xFFFFFFFF;
+            while (I->playing && song_now(h) < hi) {
+                hx_render(h, 1);
+                const uint32_t n = song_now(h);
+                const play_fx_t *fx = &I->tracks[tt].pfx;
+                const int rp = getenv("FUZZRC") ? atoi(getenv("FUZZRC")) : 0;
+                if (n >= lo && n != last) printf("   %s @%u clip %d oct %d off %d vel %d octv %d h1 %d gate %d rep %d lvl %d dt %d fbn %d rt %d | rc %d q %d an %d\n", who, n, I->tracks[tt].active_clip, fx->octave_shift, fx->note_offset, fx->velocity_offset, fx->octaver, fx->harmonize_1, fx->gate_time, fx->repeat_times, fx->delay_level, fx->delay_time_idx, fx->fb_note, fx->delay_retrig, fx->pitch_refcount[rp], fx->event_count, fx->active_notes[rp].active);
+                last = n;
+            }
+            hx_set_param(h, "transport", "stop");
+            for (int q = 0; q < 64; q++) hx_render(h, 1);
+            for (int t = 0; t < NUM_TRACKS; t++) { I->tracks[t].pfx.event_count = 0; memset(I->tracks[t].pfx.pitch_refcount, 0, 128); }
+        }
 }
 static int fuzz(int s0, int s1, int verbose) {
     static const int TPS[] = { 12, 24, 48, 96 };
@@ -296,6 +407,7 @@ static int fuzz(int s0, int s1, int verbose) {
         { char v[32]; snprintf(v, sizeof v, "%d 7 1", end); hx_set_param(h, "song_link", v); hx_set_param(h, "song_link_done", ""); }
         const int nsr = I->song.sr_n - 1;
         if (nsr < 2) { hx_destroy(h); continue; }
+        pfx_trace(h, "live");
         fplay(h, (uint32_t)end, g_a, &g_an);
         memcpy(g_live_end, g_sn_end, sizeof g_live_end);
         if (sn_stuck(NULL)) {               /* the live play left a note sounding */
@@ -324,6 +436,11 @@ static int fuzz(int s0, int s1, int verbose) {
         char v[32];
         snprintf(v, sizeof v, "%u %u", I->song.sr[i].start, I->song.sr[j].start);
         dn += snprintf(desc + dn, sizeof desc - dn, " | combine %s", v);
+        {   /* the span, in ticks: what sounds wholly inside it is the one clip's */
+            const int lo = i < j ? i : j, hi = i < j ? j : i;
+            g_sa = ST(I->song.sr[lo].start); g_sb = ST(I->song.sr[hi].start + I->song.sr[hi].len);
+            if (getenv("FUZZSTRICT")) g_sb = 0;
+        }
         const uint32_t seq = I->song.job_seq;
         hx_set_param(h, "song_combine", v);
         wait_jobs(h);
@@ -332,6 +449,34 @@ static int fuzz(int s0, int s1, int verbose) {
         if (!bad && err == SONG_JOB_NOTES) { refused++; hx_destroy(h); continue; }   /* past a clip's notes: refused, said */
         bad |= err != SONG_JOB_OK || I->song.sr_n != nsr - abs(i - j) + 1;
         for (int t = 0; t < SONG_TRACKS; t++) bad |= I->song.hold[t] != 0;
+        if (getenv("FUZZDUMP")) {
+            for (int t = 1; t <= 2; t++) {
+                for (int c = 0; c < 2; c++) {
+                    const clip_t *cl = &I->tracks[t].clips[c];
+                    printf("   t%d c%d:", t, c);
+                    for (int q = 0; q < cl->note_count; q++) if (cl->notes[q].active) printf(" [%u g%u p%u]", cl->notes[q].tick, cl->notes[q].gate, cl->notes[q].pitch);
+                    printf("\n");
+                }
+                for (int x = 0; x < I->song.rg_n[t]; x++) {
+                    const song_rg_t *r = &I->song.rg[t][x];
+                    printf("   t%d rg %u+%u lnk%d row%d off%u loop%d cin%d cout%d", t, r->start, r->len, r->lnk, r->row, r->off, r->loop, r->cin, r->cout);
+                    if (!SONG_RG_LINKED(r)) {
+                        const clip_t *cl = &I->tracks[t].clips[CLIP_HID0 + r->row];
+                        printf(" tps%u L%u q%d len%d g%d:", cl->ticks_per_step, cl->length, cl->pfx_params.quantize, cl->pfx_params.note_length_mode, cl->pfx_params.gate_time);
+                        for (int q = 0; q < cl->note_count; q++) if (cl->notes[q].active) printf(" [%u g%u p%u]", cl->notes[q].tick, cl->notes[q].gate, cl->notes[q].pitch);
+                        printf(" | o%d n%d v%d", cl->pfx_params.octave_shift, cl->pfx_params.note_offset, cl->pfx_params.velocity_offset);
+                        for (int k = 0; k < PA_MAX_ENTRIES; k++) {
+                            const pa_entry_t *e = &I->pa_entries[k];
+                            if (!e->used || e->track != t || e->clip != CLIP_HID0 + r->row) continue;
+                            printf("\n      lane %s fl%x rest%d:", I->pa_targets[e->target], e->flags, (int)e->rest1 - 1);
+                            for (int q = 0; q < e->count; q++) printf(" %u=%u", e->points[q].tick, e->points[q].val);
+                        }
+                    }
+                    printf("\n");
+                }
+            }
+        }
+        pfx_trace(h, "comb");
         if (getenv("FUZZTRACE")) {
             song_play_from(h, 0);
             uint32_t last = 0;
@@ -366,6 +511,7 @@ static int fuzz(int s0, int s1, int verbose) {
                 if (lo + 1 < I->song.sr_n - 1) {
                     char w[32];
                     snprintf(w, sizeof w, "%u %u", I->song.sr[lo].start, I->song.sr[lo + 1].start);
+                    g_sa = ST(I->song.sr[lo].start); g_sb = ST(I->song.sr[lo + 1].start + I->song.sr[lo + 1].len);   /* (the wider span) */
                     const uint32_t q = I->song.job_seq;
                     hx_set_param(h, "song_combine", w);
                     wait_jobs(h);
@@ -491,8 +637,8 @@ static int fuzz(int s0, int s1, int verbose) {
         hx_destroy(h);
     }
     printf("  combine fuzz %d..%d (fx %d%s): %d live plays left a note sounding (%d combined songs' plays)\n", s0, s1, g_fx, g_drum ? ", a drum track" : "", g_stuck, g_stuck_comb);
-    printf("  combine fuzz %d..%d (fx %d): %d failed, %d refused (too many notes), %ld with a linked chain across an edge, %ld note-ons and -offs compared, %ld echoes a tick off, %ld saved and loaded\n",
-           s0, s1, g_fx, fails, refused, g_edge, g_total, g_jitter, g_loaded);
+    printf("  combine fuzz %d..%d (fx %d): %d failed, %d refused (too many notes), %ld with a linked chain across an edge, %ld note-ons and -offs compared, %ld echoes a tick off, %ld after the span under the copy's tail, %ld saved and loaded\n",
+           s0, s1, g_fx, fails, refused, g_edge, g_total, g_jitter, g_tailx, g_loaded);
     return fails;
 }
 
@@ -505,11 +651,9 @@ int main(int argc, char **argv) {
     g_drum = getenv("FUZZDRUM") ? atoi(getenv("FUZZDRUM")) : FUZZ_DRUM;
     g_recomb = getenv("FUZZRECOMB") ? atoi(getenv("FUZZRECOMB")) : FUZZ_RECOMB;
 #ifdef FUZZ_FX_KNOWN
-    /* FX (test_song_combine_fuzz_fx*.c): the songs that still differ are
-     * named, KNOWN-OPEN, and must be exactly these — one fixed or one more
-     * both go red, so the list says what is open now. Every one of them
-     * differs at a combined span's edge (what the region before it left
-     * sounding, or what rings on past it), none inside it. */
+    /* the songs that still differ are named, KNOWN-OPEN, and must be
+     * exactly these — one fixed or one more both go red, so the list says
+     * what is open now */
     if (!getenv("FUZZFX")) g_fx = FUZZ_FX;
     const int fails = fuzz(s0, s1, 0);
     static const int known[] = { FUZZ_FX_KNOWN };
@@ -532,12 +676,14 @@ int main(int argc, char **argv) {
     printf("PASS: song combine fuzz, effects %d (seeds %d..%d, %d known open)\n", g_fx, s0, s1, fails);
     return 0;
 #else
+    if (!getenv("FUZZFX")) g_fx = FUZZ_FX;
     const int fails = fuzz(s0, s1, 1);
     HX_ASSERT(g_stuck == 0, "combine fuzz: no live play leaves a note sounding");
     HX_ASSERT(g_stuck_comb == 0, "combine fuzz: no combined song's play leaves a note sounding");
     HX_ASSERT(fails == 0, "combine fuzz: every song sounds the same combined");
-    printf("PASS: song combine fuzz (seeds %d..%d%s%s%s)\n", s0, s1, g_at ? ", pad pressure" : "", g_norest ? ", no resting values" : "",
-           g_drum ? ", a drum track" : "");
+    printf("PASS: song combine fuzz (seeds %d..%d%s%s%s%s%s)\n", s0, s1, g_at ? ", pad pressure" : "", g_norest ? ", no resting values" : "",
+           g_drum ? ", a drum track" : "", g_fx == 1 ? ", echoes" : g_fx == 2 ? ", arpeggios" : g_fx == 3 ? ", echoes and arpeggios" : "",
+           g_recomb ? ", combined again" : "");
     return 0;
 #endif
 }

@@ -5,7 +5,7 @@
 #define UNROLL_FUZZ_H
 #include "song_test_util.h"
 #define ST(n) ((uint32_t)(n) * TICKS_PER_STEP)
-typedef struct { uint32_t tick; uint8_t kind, a, b; uint32_t blk; } ev_t;   /* blk: the audio block it went out in, from the play's start */
+typedef struct { uint32_t tick; uint8_t kind, a, b; uint32_t blk; uint8_t ch; } ev_t;   /* (ch: the MIDI channel, for pairing a note's on and off) */   /* blk: the audio block it went out in, from the play's start */
 static uint32_t g_blk;
 #define EV_MAX 65536
 static ev_t g_a[EV_MAX], g_b[EV_MAX];
@@ -41,10 +41,11 @@ static void drain(ev_t *out, int *n, uint32_t tick) {
         g_sn_tick = tick; sn_track(e);
         const uint8_t st = e->bytes[1] & 0xF0;
         if (*n >= EV_MAX) { g_ev_lost++; continue; }
-        if (st == 0x90 && e->bytes[3] > 0) out[(*n)++] = (ev_t){ tick, 0, e->bytes[2], e->bytes[3], g_blk };
-        else if (st == 0xB0) out[(*n)++] = (ev_t){ tick, 1, e->bytes[2], e->bytes[3], g_blk };
-        else if (st == 0xD0) out[(*n)++] = (ev_t){ tick, 2, e->bytes[2], 0, g_blk };   /* channel pressure: kind 2, value in a */
-        else if (st == 0x80 || st == 0x90) out[(*n)++] = (ev_t){ tick, 3, e->bytes[2], 0, g_blk };   /* note-off: kind 3 */
+        const uint8_t ch = e->bytes[1] & 0x0F;
+        if (st == 0x90 && e->bytes[3] > 0) out[(*n)++] = (ev_t){ tick, 0, e->bytes[2], e->bytes[3], g_blk, ch };
+        else if (st == 0xB0) out[(*n)++] = (ev_t){ tick, 1, e->bytes[2], e->bytes[3], g_blk, ch };
+        else if (st == 0xD0) out[(*n)++] = (ev_t){ tick, 2, e->bytes[2], 0, g_blk, ch };   /* channel pressure: kind 2, value in a */
+        else if (st == 0x80 || st == 0x90) out[(*n)++] = (ev_t){ tick, 3, e->bytes[2], 0, g_blk, ch };   /* note-off: kind 3 */
     }
 }
 static void play(hx_t *h, uint32_t end, ev_t *out, int *n) {

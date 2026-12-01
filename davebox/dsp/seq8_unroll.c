@@ -311,7 +311,7 @@ static void ur_len(song_unroll_t *u, uint8_t mode) {
     u->lenb = (uint16_t)(((uint32_t)LEN_TICK_NUM[mode] * u->tps + LEN_TICK_DEN[mode] / 2u) / LEN_TICK_DEN[mode]);
 }
 static int ur_rx(const song_unroll_t *u, const clip_t *src, uint16_t sidx) {
-    return u->uq && u->tps_out != u->tps && src->step_ratchet[sidx] >= 2;
+    return (u->uq || u->fin) && u->tps_out != u->tps && src->step_ratchet[sidx] >= 2;
 }
 
 /* Passes [u->k, ...) until the budget runs out: count the notes (dst NULL) or
