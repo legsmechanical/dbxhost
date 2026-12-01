@@ -2750,11 +2750,11 @@ A region from one Session row is named after it (S1 for row 1); a region whose c
 
 **Looping part of the song**
 
-- Hold [Loop], hold the first step and tap the last: the loop is set at once, from the first to the last. Tap another step while you still hold the first to move the end. You can page with [<] [>] while you hold the first step, and at a finer zoom the loop can start and end on any beat. Playback wraps from the end of the loop to its start.
-- Hold [Loop] and tap one step to loop the region on it, from its start to its end; in a gap, that step alone.
-- Hold a step and press [Loop] to loop that step's region at once (this works with its menu open too, and closes it).
-- While you hold [Loop], the steps show the loop: its steps lit in their regions' colors, a gap in it dim white, the rest dark.
-- Tap [Loop] to turn the loop off or on again; the range is kept. [Delete] + [Loop] clears it.
+- Hold [Loop], tap the first step, then the last: the loop is set at once, from the first to the last (either order). Tap another step while you still hold [Loop] to move the end. You can page with [<] [>] between the two taps, and at a finer zoom the loop can start and end on any beat. Playback wraps from the end of the loop to its start.
+- Hold [Loop], tap one step and let go of [Loop] to loop that step alone.
+- Hold a region's step and press [Loop] to loop that region at once (this works with its menu open too, and closes it).
+- While you hold [Loop], the steps show the loop: its steps lit in their regions' colors, a gap in it dim white, the rest dark. The first step you tapped blinks until you tap the last.
+- Tap [Loop] to turn the loop off or on again; the range is kept. Holding [Loop] and letting go without tapping a step changes nothing. [Delete] + [Loop] clears it. While the loop is on, the [Loop] button blinks.
 
 **The Song menu**
 

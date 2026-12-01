@@ -76,6 +76,7 @@ import { pollDSP,
     pendingDrumNoteOffs, _drumRecNoteOns, _drumRecNoteOffs } from './ui_dsp_bridge.mjs';
 import { disarmRecord, _recordingNoteTrack, flushHeldMoveExtNotes, stepRecExit } from './ui_record.mjs';
 import { xposeCancelPreview } from './ui_xpose.mjs';
+import { songLoopButtonColor } from './ui_song.mjs';   /* (cycled: used inside a function body only) */
 import { checkBackHold, backTapWouldAct, applyShiftEdge, raiseExitConfirm, syncCoRunShift, goToSessionOverview,
     bankMapEnd, checkShiftStep11Hold, checkJogHold, refuseNotesPastEnd } from './ui_input_cc.mjs';
 import { engineGetSlotParam, engineSetSlotParam, engineSaveState,
@@ -2392,7 +2393,7 @@ export function _tickImpl() {
                 if (_shiftFlash && S.sessionView) {
                     loopColor = 16; loopAnim = LED_PULSE_4TH;      /* the Shift hint */
                 } else if (S.songView) {
-                    loopColor = S.song.loopOn ? White : 60;   /* the song's loop */
+                    loopColor = songLoopButtonColor();       /* the song's loop: blinking while on */
                 } else if (S.sessionView && S.perfViewLocked) {
                     loopColor = White; loopAnim = LED_PULSE_4TH;
                 } else if (S.loopLatched && !S.sessionView) {

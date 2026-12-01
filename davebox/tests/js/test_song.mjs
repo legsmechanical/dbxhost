@@ -498,7 +498,7 @@ step('⭐⭐ Loop held: Shift + jog click opens no menu, and no loop hold outliv
     assert(!S.songLoopHold, 'the loop hold stuck');
     cc(SHIFT, 127); cc(JOG, 127); cc(JOG, 0); cc(SHIFT, 0); tick();
     assert(S.songMenu, 'setup: the menu');
-    S.songLoopHold = { abtn: -1, a: null, apos: 0, fired: false, used: false, swallow: false };   /* a hold the menu came up over */
+    S.songLoopHold = { abtn: -1, a: null, fired: false, used: false, swallow: false, t0: 0 };   /* a hold the menu came up over */
     cc(LOOP, 0); tick();
     assert(!S.songLoopHold, 'the menu swallowed the Loop release and the hold stuck');
     cc(BACK, 127); cc(BACK, 0); tick();
@@ -514,8 +514,9 @@ step('⭐ entering with Loop held (Session perf): Loop is the song\'s once in', 
     cc(LOOP, 0); tick();
     S.loopHeld = true;                             /* a stale flag must not take Loop from the song */
     take();
-    cc(LOOP, 127); stepDown(4); stepUp(4); cc(LOOP, 0); tick();   /* one step: U3, its region */
-    assert(take().some(([k, v]) => k === 'song_loop' && v === '64 96'), 'Loop did not reach the song');
+    cc(LOOP, 127); stepDown(4); stepUp(4); cc(LOOP, 0); tick();   /* one step: that step alone */
+    const z = S.songZoom, a = (S.songPage * 16 + 4) * z;
+    assert(take().some(([k, v]) => k === 'song_loop' && v === a + ' ' + (a + z)), 'Loop did not reach the song');
     S.loopHeld = false;
     cc(DELETE, 127); cc(LOOP, 127); cc(LOOP, 0); cc(DELETE, 0); tick();
     take();

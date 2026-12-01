@@ -17,9 +17,9 @@ the section into a versioned heading at release time.
   step, and the pads keep playing the selected track. Hold a step and tap Session clips (or a
   scene's side button) to make a region there; a region links its clips, so editing a clip in
   Session changes the song too. Play from the song start, the loop start or a held step, and loop
-  part of the song as in Track View: hold [Loop], hold a step and tap another (or tap one step to
-  loop its region), or hold a step and press [Loop]; the steps inside the loop blink and the
-  header says LOOP. Regions show on the steps in their own color (unique white, linked green, or
+  part of the song: hold [Loop] and tap the first and last steps (pages between them are fine),
+  or hold a region's step and press [Loop]; the steps inside the loop and the [Loop] button blink,
+  and the header says LOOP. Regions show on the steps in their own color (unique white, linked green, or
   one you choose from the region's menu). Hold a region's step to open its menu (Split here,
   Insert..., Delete, Make unique, Color), or hold it and tap a later step to change its length. Make
   unique gives every track in a region its own copy, written out as it plays (you hear no

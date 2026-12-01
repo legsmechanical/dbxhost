@@ -18,12 +18,13 @@
  * button) to link them into the region at that step — a new region on an
  * empty step, the same region's track replaced on a step inside one. The step
  * released ends the gesture. Hold a step + Play plays from there; Play alone
- * from the loop start (loop on) or the song start. The song loop, as Track
- * View's: hold Loop, hold a step and tap another — the loop spans both (more
- * taps while the first is held move the end); hold Loop and tap one step —
- * the region on it (that step alone in a gap). A step held first, then Loop:
- * that region at once. Loop alone toggles it, Delete + Loop clears it. While
- * Loop is held the steps show the loop in its regions' colors.
+ * from the loop start (loop on) or the song start. The song loop: hold Loop,
+ * tap the first step, then the last — the loop spans both (more taps move
+ * the end; < > page between them); one step tapped and Loop let go — that
+ * step alone. A step held first, then Loop: that region at once. A quick tap
+ * of Loop toggles it (a hold let go with nothing set does nothing), Delete +
+ * Loop clears it. While Loop is on its button blinks; while it is held the
+ * steps show the loop in its regions' colors.
  *
  * Editing a region: hold a step inside it past the tap/hold threshold (Track
  * View's, STEP_HOLD_MS) with nothing else pressed and its menu comes up (jog
@@ -552,22 +553,11 @@ function stepRegion(a, b) {
     return cont;
 }
 
-/* The span a single step under Loop loops: the region on it (start to end),
- * or the step alone in a gap. */
-function stepLoopSpan(k) { return loopSpanAt(stepTarget(k), stepSpan(k)); }
-/* The same for a step taken at `pos` (its span `span`) — kept from the press,
- * since the page may move while the step is held. */
-function loopSpanAt(pos, span) {
-    const i = songRegionAt(pos);
-    if (i >= 0) { const w = S.song.sr[i]; return [w.start, srEnd(w)]; }
-    return span;
-}
-
 /* What the Loop view shows: while a first step is held and nothing tapped
  * yet, what its release would set; otherwise the song's loop (on or off). */
 function loopSpan() {
     const l = S.songLoopHold, m = S.song;
-    if (l && l.a && !l.fired) return loopSpanAt(l.apos, l.a);
+    if (l && l.a && !l.fired) return l.a;
     return m.loopSet ? [m.loopA, m.loopB] : null;
 }
 
@@ -591,7 +581,7 @@ export function songStepColor(k) {
     const bright = r ? songRegionColor(r.w) : LED_OFF;
     const own = r ? (r.start ? bright : songDimColor(bright)) : LED_OFF;
     const h = S.songHeld, l = S.songLoopHold;
-    const held = (h && h.pos >= a && h.pos < b) || (h && h.b && h.b.pos >= a && h.b.pos < b) || (l && l.a && l.a[0] === a);
+    const held = (h && h.pos >= a && h.pos < b) || (h && h.b && h.b.pos >= a && h.b.pos < b) || (l && l.a && !l.fired && l.a[0] === a);   /* (the first step, until the last is tapped) */
     if (held) return blink() ? (r ? bright : White) : LED_OFF;
     if (l) {
         const s = loopSpan();
@@ -602,6 +592,14 @@ export function songStepColor(k) {
     if (m.loopSet && m.loopOn && a < m.loopB && b > m.loopA)
         return loopBlink() ? (r ? own : LightGrey) : LED_OFF;
     return own;
+}
+
+/* The Loop button in the song world: blinks with the loop's steps (white /
+ * the button's dim grey) while the song loop is on, dim while it is off
+ * (Josh, 2026-12-01: "when song loop is on, loop button needs to blink"). */
+const LOOP_BTN_DIM = 60;                 /* Loop's own dim grey (drainLedInit) */
+export function songLoopButtonColor() {
+    return S.song.loopSet && S.song.loopOn && loopBlink() ? White : LOOP_BTN_DIM;
 }
 
 /* Are the steps the song's right now? Not while something is open over the
@@ -1181,7 +1179,7 @@ export function drawSongScreen() {
         const l = S.songLoopHold, r = loopSpan();
         let lines;
         if (l.a) lines = [spanText(r[0], r[1]), l.fired ? 'TAP TO MOVE THE END' : 'TAP THE LAST STEP'];
-        else if (!l.swallow && !l.used) lines = ['HOLD A STEP', 'TAP THE LAST'];
+        else if (!l.swallow && !l.used) lines = ['TAP THE FIRST STEP', 'THEN THE LAST'];
         else lines = m.loopSet ? [spanText(m.loopA, m.loopB), m.loopOn ? 'ON' : 'OFF'] : ['NO LOOP'];
         drawKitPrompt('SONG LOOP', lines, null);
         return;
@@ -1247,9 +1245,12 @@ export function songOnStepPress(k) {
         const l = S.songLoopHold;
         if (!l.swallow) {
             l.used = true;
-            if (l.abtn < 0) { l.abtn = k; l.a = stepSpan(k); l.apos = stepTarget(k); l.fired = false; }
-            else if (k !== l.abtn) {
-                /* the range, at once; more taps while the first is held move it */
+            if (l.abtn < 0) { l.abtn = k; l.a = stepSpan(k); l.fired = false; }
+            else {
+                /* the last step: the range, at once (min to max, so either
+                 * order); more taps while Loop is held move the end. The
+                 * first step's span was taken on its tap, so the page may
+                 * have moved between the two (< > while Loop is held). */
                 const p = l.a, q = stepSpan(k);
                 setLoop(Math.min(p[0], q[0]), Math.max(p[1], q[1]));
                 l.fired = true;
@@ -1288,8 +1289,6 @@ export function songOnStepPress(k) {
 /* Only a release whose press the song took is the song's. */
 export function songOnStepRelease(k) {
     if (!S.songStepsDown.delete(k)) return false;
-    const l = S.songLoopHold;
-    if (l && l.abtn === k) loopFirstUp(l);
     const h = S.songHeld;
     if (h && h.btn === k) {
         /* the first step let go while a second is still down, short of a
@@ -1449,26 +1448,24 @@ function setLoop(lo, hi) {
     invalidateLEDCache();
 }
 
-/* The first step of a Loop gesture let go (or Loop let go before it): with
- * no second step tapped, the region on it is the loop (that step in a gap). */
-function loopFirstUp(l) {
-    if (!l.fired) { const [lo, hi] = loopSpanAt(l.apos, l.a); setLoop(lo, hi); }
-    l.abtn = -1;
-    l.a = null;
-    l.fired = false;
+/* Loop let go after one step tapped and no second: that step alone. */
+function loopOneStep(l) {
+    if (!l.fired) setLoop(l.a[0], l.a[1]);
 }
 
-/* Loop, as Track View's loop gesture: held, a step held and another tapped
- * sets the range (min to max, the last tap wins); a single step tapped sets
- * its region. A step held first and then Loop: its region at once. Loop
- * pressed and let go with no step toggles; Delete + Loop clears. */
+/* Loop (Josh, 2026-12-01): held, tap the first step, then the last — the
+ * range (min to max; more taps move the end; < > page between the two). One
+ * step tapped and Loop let go: that step alone. A region's step held first
+ * and then Loop: that region at once. A quick tap of Loop alone (under the
+ * step hold threshold) toggles; a hold let go with nothing set does
+ * nothing. Delete + Loop clears. */
 function loopCC(d2) {
     const m = S.song;
     if (d2 === 127) {
         if (!songAtRest() || S.songLoopHold) return;
         const h = S.songHeld;
         if (S.deleteHeld) {
-            S.songLoopHold = { abtn: -1, a: null, apos: 0, fired: false, used: false, swallow: true };
+            S.songLoopHold = { abtn: -1, a: null, fired: false, used: false, swallow: true };
             if (m.loopSet) {
                 songWrite('song_loop_clear', '');
                 m.loopSet = m.loopOn = false; m.loopA = m.loopB = 0;
@@ -1483,22 +1480,23 @@ function loopCC(d2) {
             h.looped = true;
             h.menu = null;
             setLoop(lo, hi);
-            S.songLoopHold = { abtn: -1, a: null, apos: 0, fired: false, used: true, swallow: true };
+            S.songLoopHold = { abtn: -1, a: null, fired: false, used: true, swallow: true };
         } else {
-            S.songLoopHold = { abtn: -1, a: null, apos: 0, fired: false, used: false, swallow: false };
+            S.songLoopHold = { abtn: -1, a: null, fired: false, used: false, swallow: false, t0: nowMs() };
         }
     } else {
         const l = S.songLoopHold;
         S.songLoopHold = null;
         if (l && !l.swallow) {
-            if (l.abtn >= 0) loopFirstUp(l);
+            if (l.abtn >= 0) loopOneStep(l);
             else if (l.used) { /* a gesture done: nothing more */ }
+            else if (nowMs() - l.t0 >= STEP_HOLD_MS) { /* a hold, nothing set: nothing */ }
             else if (m.loopSet) {
                 m.loopOn = !m.loopOn;
                 songWrite('song_loop_on', m.loopOn ? '1' : '0');
                 showActionPopup('SONG LOOP', m.loopOn ? 'ON' : 'OFF');
             } else {
-                showActionPopup('NO LOOP', 'HOLD LOOP + A STEP');
+                showActionPopup('NO LOOP', 'HOLD LOOP, TAP 2 STEPS');
             }
         }
     }

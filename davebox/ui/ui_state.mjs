@@ -584,7 +584,7 @@ export const S = {
     songConfirm: null,     /* { kind, sel, title, lines } */
     songPadsDown: new Set(),
     songStepsDown: new Set(),   /* the steps whose press the song took: only their releases are its */
-    songLoopHold: null,    /* while Loop is down in Song mode: { abtn, a, apos, fired, used, swallow } (ui_song.mjs) */
+    songLoopHold: null,    /* while Loop is down in Song mode: { abtn, a, fired, used, swallow, t0 } (ui_song.mjs) */
     songEditMs: -1e9,
     songHidKey: '',
     /* Set when a project LOAD changes sessionView: that edge is not the user

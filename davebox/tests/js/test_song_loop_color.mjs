@@ -17,7 +17,7 @@
  *   - LEDs with the loop on at rest: the steps inside it blink at half the
  *     held step's rate; outside steady; the playhead steady. Loop off: steady.
  *   - the header says LOOP while the loop is on. */
-import { rig, bootSong, step, assert, finish, SHIFT, DELETE, LOOP, JOG, JOG_TURN, BACK } from './_song_rig.mjs';
+import { rig, bootSong, step, assert, finish, SHIFT, DELETE, LOOP, JOG, JOG_TURN, BACK, RIGHT } from './_song_rig.mjs';
 
 async function main() {
 const r = await bootSong();
@@ -114,6 +114,19 @@ step('⭐⭐ the header says LOOP while the song loop is on, nothing while it is
     reset();
 });
 
+step('⭐⭐ the Loop button blinks while the song loop is on (with the loop\'s steps), dim while off', () => {
+    const btn = () => rig.btn.get(LOOP);
+    loop = { set: 1, on: 1, a: 0, b: 32 }; rev++; digest(112); settle();
+    const off = (at(OFF_OFF), btn()), on = (at(LOOP_ON), btn());
+    assert(off === 60 && on === WHITE, 'on: ' + off + '/' + on);
+    loop = { set: 1, on: 0, a: 0, b: 32 }; rev++; digest(112); settle();
+    const a = (at(OFF_OFF), btn()), b = (at(LOOP_ON), btn());
+    assert(a === 60 && b === 60, 'set but off: ' + a + '/' + b);
+    reset();
+    const c = (at(LOOP_ON), btn());
+    assert(c === 60, 'no loop: ' + c);
+});
+
 step('⭐⭐ the Color row: click, the jog runs the palette, the steps follow, song_color written; click again ends it', () => {
     holdMenu(1);                                      /* bar 2, inside R1 */
     let l = list();
@@ -176,17 +189,19 @@ step('⭐⭐ Split here keeps the color on both halves; Make unique keeps a chos
     reset();
 });
 
-step('⭐⭐ Loop + hold a step + tap another: the loop at once; more taps move the end; no toggle after', () => {
-    cc(LOOP, 127); stepDown(0); stepDown(4);
+step('⭐⭐ Loop + tap a step + tap another: the loop at once; more taps move the end; no toggle after', () => {
+    cc(LOOP, 127); stepDown(0); stepUp(0);
+    assert(!keys().length, 'the first tap wrote before the last');
+    let p = prompt();
+    assert(p && p.lines.join('|') === 'BAR 1|TAP THE LAST STEP', 'after the first tap: ' + JSON.stringify(p));
+    stepDown(4);
     let k = keys();
     assert(k.includes('song_loop=0 80') && k.includes('song_loop_on=1'), 'B did not set the range at once: ' + JSON.stringify(k));
     stepUp(4); stepDown(6); stepUp(6);
     k = keys();
     assert(k.includes('song_loop=0 112'), 'a second tap did not move the end: ' + JSON.stringify(k));
-    const p = prompt();
+    p = prompt();
     assert(p && p.title === 'SONG LOOP' && p.lines[0] === 'BARS 1-7', JSON.stringify(p));
-    stepUp(0);
-    assert(!keys().length, 'the first step\'s release wrote after a range');
     cc(LOOP, 0); tick();
     assert(!keys().length && S.song.loopOn && S.song.loopA === 0 && S.song.loopB === 112, 'Loop\'s release changed it');
     clearLoop();
@@ -197,11 +212,16 @@ step('⭐⭐ Loop + hold a step + tap another: the loop at once; more taps move 
     reset();
 });
 
-step('⭐⭐ Loop + one step: the region on it; in a gap, the step alone; Loop let go first does the same', () => {
+step('⭐⭐ Loop + one step: that step alone, in a region or a gap; Loop let go first does the same', () => {
     cc(LOOP, 127); stepDown(5); stepUp(5); cc(LOOP, 0); tick();
     let k = keys();
-    assert(k.includes('song_loop=64 96'), 'the region: ' + JSON.stringify(k));
-    assert(popup() === 'SONG LOOP|BARS 5-6', popup());
+    assert(k.includes('song_loop=80 96'), 'a step in a region: ' + JSON.stringify(k));
+    assert(popup() === 'SONG LOOP|BAR 6', popup());
+    clearLoop();
+    /* the pages between the two taps: the first step's place is kept */
+    cc(LOOP, 127); stepDown(14); stepUp(14); cc(RIGHT, 127); cc(RIGHT, 0); stepDown(1); stepUp(1); cc(LOOP, 0); tick();
+    assert(keys().includes('song_loop=224 288'), 'across a page');
+    S.songPage = 0; tick();
     clearLoop();
     cc(LOOP, 127); stepDown(2); stepUp(2); cc(LOOP, 0); tick();
     assert(keys().includes('song_loop=32 48'), 'a gap step');
@@ -216,12 +236,15 @@ step('⭐⭐ Loop + one step: the region on it; in a gap, the step alone; Loop l
 
 step('⭐ Loop alone toggles; Delete + Loop clears', () => {
     cc(LOOP, 127); cc(LOOP, 0); tick();
-    assert(popup() === 'NO LOOP|HOLD LOOP + A STEP', popup());
+    assert(popup() === 'NO LOOP|HOLD LOOP, TAP 2 STEPS', popup());
     cc(LOOP, 127); stepDown(4); stepUp(4); cc(LOOP, 0); tick(); take();
     cc(LOOP, 127); cc(LOOP, 0); tick();
     assert(!S.song.loopOn && keys().includes('song_loop_on=0'), 'toggle off');
     cc(LOOP, 127); cc(LOOP, 0); tick();
     assert(S.song.loopOn && keys().includes('song_loop_on=1'), 'toggle on');
+    /* a hold let go with nothing set toggles nothing */
+    cc(LOOP, 127); later(OFF_OFF); at(OFF_OFF + 400); take(); cc(LOOP, 0); tick();
+    assert(S.song.loopOn && !keys().length, 'a Loop hold toggled the loop');
     clearLoop();
     assert(!S.song.loopSet, 'not cleared');
     reset();
@@ -255,23 +278,25 @@ step('⭐⭐ a step held, then Loop: its region looped at once, no menu, no resi
     reset();
 });
 
-step('⭐⭐ Loop held: the loop\'s steps lit full in their colors (a gap dim white), the rest dark, the held step blinks', () => {
-    cc(LOOP, 127); stepDown(0); stepDown(5); stepUp(5);   /* loop bars 1-6, step 0 still held */
-    take();
+step('⭐⭐ Loop held: the loop\'s steps lit full in their colors (a gap dim white), the rest dark, the first step blinks until the last is tapped', () => {
+    cc(LOOP, 127); stepDown(0); stepUp(0);
+    /* a first step alone: its span, blinking */
     let l = ledsAt(OFF_OFF);
-    assert(JSON.stringify(l) === JSON.stringify([0, GREEN, GREY, GREY, BLUE, BLUE, 0, 0]), 'held off ' + l);
+    assert(JSON.stringify(l) === JSON.stringify([0, 0, 0, 0, 0, 0, 0, 0]), 'first step (off phase) ' + l);
     l = ledsAt(HOLD_ON);
-    assert(l[0] === GREEN, 'the held step does not blink: ' + l);
-    stepUp(0);
+    assert(l[0] === GREEN && l.slice(1).every((x) => x === 0), 'first step ' + l);
+    stepDown(5); stepUp(5);                              /* loop bars 1-6 */
+    take();
     l = ledsAt(OFF_OFF);
-    assert(JSON.stringify(l) === JSON.stringify([GREEN, GREEN, GREY, GREY, BLUE, BLUE, 0, 0]), 'released ' + l);
-    /* a first step held alone: its live span */
-    stepDown(6);
-    l = ledsAt(OFF_OFF);
-    assert(JSON.stringify(l) === JSON.stringify([0, 0, 0, 0, 0, 0, 0, 0]), 'live span (held step off phase) ' + l);
+    assert(JSON.stringify(l) === JSON.stringify([GREEN, GREEN, GREY, GREY, BLUE, BLUE, 0, 0]), 'the range ' + l);
     l = ledsAt(HOLD_ON);
-    assert(l[6] === WHITE && l.filter((x, i) => i !== 6).every((x) => x === 0), 'live span ' + l);
-    stepUp(6);
+    assert(l[0] === GREEN, 'the first step still blinks after the range: ' + l);
+    cc(LOOP, 0); tick();
+    clearLoop();
+    /* a first step in a gap blinks White (step 2: bar 3, a gap) */
+    cc(LOOP, 127); stepDown(2); stepUp(2);
+    l = ledsAt(HOLD_ON);
+    assert(l[2] === WHITE, 'a first step in a gap ' + l);
     cc(LOOP, 0); tick();
     clearLoop();
     reset();
@@ -418,12 +443,12 @@ step('⭐⭐ step + Loop picks the held region even when it was shortened off th
     reset();
 });
 
-step('⭐⭐ Loop + one step whose start is a gap but a region starts inside it: that region', () => {
+step('⭐⭐ Loop + one step whose start is a gap but a region starts inside it: the step', () => {
     regions([[1, 40, 24, 0, 1, [0, N, N, N, N, N, N, N], 0]]); rev++; digest(64); settle();
     S.songZoom = 64; S.songPage = 0; tick();          /* step 1 = bars 1-4: a gap, then the region at 40 */
     take();
     cc(LOOP, 127); stepDown(0); stepUp(0); cc(LOOP, 0); tick();
-    assert(keys().includes('song_loop=40 64'), 'not the region starting inside the step');
+    assert(keys().includes('song_loop=0 64'), 'not the step');
     clearLoop();
     reset();
 });
@@ -439,7 +464,7 @@ step('⭐⭐ the loop on, not from the song start: the step before it is steady;
     a = ledsAt(OFF_OFF);
     assert(JSON.stringify(a) === JSON.stringify([0, 0, GREY, GREY, 0, 0, 0, 0]), 'Loop held, the loop off: ' + a);
     const p = prompt();
-    assert(p && p.title === 'SONG LOOP' && p.lines.join('|') === 'HOLD A STEP|TAP THE LAST', JSON.stringify(p));
+    assert(p && p.title === 'SONG LOOP' && p.lines.join('|') === 'TAP THE FIRST STEP|THEN THE LAST', JSON.stringify(p));
     cc(LOOP, 0); tick();
     assert(S.song.loopOn, 'setup: the release turns it on');
     reset();
