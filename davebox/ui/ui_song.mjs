@@ -779,7 +779,7 @@ function drawOverview(held) {
     /* the song loop on the page: a line under the ticks, solid while it is
      * on, dotted while it is set but off; an end on the page gets a tick up */
     if (m.loopSet && m.loopB > p0 && m.loopA < p1) {
-        const xa = m.loopA <= p0 ? 0 : bx(m.loopA), xb = m.loopB >= p1 ? SW - 1 : Math.min(SW - 1, bx(m.loopB));
+        const xa = m.loopA <= p0 ? 0 : bx(m.loopA), xb = m.loopB >= p1 ? SW - 1 : Math.min(SW - 1, bx(m.loopB) - 1);   /* (its last pixel) */
         const y = SONG_LOOP_Y;
         for (let x = xa; x <= xb; x++) if (m.loopOn || x % 2 === 0) px(x, y, 1);
         if (m.loopA >= p0) px(xa, y - 1, 1);
@@ -1248,27 +1248,32 @@ const EDIT_SYNC_POLLS = 8;               /* polls the UI reads the track's clip 
 const trackHas = (w, t) => !!(w && ((w.tracks >> t) & 1));
 function openClipEd(i) {
     const w = S.song.sr[i], t = S.activeTrack, name = regionLabel(w, i);
+    /* a region an edit just made or moved is the engine's answer away from
+     * having its id: not opened blind (tap again once it is in) */
+    if (editPending() || !(w.id > 0)) { showActionPopup('CAN NOT EDIT', 'TAP AGAIN'); return; }
     if (!trackHas(w, t)) { showActionPopup('T' + (t + 1) + ' HAS NO CLIP', 'IN ' + name); return; }
     if (!isUnique(w) && w.slot[t] >= 0) {
         /* (Make unique waits for the transport, as in the menu) */
         S.songDlg = { kind: 'editlink', sel: 0, start: w.start, name, t, n: S.playing ? 1 : 2 };
         return;
     }
-    clipEdEnter(w, name);
+    clipEdEnter(w, name, t);
 }
+/* The prompt's answer, for the track it asked about. */
 function clipEdChoose(g) {
     const i = S.song.sr.findIndex((x) => x.start === g.start);
     if (i < 0) { showActionPopup('CAN NOT EDIT', 'REGION MOVED'); return; }
     const w = S.song.sr[i];
-    if (g.sel === 0) { clipEdEnter(w, g.name); return; }
+    if (!(w.id > 0) || !trackHas(w, g.t)) { showActionPopup('CAN NOT EDIT', 'REGION CHANGED'); return; }
+    if (g.sel === 0) { clipEdEnter(w, g.name, g.t); return; }
+    if (S.playing) { showActionPopup('CAN NOT MAKE UNIQUE', 'TRANSPORT RUNNING'); return; }
     const id = w.id;
     doUnique(i, () => {
         const v = S.song.sr.find((x) => x.id === id);
-        if (v) clipEdEnter(v, g.name);
+        if (v) clipEdEnter(v, g.name, g.t);
     });
 }
-function clipEdEnter(w, name) {
-    const t = S.activeTrack;
+function clipEdEnter(w, name, t) {
     songResetHolds();
     S.songClipEd = { id: w.id, start: w.start, len: w.len, t, name, sync: EDIT_SYNC_POLLS, was: S.playing, page: false };
     S.songView = false;
@@ -1287,19 +1292,22 @@ export function songClipEdExit(toSong) {
     const e = S.songClipEd;
     if (!e) return;
     S.songClipEd = null;
+    /* the stop first: the song lets go (the editor's track on its clip), then
+     * the close hands every track the editor moved back to its Session clip */
+    if (S.playing) host_module_set_param('transport', 'stop');
     host_module_set_param('song_edit', e.t + ' 0');
     host_module_set_param('song_aud', '-1');
-    if (S.playing) host_module_set_param('transport', 'stop');
     if (toSong) songReturn();
     invalidateLEDCache();
     forceRedraw();
 }
-/* Play in the editor: the region from its start, looping. Playing, a plain
- * press is the ordinary Stop. Returns true when it took the press. */
+/* Play in the editor: the region from its start, looping (Shift or Loop +
+ * Play while it plays: from its start again). Playing, a plain press is the
+ * ordinary Stop. Returns true when it took the press. */
 export function songClipEdPlay() {
     const e = S.songClipEd;
     if (!e || S.sessionView) return false;
-    if (S.playing && !S.shiftHeld) return false;
+    if (S.playing && !S.shiftHeld && !S.loopHeld) return false;
     host_module_set_param('song_play', String(e.start));
     return true;
 }
@@ -1310,7 +1318,7 @@ function clipEdPoll() {
     const e = S.songClipEd;
     if (!e) return;
     /* the view moved to Session (Note/Session, as everywhere): it is over */
-    if (S.sessionView) { songClipEdExit(false); return; }
+    if (S.sessionView && !S.sessionViewMomentary) { songClipEdExit(false); return; }   /* (a held peek is not a move) */
     if (S.activeTrack !== e.t) {
         e.t = S.activeTrack;
         const w = S.song.sr.find((x) => x.id === e.id);

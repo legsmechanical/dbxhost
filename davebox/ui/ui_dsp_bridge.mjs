@@ -1768,6 +1768,10 @@ export function restoreUiSidecar(applyDefaultsNow) {
     if (!S.currentSetUuid) return;   /* no project: nothing to read, nowhere to look */
     /* A project opens in Session, never in the last one's song. */
     if (S.songView || S.songClipEd) songLeave();   /* (the editor too) */
+    /* and the engine's side of it, whatever the UI held (a UI rebuilt over a
+     * live engine): no editor, no editor loop */
+    host_module_set_param('song_edit', '0 0');
+    host_module_set_param('song_aud', '-1');
     songDropQueue();
     S.song = songEmptyMirror();
     S.songPage = 0;

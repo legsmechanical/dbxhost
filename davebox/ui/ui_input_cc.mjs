@@ -3638,6 +3638,9 @@ function _onCC_transport(d1, d2) {
             S.metronomeOn = S.metronomeOn === 0 ? S.metronomeOnLast : 0;
             host_module_set_param('metro_on', String(S.metronomeOn));
             showActionPopup('METRO ' + (S.metronomeOn === 0 ? 'OFF' : 'ON'));
+        } else if (songClipEdPlay()) {
+            /* the region clip editor: its region, looping, from its start
+             * (Loop + Play too: the clip world's page restart is not the song's) */
         } else if (S.loopHeld && !S.sessionView) {
             /* Loop+Play (Track View only): restart with active clip starting at
              * the first step of the visible page; other tracks land at the
@@ -3647,8 +3650,6 @@ function _onCC_transport(d1, d2) {
             const _lpPage = _lpIsDr ? (S.drumStepPage[_lpAt] | 0) : (S.trackCurrentPage[_lpAt] | 0);
             const _lpLane = _lpIsDr ? (S.activeDrumLane[_lpAt] | 0) : -1;
             host_module_set_param('transport', 'restart_at:' + _lpAt + ':' + _lpPage + ':' + _lpLane);
-        } else if (songClipEdPlay()) {
-            /* the region clip editor: its region, looping, from its start */
         } else if (songOnPlay()) {
             /* the song's: it starts from the selected section */
         } else if (S.shiftHeld) {

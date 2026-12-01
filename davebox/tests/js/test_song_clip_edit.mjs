@@ -10,7 +10,7 @@
  * to the song screen (the engine let go, a playing song stopped);
  * Shift + Note/Session returns too, keeping the clip world's view;
  * Note/Session goes to Session View and closes it. */
-import { rig, bootSong, step, assert, finish, SHIFT, JOG, JOG_TURN, BACK, NOTE_SESSION } from './_song_rig.mjs';
+import { rig, bootSong, step, assert, finish, SHIFT, JOG, JOG_TURN, BACK, NOTE_SESSION, LOOP as LOOP_B } from './_song_rig.mjs';
 
 async function main() {
 const r = await bootSong();
@@ -22,7 +22,7 @@ const digest = (lenSteps, o) => {
     rig.dsp.song_digest = [rev, lenSteps, 0, 0, 0, 0, 0, o.err || 0, seq].join(' ') + '|';
 };
 const ANSWERED = /^song_(link|link_row|len|clr|ins|rm|unique|split|paste)$/;
-const waiting = [];
+const waiting = [], refuse = [];
 let defer = false;
 const answer = () => { const err = waiting.shift(); seq++; digest(96, { err }); };
 {
@@ -30,7 +30,7 @@ const answer = () => { const err = waiting.shift(); seq++; digest(96, { err }); 
     globalThis.host_module_set_param = (k, v) => {
         base(k, v);
         if (!ANSWERED.test(k)) return;
-        waiting.push(0);
+        waiting.push(refuse.length ? refuse.shift() : 0);
         if (!defer) answer();
     };
 }
@@ -107,6 +107,26 @@ step('⭐⭐ Play in the editor: the region from its start; a plain Play while i
     take();
 });
 
+step('⭐⭐ Shift + Play or Loop + Play while it plays: the region from its start again; after a stop the clip is read again', () => {
+    S.playing = true; tick(); take();
+    cc(SHIFT, 127); tap(PLAY); cc(SHIFT, 0); tick();
+    assert(keys().includes('song_play=0'), 'Shift + Play did not restart the region');
+    cc(LOOP_B, 127); tap(PLAY); cc(LOOP_B, 0); tick();
+    assert(keys().includes('song_play=0'), 'Loop + Play did not restart the region');
+    rig.dsp.t0_active_clip = '2';                  /* where the engine put the track after the stop */
+    S.playing = false; tick(8);
+    assert(S.trackActiveClip[0] === 2, 'the clip was not read again after the stop: ' + S.trackActiveClip[0]);
+    rig.dsp.t0_active_clip = '0'; S.trackActiveClip[0] = 0;
+    take();
+});
+
+step('⭐ a held Note/Session (the Session peek) does not end the editor', () => {
+    S.sessionView = true; S.sessionViewMomentary = true; tick(8);
+    assert(S.songClipEd, 'the peek ended the editor');
+    S.sessionView = false; S.sessionViewMomentary = false; tick(2);
+    take();
+});
+
 step('⭐⭐ another track: its clip in the same region; one with no clip there says so; Rec says no', () => {
     S.activeTrack = 2; tick(8);
     assert(keys().includes('song_edit=2 1'), 'the track change did not open its clip');
@@ -126,6 +146,14 @@ step('⭐⭐ Back: the song screen again, the engine let go', () => {
     reset();
 });
 
+step('⭐⭐ a region whose id is not in yet (an edit unanswered) is not opened: TAP AGAIN', () => {
+    S.song.sr[0].id = -1;
+    menu(1); click(); stepUp(1);
+    assert(!S.songClipEd && !S.songDlg && popup() === 'CAN NOT EDIT|TAP AGAIN', popup());
+    assert(!keys().some((x) => /^song_(edit|aud)/.test(x)), 'it told the engine');
+    reset();
+});
+
 step('⭐⭐ a unique region opens its copy at once (no prompt); Back while playing stops it', () => {
     menu(4); click(); stepUp(4);
     assert(S.songClipEd && !S.songDlg, 'a unique region asked');
@@ -135,7 +163,9 @@ step('⭐⭐ a unique region opens its copy at once (no prompt); Back while play
     S.playing = true; tick();
     rig.writes.length = 0;
     tap(BACK);
-    const stopped = rig.writes.some(([a, b]) => a === 'transport' && b === 'stop');
+    const ws = rig.writes.map(([a, b]) => a + '=' + b);
+    const stopped = ws.indexOf('transport=stop') >= 0 && ws.indexOf('transport=stop') < ws.indexOf('song_edit=0 0');
+    assert(stopped, 'the stop must go before the close (the close hands the tracks back): ' + JSON.stringify(ws));
     k = keys();
     assert(S.songView && stopped && k.includes('song_aud=-1'), 'Back while playing: ' + JSON.stringify(k) + ' stop ' + stopped);
     home();
@@ -158,6 +188,20 @@ step('⭐⭐ while the transport runs: only Edit linked clip, and opening jumps 
     const k = keys();
     assert(S.songClipEd && k.includes('song_aud=0 32') && k.includes('song_play=0'), 'it did not jump: ' + JSON.stringify(k));
     home();
+});
+
+step('⭐⭐ the prompt answers for the track it asked about; Make unique first refused: no editor', () => {
+    S.activeTrack = 1; tick(8);
+    menu(1); click(); stepUp(1);
+    S.activeTrack = 0;                             /* (the track changed under the prompt) */
+    click();
+    assert(S.songClipEd && keys().includes('song_edit=1 1'), 'not the prompt\'s track');
+    home();
+    refuse.push(4);
+    menu(1); click(); stepUp(1);
+    jog(1); click(); tick(8);
+    assert(!S.songClipEd && S.songView, 'a refused Make unique opened the editor');
+    reset();
 });
 
 step('⭐⭐ Make unique first: the region made unique, then its copy opens', () => {

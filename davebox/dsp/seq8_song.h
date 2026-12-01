@@ -344,6 +344,8 @@ typedef struct {
     uint8_t        aud;                           /* 1: loop [aud_a, aud_b) instead of the song loop */
     uint32_t       aud_a, aud_b;
     uint8_t        ed_t, ed_id;                   /* the track and region (sr id) open; ed_id 0 = none */
+    uint8_t        ed_mask;                       /* tracks the editor moved (bit t): handed back to
+                                                   * prev_clip, the Session clip each was on, when it closes */
     uint8_t        rec;                           /* Record on for mute / solo */
     uint8_t        ms_full;                       /* an event did not fit */
     uint16_t       ms_cur;                        /* the next event to play */

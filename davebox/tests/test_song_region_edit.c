@@ -87,10 +87,12 @@ int main(void) {
     HX_ASSERT(I->tracks[1].active_clip == CLIP_HID0 + row2,
               "after the stop the editor's track is still on the region's clip");
 
-    /* ---- closed: a stop hands the track back to its Session clip ---- */
+    /* ---- closed (stopped): the track goes back to the Session clip it was on ---- */
     edit(h, 1, 0);
     hx_set_param(h, "song_aud", "-1");
-    I->tracks[1].active_clip = 3;
+    HX_ASSERT(I->tracks[1].active_clip == 3 && !I->tracks[1].clip_playing && !I->song.ed_mask,
+              "closing the editor hands the track back to its Session clip");
+    /* the song without the editor: its stop hands back as ever */
     song_cap_reset(h);
     song_play_from(h, 0);
     {
@@ -101,6 +103,37 @@ int main(void) {
     }
     stop(h);
     HX_ASSERT(I->tracks[1].active_clip == 3, "without the editor the stop hands the track back");
+
+    /* ---- closed while the song plays, as the UI closes it (stop first): back to 3 ---- */
+    edit(h, 1, id2);
+    HX_ASSERT(I->tracks[1].active_clip == CLIP_HID0 + row2, "setup: on the copy");
+    hx_set_param(h, "song_aud", "16 48");
+    song_play_from(h, 16);
+    song_run_to(h, song_now(h) + ST(4));
+    hx_set_param(h, "transport", "stop");
+    edit(h, 1, 0);
+    hx_set_param(h, "song_aud", "-1");
+    song_flush(h);
+    HX_ASSERT(I->tracks[1].active_clip == 3, "closed after a stop: not back on the Session clip it was on");
+    /* ...and in the other order (closed while the song runs, then stopped) */
+    edit(h, 1, id2);
+    song_play_from(h, 16);
+    song_run_to(h, song_now(h) + ST(4));
+    edit(h, 1, 0);
+    HX_ASSERT(I->song.run != SONG_OFF, "setup: the song runs");
+    hx_set_param(h, "transport", "stop");
+    song_flush(h);
+    HX_ASSERT(I->tracks[1].active_clip == 3 && !I->song.ed_mask, "closed while running, then stopped: not back on 3");
+
+    /* ---- clips playing (the song off): the editor never switches a clip under them ---- */
+    I->tracks[1].active_clip = 3;
+    hx_set_param(h, "transport", "play");
+    for (int i = 0; i < 64; i++) hx_render(h, 1);
+    HX_ASSERT(I->playing && I->song.run == SONG_OFF, "setup: clips playing, the song off");
+    edit(h, 1, id2);
+    HX_ASSERT(I->tracks[1].active_clip == 3, "song_edit switched the clip under a playing one");
+    edit(h, 1, 0);
+    stop(h);
 
     /* ---- the keys are runtime only, and bad values close ---- */
     edit(h, 1, id2);
@@ -114,7 +147,7 @@ int main(void) {
     hx_set_param(h, "song_aud", "16 48");
     song_save_blob(I, song_blob);
     song_load_blob(I, song_blob);
-    HX_ASSERT(!I->song.ed_id && !I->song.aud, "a load keeps the editor's state");
+    HX_ASSERT(!I->song.ed_id && !I->song.aud, "a load drops the editor's state");
 
     hx_destroy(h);
     printf("PASS: the region clip editor: its clip, its loop\n");

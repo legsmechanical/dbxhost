@@ -467,9 +467,9 @@ step('⭐⭐ the active track: named in the header, a mark at its row\'s left en
     S.songZoom = 16; S.songPage = 0;
     rev++; digest(112, { loopSet: 1, loopOn: 1, a: 16, b: 48 }); settle();
     o = overview();
-    assert(o.loop && o.loop.x0 === 8 && o.loop.x1 === 24 && o.loop.on, 'loop ' + JSON.stringify(o.loop));
-    assert(pix(8, LOOPY) && pix(9, LOOPY) && pix(24, LOOPY) && !pix(25, LOOPY) && !pix(7, LOOPY), 'the solid line');
-    assert(pix(8, LOOPY - 1) && pix(24, LOOPY - 1) && !pix(16, LOOPY - 1), 'the ends');
+    assert(o.loop && o.loop.x0 === 8 && o.loop.x1 === 23 && o.loop.on, 'loop ' + JSON.stringify(o.loop));
+    assert(pix(8, LOOPY) && pix(9, LOOPY) && pix(23, LOOPY) && !pix(24, LOOPY) && !pix(7, LOOPY), 'the solid line: its last pixel the loop\'s own');
+    assert(pix(8, LOOPY - 1) && pix(23, LOOPY - 1) && !pix(24, LOOPY - 1) && !pix(16, LOOPY - 1), 'the ends');
     rev++; digest(112, { loopSet: 1, loopOn: 0, a: 16, b: 48 }); settle();
     assert(pix(8, LOOPY) && !pix(9, LOOPY) && pix(10, LOOPY), 'the dotted line');
     rev++; digest(112, { loopSet: 1, loopOn: 1, a: 0, b: 512 }); settle();

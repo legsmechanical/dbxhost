@@ -1717,6 +1717,7 @@ static void song_release_tracks(seq8_instance_t *inst) {
     s->stop_mask = 0;
     s->lnk_on = 0;
     song_ed_focus(inst);                       /* the region clip editor keeps its clip */
+    if (!s->ed_id) s->ed_mask = 0;             /* (closed while the song ran: handed back just now) */
 }
 
 /* The song stops without running out (a place in one clip is not a place in
@@ -1852,7 +1853,8 @@ static void song_play(seq8_instance_t *inst, uint32_t from) {
     for (int t = 0; t < NUM_TRACKS; t++) {
         inst->tracks[t].song_origin = 0;
         /* (a track a link already put on a Session clip keeps the clip it came from) */
-        if (inst->tracks[t].active_clip < NUM_CLIPS && !((s->lnk_on >> t) & 1u)) s->prev_clip[t] = inst->tracks[t].active_clip;
+        if (inst->tracks[t].active_clip < NUM_CLIPS && !((s->lnk_on >> t) & 1u) && !((s->ed_mask >> t) & 1u))
+            s->prev_clip[t] = inst->tracks[t].active_clip;     /* (one the editor moved keeps where it came from) */
     }
     if (!inst->playing)
         for (int t = 0; t < NUM_TRACKS; t++) {
@@ -1898,10 +1900,43 @@ static void song_focus(seq8_instance_t *inst, int t, int i) {
  * end comes through song_release_tracks, the transport perhaps still winding
  * down — the song no longer plays it either way). */
 static void song_ed_focus(seq8_instance_t *inst) {
-    const song_t *s = &inst->song;
-    if (!s->ed_id || s->ed_t >= NUM_TRACKS) return;
-    for (int i = 0; i < s->rg_n[s->ed_t]; i++)
-        if (s->rg[s->ed_t][i].id == s->ed_id) { song_focus_now(inst, s->ed_t, i); return; }
+    song_t *s = &inst->song;
+    const int t = s->ed_t;
+    if (!s->ed_id || t >= NUM_TRACKS) return;
+    for (int i = 0; i < s->rg_n[t]; i++)
+        if (s->rg[t][i].id == s->ed_id) {
+            /* the first time the editor moves this track: the Session clip it
+             * was on, to go back to when the editor closes */
+            if (!((s->ed_mask >> t) & 1u)) {
+                if (inst->tracks[t].active_clip < NUM_CLIPS && !((s->lnk_on >> t) & 1u))
+                    s->prev_clip[t] = inst->tracks[t].active_clip;
+                s->ed_mask |= (uint8_t)(1u << t);
+            }
+            song_focus_now(inst, t, i);
+            return;
+        }
+}
+/* The editor closed, the song off: every track it moved goes back to the
+ * Session clip it was on, stopped (as song_release_tracks hands back). */
+static void song_ed_close(seq8_instance_t *inst) {
+    song_t *s = &inst->song;
+    s->ed_id = 0;
+    if (s->run != SONG_OFF || inst->playing) return;      /* (the song's stop hands them back) */
+    for (int t = 0; t < NUM_TRACKS; t++) {
+        if (!((s->ed_mask >> t) & 1u)) continue;
+        seq8_track_t *tr = &inst->tracks[t];
+        const int to = s->prev_clip[t] < NUM_CLIPS ? s->prev_clip[t] : 0;
+        if (tr->active_clip != to) {
+            pa_switch_request(inst, t, (int)tr->active_clip, to);
+            tr->active_clip = (uint8_t)to;
+            pfx_sync_from_clip(tr);
+        }
+        tr->clip_playing = 0;
+        tr->will_relaunch = 0;
+        tr->queued_clip = -1;
+    }
+    s->ed_mask = 0;
+    rui_touch(inst);
 }
 static void song_focus_now(seq8_instance_t *inst, int t, int i) {
     const song_t *s = &inst->song;
@@ -4254,8 +4289,13 @@ static int song_set_param_in(seq8_instance_t *inst, const char *key, const char 
          * id (stopped: that clip now); "t 0" (or nothing) closes it */
         a[0] = a[1] = 0;
         song_nums(val, a, 2);
-        if (a[0] >= 0 && a[0] < NUM_TRACKS && a[1] > 0 && a[1] < 256) { s->ed_t = (uint8_t)a[0]; s->ed_id = (uint8_t)a[1]; if (s->run == SONG_OFF) song_ed_focus(inst); }
-        else s->ed_id = 0;
+        if (a[0] >= 0 && a[0] < NUM_TRACKS && a[1] > 0 && a[1] < 256) {
+            s->ed_t = (uint8_t)a[0]; s->ed_id = (uint8_t)a[1];
+            /* only with nothing playing: under a playing clip (the song off,
+             * clips running) the clip would switch under it */
+            if (s->run == SONG_OFF && !inst->playing) song_ed_focus(inst);
+        }
+        else song_ed_close(inst);
         return 1;
     }
     if (!strcmp(key, "song_focus")) {
