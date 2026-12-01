@@ -261,7 +261,9 @@ static int fl_wi_note(song_unroll_t *u, const clip_t *src, clip_t *dst, int64_t 
             /* its source's key (playback's retrigger guard): a written-in
              * copy's note keeps the key it was struck by; 0xFF, a strike of
              * its own (an echo's or arpeggio's note written in before) */
-            dst->notes[ni].pad[1] = n->pad[1] == FL_PAD_OWN ? 0xFF : (n->pad[1] & FL_PAD_KEY) ? (uint8_t)(n->pad[1] & 0x7F) : n->pitch;
+            dst->notes[ni].pad[1] = n->pad[1] == FL_PAD_OWN ? 0xFF
+                                  : n->pad[1] == (FL_PAD_OWN | FL_PAD_WAIT) ? 0xFE   /* (a drum echo waiting for its hit's end: still so) */
+                                  : (n->pad[1] & FL_PAD_KEY) ? (uint8_t)(n->pad[1] & 0x7F) : n->pitch;
             const uint16_t d = note_step(tk, dst->cap, u->tps_out);
             if (ur_own[d]) continue;
             ur_own[d] = 2;
@@ -468,6 +470,7 @@ static void fl_src_on(song_flat_t *f, clip_t *d, uint32_t t, uint8_t key, uint8_
 /* a source of its own (an echo, an arpeggio's note) */
 static uint32_t fl_last_t = UINT32_MAX;          /* the walk's last strike: its tick and source */
 static uint32_t fl_tend;                         /* a drum lane's walk: past its last TAIL echo's start (0 none) */
+static uint8_t fl_keep_wait;                     /* a written-in echo walked again that waited for its hit's end (0xFE): still waits */
 static void fl_out(song_flat_t *f, clip_t *d, uint32_t t, uint32_t g, uint8_t p, uint8_t v) {
     if (p > 127) return;
     if (f->drum) {                                /* (an echo: a strike of no lane) */
@@ -479,7 +482,7 @@ static void fl_out(song_flat_t *f, clip_t *d, uint32_t t, uint32_t g, uint8_t p,
         fl_settle(f, d, t);
         /* its hit still the lane's last (no hit since, which would have
          * ended it): live, its off waits for that hit's end */
-        const uint8_t w = fl_cur_src && fl_last_t == fl_cur_src - 1u ? FL_PAD_WAIT : 0;
+        const uint8_t w = fl_keep_wait || (fl_cur_src && fl_last_t == fl_cur_src - 1u) ? FL_PAD_WAIT : 0;
         const int ni = fl_write_k(f, d, t, g, p, v, (uint8_t)((tail ? FL_PAD_TAIL : FL_PAD_OWN) | w));
         /* (sounding until its end: a Retrig hit before then cuts it, fl_echo_drop) */
         fl_off_push(t + (g ? g : 1u), p, 1, ni < 0 ? 0xFFFFFFFFu : (uint32_t)ni);
@@ -674,7 +677,7 @@ static int fl_walk(seq8_instance_t *inst, const clip_t *T, clip_t *d) {
                 if (fl_fx.delay_retrig && (f->drum || !(nt == fl_last_t && n->pad[1] == fl_last_k))) fl_echo_drop(f, d, nt);
                 fl_last_t = nt; fl_last_k = n->pad[1];
                 fl_wsrc = fl_ix[f->p2];
-                if (n->pad[1] == 0xFF) fl_out(f, d, n->tick, n->gate, n->pitch, n->vel);
+                if (n->pad[1] >= 0xFE) { fl_keep_wait = n->pad[1] == 0xFE; fl_out(f, d, n->tick, n->gate, n->pitch, n->vel); fl_keep_wait = 0; }
                 else fl_src_on(f, d, n->tick, n->pad[1], n->pitch, n->vel, n->gate);
                 fl_wsrc = -1;
                 fl_echoes(inst, f, d, T, f->p2, 0);
@@ -1774,6 +1777,7 @@ static int song_flatten_run(seq8_instance_t *inst, const song_job_t *j) {
         memset(u, 0, sizeof *u);
         f->busy = 1; f->t = keep.t; f->phase = FL_SETUP;
         f->comb = keep.comb; f->crow = keep.crow; f->cscr = keep.cscr; f->ca = keep.ca; f->cb = keep.cb;
+        if (f->comb) s->uq.cbk &= (uint8_t)~(1u << f->t);   /* (baked again only if it still must be) */
     }
 
     switch (f->phase) {

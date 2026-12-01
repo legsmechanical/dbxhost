@@ -1514,6 +1514,21 @@ static void song_tail_at_end(seq8_instance_t *inst, int t, uint32_t pos) {
     if (c == SONG_RG_NONE || c >= s->rg_n[t] || !tr->clip_playing) return;
     const song_rg_t *r = &s->rg[t][c];
     if (SONG_RG_LINKED(r) || s->cur_lnk[t] || song_rg_end(r) != pos || tr->active_clip != CLIP_HID0 + r->row) return;
+    /* only where its content ends (a split's first half ends inside it: its
+     * tail is the second's) */
+    {
+        const clip_t *cl = &tr->clips[tr->active_clip];
+        if (tr->pad_mode == PAD_MODE_DRUM) {
+            const drum_clip_t *dc = tr->drum_clips[tr->active_clip];
+            cl = NULL;
+            for (int l = 0; dc && l < DRUM_LANES && !cl; l++) if (dl_owned(dc, l)) cl = &dl_r(dc, l)->clip;
+            if (!cl) return;
+        }
+        const uint32_t tps = cl->ticks_per_step ? cl->ticks_per_step : TICKS_PER_STEP;
+        const uint32_t ce = (uint32_t)cl->length * tps;
+        const uint32_t rem = ce ? ((r->off + r->len) * (uint32_t)TICKS_PER_STEP) % ce : 0;
+        if (!ce || (rem && ce - rem >= tps)) return;   /* (within its last step: its end, the span rounded up to a step) */
+    }
     song_tail_out(inst, t, &tr->clips[tr->active_clip]);
 }
 
@@ -2469,6 +2484,29 @@ static void song_edge_go_on(seq8_instance_t *inst, int t, int i) {
     /* a live copy hands nothing off: it holds what the regions played, so
      * what the track has under way — notes, ratchet hits, echoes, what an
      * arpeggiator holds — goes on as it did across the span's edge */
+    /* a drum copy baked only in some lanes: the lanes kept live go on as
+     * live, their ratchet hits still due kept (the hand-off would drop them) */
+    uint64_t bkn[2] = { 0, 0 };                   /* the notes whose lanes were baked (a drum copy) */
+    int nkeep = 0;
+    static __typeof__(tr->ratchet_pending[0]) keep[24];
+    if (baked && tr->pad_mode == PAD_MODE_DRUM) {
+        const song_rg_t *cp = !SONG_RG_LINKED(r) ? r : (was != SONG_RG_NONE && was < s->rg_n[t]) ? &s->rg[t][was] : NULL;
+        const drum_clip_t *cd = cp && !SONG_RG_LINKED(cp) ? tr->drum_clips[CLIP_HID0 + cp->row] : NULL;
+        for (int l = 0; cd && l < DRUM_LANES; l++) {
+            if (!dl_owned(cd, l)) continue;
+            const clip_t *lc = &dl_r(cd, l)->clip;
+            for (uint16_t k = 0; k < lc->note_count; k++)
+                if (lc->notes[k].active && (lc->notes[k].pad[1] & (FL_PAD_KEY | FL_PAD_OWN))) {
+                    const uint8_t mn = dl_r(cd, l)->midi_note & 0x7F;
+                    bkn[mn >> 6] |= 1ull << (mn & 63);
+                    break;
+                }
+        }
+        for (int k = 0; k < (int)tr->ratchet_pending_count; k++) {
+            const uint8_t pn = tr->ratchet_pending[k].pitch & 0x7F;
+            if (!((bkn[pn >> 6] >> (pn & 63)) & 1u)) keep[nkeep++] = tr->ratchet_pending[k];
+        }
+    }
     if (baked) song_carry_hand_off(inst, tr);    /* (a baked one: what sounds rings on, as at any edge) */
     nc->program = nc->bank_msb = nc->bank_lsb = -1;
     track_launch_at(inst, t, c, el);
@@ -2483,6 +2521,17 @@ static void song_edge_go_on(seq8_instance_t *inst, int t, int i) {
                 if (dl_owned(dc, l)) song_edge_hits(inst, tr, &dl_rt(dc, l)->clip, (uint8_t)l, dl_r(dc, l)->pfx_params.quantize, el, e0);
         } else if (tr->pad_mode != PAD_MODE_DRUM && !(tr->pad_mode == PAD_MODE_SLICER && nc->pfx_params.rmx_on))
             song_edge_hits(inst, tr, nc, 0xFF, tr->pfx.quantize, el, e0);
+    }
+    if (baked && tr->pad_mode == PAD_MODE_DRUM) {
+        /* a lane kept live: its own hits still due, not those worked out for
+         * a baked one */
+        int n = 0;
+        for (int k = 0; k < (int)tr->ratchet_pending_count; k++) {
+            const uint8_t pn = tr->ratchet_pending[k].pitch & 0x7F;
+            if ((bkn[pn >> 6] >> (pn & 63)) & 1u) tr->ratchet_pending[n++] = tr->ratchet_pending[k];
+        }
+        for (int k = 0; k < nkeep && n < 24; k++) tr->ratchet_pending[n++] = keep[k];
+        tr->ratchet_pending_count = (uint8_t)n;
     }
     s->cur[t] = (uint8_t)i;
     s->cur_start[t] = r->start;
@@ -4361,7 +4410,7 @@ static void song_serialize(const seq8_instance_t *inst, FILE *fp) {
      * slot + 1 for a link, 0 for a copy; id its song-wide region, 0 none),
      * then :cin:cq:ca:cb:cout:ce:c0:cat for a combined copy with an edge a
      * linked clip carried on across, or pressure held past its end, or baked
-     * (song_rg_t.cin; absent otherwise), then :1 when baked (song_rg_t.bk), and
+     * (song_rg_t.cin; absent otherwise; cat's top bit: baked, song_rg_t.bk), and
      * "sgw" holds the song-wide regions, id:start:len:flags[:color] (color
      * only when not the default). A region's tracks
      * and links are not written: its entries say them (song_sr_reconcile). */
@@ -4375,8 +4424,7 @@ static void song_serialize(const seq8_instance_t *inst, FILE *fp) {
                     (unsigned)r->len, (unsigned)r->off, r->loop, r->row, r->lnk, r->id);
             if (r->cin || r->cout || r->cat || r->bk)   /* a combined copy's edges (only then: song_rg_t.cin) */
                 fprintf(fp, ":%d:%u:%u:%u:%d:%u:%u:%d", r->cin, (unsigned)r->cq, (unsigned)r->ca, (unsigned)r->cb,
-                        r->cout, (unsigned)r->ce, (unsigned)r->c0, r->cat);
-            if (r->bk) fputs(":1", fp);          /* ...and baked (song_rg_t.bk) */
+                        r->cout, (unsigned)r->ce, (unsigned)r->c0, r->cat | (r->bk ? 0x80 : 0));   /* (baked: cat's top bit) */
             first = 0;
         }
     }
@@ -4492,8 +4540,8 @@ static void song_parse(seq8_instance_t *inst, const char *buf) {
                 }
                 if (q != 8) break;
             }
-            int bk = 0;                              /* ...and baked, when written */
-            if (*p == ':') { p++; bk = song_parse_num(&p); if (bk < 0) break; }
+            const int bk = (ce[7] & 0x80) != 0;      /* a combined copy baked: cat's top bit (a build before it keeps the region, not its edges) */
+            ce[7] &= 0x7F;
             const int linked = v[6] > 0;
             if (v[0] < NUM_TRACKS && v[2] >= 1 && v[7] <= 255
                 && (linked ? v[6] <= NUM_CLIPS : v[5] < SONG_ROWS)
