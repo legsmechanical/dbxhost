@@ -703,51 +703,70 @@ function clipSteps(t, slot) {
 
 export const SONG_STRIP_Y = 10, SONG_LANE_Y = 19, SONG_LANE_H = 5;
 
-/* The whole song, every track: the regions' names on a strip, a lane per
- * track (linked solid, notched where its clip loops; unique dithered), the
- * steps' reach as a dotted frame, the playhead. `held`: a region drawn filled. */
+/* The page the steps show, at the zoom (Josh, 2026-12-01: the whole song
+ * squeezed into 128 px could not be read past a few pages): its 16 steps
+ * across the screen, 8 px each — the regions' names on a strip, a lane per
+ * track (linked solid, notched where its clip loops; unique dithered), a
+ * region running on past the page left open at that side, a tick at each
+ * step, the playhead. `held`: a region drawn filled. */
 function drawOverview(held) {
     const m = S.song;
     shadow.fill(0);
     drawKitHeaderParamPages(songTitle('SONG'), headerRight(), true);
-    const total = Math.max(m.len, songStepPos(16), 16 * SONG_BAR);
-    const X0 = 0, X1 = 127, top = SONG_LANE_Y, rowH = SONG_LANE_H;
-    const bx = (p) => X0 + Math.round(p * (X1 - X0) / total);
-    const hud = { regions: [], lanes: [[], [], [], [], [], [], [], []], frame: null, playhead: -1, right: headerRight() };
+    const p0 = songStepPos(0), p1 = songStepPos(16), span = p1 - p0;
+    const top = SONG_LANE_Y, rowH = SONG_LANE_H, bot = top + 8 * rowH - 1;
+    const bx = (p) => Math.floor((p - p0) * SW / span);
+    const hud = { regions: [], lanes: [[], [], [], [], [], [], [], []], page: { start: p0, end: p1 }, playhead: -1, right: headerRight() };
+    /* an outline, open on a side that runs on past the page */
+    const frameBox = (x, y, w, h, openL, openR) => {
+        rect(x, y, w, 1, 1); rect(x, y + h - 1, w, 1, 1);
+        if (!openL) rect(x, y, 1, h, 1);
+        if (!openR) rect(x + w - 1, y, 1, h, 1);
+    };
     m.sr.forEach((w, i) => {
-        const x = bx(w.start) + 1, wd = Math.max(2, bx(srEnd(w)) - bx(w.start) - 1);
+        const e = srEnd(w);
+        if (e <= p0 || w.start >= p1) return;      /* (off the page) */
+        const openL = w.start < p0, openR = e > p1;
+        const xa = openL ? 0 : bx(w.start) + 1, xb = openR ? SW : bx(e);
+        const x = xa, wd = Math.max(2, xb - xa);
         const name = songRegionName(w, i), on = i === held;
-        if (on) rect(x, SONG_STRIP_Y, wd, 8, 1); else box(x, SONG_STRIP_Y, wd, 8);
+        if (on) rect(x, SONG_STRIP_Y, wd, 8, 1); else frameBox(x, SONG_STRIP_Y, wd, 8, openL, openR);
         const named = wd > textW4(name) + 3;
         if (named) print4(x + 2, SONG_STRIP_Y + 2, name, on ? 0 : 1);
-        hud.regions.push({ name, start: w.start, len: w.len, x, w: wd, held: on, named });
+        hud.regions.push({ name, start: w.start, len: w.len, x, w: wd, held: on, named, openL, openR });
         const unique = !!(w.flags & (SR_UNIQUE | SR_BAKED));
         for (let t = 0; t < 8; t++) {
             if (!((w.tracks >> t) & 1)) continue;
             const y = top + t * rowH;
             if (unique || w.slot[t] < 0) {
-                dither(x, y, wd, rowH - 1); box(x, y, wd, rowH - 1);
+                dither(x, y, wd, rowH - 1); frameBox(x, y, wd, rowH - 1, openL, openR);
                 hud.lanes[t].push({ kind: 'unique', x, w: wd, notches: [] });
                 continue;
             }
             rect(x, y, wd, rowH - 1, 1);
             const cb = clipSteps(t, w.slot[t]), notches = [];
-            if (cb > 0) for (let p = w.start + cb, n = 0; p < srEnd(w) && n < 128; p += cb, n++) {
-                const rx = bx(p);
-                px(rx, y + 1, 0); px(rx, y + 2, 0);
-                notches.push(rx);
+            if (cb > 0) {
+                /* where its clip loops, on the page (from the first loop past the page's start) */
+                let p = w.start + cb;
+                if (p < p0) p += Math.ceil((p0 - p) / cb) * cb;
+                for (let n = 0; p < Math.min(e, p1) && n < 128; p += cb, n++) {
+                    if (p <= p0) continue;
+                    const rx = bx(p);
+                    px(rx, y + 1, 0); px(rx, y + 2, 0);
+                    notches.push(rx);
+                }
             }
             hud.lanes[t].push({ kind: 'linked', x, w: wd, slot: w.slot[t], notches });
         }
     });
-    /* what the 16 steps cover: a dotted frame */
-    const fx = bx(songStepPos(0)), fw = Math.min(X1, bx(songStepPos(16))) - fx + 1;
-    for (let x = fx; x < fx + fw; x += 2) { px(x, top - 1, 1); px(x, top + 8 * rowH - 1, 1); }
-    for (let y = top - 1; y < top + 8 * rowH; y += 2) { px(fx, y, 1); px(fx + fw - 1, y, 1); }
-    hud.frame = { x: fx, w: fw };
-    if (m.run) {
+    /* a tick under each step, taller on the bar */
+    for (let k = 0; k <= 16; k++) {
+        const x = Math.min(SW - 1, k * 8), bar = (songStepPos(k) % SONG_BAR) === 0;
+        px(x, bot + 1, 1); if (bar) px(x, bot + 2, 1);
+    }
+    if (m.run && m.pos >= p0 && m.pos < p1) {
         const ph = bx(m.pos);
-        for (let y = SONG_STRIP_Y; y < top + 8 * rowH - 1; y++) px(ph, y, shadow[y * SW + ph] ? 0 : 1);
+        for (let y = SONG_STRIP_Y; y < bot; y++) px(ph, y, shadow[y * SW + ph] ? 0 : 1);
         hud.playhead = ph;
     }
     kitHudTap('SongOverview', hud);

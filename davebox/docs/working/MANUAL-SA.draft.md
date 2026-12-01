@@ -2699,7 +2699,7 @@ Song Mode arranges your Session clips into a song on a timeline. A song is made 
 
 | | Song Mode |
 |---|---|
-| Screen | The whole song: each region's name on a strip at the top, one row per track below it, a dotted frame around what the steps show, and a line where the song is playing. A linked track is solid, with a notch where its clip loops; a track with its own copy is dotted. The header shows the bar, and the zoom when a step is not one bar; LOOP while the song loop is on |
+| Screen | The page the steps show, at the zoom: each region's name on a strip at the top, one row per track below it, a tick under each of the 16 steps (taller where a bar starts), and a line where the song is playing. A region that runs on past the page is drawn open at that side. [<] [>] page through the song, [Shift] + [<] [>] zoom. A linked track is solid, with a notch where its clip loops; a track with its own copy is dotted. The header shows the bar, and the zoom when a step is not one bar; LOOP while the song loop is on |
 | Steps | The timeline, in each region's color: bright where a region starts, dim where it continues, dark in a gap, white where the song is playing. While the loop is on, the steps inside it blink |
 | Pads | Play the selected track's instrument. While you hold a step, your Session clips |
 | Knobs | The selected track's banks |

@@ -104,8 +104,8 @@ step('⭐⭐ the overview: names on the strip, linked lanes solid and notched wh
     assert(o, 'no overview drawn');
     assert(JSON.stringify(o.regions.map((x) => x.name)) === JSON.stringify(['S1', 'MIX', 'U3', 'C4']), JSON.stringify(o.regions.map((x) => x.name)));
     assert(header() === 'SONG | BAR 1/7', 'header ' + header());
-    /* total = 16 bars of steps (the page) = 256 song steps over 127 px */
-    const bx = (p) => Math.round(p * 127 / 256);
+    /* the page: 16 steps of 1 bar = 256 song steps over 128 px, 8 px a step */
+    const bx = (p) => Math.floor(p * 128 / 256);
     const l0 = o.lanes[0];
     assert(l0.length === 4 && l0[0].kind === 'linked' && l0[1].kind === 'linked' && l0[2].kind === 'unique' && l0[3].kind === 'unique', JSON.stringify(l0));
     assert(o.lanes[2].length === 2 && o.lanes[4].length === 1, 'track 3 is in S1 and U3, track 5 only in U3');
@@ -116,7 +116,8 @@ step('⭐⭐ the overview: names on the strip, linked lanes solid and notched wh
     assert(pix(bx(8), y + 1) === 1 && pix(bx(16), y + 1) === 0 && pix(bx(16), y + 3) === 1, 'the S1 lane / notch pixels');
     const ux = l0[2].x + 2;
     assert(pix(ux, y + 1) !== pix(ux + 1, y + 1), 'the unique lane is not dithered');
-    assert(o.frame.x === 0 && o.frame.w === 128, 'frame ' + JSON.stringify(o.frame));
+    assert(o.page.start === 0 && o.page.end === 256, 'page ' + JSON.stringify(o.page));
+    assert(pix(0, 59) === 1 && pix(8, 59) === 1 && pix(4, 59) === 0 && pix(16, 60) === 1, 'the step ticks');
     assert(o.playhead < 0, 'a playhead while stopped');
 });
 
@@ -129,7 +130,7 @@ step('⭐ the step LEDs: a region starts bright, continues dim (linked green, un
     assert(c(6) === 0, 'the playhead on a white step is the step dark: ' + c(6));
     rig.dsp.song_pos = '1 40 0'; tick(8);
     assert(c(2) === hc.White, 'playhead ' + c(2));
-    const ph = Math.round(40 * 127 / 256);
+    const ph = Math.floor(40 * 128 / 256);
     assert(overview().playhead === ph, 'the playhead is not drawn');
     /* lit across a gap (track 4 has nothing in MIX), dark through a lit lane (track 1) */
     assert(pix(ph, 19 + 3 * 5 + 1) === 1 && pix(ph, 19 + 1) === 0, 'the playhead pixels: ' + [pix(ph, 35), pix(ph, 20)]);
@@ -146,7 +147,8 @@ step('⭐⭐ Shift + < > zooms on the fixed ladder (1/4 .. 8 bars) keeping the p
     tap(RIGHT); tap(RIGHT);
     assert(S.songPage === 2 && r.song.songStepPos(0) === 128, 'page ' + S.songPage);
     const o = overview();
-    assert(o.frame.x === Math.round(128 * 127 / 256), 'the frame did not move: ' + JSON.stringify(o.frame));
+    /* the screen is the page: its 16 steps of 1/4 from bar 9 (2 bars a page at 1/4) */
+    assert(o.page.start === 128 && o.page.end === 192, 'the screen did not page: ' + JSON.stringify(o.page));
     cc(SHIFT, 127); tap(LEFT); cc(SHIFT, 0); tick();
     assert(S.songZoom === 8 && r.song.songStepPos(0) === 128, 'zoom out lost the place: ' + S.songZoom + ' ' + r.song.songStepPos(0));
     cc(SHIFT, 127); for (let i = 0; i < 6; i++) tap(LEFT); cc(SHIFT, 0); tick();
@@ -430,6 +432,23 @@ step('⭐⭐ a step whose start is a gap, with a region starting inside it, hold
     const w = flush();
     assert(w.some(([k, v]) => k === 'song_link' && v === '40 1 0'), JSON.stringify(w));
     S.songZoom = 16; regions(S4); rev++; digest(112); settle();
+});
+
+step('⭐⭐ the screen is the page at the zoom: a region running past it is open at that side, its name still on the strip', () => {
+    regions([[1, 8, 200, 0, 1, [0, N, N, N, N, N, N, N]]]); rev++; digest(208); settle();
+    S.songZoom = 4; S.songPage = 1; tick();       /* steps of 1/4 from bar 5: inside the region from end to end */
+    let o = overview();
+    assert(o.page.start === 64 && o.page.end === 128, JSON.stringify(o.page));
+    assert(o.regions.length === 1 && o.regions[0].openL && o.regions[0].openR && o.regions[0].x === 0 && o.regions[0].w === 128,
+           JSON.stringify(o.regions));
+    assert(o.regions[0].named, 'the name is not on the strip');
+    assert(pix(0, 10) === 1 && pix(0, 13) === 0 && pix(127, 13) === 0, 'an open side drew an edge');
+    S.songPage = 0; tick();                        /* its start on the page: 8 song steps = 2 steps in, its left edge closed */
+    o = overview();
+    assert(o.regions[0].x === 17 && !o.regions[0].openL && o.regions[0].openR, JSON.stringify(o.regions));
+    S.songPage = 4; tick();                        /* past its end: nothing */
+    assert(overview().regions.length === 0, 'a region off the page drawn');
+    S.songZoom = 16; S.songPage = 0; regions(S4); rev++; digest(112); settle();
 });
 
 step('⭐⭐ lengths as the DSP makes them (song_cs): a 1/8-resolution clip, a drum clip\'s longest lane; the notches too', () => {

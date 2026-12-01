@@ -45,6 +45,8 @@ the section into a versioned heading at release time.
   (was 160), making room for long songs.
 
 ### Changed
+- **Song screen shows the page, not the whole song**: the OLED draws the 16 steps the pads show,
+  at the zoom, so a long song stays readable; it pages and zooms with the steps.
 - A session uses about 250 MB less memory.
 - **Saving no longer disturbs the audio**: a project is now prepared for saving in the background,
   so a big project no longer causes a late audio frame each time it saves.
