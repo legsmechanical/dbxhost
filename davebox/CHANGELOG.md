@@ -30,7 +30,9 @@ the section into a versioned heading at release time.
   another region. Hold a region's step, then hold a step on another region, to Combine them and
   everything between into one unique region that keeps its play effects live, like any unique
   region (a setting a later region plays differently becomes automation at its start; a Slicer's
-  REMIX is written into the notes), an Audio track keeping each region's audio as it played. What
+  REMIX is written into the notes; a track whose regions differ in a setting automation cannot
+  carry — a drum lane's effects, SEQ ARP's step pattern, a random mode — has its effects written
+  into the notes instead), an Audio track keeping each region's audio as it played. What
   comes before and after it sounds as it did; inside, the regions play straight on as one clip. Combine works with the
   transport stopped; while it runs (about two seconds at most) the screen says COMBINING and every
   control waits. A

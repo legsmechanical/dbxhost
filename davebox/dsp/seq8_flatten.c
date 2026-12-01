@@ -857,7 +857,7 @@ static int fl_region_setup(seq8_instance_t *inst, int i, int notes) {
         u->q = (uint8_t)clamp_i(fx.quantize, 0, 100);
     }
     u->qo = f->wi ? 0 : u->q;                     /* written in: quantize in the positions */
-    if (f->comb && notes) {
+    if (f->comb && notes && !f->wi) {
         /* a Combine's region: quantize live where its steps are the copy's;
          * its ratchets and Len carried through a finer step (Len written
          * into each note: the copy's is off) */
@@ -958,6 +958,13 @@ static int fl_set_heard(const clip_pfx_params_t *p, int k) {
     if (k >= 11 && k <= 19) return p->repeat_times > 0 && p->delay_level > 0;
     if (k >= 21 && k <= 25) return p->seq_arp_style != 0;
     return 1;
+}
+
+/* Is this track's Combine baked (its regions differ in a setting
+ * automation cannot carry: their effects written into the notes)? */
+static int fl_comb_baked(const seq8_instance_t *inst) {
+    const song_flat_t *f = &inst->song.fl;
+    return f->comb && ((inst->song.uq.cbk >> f->t) & 1u);
 }
 
 /* Can the regions be combined with their effects live? Every setting
@@ -1401,7 +1408,7 @@ static void fl_lanes_begin(seq8_instance_t *inst) {
     /* a Combine's SETTING lanes: each play-effects setting its regions
      * play differently (where it sounds) */
     f->sset = 0;
-    if (f->comb && !f->drum && !f->wi) {
+    if (f->comb && !f->drum && !fl_comb_baked(inst)) {
         /* the track's first region starting after the span does: up to it,
          * live, the clip that played before the span still set the effects
          * (what it left ringing went through them) — that region's too */
@@ -1652,12 +1659,12 @@ static int fl_unit_begin(seq8_instance_t *inst) {
     for (int i = 0; i < f->rn && !c0; i++) c0 = fl_usrc(inst, i);
     f->tps_out = c0 && c0->ticks_per_step ? c0->ticks_per_step : TICKS_PER_STEP;
     f->len_out = (f->span + f->tps_out - 1u) / f->tps_out;
-    if (f->comb) {
+    if (f->comb && !(f->drum ? fl_comb_refuse_drum(inst) : fl_comb_refuse(inst))) {
         /* a Combine keeps the regions' effects LIVE, as any unique region
          * does: its copy ends like any region, the engine carrying on as it
-         * was. A drum lane's effects have no automation: its regions' must
-         * be the same. */
-        if (f->drum ? fl_comb_refuse_drum(inst) : fl_comb_refuse(inst)) { fl_abandon(inst, SONG_JOB_DIFFERS); return 0; }
+         * was. (Regions that differ in a setting automation cannot carry —
+         * a drum lane's effects, SEQ ARP's step pattern, a random mode —
+         * are baked instead: below.) */
         {
             fl_pick_tps(inst);
             /* quantize differing along the copy would move a note near its
@@ -1677,7 +1684,8 @@ static int fl_unit_begin(seq8_instance_t *inst) {
         f->phase = FL_COUNT;
         return 1;
     }
-    f->wi = !fl_same(inst) || f->len_out > CLIP_CAP_MAX;
+    if (f->comb) inst->song.uq.cbk |= (uint8_t)(1u << f->t);   /* baked: its effects written into the notes */
+    f->wi = f->comb || !fl_same(inst) || f->len_out > CLIP_CAP_MAX;
     if (f->wi && !fl_wi_setup(inst)) return 0;
     if (f->drum && f->wi) fl_drum_ugt(inst);     /* the lowest Gate of the regions' lanes of the unit */
     f->phase = FL_COUNT;
@@ -1706,6 +1714,7 @@ static int song_flatten_run(seq8_instance_t *inst, const song_job_t *j) {
         f->t = j->t;
         f->phase = FL_SETUP;
         if (j->fcomb) {
+            s->uq.cbk &= (uint8_t)~(1u << j->t);   /* (set again if its unit is baked) */
             f->comb = 1; f->crow = j->row; f->cscr = j->fscr;
             f->ca = j->start; f->cb = j->start + j->len;
         }
@@ -1919,7 +1928,7 @@ static int song_flatten_run(seq8_instance_t *inst, const song_job_t *j) {
         return 0;
     }
     case FL_UDONE: {
-        if (f->drum || f->comb) {
+        if (f->drum || (f->comb && !fl_comb_baked(inst))) {   /* (a baked Combine's copy is in its row already: FL_FXW) */
             /* every lane is in the second row; the first (lanes written in
              * went through it) goes */
             const int r = fl_take_row(inst, 1);

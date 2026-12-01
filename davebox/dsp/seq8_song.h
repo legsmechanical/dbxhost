@@ -54,6 +54,9 @@ typedef struct {
     uint32_t ce, c0;               /* cout: the chain's steps into that clip at the span's end, and at its launch */
     uint8_t  cat;                  /* the Session slot + 1 the span's last launch put on: its pad pressure
                                     * is held into that clip launched again after (at_auto_release); 0 none */
+    uint8_t  bk;                   /* a combined copy BAKED: its regions differed in a setting automation cannot
+                                    * carry, so their play effects are written into its notes (song_edge_go_on
+                                    * hands its edges over, as at any written-in copy's) */
 } song_rg_t;
 
 #define SONG_RG_LINKED(r)   ((r)->lnk != 0)
@@ -287,6 +290,7 @@ typedef struct {
      * and the color the one region takes (the held anchor's) */
     uint32_t csig;
     uint8_t  ccolor;
+    uint8_t  cbk;                      /* ...the tracks whose copy was baked (song_rg_t.bk) */
 } song_uq_t;
 
 typedef struct {
@@ -380,8 +384,7 @@ enum { SONG_JOB_OK = 0, SONG_JOB_FULL, SONG_JOB_ROWS, SONG_JOB_QUEUE, SONG_JOB_E
        SONG_JOB_NOTES,                     /* Unroll: more notes or points than a region holds */
        SONG_JOB_LONG,                      /* printed, but its pattern was longer than a print holds: cut */
        SONG_JOB_DIFFERS,                   /* Flatten: the regions differ in what cannot be written in (Program, Conductor);
-                                            * a Combine: in a setting automation cannot carry (a drum lane's effects, SEQ ARP's
-                                            * step pattern or Steps, a random mode) */
+                                            * (a Combine bakes a track whose regions differ in a setting automation cannot carry) */
        SONG_JOB_LINKED,                    /* an edit that would copy or write a linked region (not yet supported) */
        SONG_JOB_MOVED,                     /* a unique edit's region changed while its copies were built */
        SONG_JOB_UFULL,                     /* SONG_UQ_MAX unique regions already */

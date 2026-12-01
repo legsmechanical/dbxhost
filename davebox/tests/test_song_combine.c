@@ -13,8 +13,8 @@
  *      BEFORE the anchor: the span is min start .. max end; the anchor's
  *      color is the result's (an anchor without one: the unique default).
  *   3. a drum track: lanes on their own lengths, an echo on a lane (a lane's
- *      effects differing between the regions: refused, DIFFERS — a lane's
- *      effects have no automation).
+ *      effects differing between the regions: that track's copy BAKED — a
+ *      lane's effects have no automation — the mark saved and loaded).
  *   4. only with the transport stopped: asked for while it plays, or the
  *      transport started while its copies are built, refused (PLAYING).
  *   5. made longer, the combined region repeats only its span.
@@ -343,15 +343,52 @@ int main(void) {
         play(h, 64, g_a, &g_an);
         /* a drum lane's effects have no automation: lane 1 echoing in one
          * region and not the other, the regions cannot be one clip live —
-         * refused (open: make a lane's effects automatable) */
-        HX_ASSERT(combine(h, 0, 32) == SONG_JOB_DIFFERS && s->sr_n == 3, "drum, a lane's effects differing: refused, nothing changed");
+         * the track's copy is BAKED (its effects written into the notes) */
+        {
+            const int ok = combine(h, 0, 32) == SONG_JOB_OK;
+            const song_rg_t *b = ent(I, 2, 0);
+            HX_ASSERT(ok && b && b->len == 48 && b->bk, "drum, a lane's effects differing: combined, baked");
+            play(h, 64, g_b, &g_bn);
+            HX_ASSERT(ons(g_a, g_an) > 6 && !cmp_onoff(1), "drum baked: as it played");
+            song_save_blob(I, song_blob);
+            hx_destroy(h);
+            h = hx_create(NULL);
+            I = (seq8_instance_t *)h->inst;
+            s = &I->song;
+            HX_NO_LEAD(h);
+            hx_set_param(h, "bpm", "120");
+            song_load_blob(I, song_blob);
+            HX_ASSERT(ent(I, 2, 0) && ent(I, 2, 0)->bk, "drum baked: the mark saved and loaded");
+            play(h, 64, g_b, &g_bn);
+            HX_ASSERT(!cmp_onoff(1), "drum baked: as it played, after save / load");
+            hx_destroy(h);
+        }
+        h = hx_create(NULL);
+        I = (seq8_instance_t *)h->inst;
+        s = &I->song;
+        HX_NO_LEAD(h);
+        hx_set_param(h, "bpm", "120");
+        hx_set_param(h, "t2_l1_note_add", "0 100 6");
+        hx_set_param(h, "t2_l3_note_add", "24 100 6");
+        dl_rt(I->tracks[2].drum_clips[0], 3)->clip.length = 3;
+        dl_rt(I->tracks[2].drum_clips[0], 1)->pfx_params.repeat_times = 2;
+        dl_rt(I->tracks[2].drum_clips[0], 1)->pfx_params.delay_level = 100;
+        dl_rt(I->tracks[2].drum_clips[0], 1)->pfx_params.delay_time_idx = 10;
+        I->tracks[2].active_clip = 1;
+        hx_set_param(h, "t2_l5_note_add", "48 90 6");
+        hx_set_param(h, "t2_l1_note_add", "12 80 6");
+        I->tracks[2].active_clip = 0;
+        song_note(h, 7, 2, 0, 40);
+        link1(h, 0, 2, 0);
+        link1(h, 32, 2, 1);
+        link1(h, 64, 7, 2);
         dl_rt(I->tracks[2].drum_clips[1], 1)->pfx_params.repeat_times = 2;    /* the same echoes on both: one clip */
         dl_rt(I->tracks[2].drum_clips[1], 1)->pfx_params.delay_level = 100;
         dl_rt(I->tracks[2].drum_clips[1], 1)->pfx_params.delay_time_idx = 10;
         play(h, 64, g_a, &g_an);
         HX_ASSERT(combine(h, 0, 32) == SONG_JOB_OK, "drum combined");
         const song_rg_t *a = ent(I, 2, 0);
-        HX_ASSERT(a && a->len == 48 && I->tracks[2].drum_clips[CLIP_HID0 + a->row], "the drum copy, its span");
+        HX_ASSERT(a && a->len == 48 && !a->bk && I->tracks[2].drum_clips[CLIP_HID0 + a->row], "the drum copy, its span, live");
         play(h, 64, g_b, &g_bn);
         HX_ASSERT(ons(g_a, g_an) > 6 && !cmp_onoff(1), "drum combined: as it played");
         hx_destroy(h);

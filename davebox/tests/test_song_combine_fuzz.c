@@ -42,6 +42,9 @@
 #ifndef FUZZ_RECOMB
 #define FUZZ_RECOMB 0
 #endif
+#ifndef FUZZ_BAKE                          /* regions differing in what automation cannot carry: the copy baked */
+#define FUZZ_BAKE 0
+#endif
 
 static long g_total, g_jitter, g_edge, g_loaded;
 static int g_fail[512], g_failn, g_recomb;
@@ -49,7 +52,8 @@ static long g_recombined;
 static uint8_t g_live_end[16][128];   /* what the live play had sounding at its end (sn_held) */
 static int g_stuck, g_stuck_comb;   /* songs whose live play, and whose combined song's play, left a note sounding (sn_stuck): suite rules, at 0 */
 
-static int g_fx, g_at, g_norest, g_drum;
+static int g_fx, g_at, g_norest, g_drum, g_bake;
+static long g_baked;              /* tracks' copies baked */
 /* note-ons AND note-offs (pitch, tick), exact. FUZZFX: an echo is timed in
  * samples, a note in ticks, so the two plays may put one event on
  * neighbouring ticks — only that is forgiven (tie()): the same event (pitch,
@@ -279,10 +283,16 @@ static int fuzz(int s0, int s1, int verbose) {
                         /* (the second clip's lanes: sometimes the first's own lanes,
                          * playing another note on them — FUZZDRUM=2) */
                         const int same = c && g_drum > 1 && rnd(3) == 0;
-                        const int l = c && !same ? 6 + 2 * q : 1 + 2 * q;
+                        /* (FUZZBAKE: the second clip's lane the first's own, its
+                         * note too, with its own effects — the regions' lane
+                         * effects differ: the copy is baked) */
+                        const drum_clip_t *dc0 = I->tracks[2].drum_clips[0];
+                        const int twin = c && g_bake && rnd(2) && dc0 && dl_owned(dc0, 1 + 2 * q);
+                        const int l = c && !same && !twin ? 6 + 2 * q : 1 + 2 * q;
                         drum_lane_t *ln = dl_w(I, dc, l);
                         HX_ASSERT(ln, "setup: a lane");
-                        if (same) ln->midi_note = (uint8_t)(48 + rnd(8));
+                        if (twin) ln->midi_note = dl_r(dc0, l)->midi_note;
+                        else if (same) ln->midi_note = (uint8_t)(48 + rnd(8));
                         else if (c && ntn && rnd(2)) ln->midi_note = (uint8_t)nts[rnd((uint32_t)ntn)];
                         if (!c && ntn < 4) nts[ntn++] = ln->midi_note;
                         clip_t *cl = &ln->clip;
@@ -341,6 +351,11 @@ static int fuzz(int s0, int s1, int verbose) {
                 }
                 if (g_fx & 2 && rnd(2)) {
                     p->seq_arp_style = 1 + (int)rnd(7); p->seq_arp_rate = (int)rnd(6); p->seq_arp_gate = 20 + (int)rnd(120);
+                    if (g_bake && rnd(2)) {               /* a step pattern of its own: automation cannot carry it */
+                        p->seq_arp_steps_mode = 1 + (int)rnd(2);
+                        p->seq_arp_step_loop_len = (uint8_t)(1 + rnd(8));
+                        for (int q = 0; q < 8; q++) p->seq_arp_step_vel[q] = rnd(3) == 0 ? 0 : (uint8_t)(40 + rnd(88));
+                    }
                 }
                 const int nn = 1 + rnd(5);
                 for (int i = 0; i < nn; i++) {
@@ -449,6 +464,8 @@ static int fuzz(int s0, int s1, int verbose) {
         if (!bad && err == SONG_JOB_NOTES) { refused++; hx_destroy(h); continue; }   /* past a clip's notes: refused, said */
         bad |= err != SONG_JOB_OK || I->song.sr_n != nsr - abs(i - j) + 1;
         for (int t = 0; t < SONG_TRACKS; t++) bad |= I->song.hold[t] != 0;
+        for (int t = 0; t < SONG_TRACKS; t++)    /* a track's copy baked (a setting automation cannot carry differed) */
+            for (int x = 0; x < I->song.rg_n[t]; x++) g_baked += I->song.rg[t][x].bk;
         if (getenv("FUZZDUMP")) {
             for (int t = 1; t <= 2; t++) {
                 for (int c = 0; c < 2; c++) {
@@ -637,8 +654,8 @@ static int fuzz(int s0, int s1, int verbose) {
         hx_destroy(h);
     }
     printf("  combine fuzz %d..%d (fx %d%s): %d live plays left a note sounding (%d combined songs' plays)\n", s0, s1, g_fx, g_drum ? ", a drum track" : "", g_stuck, g_stuck_comb);
-    printf("  combine fuzz %d..%d (fx %d): %d failed, %d refused (too many notes), %ld with a linked chain across an edge, %ld note-ons and -offs compared, %ld echoes a tick off, %ld after the span under the copy's tail, %ld saved and loaded\n",
-           s0, s1, g_fx, fails, refused, g_edge, g_total, g_jitter, g_tailx, g_loaded);
+    printf("  combine fuzz %d..%d (fx %d): %d failed, %d refused (too many notes), %ld with a linked chain across an edge, %ld note-ons and -offs compared, %ld echoes a tick off, %ld after the span under the copy's tail, %ld saved and loaded, %ld tracks' copies baked\n",
+           s0, s1, g_fx, fails, refused, g_edge, g_total, g_jitter, g_tailx, g_loaded, g_baked);
     return fails;
 }
 
@@ -650,6 +667,7 @@ int main(int argc, char **argv) {
     g_norest = getenv("FUZZNOREST") ? atoi(getenv("FUZZNOREST")) : FUZZ_NOREST;
     g_drum = getenv("FUZZDRUM") ? atoi(getenv("FUZZDRUM")) : FUZZ_DRUM;
     g_recomb = getenv("FUZZRECOMB") ? atoi(getenv("FUZZRECOMB")) : FUZZ_RECOMB;
+    g_bake = getenv("FUZZBAKE") ? atoi(getenv("FUZZBAKE")) : FUZZ_BAKE;
 #ifdef FUZZ_FX_KNOWN
     /* the songs that still differ are named, KNOWN-OPEN, and must be
      * exactly these — one fixed or one more both go red, so the list says
