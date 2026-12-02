@@ -71,6 +71,7 @@ import { STEP_HOLD_MS } from './ui_tick.mjs';
 import { refreshPerClipBankParams, syncClipsTargeted } from './ui_dsp_bridge.mjs';
 import { disarmRecord } from './ui_record.mjs';
 import { _switchActiveTrack } from './ui_editops.mjs';
+import { songBakeStart, songBakeCard, songBakeDrop } from './ui_song_bake.mjs';
 
 export const SONG_BAR = 16;              /* song steps per bar */
 export const SONG_MAX_BARS = 999;
@@ -311,8 +312,11 @@ const lockOf = (card, done, fail, name) => ({ card, done, fail, name: name || nu
 /* A locking job asked for and not answered yet (queued, or its copies being
  * built): until its swap, its refusal, or the wait for its answer giving up
  * (songFlush) — so a job that failed or was abandoned cannot keep it. */
+/* A Combine's Audio being rendered after it (ui_song_bake) holds it too. */
+const BAKE_LOCK = { card: 'RENDERING AUDIO' };
 function lockingJob() {
     if (linkInFlight && linkInFlight.lock) return linkInFlight.lock;
+    if (S.songBake) return BAKE_LOCK;
     const e = linkQ.find((x) => x.flight && x.flight.lock);
     return e ? e.flight.lock : null;
 }
@@ -322,7 +326,8 @@ export function songJobLocked() { return !!lockingJob(); }
  * job is over. */
 function lockCard() {
     const l = lockingJob();
-    if (l) showActionPopupFor(400, l.card);
+    if (l === BAKE_LOCK) songBakeCard();
+    else if (l) showActionPopupFor(400, l.card);
 }
 /* While it runs every input waits (Josh, 2026-11-30): pads, steps, buttons,
  * knobs, the jog, the transport. A press is dropped, its release with it; a
@@ -336,6 +341,8 @@ export function songJobLock(status, d1, d2) {
     const release = k === 0x80 || ((k === 0x90 || k === 0xB0) && d2 === 0);
     if (release && lockHeld.delete(id)) return true;
     if (!songJobLocked()) return false;
+    /* a render after a Combine: Back cancels it (ui_resample resampleModalCC) */
+    if (S.songBake && k === 0xB0 && (d1 === MoveBack || d1 === MoveShift)) return false;
     if (k === 0xA0 || k === 0xD0) return true;   /* (pressure) */
     if (!press) return false;
     if (!(k === 0xB0 && (d1 === MoveMainKnob || (d1 >= 71 && d1 <= 79)))) lockHeld.add(id);   /* (a turn has no release) */
@@ -400,6 +407,7 @@ export function songFlush() {
 export function songDropQueue() {
     linkQ.length = 0;
     linkInFlight = null;
+    songBakeDrop();
 }
 
 /* ---- the timeline -------------------------------------------------------- */
@@ -1058,7 +1066,10 @@ function doCombine(h) {
 function combineRange(i, j, w0) {
     const m = S.song;
     const lo = Math.min(i, j), hi = Math.max(i, j), [a, b] = combineSpan(i, j);
-    linkWrite('song_combine', m.sr[i].start + ' ' + m.sr[j].start, { edit: w0.fail, lock: w0 });
+    /* once it is in, an Audio track's combined region is rendered to one
+     * file (ui_song_bake) */
+    linkWrite('song_combine', m.sr[i].start + ' ' + m.sr[j].start,
+              { edit: w0.fail, lock: w0, then: () => songBakeStart(a, b, w0.done, w0.name) });
     let tracks = 0;
     for (let x = lo; x <= hi; x++) tracks |= m.sr[x].tracks;
     const w = { id: -1, start: a, len: b - a, flags: SR_UNIQUE | SR_BAKED, tracks,

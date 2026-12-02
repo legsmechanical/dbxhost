@@ -47,6 +47,8 @@ export const RS_ERR_TEXT = {
     6: 'The sampler is busy',
     7: 'The track plays no instrument',
     8: 'The track is muted',
+    9: 'No clip is that long',
+    10: 'Audio still loading',
 };
 
 const TAIL_MAX = 8;
@@ -401,6 +403,7 @@ function showRunning(t, where) {
 /* Back while a take runs: the transport stop is the cancel. */
 export function cancelResample() {
     if (!S.resampleTake) return;
+    S.resampleTake.cancel = true;          /* (between two takes nothing runs: a series reads it) */
     S.pendingDefaultSetParams.push({ key: 'transport', val: 'stop' });
 }
 

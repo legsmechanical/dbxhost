@@ -36,7 +36,10 @@ the section into a versioned heading at release time.
   region (a setting a later region plays differently becomes automation at its start; a Slicer's
   REMIX is written into the notes; a track whose regions differ in a setting automation cannot
   carry — a drum lane's effects, SEQ ARP's step pattern, a random mode — has its effects written
-  into the notes instead), an Audio track keeping each region's audio as it played. What
+  into the notes instead). On an Audio track the regions' audio is then rendered into one new
+  sample, exactly as long as the region, so its clip can be edited like any other: faster than
+  real time where it can be, otherwise in real time with RENDERING AUDIO and how far it is on
+  the screen ([Back] cancels, and the region keeps its regions' audio as separate parts). What
   comes before and after it sounds as it did; inside, the regions play straight on as one clip. Combine works with the
   transport stopped; while it runs (about two seconds at most) the screen says COMBINING and every
   control waits. Flatten Song, in the Song menu, combines the whole song into one region. A

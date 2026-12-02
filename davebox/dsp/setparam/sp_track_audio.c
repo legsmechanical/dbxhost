@@ -199,6 +199,14 @@ static void au_apply_results(seq8_instance_t *inst) {
         if (r.track >= NUM_TRACKS || r.clip >= CLIP_SLOTS) { au_drop(inst, r.smp); continue; }
         au_clip_t *cl = au_slot(inst, r.track, r.clip);
         if (r.gen != cl->gen) { au_drop(inst, r.smp); continue; }       /* superseded */
+        /* a song region's bake (song_au_bake): its composite goes only now,
+         * the file in; one that did not load leaves the region as it was */
+        if (inst->song.bk_on && r.track == inst->song.bk_t && r.clip == inst->song.bk_c && r.gen == inst->song.bk_gen
+                && !r.edit && !song_bake_land(inst, &r)) {
+            au_drop(inst, r.smp);
+            au_mark(inst, r.track, r.clip);
+            continue;
+        }
         if (r.edit && !r.smp) {
             /* a Trim / Normalize that failed: the clip keeps the sample it had */
             cl->state = cl->smp ? 2 : 3;

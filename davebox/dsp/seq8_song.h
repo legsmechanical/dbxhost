@@ -346,6 +346,16 @@ typedef struct {
     uint8_t        ed_t, ed_id;                   /* the track and region (sr id) open; ed_id 0 = none */
     uint8_t        ed_mask;                       /* tracks the editor moved (bit t): handed back to
                                                    * prev_clip, the Session clip each was on, when it closes */
+    /* the song's own take (song_take): a combined Audio region played into
+     * one file. The song loops its span in place of aud, which comes back at
+     * the stop (tk_aud..); runtime only */
+    uint8_t        tk, tk_aud;
+    uint8_t        bake_ok, bake_seq;             /* song_au_bake's answer (song_comps): 0 refused, 1 loading,
+                                                   * 2 in, 3 the file did not load (the parts kept) */
+    uint8_t        bk_on, bk_t, bk_c;             /* a bake waiting for its file (song_bake_land) */
+    uint16_t       bk_tps, bk_len;
+    uint32_t       bk_gen;
+    uint32_t       tk_a, tk_b;
     uint8_t        rec;                           /* Record on for mute / solo */
     uint8_t        ms_full;                       /* an event did not fit */
     uint16_t       ms_cur;                        /* the next event to play */

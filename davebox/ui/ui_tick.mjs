@@ -95,6 +95,7 @@ import { printTick } from './ui_print.mjs';
 import { resampleTick } from './ui_resample.mjs';
 import { auTick, auReadTrack, auForgetTrack, isSampledTrack, isAudioTrack, auRead, rmxMapPoll, rmxOrdersPoll } from './ui_audio.mjs';
 import { auConvertStart, auConvertTick, auConvertApply } from './ui_audio_convert.mjs';
+import { songBakeTick } from './ui_song_bake.mjs';
 import { auConvertToKit, auKitTick } from './ui_audio_kit.mjs';
 import { openAudioChooser, closeAudioChooser, audioChooserTick } from './ui_audio_chooser.mjs';
 import { closeAudioEditor, closeAudioPanel, auEditorFollowClip } from './ui_audio_editor.mjs';
@@ -2579,6 +2580,7 @@ export function _tickImpl() {
             else showMenuInfo('Stop playback', 'to change the', 'track type.');
         }
         auConvertTick();
+        songBakeTick();                  /* a Combine's Audio regions rendered (ui_song_bake) */
         if (S.pendingAuKit) {
             const _k = S.pendingAuKit;
             S.pendingAuKit = null;

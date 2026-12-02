@@ -48,6 +48,8 @@
 #define RS_ERR_SAMPLER   6   /* the host's sampler was busy when the take began */
 #define RS_ERR_ROUTE     7   /* the track plays no instrument (external MIDI / none), or a one-source take without the host for it */
 #define RS_ERR_MUTED     8   /* the track is muted, or soloed out */
+#define RS_ERR_SPAN      9   /* song_take: a span no clip can be exactly as long as */
+#define RS_ERR_LOADING  10   /* song_take: audio in the span has not loaded (it would render silence) */
 
 #define RS_SRC_WET  0        /* the mix (capture_start) */
 #define RS_SRC_DRY  1        /* one chain slot's own output (capture_start_src) */
@@ -147,6 +149,8 @@ static uint32_t rs_ticks_to_frames(const seq8_instance_t *inst, uint32_t ticks) 
                        + inst->tick_delta / 2) / inst->tick_delta);
 }
 
+static void song_take_end(seq8_instance_t *inst);   /* seq8_song.c */
+
 /* Transport stop (any path), at its START: a pending or running take is
  * cancelled. */
 static void resample_on_transport_stop(seq8_instance_t *inst) {
@@ -168,6 +172,7 @@ static void resample_on_transport_stop(seq8_instance_t *inst) {
  * resumes what you had rather than what the take launched. */
 static void resample_after_transport_stop(seq8_instance_t *inst) {
     int t;
+    song_take_end(inst);
     if (!inst->resample_restore) return;
     inst->resample_restore = 0;
     for (t = 0; t < NUM_TRACKS; t++) {
@@ -379,6 +384,7 @@ static int rs_offline_try(seq8_instance_t *inst, int bars, int tail, int src, in
 
 static void resample_clip_launch(seq8_instance_t *inst, const char *val, int offline_ok);
 static void export_take_launch(seq8_instance_t *inst, const char *val, int offline_ok);
+static void song_take_launch(seq8_instance_t *inst, const char *val, int offline_ok);   /* seq8_song.c */
 
 /* render_block: the host's take, as this take's progress and outcome. */
 static void rs_offline_poll(seq8_instance_t *inst) {
@@ -399,6 +405,7 @@ static void rs_offline_poll(seq8_instance_t *inst) {
     g_ext->offline_take_cancel();
     inst->resample_state = RS_IDLE;
     if (!strcmp(rs_off_key, "export_take")) export_take_launch(inst, rs_off_val, 0);
+    else if (!strcmp(rs_off_key, "song_take")) song_take_launch(inst, rs_off_val, 0);
     else resample_clip_launch(inst, rs_off_val, 0);
     if (inst->resample_state != RS_FAILED) inst->resample_rt_why = RS_RT_FAILED;
 }

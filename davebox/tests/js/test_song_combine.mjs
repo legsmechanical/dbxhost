@@ -60,6 +60,7 @@ const popup = () => S.actionPopupLines.join('|');
 
 for (let t = 0; t < 8; t++) for (let rw = 0; rw < 3; rw++) { S.clipNonEmpty[t][rw] = true; S.clipLength[t][rw] = 16; }
 rig.dsp.song_pos = '0 0 0';
+rig.dsp.song_comps = '0 0|';                         /* no composite: nothing to render after a Combine (test_song_bake) */
 regions([]); digest(0);
 S.sessionView = false; tick(2);
 chord();
