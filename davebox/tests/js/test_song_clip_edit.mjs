@@ -405,7 +405,12 @@ step('⭐⭐ a track with no clip in the region takes one from a side button; a 
     S.activeTrack = 4; tick(8); take();            /* T5: no copy in U2 */
     side(1);
     assert(promptLines() === 'IT TAKES A COPY|PRESS AGAIN TO SWITCH', 'unique, no copy: ' + promptLines());
-    tap(BACK); S.activeTrack = 0; tick(8);
+    tap(BACK);
+    S.trackPadMode[4] = 3; S.clipNonEmpty[4][1] = false; S.actionPopupLines = [];   /* an Audio track, an empty clip: Record could not fill its copy */
+    side(1);
+    assert(!S.songDlg && popup() === 'CLIP B IS EMPTY|AUDIO INTO A COPY' && !keys().length, 'Audio, empty, unique: ' + popup());
+    S.trackPadMode[4] = 0; S.clipNonEmpty[4][1] = true;
+    S.activeTrack = 0; tick(8);
     home();
 });
 

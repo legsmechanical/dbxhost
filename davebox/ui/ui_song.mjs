@@ -1459,7 +1459,12 @@ export function songClipEdAssign(row) {
     if (!w) { showActionPopup('REGION CHANGED'); return true; }
     const uq = isUnique(w);
     if (!uq && trackHas(w, t) && w.slot[t] === row) return true;   /* (the clip it has: nothing to do) */
-    /* an empty clip too: the region's length is fixed, so it is one to fill here */
+    /* an empty clip too: the region's length is fixed, so it is one to fill here —
+     * but not an Audio track's copy, which Record does not fill (songOnRec) */
+    if (uq && S.trackPadMode[t] === 3 && !trackClipHasContent(t, row)) {
+        showActionPopup('CLIP ' + clipLetter(row) + ' IS EMPTY', 'AUDIO INTO A COPY');
+        return true;
+    }
     S.songDlg = { kind: 'assign', inEd: true, t, row, id: e.id, uq, copy: uq && trackHas(w, t) };
     invalidateLEDCache();
     forceRedraw();
