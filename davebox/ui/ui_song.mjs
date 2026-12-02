@@ -1227,6 +1227,9 @@ function holdTick() {
 
 function dlgCC(d1, d2) {
     if (passesDialog(d1)) return false;
+    /* over the editor Loop is Track View's: its release must reach it, or
+     * Loop stays held under the prompt (and after it) */
+    if (S.songClipEd && d1 === MoveLoop && d2 === 0) return false;
     if (dialogLoop(d1, d2)) return true;
     const g = S.songDlg;
     if (g.kind === 'assign') return assignCC(g, d1, d2);
@@ -1380,6 +1383,8 @@ function clipEdPoll() {
     if (!e) return;
     /* the view moved to Session (Note/Session, as everywhere): it is over */
     if (S.sessionView && !S.sessionViewMomentary) { songClipEdExit(false); return; }   /* (a held peek is not a move) */
+    /* a held Session peek drops the switch prompt: its buttons launch scenes there */
+    if (S.sessionView && S.songDlg && S.songDlg.kind === 'assign') { S.songDlg = null; invalidateLEDCache(); forceRedraw(); }
     if (S.songDlg) return;                 /* (the linked prompt answers first) */
     if (S.activeTrack !== e.t) {
         const prev = e.t, t = S.activeTrack;
@@ -1471,11 +1476,18 @@ function assignCC(g, d1, d2) {
         return true;
     }
     if (d1 >= 40 && d1 <= 43 && d2 > 0) {
-        const row = S.sceneRow + (3 - (d1 - 40));
         S.songDlg = null;
         invalidateLEDCache();
         forceRedraw();
-        if (S.shiftHeld || S.deleteHeld || S.copyHeld || S.captureHeld) return true;   /* (a modified press is not an answer: it cancels) */
+        if (S.sessionView) return true;          /* (a held peek: these are scene buttons there) */
+        /* a press with a modifier held is not an answer: it cancels */
+        if (S.deleteHeld || S.copyHeld || S.captureHeld || S.muteHeld || S.loopHeld) return true;
+        if (S.shiftHeld && (d1 === 40 || d1 === 43)) {   /* Shift + top or bottom: the rows scroll, as in Track View */
+            const nr = d1 === 43 ? S.sceneRow - 1 : S.sceneRow + 1;
+            if (nr >= 0 && nr <= SESSION_ROWS - 4) S.sceneRow = nr;
+            return true;
+        }
+        const row = S.sceneRow + (3 - (d1 - 40));
         if (row === g.row) assignDo(g);
         else songClipEdAssign(row);
     }
@@ -1515,7 +1527,7 @@ function drawAssignDialog(g) {
 /* The side button the prompt is about blinks. */
 export function songAssignRow() {
     const g = S.songDlg;
-    return S.songClipEd && g && g.kind === 'assign' ? g.row : -1;
+    return S.songClipEd && !S.sessionView && g && g.kind === 'assign' ? g.row : -1;
 }
 
 /* ---- input ---------------------------------------------------------------- */
