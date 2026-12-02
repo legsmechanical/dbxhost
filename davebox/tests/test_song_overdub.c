@@ -189,8 +189,28 @@ int main(void) {
     hx_set_param(h, "transport", "stop");
     song_flush(h);
 
+    /* ---- an Audio track: its input take goes into Session clips, so not into
+     *      the region's own copy (R2), but into a linked one (R1) ---- */
+    {
+        const uint8_t keep = I->tracks[1].pad_mode;
+        I->tracks[1].pad_mode = PAD_MODE_AUDIO;        /* (the guard reads only the type) */
+        edit(h, 1, id2);
+        hx_set_param(h, "song_aud", "16 32");
+        hx_set_param(h, "record_count_in", "1");
+        HX_ASSERT(I->count_in_ticks == 0, "an Audio track counted in to record into a region's copy");
+        edit(h, 1, id1);
+        hx_set_param(h, "song_aud", "0 16");
+        hx_set_param(h, "record_count_in", "1");
+        HX_ASSERT(I->count_in_ticks > 0, "an Audio track on a linked clip (Edit linked clip) was refused");
+        hx_set_param(h, "record_count_in_cancel", "1");
+        I->tracks[1].pad_mode = keep;
+        edit(h, 1, 0);
+        hx_set_param(h, "song_aud", "-1");
+    }
+
     /* ---- a track with no clip in the region: no count-in ---- */
     edit(h, 3, id2);                                   /* (track 3 has nothing in R2) */
+    hx_set_param(h, "song_aud", "16 32");
     HX_ASSERT(I->song.ed_t == 3, "setup");
     hx_set_param(h, "record_count_in", "3");
     HX_ASSERT(I->count_in_ticks == 0, "a track with no clip in the region counted in");
