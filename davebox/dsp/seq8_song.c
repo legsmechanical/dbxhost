@@ -1838,7 +1838,9 @@ static void song_tick(seq8_instance_t *inst) {
 
 /* Play from step `from`. Playing already: back to bar 1 of the clock, so bars
  * stay on the master grid. */
-static void song_play(seq8_instance_t *inst, uint32_t from) {
+/* The song's own start at `from`, the transport left as it is (song_play
+ * starts or restarts it; a count-in that has just started it calls this). */
+static void song_start_at(seq8_instance_t *inst, uint32_t from) {
     song_t *s = &inst->song;
     s->run = SONG_RUNNING;
     s->from = from;
@@ -1856,6 +1858,9 @@ static void song_play(seq8_instance_t *inst, uint32_t from) {
         if (inst->tracks[t].active_clip < NUM_CLIPS && !((s->lnk_on >> t) & 1u) && !((s->ed_mask >> t) & 1u))
             s->prev_clip[t] = inst->tracks[t].active_clip;     /* (one the editor moved keeps where it came from) */
     }
+}
+static void song_play(seq8_instance_t *inst, uint32_t from) {
+    song_start_at(inst, from);
     if (!inst->playing)
         for (int t = 0; t < NUM_TRACKS; t++) {
             inst->tracks[t].queued_clip = -1;
@@ -1864,6 +1869,15 @@ static void song_play(seq8_instance_t *inst, uint32_t from) {
     if (inst->playing) transport_restart(inst);
     else if (inst->clock_follow_on) follow_request_start(inst, 1);
     else ext_transport_start(inst);
+}
+
+/* A count-in has just started the transport: with the region clip editor open
+ * (its loop set), the song starts its region now, so the take records into
+ * the region's clip while the region loops — never past it (Overdub, Josh
+ * 2026-12-01: only inside a region). */
+static void song_count_in_done(seq8_instance_t *inst) {
+    song_t *s = &inst->song;
+    if (s->ed_id && s->aud && s->run == SONG_OFF) song_start_at(inst, s->aud_a);
 }
 
 /* Record armed while the song plays: the take goes into whatever the track
@@ -1882,6 +1896,9 @@ static int song_rec_arm(seq8_instance_t *inst, int t) {
                                      : (((s->lnk_on >> t) & 1u) && inst->tracks[t].active_clip < NUM_CLIPS
                                         && s->cur[t] != SONG_RG_NONE) || (i >= 0 && SONG_RG_LINKED(&s->rg[t][i]));
         if (!on_link) return 1;
+        /* the region clip editor on this track, opened on its linked clip
+         * (Edit linked clip: the Session clip, every region with it) */
+        if (s->ed_id && s->aud && s->ed_t == t) return 1;
     }
     s->rec_err = SONG_JOB_LINKED;
     s->rec_seq++;

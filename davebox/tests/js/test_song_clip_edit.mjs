@@ -6,7 +6,8 @@
  * told (song_aud = the region, song_edit = track + region), the track's clip
  * read back while stopped; Play plays the region from its start (a plain Play
  * while playing is the ordinary Stop); opened while playing it jumps there;
- * another track opens its own clip in the region; Rec says no; Back returns
+ * another track opens its own clip in the region; Rec overdubs there (stopped:
+ * the count-in; playing: a punch-in) while the song screen still says no; Back returns
  * to the song screen (the engine let go, a playing song stopped);
  * Shift + Note/Session returns too, keeping the clip world's view;
  * Note/Session goes to Session View and closes it. */
@@ -127,14 +128,31 @@ step('⭐ a held Note/Session (the Session peek) does not end the editor', () =>
     take();
 });
 
-step('⭐⭐ another track: its clip in the same region; one with no clip there says so; Rec says no', () => {
+step('⭐⭐ another track: its clip in the same region; one with no clip there says so', () => {
     S.activeTrack = 2; tick(8);
     assert(keys().includes('song_edit=2 1'), 'the track change did not open its clip');
     S.activeTrack = 5; tick(8);
     assert(!keys().some((x) => /^song_edit/.test(x)) && popup() === 'T6 HAS NO CLIP|IN S1', 'a track with no clip: ' + popup());
     S.activeTrack = 0; tick(8); take();
+});
+
+step('⭐⭐ Overdub: Rec in the editor — stopped, the count-in for the editor\'s track (the engine starts the region); Rec again cancels it; playing, a punch-in', () => {
+    S.actionPopupLines = [];
+    rig.writes.length = 0;
     tap(REC);
-    assert(popup() === 'RECORD|NOT IN THE EDITOR' && !S.recordArmed, 'Rec: ' + popup());
+    let ws = rig.writes.map(([a, b]) => a + '=' + b);
+    assert(S.recordArmed && S.recordCountingIn && ws.includes('record_count_in=0'), 'stopped: no count-in: ' + JSON.stringify(ws) + ' ' + popup());
+    assert(popup() !== 'RECORD|NOT IN SONG MODE', 'the song screen\'s refusal in the editor');
+    tap(REC);                                       /* Rec again during the count-in: cancelled */
+    assert(!S.recordArmed, 'the count-in was not cancelled');
+    S.playing = true; tick();
+    rig.writes.length = 0;
+    tap(REC);
+    ws = rig.writes.map(([a, b]) => a + '=' + b);
+    assert(S.recordArmed && ws.includes('t0_recording=1'), 'playing: no punch-in: ' + JSON.stringify(ws));
+    /* (a stop disarms through the transport poll, which this rig does not feed) */
+    S.recordArmed = false; S.recordArmedTrack = -1; S.playing = false; tick(4);
+    take();
 });
 
 step('⭐⭐ Back: the song screen again, the engine let go', () => {

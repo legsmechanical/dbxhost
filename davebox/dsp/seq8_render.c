@@ -1392,6 +1392,7 @@ static void render_block_body(void *instance, int16_t *out_lr, int frames) {
                 }
                 inst->playing = 1;
                 PA_LANE_CLOCK_RESET_ALL(inst);
+                song_count_in_done(inst);   /* the region clip editor: its region, looping */
                 if (inst->count_in_merge) {
                     /* Live Merge count-in: do NOT arm recording. The will_relaunch
                      * clips launched in the loop above are now playing; merge_state

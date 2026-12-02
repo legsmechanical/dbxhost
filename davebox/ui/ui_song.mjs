@@ -1241,7 +1241,8 @@ export function drawSongScreen() {
  * in place of the song loop, which is kept); started while the song plays it
  * jumps there. Another track: its clip in the same region. Back (Track View
  * with nothing open over it), or Shift + Note/Session, returns to the song
- * screen, stopped; Note/Session goes to Session View as everywhere. The
+ * screen, stopped; Note/Session goes to Session View as everywhere. Record
+ * there overdubs (Track View's own: count-in or punch-in). The
  * engine keeps the track on that clip while the editor is open (song_edit),
  * also after a stop, when the song otherwise hands it back. */
 const EDIT_SYNC_POLLS = 8;               /* polls the UI reads the track's clip after a change */
@@ -1491,11 +1492,14 @@ export function songBackChord() {
     return true;
 }
 
-/* Record in Song mode: not a song gesture in this version, and never the
- * clip world's (a linked region is never recorded into). */
+/* Record on the song screen: no (Overdub is the region clip editor's — Josh,
+ * 2026-12-01: "edit mode only"), and never the clip world's. */
 export function songOnRec() {
-    /* the region clip editor: recording into a region comes with Overdub */
-    if (S.songClipEd && !S.sessionView && !S.shiftHeld) { showActionPopup('RECORD', 'NOT IN THE EDITOR'); return true; }
+    /* the region clip editor: Overdub (Josh, 2026-12-01: only inside a region,
+     * so only here) — Track View's own Record. Stopped, its count-in starts the
+     * song on the region, looping; playing, it punches in. The take goes into
+     * the clip the editor opened (a linked one only after Edit linked clip). */
+    if (S.songClipEd && !S.sessionView) return false;
     if (!songLive() || songModalUp() || !songAtRest() || S.shiftHeld) return false;
     showActionPopup('RECORD', 'NOT IN SONG MODE');
     return true;
