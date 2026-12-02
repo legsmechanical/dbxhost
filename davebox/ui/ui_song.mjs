@@ -132,7 +132,7 @@ export function parseSongRegions(txt) {
 
 /* One poll: `get` answers a key. A failed read keeps the mirror and retries. */
 export function songPoll(get) {
-    if (!songLive()) return;
+    if (!songLive()) { if (S.songClipEd) songPollJobs(get); return; }
     holdTick();
     readPosition(get);
     const d = get('song_digest');
@@ -156,6 +156,19 @@ export function songPoll(get) {
     S.screenDirty = true;
     invalidateLEDCache();
     forceRedraw();
+}
+
+/* The region clip editor's own edit (a side button: songClipEdAssign) waits
+ * for its answer as the song screen's do; nothing else of the song is read
+ * there. */
+function songPollJobs(get) {
+    const d = get('song_digest');
+    if (!d) return;
+    const bar = String(d).indexOf('|');
+    if (bar < 0) return;
+    const h = String(d).slice(0, bar).split(' ').map((x) => parseInt(x, 10));
+    if (h.length !== 9 || h.some((x) => !(x >= 0))) return;
+    readJobs(h[6], h[7], h[8]);
 }
 
 /* Every link answers at once: job_seq moves by one, job_err says how. Links
@@ -1420,6 +1433,42 @@ function clipEdPage() {
     e.page = false;
     const t = e.t, c = S.trackActiveClip[t];
     S.trackCurrentPage[t] = Math.floor((S.clipLoopStart[t][c] | 0) / 16);
+}
+/* A side button in the editor (Josh, 2026-12-02: "Reassign the clip"): the
+ * track's clip in this region becomes Session clip `row` — the song screen's
+ * held step + pad, from inside the region. A linked region links it; a unique
+ * one takes a copy of its own, in place of the copy it had (song_link). The
+ * editor then edits what the region now plays; it is the clip asked for, so
+ * a linked one is not asked about again. Returns true when it took the press. */
+export function songClipEdAssign(row) {
+    const e = S.songClipEd;
+    if (!e || S.sessionView) return false;
+    if (S.songDlg || editPending()) return true;   /* (the prompt first; one edit at a time) */
+    const t = e.t, w = S.song.sr.find((x) => x.id === e.id);
+    if (!w) { showActionPopup('CAN NOT ASSIGN', 'REGION CHANGED'); return true; }
+    const L = clipLetter(row);
+    if (!trackClipHasContent(t, row)) { showActionPopup('CAN NOT ASSIGN', 'CLIP ' + L + ' IS EMPTY'); return true; }
+    const uq = isUnique(w);
+    if (!uq && trackHas(w, t) && w.slot[t] === row) { showActionPopup('T' + (t + 1) + ' PLAYS ' + L, 'IN ' + e.name); return true; }
+    const id = e.id;
+    const then = () => {
+        const v = S.song.sr.find((x) => x.id === id);
+        if (v) { v.tracks |= 1 << t; v.slot[t] = uq ? -1 : row; }
+        S.song.rev = -1;                         /* (read the song again) */
+        const d = S.songClipEd;
+        if (!d || d.id !== id || d.t !== t) return;   /* (left it, or another track, meanwhile) */
+        if (d.ok.indexOf(t) < 0) d.ok.push(t);
+        clipEdOpenTrack(d, t);
+        d.sync = EDIT_SYNC_POLLS;
+        invalidateLEDCache();
+        forceRedraw();
+    };
+    linkWrite('song_link', e.start + ' ' + t + ' ' + row,
+              { edit: 'CAN NOT ASSIGN', then,
+                lock: lockOf('ASSIGNING', 'T' + (t + 1) + ': CLIP ' + L, 'CAN NOT ASSIGN',
+                             (uq ? 'COPIED INTO ' : 'LINKED IN ') + e.name) });
+    lockCard();
+    return true;
 }
 
 /* ---- input ---------------------------------------------------------------- */

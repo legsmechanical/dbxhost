@@ -23,7 +23,7 @@ the section into a versioned heading at release time.
   one you choose from the region's menu). Hold a region's step to open its menu (Edit region clip,
   Split here, Insert..., Delete, Make unique, Color), or hold it and tap a later step to change its
   length. Edit region clip opens the selected track's clip in that region in Track View (asking
-  first when it is a linked Session clip), and [Play] there loops the region. [Record] there
+  first when it is a linked Session clip), and [Play] there loops the region; its track buttons put a different Session clip into the region for that track. [Record] there
   overdubs the clip while the region loops (a count-in from stopped, a punch-in while playing);
   a take never runs past the region, and combining regions first lets you record across them. Make
   unique gives every track in a region its own copy, written out as it plays (you hear no

@@ -291,6 +291,57 @@ step('⭐ Shift + Note/Session in the editor: back to the song, the clip world\'
     reset();
 });
 
+/* a side button in Track View is Session row S.sceneRow + (3 - idx), CC 40 + idx */
+const side = (row) => { S.sceneRow = 0; tap(40 + 3 - row); };
+
+step('⭐⭐ a side button in the editor reassigns the region\'s clip: linked, the link (no Session launch), then the editor on it', () => {
+    menu(1); click(); stepUp(1); click(); take();   /* S1, T1 linked to A */
+    S.actionPopupLines = [];
+    defer = true;
+    side(1);                                        /* clip B */
+    let k = keys();
+    assert(k.includes('song_link=0 0 1') && !k.some((x) => /launch_clip/.test(x)), 'not the link: ' + JSON.stringify(k));
+    assert(!k.some((x) => /^song_edit/.test(x)), 'the editor moved before the link was in');
+    side(2);                                        /* one edit at a time: the input waits */
+    assert(!keys().length, 'a second press while assigning wrote');
+    defer = false; answer(); tick(8);
+    k = keys();
+    assert(k.includes('song_edit=0 1'), 'the editor was not put on the new clip: ' + JSON.stringify(k));
+    assert(popup() === 'T1: CLIP B|LINKED IN S1', popup());
+    assert(S.song.sr[0].slot[0] === 1 && S.songClipEd.ok.includes(0), 'the mirror: ' + S.song.sr[0].slot);
+    S.actionPopupLines = [];
+    side(1);
+    assert(!keys().length && popup() === 'T1 PLAYS B|IN S1', 'the clip it has: ' + popup());
+    S.clipNonEmpty[0][3] = false; S.sceneRow = 0;
+    side(3);
+    assert(!keys().length && popup() === 'CAN NOT ASSIGN|CLIP D IS EMPTY', 'an empty clip: ' + popup());
+    refuse.push(1);
+    side(2); tick(8);
+    k = keys();
+    assert(popup() === 'CAN NOT ASSIGN|SONG FULL' && !k.some((x) => /^song_edit/.test(x)), 'a refusal: ' + popup() + ' ' + JSON.stringify(k));
+    home();
+});
+
+step('⭐⭐ a track with no clip in the region takes one from a side button; a unique region takes a copy', () => {
+    S.activeTrack = 5; tick();
+    menu(1); click(); stepUp(1);
+    assert(!S.songClipEd, 'setup: T6 has no clip in S1');
+    S.activeTrack = 0; tick();
+    menu(1); click(); stepUp(1); click(); take();
+    S.activeTrack = 5; tick(8); take(); S.actionPopupLines = [];
+    side(0); tick(8);
+    let k = keys();
+    assert(k.includes('song_link=0 5 0') && k.includes('song_edit=5 1') && (S.song.sr[0].tracks >> 5) & 1, 'T6: ' + JSON.stringify(k));
+    S.activeTrack = 0; tick(8);
+    home();
+    menu(4); click(); stepUp(4); take(); S.actionPopupLines = [];   /* U2, T1's own copy */
+    side(2); tick(8);
+    k = keys();
+    assert(k.includes('song_link=64 0 2') && k.includes('song_edit=0 2'), 'unique: ' + JSON.stringify(k));
+    assert(popup() === 'T1: CLIP C|COPIED INTO U2' && S.song.sr[1].slot[0] === -1, 'unique: ' + popup());
+    home();
+});
+
 finish('test_song_clip_edit');
 }
 main();

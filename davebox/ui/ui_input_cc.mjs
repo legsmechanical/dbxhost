@@ -7,7 +7,7 @@
  */
 
 import { songEnter, songReturn, songLeave, songOnCC, songOnPlay, songOnRec, songModalUp, songCloseOpen, songBackChord, songOwnsClick,
-         songClipEdPlay, songClipEdExit, songClipEdUp } from './ui_song.mjs';
+         songClipEdPlay, songClipEdExit, songClipEdUp, songClipEdAssign } from './ui_song.mjs';
 import { inputBankKnob, inputBankReset } from './ui_audio_input.mjs';
 import { auRecPress } from './ui_audio_rec.mjs';
 import {
@@ -4296,6 +4296,8 @@ function _onCC_side(d1, d2) {
              * global launch_quant. Plain press honors launch_quant as before. */
             const _scKey = S.shiftHeld ? 'launch_scene_quant' : 'launch_scene';
             S.pendingDefaultSetParams.push({ key: _scKey, val: String(clipIdx) });
+        } else if (songClipEdAssign(clipIdx)) {
+            /* the region clip editor: the region's clip for this track (ui_song) */
         } else {
             const t            = S.activeTrack;
             const isActiveClip = S.trackActiveClip[t] === clipIdx;
