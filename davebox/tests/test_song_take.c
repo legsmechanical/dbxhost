@@ -384,6 +384,26 @@ int main(void) {
     }
     printf("  ok   — baked: one clip, the span's exact length at the take's tempo, the parts' rows gone, saved\n");
 
+    /* ---- a span no clip can be exactly as long as (257 steps): refused
+     * before anything renders ---- */
+    {
+        song_note(h, 7, 2, 0, 40);
+        key(h, "song_link", "%d %d %d", 300, 7, 2); hx_set_param(h, "song_link_done", "");
+        HX_ASSERT(song_length(&I->song) > 257, "setup: a song past 257 steps");
+        snprintf(v, sizeof v, "4 0 257 |%s/x.wav", g_root);
+        hx_set_param(h, "song_take", v);
+        HX_ASSERT(I->resample_state == RS_FAILED && I->resample_err == RS_ERR_SPAN && !I->playing,
+                  "a span no clip holds was rendered");
+        hx_set_param(h, "resample_clear", "1");
+        snprintf(v, sizeof v, "4 0 260 |%s/x.wav", g_root);
+        hx_set_param(h, "song_take", v);
+        HX_ASSERT(I->resample_state == RS_ARMED, "control: a 260-step span (a clip at 1/8) is taken");
+        hx_set_param(h, "transport", "stop");
+        hx_render(h, 4);
+        hx_set_param(h, "resample_clear", "1");
+    }
+    printf("  ok   — a span no clip holds exactly is refused before it renders\n");
+
     hx_destroy(h);                                  /* (hx_create_raw hands out one hx_t: the copy is made after) */
 
     /* ---- the copy itself: it plays the composite (both parts, silence
