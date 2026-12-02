@@ -361,6 +361,12 @@ const LINK_ANSWER_MS = 1500;
 /* A unique edit answers once its copies are built: waited for while the
  * engine still has jobs queued, up to this. */
 const LINK_JOBS_MS = 10000;
+/* A locking job (Combine, Flatten Song, Make unique) builds every copy it
+ * makes before it answers: a whole song with many regions and drum lanes
+ * measured 14 s (review, 2026-12-02). Waited for while the engine still
+ * works, up to this — giving up early would let input in while the engine
+ * goes on and swaps the song later, unannounced. */
+const LINK_LOCK_MS = 60000;
 function linkWrite(key, val, flight) {
     S.songEditMs = nowMs();
     linkQ.push({ key, val: String(val), flight: flight || null });
@@ -369,7 +375,8 @@ function linkWrite(key, val, flight) {
 export function songFlush() {
     if (linkInFlight) {
         const age = nowMs() - linkInFlight.ms;
-        if (age < LINK_ANSWER_MS || (S.song.jobs > 0 && age < LINK_JOBS_MS)) {
+        const cap = linkInFlight.lock ? LINK_LOCK_MS : LINK_JOBS_MS;
+        if (age < LINK_ANSWER_MS || (S.song.jobs > 0 && age < cap)) {
             if (linkInFlight.lock) lockCard();
             return;
         }
@@ -1759,7 +1766,10 @@ function menuCC(d1, d2) {
         if (row === 'follow') { S.songFollow = S.songFollow === false; S.screenDirty = true; return true; }
         S.songMenu = false;
         if (row === 'flatten') {
+            const sr = S.song.sr;
             if (S.playing) { showActionPopup('CAN NOT FLATTEN', 'TRANSPORT RUNNING'); S.screenDirty = true; return true; }
+            if (!sr.length) { showActionPopup('FLATTEN SONG', 'THE SONG IS EMPTY'); S.screenDirty = true; return true; }
+            if (sr.length === 1 && isUnique(sr[0])) { showActionPopup('FLATTEN SONG', 'ALREADY ONE REGION'); S.screenDirty = true; return true; }
             S.songConfirm = { kind: 'flatten', sel: 1, title: 'FLATTEN SONG',
                               lines: ['Join every region into one.', 'Scenes and clips stay.'] };
         } else

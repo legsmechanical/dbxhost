@@ -2764,7 +2764,7 @@ A region from one Session row is named after it (S1 for row 1); a region whose c
 [Shift] + jog click opens it.
 
 - **Follow** turns page following on or off.
-- **Flatten Song** joins the whole song, from its first region to its last, into one unique region, after a confirm. It works as Combine does (play effects kept live, a track baked only where its regions' settings differ; empty bars between regions stay silent) and needs the transport stopped; while it runs the screen says FLATTENING. A song of one linked region is made unique. Your scenes and Session clips stay.
+- **Flatten Song** joins the whole song, from its first region to its last, into one unique region, after a confirm. It works as Combine does (play effects kept live, a track baked only where its regions' settings differ; empty bars between regions stay silent) and needs the transport stopped; while it runs the screen says FLATTENING. A song of one linked region is made unique. Combine's limits apply to the whole song: an Audio track can hold up to 16 regions' audio, and a drum track up to 32 different drum notes across everything it plays; past them the screen says why and nothing changes. Your scenes and Session clips stay.
 - **Clear Song** removes every region after a confirm. Your scenes and clips stay.
 
 ---

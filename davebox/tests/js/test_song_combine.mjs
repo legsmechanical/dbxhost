@@ -19,7 +19,7 @@ const { S, song, cc, note, tick, chord, frame, list, stepDown, stepUp, take } = 
 let rev = 1, seq = 1;
 const digest = (lenSteps, o) => {
     o = o || {};
-    rig.dsp.song_digest = [rev, lenSteps, 0, 0, 0, 0, 0, o.err || 0, seq].join(' ') + '|';
+    rig.dsp.song_digest = [rev, lenSteps, 0, 0, 0, 0, o.jobs || 0, o.err || 0, seq].join(' ') + '|';
 };
 const ANSWERED = /^song_(link|link_row|len|clr|ins|rm|unique|split|paste|color|combine)$/;
 const refuse = [], waiting = [];
@@ -329,6 +329,19 @@ step('⭐⭐ a refused Combine: the card goes, the reason said, input back', () 
     reset();
 });
 
+step('⭐⭐ a long Combine (a whole-song Flatten measured 14 s): waited for while the engine still works, past the 10 s an edit waits', () => {
+    startHeld();
+    stepUp(4); stepUp(0);
+    digest(96, { jobs: 1 });                              /* the engine still building its copies */
+    const t0 = S.clockMs;
+    while (S.clockMs - t0 < 20000) tick(50);
+    assert(song.songJobLocked(), 'gave up on a Combine the engine was still building, after ' + (S.clockMs - t0) + ' ms');
+    holdCombine = false; answer(); tick(8);
+    assert(!song.songJobLocked() && popup().startsWith('COMBINED'), 'the answer after 20 s was not taken: ' + popup());
+    settle();
+    reset();
+});
+
 step('⭐⭐ an abandoned Combine (never answered): the card goes, said, input back', () => {
     startHeld();
     stepUp(4); stepUp(0);
@@ -372,11 +385,11 @@ step('⭐ Flatten Song refuses while the transport runs, and on an empty or alre
     assert(!S.songConfirm && popup() === 'CAN NOT FLATTEN|TRANSPORT RUNNING', 'playing: ' + popup());
     S.playing = false; tick();
     reset([]);
-    songMenu(); jog(1); click(); jog(1); click();
-    assert(!keys().length && popup() === 'FLATTEN SONG|THE SONG IS EMPTY', 'empty: ' + popup());
+    songMenu(); jog(1); click();
+    assert(!S.songConfirm && !keys().length && popup() === 'FLATTEN SONG|THE SONG IS EMPTY', 'empty (said before the confirm): ' + popup());
     reset([[3, 0, 16, 1, 1, [N, N, N, N, N, N, N, N]]]);
-    songMenu(); jog(1); click(); jog(1); click();
-    assert(!keys().length && popup() === 'FLATTEN SONG|ALREADY ONE REGION', 'one unique: ' + popup());
+    songMenu(); jog(1); click();
+    assert(!S.songConfirm && !keys().length && popup() === 'FLATTEN SONG|ALREADY ONE REGION', 'one unique (said before the confirm): ' + popup());
     reset([[1, 0, 32, 0, 7, [0, 0, 0, N, N, N, N, N]]]);
     songMenu(); jog(1); click(); jog(1); click();
     assert(keys().includes('song_unique=0'), 'one linked region: not made unique');
