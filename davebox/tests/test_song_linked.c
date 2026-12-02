@@ -88,6 +88,18 @@ int main(void) {
         HX_ASSERT(s->rg_n[3] == 0 && s->job_err == SONG_JOB_EMPTY && s->job_seq != seq, "an empty slot was linked");
         link1(h, 100, 3, 0);
         HX_ASSERT(s->sr_n == 1, "an empty slot made a region");
+        /* the region clip editor's form: into a region that exists, an empty
+         * clip is linked (its length kept); still never a new region */
+        hx_set_param(h, "song_link", "100 3 0 1");
+        HX_ASSERT(s->sr_n == 1 && s->job_err == SONG_JOB_EMPTY, "the editor's form made a region from an empty slot");
+        hx_set_param(h, "song_link", "5 3 0 1");
+        HX_ASSERT(s->job_err == SONG_JOB_OK && s->sr_n == 1 && s->sr[0].len == 32, "the editor's form did not link the empty slot");
+        expect_link(I, 3, 0, 32, 0, id0, "an empty slot by the editor's form");
+        hx_set_param(h, "song_link", "5 3 0 0");
+        HX_ASSERT(s->job_err == SONG_JOB_EMPTY, "a 0 in the editor's field took the empty slot");
+        song_clear_range_track(I, 3, 0, 32);
+        s->sr[0].tracks &= (uint8_t)~(1u << 3); s->sr[0].lnk[3] = 0;
+        HX_ASSERT(s->rg_n[3] == 0, "control: track 3 out of the region again");
     }
 
     /* ---- a replacement keeps the region ---- */

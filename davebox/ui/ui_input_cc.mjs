@@ -2423,6 +2423,9 @@ function _onCC_buttons(d1, d2) {
             S.nsFlipped              = true;
             S.sessionView            = !S.sessionView;
             _switchViewCleanup();
+            /* the region clip editor: held or tapped, it leaves (Session View
+             * acts on the Session, not the region) — the release keeps the view */
+            if (songClipEdUp() && S.sessionView) { S.sessionViewMomentary = false; songClipEdExit(false); }
             invalidateLEDCache();
             S.screenDirty = true;
         } else if (d2 === 0) {

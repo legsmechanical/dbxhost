@@ -1381,10 +1381,8 @@ export function songClipEdPlay() {
 function clipEdPoll() {
     const e = S.songClipEd;
     if (!e) return;
-    /* the view moved to Session (Note/Session, as everywhere): it is over */
-    if (S.sessionView && !S.sessionViewMomentary) { songClipEdExit(false); return; }   /* (a held peek is not a move) */
-    /* a held Session peek drops the switch prompt: its buttons launch scenes there */
-    if (S.sessionView && S.songDlg && S.songDlg.kind === 'assign') { S.songDlg = null; invalidateLEDCache(); forceRedraw(); }
+    /* the view moved to Session (Note/Session, tapped or held): it is over */
+    if (S.sessionView) { songClipEdExit(false); return; }
     if (S.songDlg) return;                 /* (the linked prompt answers first) */
     if (S.activeTrack !== e.t) {
         const prev = e.t, t = S.activeTrack;
@@ -1459,10 +1457,9 @@ export function songClipEdAssign(row) {
     if (S.recordArmed || S.recordCountingIn) { showActionPopup('NOT WHILE RECORDING'); return true; }
     const t = e.t, w = S.song.sr.find((x) => x.id === e.id);
     if (!w) { showActionPopup('REGION CHANGED'); return true; }
-    const L = clipLetter(row);
-    if (!trackClipHasContent(t, row)) { showActionPopup('CLIP ' + L + ' IS EMPTY'); return true; }
     const uq = isUnique(w);
-    if (!uq && trackHas(w, t) && w.slot[t] === row) { showActionPopup('TRACK ' + (t + 1), 'IS ON CLIP ' + L); return true; }
+    if (!uq && trackHas(w, t) && w.slot[t] === row) return true;   /* (the clip it has: nothing to do) */
+    /* an empty clip too: the region's length is fixed, so it is one to fill here */
     S.songDlg = { kind: 'assign', inEd: true, t, row, id: e.id, uq, copy: uq && trackHas(w, t) };
     invalidateLEDCache();
     forceRedraw();
@@ -1479,7 +1476,7 @@ function assignCC(g, d1, d2) {
         S.songDlg = null;
         invalidateLEDCache();
         forceRedraw();
-        if (S.sessionView) return true;          /* (a held peek: these are scene buttons there) */
+        if (S.sessionView) return true;          /* (Session View: these are scene buttons there) */
         /* a press with a modifier held is not an answer: it cancels */
         if (S.deleteHeld || S.copyHeld || S.captureHeld || S.muteHeld || S.loopHeld) return true;
         if (S.shiftHeld && (d1 === 40 || d1 === 43)) {   /* Shift + top or bottom: the rows scroll, as in Track View */
@@ -1514,7 +1511,7 @@ function assignDo(g) {
      * count it last saw may be old, and a move it missed would pass for this
      * edit's answer — read afresh first (songFlush waits for it) */
     S.song.jseq = -1;
-    linkWrite('song_link', e.start + ' ' + t + ' ' + row,
+    linkWrite('song_link', e.start + ' ' + t + ' ' + row + ' 1',      /* (1: an empty clip is linked too) */
               { edit: 'NOT SWITCHED', then,
                 lock: lockOf('SWITCHING', 'TRACK ' + (t + 1) + ' -> CLIP ' + L, 'NOT SWITCHED', 'IN REGION ' + e.name) });
     lockCard();

@@ -2375,6 +2375,10 @@ static void song_pa_parse(seq8_instance_t *inst, const char *buf) {
  *                                region covering step `start`, replacing what
  *                                track t had there; with no region at that
  *                                step, a new one starts there.
+ *                  "start t c 1" the same, and an empty clip c is linked too
+ *                                when the region exists (the region clip
+ *                                editor: its length is fixed, so an empty
+ *                                clip is one to fill there).
  *   song_link_row  "start row"   every track's clip in Session row `row` (a
  *                                scene) the same way; tracks with an empty
  *                                slot are left as they are.
@@ -2387,7 +2391,8 @@ static void song_pa_parse(seq8_instance_t *inst, const char *buf) {
  * new — until song_link_done or any other song edit. After that its length is
  * fixed: later clip-length edits never move it. A region never overlaps the
  * next one: it is clamped to the next region's start. An empty Session slot
- * adds nothing (refused SONG_JOB_EMPTY, nothing changed). A full table or a
+ * adds nothing (refused SONG_JOB_EMPTY, nothing changed) — except by
+ * "start t c 1" into a region that exists. A full table or a
  * track with no room left refuses SONG_JOB_FULL, nothing changed. A link is
  * written straight into the per-track store: no copy, no hidden row, no job.
  * Answered at once through job_err / job_seq, as a finished job is. */
@@ -4085,9 +4090,12 @@ static int song_set_param_in(seq8_instance_t *inst, const char *key, const char 
     if (!strcmp(key, "song_clear")) { song_clear_all(inst); return 1; }
     if (!strcmp(key, "song_link")) {
         int slot[SONG_TRACKS] = {0};
-        song_nums(val, a, 3);
+        song_nums(val, a, 4);
         if (a[0] < 0 || a[1] < 0 || a[1] >= NUM_TRACKS || a[2] < 0 || a[2] >= NUM_CLIPS) return 1;
-        if (!song_slot_has_content(inst, a[1], a[2])) { song_refuse(s, SONG_JOB_EMPTY); return 1; }
+        if (!song_slot_has_content(inst, a[1], a[2]) && !(a[3] == 1 && song_sr_at(s, (uint32_t)a[0]) >= 0)) {
+            song_refuse(s, SONG_JOB_EMPTY);
+            return 1;
+        }
         {   /* another region than the one being made: that gesture is over */
             const int k = song_sr_at(s, (uint32_t)a[0]);
             if (k < 0 || s->sr[k].id != s->sr_fresh) s->sr_fresh = 0;

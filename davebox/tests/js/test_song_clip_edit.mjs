@@ -121,11 +121,17 @@ step('⭐⭐ Shift + Play or Loop + Play while it plays: the region from its sta
     take();
 });
 
-step('⭐ a held Note/Session (the Session peek) does not end the editor', () => {
-    S.sessionView = true; S.sessionViewMomentary = true; tick(8);
-    assert(S.songClipEd, 'the peek ended the editor');
-    S.sessionView = false; S.sessionViewMomentary = false; tick(2);
+step('⭐⭐ a held Note/Session ends the editor as a tap does: Session View, kept after the release', () => {
     take();
+    cc(NOTE_SESSION, 127); tick(60);                /* held past the tap time */
+    assert(S.sessionView && !S.songClipEd && keys().includes('song_aud=-1'), 'the hold did not end the editor');
+    cc(NOTE_SESSION, 0); tick(4);
+    assert(S.sessionView && !S.songClipEd, 'the release went back to Track View (or reopened the editor)');
+    S.sessionView = false; tick(2);
+    chord();
+    reset();
+    menu(1); click(); stepUp(1); click(); tick(8); take();   /* the editor again, for what follows */
+    assert(S.songClipEd && S.songClipEd.t === 0, 'setup: the editor did not reopen');
 });
 
 step('⭐⭐ another track: a linked clip asks first (Edit linked clip, or Back to the track before); one with no clip there says so', () => {
@@ -319,7 +325,7 @@ step('⭐⭐ a side button in the editor asks first: what the switch means, noth
     home();
 });
 
-step('⭐⭐ under the prompt: a Loop held across it is let go; a Session peek drops it; Mute + the button cancels; Shift + top or bottom scrolls; the button already on asks nothing', () => {
+step('⭐⭐ under the prompt: a Loop held across it is let go; Mute + the button cancels; Shift + top or bottom scrolls; the button already on does nothing', () => {
     menu(1); click(); stepUp(1); click(); take();   /* S1, T1 linked to A */
     cc(LOOP_B, 127); tick();
     side(2);
@@ -328,20 +334,14 @@ step('⭐⭐ under the prompt: a Loop held across it is let go; a Session peek d
     tap(BACK);
     assert(!S.songDlg && !S.loopHeld, 'after Back: ' + S.loopHeld);
     side(2);
-    S.sessionView = true; S.sessionViewMomentary = true; tick(8);
-    assert(!S.songDlg && S.songClipEd, 'the peek kept the prompt (or ended the editor)');
-    side(2);
-    assert(!keys().some((x) => /^song_link/.test(x)), 'a press under the peek switched');
-    S.sessionView = false; S.sessionViewMomentary = false; tick(4); take();
-    side(2);
     cc(88, 127); side(2); cc(88, 0); tick();
     assert(!S.songDlg && !keys().some((x) => /^song_link/.test(x)), 'Mute + the button switched');
     side(2);
     cc(SHIFT, 127); S.sceneRow = 0; tap(40); cc(SHIFT, 0); tick();
     assert(!S.songDlg && S.sceneRow === 1 && !keys().some((x) => /^song_link/.test(x)), 'Shift + bottom: row ' + S.sceneRow);
     S.sceneRow = 0;
-    side(2); S.actionPopupLines = []; side(0);     /* another button onto the clip it has: a card, no prompt */
-    assert(!S.songDlg && popup() === 'TRACK 1|IS ON CLIP A', 'onto the clip it has: ' + popup());
+    side(2); S.actionPopupLines = []; side(0);     /* another button onto the clip it has: nothing at all */
+    assert(!S.songDlg && popup() === '' && !keys().length, 'onto the clip it has: ' + popup());
     take();
     home();
 });
@@ -352,7 +352,7 @@ step('⭐⭐ the same button again switches: linked, the link (no Session launch
     defer = true;
     sw(1);                                          /* clip B */
     let k = keys();
-    assert(k.includes('song_link=0 0 1') && !k.some((x) => /launch_clip/.test(x)), 'not the link: ' + JSON.stringify(k));
+    assert(k.includes('song_link=0 0 1 1') && !k.some((x) => /launch_clip/.test(x)), 'not the link: ' + JSON.stringify(k));
     assert(!k.some((x) => /^song_edit/.test(x)), 'the editor moved before the link was in');
     side(2);                                        /* one edit at a time: the input waits */
     assert(!keys().length && !S.songDlg, 'a press while switching wrote or asked');
@@ -364,15 +364,19 @@ step('⭐⭐ the same button again switches: linked, the link (no Session launch
     assert(S.song.sr[0].slot[0] === 1 && S.songClipEd.ok.includes(0), 'the mirror: ' + S.song.sr[0].slot);
     S.actionPopupLines = [];
     side(1);
-    assert(!keys().length && !S.songDlg && popup() === 'TRACK 1|IS ON CLIP B', 'the clip it has: ' + popup());
-    S.clipNonEmpty[0][3] = false; S.sceneRow = 0;
+    assert(!keys().length && !S.songDlg && popup() === '', 'the clip it has: ' + popup());
+    S.clipNonEmpty[0][3] = false; S.sceneRow = 0;   /* an empty clip: asked, then switched — one to fill */
     side(3);
-    assert(!keys().length && !S.songDlg && popup() === 'CLIP D IS EMPTY', 'an empty clip: ' + popup());
+    assert(S.songDlg && S.songDlg.row === 3 && headerText() === 'TRACK 1 -> CLIP D' && !keys().length, 'an empty clip: ' + popup());
+    side(3); tick(8);
+    k = keys();
+    assert(k.includes('song_link=0 0 3 1') && k.includes('song_edit=0 1') && S.song.sr[0].slot[0] === 3, 'an empty clip: ' + JSON.stringify(k));
+    S.clipNonEmpty[0][3] = true;
     refuse.push(1);
     sw(2); tick(8);
     k = keys();
     assert(popup() === 'NOT SWITCHED|SONG FULL' && !k.some((x) => /^song_edit/.test(x)), 'a refusal: ' + popup() + ' ' + JSON.stringify(k));
-    assert(S.song.sr[0].slot[0] === 1, 'a refusal moved the mirror');
+    assert(S.song.sr[0].slot[0] === 3, 'a refusal moved the mirror');
     home();
 });
 
@@ -387,7 +391,7 @@ step('⭐⭐ a track with no clip in the region takes one from a side button; a 
     assert(headerText() === 'TRACK 6 -> CLIP A' && promptLines().startsWith('SHARED WITH SESSION'), 'T6 prompt: ' + promptLines());
     side(0); tick(8);
     let k = keys();
-    assert(k.includes('song_link=0 5 0') && k.includes('song_edit=5 1') && (S.song.sr[0].tracks >> 5) & 1, 'T6: ' + JSON.stringify(k));
+    assert(k.includes('song_link=0 5 0 1') && k.includes('song_edit=5 1') && (S.song.sr[0].tracks >> 5) & 1, 'T6: ' + JSON.stringify(k));
     assert(S.songClipEd.ok.includes(5) && !S.songDlg, 'T6 is asked about the clip it chose');
     S.activeTrack = 0; tick(8);
     home();
@@ -396,7 +400,7 @@ step('⭐⭐ a track with no clip in the region takes one from a side button; a 
     assert(promptLines() === 'ITS OWN COPY IS LOST|PRESS AGAIN TO SWITCH', 'unique prompt: ' + promptLines());
     side(2); tick(8);
     k = keys();
-    assert(k.includes('song_link=64 0 2') && k.includes('song_edit=0 2'), 'unique: ' + JSON.stringify(k));
+    assert(k.includes('song_link=64 0 2 1') && k.includes('song_edit=0 2'), 'unique: ' + JSON.stringify(k));
     assert(popup() === 'TRACK 1 -> CLIP C|IN REGION U2', 'unique: ' + popup());
     S.activeTrack = 4; tick(8); take();            /* T5: no copy in U2 */
     side(1);
@@ -411,7 +415,7 @@ step('⭐⭐ an answer count that moved while the editor was not reading is not 
     defer = true;
     sw(2); tick(8);
     let k = keys();
-    assert(k.includes('song_link=0 0 2') && !k.some((x) => /^song_edit/.test(x)), 'an old count was taken as the answer: ' + JSON.stringify(k));
+    assert(k.includes('song_link=0 0 2 1') && !k.some((x) => /^song_edit/.test(x)), 'an old count was taken as the answer: ' + JSON.stringify(k));
     assert(S.song.sr[0].slot[0] !== 2, 'the mirror moved before the answer');
     defer = false; answer(); tick(8);
     assert(keys().includes('song_edit=0 1') && S.song.sr[0].slot[0] === 2, 'the real answer was not read');
@@ -423,7 +427,7 @@ step('⭐⭐ while it plays: the link, then the editor on it; a track change mea
     S.playing = true; tick(); take();
     sw(1); tick(8);
     let k = keys();
-    assert(k.includes('song_link=0 0 1') && k.includes('song_edit=0 1') && !k.some((x) => /launch_clip/.test(x)), 'playing: ' + JSON.stringify(k));
+    assert(k.includes('song_link=0 0 1 1') && k.includes('song_edit=0 1') && !k.some((x) => /launch_clip/.test(x)), 'playing: ' + JSON.stringify(k));
     S.playing = false; tick(8); take();
     defer = true;
     sw(0);
