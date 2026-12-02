@@ -97,6 +97,10 @@ step('⭐⭐ while it renders every input waits (a step, the jog) but the card s
     rig.writes.length = 0;
     stepDown(2); tick(); stepUp(2); jog(1); click();
     assert(!keys().length, 'an input wrote while rendering');
+    stepDown(0); tick(HOLD);                         /* a region's step held: its menu, were input not held */
+    assert(!S.songHeld, 'a region\'s step opened its menu while rendering');
+    stepUp(0); stepDown(4); tick(); stepUp(4);
+    assert(!keys().length, 'a step on a region wrote while rendering');
     assert(popup().startsWith('RENDERING AUDIO'), 'the card went ' + popup());
     S.resampleState = 1; ticks();
     S.resampleState = 3; S.resampleFrames = 1000; S.resampleDone = 500; S.resampleRtWhy = 2; ticks();
