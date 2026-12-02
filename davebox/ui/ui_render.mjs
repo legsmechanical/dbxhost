@@ -3112,7 +3112,7 @@ function drawUIBody() {
     }
 
     clear_screen();
-    if (S.songView && songModalUp()) { hudScreen('song.dialog'); drawSongModal(); return; }
+    if ((S.songView || (S.songClipEd && S.songDlg)) && songModalUp()) { hudScreen('song.dialog'); drawSongModal(); return; }
     /* A held step or Loop in Song mode: the song's screen, over a knob's
      * bank card. */
     if (S.songView && !S.sessionView && (S.songHeld || S.songLoopHold)) {

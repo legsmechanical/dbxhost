@@ -1036,7 +1036,7 @@ export function pollDSP() {
             }
             /* Adaptive mode for count-in path: enter if clip was empty with no manual length
              * (not an Audio track's input take: the engine sizes it, ui_audio_rec) */
-            if (!S.clipAdaptiveMode[_rT][_rAc] && !S.auRec) {
+            if (!S.clipAdaptiveMode[_rT][_rAc] && !S.auRec && !S.songClipEd) {   /* (a region's clip never grows past it) */
                 const _isDrumAdapt = S.trackPadMode[_rT] === PAD_MODE_DRUM;
                 if (_isDrumAdapt ? (!S.drumClipNonEmpty[_rT][_rAc] && !S.drumLaneLengthManuallySet[_rT])
                                  : (!S.clipNonEmpty[_rT][_rAc] && !S.clipLengthManuallySet[_rT][_rAc]))

@@ -370,6 +370,7 @@ static int sp_globals_transport(sp_ctx_t *cx) {
     /* --- DSP-side count-in --- */
     if (!strcmp(key, "record_count_in")) {
         int track = clamp_i(my_atoi(val), 0, NUM_TRACKS - 1);
+        if (!song_count_in_ok(inst, track)) return 1;   /* the region clip editor: its own track's clip only */
         if (inst->tracks[track].pad_mode == PAD_MODE_DRUM)
             undo_begin_drum_clip(inst, track, (int)inst->tracks[track].active_clip);
         else if (!(inst->tracks[track].pad_mode == PAD_MODE_AUDIO && inst->ar_state == AR_ARMED

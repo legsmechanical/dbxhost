@@ -1875,9 +1875,37 @@ static void song_play(seq8_instance_t *inst, uint32_t from) {
  * (its loop set), the song starts its region now, so the take records into
  * the region's clip while the region loops — never past it (Overdub, Josh
  * 2026-12-01: only inside a region). */
-static void song_count_in_done(seq8_instance_t *inst) {
+/* Returns 1 when it started the song: the region's tracks are placed already
+ * (each sent its program), before the take arms — a note played on the first
+ * tick is not struck again by a placement a step later. A Live Merge count-in
+ * is not the editor's (it captures clips). */
+static int song_count_in_done(seq8_instance_t *inst) {
     song_t *s = &inst->song;
-    if (s->ed_id && s->aud && s->run == SONG_OFF) song_start_at(inst, s->aud_a);
+    if (!s->ed_id || !s->aud || s->run != SONG_OFF || inst->count_in_merge) return 0;
+    song_start_at(inst, s->aud_a);
+    s->origin = inst->global_tick - s->from;
+    s->enter = 0;
+    {
+        const uint32_t pos = song_pos(inst);
+        s->prev_pos = pos;
+        song_place_all(inst, pos, 0);
+        song_ms_chase(inst, pos);
+    }
+    s->last_gt = inst->global_tick;
+    return 1;
+}
+/* May track t record from a count-in? With the region clip editor open, only
+ * its own track, only where that track has a clip in the region, and not an
+ * Audio track on the region's own copy (an input take goes into Session
+ * clips only). Without the editor: as ever. */
+static int song_count_in_ok(seq8_instance_t *inst, int t) {
+    const song_t *s = &inst->song;
+    if (!s->ed_id || !s->aud) return 1;
+    if (t != s->ed_t) return 0;
+    for (int i = 0; i < s->rg_n[t]; i++)
+        if (s->rg[t][i].id == s->ed_id)
+            return !(inst->tracks[t].pad_mode == PAD_MODE_AUDIO && !SONG_RG_LINKED(&s->rg[t][i]));
+    return 0;
 }
 
 /* Record armed while the song plays: the take goes into whatever the track
@@ -1938,6 +1966,8 @@ static void song_ed_focus(seq8_instance_t *inst) {
 static void song_ed_close(seq8_instance_t *inst) {
     song_t *s = &inst->song;
     s->ed_id = 0;
+    /* a take still counting in was the editor's: it ends with it */
+    if (inst->count_in_ticks > 0 && !inst->count_in_merge) { inst->count_in_ticks = 0; ar_cancel(inst); }
     if (s->run != SONG_OFF || inst->playing) return;      /* (the song's stop hands them back) */
     for (int t = 0; t < NUM_TRACKS; t++) {
         if (!((s->ed_mask >> t) & 1u)) continue;

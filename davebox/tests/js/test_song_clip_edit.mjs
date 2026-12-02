@@ -128,9 +128,18 @@ step('⭐ a held Note/Session (the Session peek) does not end the editor', () =>
     take();
 });
 
-step('⭐⭐ another track: its clip in the same region; one with no clip there says so', () => {
+step('⭐⭐ another track: a linked clip asks first (Edit linked clip, or Back to the track before); one with no clip there says so', () => {
     S.activeTrack = 2; tick(8);
-    assert(keys().includes('song_edit=2 1'), 'the track change did not open its clip');
+    assert(S.songDlg && S.songDlg.inEd && !keys().some((x) => /^song_edit/.test(x)), 'a linked track opened without asking');
+    assert(headerText() === 'T3 CLIP IS LINKED' && labels() === 'Edit linked clip', 'the prompt over the editor: ' + headerText() + ' / ' + labels());
+    click();
+    assert(!S.songDlg && keys().includes('song_edit=2 1'), 'Edit linked clip did not open its clip');
+    S.activeTrack = 0; tick(8);                     /* back to T1: agreed already, no prompt */
+    assert(!S.songDlg && keys().includes('song_edit=0 1'), 'an agreed track asked again');
+    S.activeTrack = 1; tick(8);                     /* T2, linked: asked; Back returns to T1 */
+    assert(S.songDlg && S.songDlg.t === 1, 'T2 did not ask');
+    tap(BACK);
+    assert(!S.songDlg && S.activeTrack === 0 && S.songClipEd && !keys().some((x) => x === 'song_edit=1 1'), 'Back did not return to T1: ' + S.activeTrack);
     S.activeTrack = 5; tick(8);
     assert(!keys().some((x) => /^song_edit/.test(x)) && popup() === 'T6 HAS NO CLIP|IN S1', 'a track with no clip: ' + popup());
     S.activeTrack = 0; tick(8); take();
@@ -147,12 +156,46 @@ step('⭐⭐ Overdub: Rec in the editor — stopped, the count-in for the editor
     assert(!S.recordArmed, 'the count-in was not cancelled');
     S.playing = true; tick();
     rig.writes.length = 0;
+    const keepNE = S.clipNonEmpty[0][S.trackActiveClip[0]];
+    S.clipNonEmpty[0][S.trackActiveClip[0]] = false;     /* (an emptied clip: Track View would grow it) */
     tap(REC);
+    S.clipNonEmpty[0][S.trackActiveClip[0]] = keepNE;
     ws = rig.writes.map(([a, b]) => a + '=' + b);
     assert(S.recordArmed && ws.includes('t0_recording=1'), 'playing: no punch-in: ' + JSON.stringify(ws));
+    assert(!S.clipAdaptiveMode[0][S.trackActiveClip[0]], 'a punch-in in the editor turned on a growing clip');
     /* (a stop disarms through the transport poll, which this rig does not feed) */
     S.recordArmed = false; S.recordArmedTrack = -1; S.playing = false; tick(4);
     take();
+});
+
+step('⭐⭐ Rec in the editor refuses: Live Merge (Shift + Rec), a track with no clip in the region, Audio into a copy; Back during a count-in ends it', () => {
+    take(); S.actionPopupLines = [];
+    cc(SHIFT, 127); tap(REC); cc(SHIFT, 0); tick();
+    assert(popup() === 'LIVE MERGE|NOT IN THE EDITOR' && !S.mergeNoticePending, 'Shift + Rec: ' + popup());
+    S.activeTrack = 5; tick(8); S.actionPopupLines = []; rig.writes.length = 0;
+    tap(REC);
+    assert(popup() === 'T6 HAS NO CLIP|IN S1' && !S.recordArmed && !rig.writes.some(([k]) => k === 'record_count_in'), 'no clip: ' + popup());
+    S.activeTrack = 0; tick(8); take();
+    /* Back while counting in: the take ends with the editor */
+    tap(REC);
+    assert(S.recordCountingIn, 'setup: counting in');
+    rig.writes.length = 0;
+    tap(BACK);
+    const ws = rig.writes.map(([a, b]) => a + '=' + b);
+    assert(!S.recordArmed && !S.recordCountingIn && ws.includes('record_count_in_cancel=1') && S.songView, 'Back during the count-in: ' + JSON.stringify(ws));
+    take();
+});
+
+step('⭐ Audio on a unique copy: Rec says so (input takes go into Session clips)', () => {
+    const keep = S.trackPadMode[0];
+    menu(4); click(); stepUp(4); take();          /* U2: T1's own copy */
+    S.trackPadMode[0] = 3; S.actionPopupLines = []; rig.writes.length = 0;
+    tap(REC);
+    assert(popup() === 'CAN NOT RECORD|AUDIO INTO A COPY' && !rig.writes.some(([k]) => k === 'record_count_in'), 'Audio on a copy: ' + popup());
+    S.trackPadMode[0] = keep;
+    tap(BACK); take();
+    reset();
+    menu(1); click(); stepUp(1); click(); take();   /* back into S1 for the next step, as before */
 });
 
 step('⭐⭐ Back: the song screen again, the engine let go', () => {

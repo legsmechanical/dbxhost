@@ -1392,7 +1392,7 @@ static void render_block_body(void *instance, int16_t *out_lr, int frames) {
                 }
                 inst->playing = 1;
                 PA_LANE_CLOCK_RESET_ALL(inst);
-                song_count_in_done(inst);   /* the region clip editor: its region, looping */
+                const int _song_took = song_count_in_done(inst);   /* the region clip editor: its region, looping */
                 if (inst->count_in_merge) {
                     /* Live Merge count-in: do NOT arm recording. The will_relaunch
                      * clips launched in the loop above are now playing; merge_state
@@ -1409,7 +1409,8 @@ static void render_block_body(void *instance, int16_t *out_lr, int frames) {
                            sizeof(inst->tracks[inst->count_in_track].drum_last_rec_step));
                     inst->tracks[inst->count_in_track].clip_playing = 1;
                     PA_LANE_CLOCK_RESET(&inst->tracks[inst->count_in_track]);
-                    clip_send_program(&inst->tracks[inst->count_in_track], &inst->tracks[inst->count_in_track].clips[inst->tracks[inst->count_in_track].active_clip]);
+                    if (!_song_took)   /* (the song's placement sent it) */
+                        clip_send_program(&inst->tracks[inst->count_in_track], &inst->tracks[inst->count_in_track].clips[inst->tracks[inst->count_in_track].active_clip]);
                 }
             }
         }

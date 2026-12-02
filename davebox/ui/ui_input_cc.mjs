@@ -3867,7 +3867,7 @@ function _onCC_transport(d1, d2) {
             S.recordCountingIn  = false;
             S.recordArmedTrack  = _at;
             S.recordPendingPage = false;
-            if (_adaptive) S.clipAdaptiveMode[_at][_ac] = true;
+            if (_adaptive && !S.songClipEd) S.clipAdaptiveMode[_at][_ac] = true;   /* (a region's clip never grows past it) */
             setButtonLED(MoveRec, Red);
             host_module_set_param('t' + _at + '_recording', '1');
             noteUndoUnit(); S.undoSeqArpSnapshot = null;

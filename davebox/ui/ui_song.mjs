@@ -69,6 +69,8 @@ import { fontPrint4x5, fontWidth4x5 } from './ui_fonts_pp.mjs';
 import { atRestUnderSong } from './ui_input_cc.mjs';
 import { STEP_HOLD_MS } from './ui_tick.mjs';
 import { refreshPerClipBankParams, syncClipsTargeted } from './ui_dsp_bridge.mjs';
+import { disarmRecord } from './ui_record.mjs';
+import { _switchActiveTrack } from './ui_editops.mjs';
 
 export const SONG_BAR = 16;              /* song steps per bar */
 export const SONG_MAX_BARS = 999;
@@ -1175,7 +1177,7 @@ function dlgCC(d1, d2) {
     if (dialogLoop(d1, d2)) return true;
     const g = S.songDlg;
     if (d1 === MoveBack) {
-        if (d2 === 0) { S.songDlg = null; edited(); }
+        if (d2 === 0) { S.songDlg = null; edited(); if (g.inEd) clipEdLinkAnswer(g, false); }
         return true;
     }
     if (d1 === MoveMainKnob) {
@@ -1190,6 +1192,7 @@ function dlgCC(d1, d2) {
         S.songDlg = null;
         if (g.kind === 'insert') doInsert(g);
         else if (g.kind === 'paste') doPaste(g, g.sel);
+        else if (g.kind === 'editlink' && g.inEd) clipEdLinkAnswer(g, true);
         else if (g.kind === 'editlink') clipEdChoose(g);
         else {
             /* the region as the song holds it now (an earlier edit may have
@@ -1276,7 +1279,8 @@ function clipEdChoose(g) {
 }
 function clipEdEnter(w, name, t) {
     songResetHolds();
-    S.songClipEd = { id: w.id, start: w.start, len: w.len, t, name, sync: EDIT_SYNC_POLLS, was: S.playing, page: false };
+    S.songClipEd = { id: w.id, start: w.start, len: w.len, t, name, sync: EDIT_SYNC_POLLS, was: S.playing, page: false,
+                     ok: [t] };          /* tracks whose linked clip was agreed to (the prompt) */
     S.songView = false;
     S.sessionView = false;
     host_module_set_param('song_aud', w.start + ' ' + (w.start + w.len));
@@ -1293,6 +1297,8 @@ export function songClipEdExit(toSong) {
     const e = S.songClipEd;
     if (!e) return;
     S.songClipEd = null;
+    if (S.songDlg && S.songDlg.inEd) S.songDlg = null;
+    disarmRecord();                        /* a take (or its count-in) was the editor's */
     /* the stop first: the song lets go (the editor's track on its clip), then
      * the close hands every track the editor moved back to its Session clip */
     if (S.playing) host_module_set_param('transport', 'stop');
@@ -1320,11 +1326,21 @@ function clipEdPoll() {
     if (!e) return;
     /* the view moved to Session (Note/Session, as everywhere): it is over */
     if (S.sessionView && !S.sessionViewMomentary) { songClipEdExit(false); return; }   /* (a held peek is not a move) */
+    if (S.songDlg) return;                 /* (the linked prompt answers first) */
     if (S.activeTrack !== e.t) {
-        e.t = S.activeTrack;
+        const prev = e.t, t = S.activeTrack;
+        e.t = t;
         const w = S.song.sr.find((x) => x.id === e.id);
-        if (trackHas(w, e.t)) host_module_set_param('song_edit', e.t + ' ' + e.id);
-        else showActionPopup('T' + (e.t + 1) + ' HAS NO CLIP', 'IN ' + e.name);
+        if (!trackHas(w, t)) showActionPopup('T' + (t + 1) + ' HAS NO CLIP', 'IN ' + e.name);
+        else if (!isUnique(w) && w.slot[t] >= 0 && e.ok.indexOf(t) < 0) {
+            /* a linked clip is the Session clip everywhere it is linked: asked,
+             * as on opening (only Edit linked clip here — Make unique waits
+             * for the song screen); Back goes back to the track before */
+            S.songDlg = { kind: 'editlink', sel: 0, start: w.start, name: e.name, t, n: 1, inEd: true, prev };
+            S.screenDirty = true;
+            forceRedraw();
+            return;
+        } else clipEdOpenTrack(e, t);
         e.sync = EDIT_SYNC_POLLS;
     }
     if (S.playing !== e.was) { e.was = S.playing; if (!S.playing) e.sync = EDIT_SYNC_POLLS; }
@@ -1339,6 +1355,24 @@ function clipEdPoll() {
     refreshPerClipBankParams(t);
     if (S.trackPadMode[t] === 1) { S.pendingDrumResync = 2; S.pendingDrumResyncTrack = t; S.trackCurrentPage[t] = 0; }
     else e.page = true;                  /* the page its loop starts on, once that is read */
+    forceRedraw();
+}
+/* The editor onto track t's clip in its region; a take armed on t is armed
+ * again after it, so the engine (which refuses a linked clip until it knows
+ * the editor is on it) takes it. */
+function clipEdOpenTrack(e, t) {
+    host_module_set_param('song_edit', t + ' ' + e.id);
+    if (S.recordArmed && S.recordArmedTrack === t && !S.recordCountingIn) host_module_set_param('t' + t + '_recording', '1');
+}
+/* The linked prompt over the editor, answered. */
+function clipEdLinkAnswer(g, yes) {
+    const e = S.songClipEd;
+    if (!e) return;
+    if (yes) { e.ok.push(g.t); clipEdOpenTrack(e, g.t); e.sync = EDIT_SYNC_POLLS; return; }
+    /* not agreed: back to the track before */
+    e.t = g.prev;
+    if (S.activeTrack !== g.prev) _switchActiveTrack(g.prev);
+    invalidateLEDCache();
     forceRedraw();
 }
 function clipEdPage() {
@@ -1387,6 +1421,7 @@ function link(t, row) {
 }
 
 export function songOnStepPress(k) {
+    if (S.songClipEd && S.songDlg) return true;   /* (under the editor's prompt) */
     if (!songLive()) return false;
     if (songModalUp()) { S.songStepsDown.add(k); return true; }
     if (!songAtRest()) return false;
@@ -1499,7 +1534,17 @@ export function songOnRec() {
      * so only here) — Track View's own Record. Stopped, its count-in starts the
      * song on the region, looping; playing, it punches in. The take goes into
      * the clip the editor opened (a linked one only after Edit linked clip). */
-    if (S.songClipEd && !S.sessionView) return false;
+    if (S.songClipEd && !S.sessionView) {
+        if (S.recordArmed) return false;   /* (a press that ends a take: Track View's) */
+        const e = S.songClipEd, t = S.activeTrack, w = S.song.sr.find((x) => x.id === e.id);
+        if (S.shiftHeld) { showActionPopup('LIVE MERGE', 'NOT IN THE EDITOR'); return true; }
+        if (S.songDlg) return true;
+        if (!trackHas(w, t)) { showActionPopup('T' + (t + 1) + ' HAS NO CLIP', 'IN ' + e.name); return true; }
+        if (S.trackPadMode[t] === 3 && (isUnique(w) || w.slot[t] < 0)) {
+            showActionPopup('CAN NOT RECORD', 'AUDIO INTO A COPY'); return true;   /* (input takes go into Session clips) */
+        }
+        return false;
+    }
     if (!songLive() || songModalUp() || !songAtRest() || S.shiftHeld) return false;
     showActionPopup('RECORD', 'NOT IN SONG MODE');
     return true;
@@ -1508,6 +1553,7 @@ export function songOnRec() {
 /* Pads: with a step held, the Session grid — a pad links that clip; with
  * none, the instrument's (not ours). */
 export function songOnPadPress(d1) {
+    if (d1 >= 68 && d1 <= 99 && S.songClipEd && S.songDlg) return true;   /* (under the editor's prompt) */
     if (d1 < 68 || d1 > 99 || !songLive()) return false;
     if (songModalUp()) return true;
     if (!S.songHeld || !songAtRest()) return false;
@@ -1524,6 +1570,7 @@ export function songOnPadRelease(d1) {
 
 /* Returns true when the CC is Song mode's. */
 export function songOnCC(d1, d2) {
+    if (S.songClipEd && S.songDlg) return dlgCC(d1, d2);   /* the editor's linked prompt */
     if (!songLive()) return false;
     if (S.songDlg) return dlgCC(d1, d2);
     if (S.songConfirm) return confirmCC(d1, d2);

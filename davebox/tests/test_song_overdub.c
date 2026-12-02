@@ -146,6 +146,57 @@ int main(void) {
     hx_set_param(h, "transport", "stop");
     song_flush(h);
 
+    /* ---- the count-in with the editor open: only its own track, where it has a clip ---- */
+    edit(h, 1, id2);
+    hx_set_param(h, "song_aud", "16 32");
+    hx_set_param(h, "record_count_in", "2");
+    HX_ASSERT(I->count_in_ticks == 0, "a count-in for another track than the editor's started");
+    hx_set_param(h, "record_count_in", "1");
+    HX_ASSERT(I->count_in_ticks > 0, "setup: the editor's own track counts in");
+    /* the editor closed during the count-in: the take is over before it starts */
+    edit(h, 1, 0);
+    HX_ASSERT(I->count_in_ticks == 0, "closing the editor left the count-in running");
+    for (int b = 0; b < 2000; b++) hx_render(h, 1);
+    HX_ASSERT(!I->playing && !I->tracks[1].recording, "a take started after the editor closed");
+    hx_set_param(h, "song_aud", "-1");
+
+    /* ---- the song starts only with both the editor and its loop ---- */
+    edit(h, 1, id2);                                   /* (no song_aud) */
+    hx_set_param(h, "record_count_in", "1");
+    { int g = 0; while (I->count_in_ticks > 0 && g++ < 40000) hx_render(h, 1); }
+    HX_ASSERT(I->playing && I->song.run == SONG_OFF, "the editor without its loop started the song");
+    hx_set_param(h, "t1_recording", "0");
+    hx_set_param(h, "transport", "stop");
+    song_flush(h);
+    edit(h, 1, 0);
+    hx_set_param(h, "song_aud", "16 32");             /* (the loop without the editor) */
+    hx_set_param(h, "record_count_in", "1");
+    { int g = 0; while (I->count_in_ticks > 0 && g++ < 40000) hx_render(h, 1); }
+    HX_ASSERT(I->playing && I->song.run == SONG_OFF, "the loop without the editor started the song");
+    hx_set_param(h, "t1_recording", "0");
+    hx_set_param(h, "transport", "stop");
+    song_flush(h);
+    hx_set_param(h, "song_aud", "-1");
+
+    /* ---- the count-in end places the region at once, before the take arms ---- */
+    edit(h, 1, id2);
+    hx_set_param(h, "song_aud", "16 32");
+    hx_set_param(h, "record_count_in", "1");
+    { int g = 0; while (I->count_in_ticks > 0 && g++ < 40000) hx_render(h, 1); }
+    HX_ASSERT(I->song.run == SONG_RUNNING && !I->song.enter && I->song.cur[1] != SONG_RG_NONE,
+              "the region was not placed at the count-in's end");
+    hx_set_param(h, "t1_recording", "0");
+    hx_set_param(h, "transport", "stop");
+    song_flush(h);
+
+    /* ---- a track with no clip in the region: no count-in ---- */
+    edit(h, 3, id2);                                   /* (track 3 has nothing in R2) */
+    HX_ASSERT(I->song.ed_t == 3, "setup");
+    hx_set_param(h, "record_count_in", "3");
+    HX_ASSERT(I->count_in_ticks == 0, "a track with no clip in the region counted in");
+    edit(h, 3, 0);
+    hx_set_param(h, "song_aud", "-1");
+
     hx_destroy(h);
     printf("PASS: overdub in the region clip editor\n");
     return 0;
