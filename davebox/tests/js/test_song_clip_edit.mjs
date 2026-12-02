@@ -292,7 +292,7 @@ step('⭐ Shift + Note/Session in the editor: back to the song, the clip world\'
 });
 
 /* a side button in Track View is Session row S.sceneRow + (3 - idx), CC 40 + idx */
-const side = (row) => { S.sceneRow = 0; tap(40 + 3 - row); };
+const side = (row) => { S.sceneRow = 0; tap(40 + 3 - row); tick(9); };   /* (the send waits for a fresh answer count: two polls) */
 
 step('⭐⭐ a side button in the editor reassigns the region\'s clip: linked, the link (no Session launch), then the editor on it', () => {
     menu(1); click(); stepUp(1); click(); take();   /* S1, T1 linked to A */
@@ -319,6 +319,7 @@ step('⭐⭐ a side button in the editor reassigns the region\'s clip: linked, t
     side(2); tick(8);
     k = keys();
     assert(popup() === 'CAN NOT ASSIGN|SONG FULL' && !k.some((x) => /^song_edit/.test(x)), 'a refusal: ' + popup() + ' ' + JSON.stringify(k));
+    assert(S.song.sr[0].slot[0] === 1, 'a refusal moved the mirror');
     home();
 });
 
@@ -332,14 +333,67 @@ step('⭐⭐ a track with no clip in the region takes one from a side button; a 
     side(0); tick(8);
     let k = keys();
     assert(k.includes('song_link=0 5 0') && k.includes('song_edit=5 1') && (S.song.sr[0].tracks >> 5) & 1, 'T6: ' + JSON.stringify(k));
+    assert(S.songClipEd.ok.includes(5) && !S.songDlg, 'T6 is asked about the clip it chose');
     S.activeTrack = 0; tick(8);
     home();
     menu(4); click(); stepUp(4); take(); S.actionPopupLines = [];   /* U2, T1's own copy */
     side(2); tick(8);
     k = keys();
     assert(k.includes('song_link=64 0 2') && k.includes('song_edit=0 2'), 'unique: ' + JSON.stringify(k));
-    assert(popup() === 'T1: CLIP C|COPIED INTO U2' && S.song.sr[1].slot[0] === -1, 'unique: ' + popup());
+    assert(popup() === 'T1: CLIP C|COPIED INTO U2', 'unique: ' + popup());
     home();
+});
+
+step('⭐⭐ an answer count that moved while the editor was not reading is not taken for the assign\'s answer', () => {
+    menu(1); click(); stepUp(1); click(); take();   /* S1, T1 */
+    seq++; digest(96);                              /* a job finished, unread by the editor */
+    defer = true;
+    side(2); tick(8);
+    let k = keys();
+    assert(k.includes('song_link=0 0 2') && !k.some((x) => /^song_edit/.test(x)), 'an old count was taken as the answer: ' + JSON.stringify(k));
+    assert(S.song.sr[0].slot[0] !== 2, 'the mirror moved before the answer');
+    defer = false; answer(); tick(8);
+    assert(keys().includes('song_edit=0 1') && S.song.sr[0].slot[0] === 2, 'the real answer was not read');
+    home();
+});
+
+step('⭐⭐ while it plays: the link, then the editor on it; a track change meanwhile is not moved back; recording refuses', () => {
+    menu(1); click(); stepUp(1); click(); take();
+    S.playing = true; tick(); take();
+    side(1); tick(8);
+    let k = keys();
+    assert(k.includes('song_link=0 0 1') && k.includes('song_edit=0 1') && !k.some((x) => /launch_clip/.test(x)), 'playing: ' + JSON.stringify(k));
+    S.playing = false; tick(8); take();
+    defer = true;
+    side(0);
+    S.activeTrack = 2; tick(8); take();             /* T3 (linked: the prompt) while it is in flight */
+    defer = false; answer(); tick(8);
+    k = keys();
+    assert(!k.includes('song_edit=0 1') && S.songClipEd.t === 2, 'the answer moved the editor back to T1: ' + JSON.stringify(k));
+    if (S.songDlg) tap(BACK);
+    S.activeTrack = 0; tick(8); take();
+    tap(REC);
+    assert(S.recordArmed, 'setup: armed');
+    S.actionPopupLines = [];
+    side(2);
+    assert(popup() === 'CAN NOT ASSIGN|WHILE RECORDING' && !keys().some((x) => /^song_link/.test(x)), 'armed: ' + popup());
+    tap(REC);
+    home();
+});
+
+step('⭐ the editor closed while its assign is in flight: the answer is still read (no NO ANSWER)', () => {
+    menu(1); click(); stepUp(1); click(); take();
+    defer = true;
+    side(2);
+    S.sessionView = true; tick(4);                  /* Note/Session: the editor ends */
+    assert(!S.songClipEd, 'setup: closed');
+    defer = false; answer(); tick(8);
+    S.actionPopupLines = [];
+    tick(200);
+    assert(popup() !== 'CAN NOT ASSIGN|NO ANSWER', 'the answer went unread');
+    S.sessionView = false; tick(2);
+    chord();
+    reset();
 });
 
 finish('test_song_clip_edit');

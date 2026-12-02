@@ -132,7 +132,7 @@ export function parseSongRegions(txt) {
 
 /* One poll: `get` answers a key. A failed read keeps the mirror and retries. */
 export function songPoll(get) {
-    if (!songLive()) { if (S.songClipEd) songPollJobs(get); return; }
+    if (!songLive()) { if (S.songClipEd || songJobLocked()) songPollJobs(get); return; }   /* (also once it closed mid-edit) */
     holdTick();
     readPosition(get);
     const d = get('song_digest');
@@ -1444,6 +1444,8 @@ export function songClipEdAssign(row) {
     const e = S.songClipEd;
     if (!e || S.sessionView) return false;
     if (S.songDlg || editPending()) return true;   /* (the prompt first; one edit at a time) */
+    /* (a take, or its count-in, is on the clip it has) */
+    if (S.recordArmed || S.recordCountingIn) { showActionPopup('CAN NOT ASSIGN', 'WHILE RECORDING'); return true; }
     const t = e.t, w = S.song.sr.find((x) => x.id === e.id);
     if (!w) { showActionPopup('CAN NOT ASSIGN', 'REGION CHANGED'); return true; }
     const L = clipLetter(row);
@@ -1463,6 +1465,10 @@ export function songClipEdAssign(row) {
         invalidateLEDCache();
         forceRedraw();
     };
+    /* the editor does not read the song while nothing is asked: the answer
+     * count it last saw may be old, and a move it missed would pass for this
+     * edit's answer — read afresh first (songFlush waits for it) */
+    S.song.jseq = -1;
     linkWrite('song_link', e.start + ' ' + t + ' ' + row,
               { edit: 'CAN NOT ASSIGN', then,
                 lock: lockOf('ASSIGNING', 'T' + (t + 1) + ': CLIP ' + L, 'CAN NOT ASSIGN',
