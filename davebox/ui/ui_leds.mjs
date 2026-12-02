@@ -30,7 +30,7 @@ import { chordLayoutOn, chordPadColor } from './ui_chord_pads.mjs';
 import { pianoLayoutOn } from './ui_drummodel.mjs';
 import { customLayoutOn, customPadColor } from './ui_custom_chords.mjs';
 import { setLED, setButtonLED } from '/data/UserData/schwung/shared/input_filter.mjs';
-import { paintSongSteps, songSideColor, songStepsOwned, songGridUp } from './ui_song.mjs';
+import { paintSongSteps, songSideColor, songStepsOwned, songGridUp, songAssignRow } from './ui_song.mjs';
 import { isSampledTrack, auInfo, auClipOf, auPos, auPlayheadChop, auPadToSlice, auLayoutOn, auLoopMarks, AU_LOOP_SECTIONS, auEnd, auSelSlice, auLazyOpen, auLazyState, auSliceHeard, auMarks,
          auIsSlice, auIsLoop, AU_LAZY_ARMED, AU_LAZY_RUN, AU_NOTE_BASE, auPlayRev } from './ui_audio.mjs';
 
@@ -1344,6 +1344,8 @@ export function updateTrackLEDs() {
                 color = trackDimColor(t);
             }
         }
+        /* the region clip editor's switch prompt: its clip's button blinks */
+        if (!S.songView && sceneIdx === songAssignRow()) color = (Math.floor(S.clockMs / 220) % 2) ? White : LED_OFF;
         /* Copy source blink: JS-side timer (transport-independent) */
         if (S.copySrc) {
             const isSrcRow      = (S.copySrc.kind === 'row'       || S.copySrc.kind === 'cut_row')       && S.copySrc.row === sceneIdx;

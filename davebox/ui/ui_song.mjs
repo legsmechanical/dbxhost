@@ -886,6 +886,7 @@ function drawRegionMenu(i, sel) {
 
 function drawEditDialog(g) {
     clear_screen();
+    if (g.kind === 'assign') { drawAssignDialog(g); return; }
     if (g.kind === 'insert') {
         drawKitPrompt('INSERT AT ' + posText(g.at), [songLenText(g.n), 'JOG: ' + ZOOM_UNITS[g.z] + ' STEPS'],
                       [['CLICK', 'INSERT'], ['BACK', 'CANCEL']]);
@@ -1228,6 +1229,7 @@ function dlgCC(d1, d2) {
     if (passesDialog(d1)) return false;
     if (dialogLoop(d1, d2)) return true;
     const g = S.songDlg;
+    if (g.kind === 'assign') return assignCC(g, d1, d2);
     if (d1 === MoveBack) {
         if (d2 === 0) { S.songDlg = null; edited(); if (g.inEd) clipEdLinkAnswer(g, false); }
         return true;
@@ -1434,25 +1436,56 @@ function clipEdPage() {
     const t = e.t, c = S.trackActiveClip[t];
     S.trackCurrentPage[t] = Math.floor((S.clipLoopStart[t][c] | 0) / 16);
 }
-/* A side button in the editor (Josh, 2026-12-02: "Reassign the clip"): the
- * track's clip in this region becomes Session clip `row` — the song screen's
- * held step + pad, from inside the region. A linked region links it; a unique
- * one takes a copy of its own, in place of the copy it had (song_link). The
- * editor then edits what the region now plays; it is the clip asked for, so
- * a linked one is not asked about again. Returns true when it took the press. */
+/* A side button in the editor (Josh, 2026-12-02): the track's clip in this
+ * region becomes Session clip `row` — the song screen's held step + pad, from
+ * inside the region — but only once asked: the first press puts up what the
+ * switch means (a linked clip is shared with Session; a unique region's own
+ * copy is lost), the same button again switches, Back cancels, another side
+ * button asks about its clip instead ("the safest most consistent thing").
+ * A linked region links it; a unique one takes a copy of its own, in place of
+ * the copy it had (song_link). The editor then edits what the region now
+ * plays; it is the clip asked for, so a linked one is not asked about again.
+ * Returns true when it took the press. */
 export function songClipEdAssign(row) {
     const e = S.songClipEd;
     if (!e || S.sessionView) return false;
     if (S.songDlg || editPending()) return true;   /* (the prompt first; one edit at a time) */
     /* (a take, or its count-in, is on the clip it has) */
-    if (S.recordArmed || S.recordCountingIn) { showActionPopup('CAN NOT ASSIGN', 'WHILE RECORDING'); return true; }
+    if (S.recordArmed || S.recordCountingIn) { showActionPopup('NOT WHILE RECORDING'); return true; }
     const t = e.t, w = S.song.sr.find((x) => x.id === e.id);
-    if (!w) { showActionPopup('CAN NOT ASSIGN', 'REGION CHANGED'); return true; }
+    if (!w) { showActionPopup('REGION CHANGED'); return true; }
     const L = clipLetter(row);
-    if (!trackClipHasContent(t, row)) { showActionPopup('CAN NOT ASSIGN', 'CLIP ' + L + ' IS EMPTY'); return true; }
+    if (!trackClipHasContent(t, row)) { showActionPopup('CLIP ' + L + ' IS EMPTY'); return true; }
     const uq = isUnique(w);
-    if (!uq && trackHas(w, t) && w.slot[t] === row) { showActionPopup('T' + (t + 1) + ' PLAYS ' + L, 'IN ' + e.name); return true; }
-    const id = e.id;
+    if (!uq && trackHas(w, t) && w.slot[t] === row) { showActionPopup('TRACK ' + (t + 1), 'IS ON CLIP ' + L); return true; }
+    S.songDlg = { kind: 'assign', inEd: true, t, row, id: e.id, uq, copy: uq && trackHas(w, t) };
+    invalidateLEDCache();
+    forceRedraw();
+    return true;
+}
+/* The switch prompt's input: the same side button switches, another asks
+ * about its own clip, Back cancels; the rest waits under it. */
+function assignCC(g, d1, d2) {
+    if (d1 === MoveBack) {
+        if (d2 === 0) { S.songDlg = null; invalidateLEDCache(); forceRedraw(); }
+        return true;
+    }
+    if (d1 >= 40 && d1 <= 43 && d2 > 0) {
+        const row = S.sceneRow + (3 - (d1 - 40));
+        S.songDlg = null;
+        invalidateLEDCache();
+        forceRedraw();
+        if (S.shiftHeld || S.deleteHeld || S.copyHeld || S.captureHeld) return true;   /* (a modified press is not an answer: it cancels) */
+        if (row === g.row) assignDo(g);
+        else songClipEdAssign(row);
+    }
+    return true;
+}
+function assignDo(g) {
+    const e = S.songClipEd;
+    if (!e || e.id !== g.id || e.t !== g.t) return;
+    const t = g.t, row = g.row, uq = g.uq, id = g.id, L = clipLetter(row);
+    if (!S.song.sr.some((x) => x.id === id)) { showActionPopup('REGION CHANGED'); return; }
     const then = () => {
         const v = S.song.sr.find((x) => x.id === id);
         if (v) { v.tracks |= 1 << t; v.slot[t] = uq ? -1 : row; }
@@ -1470,11 +1503,19 @@ export function songClipEdAssign(row) {
      * edit's answer — read afresh first (songFlush waits for it) */
     S.song.jseq = -1;
     linkWrite('song_link', e.start + ' ' + t + ' ' + row,
-              { edit: 'CAN NOT ASSIGN', then,
-                lock: lockOf('ASSIGNING', 'T' + (t + 1) + ': CLIP ' + L, 'CAN NOT ASSIGN',
-                             (uq ? 'COPIED INTO ' : 'LINKED IN ') + e.name) });
+              { edit: 'NOT SWITCHED', then,
+                lock: lockOf('SWITCHING', 'TRACK ' + (t + 1) + ' -> CLIP ' + L, 'NOT SWITCHED', 'IN REGION ' + e.name) });
     lockCard();
-    return true;
+}
+/* The switch prompt: the header says what changes, the body what it means. */
+function drawAssignDialog(g) {
+    const why = !g.uq ? 'SHARED WITH SESSION' : g.copy ? 'ITS OWN COPY IS LOST' : 'IT TAKES A COPY';
+    drawKitPrompt('TRACK ' + (g.t + 1) + ' -> CLIP ' + clipLetter(g.row), [why, 'PRESS AGAIN TO SWITCH'], [['BACK', 'CANCEL']]);
+}
+/* The side button the prompt is about blinks. */
+export function songAssignRow() {
+    const g = S.songDlg;
+    return S.songClipEd && g && g.kind === 'assign' ? g.row : -1;
 }
 
 /* ---- input ---------------------------------------------------------------- */
