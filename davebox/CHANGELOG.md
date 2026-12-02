@@ -39,7 +39,7 @@ the section into a versioned heading at release time.
   into the notes instead), an Audio track keeping each region's audio as it played. What
   comes before and after it sounds as it did; inside, the regions play straight on as one clip. Combine works with the
   transport stopped; while it runs (about two seconds at most) the screen says COMBINING and every
-  control waits. A
+  control waits. Flatten Song, in the Song menu, combines the whole song into one region. A
   song holds up to 62 unique regions. Changing a track's type changes its
   copies in unique regions as it changes its clips, clips longer than 16 bars
   included. Launching a clip by hand takes only that

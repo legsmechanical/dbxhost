@@ -645,9 +645,10 @@ export function songOwnsClick() {
     return songModalUp() || !!(S.songView && (S.songHeld || S.songLoopHold));
 }
 
-const MENU_MAIN = ['follow', 'clear'];
+const MENU_MAIN = ['follow', 'flatten', 'clear'];
 function songMenuRows() {
     return [{ label: 'Follow', hdr: true, value: S.songFollow === false ? 'Off' : 'On' },
+            { label: 'Flatten Song', hdr: true },
             { label: 'Clear Song', hdr: true }];
 }
 
@@ -1037,22 +1038,42 @@ function doUnique(i, then) {
  * them, one unique region, baked; its color the anchor's (none: the unique
  * default). The hold ends here. */
 function doCombine(h) {
-    const m = S.song, i = heldRegion(h), j = combineRegion(h);
+    const i = heldRegion(h), j = combineRegion(h);
     if (i < 0 || j < 0 || i === j) return;
     if (S.playing) return;                 /* (only stopped: the menu is not there while it plays) */
+    combineRange(i, j, lockOf('COMBINING', 'COMBINED', 'CAN NOT COMBINE'));
+    S.songHeld = null;                     /* (both releases are still swallowed: songStepsDown) */
+    if (h.linked) linkWrite('song_link_done', '');
+    edited();
+}
+/* Regions i and j (the first one's color) and everything between them, one
+ * unique region: the engine's song_combine, the mirror ahead of it. */
+function combineRange(i, j, w0) {
+    const m = S.song;
     const lo = Math.min(i, j), hi = Math.max(i, j), [a, b] = combineSpan(i, j);
-    const w0 = lockOf('COMBINING', 'COMBINED', 'CAN NOT COMBINE');
-    linkWrite('song_combine', m.sr[i].start + ' ' + m.sr[j].start, { edit: 'CAN NOT COMBINE', lock: w0 });
+    linkWrite('song_combine', m.sr[i].start + ' ' + m.sr[j].start, { edit: w0.fail, lock: w0 });
     let tracks = 0;
     for (let x = lo; x <= hi; x++) tracks |= m.sr[x].tracks;
     const w = { id: -1, start: a, len: b - a, flags: SR_UNIQUE | SR_BAKED, tracks,
                 slot: new Array(8).fill(-1), color: m.sr[i].color | 0 };
     m.sr.splice(lo, hi - lo + 1, w);
     mirrorLen();
-    S.songHeld = null;                     /* (both releases are still swallowed: songStepsDown) */
-    if (h.linked) linkWrite('song_link_done', '');
     w0.name = songRegionName(w, lo);       /* (said once it is in: COMBINING until then) */
     lockCard();
+}
+
+/* Flatten Song (Josh, 2026-12-02): the whole song, first region to last, one
+ * unique region — Combine over all of it, so its rules are Combine's (effects
+ * live, a track baked only where its regions' settings differ; stopped only).
+ * One linked region alone: made unique. Asked first (no undo). */
+function flattenSong() {
+    const m = S.song, n = m.sr.length;
+    if (S.playing) { showActionPopup('CAN NOT FLATTEN', 'TRANSPORT RUNNING'); return; }
+    if (!n) { showActionPopup('FLATTEN SONG', 'THE SONG IS EMPTY'); return; }
+    if (n === 1 && isUnique(m.sr[0])) { showActionPopup('FLATTEN SONG', 'ALREADY ONE REGION'); return; }
+    if (editPending()) { showActionPopup('CAN NOT FLATTEN', 'TAP AGAIN'); return; }
+    if (n === 1) { doUnique(0); return; }
+    combineRange(0, n - 1, lockOf('FLATTENING', 'FLATTENED', 'CAN NOT FLATTEN'));
     edited();
 }
 
@@ -1737,8 +1758,13 @@ function menuCC(d1, d2) {
         const row = MENU_MAIN[m.sel];
         if (row === 'follow') { S.songFollow = S.songFollow === false; S.screenDirty = true; return true; }
         S.songMenu = false;
-        S.songConfirm = { kind: 'clear', sel: 1, title: 'CLEAR SONG',
-                          lines: ['Remove every region.', 'Scenes and clips stay.'] };
+        if (row === 'flatten') {
+            if (S.playing) { showActionPopup('CAN NOT FLATTEN', 'TRANSPORT RUNNING'); S.screenDirty = true; return true; }
+            S.songConfirm = { kind: 'flatten', sel: 1, title: 'FLATTEN SONG',
+                              lines: ['Join every region into one.', 'Scenes and clips stay.'] };
+        } else
+            S.songConfirm = { kind: 'clear', sel: 1, title: 'CLEAR SONG',
+                              lines: ['Remove every region.', 'Scenes and clips stay.'] };
         S.screenDirty = true;
     }
     return true;
@@ -1765,6 +1791,7 @@ function confirmCC(d1, d2) {
     if (d1 === MoveMainButton && d2 === 127) {
         S.songConfirm = null;
         if (c.sel === 0 && c.kind === 'clear') doClear();
+        if (c.sel === 0 && c.kind === 'flatten') flattenSong();
         invalidateLEDCache();
         forceRedraw();
     }

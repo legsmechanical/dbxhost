@@ -558,11 +558,11 @@ step('⭐ zoom out and back in returns to the same place', () => {
     S.songPage = 0; tick();
 });
 
-step('⭐ the Song menu: Follow and Clear Song (after a confirm)', () => {
+step('⭐ the Song menu: Follow, Flatten Song and Clear Song (after a confirm)', () => {
     cc(SHIFT, 127); cc(JOG, 127); cc(JOG, 0); cc(SHIFT, 0); tick();
     const l = list();
-    assert(S.songMenu && l && l.rows.map((x) => x.label).join(',') === 'Follow,Clear Song', JSON.stringify(l && l.rows));
-    cc(JOG_TURN, 1); cc(JOG, 127); cc(JOG, 0); tick();
+    assert(S.songMenu && l && l.rows.map((x) => x.label).join(',') === 'Follow,Flatten Song,Clear Song', JSON.stringify(l && l.rows));
+    cc(JOG_TURN, 1); cc(JOG_TURN, 1); cc(JOG, 127); cc(JOG, 0); tick();
     assert(S.songConfirm && S.songConfirm.kind === 'clear', 'no confirm');
     rig.writes.length = 0;
     cc(JOG_TURN, 127); cc(JOG, 127); cc(JOG, 0); tick();

@@ -10,7 +10,7 @@
  * does nothing; the second held before the anchor; the anchor's color; the
  * engine's refusals said. Only with the transport stopped; while it runs,
  * every input waits under COMBINING, gone at its answer, refusal or abandon. */
-import { rig, bootSong, step, assert, finish, JOG, JOG_TURN } from './_song_rig.mjs';
+import { rig, bootSong, step, assert, finish, JOG, JOG_TURN, SHIFT, BACK } from './_song_rig.mjs';
 
 async function main() {
 const r = await bootSong();
@@ -340,6 +340,47 @@ step('⭐⭐ an abandoned Combine (never answered): the card goes, said, input b
     stepDown(0); stepDown(2);
     assert(JSON.stringify(keys()) === JSON.stringify(['song_len=0 48']), 'input after it was abandoned does nothing');
     stepUp(2); stepUp(0);
+    reset();
+});
+
+/* Flatten Song (Josh, 2026-12-02): the Song menu's row, asked first; the whole
+ * song, first region to last, through Combine. */
+const songMenu = () => { cc(SHIFT, 127); cc(JOG, 127); cc(JOG, 0); cc(SHIFT, 0); tick(); };
+const THREE = [[1, 0, 32, 0, 7, [0, 0, 0, N, N, N, N, N]], [2, 64, 32, 0, 3, [1, 1, N, N, N, N, N, N]],
+               [3, 160, 16, 1, 1, [N, N, N, N, N, N, N, N], 5]];
+step('⭐⭐ Flatten Song: the Song menu row, a confirm (No the default), then the song from its first region to its last made one', () => {
+    reset(THREE);
+    songMenu();
+    let l = list();
+    assert(l && l.rows.map((x) => x.label).join(',') === 'Follow,Flatten Song,Clear Song', JSON.stringify(l && l.rows));
+    jog(1); click();
+    assert(S.songConfirm && S.songConfirm.kind === 'flatten' && S.songConfirm.sel === 1, 'no confirm, or Yes the default');
+    click();                                        /* No */
+    assert(!S.songConfirm && !keys().length && S.song.sr.length === 3, 'No flattened');
+    songMenu(); jog(1); click(); jog(1); click();   /* Yes */
+    const k = keys();
+    assert(k.includes('song_combine=0 160'), 'not one Combine over the song: ' + JSON.stringify(k));
+    assert(srText() === '0+176b' && S.song.sr[0].tracks === 7, 'mirror ' + srText());
+    tick(8);
+    assert(popup().startsWith('FLATTENED'), popup());
+    reset();
+});
+
+step('⭐ Flatten Song refuses while the transport runs, and on an empty or already-one-region song; one linked region is made unique', () => {
+    S.playing = true; tick();
+    songMenu(); jog(1); click();
+    assert(!S.songConfirm && popup() === 'CAN NOT FLATTEN|TRANSPORT RUNNING', 'playing: ' + popup());
+    S.playing = false; tick();
+    reset([]);
+    songMenu(); jog(1); click(); jog(1); click();
+    assert(!keys().length && popup() === 'FLATTEN SONG|THE SONG IS EMPTY', 'empty: ' + popup());
+    reset([[3, 0, 16, 1, 1, [N, N, N, N, N, N, N, N]]]);
+    songMenu(); jog(1); click(); jog(1); click();
+    assert(!keys().length && popup() === 'FLATTEN SONG|ALREADY ONE REGION', 'one unique: ' + popup());
+    reset([[1, 0, 32, 0, 7, [0, 0, 0, N, N, N, N, N]]]);
+    songMenu(); jog(1); click(); jog(1); click();
+    assert(keys().includes('song_unique=0'), 'one linked region: not made unique');
+    tick(8);
     reset();
 });
 
