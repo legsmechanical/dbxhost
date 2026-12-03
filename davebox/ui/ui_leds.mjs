@@ -30,7 +30,7 @@ import { chordLayoutOn, chordPadColor } from './ui_chord_pads.mjs';
 import { pianoLayoutOn } from './ui_drummodel.mjs';
 import { customLayoutOn, customPadColor } from './ui_custom_chords.mjs';
 import { setLED, setButtonLED } from '/data/UserData/schwung/shared/input_filter.mjs';
-import { paintSongSteps, songSideColor, songStepsOwned, songGridUp, songAssignRow } from './ui_song.mjs';
+import { paintSongSteps, songSideColor, songStepsOwned, songGridUp, songAssignRow, songHeldGrid } from './ui_song.mjs';
 import { isSampledTrack, auInfo, auClipOf, auPos, auPlayheadChop, auPadToSlice, auLayoutOn, auLoopMarks, AU_LOOP_SECTIONS, auEnd, auSelSlice, auLazyOpen, auLazyState, auSliceHeard, auMarks,
          auIsSlice, auIsLoop, AU_LAZY_ARMED, AU_LAZY_RUN, AU_NOTE_BASE, auPlayRev } from './ui_audio.mjs';
 
@@ -863,6 +863,25 @@ export function paintSessionGrid() {
     }
 }
 
+/* The pads under a held step in Song mode (songHeldGrid): a unique region's
+ * copies on the top row, the rows below grey; otherwise the Session grid with
+ * the region's clips bright, the other clips dim, an empty slot off. */
+function paintSongHeldGrid() {
+    const g = songHeldGrid();
+    for (let row = 0; row < 4; row++) {
+        const sceneIdx = S.sceneRow + row;
+        for (let t = 0; t < 8; t++) {
+            const note = 92 - row * 8 + t;
+            let color;
+            if (t >= NUM_TRACKS) color = LED_OFF;
+            else if (g.uq) color = row > 0 ? DarkGrey : g.has(t, sceneIdx) ? trackColor(t) : LED_OFF;
+            else if (g.has(t, sceneIdx)) color = trackColor(t);
+            else color = trackClipHasContent(t, sceneIdx) ? trackDimColor(t) : LED_OFF;
+            cachedSetLED(note, color);
+        }
+    }
+}
+
 export function updateTrackLEDs() {
     if (!S.ledInitComplete) return;
 
@@ -978,7 +997,7 @@ export function updateTrackLEDs() {
      * jog click on the bank. Renders even when Steps Mode = Off so the user can edit
      * step intervals + levels in one dedicated mode. */
     const _songGrid = songGridUp();
-    if (_songGrid) paintSessionGrid();
+    if (_songGrid) paintSongHeldGrid();
     if (!S.sessionView && !_songGrid && S.stepIntervalMode && S.activeBank === 4) {
         const t  = S.activeTrack;
         const ac = effectiveClip(t);

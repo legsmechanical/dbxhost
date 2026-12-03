@@ -653,10 +653,24 @@ export function paintSongSteps() {
 export function songGridUp() {
     return !!(S.songView && !S.sessionView && S.songHeld);
 }
+/* What the pads show under a held step (Josh, 2026-12-02): in a unique
+ * region its copies on the top row — a track in it in its color, one not in
+ * it off — the rows below grey (a unique region takes no Session clip after
+ * it is made); otherwise the Session grid, each track's clip in the region
+ * bright and the other clips dim. `uq`, and `has(t, row)`: track t's clip of
+ * Session row `row` is in the region (any row, in a unique one). */
+export function songHeldGrid() {
+    const h = S.songHeld;
+    if (!h) return null;
+    const i = holdRegion(h), w = i >= 0 ? S.song.sr[i] : null;
+    const uq = isUnique(w);
+    return { uq, has: (t, row) => uq ? trackHas(w, t) : (trackHas(w, t) && w.slot[t] === row) || h.assigned[t] === row };
+}
 
-/* The side buttons: the scenes a held step can link (a row with a clip). */
+/* The side buttons: the scenes a held step can link (a row with a clip);
+ * none in a unique region. */
 export function songSideColor(sceneIdx) {
-    if (!S.songHeld) return LED_OFF;
+    if (!S.songHeld || songHeldGrid().uq) return LED_OFF;
     for (let t = 0; t < 8; t++) if (trackClipHasContent(t, sceneIdx)) return DarkGrey;
     return LED_OFF;
 }
@@ -868,6 +882,11 @@ const holdAssigned = (h) => h.assigned.some((x) => x >= 0);
  * went down (a resize keeps its start), or -1. */
 function heldRegion(h) {
     return h && h.rs >= 0 ? S.song.sr.findIndex((w) => w.start === h.rs) : -1;
+}
+/* The region a held step is on: its own (rs), or for a new hold the one its
+ * first clip made, once the song shows it. */
+function holdRegion(h) {
+    return h.rs >= 0 ? heldRegion(h) : songRegionAt(h.pos);
 }
 const regionLabel = (w, i) => songRegionName(w, i) || 'REGION';
 
@@ -1620,6 +1639,26 @@ function link(t, row) {
     S.screenDirty = true;
 }
 
+/* Track t out of the held step's region (Josh, 2026-12-02: tap the clip it
+ * has again): the engine clears that track over the region's span, so the
+ * track is silent there and a unique copy's row is freed; a region left with
+ * no track goes, but an empty one made so stays. A region not on the screen
+ * yet (a new hold's first clip, its answer still to come) waits for it. */
+function takeOut(t) {
+    const h = S.songHeld, i = holdRegion(h);
+    h.used = true;
+    if (i < 0 || editPending()) return;
+    const w = S.song.sr[i], name = regionLabel(w, i);
+    songEdit('CAN NOT TAKE OUT', 'song_clr', t + ' ' + w.start + ' ' + srEnd(w));
+    w.tracks &= ~(1 << t);
+    w.slot[t] = -1;
+    if (h.assigned[t] >= 0) h.assigned[t] = -1;
+    const gone = !w.tracks && !(w.flags & SR_KEEP);
+    if (gone) { S.song.sr.splice(i, 1); mirrorLen(); if (h.rs === w.start) h.rs = -1; }
+    showActionPopup('TRACK ' + (t + 1) + ' TAKEN OUT', gone ? name + ' DELETED' : 'OF ' + name);
+    S.screenDirty = true;
+}
+
 export function songOnStepPress(k) {
     if (S.songClipEd && S.songDlg) return true;   /* (under the editor's prompt) */
     if (!songLive()) return false;
@@ -1750,8 +1789,10 @@ export function songOnRec() {
     return true;
 }
 
-/* Pads: with a step held, the Session grid — a pad links that clip; with
- * none, the instrument's (not ours). */
+/* Pads: with a step held, the Session grid — a pad links that clip, or takes
+ * that track out when it is the clip the region already has; in a unique
+ * region only its top-row pads, each taking its track out (songHeldGrid).
+ * With none held, the instrument's (not ours). */
 export function songOnPadPress(d1) {
     if (d1 >= 68 && d1 <= 99 && S.songClipEd && S.songDlg) return true;   /* (under the editor's prompt) */
     if (d1 < 68 || d1 > 99 || !songLive()) return false;
@@ -1759,7 +1800,10 @@ export function songOnPadPress(d1) {
     if (!S.songHeld || !songAtRest()) return false;
     S.songPadsDown.add(d1);
     const off = d1 - 68, t = off % 8, row = S.sceneRow + 3 - Math.floor(off / 8);
-    link(t, row);
+    const g = songHeldGrid();
+    if (g.uq) { if (row === S.sceneRow && g.has(t, row)) takeOut(t); }
+    else if (g.has(t, row)) takeOut(t);
+    else link(t, row);
     invalidateLEDCache();
     forceRedraw();
     return true;
@@ -1787,7 +1831,7 @@ export function songOnCC(d1, d2) {
     if (!songAtRest()) return false;
     if (d1 === MoveLoop) { loopCC(d2); return true; }
     if (d1 >= 40 && d1 <= 43) {
-        if (d2 === 127 && S.songHeld) {
+        if (d2 === 127 && S.songHeld && !songHeldGrid().uq) {   /* (a unique region takes no scene) */
             link(-1, S.sceneRow + (3 - (d1 - 40)));
             invalidateLEDCache();
             forceRedraw();

@@ -289,11 +289,11 @@ step('⭐ a paste that cuts into its own source ends the copy (the source is not
 });
 
 step('⭐ a refusal says why: no row for a copy, too many notes', () => {
-    reset([[1, 0, 32, 1, 7, [N, N, N, N, N, N, N, N]], [2, 64, 32, 0, 3, [1, 1, N, N, N, N, N, N]]]);
+    reset();
     refuse.push(11);
-    stepDown(0); note(padFor(4, 1), 100); note(padFor(4, 1), 0); stepUp(0);
-    tick(24);
-    assert(popup() === 'CAN NOT ASSIGN|NO ROOM FOR A COPY', popup());
+    stepDown(5); tickHold(); jog(3); click(); stepUp(5);
+    tick(6);
+    assert(popup() === 'CAN NOT MAKE UNIQUE|NO ROOM FOR A COPY', popup());
     reset();
     refuse.push(5);
     stepDown(5); tickHold(); jog(3); click(); stepUp(5);
@@ -336,13 +336,12 @@ step('⭐⭐ 62 unique regions: the SONG FULL card (12), and the mirror read aga
     reset();
 });
 
-step('⭐ a clip tapped into a unique region: song_link, as into any region', () => {
+step('⭐ a unique region takes no Session clip once made (Josh, 2026-12-02): a clip tapped under its held step sends nothing', () => {
     reset([[1, 0, 32, 1, 7, [N, N, N, N, N, N, N, N]]]);
     stepDown(0); note(padFor(4, 1), 100); note(padFor(4, 1), 0); stepUp(0);
     tick(24);
     const k = keys();
-    assert(k.indexOf('song_link=0 4 1') >= 0, JSON.stringify(k));
-    assert(!/CAN NOT/.test(popup()), popup());
+    assert(!k.some((x) => /^song_link=/.test(x)), JSON.stringify(k));
     reset();
 });
 

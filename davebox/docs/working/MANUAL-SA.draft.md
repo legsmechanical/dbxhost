@@ -2715,10 +2715,11 @@ A region from one Session row is named after it (S1 for row 1); a region whose c
 - A new region lasts as long as its longest clip, up to the next region (the screen then says LENGTH TO NEXT). Its clips loop to fill it.
 - While you hold a step, [<] [>] and the zoom stay where they are.
 - Release the step when you are done. After that the region keeps its length, even if a clip gets longer.
-- Hold a step inside a region and tap a clip to put it in that region, replacing the clip that track had there.
-- Tapping a clip into a unique region gives that track its own copy of the clip, written out to the region's length; the region stays unique.
+- Hold a step inside a linked region and the pads show its clips bright, the rest of your Session clips dim. Tap a clip to put it in that region, replacing the clip that track had there. Tap a bright clip to take that track out of the region: it is silent there.
+- Hold a step inside a unique region and the top row of pads shows its tracks: a track in the region lights in its color, a track not in it stays off. The rows below are grey. Tap a lit pad to take that track out of the region; its copy is gone. A unique region takes no Session clips once it is made.
+- A region whose last track you take out is deleted, except an empty region, which stays empty.
 - An empty clip or a full song is refused, and the screen says why.
-- To make an **empty region**, hold an empty step and tap a later step: an empty unique region runs from the held step to the end of the tapped one (at least a beat). It stops at the next region (the screen then says EMPTY TO NEXT). It stays in the song with nothing in it until you delete it. Fill it with Edit region clip, or by tapping clips into it.
+- To make an **empty region**, hold an empty step and tap a later step: an empty unique region runs from the held step to the end of the tapped one (at least a beat). It stops at the next region (the screen then says EMPTY TO NEXT). It stays in the song with nothing in it until you delete it. Fill it with Edit region clip.
 
 **Editing a region**
 

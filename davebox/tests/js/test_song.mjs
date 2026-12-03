@@ -12,6 +12,7 @@ async function main() {
 const r = await bootSong();
 const { S, cc, note, tick, tap, chord, frame, header, prompt, list, stepDown, stepUp, padFor, sideFor, take, hc } = r;
 const bridge = await import('../../ui/ui_dsp_bridge.mjs');
+const { trackColor, trackDimColor } = await import('../../ui/ui_leds.mjs');
 const PLAY = 85, UP = 55, DOWN = 54, REC = 86;
 
 /* a framebuffer, so the overview's pixels can be read */
@@ -36,7 +37,7 @@ const answer = () => { const err = waiting.shift(); seq++; digest(dLen, Object.a
     const base = globalThis.host_module_set_param;
     globalThis.host_module_set_param = (k, v) => {
         base(k, v);
-        if (k !== 'song_link' && k !== 'song_link_row') return;
+        if (k !== 'song_link' && k !== 'song_link_row' && k !== 'song_clr') return;
         waiting.push(refuse.length ? refuse.shift() : 0);
         if (!defer) answer();
     };
@@ -252,6 +253,114 @@ step('⭐⭐ hold a step inside a region: it is drawn held; a clip replaces that
     stepUp(1);
     const w = flush();
     assert(w.some(([k, v]) => k === 'song_link' && v === '16 3 2'), JSON.stringify(w));
+});
+
+const led = (t, row) => rig.leds.get(padFor(t, row));
+const S4L = [[1, 0, 32, 0, 7, [0, 0, 0, N, N, N, N, N]],
+             [2, 32, 32, 0, 3, [1, 2, N, N, N, N, N, N]],
+             [3, 64, 32, 1, 255, [N, N, N, N, N, N, N, N]],
+             [4, 96, 16, 3, 1, [N, N, N, N, N, N, N, N]]];
+
+step('⭐⭐ a held linked region on the pads: its clips bright, the other clips dim, an empty slot off', () => {
+    take();
+    stepDown(1);                                   /* inside S1: tracks 1-3 on clip A */
+    tick(2);
+    assert(led(0, 0) === trackColor(0) && led(2, 0) === trackColor(2), 'the region\'s clips: ' + [led(0, 0), led(2, 0)]);
+    assert(led(3, 0) === trackDimColor(3) && led(0, 1) === trackDimColor(0), 'the other clips: ' + [led(3, 0), led(0, 1)]);
+    assert(led(0, 3) === 0, 'an empty slot: ' + led(0, 3));
+    assert(rig.btn.get(sideFor(0)) === hc.DarkGrey, 'the scenes are not lit');
+    stepUp(1); flush();
+});
+
+step('⭐⭐ tap a held linked region\'s bright clip: that track is taken out (song_clr over the region)', () => {
+    take();
+    stepDown(1);
+    note(padFor(1, 0), 100); note(padFor(1, 0), 0);
+    const p = r.S.actionPopupLines.slice();
+    const w = flush();
+    assert(w.some(([k, v]) => k === 'song_clr' && v === '1 0 32'), JSON.stringify(w));
+    assert(!w.some(([k]) => /^song_link$/.test(k)), 'linked instead: ' + JSON.stringify(w));
+    assert(p[0] === 'TRACK 2 TAKEN OUT' && p[1] === 'OF S1', 'popup ' + JSON.stringify(p));
+    assert(S.song.sr[0].tracks === 5 && S.song.sr[0].slot[1] === -1, 'the mirror: ' + JSON.stringify(S.song.sr[0]));
+    tick(2);
+    assert(led(1, 0) === trackDimColor(1), 'its clip still bright: ' + led(1, 0));
+    /* another clip on a track in it still switches it */
+    note(padFor(0, 1), 100); note(padFor(0, 1), 0);
+    stepUp(1);
+    const w2 = flush();
+    assert(w2.some(([k, v]) => k === 'song_link' && v === '16 0 1') && !w2.some(([k]) => k === 'song_clr'), JSON.stringify(w2));
+    regions(S4L); rev++; digest(112); settle();
+});
+
+step('⭐⭐ a held unique region: its tracks on the top row, the rows below grey, no scenes', () => {
+    regions([[1, 0, 32, 0, 7, [0, 0, 0, N, N, N, N, N]], [3, 64, 32, 1, 5, [N, N, N, N, N, N, N, N]]]);
+    rev++; digest(96); settle();
+    take();
+    stepDown(4);                                   /* bar 5: the unique region, tracks 1 and 3 */
+    tick(2);
+    assert(led(0, 0) === trackColor(0) && led(2, 0) === trackColor(2), 'its tracks: ' + [led(0, 0), led(2, 0)]);
+    assert(led(1, 0) === 0 && led(7, 0) === 0, 'a track not in it is lit: ' + [led(1, 0), led(7, 0)]);
+    assert(led(0, 1) === hc.DarkGrey && led(1, 2) === hc.DarkGrey && led(0, 3) === hc.DarkGrey, 'the rows below: ' + [led(0, 1), led(1, 2), led(0, 3)]);
+    assert(rig.btn.get(sideFor(0)) === 0, 'a scene is lit: ' + rig.btn.get(sideFor(0)));
+    stepUp(4); flush();
+});
+
+step('⭐⭐ a held unique region takes no Session clip: a lower pad, an unlit top pad and a scene do nothing', () => {
+    take();
+    stepDown(4);
+    note(padFor(1, 1), 100); note(padFor(1, 1), 0);
+    note(padFor(1, 0), 100); note(padFor(1, 0), 0);
+    note(padFor(0, 2), 100); note(padFor(0, 2), 0);
+    cc(sideFor(0), 127); cc(sideFor(0), 0);
+    stepUp(4);
+    const w = flush();
+    assert(!w.some(([k]) => /^song_(link|link_row|clr)$/.test(k)), JSON.stringify(w));
+    assert(S.song.sr[1].tracks === 5, 'the mirror changed');
+});
+
+step('⭐⭐ a held unique region\'s lit top pad takes that track out; the last one out deletes the region', () => {
+    take();
+    stepDown(4);
+    note(padFor(2, 0), 100); note(padFor(2, 0), 0);
+    let w = flush();
+    assert(w.some(([k, v]) => k === 'song_clr' && v === '2 64 96'), JSON.stringify(w));
+    assert(S.song.sr[1].tracks === 1, 'the mirror: ' + JSON.stringify(S.song.sr[1]));
+    tick(2);
+    assert(led(2, 0) === 0 && led(0, 0) === trackColor(0), 'the top row: ' + [led(2, 0), led(0, 0)]);
+    note(padFor(0, 0), 100); note(padFor(0, 0), 0);
+    const p = r.S.actionPopupLines.slice();
+    w = flush();
+    assert(w.some(([k, v]) => k === 'song_clr' && v === '0 64 96'), JSON.stringify(w));
+    assert(S.song.sr.length === 1 && S.song.len === 32, 'the region is still there: ' + JSON.stringify(S.song.sr));
+    assert(p[0] === 'TRACK 1 TAKEN OUT' && p[1] === 'U2 DELETED', 'popup ' + JSON.stringify(p));
+    stepUp(4); flush();
+});
+
+step('⭐ an empty region\'s last track out: the region stays, empty', () => {
+    regions([[5, 0, 32, 5, 2, [N, N, N, N, N, N, N, N]]]); rev++; digest(32); settle();
+    take();
+    stepDown(1);
+    note(padFor(1, 0), 100); note(padFor(1, 0), 0);
+    const w = flush();
+    assert(w.some(([k, v]) => k === 'song_clr' && v === '1 0 32'), JSON.stringify(w));
+    assert(S.song.sr.length === 1 && S.song.sr[0].tracks === 0, 'the empty region went: ' + JSON.stringify(S.song.sr));
+    stepUp(1); flush();
+    regions(S4L); rev++; digest(112); settle();
+});
+
+step('⭐ a new hold\'s clip tapped again before the song shows its region: nothing is taken out', () => {
+    take();
+    defer = true;
+    stepDown(9);                                   /* bar 10: a gap */
+    note(padFor(0, 0), 100); note(padFor(0, 0), 0);
+    tick(2);
+    note(padFor(0, 0), 100); note(padFor(0, 0), 0);
+    tick(24);
+    const w = take();
+    assert(!w.some(([k]) => k === 'song_clr'), 'took out a region not there yet: ' + JSON.stringify(w));
+    defer = false;
+    while (waiting.length) answer();
+    stepUp(9); flush();
 });
 
 step('⭐⭐ a refusal from the DSP: a popup says why, and takes back only its own link', () => {
