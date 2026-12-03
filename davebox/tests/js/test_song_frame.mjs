@@ -133,6 +133,29 @@ step('⭐ Note/Session full White in song mode', () => {
     assert(rig.btn.get(NOTE_SESSION) === 120, 'Note/Session ' + rig.btn.get(NOTE_SESSION));
 });
 
+step('⭐⭐ Copy in on U2: the screen, the replace question, the row question, a long copied list: the rails and 4 columns each', () => {
+    const short = [];
+    const look = (what) => {
+        const fb = shot('copy-' + what);
+        const l = sf.songFrameLast();
+        try { railsOk(fb, what); exact(fb, what); } catch (e) { short.push(String(e.message || e)); }
+        return l;
+    };
+    const pad = (t, row) => { r.note(92 - row * 8 + t, 100); r.note(92 - row * 8 + t, 0); tick(2); };
+    stepDown(4); tick(4);
+    r.cc(NOTE_SESSION, 127); r.cc(NOTE_SESSION, 0); tick(2);
+    assert(S.songHeld && S.songHeld.copy, 'setup: Copy in');
+    look('start');
+    pad(0, 1); look('replace-question');
+    r.cc(40 + 3, 127); r.cc(40 + 3, 0); tick(2); look('row-question');
+    for (let t = 2; t < 8; t++) pad(t, 1);
+    look('copied-list');
+    r.cc(NOTE_SESSION, 127); r.cc(NOTE_SESSION, 0); tick(2);
+    stepUp(4); tick(8);
+    regions(SONG); rev++; digest(96); S.songEditMs = -1e9; tick(8);
+    assert(!short.length, short.join(' | '));
+});
+
 /* the editor on U2's copy, track 1 */
 const HOLD = 30;
 const JOG = 3;

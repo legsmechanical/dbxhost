@@ -60,6 +60,7 @@ const regions = (list) => {
     rig.dsp.song_sr = list.length + '|' + list.map((w) => w.slice(0, 5).join(':') + ':' + w[5].join('.') + ';').join('');
 };
 const N = -1;
+const v0 = (w, key) => (w.find(([k]) => k === key) || [])[1] || '';
 const settle = () => { S.songEditMs = -1e9; tick(8); };
 const flush = () => { tick(24); return take(); };
 const overview = () => { const o = frame().filter((x) => x.fam === 'SongOverview').pop(); return o ? o.d : null; };
@@ -327,6 +328,88 @@ step('⭐⭐ a held unique region: its tracks on the top row, the rows below gre
     assert(led(0, 1) === hc.DarkGrey && led(1, 2) === hc.DarkGrey && led(0, 3) === hc.DarkGrey, 'the rows below: ' + [led(0, 1), led(1, 2), led(0, 3)]);
     assert(rig.btn.get(sideFor(0)) === 0, 'a scene is lit: ' + rig.btn.get(sideFor(0)));
     stepUp(4); flush();
+});
+
+step('⭐⭐ Copy in: Note/Session on a held unique region shows Session; a tap copies, a track with a clip there needs a second tap', () => {
+    regions([[1, 0, 32, 0, 7, [0, 0, 0, N, N, N, N, N]], [3, 64, 32, 1, 5, [N, N, N, N, N, N, N, N]]]);
+    rev++; digest(96); settle();
+    take();
+    stepDown(4); tick(2);
+    tap(NOTE_SESSION); tick(2);
+    assert(S.songView && !S.sessionView, 'left the song world: ' + [S.songView, S.sessionView]);
+    let p = prompt();
+    assert(p && p.title === 'COPY TO U2' && p.lines[0] === 'TAP A CLIP TO COPY IT', 'the screen: ' + JSON.stringify(p));
+    /* the Session grid: clips dim, an empty slot off, the rows' side buttons lit */
+    phase(1);
+    assert(led(1, 0) === trackDimColor(1) && led(0, 1) === trackDimColor(0) && led(1, 3) === 0, 'the grid: ' + [led(1, 0), led(0, 1), led(1, 3)]);
+    assert(rig.btn.get(sideFor(0)) === hc.DarkGrey, 'a row with clips is dark: ' + rig.btn.get(sideFor(0)));
+    /* a track not in the region: one tap copies */
+    note(padFor(1, 1), 100); note(padFor(1, 1), 0);
+    let w = flush();
+    assert(w.some(([k, v]) => k === 'song_link' && v === '64 1 1'), 'T2 not copied: ' + JSON.stringify(w));
+    assert(blinks(1, 1), 'the copied clip does not blink: ' + led(1, 1));
+    p = prompt();
+    assert(p.lines[0] === 'COPIED IN: T2B', 'the screen after: ' + JSON.stringify(p));
+    /* a track with a clip in the region: the first tap asks, the second replaces */
+    note(padFor(0, 2), 100); note(padFor(0, 2), 0);
+    w = flush();
+    assert(!w.some(([k]) => k === 'song_link'), 'replaced on one tap: ' + JSON.stringify(w));
+    p = prompt();
+    assert(p.lines[0] === 'T1 HAS A CLIP IN U2' && p.lines[1] === 'TAP AGAIN TO REPLACE', 'not asked: ' + JSON.stringify(p));
+    note(padFor(0, 2), 100); note(padFor(0, 2), 0);
+    w = flush();
+    assert(w.some(([k, v]) => k === 'song_link' && v === '64 0 2'), 'the second tap did not replace: ' + JSON.stringify(w));
+    /* another pad between the taps: that one asks instead */
+    note(padFor(2, 0), 100); note(padFor(2, 0), 0);
+    note(padFor(2, 1), 100); note(padFor(2, 1), 0);
+    w = flush();
+    assert(!w.some(([k]) => k === 'song_link'), 'a different pad confirmed: ' + JSON.stringify(w));
+    /* too slow: the question goes, the next tap asks again */
+    {
+        const f = S.clockFollowTicks; S.clockFollowTicks = true;
+        const t0 = S.clockMs;
+        while (S.clockMs - t0 < 1600) tick(1);
+        S.clockFollowTicks = f;
+    }
+    p = prompt();
+    assert(p.lines[0] === 'COPIED IN: T1C T2B', 'the question stayed: ' + JSON.stringify(p));
+    note(padFor(2, 1), 100); note(padFor(2, 1), 0);
+    w = flush();
+    assert(!w.some(([k]) => k === 'song_link') && prompt().lines[1] === 'TAP AGAIN TO REPLACE', 'a late second tap replaced: ' + JSON.stringify(w));
+    /* a side button: the row, asked first (tracks in it have clips) */
+    tap(sideFor(0));                               /* row A */
+    w = flush();
+    assert(!w.some(([k]) => /^song_link/.test(k)), 'the row on one press: ' + JSON.stringify(w));
+    p = prompt();
+    assert(/^ROW . REPLACES CLIPS$/.test(p.lines[0]) && p.lines[1] === 'PRESS AGAIN TO REPLACE', 'not asked: ' + JSON.stringify(p));
+    tap(sideFor(0));
+    w = flush();
+    assert(w.some(([k]) => k === 'song_link_row' && v0(w, 'song_link_row') === '64 0'), 'the row: ' + JSON.stringify(w));
+    /* the jog and its click do nothing here (no region menu) */
+    tap(JOG); w = flush();
+    assert(!w.length && prompt().title === 'COPY TO U2', 'the click did something: ' + JSON.stringify(w));
+    /* Note/Session again: the region's own view, not the list of what went in */
+    tap(NOTE_SESSION); tick(2);
+    phase(1);
+    assert(led(0, 1) === hc.DarkGrey && rig.btn.get(sideFor(0)) === 0, 'not the region\'s view: ' + [led(0, 1), rig.btn.get(sideFor(0))]);
+    assert(!prompt() || !/^COPY/.test(prompt().title), 'still copying');
+    assert(overview(), 'the region is not shown');
+    stepUp(4); flush();
+    assert(!S.sessionView && S.songView, 'the release left the song world');
+});
+
+step('⭐ Note/Session on a held LINKED region is not Copy in', () => {
+    regions([[1, 0, 32, 0, 7, [0, 0, 0, N, N, N, N, N]]]); rev++; digest(32); settle(); take();
+    stepDown(0); tick(2);
+    cc(NOTE_SESSION, 127);
+    assert(!(S.songHeld && S.songHeld.copy), 'a linked region took Copy in');
+    cc(NOTE_SESSION, 0); tick(2);
+    stepUp(0); flush();
+    if (S.sessionView) { tap(NOTE_SESSION); tick(2); }
+    if (!S.songView) chord();
+    /* (the steps after this one start from the unique-region song above) */
+    regions([[1, 0, 32, 0, 7, [0, 0, 0, N, N, N, N, N]], [3, 64, 32, 1, 5, [N, N, N, N, N, N, N, N]]]);
+    rev++; digest(96); settle(); take();
 });
 
 step('⭐⭐ a held unique region takes no Session clip: a lower pad, an unlit top pad and a scene do nothing', () => {

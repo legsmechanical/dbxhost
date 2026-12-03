@@ -663,6 +663,9 @@ export function songGridUp() {
 export function songHeldGrid() {
     const h = S.songHeld;
     if (!h) return null;
+    /* Copy in (Note/Session on a unique region's hold): the Session grid,
+     * what this hold copied bright, every other clip dim */
+    if (h.copy) return { uq: false, copy: true, has: (t, row) => h.assigned[t] === row };
     const i = holdRegion(h), w = i >= 0 ? S.song.sr[i] : null;
     const uq = isUnique(w);
     return { uq, has: (t, row) => uq ? trackHas(w, t) : (trackHas(w, t) && w.slot[t] === row) || h.assigned[t] === row };
@@ -1264,6 +1267,7 @@ function doPaste(g, mode) {
  * region, nothing else done with it. */
 function holdTick() {
     const h = S.songHeld;
+    if (h && h.arm && !copyArmed(h)) { h.arm = null; S.screenDirty = true; }
     if (h && h.b && h.b.combine && S.playing) { h.b.combine = false; h.b.dead = true; S.screenDirty = true; }   /* (started: the menu goes) */
     if (h && h.b && !h.b.combine && !h.b.dead && !S.playing && !songModalUp() && !S.songLoopHold && nowMs() - h.b.t0 >= STEP_HOLD_MS) {
         /* the second step held: Combine, while both regions are still there */
@@ -1332,7 +1336,8 @@ export function drawSongScreen() {
     }
     if (h) {
         const start = h.pos;
-        if (holdAssigned(h)) { drawAssigning(h, start); return; }
+        if (h.copy) { drawCopy(h); return; }
+        if (holdAssigned(h) && !h.copied) { drawAssigning(h, start); return; }   /* (copies: the region, below) */
         if (h.b && h.b.combine && heldRegion(h) >= 0 && combineRegion(h) >= 0) { drawCombineMenu(heldRegion(h), combineRegion(h)); return; }
         if (h.menu && heldRegion(h) >= 0) { drawRegionMenu(heldRegion(h), h.menu.sel); return; }
         const i = songRegionAt(start);
@@ -1671,6 +1676,66 @@ function zoom(dir) {
 
 /* A held step + a pad (track t's clip of Session row `row`) or a side button
  * (t < 0: the scene): linked into the region at the step. */
+/* ---- Copy in (Josh, 2026-12-03) --------------------------------------------
+ * Note/Session while a unique region's step is held turns the pads to the
+ * Session grid (Note/Session again turns them back; letting go of the step
+ * ends it). A tap COPIES that clip into the region as the track's own (the
+ * engine's song_link on a unique region: written out to the region's length,
+ * the region stays unique); a side button copies the row. A track that
+ * already has a clip in the region keeps it until the SAME pad is tapped
+ * again within COPY_CONFIRM_MS, the screen saying so ("tap replaces, but
+ * double tap is required to confirm and oled directs users"). */
+const COPY_CONFIRM_MS = 1500;
+function copyRegion(h) {
+    const i = holdRegion(h);
+    return i >= 0 && isUnique(S.song.sr[i]) ? i : -1;
+}
+function copyToggle(h) {
+    h.copy = !h.copy;
+    h.copied = true;
+    h.arm = null;
+    h.used = true;                       /* (no region menu after it) */
+    h.menu = null;
+    invalidateLEDCache();
+    forceRedraw();
+}
+/* t < 0: the whole row */
+function copyTap(t, row) {
+    const h = S.songHeld, i = copyRegion(h);
+    if (i < 0) { h.copy = false; h.arm = null; return; }
+    const w = S.song.sr[i];
+    const has = (u) => trackClipHasContent(u, row);
+    if (t >= 0 ? !has(t) || h.assigned[t] === row : ![0, 1, 2, 3, 4, 5, 6, 7].some(has)) return;   /* (an empty slot / row, or the clip just copied) */
+    const replaces = t >= 0 ? trackHas(w, t) : [0, 1, 2, 3, 4, 5, 6, 7].some((u) => has(u) && trackHas(w, u));
+    const a = h.arm;
+    if (replaces && !(a && a.t === t && a.row === row && nowMs() - a.ms < COPY_CONFIRM_MS)) {
+        h.arm = { t, row, ms: nowMs() };
+        S.screenDirty = true;
+        return;
+    }
+    h.arm = null;
+    link(t, row);
+}
+function copyArmed(h) {
+    return !!(h && h.arm && nowMs() - h.arm.ms < COPY_CONFIRM_MS);
+}
+function drawCopy(h) {
+    const i = copyRegion(h), w = i >= 0 ? S.song.sr[i] : null;
+    const name = w ? regionLabel(w, i) : 'REGION';
+    let lines;
+    if (copyArmed(h)) {
+        const a = h.arm;
+        lines = a.t >= 0 ? ['T' + (a.t + 1) + ' HAS A CLIP IN ' + name, 'TAP AGAIN TO REPLACE']
+                         : ['ROW ' + clipLetter(a.row) + ' REPLACES CLIPS', 'PRESS AGAIN TO REPLACE'];
+    } else {
+        const done = [];
+        for (let t = 0; t < 8; t++) if (h.assigned[t] >= 0) done.push('T' + (t + 1) + clipLetter(h.assigned[t]));
+        lines = done.length ? ['COPIED IN: ' + done.slice(0, 4).join(' ') + (done.length > 4 ? ' +' : ''), 'TAP ANOTHER CLIP']
+                            : ['TAP A CLIP TO COPY IT', 'INTO THE REGION'];
+    }
+    drawKitPrompt('COPY TO ' + name, lines, [['PAD', 'COPY'], ['SIDE', 'ROW']]);
+}
+
 function link(t, row) {
     const h = S.songHeld, start = h.pos;
     h.used = true;
@@ -1856,7 +1921,8 @@ export function songOnPadPress(d1) {
     S.songPadsDown.add(d1);
     const off = d1 - 68, t = off % 8, row = S.sceneRow + 3 - Math.floor(off / 8);
     const g = songHeldGrid();
-    if (g.uq) { if (row === S.sceneRow && g.has(t, row)) takeOut(t); }
+    if (g.copy) copyTap(t, row);
+    else if (g.uq) { if (row === S.sceneRow && g.has(t, row)) takeOut(t); }
     else if (g.has(t, row)) takeOut(t);
     else link(t, row);
     invalidateLEDCache();
@@ -1885,8 +1951,17 @@ export function songOnCC(d1, d2) {
     }
     if (!songAtRest()) return false;
     if (d1 === MoveLoop) { loopCC(d2); return true; }
+    {   /* Note/Session on a unique region's hold: Copy in, on and off */
+        const h = S.songHeld;
+        if (d1 === MoveNoteSession && h && !S.songLoopHold && !h.b && (h.copy || copyRegion(h) >= 0)) {
+            if (d2 === 127) copyToggle(h);
+            return true;
+        }
+        if (h && h.copy && (d1 === MoveMainKnob || d1 === MoveMainButton)) return true;
+    }
     if (d1 >= 40 && d1 <= 43) {
-        if (d2 === 127 && S.songHeld && !songHeldGrid().uq) {   /* (a unique region takes no scene) */
+        if (d2 === 127 && S.songHeld && S.songHeld.copy) copyTap(-1, S.sceneRow + (3 - (d1 - 40)));
+        else if (d2 === 127 && S.songHeld && !songHeldGrid().uq) {   /* (a unique region takes no scene) */
             link(-1, S.sceneRow + (3 - (d1 - 40)));
             invalidateLEDCache();
             forceRedraw();
