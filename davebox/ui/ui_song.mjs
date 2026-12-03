@@ -1627,14 +1627,14 @@ function page(dir) {
 }
 
 /* Zoom: in or out a rung; the page is the one that holds where the steps
- * started, so the place is kept. */
+ * started, so the place is kept. The header names the new zoom. */
 function zoom(dir) {
     const i = Math.max(0, Math.min(SONG_ZOOMS.length - 1, SONG_ZOOMS.indexOf(S.songZoom) + dir));
     const keep = zoomAnchor >= songStepPos(0) && zoomAnchor < songStepPos(16) ? zoomAnchor : songStepPos(0);
     zoomAnchor = keep;
     S.songZoom = SONG_ZOOMS[i];
     S.songPage = Math.floor(keep / (16 * S.songZoom));
-    showActionPopup('ZOOM', ZOOM_NAMES[S.songZoom] + ' A STEP');
+    /* no card (Josh, 2026-12-03): the header shows the zoom */
 }
 
 /* A held step + a pad (track t's clip of Session row `row`) or a side button

@@ -155,8 +155,10 @@ step('⭐⭐ Shift + < > zooms on the fixed ladder (1/4 .. 8 bars) keeping the p
     cc(SHIFT, 127); for (let i = 0; i < 6; i++) tap(LEFT); cc(SHIFT, 0); tick();
     assert(S.songZoom === 128, 'zoom out to 8 bars ' + S.songZoom);
     assert(/^SONG T1 \| 8 BARS/.test(header()), 'header ' + header());
+    S.actionPopupLines = [];
     cc(SHIFT, 127); tap(RIGHT); tap(RIGHT); cc(SHIFT, 0); tick();
     assert(S.songZoom === 32, '2 bars ' + S.songZoom);
+    assert(!(S.actionPopupLines || []).length, 'a zoom put up a card: ' + JSON.stringify(S.actionPopupLines));
     S.songZoom = 16; S.songPage = 0; tick();
     tap(LEFT);
     assert(S.songPage === 0, 'paged before the start');
