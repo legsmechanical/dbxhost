@@ -78,7 +78,7 @@ export const SONG_MAX_BARS = 999;
 const SONG_MAX_STEPS = SONG_MAX_BARS * SONG_BAR;
 const SESSION_ROWS = 16;
 const CLIP_HID0 = 17;
-const SR_UNIQUE = 1, SR_BAKED = 2;
+const SR_UNIQUE = 1, SR_BAKED = 2, SR_KEEP = 4;   /* SR_KEEP: made empty (song_new), kept with no track */
 /* Song steps per step button: 1/4 note, 1/2 bar, 1, 2, 4, 8 bars. */
 export const SONG_ZOOMS = [4, 8, 16, 32, 64, 128];
 const ZOOM_NAMES = { 4: '1/4', 8: '1/2', 16: '1 BAR', 32: '2 BARS', 64: '4 BARS', 128: '8 BARS' };
@@ -969,7 +969,7 @@ function edited() {
 function resize(k) {
     const h = S.songHeld, m = S.song, i = heldRegion(h);
     h.used = true;
-    if (i < 0) return;
+    if (i < 0) { makeEmpty(h, k); return; }
     const w = m.sr[i], b = stepSpan(k)[1];
     if (b <= w.start) return;
     let len = Math.max(4, b - w.start);                 /* a beat at least */
@@ -986,6 +986,33 @@ function resize(k) {
      * Insert would land in the gap */
     if (h.menu && h.pos >= w.start + len) h.menu = null;
     showActionPopup(cut ? 'LENGTH TO NEXT' : 'LENGTH', songLenText(len));
+    edited();
+}
+
+/* Hold an empty step + tap a later step (Josh, 2026-12-02: "a way to create
+ * empty unique regions"): an EMPTY unique region from the held step to where
+ * k ends, a beat at least, never into the next region (LENGTH TO NEXT). Not
+ * once a clip went in with this hold (that region is being made). From here
+ * the hold is that region's: another tap resizes it, a clip goes into it, its
+ * menu opens. */
+function makeEmpty(h, k) {
+    const m = S.song;
+    if (!h.isNew || holdAssigned(h) || h.linked || editPending()) return;
+    const start = h.pos, b = stepSpan(k)[1];
+    if (b <= start || songRegionAt(start) >= 0) return;
+    let len = Math.max(4, b - start);
+    const next = m.sr.find((x) => x.start > start);
+    const room = Math.min(next ? next.start - start : Infinity, SONG_MAX_STEPS - start);
+    const cut = len > room;
+    if (cut) len = room;
+    if (len < 1) return;
+    songEdit('CAN NOT MAKE', 'song_new', start + ' ' + len);
+    const at = m.sr.findIndex((x) => x.start > start);
+    m.sr.splice(at < 0 ? m.sr.length : at, 0, { id: -1, start, len, flags: SR_UNIQUE | SR_KEEP, tracks: 0,
+                                                slot: new Array(8).fill(-1), color: 0 });
+    mirrorLen();
+    h.rs = start; h.isNew = false;
+    showActionPopup(cut ? 'EMPTY TO NEXT' : 'EMPTY REGION', songLenText(len));
     edited();
 }
 
@@ -1285,7 +1312,7 @@ export function drawSongScreen() {
         if (h.menu && heldRegion(h) >= 0) { drawRegionMenu(heldRegion(h), h.menu.sel); return; }
         const i = songRegionAt(start);
         if (i >= 0) { drawOverview(i); return; }
-        drawKitPrompt(posText(start), ['EMPTY STEP', 'TAP CLIPS OR A SCENE'], [['PAD', 'CLIP'], ['SIDE', 'SCENE']]);
+        drawKitPrompt(posText(start), ['EMPTY STEP', 'TAP CLIPS OR A SCENE,', 'OR A STEP: EMPTY REGION'], [['PAD', 'CLIP'], ['SIDE', 'SCENE']]);
         return;
     }
     if (!m.sr.length) { drawKitPrompt('SONG', ['EMPTY', 'HOLD A STEP, TAP A CLIP'], null); return; }
@@ -1312,13 +1339,37 @@ function openClipEd(i) {
     /* a region an edit just made or moved is the engine's answer away from
      * having its id: not opened blind (tap again once it is in) */
     if (editPending() || !(w.id > 0)) { showActionPopup('CAN NOT EDIT', 'TAP AGAIN'); return; }
-    if (!trackHas(w, t)) { showActionPopup('T' + (t + 1) + ' HAS NO CLIP', 'IN ' + name); return; }
+    if (!trackHas(w, t)) {
+        /* a unique region: the track gets an empty clip of its own there, as
+         * long as the region, and the editor opens on it (Josh, 2026-12-02:
+         * an empty region filled from here) — not an Audio track's, which
+         * Record never fills */
+        if (isUnique(w) && S.trackPadMode[t] !== 3 && S.trackPadMode[t] !== 4) { blankClip(w, name, t); return; }
+        showActionPopup('T' + (t + 1) + ' HAS NO CLIP', 'IN ' + name);
+        return;
+    }
     if (!isUnique(w) && w.slot[t] >= 0) {
         /* (Make unique waits for the transport, as in the menu) */
         S.songDlg = { kind: 'editlink', sel: 0, start: w.start, name, t, n: S.playing ? 1 : 2 };
         return;
     }
     clipEdEnter(w, name, t);
+}
+/* Track t's empty clip in unique region w (song_blank), then the editor on it. */
+function blankClip(w, name, t) {
+    const id = w.id;
+    const then = () => {
+        const v = S.song.sr.find((x) => x.id === id);
+        if (!v) return;
+        v.tracks |= 1 << t; v.slot[t] = -1;
+        S.song.rev = -1;                         /* (read the song again) */
+        if (!S.songView || S.songClipEd || S.activeTrack !== t) return;   /* (left meanwhile) */
+        clipEdEnter(v, name, t);
+    };
+    S.song.jseq = -1;                            /* (a fresh answer count: as the editor's switch) */
+    linkWrite('song_blank', w.start + ' ' + t,
+              { edit: 'CAN NOT EDIT', then, lock: lockOf('NEW CLIP', 'TRACK ' + (t + 1) + ' NEW CLIP', 'CAN NOT EDIT', 'IN REGION ' + name) });
+    lockCard();
 }
 /* The prompt's answer, for the track it asked about. */
 function clipEdChoose(g) {

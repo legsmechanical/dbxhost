@@ -15,14 +15,14 @@ import { rig, bootSong, step, assert, finish, SHIFT, JOG, JOG_TURN, BACK, NOTE_S
 
 async function main() {
 const r = await bootSong();
-const { S, cc, tick, chord, frame, list, stepDown, stepUp, take } = r;
+const { S, cc, tick, chord, frame, list, stepDown, stepUp, take, note, padFor } = r;
 
 let rev = 1, seq = 1;
 const digest = (lenSteps, o) => {
     o = o || {};
     rig.dsp.song_digest = [rev, lenSteps, 0, 0, 0, 0, 0, o.err || 0, seq].join(' ') + '|';
 };
-const ANSWERED = /^song_(link|link_row|len|clr|ins|rm|unique|split|paste)$/;
+const ANSWERED = /^song_(link|link_row|len|clr|ins|rm|unique|split|paste|new|blank)$/;
 const waiting = [], refuse = [];
 let defer = false;
 const answer = () => { const err = waiting.shift(); seq++; digest(96, { err }); };
@@ -464,6 +464,65 @@ step('⭐ the editor closed while its assign is in flight: the answer is still r
     S.sessionView = false; tick(2);
     chord();
     reset();
+});
+
+/* ---- empty unique regions (Josh, 2026-12-02) ---- */
+const srAt = (p) => S.song.sr.find((w) => w.start === p);
+
+step('⭐⭐ hold an empty step + tap a later one: an empty unique region to where that step ends; the hold is then its own', () => {
+    home(); take(); S.actionPopupLines = [];
+    assert(S.songZoom === 16 && !srAt(32), 'setup: steps are bars, 32 is empty');
+    stepDown(2); tick(2);
+    stepDown(3); stepUp(3);
+    let k = keys();
+    assert(k.includes('song_new=32 32'), 'not made: ' + JSON.stringify(k));
+    const w = srAt(32);
+    assert(w && w.len === 32 && w.flags === 5 && w.tracks === 0, 'the mirror: ' + JSON.stringify(w));
+    assert(popup() === 'EMPTY REGION|2 BARS', popup());
+    assert(S.songHeld && S.songHeld.rs === 32, 'the hold is not the new region\'s');
+    stepDown(2 + 0); stepUp(3);                     /* (a second tap on the same step: nothing new) */
+    assert(!keys().some((x) => /^song_new/.test(x)), 'a second region from one hold');
+    stepUp(2); tick(2);
+    reset();
+});
+
+step('⭐⭐ an empty region stops at the next one; none once a clip went in with the hold; none from a step before', () => {
+    home(); take(); S.actionPopupLines = [];
+    stepDown(2); tick(2);
+    stepDown(5); stepUp(5);                         /* to the end of bar 6, past U2's start at bar 5 */
+    { const kk = keys(); assert(kk.includes('song_new=32 32') && popup() === 'EMPTY TO NEXT|2 BARS', 'cut: ' + popup() + ' ' + JSON.stringify(kk) + ' held ' + JSON.stringify(S.songHeld && { rs: S.songHeld.rs, isNew: S.songHeld.isNew, b: S.songHeld.b })); }
+    stepUp(2); tick(2);
+    reset(); take();
+    stepDown(6); tick(2);                           /* a clip first: that hold makes a linked region */
+    note(padFor(0, 0), 100); note(padFor(0, 0), 0); tick(2);
+    take();
+    stepDown(7); stepUp(7);
+    assert(!keys().some((x) => /^song_new/.test(x)), 'an empty region after a clip went in');
+    stepUp(6); tick(2);
+    reset(); take();
+    stepDown(3); tick(2);
+    stepDown(2); stepUp(2);                         /* a step before the held one */
+    assert(!keys().some((x) => /^song_new/.test(x)), 'an empty region from a step before');
+    stepUp(3); tick(2);
+    reset();
+});
+
+step('⭐⭐ Edit region clip on a track with no clip in a unique region: an empty clip of its own, then the editor on it; an Audio track says so', () => {
+    home(); take();
+    S.activeTrack = 4; tick();                      /* T5: no clip in U2 */
+    defer = true;
+    menu(4); click(); stepUp(4); tick(9);          /* (the send waits for a fresh answer count) */
+    let k = keys();
+    assert(k.includes('song_blank=64 4') && !S.songClipEd, 'no blank asked for: ' + JSON.stringify(k));
+    defer = false; answer(); tick(9);
+    k = keys();
+    assert(S.songClipEd && S.songClipEd.t === 4 && k.includes('song_edit=4 2'), 'the editor did not open on it: ' + JSON.stringify(k));
+    home();
+    S.activeTrack = 5; S.trackPadMode[5] = 3; tick(); take(); S.actionPopupLines = [];
+    menu(4); click(); stepUp(4);
+    assert(!keys().some((x) => /^song_blank/.test(x)) && !S.songClipEd && popup() === 'T6 HAS NO CLIP|IN U2', 'Audio: ' + popup());
+    S.trackPadMode[5] = 0; S.activeTrack = 0; tick();
+    home();
 });
 
 finish('test_song_clip_edit');

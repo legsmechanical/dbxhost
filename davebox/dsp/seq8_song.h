@@ -73,6 +73,7 @@ typedef struct {
 #define SONG_SR_MAX         128    /* song-wide regions (ids 1..255 never run out) */
 #define SONG_SR_UNIQUE      1u     /* its entries are copies (hidden rows), not links */
 #define SONG_SR_BAKED       2u     /* a unique region with its play effects written in */
+#define SONG_SR_KEEP        4u     /* made empty (song_new): stays with no track in it, until deleted */
 typedef struct {
     uint32_t start;                /* in master steps (16 to a bar): edges may land on any step */
     uint32_t len;                  /* fixed once made: clip-length edits never move it */
@@ -141,6 +142,7 @@ typedef struct {
     uint8_t  fscr;
     uint8_t  fit;                  /* UQB copying an empty clip for the region clip editor: the copy
                                     * takes the region's length (song_fit_empty) */
+    uint8_t  blank;                /* UQB: no copy, a fresh empty clip in the row (song_blank) */
 } song_job_t;
 
 /* The Unroll or print at the head of the queue (seq8_unroll.c): the region it

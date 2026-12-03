@@ -165,7 +165,7 @@ step('⭐⭐ hold an EMPTY step: the screen says so, the pads are the Session gr
     take();
     stepDown(8);                                   /* bar 9: after C4 */
     const p = prompt();
-    assert(p && p.title === 'BAR 9' && p.lines[0] === 'EMPTY STEP' && p.lines[1] === 'TAP CLIPS OR A SCENE', JSON.stringify(p));
+    assert(p && p.title === 'BAR 9' && p.lines[0] === 'EMPTY STEP' && p.lines[1] === 'TAP CLIPS OR A SCENE,' && p.lines[2] === 'OR A STEP: EMPTY REGION', JSON.stringify(p));
     tick(2);
     assert(rig.leds.get(padFor(1, 0)) !== undefined && rig.leds.get(padFor(1, 0)) !== 0, 'track 2 row 1 is dark on the pads');
     assert(rig.leds.get(padFor(1, 3)) === 0, 'an empty Session slot is lit: ' + rig.leds.get(padFor(1, 3)));

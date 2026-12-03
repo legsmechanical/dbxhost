@@ -18,7 +18,7 @@ const digest = (lenSteps, o) => {
 };
 /* The DSP answers every link and every edit at once (job_seq + 1, job_err):
  * queue refusals in `refuse`; with `defer` set the answers wait for answer(). */
-const ANSWERED = /^song_(link|link_row|len|clr|ins|rm)$/;
+const ANSWERED = /^song_(link|link_row|len|clr|ins|rm|new)$/;
 const refuse = [], waiting = [];
 let defer = false, dLen = 96;
 const answer = () => { const err = waiting.shift(); seq++; digest(dLen, { err }); };
@@ -312,10 +312,12 @@ step('⭐⭐ lengthening stops at the next region, and says so', () => {
     reset();
 });
 
-step('⭐ a step before the region\'s start does nothing; a gap\'s hold resizes nothing', () => {
+step('⭐ a step before the region\'s start does nothing; a gap\'s hold + a later step makes an empty region (to the next one)', () => {
     stepDown(5); stepDown(2); stepUp(2); stepUp(5);
-    stepDown(3); stepDown(6); stepUp(6); stepUp(3);
     assert(!keys().length && srText() === '0+32 64+32', 'wrote ' + srText());
+    stepDown(3); stepDown(6); stepUp(6); stepUp(3);
+    assert(JSON.stringify(keys()) === JSON.stringify(['song_new=48 16']) && srText() === '0+32 48+16 64+32', 'the gap: ' + srText());
+    reset();
 });
 
 step('⭐ at 1/4 note a resize lands on a beat', () => {
