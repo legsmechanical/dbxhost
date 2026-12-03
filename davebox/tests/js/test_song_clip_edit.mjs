@@ -539,6 +539,30 @@ step('⭐⭐ Edit region clip on a track with no clip in a unique region: an emp
     home();
 });
 
+step('⭐⭐ a track change in a unique region\'s editor onto a track with no clip there: an empty clip of its own, the editor onto it; Audio says so', () => {
+    home(); take();
+    S.activeTrack = 0; tick();
+    menu(4); click(); stepUp(4); tick(9); take();   /* U2, T1's copy */
+    assert(S.songClipEd && S.songClipEd.t === 0, 'setup: the editor on U2 T1');
+    const u = S.song.sr.find((x) => x.start === 64);
+    const free = [1, 2, 3, 5, 6, 7].filter((x) => !((u.tracks >> x) & 1));
+    assert(free.length >= 2, 'setup: two tracks not in U2 ' + u.tracks);
+    const [t, ta] = free;
+    defer = true;
+    S.activeTrack = t; tick(9);
+    let k = keys();
+    assert(k.includes('song_blank=64 ' + t) && S.songClipEd && popup() !== 'NO CLIP IN REGION', 'no blank asked for: ' + JSON.stringify(k) + ' ' + popup());
+    defer = false; answer(); tick(9);
+    k = keys();
+    assert(S.songClipEd && S.songClipEd.t === t && k.includes('song_edit=' + t + ' ' + u.id) && ((S.song.sr.find((x) => x.start === 64).tracks >> t) & 1),
+           'the editor did not go onto it: ' + JSON.stringify(k));
+    take(); S.actionPopupLines = [];
+    S.trackPadMode[ta] = 3; S.activeTrack = ta; tick(9);
+    assert(!keys().some((x) => /^song_blank/.test(x)) && popup() === 'NO CLIP IN REGION', 'Audio: ' + popup());
+    S.trackPadMode[ta] = 0; S.activeTrack = 0; tick(8);
+    home();
+});
+
 finish('test_song_clip_edit');
 }
 main();

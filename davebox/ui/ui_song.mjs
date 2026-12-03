@@ -1384,7 +1384,14 @@ function blankClip(w, name, t) {
         if (!v) return;
         v.tracks |= 1 << t; v.slot[t] = -1;
         S.song.rev = -1;                         /* (read the song again) */
-        if (!S.songView || S.songClipEd || S.activeTrack !== t) return;   /* (left meanwhile) */
+        const e = S.songClipEd;
+        if (e) {
+            /* made from inside the editor (a track change): the editor goes
+             * onto it, if it is still on this region and this track */
+            if (e.id === id && e.t === t && !S.sessionView) { clipEdOpenTrack(e, t); e.sync = EDIT_SYNC_POLLS; }
+            return;
+        }
+        if (!S.songView || S.activeTrack !== t) return;   /* (left meanwhile) */
         clipEdEnter(v, name, t);
     };
     S.song.jseq = -1;                            /* (a fresh answer count: as the editor's switch) */
@@ -1466,8 +1473,12 @@ function clipEdPoll() {
         const prev = e.t, t = S.activeTrack;
         e.t = t;
         const w = S.song.sr.find((x) => x.id === e.id);
-        if (!trackHas(w, t)) showActionPopup('NO CLIP IN REGION');
-        else if (!isUnique(w) && w.slot[t] >= 0 && e.ok.indexOf(t) < 0) {
+        if (!trackHas(w, t)) {
+            /* a unique region: an empty clip of its own, as on opening the
+             * editor (Josh, 2026-12-03: "empty clip to match"); not Audio */
+            if (isUnique(w) && S.trackPadMode[t] !== 3 && S.trackPadMode[t] !== 4) blankClip(w, e.name, t);
+            else showActionPopup('NO CLIP IN REGION');
+        } else if (!isUnique(w) && w.slot[t] >= 0 && e.ok.indexOf(t) < 0) {
             /* a linked clip is the Session clip everywhere it is linked: asked,
              * as on opening (only Edit linked clip here — Make unique waits
              * for the song screen); Back goes back to the track before */
