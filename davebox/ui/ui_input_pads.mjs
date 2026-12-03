@@ -20,6 +20,7 @@ import { autoHoldJumpBegin, autoHoldJumpEnd } from './ui_automation_bank.mjs';
 import { nowMs } from './ui_clock.mjs';
 import { automationClearStep, automationExtendPress, automationExtendFromLock } from './ui_automation.mjs';
 import { devSnapOpen, devSnapClear, devSnapRecall, devSnapSave } from './ui_devsnap.mjs';
+import { songOpen, songPadPress } from './ui_song.mjs';
 import { drumPadToLane, drumPadToVelZone, drumVelZoneToVelocity, _clipIsEmpty,
     clipHasContent, effectiveVelocity, stepEntryVelocity,
     ARP_VEL_CANON, arpVelLevel, VEL_THRU } from './ui_pure.mjs';
@@ -888,6 +889,15 @@ function _onPadPressTrackView(status, d1, d2) {
 }
 
 export function _onPadPress(status, d1, d2) {
+        /* SONG screen (ui_song): the pads ARE its surface — eight track
+         * columns of four clips, the arrangement's cross-section at the step
+         * under the cursor (see songPadPress). Nothing here may launch a clip
+         * or play a note underneath the screen; a press the arrangement does
+         * not take is swallowed rather than passed down. */
+        if (songOpen()) {
+            if ((status & 0xF0) === 0x90 && d2 > 0) songPadPress(d1);
+            return;
+        }
         if (S.mergeNoticePending) return;   /* Live Merge notice is modal (Rec/Back only) */
         /* PROJECTS pad picker is modal: pads are project slots. */
         if (S.projectPadPicker && d1 >= 68 && d1 <= 99) {

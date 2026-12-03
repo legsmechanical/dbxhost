@@ -98,6 +98,7 @@ import { isTextEntryActive } from '/data/UserData/schwung/shared/text_entry.mjs'
 import { closeDaveBox } from './ui_daves.mjs';
 import { miActive, miClose, miOffered } from './ui_midi_import.mjs';
 import { devSnapOpen, devSnapLeave, devSnapUndo, devSnapRedo } from './ui_devsnap.mjs';
+import { songOpen, songLeave, songRotate, songClick, songKnob, songBack, songDeleteSelected, songPage } from './ui_song.mjs';
 import { applyTrackConfig, readBankParams, applyBankParam,
     refreshPerClipBankParams, resyncDrumTrack,
     unlatchAllTracks, queueLiveNoteOff } from './ui_dsp_bridge.mjs';
@@ -175,7 +176,35 @@ function _finishKeyScaleEdit(label, ev) {
     S.screenDirty = true;
 }
 
+/* Which CCs the SONG screen swallows. Back is handled above it; these are the
+ * controls the screen itself uses, plus the transport it deliberately leaves
+ * live. */
+function _songConsumesCC(d1) {
+    if (d1 === MovePlay || d1 === MoveShift || d1 === MoveDelete) return false;
+    /* ⚠ THE JOG IS THE SCREEN'S VERB (its footer says `JOG STEP`) — the click
+     * must reach `_onCC_jog` -> songClick(), and the turn is its list selector.
+     * Leaving the CLICK out of this list swallowed it before it got there, so
+     * MODE / LOOP / TRACK / + ADD STEP / CLEAR TRACK were dead on hardware while
+     * jog turns still moved the cursor — the one gesture that worked hid the
+     * five that did not. Found on the device 2026-12-02 (the OLED was read and
+     * the click did nothing); pinned by tests/js/test_song_mode_screen.mjs. */
+    if (d1 === MoveMainKnob || d1 === MoveMainTouch || d1 === MoveMainButton) return false;
+    if (d1 >= 71 && d1 <= 78) return false;      /* the 8 knobs */
+    if (d1 >= 102 && d1 <= 109) return false;    /* ...and their touches */
+    return true;
+}
+
 function _onCC_jog(d1, d2) {
+    /* SONG screen: the jog is its list selector, and the click is its verb. */
+    if (songOpen()) {
+        if (d1 === MoveMainKnob) { songRotate(decodeDelta(d2)); return; }
+        if (d1 === MoveMainButton && d2 === 127) {
+            if (S.deleteHeld) songDeleteSelected();
+            else songClick();
+            return;
+        }
+        return;
+    }
     /* ⭑⭑ BANK PICKER: the click is the ONLY thing that applies a bank (Josh,
      * 2026-08-25). Everything else abandons — the touch release, the settle
      * timeout, Shift+jog, Back.
@@ -2708,7 +2737,7 @@ export function backTapWouldAct() {
     if (S.globalEnumPick) return true;
     if (autoMenuUp() || doorScreenUp()) return true;     /* AUTOMATION's layers / its screen */
     if (S.confirmMacroClear) return true;
-    if (S.snapshotPicker || S.templateManager || S.tempoSelectActive ||
+    if (S.snapshotPicker || S.templateManager || S.song || S.tempoSelectActive ||
         S.mergeNoticePending || S.mergeCountingIn ||
         S.pendingMergePlacement || S.mergeSoloPlacement >= 0 ||
         S.capturePlaceTrack >= 0 || S.pendingSceneBakePicker || sampleFlowUp() || resampleRunning() ||
@@ -2775,7 +2804,7 @@ export function atOverview() {
     if (S.stepRecActive)                                            return false;
     if (S.globalMenuOpen || S.daveBox || S.projectPadPicker)        return false;
     if (miActive())                                                 return false;
-    if (S.snapshotPicker || S.templateManager || S.globalEnumPick)  return false;
+    if (S.snapshotPicker || S.templateManager || S.song || S.globalEnumPick)  return false;
     if (S.tapTempoOpen || S.tempoSelectActive)                      return false;
     if (S.mergeNoticePending || S.mergeCountingIn ||
         S.pendingMergePlacement || S.mergeSoloPlacement >= 0)       return false;
@@ -2832,6 +2861,7 @@ function _tearDownToOverview() {
     if (S.auPanel) closeAudioPanel();                          /* WAVE and the AUDIO editor */
     if (S.snapshotPicker) { S.snapshotPicker.confirm = null; closeSnapshotPicker(false); }
     if (S.templateManager) closeTemplateManager(false);
+    if (S.song) songLeave(false);   /* the escape goes to the overview, not the menu */
     if (S.globalEnumPick) closeGlobalEnumPick(false);          /* abandon, never commit */
     if (S.tempoSelectActive) {
         /* Keep the auditioned tempo, exactly as Back and the jog-click do. */
@@ -2994,6 +3024,12 @@ function _backTap() {
     }
     if (S.templateManager) {              /* confirm → menu → list → the Project menu */
         if (!templateManagerBack()) closeTemplateManager();
+        forceRedraw(); return;
+    }
+    /* SONG screen: Back peels the clear prompt first, else leaves. Leaving
+     * returns to where it was opened from (Project Settings). */
+    if (songOpen()) {
+        if (!songBack()) songLeave();
         forceRedraw(); return;
     }
     if (S.globalEnumPick) { closeGlobalEnumPick(false); forceRedraw(); return; }
@@ -5208,6 +5244,12 @@ function _sessionKnobParam(knobIdx, d2) {
 }
 
 function _onCC_knobs(d1, d2) {
+    /* SONG screen: k1 and k2 edit the selected step; the rest are swallowed
+     * here rather than falling through to a bank the user cannot see. */
+    if (songOpen()) {
+        if (d1 >= 71 && d1 <= 78) songKnob(d1 - 71, decodeDelta(d2));
+        return;
+    }
     /* Knob CCs 71-78: apply delta to active bank parameter.
      * Relative encoder: d2 1-63 = CW (+1), d2 64-127 = CCW (-1).
      * pm.sens > 1 = accumulate that many ticks before firing one unit change.
@@ -6062,6 +6104,24 @@ export function _onCCMsg(d1, d2) {
     if (resampleModalCC(d1, d2)) return;
     if (d1 === MoveBack && S.moveCoRunTrack < 0) {
         _handleBack(d2); return;
+    }
+    /* SONG screen (ui_song): modal for every button it does not own, so a
+     * track or scene press cannot launch a clip behind it. The TRANSPORT is
+     * exempt — Play starts the song from this screen, which is the point of
+     * having a song — and so are the jog, the knobs and the two modifiers its
+     * own gestures use (Shift, Delete). Press and release both: a release the
+     * screen never saw would fire a tap-on-release handler. */
+    /* Up/Down PAGE the pads through the sixteen clips (four per page), the same
+     * gesture Session View uses for its scene groups — so it has to be claimed
+     * here, before the view's own Up/Down (octave, lane page) can see it. */
+    if (songOpen() && (d1 === MoveUp || d1 === MoveDown)) {
+        if (d2 > 0) songPage(d1 === MoveUp ? -1 : 1);
+        S._modalSwallowCC = d1;
+        return;
+    }
+    if (songOpen() && _songConsumesCC(d1)) {
+        S._modalSwallowCC = d1;
+        return;
     }
     /* Live Merge NOTICE up (Shift+Rec pressed, count-in not started): modal —
      * only Rec (start the count-in) and Back (cancel) do anything; every other

@@ -13,6 +13,7 @@ import { S, PERF_FACTORY_PRESETS, stepRevealAvailable, stepHoldEstablished, loop
 import { seqFollowOn, cardHoldShows } from './ui_prefs.mjs';
 import { drawDaveBox, drawBannerDave, BANNER_H, drawDaveLoading } from './ui_daves.mjs';
 import { devSnapOpen, devSnapHints, devSnapTitle } from './ui_devsnap.mjs';
+import { songOpen, drawSong } from './ui_song.mjs';
 /* ui_engine imports only `os`, so this edge creates no cycle. */
 import { SESS_KNOB_MODES, SESS_COMP_MODE, sessModeIsEq, sessLevelReal, engineLoadedModule, engineGeneratorName, faderGainToTravel} from './ui_engine.mjs';
 import { stripCell, STRIP_SPECS } from './ui_strip.mjs';
@@ -2504,7 +2505,7 @@ export function bankCardVisible() {
 /* The same list WITHOUT the global menu and what nests inside it: the layers
  * a jog hold must never put the bank map over (bankMapDeferrable). */
 export function coveredByMoreThanMenu() {
-    return !!(devSnapOpen() || S.stepReveal || S.sessionOverlayHeld || S.snapshotPicker || S.templateManager || S.templateNameEntry || S.daveBox || miActive() ||
+    return !!(devSnapOpen() || songOpen() || S.stepReveal || S.sessionOverlayHeld || S.snapshotPicker || S.templateManager || S.templateNameEntry || S.daveBox || miActive() ||
         S.projectPadPicker || S.pendingSceneBakePicker ||
         S.mergePlacing || S.mergeNoticePending || S.pendingMergePlacement ||
         S.tempoSelectActive || S.mergeSoloPlacement >= 0 || S.capturePlaceTrack >= 0 ||
@@ -2516,7 +2517,7 @@ export function coveredByMoreThanMenu() {
 }
 
 export function soundModeCovered() {
-    return !!(devSnapOpen() || S.stepReveal || S.sessionOverlayHeld || S.snapshotPicker || S.templateManager || S.templateNameEntry || S.daveBox || miActive() ||
+    return !!(devSnapOpen() || songOpen() || S.stepReveal || S.sessionOverlayHeld || S.snapshotPicker || S.templateManager || S.templateNameEntry || S.daveBox || miActive() ||
         S.projectPadPicker || S.pendingSceneBakePicker ||
         S.mergePlacing || S.mergeNoticePending || S.pendingMergePlacement ||
         S.tempoSelectActive || S.mergeSoloPlacement >= 0 || S.capturePlaceTrack >= 0 ||
@@ -2963,6 +2964,9 @@ function drawUIBody() {
     /* ...under a held step's page (hold + jog right), as sound mode is */
     if (S.auPanel && !S.stepReveal && S.auEditor) { hudScreen('audio-wave-editor'); drawAudioWaveEditor(); return; }
     if (S.snapshotPicker) { hudScreen('snapshot-picker'); drawSnapshotPicker(); return; }
+    /* SONG MODE: a screen of the app's own structure — the kit's header, list
+     * and hint row, like the other rebuilt screens (ui_song.mjs). */
+    if (songOpen()) { hudScreen('song'); drawSong(); return; }
     if (S.templateManager || (S.templateNameEntry && templateTextEntryUp())) { hudScreen('template-manager'); drawTemplateManager(); return; }
     /* ⭑ The exit confirm outranks the picker (2026-09-16). Hold-Back already
      * raised it from here — checkBackHold() has no picker guard — but the

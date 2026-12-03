@@ -147,6 +147,18 @@ check "song invalid (davebox)"         "$REPO/davebox/ui/ui_dialogs.mjs"     "in
 check "switch-slot refusal prefix"     "$HERE/scripts/project-cmd.sh"        'why="unreadable:%s"'
 check "picker reads that prefix"       "$REPO/davebox/ui/ui_dialogs.mjs"     "a.why.indexOf('unreadable:') === 0"
 
+# SONG MODE: the step list's limits are declared on both sides — the SONG
+# screen bounds what it sends (ui_constants.mjs), the engine bounds what it
+# accepts (seq8.c). The DSP clamps, so a drift is not a crash: it is a list
+# that silently stops at a number the screen did not predict.
+check "song steps (davebox DSP)"       "$REPO/davebox/dsp/seq8.c"            '#define SEQ8_SONG_MAX        32'
+check "song steps (davebox UI)"        "$REPO/davebox/ui/ui_constants.mjs"   'export const SONG_MAX            = 32;'
+check "song bars (davebox DSP)"        "$REPO/davebox/dsp/seq8.c"            '#define SONG_BARS_MAX        64'
+check "song bars (davebox UI)"         "$REPO/davebox/ui/ui_constants.mjs"   'export const SONG_BARS_MAX       = 64;'
+# A song is one chain PER TRACK, so the track count is part of the same shape.
+check "song tracks (davebox DSP)"      "$REPO/davebox/dsp/seq8.c"            '#define NUM_TRACKS          8'
+check "song tracks (davebox UI)"       "$REPO/davebox/ui/ui_constants.mjs"   'export const NUM_TRACKS          = 8;'
+
 # Ableton export: the UI and the DSP both spell the staging dir (the DSP writes
 # the render + automation files the UI reads). Both under OUR install.
 check "export dir (davebox UI)"        "$REPO/davebox/ui/ui_export.mjs"      "EXPORT_OUT_DIR    = DAVEBOX_HOST_DIR + '/davebox-exports'"

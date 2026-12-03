@@ -38,6 +38,7 @@ import { xposePreviewSet } from './ui_xpose.mjs';
 import { dictationAddon, dictationAddonInstall, dictationAddonRemove } from '/data/UserData/schwung/shared/dictation.mjs';
 import { grooveOptions, grooveCurrentIndex, grooveSelect, grooveLabel,
          GROOVE_SWING_16, GROOVE_SWING_8, GROOVE_TABLE } from './ui_groove.mjs';
+import { songEnter } from './ui_song.mjs';
 
 /* ------------------------------------------------------------------ */
 /* Global menu items                                                    */
@@ -89,6 +90,15 @@ function buildGlobalMenuItems() {
             },
             min: 40, max: 250, step: 1,
             format: function(v) { return S.clockFollowOn ? 'Move' : String(Math.round(v)); }
+        }),
+        /* SONG MODE (ui_song.mjs) is the SECOND row, right under the tempo
+         * (Josh, 2026-12-02) — the arrangement sits beside the song's speed, not
+         * down with the input and the projects. It is a door, not a setting: the
+         * screen IS where the song is built, and pressing Play afterwards must
+         * not depend on a mode left behind in a row. */
+        createAction('Song Mode', function() {
+            S.globalMenuOpen = false;
+            songEnter();
         }),
         createDivider(),
         createEnum('Metro', {

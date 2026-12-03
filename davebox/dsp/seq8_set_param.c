@@ -357,6 +357,12 @@ static void silence_active_notes_move(seq8_instance_t *inst, seq8_track_t *tr) {
  * incoming 0xFA re-anchors a running davebox to bar 1 (decision #1). */
 static void ext_transport_start(seq8_instance_t *inst) {
     int t;
+    /* SONG MODE, before anything is reset: with a song armed, step 1's scene
+     * becomes every track's active clip, so the playhead resets below land in
+     * the right clip. Every stop and start path funnels through here (the Play
+     * button, Move's own clock when following, a resample's own start), which
+     * is why the song begins from exactly one place. */
+    song_transport_start(inst);
     capture_clear(inst);   /* Move parity: transport edge drops capture input */
     pa_cap_clear(inst, -1);   /* ...and the captured knob sweeps with it (plan 6e) */
     inst->global_tick         = 0;

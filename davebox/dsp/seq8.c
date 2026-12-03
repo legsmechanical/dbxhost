@@ -142,6 +142,13 @@
  * and the protocol does not depend on the transport's exact size. */
 #define SEQ8_STATE_CHUNK_MAX 32768u
 
+/* SONG MODE (seq8_song.c): steps in ONE TRACK'S chain, and the longest a step
+ * may run. Eight chains of 32 steps of up to 64 bars is a whole arrangement in
+ * 512 bytes of state, which is why the song lives in the state file rather than
+ * a sidecar. */
+#define SEQ8_SONG_MAX        32
+#define SONG_BARS_MAX        64
+
 /* ⛔ THERE IS NO FALLBACK STATE FILE. One lived here and WAS the bug: it made
  * "no project" a legal save destination, so a session that never resolved an
  * identity ran happily against an install-wide file (in the stock tree, no
@@ -1450,6 +1457,32 @@ typedef struct {
     uint32_t tick_delta;            /* MOVE_FRAMES_PER_BLOCK * BPM * PPQN */
     uint32_t master_tick_in_step;     /* drives global_tick and launch-quant at master 1/16 boundary */
     uint32_t global_tick;             /* steps elapsed since transport play; bar boundary = global_tick % 16 == 0 */
+
+    /* ---- SONG MODE (seq8_song.c) ---------------------------------------
+     * ONE CHAIN PER TRACK: song_len[t] steps of (song_clip[t][i],
+     * song_bars[t][i]) — that track's clip, and how many bars it plays.
+     * song_on = the transport plays the song; song_loop = each chain wraps at
+     * its own end, otherwise parks on its last step; song_pos[t] / song_bar[t]
+     * = the step playing and the bars done in it; song_parked[t] = that chain
+     * has parked with Loop off; song_end = every chain with steps has parked.
+     * Clip and bars are bytes, so eight chains of 32 cost 512 bytes of project
+     * state — the reason the song lives in the state file itself. */
+    uint8_t  song_on;
+    uint8_t  song_loop;
+    uint8_t  song_end;
+    /* SUSPEND: the chains stop advancing but keep their place, so the player can
+     * go and launch clips by hand and come back to the song where it stood. Not
+     * project state — a saved project opens with its song live. */
+    uint8_t  song_suspend;
+    uint8_t  song_len[NUM_TRACKS];
+    uint8_t  song_pos[NUM_TRACKS];
+    uint8_t  song_bar[NUM_TRACKS];
+    uint8_t  song_parked[NUM_TRACKS];
+    /* The one bar after a resume that belongs to the held step (see
+     * song_resume) and must not be counted as one of its bars. */
+    uint8_t  song_skip[NUM_TRACKS];
+    uint8_t  song_clip[NUM_TRACKS][SEQ8_SONG_MAX];
+    uint8_t  song_bars[NUM_TRACKS][SEQ8_SONG_MAX];
     uint32_t arp_master_tick;         /* free-running master tick for SEQ ARP; advances even while stopped, resets on transport play / count-in fire */
     int      emit_bypass_swing;       /* set to 1 around live-tap emissions; pfx_send/drum_pfx_send skip swing when nonzero */
     int      pre_returning;           /* 1 while pre_handback plays a PRE effect's output: live_note_on/off must not send it back in */
@@ -2478,6 +2511,10 @@ static void pa_undo_capture(seq8_instance_t *inst, pa_entry_t *dst, uint8_t *cou
                             uint8_t *partial, int t, int c);
 static void pa_undo_restore(seq8_instance_t *inst, const pa_entry_t *src, uint8_t count,
                             uint8_t partial, int t, int c);
+
+/* SONG MODE, before the state layer: the loader and the fresh-project defaults
+ * call into it, as do set_param's handlers and render_block's bar boundary. */
+#include "seq8_song.c"
 
 #include "seq8_state.c"
 
@@ -7928,6 +7965,10 @@ static void *create_instance(const char *module_dir, const char *json_defaults) 
     metro_wav_open(inst, module_dir);
     inst->looper_sync            = 1;
     inst->looper_pending_silence = 0;
+    /* SONG MODE: no song, off, and Loop armed so the first one built already
+     * loops. calloc zeroes the rest — every track's chain and its playhead. */
+    inst->song_on                = 0;
+    inst->song_loop              = 1;
     inst->conductor_track        = -1;  /* no Conductor by default */
     inst->conductor_sounding     = 0;   /* transient live transposition offset */
     inst->conductor_off_deg      = 0;
@@ -10598,8 +10639,25 @@ static int get_param(void *instance, const char *key, char *out, int out_len) {
         pos += snprintf(out + pos, (size_t)(out_len - pos), " %d %u %u %d",
                         (int)inst->resample_state, (unsigned)inst->resample_done,
                         (unsigned)inst->resample_frames, (int)inst->resample_rt_why);
+        /* [69..86] SONG MODE playback, so the SONG screen follows every chain
+         * for free: on, whether the whole song has parked, then each track's
+         * step and the bars done in it. The CHAINS are not here — they change
+         * only when the user edits one, and 8 x 64 values per tick would be
+         * paid by every tick that does not care (`song_state` serves them). */
+        pos += snprintf(out + pos, (size_t)(out_len - pos), " %d %d",
+                        (int)inst->song_on, (int)inst->song_end);
+        for (t = 0; t < NUM_TRACKS; t++)
+            pos += snprintf(out + pos, (size_t)(out_len - pos), " %d", (int)inst->song_pos[t]);
+        for (t = 0; t < NUM_TRACKS; t++)
+            pos += snprintf(out + pos, (size_t)(out_len - pos), " %d", (int)inst->song_bar[t]);
         return pos;
     }
+
+    /* song_state — every track's chain, for the SONG screen. Read when the
+     * screen opens and after each edit, never per tick (state_snapshot
+     * [69..86] carries the live playheads). The format lives with the model:
+     * song_state_print, dsp/seq8_song.c. */
+    if (!strcmp(key, "song_state")) return song_state_print(inst, out, out_len);
 
     if (!inst) return -1;
 

@@ -691,6 +691,14 @@ static void render_block_body(void *instance, int16_t *out_lr, int frames) {
         }
         groove_scan_early(inst);
 
+        /* SONG MODE: the bar boundary, once per bar and BEFORE the per-track
+         * block that performs a queued scene switch — a step change arms that
+         * block's pending_page_stop, so the new scene is heard on this very
+         * bar. `global_tick != 0` is the start of the song, not the end of a
+         * bar: the first boundary a step can end on is tick 16. */
+        if (inst->master_tick_in_step == 0 && inst->global_tick % 16 == 0 && inst->global_tick != 0)
+            song_bar_boundary(inst);
+
         /* Merge: ARMED → CAPTURING at first step boundary; STOPPING → finalize at
          * next 16-step page boundary so the captured clip is an exact page length. */
         if (inst->merge_state == MERGE_STATE_ARMED && inst->master_tick_in_step == 0) {

@@ -365,6 +365,45 @@ export const SESS_PAD_MAP = {
 /* Pad note for a map cell: pads run bottom-to-top 68-75 / 76-83 / 84-91 /
  * 92-99, so the TOP row (row 0) is 92. */
 export function bankMapPadForCell(col, row) { return 92 - row * 8 + col; }
+
+/* THE ARRANGEMENT GRID (ui_song). While the SONG screen is open the pads are
+ * the song's own surface: eight COLUMNS = the eight tracks, four ROWS = the
+ * clips of the current page. At the step under the cursor each column lights
+ * the clip that track plays on that step — a cross-section of the arrangement.
+ * Same geometry as the bank map and the session matrix (bankMapPadForCell).
+ *
+ * Lives HERE, not in ui_song, because ui_leds paints these pads and ui_song
+ * already imports ui_leds (forceRedraw / invalidateLEDCache): the reverse
+ * import would be a cycle. This is the pure half — a note in, a cell out. */
+export const SONG_PAD_TOP_LEFT = 92;      /* row 0, column 0 */
+export const SONG_PAGE_CLIPS = 4;         /* four rows = four clips per page */
+export const SONG_PAGES = 4;              /* 16 clips, paged in blocks of four */
+export function songPadCell(note) {
+    /* The pads keep the SESSION matrix's geometry — eight across, four down —
+     * and here a COLUMN is a TRACK and a ROW is a CLIP of the current page:
+     * pad (track t, row r) is "track t plays clip page*4+r+1 here". So the grid
+     * is a CROSS-SECTION of the arrangement: at the step under the cursor it
+     * shows what every track has on that step. */
+    const d = SONG_PAD_TOP_LEFT - (note | 0);
+    if (d < -7 || d > 24) return null;      /* notes 68..99 only */
+    const row = Math.ceil(d / 8), track = row * 8 - d;
+    if (row < 0 || row > 3 || track < 0 || track > 7) return null;
+    return { row: row, track: track };
+}
+/* Which clip a page's row addresses: page 0 = clips 1-4, page 3 = clips 13-16. */
+export function songPageClip(page, row) {
+    const p = ((page | 0) % SONG_PAGES + SONG_PAGES) % SONG_PAGES;
+    return p * SONG_PAGE_CLIPS + (row | 0);
+}
+/* The SONG screen's row layout, as a pure rule: MODE, LOOP, TRACK, then a row
+ * per step of the track being edited, then + ADD STEP, then CLEAR TRACK. Only
+ * the one question both the editor and the pad painter need is here — which
+ * step is under the cursor — so the two cannot drift apart. */
+export const SONG_STEP_ROW = 4;          /* MODE, LOOP, SUSPEND, TRACK, then steps */
+export function songSelectedStepIndex(sel, len) {
+    return (sel >= SONG_STEP_ROW && sel < SONG_STEP_ROW + (len | 0))
+        ? (sel - SONG_STEP_ROW) : -1;
+}
 /* The map's TRACK buttons (Josh, 2026-10-14: "move the track selectors off of
  * the pads on the right 4x4 and down to step buttons one through 8"): the
  * track a step button selects (notes 16-23 = tracks 1-8), or -1. The right

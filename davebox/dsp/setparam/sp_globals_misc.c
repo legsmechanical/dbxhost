@@ -424,6 +424,81 @@ static int sp_globals_misc(sp_ctx_t *cx) {
         return 1;
     }
 
+    /* ---- SONG MODE (seq8_song.c) ----------------------------------------
+     * The song is one chain of clips per track; these keys are the SONG
+     * screen's edit surface. Every one marks the project dirty and is cheap
+     * enough for the SPI thread: no allocation, no I/O, and a chain is 32 bytes
+     * a track. A track that is named goes first in every value — the screen
+     * edits one chain at a time, and the engine never guesses which. */
+    if (!strcmp(key, "song_mode")) {
+        int on = my_atoi(val) ? 1 : 0;
+        inst->song_on  = (uint8_t)on;
+        inst->song_end = 0;
+        if (on) {
+            int t;
+            for (t = 0; t < NUM_TRACKS; t++) {
+                inst->song_pos[t]    = 0;
+                inst->song_bar[t]    = 0;
+                inst->song_parked[t] = 0;
+                /* Turned on mid-flight: each chain's step 1 arrives at the
+                 * next bar, the same boundary any clip launch would take
+                 * (song_goto arms it). A track with no steps is untouched. */
+                if (inst->playing && inst->song_len[t] > 0) song_goto(inst, t, 0);
+            }
+        }
+        inst->state_dirty = 1;
+        seq8_ilog(inst, on ? "SEQ8 song: on" : "SEQ8 song: off");
+        return 1;
+    }
+    if (!strcmp(key, "song_loop")) {
+        int t;
+        inst->song_loop = my_atoi(val) ? 1 : 0;
+        /* Re-arming Loop after chains parked on their last steps lets them run
+         * again from the step they are sitting on. */
+        if (inst->song_loop) {
+            inst->song_end = 0;
+            for (t = 0; t < NUM_TRACKS; t++) inst->song_parked[t] = 0;
+        }
+        inst->state_dirty = 1;
+        return 1;
+    }
+    /* SUSPEND (Josh, 2026-12-02: "an option to suspend song mode and come back
+     * to it"): 1 = the chains hold their step and bar count, so clips can be
+     * launched by hand; 0 = put every track back on its step at the next bar.
+     * Song mode itself stays ON and the positions are kept — this is a pause to
+     * go and play, not a stop. */
+    if (!strcmp(key, "song_suspend")) {
+        int sus = my_atoi(val) ? 1 : 0;
+        if (sus != (int)inst->song_suspend) {
+            inst->song_suspend = (uint8_t)sus;
+            if (!sus) song_resume(inst);
+            seq8_ilog(inst, sus ? "SEQ8 song: suspended" : "SEQ8 song: resumed");
+        }
+        return 1;
+    }
+    if (!strcmp(key, "song_set")) {
+        int t = 0, idx = 0, clip = 0, bars = 1;
+        if (!val || sscanf(val, "%d %d %d %d", &t, &idx, &clip, &bars) != 4) return 1;
+        song_set_step(inst, t, idx, clip, bars);
+        return 1;
+    }
+    if (!strcmp(key, "song_del")) {
+        int t = 0, idx = 0;
+        if (!val || sscanf(val, "%d %d", &t, &idx) != 2) return 1;
+        song_del_step(inst, t, idx);
+        return 1;
+    }
+    if (!strcmp(key, "song_clear")) {
+        /* "t" empties one track's chain, anything else the whole song. */
+        int t = -1;
+        if (val && val[0] >= '0' && val[0] <= '7' && (val[1] == '\0' || val[1] == ' '))
+            t = val[0] - '0';
+        if (t >= 0) song_track_clear(inst, t);
+        else        song_clear(inst);
+        seq8_ilog(inst, "SEQ8 song: cleared");
+        return 1;
+    }
+
     if (!strcmp(key, "mute_all_clear")) {
         int t;
         for (t = 0; t < NUM_TRACKS; t++) {

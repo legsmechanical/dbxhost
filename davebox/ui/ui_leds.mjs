@@ -12,7 +12,8 @@ import {
 import { trackClipHasContent, updateSceneMapLEDs } from './ui_scene.mjs';
 import { PROJECT_COLORS, projectColorLED } from './ui_dialogs.mjs';
 import { autoMapEditorComp, autoMapMarkedBank } from './ui_automation_bank.mjs';
-import { arpVelLevel, drumVelocityToZone, bankPadMapForMode, SESS_PAD_MAP, bankMapPadForCell, bankMapTrackForStep, BANK_MAP_MODULE_PADS, bankMapModuleAt } from './ui_pure.mjs';
+import { arpVelLevel, drumVelocityToZone, bankPadMapForMode, SESS_PAD_MAP, bankMapPadForCell, bankMapTrackForStep, BANK_MAP_MODULE_PADS, bankMapModuleAt,
+         songPadCell, songPageClip, songSelectedStepIndex, SONG_PAGES } from './ui_pure.mjs';
 import { knobRingColor, knobRingNorm, ringCellsFor, ringNormOfCell, screenRingCells, sessionRingCells } from './ui_knob_leds.mjs';
 import { automationStateFor } from './ui_automation.mjs';
 import { devSnapOpen, devSnapLedFor } from './ui_devsnap.mjs';
@@ -747,6 +748,65 @@ function paintBankMapPads() {
     const col = bankMapPadColors();
     for (let i = 0; i < 32; i++) cachedSetLED(TRACK_PAD_BASE + i, col[i]);
 }
+
+/* ⭐ THE SONG's PADS (ui_song): while the SONG screen is open the grid is the
+ * SONG's surface, not the clip matrix's — eight columns = the eight tracks, and
+ * a column reads THAT track's chain at the step on screen. The pad a press
+ * would replace (the current track's, on the selected step) is White; a pad
+ * whose track plays something there wears the track's colour; one the track
+ * does not reach, or that holds nothing, is dark: the same three states the
+ * clip matrix uses, so the picture needs no legend. With the song armed and the
+ * transport running each column follows its OWN playhead instead, so the grid
+ * is the song as it plays, not the row the cursor happens to sit on.
+ *
+ * The grid and the row maths come from ui_pure, shared with ui_song's press
+ * handler — the pads and the list cannot disagree about which clip is which.
+ * Expressed as a COLOUR ARRAY, like bankMapPadColors: the painter lights it and
+ * a test (or the browser's Screen view) reads the same array, so the picture
+ * cannot drift from the pads. */
+export function songPadColors() {
+    const col = new Array(32).fill(LED_OFF);
+    const m = S.song;
+    if (!m) return col;
+    const cur = m.track | 0;
+    const page = ((m.page | 0) % SONG_PAGES + SONG_PAGES) % SONG_PAGES;
+    /* ⭐ FOLLOW THE SONG: with the transport running and the song armed, each
+     * column reads ITS OWN chain's playhead — so a column changes the pad it
+     * lights as that track hands over, and the drift between chains (the whole
+     * point of independent lengths) is visible on the grid. Suspended, the
+     * playheads hold, which is exactly what the pads then show. Stopped, the
+     * grid is the cross-section at the step under the cursor. */
+    const follow = !!(S.playing && m.on);
+    const cursorStep = songSelectedStepIndex(m.sel, m.len[cur]);
+    if (!follow && cursorStep < 0) return col;   /* no step, nothing to show */
+    for (let i = 0; i < 32; i++) {
+        const cell = songPadCell(TRACK_PAD_BASE + i);
+        if (!cell) continue;
+        const t = cell.track;
+        const step = follow ? (m.pos[t] | 0) : cursorStep;
+        if (step >= (m.len[t] | 0)) continue;    /* that track has no step here */
+        const clip = songPageClip(page, cell.row);
+        /* The clip this track plays on this step is the one lit — White on the
+         * track being edited, the track's own colour on the rest, so the two
+         * never have to be told apart by position alone. */
+        col[i] = ((m.clips[t] || [])[step] === clip)
+            ? (t === cur ? White : trackColor(t))
+            : DarkGrey;
+    }
+    return col;
+}
+/* `force` re-sends every pad whatever the cache says: the Move's own firmware
+ * writes this matrix too, so a cache that agrees with itself can still disagree
+ * with the hardware. The tick passes it on the poll cadence, as the step icons
+ * do. */
+export function paintSongPads(force) {
+    const col = songPadColors();
+    for (let i = 0; i < 32; i++) {
+        const n = TRACK_PAD_BASE + i;
+        if (force) { lastSentNoteLED[n] = col[i]; lastSentNoteAnim[n] = 0; setLED(n, col[i], true); }
+        else cachedSetLED(n, col[i]);
+    }
+}
 /* THE BANK MAP's step buttons (track map only): Steps 1-8 are the tracks,
  * every track bright in its colour, the one you are on blinking its colour /
  * White (Josh, 2026-10-14); Steps 9-16 dark. True if it painted the row. */
@@ -766,6 +826,7 @@ export function updateSessionLEDs() {
     if (!S.ledInitComplete) return;
     if (paintProjectPickerLEDs()) return;
     if (S.bankMapUp) { paintBankMapPads(); return; }
+    if (S.song && S.song.open) { paintSongPads(); return; }
     if (S.tapTempoOpen) {
         for (let i = 0; i < 32; i++) {
             const note  = TRACK_PAD_BASE + i;
@@ -846,6 +907,13 @@ export function updateSessionLEDs() {
 
 export function updateTrackLEDs() {
     if (!S.ledInitComplete) return;
+    /* ⭐ THE SONG SCREEN OWNS THE PADS OUTRIGHT (ui_song): eight track columns of
+     * clips. This branch sits at the TOP, not down with the other pad painters:
+     * those are reached from Session View's and the bank map's paths, and the
+     * SONG screen is opened from Track View — the pads there were never painted
+     * and the grid stayed dark on the device (2026-12-02). `force` on the poll
+     * cadence keeps Move firmware from writing over it. */
+    if (S.song && S.song.open) { paintSongPads(S.tickCount % POLL_INTERVAL === 0); return; }
 
     /* Move-native co-run: drawUI() returns early in co-run and handles the
      * track-button blink directly there (setButtonLED in the early-return block).

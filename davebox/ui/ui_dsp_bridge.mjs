@@ -29,6 +29,7 @@ import { auInStale } from './ui_audio_input.mjs';
 import { restoreChordSidecar, resetChordTransient, clearHeldChords } from './ui_chord_pads.mjs';
 import { chordPadsOn, restoreCustomSidecar } from './ui_custom_chords.mjs';
 import { restorePadModeSidecar } from './ui_pad_mode.mjs';
+import { songApplyLive } from './ui_song.mjs';
 import {
     setButtonLED
 } from '/data/UserData/schwung/shared/input_filter.mjs';
@@ -796,6 +797,17 @@ export function pollDSP() {
         S.resampleDone   = parseInt(v[66], 10) >>> 0;
         S.resampleFrames = parseInt(v[67], 10) >>> 0;
         S.resampleRtWhy  = v.length >= 69 ? (parseInt(v[68], 10) | 0) : 0;
+    }
+    /* [69..86] SONG MODE: on, whether the whole song has parked, then every
+     * track's step and the bars done in it (dsp/seq8_song.c). Only the SONG
+     * screen consumes it, and only marks itself dirty when something moved. */
+    if (v.length >= 87) {
+        const _songPos = [], _songBar = [];
+        for (let _st = 0; _st < 8; _st++) {
+            _songPos.push(parseInt(v[71 + _st], 10) | 0);
+            _songBar.push(parseInt(v[79 + _st], 10) | 0);
+        }
+        songApplyLive(v[69] === '1', v[70] === '1', _songPos, _songBar);
     }
     const _soloTrack = _dspSolo !== 255 ? _dspSolo
                      : (S.mergeSingleTrack >= 0 ? S.mergeSingleTrack : -1);

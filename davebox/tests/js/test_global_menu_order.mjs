@@ -46,7 +46,10 @@ S.bankParams = Array.from({ length: 8 }, () => Array.from({ length: 16 }, () => 
 let failed = 0;
 menu.openGlobalMenu();
 const got = (S.globalMenuItems || []).map((it) => it.type === 'divider' ? '---' : it.label);
-const want = ['BPM', '---', 'Metro', 'Metro Vol', '---',
+/* Song Mode moved to the SECOND row, under BPM (Josh, 2026-12-02): the
+ * arrangement sits beside the song's speed, not down with the input and the
+ * projects. */
+const want = ['BPM', 'Song Mode', '---', 'Metro', 'Metro Vol', '---',
     'Clock Follow', 'Clock Out', '---', 'Groove', 'Groove Amt', '---', 'Key', 'Scale', 'Scale Aware', '---',
     'Launch', 'Beat Marks', 'Card Hold', '---', 'MIDI In', '---', 'Monitor', 'Input', 'Input Gain', '---', 'Projects...', 'Save as Template...', '---',
     'Save state', 'Load state', 'Clear Sess', '---', 'Export to Ableton', 'Purge samples', '---',

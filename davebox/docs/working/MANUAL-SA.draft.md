@@ -2690,6 +2690,54 @@ launched its clip in that row.
 - To clear a row's notes, hold [Delete] and press its side button.
 - To reset a row's clips, hold [Shift] and [Delete] and press its side button.
 
+## 22.4 Song Mode
+
+A song gives each track its own chain of clips, so a project can be more than one loop. Open it
+from [Project Settings](#301-project-settings) ▸ **Song Mode** — the second row, right under `BPM`.
+
+The screen shows one track's chain at a time: `MODE`, `LOOP`, `SUSPEND`, `TRACK`, then one row per
+step, then `+ ADD STEP`, then `CLEAR TRACK`.
+
+- Turn the jog to move down the rows. Click to toggle `MODE`, `LOOP` or `SUSPEND`, to move to the
+  next `TRACK`, to add a step, or to clear this track's chain (it asks first).
+- With a step selected, knob 1 sets its **clip** and knob 2 its **bars**.
+- On the `TRACK` row, knob 1 picks the track you are arranging.
+- The pads are the arrangement's grid: one **column per track**, one **row per clip** of the page
+  shown as `P1`–`P4` in the header (the clips 1–4, 5–8, 9–12, 13–16). [Up] and [Down] page them.
+  At the step under the cursor each column lights the pad of the clip that track plays on that
+  step — the step's whole cross-section at a glance. Press a pad to give that track on this step
+  that clip (with no step selected, the current track's column starts a new step with it).
+- To remove a step, hold [Delete] and click.
+- [Back] leaves the screen.
+
+`TRACK` picks the track you are arranging (T1 to T8) — turn knob 1 on that row, or click to step
+forward one track; its chain is the list below. Each step plays
+one clip of that track for its bars. The chains are independent — a four-bar chain and a five-bar
+chain hand over on their own bar lines, so they drift apart and line up again every twenty bars.
+With `MODE` on `SONG`, [Play] starts every chain at its first step. `LOOP` **On** wraps each chain
+at its own end; **Off** parks a chain on its last step and keeps playing it. The playing step is
+marked `>` beside its row, and the header shows the track, the step and the bar.
+
+`SUSPEND` steps out of the song for a while: the chains hold their step and their bars, so you can
+go and launch clips by hand and come back. While it is on the header says `SUSP`, the pads stop
+moving, and clicking `SUSPEND` again puts every track back on the step it was holding — on the next
+bar line, and that step plays in full. It is not saved with the project: a project opens with its
+song live.
+
+With the transport running, the pads follow the song: each column lights the clip its own track is
+playing right now, so as the chains hand over you can see them drift apart and line up again. With
+the transport stopped the grid goes back to the step under the cursor.
+
+A track with no steps in its chain is left alone by the song, so a song can arrange two tracks and
+leave the rest to you.
+
+[Play] still works while the screen is open — that is how a song is started. The pads are the
+arrangement's own while it is open (they pick clips, they do not launch them); the side buttons and
+the step buttons wait until you leave. A track whose chain stops before the step you are on has a
+dark column — the song says nothing about it there — and its pads do nothing.
+
+The song is saved with the project, and a project with no song plays exactly as it always did.
+
 ---
 
 # 23. Mute and Solo

@@ -160,7 +160,9 @@ async function main() {
         const at = labels.indexOf('Clock Out');
         assert(JSON.stringify(labels.slice(at, at + 6)) === JSON.stringify(['Clock Out', '---', 'Groove', 'Groove Amt', '---', 'Key']),
                'the groove group reads: ' + labels.slice(at, at + 7).join(' | '));
-        assert(labels[labels.indexOf('BPM') + 1] === '---', 'BPM no longer stands alone: ' + labels.slice(0, 4).join(' | '));
+        /* BPM's only companion is Song Mode (Josh, 2026-12-02), then a rule. */
+        assert(JSON.stringify(labels.slice(0, 4)) === JSON.stringify(['BPM', 'Song Mode', '---', 'Metro']),
+               'the top of the menu moved: ' + labels.slice(0, 5).join(' | '));
         assert(labels.indexOf('Swing Amt') < 0 && labels.indexOf('Swing Res') < 0 && labels.indexOf('Make Groove...') < 0,
                'a row that should be gone is in the menu');
     });

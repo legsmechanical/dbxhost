@@ -9,6 +9,18 @@ the section into a versioned heading at release time.
 ## [Unreleased]
 
 ### Added
+- **Song Mode**: Project Settings ▸ **Song Mode** (the second row, under `BPM`) gives every track its own chain of clips — each step
+  a clip and a number of bars — and the transport plays them together. The chains are independent,
+  so they can differ in length and drift in and out of phase; `LOOP` wraps or parks each one.
+  [Play] starts it, the playing step is marked on the screen, and the song is saved with the project.
+  On the screen, knob 1 sets a step's clip — and picks the track on the `TRACK` row — while the
+  pads become the arrangement's grid: a column per track, a row per clip of the page ([Up]/[Down]
+  page through clips 1-4, 5-8, 9-12, 13-16). At the step under the cursor each column lights the
+  clip that track plays there, so a step reads as a cross-section of the whole song; press a pad to
+  give that track that clip on this step. With the transport running the pads follow the song —
+  each column lights the clip its own track is playing, so the chains' drift is visible — and the new
+  `SUSPEND` row steps out of the arrangement for a while (chains hold their step, clips can be played
+  by hand) and puts every track back on that step at the next bar when it is switched off.
 - **Global macros**: Session View's bank map has a MACROS pad. Its eight knobs can drive
   parameters on any track, on the Master FX and on the Send FX (and a Send's Return), live and
   unrecorded; the screen names the track or bus of the parameter you touch.

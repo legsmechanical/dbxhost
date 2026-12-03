@@ -52,6 +52,14 @@ export const LED_PULSE_24TH = 6, LED_PULSE_16TH = 7, LED_PULSE_8TH = 8, LED_PULS
 export const LED_BLINK_24TH = 11, LED_BLINK_16TH = 12, LED_BLINK_8TH = 13, LED_BLINK_4TH = 14, LED_BLINK_HALF = 15;
 export const NUM_TRACKS          = 8;
 export const NUM_CLIPS           = 16;
+
+/* SONG MODE (ui_song.mjs / dsp/seq8_song.c): steps in a song, and the longest
+ * a step may run. These MUST match SEQ8_SONG_MAX / SONG_BARS_MAX: the screen
+ * clamps what it sends and the engine clamps what it accepts, and
+ * standalone/scripts/check-config.sh pins both literals so a change cannot
+ * land on one side only. */
+export const SONG_MAX            = 32;
+export const SONG_BARS_MAX       = 64;
 export const DRUM_LANES          = 32;
 /* Double-blink on the step LEDs after a slot SAVE. Shared: the save now fires
  * from the press handler (ui_input_pads) for snapshots and mute states, and

@@ -589,6 +589,9 @@ export const S = {
     cachedSceneAllPlaying: new Array(16).fill(false),
     cachedSceneAllQueued: new Array(16).fill(false),
     cachedSceneAnyPlaying: new Array(16).fill(false),
+    /* SONG MODE (ui_song.mjs): null = the SONG screen is closed. The model is
+     * the DSP's; this object mirrors it for the screen and the playhead. */
+    song: null,
     activeBank: 0,
     /* Per-track snapshot of activeBank. Saved at every track switch, restored
      * on track switch and on sidecar load. activeBank remains the live mirror

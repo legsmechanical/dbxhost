@@ -941,6 +941,30 @@ static void seq8_do_serialize(seq8_instance_t *inst, FILE *fp) {
     }
     if (inst->clock_follow_on)  fprintf(fp, ",\"_cf\":%d", (int)inst->clock_follow_on);
     if (inst->clock_send_on)    fprintf(fp, ",\"_cs\":%d", (int)inst->clock_send_on);
+    /* SONG MODE. Sparse like the automation below: a project with no song
+     * writes no key at all, so every project written before songs existed
+     * reads back identically — no version bump, no migration. The two toggles
+     * are written only when they differ from their defaults (off, looping).
+     * `sgn` is the eight chain lengths; each chain that has any step writes its
+     * own `sgsN` of "clip:bars" pairs, one string, so the file stays readable
+     * and a chain costs one key rather than 32. */
+    if (song_any_len(inst)) {
+        int _st, _si;
+        fprintf(fp, ",\"sgn\":\"");
+        for (_st = 0; _st < NUM_TRACKS; _st++)
+            fprintf(fp, "%s%d", _st ? " " : "", (int)inst->song_len[_st]);
+        fprintf(fp, "\"");
+        for (_st = 0; _st < NUM_TRACKS; _st++) {
+            if (inst->song_len[_st] == 0) continue;
+            fprintf(fp, ",\"sgs%d\":\"", _st);
+            for (_si = 0; _si < (int)inst->song_len[_st] && _si < SEQ8_SONG_MAX; _si++)
+                fprintf(fp, "%s%d:%d", _si ? " " : "",
+                        (int)inst->song_clip[_st][_si], (int)inst->song_bars[_st][_si]);
+            fprintf(fp, "\"");
+        }
+    }
+    if (inst->song_on)   fprintf(fp, ",\"sgon\":1");
+    if (!inst->song_loop) fprintf(fp, ",\"sglp\":0");
     /* Per-parameter automation. Sparse: a project with none writes no key, so
      * it reads back identically to every project written before automation
      * existed — which is why this needs no version bump and no migration. */
@@ -1036,6 +1060,25 @@ static void seq8_fresh_project_defaults(seq8_instance_t *inst) {
      * track melodic. */
     inst->tracks[0].pad_mode = PAD_MODE_DRUM;
     drum_clips_alloc(inst, &inst->tracks[0]);
+    /* A new project has no song, and song mode OFF: an untouched project's
+     * transport must behave exactly as it did before songs existed. Loop is
+     * armed, so the first song the user builds already loops. */
+    {
+        int _t;
+        inst->song_on      = 0;
+        inst->song_loop    = 1;
+        inst->song_end     = 0;
+        inst->song_suspend = 0;
+        for (_t = 0; _t < NUM_TRACKS; _t++) {
+            inst->song_len[_t]    = 0;
+                        inst->song_pos[_t]    = 0;
+            inst->song_bar[_t]    = 0;
+            inst->song_parked[_t] = 0;
+            inst->song_skip[_t]   = 0;
+        }
+    }
+
+
 }
 
 #ifdef SEQ8_TESTING
@@ -1136,6 +1179,58 @@ static void seq8_load_state(seq8_instance_t *inst) {
             return;
         }
     }
+    /* SONG MODE. Absent keys are a project written before songs existed: no
+     * steps, looping armed, song mode off — i.e. the transport behaves exactly
+     * as it did, which is why this needs no version bump. `sgn` declares the
+     * eight chain lengths and each `sgsN` holds that chain's "clip:bars"
+     * pairs; everything is clamped by song_normalize, so a hand-edited or
+     * truncated file cannot put the render path out of range. */
+    {
+        int _t;
+        inst->song_on      = json_get_int(buf, "sgon", 0) ? 1 : 0;
+        inst->song_loop    = json_get_int(buf, "sglp", 1) ? 1 : 0;
+        inst->song_end     = 0;
+        inst->song_suspend = 0;   /* a loaded project's song is LIVE, never suspended */
+        for (_t = 0; _t < NUM_TRACKS; _t++) {
+            inst->song_len[_t]    = 0;
+                        inst->song_pos[_t]    = 0;
+            inst->song_bar[_t]    = 0;
+            inst->song_parked[_t] = 0;
+            inst->song_skip[_t]   = 0;
+        }
+    }
+
+
+    {
+        int _lens[NUM_TRACKS] = {0};
+        int _t, _n = 0;
+        const char *_p = json_str_at(buf, "sgn");
+        if (_p)
+            _n = sscanf(_p, "%d %d %d %d %d %d %d %d",
+                        &_lens[0], &_lens[1], &_lens[2], &_lens[3],
+                        &_lens[4], &_lens[5], &_lens[6], &_lens[7]);
+        for (_t = 0; _t < NUM_TRACKS; _t++) {
+            char _k[8];
+            const char *_q;
+            int _i = 0;
+            if (_t >= _n || _lens[_t] <= 0) continue;
+            snprintf(_k, sizeof _k, "sgs%d", _t);
+            _q = json_str_at(buf, _k);
+            if (!_q) continue;
+            while (_i < SEQ8_SONG_MAX && _i < _lens[_t]) {
+                int _cl = 0, _ba = 0, _used = 0;
+                if (sscanf(_q, "%d:%d%n", &_cl, &_ba, &_used) != 2 || _used <= 0) break;
+                inst->song_clip[_t][_i] = (uint8_t)_cl;
+                inst->song_bars[_t][_i] = (uint8_t)_ba;
+                _i++;
+                _q += _used;
+                while (*_q == ' ') _q++;
+            }
+            inst->song_len[_t] = (uint8_t)_i;
+        }
+    }
+    song_normalize(inst);
+
     /* A kind of track this build does not know (a pad mode past
      * PAD_MODE_MAX) can only come from a newer build: refused as one, before
      * anything is applied — clamped, it would load as another kind of track
