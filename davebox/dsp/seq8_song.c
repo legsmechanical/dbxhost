@@ -1197,9 +1197,15 @@ static int song_ud_apply(seq8_instance_t *inst, int redo) {
     song_ud_put(s, u);
     u->ok = 0;
     s->sr_fresh = 0;
-    song_ud_keep(inst);                              /* (before song_changed: the parts it lets go of stay) */
+    /* the rows the step now kept for the other name are kept from here; the
+     * ones no longer kept go only after song_changed has read the parts of
+     * the composites now in the song (prows), or a composite brought back
+     * would lose its parts */
+    for (int t = 0; t < SONG_TRACKS; t++)
+        __atomic_store_n(&s->ukeep[t], s->ukeep[t] | song_ud_rows(inst, o, t), __ATOMIC_RELAXED);
     song_recur(inst);
     song_changed(inst);
+    song_ud_keep(inst);
     return SONG_JOB_OK;
 }
 
