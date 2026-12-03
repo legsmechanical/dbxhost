@@ -1366,7 +1366,7 @@ function openClipEd(i) {
          * an empty region filled from here) — not an Audio track's, which
          * Record never fills */
         if (isUnique(w) && S.trackPadMode[t] !== 3 && S.trackPadMode[t] !== 4) { blankClip(w, name, t); return; }
-        showActionPopup('T' + (t + 1) + ' HAS NO CLIP', 'IN ' + name);
+        showActionPopup('NO CLIP IN REGION');
         return;
     }
     if (!isUnique(w) && w.slot[t] >= 0) {
@@ -1466,7 +1466,7 @@ function clipEdPoll() {
         const prev = e.t, t = S.activeTrack;
         e.t = t;
         const w = S.song.sr.find((x) => x.id === e.id);
-        if (!trackHas(w, t)) showActionPopup('T' + (t + 1) + ' HAS NO CLIP', 'IN ' + e.name);
+        if (!trackHas(w, t)) showActionPopup('NO CLIP IN REGION');
         else if (!isUnique(w) && w.slot[t] >= 0 && e.ok.indexOf(t) < 0) {
             /* a linked clip is the Session clip everywhere it is linked: asked,
              * as on opening (only Edit linked clip here — Make unique waits
@@ -1790,7 +1790,7 @@ export function songOnRec() {
         const e = S.songClipEd, t = S.activeTrack, w = S.song.sr.find((x) => x.id === e.id);
         if (S.shiftHeld) { showActionPopup('LIVE MERGE', 'NOT IN THE EDITOR'); return true; }
         if (S.songDlg) return true;
-        if (!trackHas(w, t)) { showActionPopup('T' + (t + 1) + ' HAS NO CLIP', 'IN ' + e.name); return true; }
+        if (!trackHas(w, t)) { showActionPopup('NO CLIP IN REGION'); return true; }
         if (S.trackPadMode[t] === 3 && (isUnique(w) || w.slot[t] < 0)) {
             showActionPopup('CAN NOT RECORD', 'AUDIO INTO A COPY'); return true;   /* (input takes go into Session clips) */
         }

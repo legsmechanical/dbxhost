@@ -147,7 +147,7 @@ step('⭐⭐ another track: a linked clip asks first (Edit linked clip, or Back 
     tap(BACK);
     assert(!S.songDlg && S.activeTrack === 0 && S.songClipEd && !keys().some((x) => x === 'song_edit=1 1'), 'Back did not return to T1: ' + S.activeTrack);
     S.activeTrack = 5; tick(8);
-    assert(!keys().some((x) => /^song_edit/.test(x)) && popup() === 'T6 HAS NO CLIP|IN S1', 'a track with no clip: ' + popup());
+    assert(!keys().some((x) => /^song_edit/.test(x)) && popup() === 'NO CLIP IN REGION', 'a track with no clip: ' + popup());
     S.activeTrack = 0; tick(8); take();
 });
 
@@ -180,7 +180,7 @@ step('⭐⭐ Rec in the editor refuses: Live Merge (Shift + Rec), a track with n
     assert(popup() === 'LIVE MERGE|NOT IN THE EDITOR' && !S.mergeNoticePending, 'Shift + Rec: ' + popup());
     S.activeTrack = 5; tick(8); S.actionPopupLines = []; rig.writes.length = 0;
     tap(REC);
-    assert(popup() === 'T6 HAS NO CLIP|IN S1' && !S.recordArmed && !rig.writes.some(([k]) => k === 'record_count_in'), 'no clip: ' + popup());
+    assert(popup() === 'NO CLIP IN REGION' && !S.recordArmed && !rig.writes.some(([k]) => k === 'record_count_in'), 'no clip: ' + popup());
     S.activeTrack = 0; tick(8); take();
     /* Back while counting in: the take ends with the editor */
     tap(REC);
@@ -241,7 +241,7 @@ step('⭐⭐ a unique region opens its copy at once (no prompt); Back while play
 step('⭐⭐ a track with no clip in the region: a card, no editor', () => {
     S.activeTrack = 4; tick();
     menu(1); click(); stepUp(1);
-    assert(!S.songClipEd && !S.songDlg && popup() === 'T5 HAS NO CLIP|IN S1', popup());
+    assert(!S.songClipEd && !S.songDlg && popup() === 'NO CLIP IN REGION', popup());
     assert(!keys().some((x) => /^song_(edit|aud)/.test(x)), 'it told the engine');
     S.activeTrack = 0; tick();
     reset();
@@ -534,7 +534,7 @@ step('⭐⭐ Edit region clip on a track with no clip in a unique region: an emp
     home();
     S.activeTrack = 5; S.trackPadMode[5] = 3; tick(); take(); S.actionPopupLines = [];
     menu(4); click(); stepUp(4);
-    assert(!keys().some((x) => /^song_blank/.test(x)) && !S.songClipEd && popup() === 'T6 HAS NO CLIP|IN U2', 'Audio: ' + popup());
+    assert(!keys().some((x) => /^song_blank/.test(x)) && !S.songClipEd && popup() === 'NO CLIP IN REGION', 'Audio: ' + popup());
     S.trackPadMode[5] = 0; S.activeTrack = 0; tick();
     home();
 });
