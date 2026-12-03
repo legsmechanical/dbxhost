@@ -68,15 +68,22 @@ int main(void) {
     /* ---- the playing clip's playheads: another clip's fit leaves them ---- */
     {
         I->tracks[2].active_clip = 0;
-        for (int l = 0; l < DRUM_LANES; l++) I->tracks[2].drum_current_step[l] = 6;
-        I->tracks[1].active_clip = 0; I->tracks[1].current_step = 7;
+        /* (past the fitted clip's 48 steps: a fit that took them for its own
+         * would put them back to its start) */
+        for (int l = 0; l < DRUM_LANES; l++) I->tracks[2].drum_current_step[l] = 50;
+        I->tracks[1].active_clip = 0; I->tracks[1].current_step = 50;
         hx_set_param(h, "song_link", "0 2 3 1");          /* drum clip 3: fresh, not the playing one */
         hx_set_param(h, "song_link", "0 1 3 1");          /* melodic clip 3 */
         HX_ASSERT(lanes_len(I, 2, 3) == 48 && I->tracks[1].clips[3].length == 48, "setup: clips 3 fitted");
         int moved = 0;
-        for (int l = 0; l < DRUM_LANES; l++) moved |= I->tracks[2].drum_current_step[l] != 6;
+        for (int l = 0; l < DRUM_LANES; l++) moved |= I->tracks[2].drum_current_step[l] != 50;
         HX_ASSERT(!moved, "another clip's fit moved the playing drum clip's lane playheads");
-        HX_ASSERT(I->tracks[1].current_step == 7, "another clip's fit moved the playing clip's playhead");
+        HX_ASSERT(I->tracks[1].current_step == 50, "another clip's fit moved the playing clip's playhead");
+        /* the playing clip itself: a playhead inside the longer clip stays */
+        I->tracks[1].active_clip = 5; I->tracks[1].current_step = 7;
+        hx_set_param(h, "song_link", "0 1 5 1");
+        HX_ASSERT(I->tracks[1].clips[5].length == 48 && I->tracks[1].current_step == 7, "the playing clip's fit moved a playhead inside it");
+        I->tracks[1].active_clip = 0;
     }
 
     /* ---- a linked clip not new to the song keeps its length ---- */
@@ -89,6 +96,14 @@ int main(void) {
     hx_set_param(h, "song_link", "64 1 3 1");             /* clip 3, already linked at 0 (48) */
     HX_ASSERT(s->job_err == SONG_JOB_OK && I->tracks[1].clips[3].length == 48, "a clip another region links was refit");
     hx_set_param(h, "song_link", "64 1 0 1");
+    /* ...nor one at its default length that another region links (a clip
+     * emptied after it went in) */
+    song_note(h, 4, 0, 0, 67);
+    hx_set_param(h, "song_link", "0 4 0");
+    song_note(h, 4, 0, 0, 67);                            /* (toggled off: empty again) */
+    HX_ASSERT(!song_slot_has_content(I, 4, 0) && I->tracks[4].clips[0].length == 16, "setup: track 5 clip 1 empty, linked at 0");
+    hx_set_param(h, "song_link", "64 4 0 1");
+    HX_ASSERT(s->job_err == SONG_JOB_OK && I->tracks[4].clips[0].length == 16, "a clip another region links was refit");
 
     /* ---- a drum clip short of lanes: refused whole, nothing changed ---- */
     {
