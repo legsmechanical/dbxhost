@@ -1520,24 +1520,23 @@ function clipEdPage() {
 /* A side button in the editor (Josh, 2026-12-02): the track's clip in this
  * region becomes Session clip `row` — the song screen's held step + pad, from
  * inside the region — but only once asked: the first press puts up what the
- * switch means (a linked clip is shared with Session; a unique region's own
- * copy is lost), the same button again switches, Back cancels, another side
- * button asks about its clip instead ("the safest most consistent thing").
- * A linked region links it; a unique one takes a copy of its own, in place of
- * the copy it had (song_link). The editor then edits what the region now
- * plays; it is the clip asked for, so a linked one is not asked about again.
+ * switch means (the clip is shared with Session), the same button again
+ * switches, Back cancels, another side button asks about its clip instead
+ * ("the safest most consistent thing"). Linked regions only: a unique region
+ * takes no Session clip. The editor then edits what the region now plays; it
+ * is the clip asked for, so it is not asked about again.
  * Returns true when it took the press. */
 export function songClipEdAssign(row) {
     const e = S.songClipEd;
     if (!e || S.sessionView) return false;
-    if (S.songDlg || editPending()) return true;   /* (the prompt first; one edit at a time) */
-    /* (a take, or its count-in, is on the clip it has) */
-    if (S.recordArmed || S.recordCountingIn) { showActionPopup('NOT WHILE RECORDING'); return true; }
     const t = e.t, w = S.song.sr.find((x) => x.id === e.id);
-    if (!w) { showActionPopup('REGION CHANGED'); return true; }
     /* a unique region takes no Session clip once it is made (Josh,
      * 2026-12-02): its buttons are dark and do nothing (songClipEdSidesOff) */
     if (isUnique(w)) return true;
+    if (S.songDlg || editPending()) return true;   /* (the prompt first; one edit at a time) */
+    /* (a take, or its count-in, is on the clip it has) */
+    if (S.recordArmed || S.recordCountingIn) { showActionPopup('NOT WHILE RECORDING'); return true; }
+    if (!w) { showActionPopup('REGION CHANGED'); return true; }
     if (trackHas(w, t) && w.slot[t] === row) return true;   /* (the clip it has: nothing to do) */
     /* an empty clip too: the region's length is fixed, so it is one to fill here */
     S.songDlg = { kind: 'assign', inEd: true, t, row, id: e.id };

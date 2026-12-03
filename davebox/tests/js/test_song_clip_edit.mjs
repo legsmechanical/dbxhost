@@ -404,6 +404,19 @@ step('⭐⭐ a track with no clip in the region takes one from a side button; a 
     side(1);
     assert(!S.songDlg && !keys().length, 'a unique region took a Session clip for a track not in it');
     S.activeTrack = 0; tick(8);
+    /* with a modifier held too, or a take armed: still nothing, and no popup */
+    const quiet = (what) => {
+        S.actionPopupLines = [];
+        const ws = rig.writes.length;
+        side(2);
+        assert(!S.songDlg && !S.copySrc && rig.writes.length === ws && !popup(),
+               what + ': ' + JSON.stringify([S.songDlg, S.copySrc, rig.writes.slice(ws), popup()]));
+    };
+    S.deleteHeld = true; quiet('Delete + a dark button'); S.deleteHeld = false;
+    S.shiftHeld = true; S.deleteHeld = true; quiet('Shift+Delete + a dark button'); S.shiftHeld = false; S.deleteHeld = false;
+    S.copyHeld = true; quiet('Copy + a dark button'); S.copyHeld = false;
+    S.recordArmed = true; quiet('armed + a dark button'); S.recordArmed = false;
+    tick(4);
     home();
 });
 

@@ -7,7 +7,7 @@
  */
 
 import { songEnter, songReturn, songLeave, songOnCC, songOnPlay, songOnRec, songModalUp, songCloseOpen, songBackChord, songOwnsClick,
-         songClipEdPlay, songClipEdExit, songClipEdUp, songClipEdAssign } from './ui_song.mjs';
+         songClipEdPlay, songClipEdExit, songClipEdUp, songClipEdAssign, songClipEdSidesOff } from './ui_song.mjs';
 import { inputBankKnob, inputBankReset } from './ui_audio_input.mjs';
 import { auRecPress } from './ui_audio_rec.mjs';
 import {
@@ -4155,6 +4155,9 @@ function _onCC_side(d1, d2) {
             S.screenDirty = true;
             return;
         }
+        /* a unique region's clip editor: its side buttons are dark and do
+         * nothing, with a modifier held too (Copy, Delete, Capture, Shift) */
+        if (songClipEdSidesOff()) return;
         if (S.copyHeld) {
             if (S.copySrc && (S.copySrc.kind === 'step' || S.copySrc.kind === 'cut_step')) {
                 /* step copy/cut in progress: swallow track/scene buttons — don't mix copy types */
