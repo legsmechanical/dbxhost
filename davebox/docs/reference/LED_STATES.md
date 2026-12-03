@@ -275,7 +275,7 @@ Shift hints are decided inside each button's rule rather than painted over it, s
 | Loop 58 | locked Perf Mode / latched Loop view / drum repeat latched: **White, hw pulse**; ARP IN latched: track color on each fired note (sw, note-synced); perf latch mode VividYellow; else scratch 60 (dim) |
 | Capture 52 | armed **White, hw pulse**, else DarkGrey |
 | Mute 88 | muted 124; soloed **124, hw pulse**; else 16 |
-| Shift 49, Note/Session 50, Undo 56, Delete 119, Copy 60, Up/Down 55/54, Left/Right 63/62 | 16 ("available"); Left/Right off in Session View; Note/Session White with the global menu open, **16 hw pulse with Tap Tempo open**, 16 forced in Move co-run |
+| Shift 49, Note/Session 50, Undo 56, Delete 119, Copy 60, Up/Down 55/54, Left/Right 63/62 | 16 ("available"); Left/Right off in Session View; Note/Session White with the global menu open or in Song Mode (the song screen, a region's editor), **16 hw pulse with Tap Tempo open**, 16 forced in Move co-run |
 | Shift held | Note/Session, Undo, Copy, Loop (Session) / Mute (Track) **16, hw pulse** |
 
 ### 3.9 Knob rings CC 71–78 (`ui_knob_leds.mjs` + `updateTrackLEDs`)

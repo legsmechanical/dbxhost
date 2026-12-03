@@ -20,7 +20,20 @@ const fb = new Uint8Array(128 * 64);
 globalThis.set_pixel = (x, y, v) => { x |= 0; y |= 0; if (x >= 0 && x < 128 && y >= 0 && y < 64) fb[y * 128 + x] = v ? 1 : 0; };
 globalThis.fill_rect = (x, y, w, h, v) => { for (let j = 0; j < h; j++) for (let i = 0; i < w; i++) globalThis.set_pixel(x + i, y + j, v); };
 globalThis.clear_screen = () => fb.fill(0);
-const pix = (x, y) => fb[y * 128 + x];
+/* In song mode the frame is recorded and drawn narrowed for the rails
+ * (ui_song_frame.mjs, its own test): the layout here is read from the
+ * recorded calls, drawn as they were made. */
+const sf = await import('../../ui/ui_song_frame.mjs');
+let flatSeq = -1;
+const pix = (x, y) => {
+    const l = sf.songFrameLast();
+    if (l && l.seq !== flatSeq && sf.songFrameOn()) {
+        flatSeq = l.seq;
+        fb.fill(0);
+        for (let k = 0; k < l.calls.length; k += 2) globalThis[l.calls[k]](...l.calls[k + 1]);
+    }
+    return fb[y * 128 + x];
+};
 
 let rev = 1, seq = 1, dLen = 0, dOpts = {};
 const digest = (lenSteps, opts) => {

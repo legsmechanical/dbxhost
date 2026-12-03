@@ -1431,6 +1431,34 @@ function clipEdEnter(w, name, t) {
     forceRedraw();
 }
 export function songClipEdUp() { return !!S.songClipEd; }
+/* The editor's region, live (an edit elsewhere can renumber it), and its index. */
+function clipEdRegion() {
+    const e = S.songClipEd;
+    if (!e) return null;
+    const i = S.song.sr.findIndex((x) => x.id === e.id);
+    return i < 0 ? null : { w: S.song.sr[i], i };
+}
+/* The editor's header names the region in place of the instrument (Josh,
+ * 2026-12-02): U2 for a region with its own copies, S1 LINKED for a linked
+ * one. null outside the editor. */
+export function songClipEdLabel() {
+    const e = S.songClipEd;
+    if (!e || S.sessionView) return null;
+    const r = clipEdRegion();
+    if (!r) return e.name;
+    return regionLabel(r.w, r.i) + (isUnique(r.w) ? '' : ' LINKED');
+}
+/* The editor's track row: what track t plays in the region — its Session
+ * clip's letter when linked, the region's letter (U, or C combined) for a
+ * copy of its own, '' for no clip there. null outside the editor. */
+export function songClipEdTrackMark(t) {
+    if (!S.songClipEd || S.sessionView) return null;
+    const r = clipEdRegion();
+    if (!r || !trackHas(r.w, t)) return '';
+    const slot = r.w.slot[t];
+    if (slot >= 0) return clipLetter(slot);
+    return r.w.flags & SR_BAKED ? 'C' : 'U';
+}
 /* The region clip editor on a unique region: the side buttons (Session clips
  * to switch to) are dark — it takes none once it is made. */
 export function songClipEdSidesOff() {

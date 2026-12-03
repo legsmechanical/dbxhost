@@ -6,7 +6,8 @@
  * Extracted from ui.js (Phase 5 of the modularity refactor, module 5, final).
  */
 
-import { drawSongScreen, drawSongModal, songModalUp } from './ui_song.mjs';
+import { drawSongScreen, drawSongModal, songModalUp, songClipEdLabel, songClipEdTrackMark } from './ui_song.mjs';
+import { songFrameBegin, songFrameEnd } from './ui_song_frame.mjs';
 import { inputBankCells, drawInputMeter } from './ui_audio_input.mjs';
 import { auRecTag, auRecDrawModal, auRecBarText } from './ui_audio_rec.mjs';
 import { lowBatteryUp, lowBatteryLines } from './ui_battery.mjs';
@@ -921,6 +922,9 @@ export function bankHeaderRight(bare) {
         const cy = S.autoCycle;
         return '<AUTO S' + (autoHoldJumpStep() - (cy ? cy.off : 0) + 1);
     }
+    /* a region's clip editor: the region, in place of the instrument */
+    const region = songClipEdLabel();
+    if (region) return region;
     const instr = '[' + (S.instrAbbrev || '--') + ']';
     return bare ? instr : 'T' + (S.activeTrack + 1) + instr;   /* T3[OB-Xd] — no space (Josh) */
 }
@@ -2119,6 +2123,17 @@ function drawOverviewTracks(hints) {
         const hasData = S.trackPadMode[t] === PAD_MODE_DRUM
             ? S.drumClipNonEmpty[t][ac]
             : S.clipNonEmpty[t][ac];
+        /* a region's clip editor: what the track plays in the region (Josh,
+         * 2026-12-02 — the Session clips have nothing to do with it there) */
+        const mark = songClipEdTrackMark(t);
+        if (mark !== null) {
+            if (!mark) continue;
+            if (S.trackClipPlaying[t]) {
+                fill_rect(cx - 1, OVW_SCENE_Y - 2, 7, 9, 1);
+                ovwPrint(cx, OVW_SCENE_Y, mark, 0);
+            } else ovwPrint(cx, OVW_SCENE_Y, mark, 1);
+            continue;
+        }
         const isActive = (S.trackClipPlaying[t] || S.trackWillRelaunch[t] || (S.trackQueuedClip[t] >= 0)) && hasData;
         /* the letter is centred under its track number: 4x5 glyphs are 4 wide
          * where the 5x7 digits are 5, hence the half-pixel nudge to cx */
@@ -2147,9 +2162,11 @@ function overviewTrackRows() {
     const rows = [];
     for (let t = 0; t < NUM_TRACKS; t++) {
         const ac = S.trackActiveClip[t];
-        const hasData = S.trackPadMode[t] === PAD_MODE_DRUM ? S.drumClipNonEmpty[t][ac] : S.clipNonEmpty[t][ac];
-        rows.push({ clip: clipLetter(ac), has: !!hasData, active: t === S.activeTrack,
-                    playing: !!(S.trackClipPlaying[t] && hasData), queued: !!((S.trackWillRelaunch[t] || S.trackQueuedClip[t] >= 0) && hasData),
+        const mark = songClipEdTrackMark(t);              /* (the region editor's, as drawn) */
+        const hasData = mark !== null ? !!mark
+            : S.trackPadMode[t] === PAD_MODE_DRUM ? S.drumClipNonEmpty[t][ac] : S.clipNonEmpty[t][ac];
+        rows.push({ clip: mark !== null ? mark : clipLetter(ac), has: !!hasData, active: t === S.activeTrack,
+                    playing: !!(S.trackClipPlaying[t] && hasData), queued: mark === null && !!((S.trackWillRelaunch[t] || S.trackQueuedClip[t] >= 0) && hasData),
                     muted: !!S.trackMuted[t], soloed: !!S.trackSoloed[t] });
     }
     return rows;
@@ -2651,6 +2668,8 @@ export function drawUI() {
     /* The Screen view's recorder: only while a browser is watching
      * (hud/hud_publish.mjs) is this frame recorded, described and published. */
     const hudRec = hudFrameStart();
+    /* Song mode's frame: the rails, the frame drawn 4 columns narrower (ui_song_frame.mjs) */
+    const songFrame = songFrameBegin();
     try {
         /* PROJECT DID NOT OPEN blocks everything — no body, no overlay, no card. */
         if (S.projectOpenFailed) { hudScreen('blocker.project-open-failed'); drawProjectOpenFailed(); return; }
@@ -2682,6 +2701,7 @@ export function drawUI() {
         /* Record on an Audio track with the speakers on and no cable: the mic hears them */
         auRecDrawModal();
     } finally {
+        if (songFrame) songFrameEnd();
         if (hudRec) {
             try { hudDescribeKnobs(); } catch (e) { if (typeof console !== 'undefined') console.log('hud: knobs failed: ' + (e && e.message)); }
             hudFrameFinish();

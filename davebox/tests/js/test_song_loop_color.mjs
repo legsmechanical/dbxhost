@@ -23,6 +23,7 @@ async function main() {
 const r = await bootSong();
 const { S, hc, cc, tick, chord, frame, header, prompt, list, stepDown, stepUp, take } = r;
 const { TICK_MS_FOR_TESTS } = await import('../../ui/ui_state.mjs');
+const sf = await import('../../ui/ui_song_frame.mjs');
 const PLAY = 85;
 const White_ = hc.White;
 const WHITE = hc.White, GREY = hc.LightGrey, GREEN = 11, GREEN_DIM = 85, BLUE = 17, BLUE_DIM = 97;
@@ -339,13 +340,32 @@ step('⭐⭐ the region menu never draws over its hint row: four rows show, the 
     globalThis.set_pixel = (x, y) => rec(y, 1);
     globalThis.print = (x, y) => rec(y, 7);
     globalThis.clear_screen = () => { ys.clear(); phase = ''; };
-    r.kit.setKitHudSink((fam, d) => { phase = fam; rig.draw.push({ fam, d }); });
+    /* song mode records the frame and draws it at the end (ui_song_frame.mjs):
+     * each kit call is tagged with where the recording stood, and the recorded
+     * calls are walked in order to give each its rows */
+    let marks = [];
+    r.kit.setKitHudSink((fam, d) => { phase = fam; marks.push([sf.songFrameDepth(), fam]); rig.draw.push({ fam, d }); });
+    const fromRecording = () => {
+        const l = sf.songFrameLast();
+        ys.clear();
+        let m = 0; phase = '';
+        for (let i = 0; i < l.calls.length / 2; i++) {
+            while (m < marks.length && marks[m][0] >= 0 && marks[m][0] <= i) phase = marks[m++][1];
+            const n = l.calls[2 * i], a = l.calls[2 * i + 1];
+            if (n === 'clear_screen') { ys.clear(); phase = ''; }
+            else if (n === 'fill_rect') { if (a[2] > 0) rec(a[1], a[3]); }
+            else if (n === 'set_pixel') rec(a[1], 1);
+            else if (n === 'print') rec(a[1], 7);
+        }
+    };
     try {
         for (const [k, n] of [[1, 5], [6, 4]]) {          /* R1 linked: five rows; R3 unique: four */
             for (let sel = 0; sel < n; sel++) {
                 holdMenu(k);
                 jog(sel);
+                marks = [];
                 S.screenDirty = true; tick();
+                fromRecording();
                 const list = ys.get('KitList') || new Set(), hint = ys.get('KitHintRow') || new Set();
                 assert(list.size && hint.size, 'nothing captured');
                 const both = [...list].filter((y) => hint.has(y));
