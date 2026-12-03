@@ -350,6 +350,9 @@ step('⭐⭐ Copy in: Note/Session on a held unique region shows Session; a tap 
     assert(blinks(1, 1), 'the copied clip does not blink: ' + led(1, 1));
     p = prompt();
     assert(p.lines[0] === 'COPIED IN: T2B', 'the screen after: ' + JSON.stringify(p));
+    note(padFor(1, 1), 100); note(padFor(1, 1), 0);
+    w = flush();
+    assert(!w.some(([k]) => k === 'song_link') && prompt().lines[0] === 'COPIED IN: T2B', 'the clip just copied, tapped again: ' + JSON.stringify(w));
     /* a track with a clip in the region: the first tap asks, the second replaces */
     note(padFor(0, 2), 100); note(padFor(0, 2), 0);
     w = flush();
