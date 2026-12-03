@@ -902,6 +902,13 @@ step('⭐ Clear Song drops the edits still queued (they named the song it clears
     rev++; regions([]); digest(0);                 /* (the engine's song, cleared) */
     defer = false;
     for (let i = 0; i < 10; i++) { while (waiting.length) answer(); tick(3); }
+    /* past an unanswered link's wait (LINK_ANSWER_MS): a link still queued
+     * would go out by then */
+    {
+        const f = S.clockFollowTicks; S.clockFollowTicks = true;
+        for (let i = 0; i < 20; i++) { while (waiting.length) answer(); tick(10); }
+        S.clockFollowTicks = f;
+    }
     const w = rig.writes.map(([k]) => k);
     assert(w.includes('song_clear') && !w.slice(w.indexOf('song_clear')).some((k) => /^song_link/.test(k)),
            'a queued link went after the clear: ' + JSON.stringify(rig.writes.filter(([k]) => /^song_/.test(k))));
