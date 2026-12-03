@@ -4022,8 +4022,8 @@ static void song_paste_do(seq8_instance_t *inst, uint32_t src, uint32_t at, int 
 
 /* Link Session slot slot[t] of each track in `mask` into the song-wide region
  * covering `start` (a new one there if none). All or nothing. */
-/* fit: tracks whose clip is an empty one the region clip editor switched to —
- * it takes the region's length (song_fit_empty) */
+/* fit: tracks the region clip editor switched — an empty clip they get takes
+ * the region's length (song_fit_empty; one with content keeps its own) */
 static void song_link_apply(seq8_instance_t *inst, uint32_t start, uint8_t mask, const int *slot, uint8_t fit) {
     song_t *s = &inst->song;
     song_sr_t w;
@@ -4151,7 +4151,7 @@ static int song_set_param_in(seq8_instance_t *inst, const char *key, const char 
             if (k < 0 || s->sr[k].id != s->sr_fresh) s->sr_fresh = 0;
         }
         slot[a[1]] = a[2];
-        song_link_apply(inst, (uint32_t)a[0], (uint8_t)(1u << a[1]), slot, empty ? (uint8_t)(1u << a[1]) : 0);
+        song_link_apply(inst, (uint32_t)a[0], (uint8_t)(1u << a[1]), slot, a[3] == 1 ? (uint8_t)(1u << a[1]) : 0);
         return 1;
     }
     if (!strcmp(key, "song_link_row")) {

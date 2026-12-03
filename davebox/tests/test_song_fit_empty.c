@@ -86,6 +86,23 @@ int main(void) {
         HX_ASSERT(cp->length == 48, m);
         HX_ASSERT(I->tracks[3].clips[1].length == 16, "the Session clip a copy was made from was refit");
     }
+    /* ...and a clip that gains notes between the link and its copy (the copy
+     * is a job, built later) keeps its own length: empty when asked, so the
+     * plan copies it as it is; written into before the job runs */
+    HX_ASSERT(!song_slot_has_content(I, 3, 2), "setup: track 3 clip 2 empty");
+    hx_set_param(h, "song_link", "64 3 2 1");
+    HX_ASSERT(s->job_head != s->job_tail, "setup: the copy is still to be built");
+    song_note(h, 3, 2, 0, 65);
+    HX_ASSERT(song_slot_has_content(I, 3, 2) && I->tracks[3].clips[2].length == 16, "setup: notes in, its own length");
+    wait_jobs(h);
+    {
+        const int i = rg_at(I, 3, 64);
+        HX_ASSERT(s->job_err == SONG_JOB_OK && i >= 0, "setup: the second copy in");
+        const clip_t *cp = &I->tracks[3].clips[CLIP_HID0 + s->rg[3][i].row];
+        char m[96];
+        snprintf(m, sizeof m, "a copy with content was refit: length %u notes %u", cp->length, cp->note_count);
+        HX_ASSERT(cp->note_count && cp->length == 16, m);
+    }
     /* ...and a drum track's copy, every lane */
     hx_set_param(h, "song_link", "64 2 1 1");
     wait_jobs(h);
