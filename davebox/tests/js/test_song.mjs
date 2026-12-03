@@ -899,6 +899,7 @@ step('⭐ Clear Song drops the edits still queued (they named the song it clears
     cc(JOG_TURN, 1); cc(JOG_TURN, 1); cc(JOG, 127); cc(JOG, 0); tick();
     rig.writes.length = 0;
     cc(JOG_TURN, 127); cc(JOG, 127); cc(JOG, 0); tick();
+    rev++; regions([]); digest(0);                 /* (the engine's song, cleared) */
     defer = false;
     for (let i = 0; i < 10; i++) { while (waiting.length) answer(); tick(3); }
     const w = rig.writes.map(([k]) => k);
