@@ -378,6 +378,24 @@ step('⭐⭐ the last track out, then a later step: an empty region from the reg
     regions(S4L); rev++; digest(112); settle();
 });
 
+step('⭐ a refused take-out of the last track: the hold gets its place back (a step tap resizes)', () => {
+    regions([[1, 0, 32, 0, 1, [0, N, N, N, N, N, N, N]]]); rev++; digest(32); settle();
+    take();
+    stepDown(1);
+    refuse.push(1);
+    note(padFor(0, 0), 100); note(padFor(0, 0), 0);
+    let w = flush();
+    assert(w.some(([k, v]) => k === 'song_out' && v === '0 0'), JSON.stringify(w));
+    settle();
+    assert(S.song.sr.length === 1, 'the region did not come back: ' + JSON.stringify(S.song.sr));
+    stepDown(0); stepUp(0);
+    w = flush();
+    assert(w.some(([k, v]) => k === 'song_len' && v === '0 16') && !w.some(([k]) => k === 'song_new'), 'the hold lost its region: ' + JSON.stringify(w));
+    waiting.push(0); answer();
+    stepUp(1); flush();
+    regions(S4L); rev++; digest(112); settle();
+});
+
 step('⭐ a take-out while a link is unanswered: TAP AGAIN, nothing sent', () => {
     take();
     stepDown(1);                                   /* inside S1 */
