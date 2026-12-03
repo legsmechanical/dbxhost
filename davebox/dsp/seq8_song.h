@@ -139,6 +139,8 @@ typedef struct {
                                     * effect, into row `row` (built through row `fscr`), and held for the
                                     * Combine's swap: no region changes */
     uint8_t  fscr;
+    uint8_t  fit;                  /* UQB copying an empty clip for the region clip editor: the copy
+                                    * takes the region's length (song_fit_empty) */
 } song_job_t;
 
 /* The Unroll or print at the head of the queue (seq8_unroll.c): the region it

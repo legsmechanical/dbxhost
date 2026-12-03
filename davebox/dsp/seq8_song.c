@@ -30,6 +30,7 @@ static int  song_uq_count(const song_t *s);
 static int  song_uq_full(const song_t *s, int regions, int rows);
 static void song_parts_sync(seq8_instance_t *inst);
 static void song_row_release(seq8_instance_t *inst, int t, int h);
+static void song_fit_empty(seq8_instance_t *inst, int t, int c, uint32_t len);
 
 /* ---- composites: an Audio track's combined region --------------------------
  *
@@ -893,6 +894,7 @@ static int song_job_run(seq8_instance_t *inst, song_job_t *j) {
             const int r = song_copy_slot(inst, j->t, j->src, j->row);
             if (r == 0) return 0;
             if (r < 0) { if (!s->uq.err) s->uq.err = SONG_JOB_FULL; return 1; }
+            if (j->fit) song_fit_empty(inst, j->t, CLIP_HID0 + j->row, j->len);
             j->copied = 1;
         }
         /* an Audio clip's copy is its span: from where it starts in its
@@ -2378,7 +2380,9 @@ static void song_pa_parse(seq8_instance_t *inst, const char *buf) {
  *                  "start t c 1" the same, and an empty clip c is linked too
  *                                when the region exists (the region clip
  *                                editor: its length is fixed, so an empty
- *                                clip is one to fill there).
+ *                                clip is one to fill there); the empty clip
+ *                                (a unique region: its copy) takes the
+ *                                region's length (song_fit_empty).
  *   song_link_row  "start row"   every track's clip in Session row `row` (a
  *                                scene) the same way; tracks with an empty
  *                                slot are left as they are.
@@ -2532,6 +2536,7 @@ typedef struct {
     uint8_t  t, src, row, mode, role, eloop;
     uint32_t start, len, off;
     uint32_t foff;                                /* from a Session slot: its region's own entry (song_job_t) */
+    uint8_t  fit;                                 /* an empty clip for the region clip editor (song_job_t) */
 } song_uq_plan_t;
 #define SONG_UQ_PLAN (SONG_TRACKS * 2)
 static song_uq_plan_t song_uq_p(int t, int src, uint32_t start, uint32_t len, uint32_t off, int eloop, int row, int mode, int role) {
@@ -2566,6 +2571,7 @@ static void song_uq_push(seq8_instance_t *inst, const song_uq_plan_t *p) {
     j->eloop = p->eloop;
     j->role = p->role;
     j->foff = p->foff;
+    j->fit = p->fit;
     j->quiet = 1;
     j->cost = (uint32_t)song_uq_cost(inst, t, p->src, p->len, un);
     s->promised += j->cost;
@@ -3445,7 +3451,7 @@ static void song_uq_split(seq8_instance_t *inst, uint32_t pos) {
  * index; one replacing its copy takes another while the old one plays on
  * (with none free: refused, NOROW — its own row cannot be rewritten while
  * it may be playing). */
-static void song_uq_assign(seq8_instance_t *inst, int k, uint8_t mask, const int *slot) {
+static void song_uq_assign(seq8_instance_t *inst, int k, uint8_t mask, const int *slot, uint8_t fit) {
     song_t *s = &inst->song;
     const song_sr_t w = s->sr[k];
     song_uq_plan_t p[SONG_UQ_PLAN];
@@ -3470,7 +3476,10 @@ static void song_uq_assign(seq8_instance_t *inst, int k, uint8_t mask, const int
         if (e) { song_refuse(s, e == SONG_JOB_ROWS ? SONG_JOB_FULL : e); return; }
     }
     for (int t = 0; t < SONG_TRACKS; t++)
-        if ((mask >> t) & 1u) p[n++] = song_uq_p(t, slot[t], w.start, w.len, 0, 1, ((clash >> t) & 1u) ? alt : hreg, 0, SONG_UQR_MAIN);
+        if ((mask >> t) & 1u) {
+            p[n] = song_uq_p(t, slot[t], w.start, w.len, 0, 1, ((clash >> t) & 1u) ? alt : hreg, 0, SONG_UQR_MAIN);
+            p[n++].fit = (uint8_t)((fit >> t) & 1u);
+        }
     {
         const int e = song_uq_room(inst, p, n);
         if (e) { song_refuse(s, e); return; }
@@ -3521,6 +3530,43 @@ static uint32_t song_clip_sig1(const clip_t *c, uint32_t h) {
     for (int k = 0; k < NUM_TRACKS; k++) CBH((uint32_t)c->cond_resp[k] | (uint32_t)(uint8_t)c->cond_oct[k] << 8 | (uint32_t)c->cond_when[k] << 16);
     CBH(c->cond_lock);
     return h;
+}
+/* An empty clip made for a region by the region clip editor's switch takes
+ * the region's length, as far as the clip holds (Josh, 2026-12-02: "default
+ * length for newly created clip should be region length"); from there it is
+ * any clip's length to change. A drum clip's every lane, all or none (the
+ * lanes it needs, else it keeps the length it has). An Audio clip's length is
+ * its recording: left alone. */
+static void song_fit_empty(seq8_instance_t *inst, int t, int c, uint32_t len) {
+    seq8_track_t *tr = &inst->tracks[t];
+    if (tr->pad_mode == PAD_MODE_AUDIO || tr->pad_mode == PAD_MODE_SLICER || !len) return;
+    if (song_slot_has_content(inst, t, c)) return;
+    if (tr->pad_mode == PAD_MODE_DRUM) {
+        drum_clip_t *dc = tr->drum_clips[c];
+        uint32_t have = inst->lane_ring_head - inst->lane_ring_tail, want = 0;
+        for (lane_blk_t *b = inst->lane_free; b && have < DRUM_LANES; b = b->free_next) have++;
+        for (int l = 0; l < DRUM_LANES; l++) want += (uint32_t)!(dc && dl_owned(dc, l));
+        if (have < want) return;
+        if (!dc) {
+            if (!(dc = dc_ring_take(inst))) return;
+            __atomic_store_n(&tr->drum_clips[c], dc, __ATOMIC_RELEASE);
+        }
+        for (int l = 0; l < DRUM_LANES; l++) {
+            drum_lane_t *dl = dl_w(inst, dc, l);
+            if (!dl) continue;                            /* (counted above: never) */
+            const uint32_t m = dl->clip.cap > dl->clip.loop_start ? dl->clip.cap - dl->clip.loop_start : 1u;
+            dl->clip.length = (uint16_t)(len < m ? len : m);
+            tr->drum_current_step[l] = dl->clip.loop_start;
+        }
+    }
+    {
+        clip_t *cl = &tr->clips[c];
+        const uint32_t m = cl->cap > cl->loop_start ? cl->cap - cl->loop_start : 1u;
+        cl->length = (uint16_t)(len < m ? len : m);
+        if (c == (int)tr->active_clip) tr->current_step = cl->loop_start;
+    }
+    rui_mark(inst, t, c);
+    inst->state_dirty = 1;
 }
 static uint32_t song_clip_sig(const seq8_instance_t *inst, int t, int sc, uint32_t h) {
     const seq8_track_t *tr = &inst->tracks[t];
@@ -3976,7 +4022,9 @@ static void song_paste_do(seq8_instance_t *inst, uint32_t src, uint32_t at, int 
 
 /* Link Session slot slot[t] of each track in `mask` into the song-wide region
  * covering `start` (a new one there if none). All or nothing. */
-static void song_link_apply(seq8_instance_t *inst, uint32_t start, uint8_t mask, const int *slot) {
+/* fit: tracks whose clip is an empty one the region clip editor switched to —
+ * it takes the region's length (song_fit_empty) */
+static void song_link_apply(seq8_instance_t *inst, uint32_t start, uint8_t mask, const int *slot, uint8_t fit) {
     song_t *s = &inst->song;
     song_sr_t w;
     uint32_t longest = 0, len, room;
@@ -3990,7 +4038,7 @@ static void song_link_apply(seq8_instance_t *inst, uint32_t start, uint8_t mask,
         }
     if (k >= 0) {
         w = s->sr[k];
-        if (w.flags & SONG_SR_UNIQUE) { song_uq_assign(inst, k, mask, slot); return; }   /* a copy, the region stays unique */
+        if (w.flags & SONG_SR_UNIQUE) { song_uq_assign(inst, k, mask, slot, fit); return; }   /* a copy, the region stays unique */
         fresh = s->sr_fresh && w.id == s->sr_fresh;
         nk = k + 1;
     } else {
@@ -4037,6 +4085,7 @@ static void song_link_apply(seq8_instance_t *inst, uint32_t start, uint8_t mask,
         song_rg_insert(s, t, &r);
         s->sr[k].tracks |= (uint8_t)(1u << t);
         s->sr[k].lnk[t] = r.lnk;
+        if ((fit >> t) & 1u) song_fit_empty(inst, t, c, len);
     }
     s->sr_fresh = fresh ? w.id : 0;
     s->job_err = SONG_JOB_OK;
@@ -4092,7 +4141,8 @@ static int song_set_param_in(seq8_instance_t *inst, const char *key, const char 
         int slot[SONG_TRACKS] = {0};
         song_nums(val, a, 4);
         if (a[0] < 0 || a[1] < 0 || a[1] >= NUM_TRACKS || a[2] < 0 || a[2] >= NUM_CLIPS) return 1;
-        if (!song_slot_has_content(inst, a[1], a[2]) && !(a[3] == 1 && song_sr_at(s, (uint32_t)a[0]) >= 0)) {
+        const int empty = !song_slot_has_content(inst, a[1], a[2]);
+        if (empty && !(a[3] == 1 && song_sr_at(s, (uint32_t)a[0]) >= 0)) {
             song_refuse(s, SONG_JOB_EMPTY);
             return 1;
         }
@@ -4101,7 +4151,7 @@ static int song_set_param_in(seq8_instance_t *inst, const char *key, const char 
             if (k < 0 || s->sr[k].id != s->sr_fresh) s->sr_fresh = 0;
         }
         slot[a[1]] = a[2];
-        song_link_apply(inst, (uint32_t)a[0], (uint8_t)(1u << a[1]), slot);
+        song_link_apply(inst, (uint32_t)a[0], (uint8_t)(1u << a[1]), slot, empty ? (uint8_t)(1u << a[1]) : 0);
         return 1;
     }
     if (!strcmp(key, "song_link_row")) {
@@ -4118,7 +4168,7 @@ static int song_set_param_in(seq8_instance_t *inst, const char *key, const char 
             const int k = song_sr_at(s, (uint32_t)a[0]);
             if (k < 0 || s->sr[k].id != s->sr_fresh) s->sr_fresh = 0;
         }
-        song_link_apply(inst, (uint32_t)a[0], mask, slot);
+        song_link_apply(inst, (uint32_t)a[0], mask, slot, 0);
         return 1;
     }
     if (!strcmp(key, "song_link_done")) return 1;     /* (sr_fresh cleared above) */
