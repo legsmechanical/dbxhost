@@ -38,6 +38,7 @@ int main(void) {
     HX_NO_LEAD(h);
     song_note(h, 1, 0, 0, 60);
     song_note(h, 2, 0, 0, 62);
+    song_note(h, 4, 0, 0, 64);                             /* (a blank clip is never a copy of slot 0) */
     hx_set_param(h, "t6_convert_to_audio", "");            /* an Audio track */
     for (int k = 0; k < 50 && I->tracks[6].pad_mode != PAD_MODE_AUDIO; k++) hx_render(h, 1);
 
