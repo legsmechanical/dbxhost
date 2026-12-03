@@ -1004,7 +1004,7 @@ function makeEmpty(h, k) {
     const next = m.sr.find((x) => x.start > start);
     const room = Math.min(next ? next.start - start : Infinity, SONG_MAX_STEPS - start);
     const cut = len > room;
-    if (cut) len = room;
+    if (cut) len = room;                         /* (stops at the next region) */
     if (len < 1) return;
     songEdit('CAN NOT MAKE', 'song_new', start + ' ' + len);
     const at = m.sr.findIndex((x) => x.start > start);

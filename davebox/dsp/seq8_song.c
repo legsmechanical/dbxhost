@@ -3088,7 +3088,7 @@ static int song_uq_cutting(const song_t *s, uint32_t a, uint32_t b, int skip) {
     for (int k = 0; k < s->sr_n; k++) {
         const song_sr_t *w = &s->sr[k];
         const uint32_t S = w->start, E = w->start + w->len;
-        if (k == skip || !(w->flags & SONG_SR_UNIQUE) || !w->tracks) continue;   /* (an empty one: no parts to write) */
+        if (k == skip || !(w->flags & SONG_SR_UNIQUE)) continue;
         if (b == a ? (S < a && E > a) : ((S < a && E > b) || (S >= a && S < b && E > b))) return k;
     }
     return -1;

@@ -500,6 +500,14 @@ step('⭐⭐ an empty region stops at the next one; none once a clip went in wit
     assert(!keys().some((x) => /^song_new/.test(x)), 'an empty region after a clip went in');
     stepUp(6); tick(2);
     reset(); take();
+    defer = true;                                   /* an edit still on its way: no empty region meanwhile */
+    stepDown(2); tick(2); stepDown(3); stepUp(3); stepUp(2); tick(2);
+    take();
+    stepDown(6); tick(2); stepDown(7); stepUp(7);
+    assert(!keys().some((x) => /^song_new/.test(x)) && !srAt(96), 'an empty region while an edit was on its way');
+    stepUp(6); tick(2);
+    defer = false; answer(); tick(9);
+    reset(); take();
     stepDown(3); tick(2);
     stepDown(2); stepUp(2);                         /* a step before the held one */
     assert(!keys().some((x) => /^song_new/.test(x)), 'an empty region from a step before');

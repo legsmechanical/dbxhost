@@ -190,6 +190,25 @@ int main(void) {
         HX_ASSERT(sr_at(I, 0) >= 0 && sr_at(I, 48) >= 0 && s->sr_n == 2, "close the gap: the empty region gone, the rest moved");
     }
 
+    /* ---- an overwrite across a kept region WITH a track: cut as any
+     * unique region is (its halves' copies), not as an empty shell ---- */
+    {
+        hx_set_param(h, "song_clr", "-1 0 1024");
+        key(h, "song_new", "%d %d", 0, 64, 0, 0);
+        key(h, "song_link", "%d %d %d", 0, 1, 0, 0);       /* track 2 takes a copy into it */
+        wait_jobs(h);
+        key(h, "song_link", "%d %d %d", 128, 2, 0, 0); hx_set_param(h, "song_link_done", "");
+        hx_set_param(h, "song_paste", "128 16 0 0");        /* 16 steps over its middle */
+        wait_jobs(h);
+        const int k0 = sr_at(I, 0), k1 = sr_at(I, 32);
+        char m[200];
+        snprintf(m, sizeof m, "an overwrite across a kept region with a track: err %d, first %d (len %u tracks %02x), after %d (len %u tracks %02x)",
+                 s->job_err, k0, k0 >= 0 ? s->sr[k0].len : 0, k0 >= 0 ? s->sr[k0].tracks : 0,
+                 k1, k1 >= 0 ? s->sr[k1].len : 0, k1 >= 0 ? s->sr[k1].tracks : 0);
+        HX_ASSERT(k0 >= 0 && s->sr[k0].len == 16 && s->sr[k0].tracks == (1u << 1)
+                  && k1 >= 0 && s->sr[k1].len == 32 && s->sr[k1].tracks == (1u << 1), m);
+    }
+
     /* ---- full: no unique region left ---- */
     hx_set_param(h, "song_clr", "-1 0 1024");
     for (int i = 0; i < 70; i++) key(h, "song_new", "%d %d", i * 8, 8, 0, 0);
