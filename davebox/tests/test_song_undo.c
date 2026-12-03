@@ -170,6 +170,71 @@ int main(void) {
         HX_ASSERT(n60 >= 6 && song_hung() == 0, "the combined region plays after Redo");
     }
 
+    /* ---- the edge cases: each pins one rule of the engine's ---- */
+    hx_set_param(H, "song_clear", "");
+    wait_jobs();
+    hx_set_param(H, "song_link", "0 1 0");
+    hx_set_param(H, "song_link", "0 2 0");
+    hx_set_param(H, "song_link_done", "");
+    wait_jobs();
+    HX_ASSERT(edit("song_unique", "0") == SONG_JOB_OK && (S->sr[0].flags & SONG_SR_UNIQUE), "edge set up: a unique region");
+    {
+        const int ru = row_of(1, 0);
+        HX_ASSERT(edit("song_rm", "-1 0 16") == SONG_JOB_OK && S->sr_n == 0, "deleted");
+        /* a kept row is not handed out as free */
+        HX_ASSERT(song_free_row(I, 1, 0) != ru, "a row an undo step keeps is not a free row");
+        HX_ASSERT(edit("song_undo", "") == SONG_JOB_OK && S->sr_n == 1, "Undo");
+        /* a change no step covers, with no job behind it, drops the step at once */
+        hx_set_param(H, "song_rgdel", "1 0");
+        HX_ASSERT(!S->ud[SONG_UD_UNDO].ok && !S->ud[SONG_UD_REDO].ok, "song_rgdel: the steps went at once");
+        HX_ASSERT(!((song_hid_mask(S) >> ru) & 1u) || row_of(2, 0) == ru, "...and the rows only they kept");
+    }
+    /* a new step clears Redo */
+    hx_set_param(H, "song_clear", "");
+    wait_jobs();
+    HX_ASSERT(edit("song_link", "0 1 0") == SONG_JOB_OK, "a region");
+    hx_set_param(H, "song_link_done", ""); wait_jobs();
+    HX_ASSERT(edit("song_undo", "") == SONG_JOB_OK && S->sr_n == 0, "Undo");
+    HX_ASSERT(edit("song_link", "32 2 0") == SONG_JOB_OK, "another region");
+    hx_set_param(H, "song_link_done", ""); wait_jobs();
+    HX_ASSERT(edit("song_redo", "") == SONG_JOB_NOUNDO, "a new step: the old Redo is gone");
+    /* after Undo and Redo, a link onto the region is a new step, not part of its making */
+    hx_set_param(H, "song_clear", "");
+    wait_jobs();
+    HX_ASSERT(edit("song_link", "0 1 0") == SONG_JOB_OK, "a region, track 1");
+    HX_ASSERT(edit("song_undo", "") == SONG_JOB_OK && edit("song_redo", "") == SONG_JOB_OK && S->sr_n == 1, "Undo, Redo");
+    HX_ASSERT(edit("song_link", "0 2 0") == SONG_JOB_OK && S->sr[0].tracks == 0x06, "track 2 tapped in");
+    hx_set_param(H, "song_link_done", ""); wait_jobs();
+    HX_ASSERT(edit("song_undo", "") == SONG_JOB_OK && S->sr_n == 1 && S->sr[0].tracks == 0x02,
+              "Undo takes back track 2 only");
+    /* busy: no step is taken, and Undo waits */
+    S->hold[3] |= 1ull << 40;                       /* (a row held: as a copy under way) */
+    HX_ASSERT(edit("song_redo", "") == SONG_JOB_BUSY && S->sr[0].tracks == 0x02, "Redo while the engine builds: TRY AGAIN");
+    HX_ASSERT(edit("song_len", "0 32") == SONG_JOB_OK && S->sr[0].len == 32, "an edit while busy");
+    S->hold[3] &= ~(1ull << 40);
+    HX_ASSERT(edit("song_undo", "") == SONG_JOB_NOUNDO && edit("song_redo", "") == SONG_JOB_NOUNDO,
+              "...is not undoable, and no older step survives it");
+    /* Clear Song: the cue counts on; a load drops the step and its rows */
+    {
+        const uint32_t c0 = S->ud_seq;
+        HX_ASSERT(c0 > 0, "the cue has moved by now");
+        hx_set_param(H, "song_clear", "");
+        wait_jobs();
+        HX_ASSERT(S->ud_seq == c0, "Clear Song keeps the cue's count");
+        hx_set_param(H, "song_link", "0 1 0");
+        hx_set_param(H, "song_link", "0 2 0");
+        hx_set_param(H, "song_link_done", "");
+        wait_jobs();
+        song_save_blob(I, song_blob);
+        HX_ASSERT(edit("song_unique", "0") == SONG_JOB_OK, "unique");
+        const int ru = row_of(1, 0);
+        HX_ASSERT(edit("song_rm", "-1 0 16") == SONG_JOB_OK && ((song_hid_mask(S) >> ru) & 1u), "deleted, its row kept");
+        song_load_blob(I, song_blob);
+        wait_jobs();
+        HX_ASSERT(!S->ud[SONG_UD_UNDO].ok && !S->ud[SONG_UD_REDO].ok, "a load: no step");
+        for (int t = 0; t < SONG_TRACKS; t++) HX_ASSERT(S->ukeep[t] == 0, "a load keeps no rows");
+    }
+
     /* ---- the digest carries the cue ---- */
     {
         char d[128];
