@@ -419,9 +419,10 @@ static uint32_t song_scene_steps(const seq8_instance_t *inst, int row) {
 
 static uint32_t song_rg_end(const song_rg_t *r) { return r->start + r->len; }
 
-/* The song's length: the latest region end on any track. */
+/* The song's length: the latest region end on any track, or of a song-wide
+ * region (an empty one, song_new, holds no entry but is part of the song). */
 static uint32_t song_length(const song_t *s) {
-    uint32_t e = 0;
+    uint32_t e = s->sr_n ? s->sr[s->sr_n - 1].start + s->sr[s->sr_n - 1].len : 0;
     for (int t = 0; t < SONG_TRACKS; t++)
         if (s->rg_n[t]) {
             uint32_t x = song_rg_end(&s->rg[t][s->rg_n[t] - 1]);
@@ -1093,7 +1094,7 @@ static void song_clear_all(seq8_instance_t *inst) {
 
 static int song_has_data(const seq8_instance_t *inst) {
     const song_t *s = &inst->song;
-    if (song_has_regions(s) || s->loop_set || s->ms_n || song_pa_has_data(s)) return 1;
+    if (song_has_regions(s) || s->sr_n || s->loop_set || s->ms_n || song_pa_has_data(s)) return 1;
     for (int r = 0; r < SONG_SCENES; r++) if (s->scene_bars[r]) return 1;
     return 0;
 }
@@ -3331,8 +3332,10 @@ static int song_uq_apply(seq8_instance_t *inst) {
         for (int t = 0; t < SONG_TRACKS; t++) if (((q->want >> t) & 1u) && s->rg_n[t] >= SONG_ROWS) return SONG_JOB_FULL;
         if (q->ekind == SONG_UQE_INS && (uint64_t)song_length(s) + q->at > SONG_MAX_STEPS) return SONG_JOB_FULL;
         song_uq_shape(inst, old, &yid);
-        if (q->ekind == SONG_UQE_CLR)
+        if (q->ekind == SONG_UQE_CLR) {
             for (int t = 0; t < SONG_TRACKS; t++) (void)song_clear_range_track(inst, t, q->xa, q->xb);
+            song_sr_cut_kept(s, q->xa, q->xb);
+        }
         else if (q->ekind == SONG_UQE_INS) (void)song_shift(inst, -1, q->xa, (int64_t)q->at);
         else (void)song_shift(inst, -1, q->xa, -(int64_t)(q->xb - q->xa));
         song_uq_xafter(inst, was, old, yid);
@@ -4566,11 +4569,11 @@ static int song_set_param_in(seq8_instance_t *inst, const char *key, const char 
         if (a[1] < 0 || a[2] <= a[1] || a[0] >= NUM_TRACKS) { song_answer(s); return 1; }
         /* song-wide, into a unique region: its parts written first */
         if (a[0] < 0 && song_uq_edit(inst, SONG_UQE_CLR, (uint32_t)a[1], (uint32_t)a[2], 0)) return 1;
-        if (a[0] < 0) song_sr_cut_kept(s, (uint32_t)a[1], (uint32_t)a[2]);   /* (a kept region: it does not go by losing entries) */
         {
             const int e = song_split_err(inst, a[0] < 0 ? 0 : a[0], a[0] < 0 ? NUM_TRACKS : a[0] + 1, (uint32_t)a[1], (uint32_t)a[2]);
             if (e) { song_refuse(s, e); return 1; }
         }
+        if (a[0] < 0) song_sr_cut_kept(s, (uint32_t)a[1], (uint32_t)a[2]);   /* (a kept region: it does not go by losing entries) */
         for (int t = a[0] < 0 ? 0 : a[0]; t < (a[0] < 0 ? NUM_TRACKS : a[0] + 1); t++)
             (void)song_clear_range_track(inst, t, (uint32_t)a[1], (uint32_t)a[2]);
         song_recur(inst);
