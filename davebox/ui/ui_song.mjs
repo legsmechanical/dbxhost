@@ -1420,6 +1420,12 @@ function clipEdEnter(w, name, t) {
     forceRedraw();
 }
 export function songClipEdUp() { return !!S.songClipEd; }
+/* The region clip editor on a unique region: the side buttons (Session clips
+ * to switch to) are dark — it takes none once it is made. */
+export function songClipEdSidesOff() {
+    const e = S.songClipEd;
+    return !!(e && !S.sessionView && isUnique(S.song.sr.find((x) => x.id === e.id)));
+}
 /* Out of the editor: the engine lets go (and stops, if it plays). Back to
  * the song screen when `toSong`; the caller puts any other view up. */
 export function songClipEdExit(toSong) {
@@ -1529,15 +1535,12 @@ export function songClipEdAssign(row) {
     if (S.recordArmed || S.recordCountingIn) { showActionPopup('NOT WHILE RECORDING'); return true; }
     const t = e.t, w = S.song.sr.find((x) => x.id === e.id);
     if (!w) { showActionPopup('REGION CHANGED'); return true; }
-    const uq = isUnique(w);
-    if (!uq && trackHas(w, t) && w.slot[t] === row) return true;   /* (the clip it has: nothing to do) */
-    /* an empty clip too: the region's length is fixed, so it is one to fill here —
-     * but not an Audio track's copy, which Record does not fill (songOnRec) */
-    if (uq && S.trackPadMode[t] === 3 && !trackClipHasContent(t, row)) {
-        showActionPopup('CLIP ' + clipLetter(row) + ' IS EMPTY', 'AUDIO INTO A COPY');
-        return true;
-    }
-    S.songDlg = { kind: 'assign', inEd: true, t, row, id: e.id, uq, copy: uq && trackHas(w, t) };
+    /* a unique region takes no Session clip once it is made (Josh,
+     * 2026-12-02): its buttons are dark and do nothing (songClipEdSidesOff) */
+    if (isUnique(w)) return true;
+    if (trackHas(w, t) && w.slot[t] === row) return true;   /* (the clip it has: nothing to do) */
+    /* an empty clip too: the region's length is fixed, so it is one to fill here */
+    S.songDlg = { kind: 'assign', inEd: true, t, row, id: e.id };
     invalidateLEDCache();
     forceRedraw();
     return true;
@@ -1570,11 +1573,11 @@ function assignCC(g, d1, d2) {
 function assignDo(g) {
     const e = S.songClipEd;
     if (!e || e.id !== g.id || e.t !== g.t) return;
-    const t = g.t, row = g.row, uq = g.uq, id = g.id, L = clipLetter(row);
+    const t = g.t, row = g.row, id = g.id, L = clipLetter(row);
     if (!S.song.sr.some((x) => x.id === id)) { showActionPopup('REGION CHANGED'); return; }
     const then = () => {
         const v = S.song.sr.find((x) => x.id === id);
-        if (v) { v.tracks |= 1 << t; v.slot[t] = uq ? -1 : row; }
+        if (v) { v.tracks |= 1 << t; v.slot[t] = row; }
         S.song.rev = -1;                         /* (read the song again) */
         const d = S.songClipEd;
         if (!d || d.id !== id || d.t !== t) return;   /* (left it, or another track, meanwhile) */
@@ -1595,8 +1598,7 @@ function assignDo(g) {
 }
 /* The switch prompt: the header says what changes, the body what it means. */
 function drawAssignDialog(g) {
-    const why = !g.uq ? 'SHARED WITH SESSION' : g.copy ? 'ITS OWN COPY IS LOST' : 'IT TAKES A COPY';
-    drawKitPrompt('TRACK ' + (g.t + 1) + ' -> CLIP ' + clipLetter(g.row), [why, 'PRESS AGAIN TO SWITCH'], [['BACK', 'CANCEL']]);
+    drawKitPrompt('TRACK ' + (g.t + 1) + ' -> CLIP ' + clipLetter(g.row), ['SHARED WITH SESSION', 'PRESS AGAIN TO SWITCH'], [['BACK', 'CANCEL']]);
 }
 /* The side button the prompt is about blinks. */
 export function songAssignRow() {

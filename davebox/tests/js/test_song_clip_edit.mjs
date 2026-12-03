@@ -380,7 +380,7 @@ step('⭐⭐ the same button again switches: linked, the link (no Session launch
     home();
 });
 
-step('⭐⭐ a track with no clip in the region takes one from a side button; a unique region takes a copy', () => {
+step('⭐⭐ a track with no clip in the region takes one from a side button; a unique region takes none (its buttons dark)', () => {
     S.activeTrack = 5; tick();
     menu(1); click(); stepUp(1);
     assert(!S.songClipEd, 'setup: T6 has no clip in S1');
@@ -396,20 +396,13 @@ step('⭐⭐ a track with no clip in the region takes one from a side button; a 
     S.activeTrack = 0; tick(8);
     home();
     menu(4); click(); stepUp(4); take(); S.actionPopupLines = [];   /* U2, T1's own copy */
+    tick(4);
+    assert([40, 41, 42, 43].every((c) => !rig.btn.get(c)), 'a unique region\'s side buttons are lit: ' + [40, 41, 42, 43].map((c) => rig.btn.get(c)));
     side(2);
-    assert(promptLines() === 'ITS OWN COPY IS LOST|PRESS AGAIN TO SWITCH', 'unique prompt: ' + promptLines());
-    side(2); tick(8);
-    k = keys();
-    assert(k.includes('song_link=64 0 2 1') && k.includes('song_edit=0 2'), 'unique: ' + JSON.stringify(k));
-    assert(popup() === 'TRACK 1 -> CLIP C|IN REGION U2', 'unique: ' + popup());
+    assert(!S.songDlg && !keys().length && !popup(), 'a unique region took a Session clip: ' + JSON.stringify([S.songDlg, keys(), popup()]));
     S.activeTrack = 4; tick(8); take();            /* T5: no copy in U2 */
     side(1);
-    assert(promptLines() === 'IT TAKES A COPY|PRESS AGAIN TO SWITCH', 'unique, no copy: ' + promptLines());
-    tap(BACK);
-    S.trackPadMode[4] = 3; S.clipNonEmpty[4][1] = false; S.actionPopupLines = [];   /* an Audio track, an empty clip: Record could not fill its copy */
-    side(1);
-    assert(!S.songDlg && popup() === 'CLIP B IS EMPTY|AUDIO INTO A COPY' && !keys().length, 'Audio, empty, unique: ' + popup());
-    S.trackPadMode[4] = 0; S.clipNonEmpty[4][1] = true;
+    assert(!S.songDlg && !keys().length, 'a unique region took a Session clip for a track not in it');
     S.activeTrack = 0; tick(8);
     home();
 });

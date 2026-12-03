@@ -30,7 +30,7 @@ import { chordLayoutOn, chordPadColor } from './ui_chord_pads.mjs';
 import { pianoLayoutOn } from './ui_drummodel.mjs';
 import { customLayoutOn, customPadColor } from './ui_custom_chords.mjs';
 import { setLED, setButtonLED } from '/data/UserData/schwung/shared/input_filter.mjs';
-import { paintSongSteps, songSideColor, songStepsOwned, songGridUp, songAssignRow, songHeldGrid } from './ui_song.mjs';
+import { paintSongSteps, songSideColor, songStepsOwned, songGridUp, songAssignRow, songHeldGrid, songClipEdSidesOff } from './ui_song.mjs';
 import { isSampledTrack, auInfo, auClipOf, auPos, auPlayheadChop, auPadToSlice, auLayoutOn, auLoopMarks, AU_LOOP_SECTIONS, auEnd, auSelSlice, auLazyOpen, auLazyState, auSliceHeard, auMarks,
          auIsSlice, auIsLoop, AU_LAZY_ARMED, AU_LAZY_RUN, AU_NOTE_BASE, auPlayRev } from './ui_audio.mjs';
 
@@ -1344,6 +1344,8 @@ export function updateTrackLEDs() {
         } else if (S.sessionView) {
             const sincePress = S.sceneBtnFlashTick[idx] >= 0 ? (S.clockMs - S.sceneBtnFlashTick[idx]) : 99999;
             color = sincePress < SCENE_BTN_FLASH_MS ? White : LED_OFF;
+        } else if (songClipEdSidesOff()) {
+            color = LED_OFF;
         } else {
             const t         = S.activeTrack;
             const focused   = effectiveClip(t);
