@@ -192,6 +192,7 @@ function readJobs(jobs, err, seq) {
         if (err === JOB_UFULL) songFullCard();
         else showActionPopup(f && f.edit ? f.edit : 'CAN NOT ASSIGN', JOB_REASONS[err] || 'REFUSED');
         m.rev = -1;
+        if (f && f.refused) f.refused();
         if (f && f.hold && f.hold === S.songHeld) {
             for (const [t, row, prev] of f.undo) if (f.hold.assigned[t] === row) f.hold.assigned[t] = prev;
             S.screenDirty = true;
@@ -648,8 +649,8 @@ export function paintSongSteps() {
     for (let k = 0; k < 16; k++) setLED(16 + k, songStepColor(k));
 }
 
-/* While a step is held the pads are the Session grid (ui_leds paints it as
- * Session View does); otherwise they are the instrument's. */
+/* While a step is held the pads show the held region (songHeldGrid, painted
+ * by ui_leds); otherwise they are the instrument's. */
 export function songGridUp() {
     return !!(S.songView && !S.sessionView && S.songHeld);
 }
@@ -883,10 +884,11 @@ const holdAssigned = (h) => h.assigned.some((x) => x >= 0);
 function heldRegion(h) {
     return h && h.rs >= 0 ? S.song.sr.findIndex((w) => w.start === h.rs) : -1;
 }
-/* The region a held step is on: its own (rs), or for a new hold the one its
- * first clip made, once the song shows it. */
+/* The region a held step's clips go into: the one over its place, as a link
+ * goes there (a new hold's once its first clip made it and the song shows
+ * it; none after a resize cut the region short of the step). */
 function holdRegion(h) {
-    return h.rs >= 0 ? heldRegion(h) : songRegionAt(h.pos);
+    return songRegionAt(h.pos);
 }
 const regionLabel = (w, i) => songRegionName(w, i) || 'REGION';
 
@@ -1012,8 +1014,8 @@ function resize(k) {
  * empty unique regions"): an EMPTY unique region from the held step to where
  * k ends, a beat at least, never into the next region (LENGTH TO NEXT). Not
  * once a clip went in with this hold (that region is being made). From here
- * the hold is that region's: another tap resizes it, a clip goes into it, its
- * menu opens. */
+ * the hold is that region's: another tap resizes it, its menu opens (a
+ * unique region takes no Session clip: Edit region clip fills it). */
 function makeEmpty(h, k) {
     const m = S.song;
     if (!h.isNew || holdAssigned(h) || h.linked || editPending()) return;
@@ -1640,21 +1642,30 @@ function link(t, row) {
 }
 
 /* Track t out of the held step's region (Josh, 2026-12-02: tap the clip it
- * has again): the engine clears that track over the region's span, so the
- * track is silent there and a unique copy's row is freed; a region left with
- * no track goes, but an empty one made so stays. A region not on the screen
- * yet (a new hold's first clip, its answer still to come) waits for it. */
+ * has again): song_out "pos t" — the engine finds the region and its span,
+ * the track is silent there and a unique copy's row is freed; a region left
+ * with no track goes (an empty one made so stays), and the hold is then a new
+ * one at its start, so the clip tapped back goes where it was. While any link
+ * or edit is unanswered the screen may be a link behind: tap again. */
 function takeOut(t) {
     const h = S.songHeld, i = holdRegion(h);
     h.used = true;
-    if (i < 0 || editPending()) return;
+    if (i < 0) return;
+    if (editPending() || linkInFlight || linkQ.length) { showActionPopup('NOT TAKEN OUT', 'TAP AGAIN'); return; }
     const w = S.song.sr[i], name = regionLabel(w, i);
-    songEdit('CAN NOT TAKE OUT', 'song_clr', t + ' ' + w.start + ' ' + srEnd(w));
+    const was = { rs: h.rs, pos: h.pos, isNew: h.isNew, linked: h.linked };
     w.tracks &= ~(1 << t);
     w.slot[t] = -1;
     if (h.assigned[t] >= 0) h.assigned[t] = -1;
     const gone = !w.tracks && !(w.flags & SR_KEEP);
-    if (gone) { S.song.sr.splice(i, 1); mirrorLen(); if (h.rs === w.start) h.rs = -1; }
+    if (gone) {
+        S.song.sr.splice(i, 1); mirrorLen();
+        h.rs = -1; h.pos = w.start; h.isNew = true; h.linked = false;   /* (a new hold: a step tap makes it empty, a clip remakes it) */
+    }
+    /* refused (rare: nothing is split): the song is read again; the hold
+     * gets its place back */
+    const refused = () => { if (S.songHeld === h) { h.rs = was.rs; h.pos = was.pos; h.isNew = was.isNew; h.linked = was.linked; } };
+    linkWrite('song_out', w.start + ' ' + t, { edit: 'CAN NOT TAKE OUT', refused });
     showActionPopup('TRACK ' + (t + 1) + ' TAKEN OUT', gone ? name + ' DELETED' : 'OF ' + name);
     S.screenDirty = true;
 }

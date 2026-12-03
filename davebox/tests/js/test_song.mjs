@@ -37,7 +37,7 @@ const answer = () => { const err = waiting.shift(); seq++; digest(dLen, Object.a
     const base = globalThis.host_module_set_param;
     globalThis.host_module_set_param = (k, v) => {
         base(k, v);
-        if (k !== 'song_link' && k !== 'song_link_row' && k !== 'song_clr') return;
+        if (k !== 'song_link' && k !== 'song_link_row' && k !== 'song_clr' && k !== 'song_out' && k !== 'song_new') return;
         waiting.push(refuse.length ? refuse.shift() : 0);
         if (!defer) answer();
     };
@@ -272,13 +272,13 @@ step('⭐⭐ a held linked region on the pads: its clips bright, the other clips
     stepUp(1); flush();
 });
 
-step('⭐⭐ tap a held linked region\'s bright clip: that track is taken out (song_clr over the region)', () => {
+step('⭐⭐ tap a held linked region\'s bright clip: that track is taken out (song_out at the region)', () => {
     take();
     stepDown(1);
     note(padFor(1, 0), 100); note(padFor(1, 0), 0);
     const p = r.S.actionPopupLines.slice();
     const w = flush();
-    assert(w.some(([k, v]) => k === 'song_clr' && v === '1 0 32'), JSON.stringify(w));
+    assert(w.some(([k, v]) => k === 'song_out' && v === '0 1'), JSON.stringify(w));
     assert(!w.some(([k]) => /^song_link$/.test(k)), 'linked instead: ' + JSON.stringify(w));
     assert(p[0] === 'TRACK 2 TAKEN OUT' && p[1] === 'OF S1', 'popup ' + JSON.stringify(p));
     assert(S.song.sr[0].tracks === 5 && S.song.sr[0].slot[1] === -1, 'the mirror: ' + JSON.stringify(S.song.sr[0]));
@@ -288,7 +288,7 @@ step('⭐⭐ tap a held linked region\'s bright clip: that track is taken out (s
     note(padFor(0, 1), 100); note(padFor(0, 1), 0);
     stepUp(1);
     const w2 = flush();
-    assert(w2.some(([k, v]) => k === 'song_link' && v === '16 0 1') && !w2.some(([k]) => k === 'song_clr'), JSON.stringify(w2));
+    assert(w2.some(([k, v]) => k === 'song_link' && v === '16 0 1') && !w2.some(([k]) => k === 'song_out'), JSON.stringify(w2));
     regions(S4L); rev++; digest(112); settle();
 });
 
@@ -314,7 +314,7 @@ step('⭐⭐ a held unique region takes no Session clip: a lower pad, an unlit t
     cc(sideFor(0), 127); cc(sideFor(0), 0);
     stepUp(4);
     const w = flush();
-    assert(!w.some(([k]) => /^song_(link|link_row|clr)$/.test(k)), JSON.stringify(w));
+    assert(!w.some(([k]) => /^song_(link|link_row|clr|out)$/.test(k)), JSON.stringify(w));
     assert(S.song.sr[1].tracks === 5, 'the mirror changed');
 });
 
@@ -323,16 +323,18 @@ step('⭐⭐ a held unique region\'s lit top pad takes that track out; the last 
     stepDown(4);
     note(padFor(2, 0), 100); note(padFor(2, 0), 0);
     let w = flush();
-    assert(w.some(([k, v]) => k === 'song_clr' && v === '2 64 96'), JSON.stringify(w));
+    assert(w.some(([k, v]) => k === 'song_out' && v === '64 2'), JSON.stringify(w));
     assert(S.song.sr[1].tracks === 1, 'the mirror: ' + JSON.stringify(S.song.sr[1]));
     tick(2);
     assert(led(2, 0) === 0 && led(0, 0) === trackColor(0), 'the top row: ' + [led(2, 0), led(0, 0)]);
     note(padFor(0, 0), 100); note(padFor(0, 0), 0);
     const p = r.S.actionPopupLines.slice();
     w = flush();
-    assert(w.some(([k, v]) => k === 'song_clr' && v === '0 64 96'), JSON.stringify(w));
+    assert(w.some(([k, v]) => k === 'song_out' && v === '64 0'), JSON.stringify(w));
     assert(S.song.sr.length === 1 && S.song.len === 32, 'the region is still there: ' + JSON.stringify(S.song.sr));
     assert(p[0] === 'TRACK 1 TAKEN OUT' && p[1] === 'U2 DELETED', 'popup ' + JSON.stringify(p));
+    const q = prompt();
+    assert(q && q.lines[0] === 'EMPTY STEP', 'the hold is not a new one: ' + JSON.stringify(q));
     stepUp(4); flush();
 });
 
@@ -342,9 +344,71 @@ step('⭐ an empty region\'s last track out: the region stays, empty', () => {
     stepDown(1);
     note(padFor(1, 0), 100); note(padFor(1, 0), 0);
     const w = flush();
-    assert(w.some(([k, v]) => k === 'song_clr' && v === '1 0 32'), JSON.stringify(w));
+    assert(w.some(([k, v]) => k === 'song_out' && v === '0 1'), JSON.stringify(w));
     assert(S.song.sr.length === 1 && S.song.sr[0].tracks === 0, 'the empty region went: ' + JSON.stringify(S.song.sr));
     stepUp(1); flush();
+    regions(S4L); rev++; digest(112); settle();
+});
+
+step('⭐⭐ the last track out of a region held mid-way: the hold is new at its start, a clip goes back there', () => {
+    regions([[1, 0, 32, 0, 1, [0, N, N, N, N, N, N, N]]]); rev++; digest(32); settle();
+    take();
+    stepDown(1);                                   /* bar 2 of a 2-bar region, track 1 alone */
+    note(padFor(0, 0), 100); note(padFor(0, 0), 0);
+    let w = flush();
+    assert(w.some(([k, v]) => k === 'song_out' && v === '0 0'), JSON.stringify(w));
+    assert(!S.song.sr.length, 'the region is still there');
+    note(padFor(0, 0), 100); note(padFor(0, 0), 0);
+    stepUp(1);
+    w = flush();
+    assert(w.some(([k, v]) => k === 'song_link' && v === '0 0 0'), 'not back at the region\'s start: ' + JSON.stringify(w));
+    regions(S4L); rev++; digest(112); settle();
+});
+
+step('⭐⭐ the last track out, then a later step: an empty region from the region\'s start', () => {
+    regions([[1, 0, 32, 0, 1, [0, N, N, N, N, N, N, N]]]); rev++; digest(32); settle();
+    take();
+    stepDown(1);
+    note(padFor(0, 0), 100); note(padFor(0, 0), 0);
+    flush();
+    stepDown(2); stepUp(2);
+    stepUp(1);
+    const w = flush();
+    assert(w.some(([k, v]) => k === 'song_new' && v === '0 48'), JSON.stringify(w));
+    regions(S4L); rev++; digest(112); settle();
+});
+
+step('⭐ a take-out while a link is unanswered: TAP AGAIN, nothing sent', () => {
+    take();
+    stepDown(1);                                   /* inside S1 */
+    defer = true;
+    note(padFor(4, 0), 100); note(padFor(4, 0), 0);   /* a link out, its answer late */
+    tick(6);
+    note(padFor(0, 0), 100); note(padFor(0, 0), 0);
+    const p = r.S.actionPopupLines.slice();
+    tick(12);
+    const w = take();
+    assert(!w.some(([k]) => k === 'song_out'), 'sent behind a link: ' + JSON.stringify(w));
+    assert(p[0] === 'NOT TAKEN OUT' && p[1] === 'TAP AGAIN', 'popup ' + JSON.stringify(p));
+    defer = false;
+    while (waiting.length) answer();
+    stepUp(1); flush();
+});
+
+step('⭐ after a resize cut the region short of the held step, the pads show the step\'s own place', () => {
+    take();
+    stepDown(1);                                   /* bar 2 of S1 */
+    stepDown(0); stepUp(0);                        /* S1 cut to one bar: the held step is past it */
+    const wl = flush();
+    assert(wl.some(([k, v]) => k === 'song_len' && v === '0 16'), 'set up: the resize ' + JSON.stringify(wl));
+    waiting.push(0); answer();                     /* (song_len answered: this fake answers only the links) */
+    regions([[1, 0, 16, 0, 7, [0, 0, 0, N, N, N, N, N]], [2, 32, 32, 0, 3, [1, 2, N, N, N, N, N, N]]]); rev++; digest(64); settle();
+    tick(2);
+    assert(led(0, 0) === trackDimColor(0), 'S1\'s clip lit for a step past it: ' + led(0, 0));
+    note(padFor(0, 0), 100); note(padFor(0, 0), 0);
+    stepUp(1);
+    const w = flush();
+    assert(w.some(([k, v]) => k === 'song_link' && v === '16 0 0') && !w.some(([k]) => k === 'song_out'), JSON.stringify(w));
     regions(S4L); rev++; digest(112); settle();
 });
 
@@ -357,7 +421,7 @@ step('⭐ a new hold\'s clip tapped again before the song shows its region: noth
     note(padFor(0, 0), 100); note(padFor(0, 0), 0);
     tick(24);
     const w = take();
-    assert(!w.some(([k]) => k === 'song_clr'), 'took out a region not there yet: ' + JSON.stringify(w));
+    assert(!w.some(([k]) => k === 'song_out'), 'took out a region not there yet: ' + JSON.stringify(w));
     defer = false;
     while (waiting.length) answer();
     stepUp(9); flush();

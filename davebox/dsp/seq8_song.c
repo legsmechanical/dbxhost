@@ -2429,9 +2429,12 @@ static void song_pa_parse(seq8_instance_t *inst, const char *buf) {
  *                                step released): its length is fixed from here.
  *   song_len       "start len"   the region covering step `start` resized (its
  *                                entries with it); never past the next region.
+ *   song_out       "pos t"       track t out of the region covering `pos`: silent
+ *                                there; a new region keeps growing and fits its
+ *                                longest clip left.
  * A new region lasts its longest clip (song_content_steps: a drum clip's
  * longest lane), and keeps growing to the longest clip assigned while it is
- * new — until song_link_done or any other song edit. After that its length is
+ * new — until song_link_done or any other song edit (song_out excepted). After that its length is
  * fixed: later clip-length edits never move it. A region never overlaps the
  * next one: it is clamped to the next region's start. An empty Session slot
  * adds nothing (refused SONG_JOB_EMPTY, nothing changed) — except by
@@ -4207,7 +4210,8 @@ static int song_lane_target(const char **pp, char *tg) {
 static int song_key_keeps_growth(const char *key) {
     return !strcmp(key, "song_play") || !strcmp(key, "song_back") || !strcmp(key, "song_loop")
         || !strcmp(key, "song_loop_on") || !strcmp(key, "song_loop_clear")
-        || !strcmp(key, "song_aud") || !strcmp(key, "song_edit");
+        || !strcmp(key, "song_aud") || !strcmp(key, "song_edit")
+        || !strcmp(key, "song_out");             /* (taking a mis-tapped clip back out is part of the gesture) */
 }
 
 /* Consumes the whole song_ prefix: an unknown key is a no-op. Positions and
@@ -4559,6 +4563,43 @@ static int song_set_param_in(seq8_instance_t *inst, const char *key, const char 
             w.flags = SONG_SR_UNIQUE | SONG_SR_KEEP;
             song_sr_put(s, &w);
         }
+        song_changed(inst);
+        song_answer(s);
+        return 1;
+    }
+    if (!strcmp(key, "song_out")) {
+        /* "pos t": track t out of the region over pos (a held step's region,
+         * Josh 2026-12-02), the span found here so a screen a link behind
+         * cannot clear the wrong steps. Silent there; a unique copy's row is
+         * freed; a region left with no track goes (a kept one stays). A
+         * region its hold is still making (sr_fresh) keeps growing, and
+         * shrinks back to its longest clip left. Answered always. */
+        song_nums(val, a, 2);
+        const int k = a[0] < 0 || a[1] < 0 || a[1] >= SONG_TRACKS ? -1 : song_sr_at(s, (uint32_t)a[0]);
+        if (k < 0 || !((s->sr[k].tracks >> a[1]) & 1u)) { song_answer(s); return 1; }
+        const int t = a[1];
+        const uint32_t st = s->sr[k].start, en = st + s->sr[k].len;
+        {
+            const int e = song_split_err(inst, t, t + 1, st, en);
+            if (e) { song_refuse(s, e); return 1; }
+        }
+        (void)song_clear_range_track(inst, t, st, en);
+        s->sr[k].tracks &= (uint8_t)~(1u << t);
+        s->sr[k].lnk[t] = 0;
+        if (s->sr_fresh && s->sr[k].id == s->sr_fresh && s->sr[k].tracks) {
+            uint32_t longest = 0;
+            for (int u = 0; u < SONG_TRACKS; u++)
+                if (((s->sr[k].tracks >> u) & 1u) && s->sr[k].lnk[u]) {
+                    const uint32_t n = song_content_steps(&inst->tracks[u], s->sr[k].lnk[u] - 1);
+                    if (n > longest) longest = n;
+                }
+            if (longest && longest < s->sr[k].len) {
+                for (int u = 0; u < SONG_TRACKS; u++)
+                    if ((s->sr[k].tracks >> u) & 1u) (void)song_clear_range_track(inst, u, st + longest, en);
+                s->sr[k].len = longest;
+            }
+        }
+        song_recur(inst);
         song_changed(inst);
         song_answer(s);
         return 1;
