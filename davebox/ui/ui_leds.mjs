@@ -868,8 +868,8 @@ export function paintSessionGrid() {
  * the region's clips bright, the other clips dim, an empty slot off. */
 function paintSongHeldGrid() {
     const g = songHeldGrid();
-    /* what is in the region blinks, its track color and off (Josh,
-     * 2026-12-03), on the copy source's clock: apart from the dim clips */
+    /* what is in the region blinks, its track color and its dim color
+     * (Josh, 2026-12-03), on the copy source's clock */
     const on = Math.floor(S.clockMs / 220) % 2;
     for (let row = 0; row < 4; row++) {
         const sceneIdx = S.sceneRow + row;
@@ -877,8 +877,8 @@ function paintSongHeldGrid() {
             const note = 92 - row * 8 + t;
             let color;
             if (t >= NUM_TRACKS) color = LED_OFF;
-            else if (g.uq) color = row > 0 ? DarkGrey : g.has(t, sceneIdx) && on ? trackColor(t) : LED_OFF;
-            else if (g.has(t, sceneIdx)) color = on ? trackColor(t) : LED_OFF;
+            else if (g.uq) color = row > 0 ? DarkGrey : !g.has(t, sceneIdx) ? LED_OFF : on ? trackColor(t) : trackDimColor(t);
+            else if (g.has(t, sceneIdx)) color = on ? trackColor(t) : trackDimColor(t);
             else color = trackClipHasContent(t, sceneIdx) ? trackDimColor(t) : LED_OFF;
             cachedSetLED(note, color);
         }

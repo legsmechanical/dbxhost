@@ -258,14 +258,14 @@ step('⭐⭐ hold a step inside a region: it is drawn held; a clip replaces that
 });
 
 const led = (t, row) => rig.leds.get(padFor(t, row));
-/* the held region's pads blink (track color / off): tick to the blink's on or
+/* the held region's pads blink (track color / dim): tick to the blink's on or
  * off half on a clock that follows the ticks, then read */
 const phase = (want) => {
     const f = S.clockFollowTicks; S.clockFollowTicks = true;
     for (let i = 0; i < 200; i++) { tick(1); if ((Math.floor(S.clockMs / 220) % 2) === want) break; }
     S.clockFollowTicks = f;
 };
-const blinks = (t, row, col) => { phase(1); const a = led(t, row); phase(0); const b = led(t, row); return a === col && b === 0; };
+const blinks = (t, row) => { phase(1); const a = led(t, row); phase(0); const b = led(t, row); return a === trackColor(t) && b === trackDimColor(t); };
 const S4L = [[1, 0, 32, 0, 7, [0, 0, 0, N, N, N, N, N]],
              [2, 32, 32, 0, 3, [1, 2, N, N, N, N, N, N]],
              [3, 64, 32, 1, 255, [N, N, N, N, N, N, N, N]],
@@ -275,7 +275,7 @@ step('⭐⭐ a held linked region on the pads: its clips bright, the other clips
     take();
     stepDown(1);                                   /* inside S1: tracks 1-3 on clip A */
     tick(2);
-    assert(blinks(0, 0, trackColor(0)) && blinks(2, 0, trackColor(2)), 'the region\'s clips do not blink: ' + [led(0, 0), led(2, 0)]);
+    assert(blinks(0, 0) && blinks(2, 0), 'the region\'s clips do not blink: ' + [led(0, 0), led(2, 0)]);
     assert(led(3, 0) === trackDimColor(3) && led(0, 1) === trackDimColor(0), 'the other clips: ' + [led(3, 0), led(0, 1)]);
     assert(led(0, 3) === 0, 'an empty slot: ' + led(0, 3));
     assert(rig.btn.get(sideFor(0)) === hc.DarkGrey, 'the scenes are not lit');
@@ -308,7 +308,7 @@ step('⭐⭐ a held unique region: its tracks on the top row, the rows below gre
     take();
     stepDown(4);                                   /* bar 5: the unique region, tracks 1 and 3 */
     tick(2);
-    assert(blinks(0, 0, trackColor(0)) && blinks(2, 0, trackColor(2)), 'its tracks do not blink: ' + [led(0, 0), led(2, 0)]);
+    assert(blinks(0, 0) && blinks(2, 0), 'its tracks do not blink: ' + [led(0, 0), led(2, 0)]);
     phase(1);
     assert(led(1, 0) === 0 && led(7, 0) === 0, 'a track not in it is lit: ' + [led(1, 0), led(7, 0)]);
     assert(led(0, 1) === hc.DarkGrey && led(1, 2) === hc.DarkGrey && led(0, 3) === hc.DarkGrey, 'the rows below: ' + [led(0, 1), led(1, 2), led(0, 3)]);
@@ -337,7 +337,7 @@ step('⭐⭐ a held unique region\'s lit top pad takes that track out; the last 
     assert(w.some(([k, v]) => k === 'song_out' && v === '64 2'), JSON.stringify(w));
     assert(S.song.sr[1].tracks === 1, 'the mirror: ' + JSON.stringify(S.song.sr[1]));
     tick(2);
-    assert(blinks(0, 0, trackColor(0)) && led(2, 0) === 0 && (phase(1), led(2, 0) === 0), 'the top row: ' + [led(2, 0), led(0, 0)]);
+    assert(blinks(0, 0) && led(2, 0) === 0 && (phase(1), led(2, 0) === 0), 'the top row: ' + [led(2, 0), led(0, 0)]);
     note(padFor(0, 0), 100); note(padFor(0, 0), 0);
     const p = r.S.actionPopupLines.slice();
     w = flush();
