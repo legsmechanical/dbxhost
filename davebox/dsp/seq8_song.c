@@ -31,6 +31,8 @@ static int  song_uq_full(const song_t *s, int regions, int rows);
 static void song_parts_sync(seq8_instance_t *inst);
 static void song_row_release(seq8_instance_t *inst, int t, int h);
 static void song_fit_empty(seq8_instance_t *inst, int t, int c, uint32_t len);
+static int  song_fit_wants(const seq8_instance_t *inst, int t, int c, int session);
+static int  song_fit_ready(const seq8_instance_t *inst, int t, int c);
 
 /* ---- composites: an Audio track's combined region --------------------------
  *
@@ -894,8 +896,14 @@ static int song_job_run(seq8_instance_t *inst, song_job_t *j) {
             const int r = song_copy_slot(inst, j->t, j->src, j->row);
             if (r == 0) return 0;
             if (r < 0) { if (!s->uq.err) s->uq.err = SONG_JOB_FULL; return 1; }
-            if (j->fit) song_fit_empty(inst, j->t, CLIP_HID0 + j->row, j->len);
             j->copied = 1;
+        }
+        if (j->fit) {                            /* an empty copy for the region clip editor: the region's length */
+            if (song_fit_wants(inst, j->t, CLIP_HID0 + j->row, 0)) {
+                if (!song_fit_ready(inst, j->t, CLIP_HID0 + j->row)) return 0;   /* (its lanes: next block) */
+                song_fit_empty(inst, j->t, CLIP_HID0 + j->row, j->len);
+            }
+            j->fit = 0;
         }
         /* an Audio clip's copy is its span: from where it starts in its
          * source (its origin), as long as the region (song_au_origin) — its
@@ -3534,36 +3542,82 @@ static uint32_t song_clip_sig1(const clip_t *c, uint32_t h) {
 /* An empty clip made for a region by the region clip editor's switch takes
  * the region's length, as far as the clip holds (Josh, 2026-12-02: "default
  * length for newly created clip should be region length"); from there it is
- * any clip's length to change. A drum clip's every lane, all or none (the
- * lanes it needs, else it keeps the length it has). An Audio clip's length is
- * its recording: left alone. */
+ * any clip's length to change. Only a clip that is new to the song: a unique
+ * region's copy always; a linked Session clip only while it is still as a
+ * fresh clip is (its default length, no region linking it) — one the user
+ * sized, or another region plays, keeps its length. A drum clip's every lane,
+ * all or none. An Audio or Slicer clip's length is its recording: left alone.
+ * Lengths in each clip's own steps (its resolution), so it spans the region. */
+static int song_fit_wants(const seq8_instance_t *inst, int t, int c, int session) {
+    const seq8_track_t *tr = &inst->tracks[t];
+    if (tr->pad_mode == PAD_MODE_AUDIO || tr->pad_mode == PAD_MODE_SLICER) return 0;
+    if (song_slot_has_content(inst, t, c)) return 0;
+    if (!session) return 1;
+    const clip_t *cl = &tr->clips[c];
+    if (cl->length != SEQ_STEPS_DEFAULT || cl->ticks_per_step != TICKS_PER_STEP || cl->loop_start) return 0;
+    if (tr->pad_mode == PAD_MODE_DRUM && tr->drum_clips[c])
+        for (int l = 0; l < DRUM_LANES; l++) {
+            const clip_t *lc = &dl_r(tr->drum_clips[c], l)->clip;
+            if (lc->length != SEQ_STEPS_DEFAULT || lc->ticks_per_step != TICKS_PER_STEP || lc->loop_start) return 0;
+        }
+    for (int i = 0; i < inst->song.rg_n[t]; i++)
+        if (SONG_RG_LINKED(&inst->song.rg[t][i]) && SONG_RG_SLOT(&inst->song.rg[t][i]) == c) return 0;
+    return 1;
+}
+/* What the fit needs to be had at once: a drum clip's lanes (and a drum clip,
+ * if the slot has none). */
+static int song_fit_ready(const seq8_instance_t *inst, int t, int c) {
+    const seq8_track_t *tr = &inst->tracks[t];
+    if (tr->pad_mode != PAD_MODE_DRUM) return 1;
+    const drum_clip_t *dc = tr->drum_clips[c];
+    uint32_t have = inst->lane_ring_head - inst->lane_ring_tail, want = 0;
+    for (const lane_blk_t *b = inst->lane_free; b && have < DRUM_LANES; b = b->free_next) have++;
+    for (int l = 0; l < DRUM_LANES; l++) want += (uint32_t)!(dc && dl_owned(dc, l));
+    if (have < want) return 0;
+    return dc || inst->dc_ring_tail != __atomic_load_n(&inst->dc_ring_head, __ATOMIC_ACQUIRE);
+}
+static uint16_t song_fit_steps(const clip_t *cl, uint32_t len) {
+    const uint32_t tps = cl->ticks_per_step ? cl->ticks_per_step : TICKS_PER_STEP;
+    const uint32_t m = cl->cap > cl->loop_start ? cl->cap - cl->loop_start : 1u;
+    uint32_t n = (len * TICKS_PER_STEP + tps - 1) / tps;
+    if (n < 1) n = 1;
+    return (uint16_t)(n < m ? n : m);
+}
+/* (song_fit_wants and song_fit_ready said yes) */
 static void song_fit_empty(seq8_instance_t *inst, int t, int c, uint32_t len) {
     seq8_track_t *tr = &inst->tracks[t];
-    if (tr->pad_mode == PAD_MODE_AUDIO || tr->pad_mode == PAD_MODE_SLICER || !len) return;
-    if (song_slot_has_content(inst, t, c)) return;
+    const int live = c == (int)tr->active_clip;
+    if (!len) return;
     if (tr->pad_mode == PAD_MODE_DRUM) {
         drum_clip_t *dc = tr->drum_clips[c];
-        uint32_t have = inst->lane_ring_head - inst->lane_ring_tail, want = 0;
-        for (lane_blk_t *b = inst->lane_free; b && have < DRUM_LANES; b = b->free_next) have++;
-        for (int l = 0; l < DRUM_LANES; l++) want += (uint32_t)!(dc && dl_owned(dc, l));
-        if (have < want) return;
         if (!dc) {
-            if (!(dc = dc_ring_take(inst))) return;
+            if (!(dc = dc_ring_take(inst))) return;      /* (song_fit_ready: never) */
             __atomic_store_n(&tr->drum_clips[c], dc, __ATOMIC_RELEASE);
         }
         for (int l = 0; l < DRUM_LANES; l++) {
             drum_lane_t *dl = dl_w(inst, dc, l);
-            if (!dl) continue;                            /* (counted above: never) */
-            const uint32_t m = dl->clip.cap > dl->clip.loop_start ? dl->clip.cap - dl->clip.loop_start : 1u;
-            dl->clip.length = (uint16_t)(len < m ? len : m);
-            tr->drum_current_step[l] = dl->clip.loop_start;
+            if (!dl) continue;                            /* (song_fit_ready: never) */
+            dl->clip.length = song_fit_steps(&dl->clip, len);
+            if (!live) continue;                          /* (the lane playheads are the playing clip's) */
+            const uint16_t le = (uint16_t)(dl->clip.loop_start + dl->clip.length);
+            if (tr->drum_current_step[l] < dl->clip.loop_start || tr->drum_current_step[l] >= le)
+                tr->drum_current_step[l] = dl->clip.loop_start;
+            if (inst->playing) drum_lane_anchor_dc(inst, tr, dc, l);
         }
     }
     {
         clip_t *cl = &tr->clips[c];
-        const uint32_t m = cl->cap > cl->loop_start ? cl->cap - cl->loop_start : 1u;
-        cl->length = (uint16_t)(len < m ? len : m);
-        if (c == (int)tr->active_clip) tr->current_step = cl->loop_start;
+        cl->length = song_fit_steps(cl, len);
+        if (live) {                                       /* as the length key does */
+            const uint16_t le = (uint16_t)(cl->loop_start + cl->length);
+            if (tr->current_step < cl->loop_start || tr->current_step >= le) tr->current_step = cl->loop_start;
+            if (inst->playing) {
+                const uint16_t mtps = cl->ticks_per_step > 0 ? cl->ticks_per_step : (uint16_t)TICKS_PER_STEP;
+                const uint32_t el = (uint32_t)inst->global_tick * (uint32_t)TICKS_PER_STEP + (uint32_t)inst->master_tick_in_step;
+                tr->current_step = (uint16_t)(cl->loop_start + ((el / mtps) % cl->length));
+                tr->tick_in_step = (uint16_t)(el % mtps);
+            }
+        }
     }
     rui_mark(inst, t, c);
     inst->state_dirty = 1;
@@ -4059,6 +4113,11 @@ static void song_link_apply(seq8_instance_t *inst, uint32_t start, uint8_t mask,
     /* everything checked before anything changes */
     for (int t = 0; t < SONG_TRACKS; t++)
         if (((write >> t) & 1u) && !song_track_fits(s, t, w.start, w.start + len)) { song_refuse(s, SONG_JOB_FULL); return; }
+    for (int t = 0; t < SONG_TRACKS; t++) {        /* the editor's empty clip: fitted, or not, decided now */
+        if (!((fit >> t) & 1u)) continue;
+        if (!song_fit_wants(inst, t, slot[t], 1)) fit &= (uint8_t)~(1u << t);
+        else if (!song_fit_ready(inst, t, slot[t])) { song_refuse(s, SONG_JOB_FULL); return; }
+    }
     {   /* every track's split together: queue room and memory are shared */
         const int e = song_split_err_m(inst, write, w.start, w.start + len, 0);
         if (e) { song_refuse(s, e == SONG_JOB_ROWS ? SONG_JOB_FULL : e); return; }
