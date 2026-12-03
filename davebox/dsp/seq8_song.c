@@ -27,9 +27,13 @@ static void au_warp_carry(seq8_instance_t *inst, int t, int oldc, int c, int32_t
 static int song_au_origin(seq8_instance_t *inst, int t, int src, int c, uint32_t off, uint32_t len, uint32_t foff);
 static void song_uq_swap(seq8_instance_t *inst);
 static int  song_uq_count(const song_t *s);
+static int  song_uq_rows(const song_t *s);
 static int  song_uq_full(const song_t *s, int regions, int rows);
 static void song_parts_sync(seq8_instance_t *inst);
 static void song_row_release(seq8_instance_t *inst, int t, int h);
+static void song_ud_settle(seq8_instance_t *inst);
+static int  song_ud_idle(const seq8_instance_t *inst);
+static void song_ud_check(seq8_instance_t *inst);
 static void song_fit_empty(seq8_instance_t *inst, int t, int c, uint32_t len);
 static int  song_fit_wants(const seq8_instance_t *inst, int t, int c, int session);
 static int  song_fit_ready(const seq8_instance_t *inst, int t, int c);
@@ -299,6 +303,7 @@ static void song_row_release(seq8_instance_t *inst, int t, int h) {
         inst->song.rel_after[t] |= 1ull << h;
         return;
     }
+    if ((inst->song.ukeep[t] >> h) & 1u) return;   /* an undo step names it: stopped, its notes kept */
     pa_clear_track_clip(inst, t, c);
     clip_release_request(inst, t, c);            /* a grown region's block goes back */
     if (tr->drum_clips[c]) { song_dc_release(inst, tr->drum_clips[c]); drum_lanes_init(inst, tr->drum_clips[c]); }
@@ -1023,6 +1028,7 @@ static int song_job_run(seq8_instance_t *inst, song_job_t *j) {
 static void song_job_step(seq8_instance_t *inst) {
     song_t *s = &inst->song;
     song_pa_rest_check(inst);
+    song_ud_settle(inst);                            /* (a unique edit's answer comes from its jobs) */
     if (s->job_tail == s->job_head) return;
     /* a track converting (a slice a block, its clips half one type and half
      * the other until the flip): the song's jobs wait, so no copy is made of
@@ -1042,6 +1048,8 @@ static void song_job_step(seq8_instance_t *inst) {
          * showed ahead of the answer instead of reading the song back as it
          * was. Its swap is the change. */
         if (!build) song_changed(inst);
+        song_ud_settle(inst);                        /* (its answer, if it was the edit's last) */
+        song_ud_check(inst);                         /* (a job that changed the regions: the step goes) */
     }
 }
 
@@ -1063,11 +1071,146 @@ static int song_job_run_all(seq8_instance_t *inst) {
     return 1;
 }
 
+/* ---- undo: one step of the song screen's edits ------------------------ */
+
+/* The region table's hash, field by field (padding is never read). */
+static uint32_t song_ud_hash(const song_rg_t (*rg)[SONG_ROWS], const uint8_t *rg_n,
+                             const song_sr_t *sr, uint8_t sr_n) {
+    uint32_t h = 2166136261u;
+#define UDH(v) do { uint32_t _v = (uint32_t)(v); for (int _b = 0; _b < 4; _b++) { h ^= (_v >> (8 * _b)) & 0xFFu; h *= 16777619u; } } while (0)
+    for (int t = 0; t < SONG_TRACKS; t++) {
+        UDH(rg_n[t]);
+        for (int i = 0; i < rg_n[t] && i < SONG_ROWS; i++) {
+            const song_rg_t *r = &rg[t][i];
+            UDH(r->start); UDH(r->len); UDH(r->off); UDH(r->row); UDH(r->loop); UDH(r->lnk); UDH(r->id);
+            UDH(r->cin); UDH(r->cout); UDH(r->cq); UDH(r->ca); UDH(r->cb); UDH(r->ce); UDH(r->c0);
+            UDH(r->cat); UDH(r->bk);
+        }
+    }
+    UDH(sr_n);
+    for (int k = 0; k < sr_n && k < SONG_SR_MAX; k++)
+        { UDH(sr[k].start); UDH(sr[k].len); UDH(sr[k].id); UDH(sr[k].flags); UDH(sr[k].color); }
+#undef UDH
+    return h;
+}
+static uint32_t song_ud_hash_song(const song_t *s) { return song_ud_hash(s->rg, s->rg_n, s->sr, s->sr_n); }
+static uint32_t song_ud_hash_step(const song_ud_t *u) { return song_ud_hash(u->rg, u->rg_n, u->sr, u->sr_n); }
+
+static void song_ud_take(song_ud_t *u, const song_t *s) {
+    memcpy(u->rg, s->rg, sizeof u->rg); memcpy(u->rg_n, s->rg_n, sizeof u->rg_n);
+    memcpy(u->sr, s->sr, sizeof u->sr); u->sr_n = s->sr_n;
+}
+static void song_ud_put(song_t *s, const song_ud_t *u) {
+    memcpy(s->rg, u->rg, sizeof s->rg); memcpy(s->rg_n, u->rg_n, sizeof s->rg_n);
+    memcpy(s->sr, u->sr, sizeof s->sr); s->sr_n = u->sr_n;
+}
+
+/* The rows a kept table names on track t: its copies' rows and, a composite,
+ * its parts (read from the row, which a kept table keeps). */
+static uint64_t song_ud_rows(const seq8_instance_t *inst, const song_ud_t *u, int t) {
+    uint64_t m = 0;
+    for (int i = 0; i < u->rg_n[t] && i < SONG_ROWS; i++) {
+        const song_rg_t *r = &u->rg[t][i];
+        if (SONG_RG_LINKED(r)) continue;
+        m |= 1ull << (r->row & (SONG_ROWS - 1));
+        const au_clip_t *a = song_comp(inst, t, r);
+        for (int k = 0; a && k < a->npart; k++) m |= 1ull << (a->prow[k] & (SONG_ROWS - 1));
+    }
+    return m;
+}
+/* ukeep again from the kept tables; a row no longer kept, and in no other
+ * use, is freed. */
+static void song_ud_keep(seq8_instance_t *inst) {
+    song_t *s = &inst->song;
+    for (int t = 0; t < SONG_TRACKS; t++) {
+        uint64_t m = 0;
+        if (s->ud[SONG_UD_UNDO].ok) m |= song_ud_rows(inst, &s->ud[SONG_UD_UNDO], t);
+        if (s->ud[SONG_UD_REDO].ok) m |= song_ud_rows(inst, &s->ud[SONG_UD_REDO], t);
+        if (s->ud_pend)             m |= song_ud_rows(inst, &s->ud[SONG_UD_STAGE], t);
+        const uint64_t gone = s->ukeep[t] & ~m;
+        __atomic_store_n(&s->ukeep[t], m, __ATOMIC_RELAXED);
+        for (int h = 0; gone && h < SONG_ROWS; h++)
+            if (((gone >> h) & 1u) && !((song_track_rows(s, t) >> h) & 1u) && !((s->hold[t] >> h) & 1u)
+                && hid_row_inited(inst, CLIP_HID0 + h))
+                song_row_release(inst, t, h);
+    }
+}
+/* No undo or redo step any more (a change no step can be put back over). */
+static void song_ud_drop(seq8_instance_t *inst) {
+    inst->song.ud[SONG_UD_UNDO].ok = 0;
+    inst->song.ud[SONG_UD_REDO].ok = 0;
+    song_ud_keep(inst);
+}
+/* Before an edit: the table as it is, kept until the edit answers. */
+static void song_ud_stage(seq8_instance_t *inst) {
+    song_t *s = &inst->song;
+    song_ud_take(&s->ud[SONG_UD_STAGE], s);
+    s->ud[SONG_UD_STAGE].check = song_ud_hash_song(s);
+    s->ud_pend = 1;
+    s->ud_jseq = s->job_seq;
+    song_ud_keep(inst);
+}
+/* The staged edit answered (job_seq moved, no unique edit still building):
+ * if it changed the regions, the table before it is the undo step. */
+static void song_ud_settle(seq8_instance_t *inst) {
+    song_t *s = &inst->song;
+    if (!s->ud_pend || s->job_seq == s->ud_jseq || s->uq.op) return;
+    s->ud_pend = 0;
+    const uint32_t now = song_ud_hash_song(s);
+    if (now != s->ud[SONG_UD_STAGE].check) {
+        s->ud[SONG_UD_UNDO] = s->ud[SONG_UD_STAGE];
+        s->ud[SONG_UD_UNDO].check = now;
+        s->ud[SONG_UD_UNDO].ok = 1;
+        s->ud[SONG_UD_REDO].ok = 0;
+        s->ud_seq++;
+    }
+    song_ud_keep(inst);
+    /* the rows it keeps must not take the song past SONG_UQ_MAX: the two
+     * row indices kept free are what lets a Combine always run. Near SONG
+     * FULL an edit is not undoable */
+    if (s->ud[SONG_UD_UNDO].ok && song_uq_rows(s) > SONG_UQ_MAX) song_ud_drop(inst);
+}
+/* A step the song no longer hashes to (something else changed the regions:
+ * Clear Song, Flatten, a put) goes at once, and its rows with it. */
+static void song_ud_check(seq8_instance_t *inst) {
+    song_t *s = &inst->song;
+    if (s->ud_pend || !(s->ud[SONG_UD_UNDO].ok || s->ud[SONG_UD_REDO].ok)) return;
+    const uint32_t now = song_ud_hash_song(s);
+    int gone = 0;
+    for (int k = SONG_UD_UNDO; k <= SONG_UD_REDO; k++)
+        if (s->ud[k].ok && s->ud[k].check != now) { s->ud[k].ok = 0; gone = 1; }
+    if (gone) song_ud_keep(inst);
+}
+/* Undo (redo 0) or Redo (1): the kept table back, the one it replaces kept
+ * for the other. A SONG_JOB_* answer. */
+static int song_ud_apply(seq8_instance_t *inst, int redo) {
+    song_t *s = &inst->song;
+    song_ud_t *u = &s->ud[redo ? SONG_UD_REDO : SONG_UD_UNDO];
+    song_ud_t *o = &s->ud[redo ? SONG_UD_UNDO : SONG_UD_REDO];
+    if (!u->ok) return SONG_JOB_NOUNDO;
+    if (s->ud_pend || !song_ud_idle(inst)) return SONG_JOB_BUSY;
+    if (song_ud_hash_song(s) != u->check) { song_ud_drop(inst); return SONG_JOB_UCHANGED; }
+    const uint32_t back = song_ud_hash_step(u);     /* the song once the step is in */
+    song_ud_take(o, s);
+    o->check = back;
+    o->ok = 1;
+    song_ud_put(s, u);
+    u->ok = 0;
+    s->sr_fresh = 0;
+    song_ud_keep(inst);                              /* (before song_changed: the parts it lets go of stay) */
+    song_recur(inst);
+    song_changed(inst);
+    return SONG_JOB_OK;
+}
+
 /* ---- reset / load bookkeeping ---------------------------------------- */
 
 static void song_reset(seq8_instance_t *inst) {
     song_t *s = &inst->song;
     const uint32_t rev = s->rev;
+    const uint32_t udseq = s->ud_seq;       /* (the UI's cue counts on across a clear, as job_seq does) */
+    s->ud_pend = 0;
+    song_ud_drop(inst);                     /* (first: the rows below are then freed, not kept) */
     /* (the answer counter runs on across a clear: the UI tells an edit's
      * answer by it rising, and an edit sent before the clear is answered
      * after it) */
@@ -1089,6 +1232,7 @@ static void song_reset(seq8_instance_t *inst) {
     memset(s->cur, SONG_RG_NONE, sizeof s->cur);
     s->rev = rev + 1;
     s->job_seq = jseq;
+    s->ud_seq = udseq;
 }
 
 static void song_clear_all(seq8_instance_t *inst) {
@@ -4219,6 +4363,33 @@ static int song_key_keeps_growth(const char *key) {
         || !strcmp(key, "song_out");             /* (taking a mis-tapped clip back out is part of the gesture) */
 }
 
+/* The song screen's edits: each is one undo step (song_ud_*). */
+static int song_ud_key(const char *key) {
+    static const char *const k[] = { "song_link", "song_link_row", "song_out", "song_blank", "song_unique",
+                                     "song_combine", "song_len", "song_new", "song_rm", "song_clr", "song_ins",
+                                     "song_split", "song_color", "song_paste" };
+    for (size_t i = 0; i < sizeof k / sizeof k[0]; i++) if (!strcmp(key, k[i])) return 1;
+    return 0;
+}
+/* A link into the region its gesture is still making: part of that step. */
+static int song_ud_grows(const song_t *s, const char *key, const char *val) {
+    if (!strcmp(key, "song_link_done")) return s->sr_fresh && s->ud[SONG_UD_UNDO].ok;
+    if ((strcmp(key, "song_link") && strcmp(key, "song_link_row")) || !s->sr_fresh || !s->ud[SONG_UD_UNDO].ok) return 0;
+    const int k = song_sr_at(s, (uint32_t)(my_atoi(val) < 0 ? 0 : my_atoi(val)));
+    return k >= 0 && s->sr[k].id == s->sr_fresh;
+}
+/* Nothing being built: no job queued, no print, no unique edit, no row held. */
+static int song_ud_idle(const seq8_instance_t *inst) {
+    const song_t *s = &inst->song;
+    if (s->job_head != s->job_tail || s->ur.busy || s->fl.busy || s->uq.op || s->bk_on || s->tk) return 0;
+    for (int t = 0; t < SONG_TRACKS; t++) if (s->hold[t] || s->rel_after[t] || inst->cv[t].run) return 0;
+    return 1;
+}
+/* A refusal that more rows or memory would have let through. */
+static int song_ud_room(int err) {
+    return err == SONG_JOB_FULL || err == SONG_JOB_UFULL || err == SONG_JOB_NOROW || err == SONG_JOB_ROWS;
+}
+
 /* Consumes the whole song_ prefix: an unknown key is a no-op. Positions and
  * lengths are master steps. */
 static int song_set_param_in(seq8_instance_t *inst, const char *key, const char *val);
@@ -4229,9 +4400,48 @@ static int song_set_param(seq8_instance_t *inst, const char *key, const char *va
                      || !strcmp(key, "song_unique") || !strcmp(key, "song_split") || !strcmp(key, "song_paste")
                      || !strcmp(key, "song_combine")
                      || ((!strcmp(key, "song_clr") || !strcmp(key, "song_ins") || !strcmp(key, "song_rm")) && val[0] == '-');
+    song_t *s = &inst->song;
+    song_ud_settle(inst);
+    if (!strcmp(key, "song_undo_drop")) {
+        /* the Undo button went to something else: the step and its rows go */
+        song_ud_drop(inst);
+        return 1;
+    }
+    if (!strcmp(key, "song_undo") || !strcmp(key, "song_redo")) {
+        /* answered at once, as an edit is */
+        song_refuse(s, song_ud_apply(inst, key[5] == 'r'));
+        return 1;
+    }
+    /* the song screen's edits are each one undo step; a region still being
+     * made (its step held, its tracks tapped in) is one step with all its
+     * links. Anything else that changes the regions (Clear Song, Flatten,
+     * Unroll, a load) leaves no step: the table no longer hashes to it */
+    int staged = 0;
+    const int grows = song_ud_grows(s, key, val);
+    if (song_ud_key(key) && !s->ud_pend && !grows) {
+        /* a step is taken only with the engine idle: a copy or print still
+         * under way would leave a row half-built in it. Otherwise the edit
+         * is not undoable, and no older step survives it */
+        if (song_ud_idle(inst)) { song_ud_stage(inst); staged = 1; }
+        else song_ud_drop(inst);
+    }
+    const uint32_t jseq0 = s->job_seq;
     inst->song.wide = (uint8_t)wide;
-    const int r = song_set_param_in(inst, key, val);
+    int r = song_set_param_in(inst, key, val);
+    if (staged && s->job_seq != jseq0 && song_ud_room(s->job_err)
+        && (s->ud[SONG_UD_UNDO].ok || s->ud[SONG_UD_REDO].ok)
+        && song_ud_hash_song(s) == s->ud[SONG_UD_STAGE].check) {
+        /* refused for room while an undo step keeps rows: the step goes,
+         * and the edit is tried once more */
+        song_ud_drop(inst);
+        s->job_seq = jseq0;
+        s->job_err = SONG_JOB_OK;
+        r = song_set_param_in(inst, key, val);
+    }
     inst->song.wide = 0;
+    if (grows) { s->ud[SONG_UD_UNDO].check = song_ud_hash_song(s); song_ud_keep(inst); }   /* (the step now ends here) */
+    song_ud_settle(inst);
+    song_ud_check(inst);
     return r;
 }
 static int song_set_param_in(seq8_instance_t *inst, const char *key, const char *val) {
@@ -4882,12 +5092,12 @@ static int song_set_param_in(seq8_instance_t *inst, const char *key, const char 
 static int song_get_param(const seq8_instance_t *inst, const char *key, char *out, int out_len) {
     const song_t *s = &inst->song;
     if (!strcmp(key, "song_digest")) {
-        /* "rev length loopset loopon a b jobs jerr jseq|" — read every few
+        /* "rev length loopset loopon a b jobs jerr jseq udseq|" — read every few
          * ticks in Song mode, so nothing here walks the clips */
-        int n = snprintf(out, (size_t)out_len, "%u %u %d %d %u %u %d %d %u|", (unsigned)s->rev,
+        int n = snprintf(out, (size_t)out_len, "%u %u %d %d %u %u %d %d %u %u|", (unsigned)s->rev,
                          (unsigned)song_length(s), s->loop_set, s->loop_on, (unsigned)s->loop_a,
                          (unsigned)s->loop_b, (int)(uint8_t)(s->job_head - s->job_tail), s->job_err,
-                         (unsigned)s->job_seq);
+                         (unsigned)s->job_seq, (unsigned)s->ud_seq);
         return n < out_len ? n : out_len - 1;
     }
     if (!strcmp(key, "song_comps")) {

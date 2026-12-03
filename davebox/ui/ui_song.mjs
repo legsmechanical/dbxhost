@@ -53,7 +53,7 @@
  *
  * Imports from the input and render families are cycled: referenced inside
  * function bodies only. */
-import { S } from './ui_state.mjs';
+import { S, markJsUndo } from './ui_state.mjs';
 import { LED_OFF, MoveLoop, MoveMainButton, MoveMainKnob, MoveNoteSession, clipLetter } from './ui_constants.mjs';
 import { White, LightGrey, DarkGrey, MoveLeft, MoveRight, MoveUp, MoveDown, MoveBack, MoveShift, MoveDelete, MoveCopy, MoveMute }
     from '/data/UserData/schwung/shared/constants.mjs';
@@ -92,7 +92,9 @@ const JOB_REASONS = { 1: 'SONG FULL', 2: 'SONG FULL', 3: 'TOO MANY AT ONCE', 4: 
                       11: 'NO ROOM FOR A COPY',
                       /* a Combine's own (dsp/seq8_song.h SONG_JOB_PROGRAM ..) */
                       12: 'PROGRAMS DIFFER', 13: 'CONDUCTOR DIFFERS',
-                      15: 'TOO MANY DRUM NOTES', 17: 'TOO MANY PARTS', 18: 'TRANSPORT RUNNING' };
+                      15: 'TOO MANY DRUM NOTES', 17: 'TOO MANY PARTS', 18: 'TRANSPORT RUNNING',
+                      /* Undo / Redo (SONG_JOB_BUSY ..) */
+                      19: 'TRY AGAIN', 20: 'NOTHING LEFT', 21: 'SONG CHANGED' };
 const JOB_UFULL = 10;                    /* the engine's SONG_JOB_UFULL: 62 unique regions */
 const SONG_FULL_MS = 2500;
 /* The capacity card: unique regions are 62 at most. */
@@ -106,7 +108,7 @@ export function songEmptyMirror() {
     return { rev: -1, len: 0, loopSet: false, loopOn: false, loopA: 0, loopB: 0,
              jobs: 0, jerr: 0, jseq: -1, run: false, pos: 0, off: 0,
              msCount: 0, msFull: false, rec: false, msRev: -1, recSeq: -1,
-             sr: [], cs: null };
+             sr: [], cs: null, udSeq: -1 };
 }
 
 /* song_sr: "n|id:start:len:flags:tracks:s0.s1.….s7:color;…" -> [{ id, start,
@@ -140,8 +142,9 @@ export function songPoll(get) {
     const bar = String(d).indexOf('|');
     if (bar < 0) return;
     const h = String(d).slice(0, bar).split(' ').map((x) => parseInt(x, 10));
-    if (h.length !== 9 || h.some((x) => !(x >= 0))) return;
+    if ((h.length !== 9 && h.length !== 10) || h.some((x) => !(x >= 0))) return;
     const m = S.song;
+    readUndo(h[9]);
     readContent(get('song_cs'));
     readJobs(h[6], h[7], h[8]);
     if (nowMs() - S.songEditMs < SONG_ECHO_MS) return;
@@ -167,9 +170,26 @@ function songPollJobs(get) {
     const bar = String(d).indexOf('|');
     if (bar < 0) return;
     const h = String(d).slice(0, bar).split(' ').map((x) => parseInt(x, 10));
-    if (h.length !== 9 || h.some((x) => !(x >= 0))) return;
+    if ((h.length !== 9 && h.length !== 10) || h.some((x) => !(x >= 0))) return;
+    readUndo(h[9]);
     readJobs(h[6], h[7], h[8]);
 }
+
+/* UNDO: the engine keeps one step of the song's edits (the regions as they
+ * were) and moves the digest's last field each time an edit becomes that
+ * step. Then the song is what the Undo button undoes — a JS unit, so the
+ * clip undo is not sent — until any later undoable edit, song or clip, takes
+ * the button. Undo and Redo go out as edits do, in their turn. */
+function readUndo(seq) {
+    if (seq === undefined) return;
+    const m = S.song;
+    if (!(m.udSeq >= 0)) { m.udSeq = seq; return; }      /* (a first read: a baseline) */
+    if (seq === m.udSeq) return;
+    m.udSeq = seq;
+    markJsUndo('song', songUndo, songRedo);
+}
+function songUndo() { songEdit('CAN NOT UNDO', 'song_undo', ''); }
+function songRedo() { songEdit('CAN NOT REDO', 'song_redo', ''); }
 
 /* Every link answers at once: job_seq moves by one, job_err says how. Links
  * go out one at a time and the next waits for this answer (songFlush), so
@@ -2143,6 +2163,10 @@ function doClear() {
      * counter runs on across it) */
     songDropQueue();
     songWrite('song_clear', '');
+    /* Clear Song is not undoable (it asks first): a song step on the Undo
+     * button goes with the song it would have put back */
+    if (S.undoJs && S.undoJs.kind === 'song') { S.undoJs = null; S.undoAvailable = false; }
+    if (S.redoJs && S.redoJs.kind === 'song') { S.redoJs = null; S.redoAvailable = false; }
     const rev = S.song.rev;
     S.song = songEmptyMirror();
     S.song.rev = rev;

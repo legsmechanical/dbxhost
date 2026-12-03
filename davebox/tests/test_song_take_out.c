@@ -78,6 +78,7 @@ int main(void) {
     hx_set_param(h, "song_out", "100 2");
     wait_jobs(h);
     HX_ASSERT(s->sr_n == 0, "the unique region's last track out: the region is gone");
+    hx_set_param(h, "song_undo_drop", "");           /* (an undo step keeps the rows it names) */
     HX_ASSERT((song_hid_mask(s) & ~rows) == 0 && song_hid_mask(s) == 0, "the copies' rows are freed");
 
     /* ---- an empty region (song_new) keeps its place when its last track goes ---- */
@@ -89,6 +90,7 @@ int main(void) {
     wait_jobs(h);
     HX_ASSERT(s->sr_n == 1 && s->sr[0].tracks == 0 && s->sr[0].len == 32 && (s->sr[0].flags & SONG_SR_KEEP),
               "an empty region's last track out: the region stays, empty");
+    hx_set_param(h, "song_undo_drop", "");           /* (an undo step keeps the rows it names) */
     HX_ASSERT(song_hid_mask(s) == 0, "its copy's row is freed");
 
     /* ---- a track not in the region, a gap, a bad track: answered, nothing changes ---- */

@@ -325,6 +325,7 @@ int main(void) {
         HX_ASSERT(s->job_seq == seq + 1 && s->job_err == SONG_JOB_OK, "the split did not answer once");
         expect_sr(I, 0, 16, 1, "first half");
         expect_sr(I, 16, 32, 1, "second half");
+        hx_set_param(h, "song_undo_drop", "");          /* (an undo step keeps the rows it names) */
         HX_ASSERT(ent(I, 1, 0)->row != row0 && ent(I, 1, 0)->row == ent(I, 2, 0)->row, "the first half is not its own copy, in one row index");
         HX_ASSERT(ent(I, 1, 16)->row == ent(I, 2, 16)->row && ent(I, 1, 16)->row != row0, "the second half is not in one new row index");
         HX_ASSERT(!((song_track_rows(s, 1) >> row0) & 1u) && I->tracks[1].clips[CLIP_HID0 + row0].note_count == 0,
@@ -733,6 +734,7 @@ int main(void) {
         /* track 1 replaced: a copy of slot 1, in another row while the old one goes */
         link1(h, 0, 1, 1);
         wait_jobs(h);
+        hx_set_param(h, "song_undo_drop", "");          /* (an undo step keeps the rows it names) */
         HX_ASSERT(s->job_err == SONG_JOB_OK && ent(I, 1, 0)->row != row && !((song_track_rows(s, 1) >> row) & 1u),
                   "track 1's copy was not replaced, or its old row kept");
         HX_ASSERT(I->tracks[1].clips[CLIP_HID0 + row].note_count == 0 && !((s->hold[1] >> row) & 1u),

@@ -259,6 +259,7 @@ int main(void) {
         /* a link over the copy's step on its track replaces it and lets its row go */
         link1(h, 900, 5, 0);
         hx_set_param(h, "song_link_done", "");
+        hx_set_param(h, "song_undo_drop", "");          /* (an undo step keeps the rows it names) */
         HX_ASSERT(s->rg_n[5] == 1 && SONG_RG_LINKED(&s->rg[5][0]) && song_hid_mask(s) == 0, "the copy's row was kept");
         HX_ASSERT(I->tracks[5].clips[CLIP_HID0 + row].note_count == 0, "the copy's row was not let go");
         /* a link and a copy on one track, the copy split by a range clear: its job */

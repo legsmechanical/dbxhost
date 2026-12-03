@@ -2765,6 +2765,10 @@ A region from one Session row is named after it (S1 for row 1); a region whose c
 - While you hold [Loop], the steps show the loop: its steps lit in their regions' colors, a gap in it dim white, the rest dark. The first step you tapped blinks until you tap the last.
 - Tap [Loop] to turn the loop off or on again; the range is kept. Holding [Loop] and letting go without tapping a step changes nothing. [Delete] + [Loop] clears it. While the loop is on, the [Loop] button blinks.
 
+**Undo**
+
+[Undo] takes back the last change to the song's regions: making, resizing, pasting, deleting, splitting or combining a region, Insert, Make unique, a color, a track tapped in or out, a clip copied in. Making a region and tapping its tracks in is one step. [Shift] + [Undo] puts it back. It is one step deep, as everywhere else, and the last edit wins: after an edit in a region's clip, [Undo] takes back that edit instead. A deleted unique region comes back with its notes. Clear Song and Flatten Song ask first and can't be undone; after either, the song edit before it can't be undone either (the screen says SONG CHANGED).
+
 **The Song menu**
 
 [Shift] + jog click opens it.

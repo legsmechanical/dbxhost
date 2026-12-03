@@ -135,7 +135,15 @@ export function nowMs() {
  *
  * Lives here rather than in ui_editops so any module can raise a unit without
  * importing that file (which imports ui_sound, so the reverse would cycle). */
+/* A song step leaving the Undo button: the engine lets go of it and of the
+ * rows it kept for it (a deleted unique region's notes). */
+function dropSongUndo() {
+    if ((S.undoJs && S.undoJs.kind === 'song') || (S.redoJs && S.redoJs.kind === 'song'))
+        host_module_set_param('song_undo_drop', '');
+}
+
 export function noteUndoUnit() {
+    dropSongUndo();
     S.undoAvailable = true; S.redoAvailable = false;
     S.undoSnapshot = null;  S.redoSnapshot = null;
     /* ⚠⚠ AND IT RETIRES ANY JS-ONLY UNIT. The two cannot both be pending: the Undo
@@ -193,6 +201,7 @@ export function markJsUndoPatch(kind, undo, redo) {
 }
 
 export function markJsUndo(kind, undo, redo) {
+    if (kind !== 'song') dropSongUndo();
     S.undoJs = { kind: kind, undo: undo, redo: redo };
     S.redoJs = null;
     /* ⚠⚠ AND IT RETIRES A PENDING PATCH — the mirror of noteUndoUnit clearing a

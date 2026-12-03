@@ -52,8 +52,9 @@ the section into a versioned heading at release time.
   song holds up to 62 unique regions. Changing a track's type changes its
   copies in unique regions as it changes its clips, clips longer than 16 bars
   included. Launching a clip by hand takes only that
-  track off the song; hold [Note/Session] and press [Play] to bring every track back. The song
-  saves with the project.
+  track off the song; hold [Note/Session] and press [Play] to bring every track back. [Undo]
+  takes back the last song edit, a deleted unique region with its notes, and [Shift] + [Undo]
+  redoes it. The song saves with the project.
 - **Bigger projects**: a project can now be about 4 MB (was 1 MB) and hold 640 automation lanes
   (was 160), making room for long songs.
 

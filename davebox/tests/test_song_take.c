@@ -352,6 +352,7 @@ int main(void) {
         HX_ASSERT(!cl->npart && !cl->pspan, "still a composite");
         HX_ASSERT(!((I->song.prows[4] >> p0) & 1u) && !((I->song.prows[4] >> p1) & 1u), "the parts' rows are still the song's");
         HX_ASSERT(p0 != row && p1 != row, "setup: the parts' rows are not the region's own");
+        hx_set_param(h, "song_undo_drop", "");          /* (an undo step keeps the rows it names) */
         HX_ASSERT(!((song_track_rows(&I->song, 4) >> p0) & 1u) && !((song_track_rows(&I->song, 4) >> p1) & 1u)
                   && !I->song.hold[4], "a part's row is still in use");
         HX_ASSERT(!au_slot(I, 4, CLIP_HID0 + p0)->name[0] && !au_slot(I, 4, CLIP_HID0 + p1)->name[0],

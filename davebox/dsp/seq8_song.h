@@ -297,6 +297,20 @@ typedef struct {
     uint8_t  cbk;                      /* ...the tracks whose copy was baked (song_rg_t.bk) */
 } song_uq_t;
 
+/* UNDO: one step, as everywhere in dAVEBOx. A song screen edit keeps the
+ * region table as it was before it; Undo puts that table back and keeps the
+ * one it replaced for Redo. Rows a kept table names are not freed while it is
+ * kept (song_t.ukeep), so a deleted unique region comes back with its notes. */
+enum { SONG_UD_UNDO = 0, SONG_UD_REDO, SONG_UD_STAGE };
+typedef struct {
+    song_rg_t rg[SONG_TRACKS][SONG_ROWS];
+    uint8_t   rg_n[SONG_TRACKS];
+    song_sr_t sr[SONG_SR_MAX];
+    uint8_t   sr_n;
+    uint8_t   ok;                          /* holds a step */
+    uint32_t  check;                       /* the song's table must hash to this for the step to apply */
+} song_ud_t;
+
 typedef struct {
     /* saved */
     song_rg_t      rg[SONG_TRACKS][SONG_ROWS];   /* per track, sorted by start, never overlapping */
@@ -400,6 +414,13 @@ typedef struct {
     uint8_t        cprow[SONG_TRACKS][AU_PARTS];
     uint8_t        cbuilt[SONG_TRACKS][AU_PARTS];  /* that row is a copy this Combine built (let go if it fails) */
     uint32_t       cpst[SONG_TRACKS][AU_PARTS], cpln[SONG_TRACKS][AU_PARTS], cpoff[SONG_TRACKS][AU_PARTS];
+    /* undo (song_ud_*), runtime: never saved */
+    song_ud_t      ud[3];                         /* SONG_UD_UNDO, SONG_UD_REDO, SONG_UD_STAGE */
+    uint8_t        ud_pend;                       /* an edit staged, its answer not seen yet */
+    uint32_t       ud_jseq;                       /* job_seq when it was staged */
+    uint32_t       ud_seq;                        /* bumped when an edit becomes the undo step: the UI's
+                                                   * cue to put the song on the Undo button */
+    uint64_t       ukeep[SONG_TRACKS];            /* rows the kept tables name (bit row): in use, not freed */
 } song_t;
 
 enum { SONG_JOB_OK = 0, SONG_JOB_FULL, SONG_JOB_ROWS, SONG_JOB_QUEUE, SONG_JOB_EMPTY,
@@ -419,7 +440,10 @@ enum { SONG_JOB_OK = 0, SONG_JOB_FULL, SONG_JOB_ROWS, SONG_JOB_QUEUE, SONG_JOB_E
        SONG_JOB_LANES,                     /* more drum notes than a drum clip has lanes */
        SONG_JOB_AUDIO,                     /* (retired: an Audio track combines into a composite) */
        SONG_JOB_PARTS,                     /* an Audio track's combined region: more than AU_PARTS parts */
-       SONG_JOB_PLAYING };                 /* a Combine, Make unique or Flatten asked for, or due to swap, while the transport runs */
+       SONG_JOB_PLAYING,                   /* a Combine, Make unique or Flatten asked for, or due to swap, while the transport runs */
+       SONG_JOB_BUSY,                      /* Undo / Redo while an edit is still being built */
+       SONG_JOB_NOUNDO,                    /* Undo / Redo with no step kept */
+       SONG_JOB_UCHANGED };                /* Undo / Redo after something else changed the regions (the step goes) */
 
 /* The hidden rows any track's regions use, one bit per row. */
 static inline uint64_t song_hid_mask(const song_t *s) {
@@ -427,6 +451,7 @@ static inline uint64_t song_hid_mask(const song_t *s) {
     /* read once and bounded: the save worker calls this against a live song */
     for (int t = 0; t < SONG_TRACKS; t++) {
         m |= __atomic_load_n(&s->prows[t], __ATOMIC_RELAXED);   /* (a composite's parts) */
+        m |= __atomic_load_n(&s->ukeep[t], __ATOMIC_RELAXED);   /* (rows an undo step keeps) */
         const int n = __atomic_load_n(&s->rg_n[t], __ATOMIC_RELAXED);
         for (int i = 0; i < n && i < SONG_ROWS; i++)
             if (!SONG_RG_LINKED(&s->rg[t][i])) m |= 1ull << (s->rg[t][i].row & (SONG_ROWS - 1));
@@ -436,7 +461,7 @@ static inline uint64_t song_hid_mask(const song_t *s) {
 
 /* The rows track t's regions use (a link uses none). */
 static inline uint64_t song_track_rows(const song_t *s, int t) {
-    uint64_t m = s->prows[t];                      /* (a composite's parts) */
+    uint64_t m = s->prows[t] | s->ukeep[t];        /* (a composite's parts; rows an undo step keeps) */
     for (int i = 0; i < s->rg_n[t] && i < SONG_ROWS; i++)
         if (!SONG_RG_LINKED(&s->rg[t][i])) m |= 1ull << (s->rg[t][i].row & (SONG_ROWS - 1));
     return m;

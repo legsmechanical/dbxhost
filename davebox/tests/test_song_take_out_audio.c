@@ -76,6 +76,7 @@ int main(void) {
         const int after = peak(h, 200);
         hx_set_param(h, "transport", "stop");
         (void)peak(h, 64);
+        hx_set_param(h, "song_undo_drop", "");          /* (an undo step keeps the rows it names) */
         snprintf(m, sizeof m, "%s: playing %d before, %d after the take-out (want 0), regions %d, rows %llx", uq ? "unique" : "linked",
                  before, after, s->sr_n, (unsigned long long)song_hid_mask(s));
         HX_ASSERT(before > 1000 && after == 0 && s->sr_n == 0 && s->rg_n[4] == 0 && song_hid_mask(s) == 0, m);

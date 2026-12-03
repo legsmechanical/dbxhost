@@ -264,6 +264,7 @@ int main(void) {
         HX_ASSERT(s->sr_n == 2 && k >= 0 && s->sr[k].len == 64, "min start .. max end, the region between in it");
         HX_ASSERT(s->sr[k].color == 14, "the anchor's color");
         HX_ASSERT(n_unique(I) == 1, "one unique region");
+        hx_set_param(h, "song_undo_drop", "");          /* (an undo step keeps the rows it names) */
         const song_rg_t *a = ent(I, 1, 0);
         HX_ASSERT(a && !((uqrows >> a->row) & 1u), "a row of its own");
         for (int x = 0; x < SONG_ROWS; x++)

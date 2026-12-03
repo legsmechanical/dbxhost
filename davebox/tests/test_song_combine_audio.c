@@ -356,6 +356,7 @@ int main(void) {
                 const int pr0 = au_slot(I, 4, CLIP_HID0 + rg_at(I, 0)->row)->prow[0];
                 hx_set_param(h, "song_clr", "-1 0 40");
                 for (int i = 0; i < 8; i++) hx_render(h, 1);
+        hx_set_param(h, "song_undo_drop", "");          /* (an undo step keeps the rows it names) */
                 HX_ASSERT(!I->song.prows[4] && !au_slot(I, 4, CLIP_HID0 + pr0)->name[0], "deleted: its parts' rows outlived it");
             }
             hx_destroy(h);
