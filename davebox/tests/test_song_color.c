@@ -208,6 +208,16 @@ int main(void) {
         expect_color(I, 16, 0, "overwrite into a region: the paste is its source's");
         expect_color(I, 32, 21, "overwrite into a region: the part after");
     }
+    /* ---- Clear Song: the answer counter runs on (the UI tells an edit's
+     * answer by it rising; one sent before the clear answers after it) ---- */
+    {
+        const uint32_t seq = s->job_seq;
+        HX_ASSERT(seq > 0, "setup: answers counted");
+        hx_set_param(h, "song_clear", "");
+        HX_ASSERT(s->sr_n == 0 && s->job_seq == seq, "Clear Song reset the answer counter");
+        hx_set_param(h, "song_color", "0 3");          /* (a gap now: still answered) */
+        HX_ASSERT(s->job_seq == seq + 1, "an edit after the clear did not answer past it");
+    }
     hx_destroy(h);
     printf("PASS test_song_color\n");
     return 0;

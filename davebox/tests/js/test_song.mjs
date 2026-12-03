@@ -101,7 +101,7 @@ step('⭐⭐ a plain Note/Session in the song world goes to Session View (the la
 });
 
 /* S1: Session row 1 on tracks 1-3, bars 1-2 · MIX: rows 2 and 3 on tracks
- * 1-2, bars 3-4 · U3: unique, every track, bars 5-6 · C4: baked, track 1, bar 7 */
+ * 1-2, bars 3-4 · U3: unique, every track, bars 5-6 · U4: a region saved while Combine baked (flag 2): named U too, track 1, bar 7 */
 regions([[1, 0, 32, 0, 7, [0, 0, 0, N, N, N, N, N]],
          [2, 32, 32, 0, 3, [1, 2, N, N, N, N, N, N]],
          [3, 64, 32, 1, 255, [N, N, N, N, N, N, N, N]],
@@ -117,7 +117,7 @@ step('⭐ the mirror reads song_sr', () => {
 step('⭐⭐ the overview: names on the strip, linked lanes solid and notched where the clip loops, unique dithered', () => {
     const o = overview();
     assert(o, 'no overview drawn');
-    assert(JSON.stringify(o.regions.map((x) => x.name)) === JSON.stringify(['S1', 'MIX', 'U3', 'C4']), JSON.stringify(o.regions.map((x) => x.name)));
+    assert(JSON.stringify(o.regions.map((x) => x.name)) === JSON.stringify(['S1', 'MIX', 'U3', 'U4']), JSON.stringify(o.regions.map((x) => x.name)));
     assert(header() === 'SONG T1 | BAR 1/7', 'header ' + header());
     /* the page: 16 steps of 1 bar = 256 song steps over 128 px, 8 px a step */
     const bx = (p) => Math.floor(p * 128 / 256);
@@ -180,7 +180,7 @@ step('⭐⭐ Shift + < > zooms on the fixed ladder (1/4 .. 8 bars) keeping the p
 
 step('⭐⭐ hold an EMPTY step: the screen says so, the pads are the Session grid, the scenes light', () => {
     take();
-    stepDown(8);                                   /* bar 9: after C4 */
+    stepDown(8);                                   /* bar 9: after U4 */
     const p = prompt();
     assert(p && p.title === 'BAR 9' && p.lines[0] === 'EMPTY STEP' && p.lines[1] === 'TAP CLIPS OR A SCENE,' && p.lines[2] === 'OR A STEP: EMPTY REGION', JSON.stringify(p));
     tick(2);
@@ -888,6 +888,24 @@ step('⭐ the Song menu: Follow, Flatten Song and Clear Song (after a confirm)',
     assert(rig.writes.some(([k]) => k === 'song_clear'), JSON.stringify(rig.writes));
     cc(BACK, 127); cc(BACK, 0); tick();
     rev = 9; regions([]); digest(0); settle();
+});
+
+step('⭐ Clear Song drops the edits still queued (they named the song it clears)', () => {
+    defer = true;
+    stepDown(12); note(padFor(0, 0), 100); note(padFor(0, 0), 0);
+    note(padFor(1, 0), 100); note(padFor(1, 0), 0); stepUp(12);   /* one link in flight, one queued */
+    tick(2);
+    cc(SHIFT, 127); cc(JOG, 127); cc(JOG, 0); cc(SHIFT, 0); tick();
+    cc(JOG_TURN, 1); cc(JOG_TURN, 1); cc(JOG, 127); cc(JOG, 0); tick();
+    rig.writes.length = 0;
+    cc(JOG_TURN, 127); cc(JOG, 127); cc(JOG, 0); tick();
+    defer = false;
+    for (let i = 0; i < 10; i++) { while (waiting.length) answer(); tick(3); }
+    const w = rig.writes.map(([k]) => k);
+    assert(w.includes('song_clear') && !w.slice(w.indexOf('song_clear')).some((k) => /^song_link/.test(k)),
+           'a queued link went after the clear: ' + JSON.stringify(rig.writes.filter(([k]) => /^song_/.test(k))));
+    cc(BACK, 127); cc(BACK, 0); tick();
+    rev = 10; regions([]); digest(0); settle(); take();
 });
 
 step('⭐ inside the song world the step shortcuts still work (Shift + Step)', () => {

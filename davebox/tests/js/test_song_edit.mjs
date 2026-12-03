@@ -302,11 +302,12 @@ step('⭐⭐ hold + tap a later step: the region ends where that step ends; no m
     stepDown(1); stepUp(1);                          /* shorten */
     assert(JSON.stringify(keys()) === JSON.stringify(['song_len=0 32']), 'shorten');
     stepUp(0);
+    tick(4);                                         /* (its answer: the next edit waits for it) */
 });
 
 step('⭐⭐ lengthening stops at the next region, and says so', () => {
     stepDown(0); stepDown(7); stepUp(7); stepUp(0);
-    assert(JSON.stringify(keys()) === JSON.stringify(['song_len=0 64']), 'clamp');
+    assert(JSON.stringify(keys()) === JSON.stringify(['song_len=0 64']), 'clamp ' + JSON.stringify(keys()) + ' ' + S.actionPopupLines.join('|'));
     assert(S.actionPopupLines.join('|') === 'LENGTH TO NEXT|4 BARS', JSON.stringify(S.actionPopupLines));
     assert(srText() === '0+64 64+32', 'overlap in the mirror ' + srText());
     reset();
@@ -406,6 +407,21 @@ step('a near-full song refuses Insert... with a card', () => {
     regions([[1, 0, 999 * 16, 0, 1, [0, N, N, N, N, N, N, N]]]); rev++; digest(999 * 16); settle();
     stepDown(0); tickHold(); jog(1); click(); stepUp(0);
     assert(!S.songDlg && S.actionPopupLines.join('|') === 'CAN NOT INSERT|SONG FULL', JSON.stringify(S.actionPopupLines));
+    reset();
+});
+
+step('⭐⭐ behind an unanswered edit, a resize and a Split wait (TAP AGAIN), then go once it is answered', () => {
+    defer = true;
+    stepDown(0); stepDown(2); stepUp(2); stepUp(0);                    /* R1 to 3 bars: unanswered */
+    assert(JSON.stringify(keys()) === JSON.stringify(['song_len=0 48']), 'setup: the first resize');
+    stepDown(4); stepDown(6); stepUp(6); stepUp(4);                    /* R2 resized behind it */
+    assert(!keys().length && S.actionPopupLines.join('|') === 'CAN NOT RESIZE|TAP AGAIN', 'resize: ' + JSON.stringify(S.actionPopupLines));
+    assert(srText() === '0+48 64+32', 'the mirror took it: ' + srText());
+    stepDown(5); tickHold(); click(); stepUp(5);                       /* Split R2 at bar 6 */
+    assert(!keys().some((x) => /^song_split/.test(x)) && S.actionPopupLines.join('|') === 'CAN NOT SPLIT|TAP AGAIN', 'split: ' + JSON.stringify(S.actionPopupLines));
+    defer = false; while (waiting.length) answer(); tick(4); take();
+    stepDown(4); stepDown(6); stepUp(6); stepUp(4);
+    assert(JSON.stringify(keys()) === JSON.stringify(['song_len=64 48']), 'after the answer: ' + srText());
     reset();
 });
 

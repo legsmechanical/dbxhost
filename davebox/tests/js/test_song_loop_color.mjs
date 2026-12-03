@@ -385,28 +385,35 @@ step('⭐⭐ the region menu never draws over its hint row: four rows show, the 
     reset();
 });
 
-step('⭐⭐ a color turn is never folded into a write queued ahead of another edit (it goes after it)', () => {
-    /* the engine busy (copies being built): an answer may take seconds, so
-     * everything after the first write waits in the queue, in order. Holds
-     * by ticks here (a few hundred ms), never a clock jump past the wait. */
+step('⭐⭐ behind a busy engine: color turns queue in order, an Insert waits (TAP AGAIN), a turn behind an Insert is dropped', () => {
+    /* the engine busy (copies being built): an answer may take seconds.
+     * Edits name a region by its start, so nothing that names one goes
+     * behind an unanswered edit — except a Color turn behind another Color
+     * write (the same region, folded or in order). Holds by ticks here. */
     const hold = (k) => { stepDown(k); tick(30); assert(S.songHeld && S.songHeld.menu, 'setup: no menu on step ' + k); cc(JOG_TURN, 1); };
     defer = true; jobs = 1; digest(112); tick(4);
     hold(1); jog(4); click(); jog(1); stepUp(1);      /* R1 White: in flight, unanswered */
-    hold(4); jog(4); click(); jog(1); stepUp(4);      /* R2 (at 64) one on: queued */
+    hold(4); jog(4); click(); jog(1); stepUp(4);      /* R2 (at 64) one on: queued behind it */
     const r2 = S.song.sr[1].color;
-    hold(0); jog(1); click();                         /* Insert... at 0 */
-    assert(S.songDlg && S.songDlg.kind === 'insert', 'setup: the insert dialog');
-    jog(3); click(); stepUp(0);                       /* 4 bars: R1 now at 64, R2 at 128 */
-    assert(S.song.sr[0].start === 64 && S.song.sr[1].start === 128, 'setup: the mirror ' + S.song.sr.map((w) => w.start));
-    hold(4); jog(4); click(); jog(1); stepUp(4);      /* R1 (now at 64) one on again */
-    const r1 = S.song.sr[0].color;
+    hold(0); jog(1); click();                         /* Insert... at 0: waits */
+    assert(!S.songDlg && S.actionPopupLines.join('|') === 'CAN NOT INSERT|TAP AGAIN', 'Insert behind the colors: ' + JSON.stringify(S.actionPopupLines));
+    stepUp(0);
     const sent = keys();
-    assert(!sent.some((x) => /^song_(ins|color=64)/.test(x)), 'setup: something left before the answer');
     defer = false; jobs = 0;
     for (let i = 0; i < 30; i++) { while (waiting.length) answer(); tick(2); sent.push(...keys()); }
-    const order = sent.filter((x) => /^song_(color|ins)=/.test(x));
-    assert(JSON.stringify(order) === JSON.stringify(['song_color=0 ' + White_, 'song_color=64 ' + r2, 'song_ins=-1 0 64', 'song_color=64 ' + r1]),
-           'the writes, in order: ' + JSON.stringify(order));
+    let order = sent.filter((x) => /^song_(color|ins)=/.test(x));
+    assert(JSON.stringify(order) === JSON.stringify(['song_color=0 ' + White_, 'song_color=64 ' + r2]), 'the writes, in order: ' + JSON.stringify(order));
+    /* an Insert unanswered: a color turn now is dropped */
+    defer = true; jobs = 1; digest(112); tick(4);
+    hold(0); jog(1); click(); jog(3); click(); stepUp(0);
+    assert(keys().some((x) => /^song_ins=/.test(x)), 'setup: the insert');
+    const c0 = S.song.sr.map((w) => w.color).join(',');
+    hold(4); jog(4); click(); jog(1); stepUp(4);
+    assert(S.song.sr.map((w) => w.color).join(',') === c0, 'the mirror took the turn: ' + c0 + ' -> ' + S.song.sr.map((w) => w.color));
+    const after = keys();
+    assert(!after.some((x) => /^song_color=/.test(x)), 'a turn went behind the insert: ' + JSON.stringify(after));
+    defer = false; jobs = 0;
+    for (let i = 0; i < 30; i++) { while (waiting.length) answer(); tick(2); keys(); }
     reset();
 });
 

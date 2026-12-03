@@ -57,7 +57,7 @@ const popup = () => S.actionPopupLines.join('|');
 const keys = () => take().map(([k, v]) => k + '=' + v);
 const written = (k) => rig.writes.filter((x) => x[0] === k).map((x) => x[1]);
 const SAMPLES = '/proj/My Song/samples';
-const FILE = SAMPLES + '/My Song 5 C1 120bpm.wav';
+const FILE = SAMPLES + '/My Song 5 U1 120bpm.wav';
 /* Combine regions 1 and 2 by the gesture (hold, second hold, click) */
 const combine = () => {
     stepDown(0); tick(4); stepDown(4); tick(HOLD);
@@ -123,7 +123,7 @@ step('⭐⭐ the take done: the transport stops, song_au_bake loads the file, th
     assert(S.songBake && S.songBake.phase === 'bake', 'done before its file was in');
     land(); ticks(2);
     assert(!S.songBake && !S.resampleTake, 'still rendering');
-    assert(popup() === 'COMBINED|C1|Audio rendered', 'done card ' + popup());
+    assert(popup() === 'COMBINED|U1|Audio rendered', 'done card ' + popup());
     assert(!r.song.songJobLocked(), 'input still held after the render');
     reset();
 });
@@ -139,7 +139,7 @@ step('⭐⭐ Back cancels: the transport stops, nothing is loaded, the region st
     assert(written('transport').includes('stop'), 'Back did not stop the take');
     S.resampleState = 5; ticks(2);
     assert(!S.songBake && !S.resampleTake && !written('song_au_bake').length, 'cancelled, still baked or held');
-    assert(popup() === 'COMBINED|C1|Audio not rendered|Cancelled', 'card ' + popup());
+    assert(popup() === 'COMBINED|U1|Audio not rendered|Cancelled', 'card ' + popup());
     S.resampleState = 0; ticks();
     reset();
 });
@@ -151,7 +151,7 @@ step('⭐ the engine refuses the load (the region changed): said; a take that fa
     globalThis.__stubStat[FILE] = { size: 1, mode: 0o100644 };
     S.resampleState = 4; ticks(3);
     S.resampleState = 0; ticks(3);
-    assert(!S.songBake && popup() === 'COMBINED|C1|Audio not rendered|Region changed', 'card ' + popup());
+    assert(!S.songBake && popup() === 'COMBINED|U1|Audio not rendered|Region changed', 'card ' + popup());
     /* the file did not load: the region is left as it was, said */
     bakeOk = 3;
     reset();
@@ -159,13 +159,13 @@ step('⭐ the engine refuses the load (the region changed): said; a take that fa
     S.resampleState = 4; ticks(3); S.resampleState = 0; ticks(3);
     assert(S.songBake && S.songBake.phase === 'bake', 'setup: loading');
     land(); ticks(2);
-    assert(!S.songBake && popup() === 'COMBINED|C1|Audio not rendered|The render did not load', 'card ' + popup());
+    assert(!S.songBake && popup() === 'COMBINED|U1|Audio not rendered|The render did not load', 'card ' + popup());
     bakeOk = 1;
     reset();
     combine(); ticks(4);
     rig.dsp.resample_err = '2';
     S.resampleState = 6; ticks(2);
-    assert(!S.songBake && popup() === 'COMBINED|C1|Audio not rendered|Clock Follow is on', 'card ' + popup());
+    assert(!S.songBake && popup() === 'COMBINED|U1|Audio not rendered|Clock Follow is on', 'card ' + popup());
     S.resampleState = 0; ticks();
     reset();
 });
@@ -173,7 +173,7 @@ step('⭐ the engine refuses the load (the region changed): said; a take that fa
 step('⭐⭐ no composite in the span (no Audio track, or outside it): nothing is rendered', () => {
     comps = '0 0|';
     combine(); ticks(4);
-    assert(!S.songBake && !written('song_take').length && popup() === 'COMBINED|C1',
+    assert(!S.songBake && !written('song_take').length && popup() === 'COMBINED|U1',
            'rendered: ' + popup() + ' ' + JSON.stringify(written('song_take')) + ' ' + !!S.songBake);
     reset();
     comps = '0 0|4:9:200:16:0:16;';
@@ -191,16 +191,16 @@ step('⭐⭐ Flatten Song renders too, every Audio track in turn', () => {
     jog(1); click(); jog(1); click();
     ticks(4);
     const tk = written('song_take');
-    assert(tk.length === 1 && tk[0] === '4 0 176 |' + SAMPLES + '/My Song 5 C1 120bpm.wav', 'first take ' + JSON.stringify(tk));
+    assert(tk.length === 1 && tk[0] === '4 0 176 |' + SAMPLES + '/My Song 5 U1 120bpm.wav', 'first take ' + JSON.stringify(tk));
     assert(popup() === 'RENDERING AUDIO|Track 5, 1/2|Back cancels', 'card ' + popup());
-    globalThis.__stubStat[SAMPLES + '/My Song 5 C1 120bpm.wav'] = { size: 1, mode: 0o100644 };
+    globalThis.__stubStat[SAMPLES + '/My Song 5 U1 120bpm.wav'] = { size: 1, mode: 0o100644 };
     S.resampleState = 4; ticks(3); S.resampleState = 0; ticks(3); land(); ticks(3);
     const tk2 = written('song_take');
-    assert(tk2.length === 2 && tk2[1] === '6 0 176 |' + SAMPLES + '/My Song 7 C1 120bpm.wav', 'second take ' + JSON.stringify(tk2));
-    globalThis.__stubStat[SAMPLES + '/My Song 7 C1 120bpm.wav'] = { size: 1, mode: 0o100644 };
+    assert(tk2.length === 2 && tk2[1] === '6 0 176 |' + SAMPLES + '/My Song 7 U1 120bpm.wav', 'second take ' + JSON.stringify(tk2));
+    globalThis.__stubStat[SAMPLES + '/My Song 7 U1 120bpm.wav'] = { size: 1, mode: 0o100644 };
     S.resampleState = 4; ticks(3); S.resampleState = 0; ticks(3); land(); ticks(3);
     assert(written('song_au_bake').length === 2 && !S.songBake, 'not both baked');
-    assert(popup() === 'FLATTENED|C1|2 Audio tracks rendered', 'card ' + popup());
+    assert(popup() === 'FLATTENED|U1|2 Audio tracks rendered', 'card ' + popup());
     reset();
 });
 
@@ -223,7 +223,7 @@ step('⭐⭐ Back between two tracks\' renders: the next is not started', () => 
     cc(SHIFT, 127); cc(JOG, 127); cc(JOG, 0); cc(SHIFT, 0); tick();
     jog(1); click(); jog(1); click();
     ticks(4);
-    globalThis.__stubStat[SAMPLES + '/My Song 5 C1 120bpm.wav'] = { size: 1, mode: 0o100644 };
+    globalThis.__stubStat[SAMPLES + '/My Song 5 U1 120bpm.wav'] = { size: 1, mode: 0o100644 };
     S.resampleState = 4; ticks(3); S.resampleState = 0; ticks(3);
     assert(S.songBake && S.songBake.phase === 'bake', 'setup: the first loading');
     cc(BACK, 127); cc(BACK, 0);
@@ -253,7 +253,7 @@ step('⭐ an existing file is never written over: the name takes a number', () =
     globalThis.__stubStat = { [FILE]: { size: 1, mode: 0o100644 } };
     rig.writes.length = 0;
     combine(); ticks(4);
-    assert(written('song_take')[0] === '4 0 96 |' + SAMPLES + '/My Song 5 C1 120bpm 2.wav', 'take ' + JSON.stringify(written('song_take')));
+    assert(written('song_take')[0] === '4 0 96 |' + SAMPLES + '/My Song 5 U1 120bpm 2.wav', 'take ' + JSON.stringify(written('song_take')));
     cc(BACK, 127); cc(BACK, 0); S.resampleState = 5; ticks(2); S.resampleState = 0; ticks();
     reset();
 });

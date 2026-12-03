@@ -35,7 +35,7 @@
  * step + tap another step: the region now ends where that step ends (never
  * into the next region). Hold a region's step, then hold a step on ANOTHER
  * region past the same threshold: Combine — the two regions and everything
- * between them made one unique region, its play effects baked into the notes
+ * between them made one unique region, its play effects still live
  * (click; letting go of the second step goes back to the first's menu). A
  * plain tap of that second step still resizes, on its release. Delete + a step in a region deletes it; with a region
  * after it, a prompt asks whether to close the gap (everything after moves
@@ -315,7 +315,7 @@ function songWrite(key, val) {
  * engine answers every edit at once), so two edits in one tick never
  * coalesce and a refusal is known to be its own — said under `title`. */
 function songEdit(title, key, val) {
-    linkWrite(key, val, { edit: title });
+    linkWrite(key, val, { edit: title, key });
 }
 /* The jobs that run only with the transport stopped and take every input
  * while they run (Josh, 2026-11-30): Combine, Make unique (and Flatten, which
@@ -364,9 +364,14 @@ export function songJobLock(status, d1, d2) {
     return true;
 }
 
-/* An edit not answered yet (queued or in flight). */
-function editPending() {
-    return !!(linkInFlight && linkInFlight.edit) || linkQ.some((e) => e.flight && e.flight.edit);
+/* An edit not answered yet (queued or in flight). Edits name a region by
+ * the step it starts on, as the mirror (already moved on) has it: one sent
+ * while an earlier edit could still be refused may land on another region,
+ * so every edit that names one waits (review, 2026-12-03). `but`: a key
+ * that does not count (a Color turn folds into its own queued write). */
+function editPending(but) {
+    const counts = (f) => !!(f && f.edit) && !(but && f.key === but);
+    return counts(linkInFlight) || linkQ.some((e) => counts(e.flight));
 }
 
 /* The link keys go out through a queue, one per poll, and a link waits for
@@ -455,10 +460,10 @@ function lastPage() {
 }
 
 /* A region's name: S<row> when its links all come from one Session row, MIX
- * when they do not; U<n> unique, C<n> combined (baked), n its place in the song. */
+ * when they do not; U<n> unique (a combined region too, and one saved
+ * while Combine still baked: one kind of region now), n its place in the song. */
 export function songRegionName(w, i) {
-    if (w.flags & SR_BAKED) return 'C' + (i + 1);
-    if (w.flags & SR_UNIQUE) return 'U' + (i + 1);
+    if (w.flags & (SR_UNIQUE | SR_BAKED)) return 'U' + (i + 1);
     let row = -1;
     for (let t = 0; t < 8; t++) {
         if (!((w.tracks >> t) & 1) || w.slot[t] < 0) continue;
@@ -947,7 +952,7 @@ function drawCombineMenu(i, j) {
     const m = S.song, [a, b] = combineSpan(i, j);
     drawKitHeader(regionLabel(m.sr[i], i) + ' + ' + regionLabel(m.sr[j], j), false);
     drawKitList([{ label: 'Combine', hdr: true, value: songLenText(b - a) }], 0, {});
-    drawKitHintRow(MV_FOOTER_Y, [['CLICK', 'BAKE INTO ONE']]);
+    drawKitHintRow(MV_FOOTER_Y, [['CLICK', 'COMBINE INTO ONE']]);
 }
 
 /* The mirror, ahead of the DSP's answer (the echo guard keeps it until the
@@ -997,6 +1002,7 @@ function resize(k) {
     if (i < 0) { makeEmpty(h, k); return; }
     const w = m.sr[i], [a, b] = stepSpan(k);
     if (b <= w.start) return;
+    if (editPending()) { showActionPopup('CAN NOT RESIZE', 'TAP AGAIN'); return; }
     /* a region two steps long, its second step tapped: down to its first
      * step alone (Josh, 2026-12-03) — else no tap could make it one step */
     const two = b === w.start + w.len && a > w.start && a - S.songZoom <= w.start;
@@ -1077,6 +1083,7 @@ function deleteRegion(start, len, ripple) {
 /* Insert...: a length on the jog in steps of the zoom, from one step, up to
  * what the song has room for. */
 function openInsert(at) {
+    if (editPending()) { showActionPopup('CAN NOT INSERT', 'TAP AGAIN'); return; }
     const z = S.songZoom, cap = Math.floor((SONG_MAX_STEPS - S.song.len) / z) * z;
     if (cap < z) { showActionPopup('CAN NOT INSERT', 'SONG FULL'); return; }
     S.songDlg = { kind: 'insert', at, z, n: z, cap };
@@ -1097,10 +1104,11 @@ function doInsert(g) {
 function doSplit(i, pos) {
     const m = S.song, w = m.sr[i], cut = pos - pos % 4;
     if (cut <= w.start || cut >= srEnd(w)) { showActionPopup('CAN NOT SPLIT', 'AT THE START'); return; }
+    if (editPending()) { showActionPopup('CAN NOT SPLIT', 'TAP AGAIN'); return; }
     songEdit('CAN NOT SPLIT', 'song_split', String(cut));
     const end = srEnd(w);
     w.len = cut - w.start;
-    m.sr.splice(i + 1, 0, { id: -1, start: cut, len: end - cut, flags: SR_UNIQUE | (w.flags & SR_BAKED),
+    m.sr.splice(i + 1, 0, { id: -1, start: cut, len: end - cut, flags: SR_UNIQUE,
                             tracks: w.tracks, slot: new Array(8).fill(-1), color: w.color | 0 });
     showActionPopup('SPLIT', posText(cut));
 }
@@ -1141,7 +1149,7 @@ function combineRange(i, j, w0) {
               { edit: w0.fail, lock: w0, then: () => songBakeStart(a, b, w0.done, w0.name) });
     let tracks = 0;
     for (let x = lo; x <= hi; x++) tracks |= m.sr[x].tracks;
-    const w = { id: -1, start: a, len: b - a, flags: SR_UNIQUE | SR_BAKED, tracks,
+    const w = { id: -1, start: a, len: b - a, flags: SR_UNIQUE, tracks,   /* (as the engine makes it) */
                 slot: new Array(8).fill(-1), color: m.sr[i].color | 0 };
     m.sr.splice(lo, hi - lo + 1, w);
     mirrorLen();
@@ -1177,6 +1185,7 @@ function colorWrite(start, c) {
 }
 function colorTurn(i, d) {
     const w = S.song.sr[i];
+    if (editPending('song_color')) return;       /* (a turn behind another edit: dropped, the next one goes) */
     let at = SONG_COLORS.findIndex((x) => x.c === (w.color | 0));
     if (at < 0) at = 0;
     const nx = Math.max(0, Math.min(SONG_COLORS.length - 1, at + (d > 0 ? 1 : -1)));
@@ -1302,6 +1311,8 @@ function dlgCC(d1, d2) {
         return true;
     }
     if (d1 === MoveMainButton && d2 === 127) {
+        /* (behind an unanswered edit: the dialog stays, click again) */
+        if (g.kind === 'insert' && editPending()) { showActionPopup('CAN NOT INSERT', 'CLICK AGAIN'); return true; }
         S.songDlg = null;
         if (g.kind === 'insert') doInsert(g);
         else if (g.kind === 'paste') doPaste(g, g.sel);
@@ -1454,7 +1465,7 @@ export function songClipEdLabel() {
     return regionLabel(r.w, r.i) + (isUnique(r.w) ? '' : ' LINKED');
 }
 /* The editor's track row: what track t plays in the region — its Session
- * clip's letter when linked, the region's letter (U, or C combined) for a
+ * clip's letter when linked, the region's letter (U) for a
  * copy of its own, '' for no clip there. null outside the editor. */
 export function songClipEdTrackMark(t) {
     if (!S.songClipEd || S.sessionView) return null;
@@ -1462,7 +1473,7 @@ export function songClipEdTrackMark(t) {
     if (!r || !trackHas(r.w, t)) return '';
     const slot = r.w.slot[t];
     if (slot >= 0) return clipLetter(slot);
-    return r.w.flags & SR_BAKED ? 'C' : 'U';
+    return 'U';
 }
 /* The region clip editor on a unique region: the side buttons (Session clips
  * to switch to) are dark — it takes none once it is made. */
@@ -2127,6 +2138,10 @@ function menuCC(d1, d2) {
 }
 
 function doClear() {
+    /* edits still queued name regions of the song being cleared: they go
+     * (one already sent is answered after the clear: the engine's answer
+     * counter runs on across it) */
+    songDropQueue();
     songWrite('song_clear', '');
     const rev = S.song.rev;
     S.song = songEmptyMirror();

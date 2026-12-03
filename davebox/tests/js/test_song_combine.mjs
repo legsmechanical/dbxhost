@@ -1,8 +1,8 @@
 /* tests/js/test_song_combine.mjs — Combine through the real dispatch: hold a
  * region's step, then hold a step on ANOTHER region past the hold time — the
  * Combine menu (mockup 09: the two regions' names, one row "Combine" with the
- * span, CLICK BAKE INTO ONE); a click sends song_combine and the mirror shows
- * the one baked region at once; letting go of the second step goes back to
+ * span, CLICK COMBINE INTO ONE); a click sends song_combine and the mirror shows
+ * the one unique region at once; letting go of the second step goes back to
  * the first's own menu; a plain tap of it still resizes (on its release, or
  * on the first step's if that goes first); a second step on a gap or on the
  * held region itself resizes at once, as before, and never combines; a newer
@@ -75,7 +75,7 @@ step('⭐⭐ hold a region\'s step, then hold a step on another region: the Comb
     assert(headerText() === 'S1 + S2', 'header ' + headerText());
     assert(labels() === 'Combine=6 BARS', 'rows ' + labels());
     assert(list().sel === 0, 'Combine is not selected');
-    assert(hints() === JSON.stringify([['CLICK', 'BAKE INTO ONE']]), 'hints ' + hints());
+    assert(hints() === JSON.stringify([['CLICK', 'COMBINE INTO ONE']]), 'hints ' + hints());
     assert(!keys().length, 'the menu wrote');
     jog(1); jog(-1);
     assert(labels() === 'Combine=6 BARS' && !keys().length, 'the jog did something');
@@ -90,18 +90,18 @@ step('⭐⭐ hold a region\'s step, then hold a step on another region: the Comb
            'the held steps do not blink: ' + JSON.stringify([on, off]));
 });
 
-step('⭐⭐ click: song_combine for the two regions; the mirror shows one baked region at once', () => {
+step('⭐⭐ click: song_combine for the two regions; the mirror shows one unique region at once', () => {
     click();
     assert(JSON.stringify(keys()) === JSON.stringify(['song_combine=0 64']), 'keys');
-    assert(srText() === '0+96b', 'mirror ' + srText());
+    assert(srText() === '0+96u', 'mirror ' + srText());
     const w = S.song.sr[0];
-    assert(w.flags === 3 && w.tracks === 7 && w.slot.every((x) => x === -1) && w.color === 0, JSON.stringify(w));
+    assert(w.flags === 1 && w.tracks === 7 && w.slot.every((x) => x === -1) && w.color === 0, JSON.stringify(w));
     assert(popup() === 'COMBINING', 'until its answer: ' + popup());
     tick(8);
-    assert(popup() === 'COMBINED|C1', popup());
+    assert(popup() === 'COMBINED|U1', popup());
     assert(!S.songHeld, 'the hold outlived the click');
     stepUp(4); stepUp(0);
-    assert(!keys().length && srText() === '0+96b', 'a release after the click wrote: ' + srText());
+    assert(!keys().length && srText() === '0+96u', 'a release after the click wrote: ' + srText());
     /* the steps: the one region, white (the unique default), lit through the old gap */
     assert(song.songStepColor(0) === r.hc.White && song.songStepColor(3) !== 0, 'steps ' + song.songStepColor(0) + ' ' + song.songStepColor(3));
     reset();
@@ -163,7 +163,7 @@ step('⭐⭐ the second step held before the anchor: the same span, the anchor n
     assert(labels() === 'Combine=6 BARS', 'rows ' + labels());
     click();
     assert(JSON.stringify(keys()) === JSON.stringify(['song_combine=64 0']), 'keys');
-    assert(srText() === '0+96b' && S.song.sr[0].color === 14, 'mirror ' + srText() + ' color ' + S.song.sr[0].color);
+    assert(srText() === '0+96u' && S.song.sr[0].color === 14, 'mirror ' + srText() + ' color ' + S.song.sr[0].color);
     stepUp(1); stepUp(5);
     reset();
 });
@@ -174,7 +174,7 @@ step('⭐ everything between is in it: three regions, the outer two held', () =>
     stepDown(0); stepDown(5); tickHold();
     assert(labels() === 'Combine=6 BARS', 'rows ' + labels());
     click();
-    assert(srText() === '0+96b' && S.song.sr[0].tracks === 7, 'mirror ' + srText() + ' tracks ' + S.song.sr[0].tracks);
+    assert(srText() === '0+96u' && S.song.sr[0].tracks === 7, 'mirror ' + srText() + ' tracks ' + S.song.sr[0].tracks);
     stepUp(5); stepUp(0);
     reset();
 });
@@ -306,7 +306,7 @@ step('⭐⭐ while it runs: COMBINING the whole time, and every input waits — 
     assert(srText() === before && !S.songHeld, 'an input while it ran changed the song: ' + srText());
     assert(popup() === 'COMBINING', popup());
     holdCombine = false; answer(); tick(8);
-    assert(popup() === 'COMBINED|C1', 'finished: ' + popup());
+    assert(popup() === 'COMBINED|U1', 'finished: ' + popup());
     tick(60);
     assert(popup() !== 'COMBINING', 'the card came back');
     stepDown(0);
@@ -374,7 +374,7 @@ step('⭐⭐ Flatten Song: the Song menu row, a confirm (No the default), then t
     songMenu(); jog(1); click(); jog(1); click();   /* Yes */
     const k = keys();
     assert(k.includes('song_combine=0 160'), 'not one Combine over the song: ' + JSON.stringify(k));
-    assert(srText() === '0+176b' && S.song.sr[0].tracks === 7, 'mirror ' + srText());
+    assert(srText() === '0+176u' && S.song.sr[0].tracks === 7, 'mirror ' + srText());
     tick(8);
     assert(popup().startsWith('FLATTENED'), popup());
     reset();

@@ -1068,6 +1068,10 @@ static int song_job_run_all(seq8_instance_t *inst) {
 static void song_reset(seq8_instance_t *inst) {
     song_t *s = &inst->song;
     const uint32_t rev = s->rev;
+    /* (the answer counter runs on across a clear: the UI tells an edit's
+     * answer by it rising, and an edit sent before the clear is answered
+     * after it) */
+    const uint32_t jseq = s->job_seq;
     for (int t = 0; t < SONG_TRACKS; t++) {        /* a composite's parts go with the song */
         const uint64_t m = s->prows[t];
         __atomic_store_n(&s->prows[t], 0, __ATOMIC_RELAXED);
@@ -1084,6 +1088,7 @@ static void song_reset(seq8_instance_t *inst) {
     memset(s, 0, sizeof *s);
     memset(s->cur, SONG_RG_NONE, sizeof s->cur);
     s->rev = rev + 1;
+    s->job_seq = jseq;
 }
 
 static void song_clear_all(seq8_instance_t *inst) {
