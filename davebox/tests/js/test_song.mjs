@@ -415,6 +415,24 @@ step('⭐ a take-out while a link is unanswered: TAP AGAIN, nothing sent', () =>
     stepUp(1); flush();
 });
 
+step('⭐⭐ a region two steps long, its second step tapped from its start: down to one step; longer ones end where the tap ends', () => {
+    S.songZoom = 16; S.songPage = 0;
+    regions([[1, 0, 32, 0, 1, [0, N, N, N, N, N, N, N]]]); rev++; digest(32); settle(); take();
+    stepDown(0); stepDown(1); stepUp(1); stepUp(0);
+    let w = flush();
+    assert(w.some(([k, v]) => k === 'song_len' && v === '0 16') && S.song.sr[0].len === 16, 'two steps, the second tapped: ' + JSON.stringify(w));
+    waiting.push(0); answer();
+    regions([[1, 0, 48, 0, 1, [0, N, N, N, N, N, N, N]]]); rev++; digest(48); settle(); take();
+    stepDown(0); stepDown(2); stepUp(2); stepUp(0);
+    w = flush();
+    assert(!w.some(([k]) => k === 'song_len') && S.song.sr[0].len === 48, 'three steps, the last tapped: nothing changes ' + JSON.stringify(w));
+    stepDown(0); stepDown(1); stepUp(1); stepUp(0);
+    w = flush();
+    assert(w.some(([k, v]) => k === 'song_len' && v === '0 32'), 'three steps, the second tapped: two ' + JSON.stringify(w));
+    waiting.push(0); answer();
+    regions(S4L); rev++; digest(112); settle(); take();
+});
+
 step('⭐ after a resize cut the region short of the held step, the pads show the step\'s own place', () => {
     take();
     stepDown(1);                                   /* bar 2 of S1 */

@@ -984,16 +984,20 @@ function edited() {
     forceRedraw();
 }
 
-/* Hold a region's step + tap step k: the region ends where k ends. A step
+/* Hold a region's step + tap step k: the region ends where k ends — but a
+ * region two steps long, its second step tapped, ends after its first. A step
  * before its start does nothing; the next region's start (or the song's end)
  * stops it, and says so. */
 function resize(k) {
     const h = S.songHeld, m = S.song, i = heldRegion(h);
     h.used = true;
     if (i < 0) { makeEmpty(h, k); return; }
-    const w = m.sr[i], b = stepSpan(k)[1];
+    const w = m.sr[i], [a, b] = stepSpan(k);
     if (b <= w.start) return;
-    let len = Math.max(4, b - w.start);                 /* a beat at least */
+    /* a region two steps long, its second step tapped: down to its first
+     * step alone (Josh, 2026-12-03) — else no tap could make it one step */
+    const two = b === w.start + w.len && a > w.start && a - S.songZoom <= w.start;
+    let len = Math.max(4, (two ? a : b) - w.start);    /* a beat at least */
     const next = m.sr[i + 1];
     const room = Math.min(next ? next.start - w.start : Infinity, SONG_MAX_STEPS - w.start);
     const cut = len > room;
