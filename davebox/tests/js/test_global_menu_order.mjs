@@ -64,6 +64,21 @@ fonts.setKitTextTrace((t) => text.push(t));
 try { dlg.drawGlobalMenu(); } finally { fonts.setKitTextTrace(null); }
 if (text.indexOf('PROJECT SETTINGS') < 0) { console.error('  FAIL — the header is not PROJECT SETTINGS: ' + JSON.stringify(text.slice(0, 4))); failed = 1; }
 else console.log('  ok   — the screen is called PROJECT SETTINGS');
+/* The row marks (Josh, 2026-12-03), as drawn: "..." on a row that asks, a
+ * chevron on one that opens, neither on one that acts. */
+const movy = await import('../../ui/ui_movy.mjs');
+let drawn = null;
+movy.setKitHudSink((k, p) => { if (k === 'KitList') drawn = p.rows; });
+try { dlg.drawGlobalMenu(); } finally { movy.setKitHudSink(null); }
+const valueOf = (l) => { const r = (drawn || []).find((x) => x && x.label === l); return r ? r.value : undefined; };
+const OPENS = ['Projects', 'Load state', 'Host Settings', 'Move Settings', 'Open Your Dave Box'];
+const ASKS = ['Save as Template...', 'Save state...', 'Clear Sess...', 'Export to Ableton...', 'Purge samples...', 'Suspend session...', 'Quit...'];
+const badOpen = OPENS.filter((l) => valueOf(l) !== '>');
+const badAsk = ASKS.filter((l) => valueOf(l) === '>');
+if (!drawn || badOpen.length || badAsk.length) {
+    console.error('  FAIL — the row marks: no chevron on ' + JSON.stringify(badOpen) + ', a chevron on ' + JSON.stringify(badAsk));
+    failed = 1;
+} else console.log('  ok   — the rows that open show a chevron; the rows that ask end in ... and show none');
 process.exit(failed);
 }
 main();

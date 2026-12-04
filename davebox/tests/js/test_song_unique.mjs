@@ -66,7 +66,11 @@ step('⭐⭐ a linked region\'s menu: Edit region clip, Split here, Insert..., M
     stepDown(1); tick(HOLD);
     assert(headerText() === 'S1  BARS 1-2  LINKED', 'header ' + headerText());
     assert(labels() === 'Edit region clip,Split here,Insert...,Merge next,Delete,Make unique,Color=Default', 'rows ' + labels());
-    assert(list().sel === 0, 'Edit region clip is not the first row');
+    const L = list();          /* (one read: each draws a frame, which ticks) */
+    assert(L.sel === 0, 'Edit region clip is not the first row');
+    /* the row marks: Edit region clip opens the editor (a chevron); no other row does */
+    assert(L.rows.map((r) => !!r.chevron).join() === 'true,false,false,false,false,false,false',
+           'chevrons ' + JSON.stringify(L.rows));
     assert(hints() === JSON.stringify([['STEP', 'LENGTH']]), 'hints ' + hints());
     stepUp(1);
     assert(!keys().length, 'the menu wrote');
