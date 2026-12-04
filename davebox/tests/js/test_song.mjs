@@ -165,6 +165,18 @@ step('⭐⭐ a link to an empty clip is an outline, and the held region says EMP
     assert(o.right === 'S1 1 EMPTY' && header() === 'SONG T1 | S1 1 EMPTY', 'one of three empty: ' + header());
     S.clipNonEmpty[1][0] = false; S.clipNonEmpty[2][0] = false; tick(2);
     assert(overview().right === 'S1 EMPTY', 'all empty: ' + overview().right);
+    /* ...and once the hold is the menu, its header says it in LINKED's place */
+    S.clipNonEmpty[1][0] = true; S.clipNonEmpty[2][0] = true;
+    const f = S.clockFollowTicks; S.clockFollowTicks = true;
+    const t0 = S.clockMs;
+    while (S.clockMs - t0 < 1200) tick(1);
+    S.clockFollowTicks = f;
+    const mh = frame().filter((x) => x.fam === 'KitHeader').pop();
+    assert(mh && /^S1  BARS? [0-9-]+  1 EMPTY$/.test(mh.d.text), 'the menu header: ' + (mh && mh.d.text));
+    S.clipNonEmpty[0][0] = true; tick(2);
+    const mh2 = frame().filter((x) => x.fam === 'KitHeader').pop();
+    assert(mh2 && / {2}LINKED$/.test(mh2.d.text), 'a live link: LINKED again: ' + (mh2 && mh2.d.text));
+    S.clipNonEmpty[0][0] = false;
     stepUp(0); tick(2);
     for (let t = 0; t < 3; t++) S.clipNonEmpty[t][0] = true;
     tick(2);

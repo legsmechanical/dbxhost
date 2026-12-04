@@ -974,7 +974,9 @@ const regionLabel = (w, i) => songRegionName(w, i) || 'REGION';
 
 function drawRegionMenu(i, sel) {
     const w = S.song.sr[i], rows = regionRows(i);
-    const kind = isUnique(w) ? 'UNIQUE' : 'LINKED';
+    /* a link to an empty clip says so here too, in LINKED's place (only a
+     * linked region has one, and the header has no room for both) */
+    const kind = emptyTag(w).trim() || (isUnique(w) ? 'UNIQUE' : 'LINKED');
     drawKitHeader(regionLabel(w, i) + '  ' + spanText(w.start, srEnd(w)) + '  ' + kind, false);
     const h = S.songHeld, edit = !!(h && h.menu && h.menu.edit);
     /* four rows clear the hint row (a fifth would draw over it): the window
