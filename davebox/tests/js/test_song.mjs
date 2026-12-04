@@ -152,6 +152,25 @@ step('⭐ the step LEDs: a region starts bright, continues dim (linked green, un
     rig.dsp.song_pos = '0 0 0'; tick(8);
 });
 
+step('⭐⭐ a link to an empty clip is an outline, and the held region says EMPTY where the place is', () => {
+    S.clipNonEmpty[0][0] = false; tick(2);
+    let o = overview();
+    const e = o.lanes[0][0];
+    assert(e.kind === 'empty' && o.lanes[1][0].kind === 'linked', JSON.stringify(o.lanes[0][0]));
+    const y = 19;
+    assert(pix(e.x + 4, y) === 1 && pix(e.x + 4, y + 1) === 0 && pix(e.x + 4, y + 3) === 1, 'an outline, hollow inside');
+    assert(o.right === 'BAR 1/7', 'not held: the place ' + o.right);
+    stepDown(0); tick(2);
+    o = overview();
+    assert(o.right === 'S1 1 EMPTY' && header() === 'SONG T1 | S1 1 EMPTY', 'one of three empty: ' + header());
+    S.clipNonEmpty[1][0] = false; S.clipNonEmpty[2][0] = false; tick(2);
+    assert(overview().right === 'S1 EMPTY', 'all empty: ' + overview().right);
+    stepUp(0); tick(2);
+    for (let t = 0; t < 3; t++) S.clipNonEmpty[t][0] = true;
+    tick(2);
+    assert(overview().lanes[0][0].kind === 'linked' && overview().right === 'BAR 1/7', 'back to a live link');
+});
+
 step('⭐⭐ Shift + < > zooms on the fixed ladder (1/4 .. 8 bars) keeping the place; < > page', () => {
     cc(SHIFT, 127);
     tap(RIGHT); assert(S.songZoom === 8, 'zoom in ' + S.songZoom);

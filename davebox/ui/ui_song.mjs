@@ -794,11 +794,15 @@ const SONG_LOOP_Y = 63;               /* the loop line, under the step ticks (59
 function drawOverview(held) {
     const m = S.song;
     shadow.fill(0);
-    drawKitHeaderParamPages(songTitle('SONG T' + (S.activeTrack + 1)), headerRight(), true);
+    /* held: a region linked to empty clips says so where the place is (a
+     * region's strip is often too narrow for it) */
+    const tag = held >= 0 && m.sr[held] ? emptyTag(m.sr[held]) : '';
+    const right = tag ? songRegionName(m.sr[held], held) + tag : headerRight();
+    drawKitHeaderParamPages(songTitle('SONG T' + (S.activeTrack + 1)), right, true);
     const p0 = songStepPos(0), p1 = songStepPos(16), span = p1 - p0;
     const top = SONG_LANE_Y, rowH = SONG_LANE_H, bot = top + 8 * rowH - 1;
     const bx = (p) => Math.floor((p - p0) * SW / span);
-    const hud = { regions: [], lanes: [[], [], [], [], [], [], [], []], page: { start: p0, end: p1 }, playhead: -1, right: headerRight(),
+    const hud = { regions: [], lanes: [[], [], [], [], [], [], [], []], page: { start: p0, end: p1 }, playhead: -1, right,
                   track: S.activeTrack, loop: null };
     /* an outline, open on a side that runs on past the page */
     const frameBox = (x, y, w, h, openL, openR) => {
@@ -824,6 +828,12 @@ function drawOverview(held) {
             if (unique || w.slot[t] < 0) {
                 dither(x, y, wd, rowH - 1); frameBox(x, y, wd, rowH - 1, openL, openR);
                 hud.lanes[t].push({ kind: 'unique', x, w: wd, notches: [] });
+                continue;
+            }
+            if (!trackClipHasContent(t, w.slot[t])) {
+                /* a link to an empty clip: an outline, so it does not read as one that plays */
+                frameBox(x, y, wd, rowH - 1, openL, openR);
+                hud.lanes[t].push({ kind: 'empty', x, w: wd, slot: w.slot[t], notches: [] });
                 continue;
             }
             rect(x, y, wd, rowH - 1, 1);
@@ -869,6 +879,19 @@ function drawOverview(held) {
         hud.playhead = ph;
     }
     kitHudTap('SongOverview', hud);
+}
+
+/* What of a held region is linked to empty clips: EMPTY when all of it,
+ * else how many of its tracks. A unique region's clips are its own. */
+function emptyTag(w) {
+    if (w.flags & (SR_UNIQUE | SR_BAKED)) return '';
+    let n = 0, k = 0;
+    for (let t = 0; t < 8; t++) {
+        if (!((w.tracks >> t) & 1) || w.slot[t] < 0) continue;
+        k++; if (!trackClipHasContent(t, w.slot[t])) n++;
+    }
+    if (!n) return '';
+    return n === k ? ' EMPTY' : ' ' + n + ' EMPTY';
 }
 
 /* A held step after clips were tapped: what went in, and the region's length. */

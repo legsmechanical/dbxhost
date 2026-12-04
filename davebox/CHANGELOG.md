@@ -16,7 +16,8 @@ the section into a versioned heading at release time.
   the whole song, every track; the steps are the timeline, zoomed from a quarter note to 8 bars a
   step, and the pads keep playing the selected track. Hold a step and tap Session clips (or a
   scene's side button) to make a region there; a region links its clips, so editing a clip in
-  Session changes the song too. Hold an empty step and tap a later one for an empty unique region
+  Session changes the song too (a link to an empty clip is drawn as an outline, and a held region
+  with one says EMPTY in the header). Hold an empty step and tap a later one for an empty unique region
   to fill; Edit region clip there gives the track an empty clip as long as the region. While you
   hold a region's step the pads show what is in it: tap a linked region's blinking clip, or a unique
   region's blinking pad on the top row, to take that track out (a unique region's track, or a region's last one, asks first: tap the same pad again). On a unique region's step, [Note/Session] shows the Session clips to copy in: a tap copies a clip, a side button a row, and replacing a track's clip there takes a second tap (the screen says so). Play from the song start, the loop start or a held step, and loop
