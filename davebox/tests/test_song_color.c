@@ -87,12 +87,15 @@ int main(void) {
         HX_ASSERT(strstr(out, want), "song_sr's second region with its color");
     }
 
-    /* ---- Split: both halves keep it (the second, unique, too) ---- */
+    /* ---- Split: both halves keep it (a linked region's halves both linked) ---- */
     hx_set_param(h, "song_split", "32");
     wait_jobs(h);
     expect_color(I, 0, 17, "split: first half");
     expect_color(I, 32, 17, "split: second half");
-    HX_ASSERT(!is_unique(I, 0) && is_unique(I, 32), "split: the halves' kinds");
+    HX_ASSERT(!is_unique(I, 0) && !is_unique(I, 32), "split: the halves' kinds");
+    hx_set_param(h, "song_unique", "32");             /* (the second half unique, for what follows) */
+    wait_jobs(h);
+    expect_color(I, 32, 17, "made unique: the second half keeps its chosen color");
 
     /* ---- Insert across a region: both halves ---- */
     hx_set_param(h, "song_ins", "-1 16 16");

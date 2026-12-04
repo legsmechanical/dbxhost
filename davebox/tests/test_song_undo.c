@@ -144,13 +144,13 @@ int main(void) {
     HX_ASSERT(edit("song_undo", "") == SONG_JOB_NOUNDO && S->sr_n == 0, "Clear Song: nothing to undo");
     for (int t = 0; t < SONG_TRACKS; t++) HX_ASSERT(S->ukeep[t] == 0, "Clear Song keeps no rows");
 
-    /* ---- Split here (its second half a unique copy) and Combine: each one step ---- */
+    /* ---- Split here (a linked region: two linked halves; a unique one: a copy) and Combine: each one step ---- */
     hx_set_param(H, "song_link", "0 1 0");
     hx_set_param(H, "song_link", "0 2 0");
     hx_set_param(H, "song_link_done", "");
     wait_jobs();
     HX_ASSERT(edit("song_len", "0 32") == SONG_JOB_OK && S->sr_n == 1, "a 2-bar linked region");
-    HX_ASSERT(edit("song_split", "16") == SONG_JOB_OK && S->sr_n == 2 && (S->sr[1].flags & SONG_SR_UNIQUE), "split: two regions");
+    HX_ASSERT(edit("song_split", "16") == SONG_JOB_OK && S->sr_n == 2 && !(S->sr[1].flags & SONG_SR_UNIQUE), "split: two linked regions");
     HX_ASSERT(edit("song_undo", "") == SONG_JOB_OK && S->sr_n == 1 && S->sr[0].len == 32 && !(S->sr[0].flags & SONG_SR_UNIQUE),
               "Undo: one linked region again");
     HX_ASSERT(edit("song_redo", "") == SONG_JOB_OK && S->sr_n == 2, "Redo: split again");
@@ -169,6 +169,10 @@ int main(void) {
         for (int i = 0; i < song_on_n; i++) n60 += song_ons[i].note == 60;
         HX_ASSERT(n60 >= 6 && song_hung() == 0, "the combined region plays after Redo");
     }
+    HX_ASSERT(edit("song_split", "16") == SONG_JOB_OK && S->sr_n == 2 && (S->sr[1].flags & SONG_SR_UNIQUE),
+              "a unique region split: its second half a copy");
+    HX_ASSERT(edit("song_undo", "") == SONG_JOB_OK && S->sr_n == 1 && S->sr[0].len == 32 && (S->sr[0].flags & SONG_SR_UNIQUE),
+              "Undo: the one unique region again");
 
     /* ---- the edge cases: each pins one rule of the engine's ---- */
     hx_set_param(H, "song_clear", "");

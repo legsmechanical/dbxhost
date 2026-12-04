@@ -233,7 +233,10 @@ int main(void) {
             {
                 const song_rg_t *r = NULL;
                 for (int i = 0; i < s->rg_n[4]; i++) if (s->rg[4][i].start == (run == 1 ? 0u : 40u)) r = &s->rg[4][i];
-                HX_ASSERT(r && !SONG_RG_LINKED(r), "the Audio track is not on its copy");
+                /* (a linked region's split keeps both halves linked, Josh
+                 * 2026-12-03: no copy, so nothing to swap — the sample still
+                 * plays on frame for frame) */
+                HX_ASSERT(r && (run == 1 ? !SONG_RG_LINKED(r) : SONG_RG_LINKED(r)), run == 1 ? "the Audio track is not on its copy" : "a linked split made a copy");
             }
             for (int b = 0; b < 2000; b++)
                 for (int f = 0; f < 128; f++)

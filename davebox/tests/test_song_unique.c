@@ -378,7 +378,9 @@ int main(void) {
         hx_set_param(h, "song_len", "0 48");
         link1(h, 48, 7, 2);
         take(h, 48, g_a, &g_an, -1, NULL, NULL);
-        hx_set_param(h, "song_split", "20");            /* linked first half, unique second */
+        hx_set_param(h, "song_split", "20");            /* two linked halves */
+        wait_jobs(h);
+        hx_set_param(h, "song_unique", "20");           /* the second half unique */
         wait_jobs(h);
         hx_set_param(h, "song_unique", "0");            /* the first half unique too */
         wait_jobs(h);
@@ -404,20 +406,20 @@ int main(void) {
         take(h, 48, g_b, &g_bn, -1, NULL, NULL);
         same("split halves and a diverged row, loaded");
     }
-    /* a linked region: first half linked, second unique */
+    /* a linked region: both halves linked (Josh, 2026-12-03), the second
+     * entered where it was in the clip; no copy, no row */
     hx_set_param(h, "song_clear", "");
     hx_set_param(h, "song_link_row", "0 0"); hx_set_param(h, "song_link_done", "");
     hx_set_param(h, "song_len", "0 48");
     link1(h, 48, 7, 2);
     take(h, 48, g_a, &g_an, -1, NULL, NULL);
-    hx_set_param(h, "song_split", "12");                 /* inside the clip's second pass: Iter 1:2 counts from the region's start */
+    hx_set_param(h, "song_split", "12");                 /* inside the clip's second pass */
     wait_jobs(h);
     expect_sr(I, 0, 12, 0, "first half stays linked");
-    expect_sr(I, 12, 36, 1, "second half unique");
-    HX_ASSERT(SONG_RG_LINKED(ent(I, 1, 0)) && !SONG_RG_LINKED(ent(I, 1, 12)) && ent(I, 1, 12)->off == 0
-              && I->tracks[1].clips[CLIP_HID0 + ent(I, 1, 12)->row].length == 36,
-              "the second half is not a copy of its own span");
-    HX_ASSERT(!held(I) && song_track_rows(s, 1) == (1ull << ent(I, 1, 12)->row), "the stage's row was not let go");
+    expect_sr(I, 12, 36, 0, "second half linked");
+    HX_ASSERT(SONG_RG_LINKED(ent(I, 1, 0)) && SONG_RG_LINKED(ent(I, 1, 12)) && ent(I, 1, 12)->off == ent(I, 1, 0)->off + 12
+              && SONG_RG_SLOT(ent(I, 1, 12)) == SONG_RG_SLOT(ent(I, 1, 0)), "the second half does not link the same slot, its phase carried on");
+    HX_ASSERT(!held(I) && song_track_rows(s, 1) == 0, "a linked split took a row");
     take(h, 48, g_b, &g_bn, -1, NULL, NULL);
     same("a linked region split");
 
@@ -893,9 +895,12 @@ int main(void) {
     hx_set_param(h, "song_len", "0 32");
     link1(h, 32, 7, 2);
     take(h, 32, g_a, &g_an, -1, NULL, NULL);
-    hx_set_param(h, "song_split", "4");                  /* a beat: half a step of the clip */
+    hx_set_param(h, "song_split", "4");                  /* a beat: half a step of the clip (two linked halves) */
     wait_jobs(h);
     HX_ASSERT(s->job_err == SONG_JOB_OK, "the coarse split");
+    hx_set_param(h, "song_unique", "4");                 /* the second half a copy, entered there */
+    wait_jobs(h);
+    HX_ASSERT(s->job_err == SONG_JOB_OK, "the coarse second half made unique");
     expect_sr(I, 4, 28, 1, "the coarse second half");
     HX_ASSERT(ent(I, 4, 4)->off == 0 && ent(I, 2, 4)->off == 0, "a coarse half does not start at its copy's top");
     take(h, 32, g_b, &g_bn, -1, NULL, NULL);

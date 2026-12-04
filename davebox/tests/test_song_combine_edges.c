@@ -228,7 +228,9 @@ int main(void) {
         const int id = pa_target_lookup(I, "cc:21");
         HX_ASSERT(id >= 0 && !((I->pa_knob_valid >> id) & 1u), "setup: no resting value recorded");
         region_at(h, 4, 20, 1, 0);
-        hx_set_param(h, "song_split", "8");               /* its second half unique, entered 4 steps in */
+        hx_set_param(h, "song_split", "8");               /* (both halves linked) */
+        wait_jobs(h);
+        hx_set_param(h, "song_unique", "8");              /* its second half unique, entered 4 steps in */
         wait_jobs(h);
         keyf(h, "song_link", "%d %d %d", 4, 1, 1);        /* the first half: slot 1, no lane (gives back slot 0's at its launch) */
         hx_set_param(h, "song_link_done", "");

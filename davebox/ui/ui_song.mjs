@@ -28,7 +28,7 @@
  *
  * Editing a region: hold a step inside it past the tap/hold threshold (Track
  * View's, STEP_HOLD_MS) with nothing else pressed and its menu comes up (jog
- * to choose, click to do it): Split here (the second half unique), Insert...
+ * to choose, click to do it): Split here (a linked region's halves both linked), Insert...
  * opens a length on the jog in steps of the zoom, Merge previous / Merge
  * next (stopped only: the region and its neighbor, with any gap between,
  * made one unique region, its play effects still live), Delete removes it,
@@ -1130,8 +1130,10 @@ function doInsert(g) {
 }
 
 /* Split here: the region in two at the held step (on the beat — a step is a
- * beat at the finest zoom); the first half stays as it was, the second is
- * unique. At the region's start or end there is nothing to split. */
+ * beat at the finest zoom); the first half stays as it was. A linked
+ * region's second half stays linked to the same clips (Josh, 2026-12-03, as
+ * Insert keeps links); a unique region's is unique. At the region's start or
+ * end there is nothing to split. */
 function doSplit(i, pos) {
     const m = S.song, w = m.sr[i], cut = pos - pos % 4;
     if (cut <= w.start || cut >= srEnd(w)) { showActionPopup('CAN NOT SPLIT', 'AT THE START'); return; }
@@ -1139,8 +1141,9 @@ function doSplit(i, pos) {
     songEdit('CAN NOT SPLIT', 'song_split', String(cut));
     const end = srEnd(w);
     w.len = cut - w.start;
-    m.sr.splice(i + 1, 0, { id: -1, start: cut, len: end - cut, flags: SR_UNIQUE,
-                            tracks: w.tracks, slot: new Array(8).fill(-1), color: w.color | 0 });
+    const linked = !isUnique(w);
+    m.sr.splice(i + 1, 0, { id: -1, start: cut, len: end - cut, flags: linked ? w.flags : SR_UNIQUE,
+                            tracks: w.tracks, slot: linked ? w.slot.slice() : new Array(8).fill(-1), color: w.color | 0 });
     showActionPopup('SPLIT', posText(cut));
 }
 /* Make unique: every track of the linked region a copy of its own. Only

@@ -184,11 +184,15 @@ step('⭐⭐ a unique region\'s menu: no Make unique (05c), the jog stops at Col
     reset();
 });
 
-step('⭐⭐ Split here: song_split at the held step; the second half unique in the mirror', () => {
+step('⭐⭐ Split here: song_split at the held step; a linked region\'s halves both linked in the mirror, a unique one\'s both unique', () => {
     stepDown(1); tickHold(); click(); stepUp(1);    /* bar 2 */
     assert(JSON.stringify(keys()) === JSON.stringify(['song_split=16']), 'keys');
-    assert(srText() === '0+16 16+16u 64+32', 'mirror ' + srText());
+    assert(srText() === '0+16 16+16 64+32', 'mirror ' + srText());
+    assert(JSON.stringify(S.song.sr[1].slot) === JSON.stringify(S.song.sr[0].slot), 'the second half does not link the same clips: ' + JSON.stringify(S.song.sr[1].slot));
     assert(popup() === 'SPLIT|BAR 2', popup());
+    reset([[1, 0, 32, 1, 7, [N, N, N, N, N, N, N, N]], [2, 64, 32, 0, 3, [1, 1, N, N, N, N, N, N]]]);
+    stepDown(1); tickHold(); click(); stepUp(1);
+    assert(srText() === '0+16u 16+16u 64+32', 'a unique region split: ' + srText());
     reset();
 });
 

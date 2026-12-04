@@ -3564,9 +3564,16 @@ static void song_uq_make(seq8_instance_t *inst, uint32_t pos) {
     if (h < 0) { song_refuse(s, SONG_JOB_NOROW); return; }
     for (int t = 0; t < SONG_TRACKS; t++) {
         if (!((w.tracks >> t) & 1u)) continue;
-        const song_rg_t *r = &s->rg[t][song_rg_of(s, t, w.id)];
+        const int i = song_rg_of(s, t, w.id);
+        const song_rg_t *r = &s->rg[t][i];
         p[n] = song_uq_p(t, SONG_RG_SLOT(r), w.start, w.len, r->off, 1, h, 0, SONG_UQR_MAIN);
-        p[n++].foff = r->off;
+        /* its entry: where the clip was launched — a link carried straight
+         * on from the one before it (a split's or an insert's second half)
+         * was entered where that chain began (an Audio clip's sample runs
+         * from there) */
+        int c = i;
+        while (song_link_cont(inst, t, c)) c--;
+        p[n++].foff = s->rg[t][c].off;
     }
     {
         const int e = song_uq_room(inst, p, n);
@@ -3578,9 +3585,54 @@ static void song_uq_make(seq8_instance_t *inst, uint32_t pos) {
     song_uq_queue(inst, p, n);
 }
 
+/* A linked region split at `cut` (Josh, 2026-12-03: Split here keeps links,
+ * as Insert does): both halves link the same slots, the second carrying on
+ * with the phase it had (each entry's offset), a region of its own with the
+ * first's color. 0: not every track of it is a link (the caller's split
+ * makes copies instead); otherwise answered, done or refused. */
+static int song_link_split(seq8_instance_t *inst, int k, uint32_t cut) {
+    song_t *s = &inst->song;
+    const song_sr_t w = s->sr[k];
+    for (int t = 0; t < SONG_TRACKS; t++) {
+        if (!((w.tracks >> t) & 1u)) continue;
+        const int i = song_rg_of(s, t, w.id);
+        if (i < 0 || !SONG_RG_LINKED(&s->rg[t][i])) return 0;
+    }
+    if (s->sr_n >= SONG_SR_MAX) { song_refuse(s, SONG_JOB_FULL); return 1; }
+    for (int t = 0; t < SONG_TRACKS; t++)
+        if (((w.tracks >> t) & 1u) && s->rg_n[t] >= SONG_ROWS) { song_refuse(s, SONG_JOB_FULL); return 1; }
+    song_sr_t add = w;
+    add.id = song_sr_new_id(s);
+    add.start = cut;
+    add.len = w.start + w.len - cut;
+    s->sr[k].len = cut - w.start;
+    /* playing past the cut: a track on this region's link plays on into the
+     * second half (the same slot, its phase where it is) — no relaunch */
+    uint8_t on = 0;
+    if (s->run == SONG_RUNNING && song_pos(inst) >= cut)
+        for (int t = 0; t < SONG_TRACKS; t++) {
+            if (!((w.tracks >> t) & 1u) || s->cur[t] == SONG_RG_NONE) continue;
+            const song_rg_t *r = &s->rg[t][song_rg_of(s, t, w.id)];
+            if (s->cur_lnk[t] && s->cur_lnk[t] == r->lnk && s->cur_start[t] == r->start) on |= (uint8_t)(1u << t);
+        }
+    for (int t = 0; t < SONG_TRACKS; t++) {
+        if (!((w.tracks >> t) & 1u)) continue;
+        const int i = song_rg_of(s, t, w.id);
+        if (s->rg[t][i].start < cut && song_rg_end(&s->rg[t][i]) > cut) (void)song_split_at(inst, t, i, cut);
+        if ((on >> t) & 1u) s->cur_start[t] = cut;
+        for (int j = 0; j < s->rg_n[t]; j++)    /* the second halves join it */
+            if (s->rg[t][j].id == w.id && s->rg[t][j].start >= cut) s->rg[t][j].id = add.id;
+    }
+    song_sr_put(s, &add);
+    song_recur(inst);
+    song_changed(inst);
+    song_answer(s);
+    return 1;
+}
+
 /* Split the region at `pos` there (on the beat: rounded down to one): the
- * first half stays as it was (a linked one stays linked), the second is
- * unique. Every copy is written out to its own part's span, as it played
+ * first half stays as it was. A linked region's second half stays linked
+ * (song_link_split); a unique region's is unique. Every copy is written out to its own part's span, as it played
  * there — a linked track's whole region first (its Iter counts from the
  * region's start), then its second half from that — so either half made
  * longer later repeats only what it held. */
@@ -3594,6 +3646,7 @@ static void song_uq_split(seq8_instance_t *inst, uint32_t pos) {
     const uint32_t cut = pos - pos % 4u, end = w.start + w.len, d = cut - w.start;
     if (cut <= w.start || cut >= end) { song_answer(s); return; }
     if (s->uq.op) { song_refuse(s, SONG_JOB_QUEUE); return; }
+    if (!(w.flags & SONG_SR_UNIQUE) && song_link_split(inst, k, cut)) return;
     if (song_uq_full(s, 1, 1)) { song_refuse(s, SONG_JOB_UFULL); return; }
     if (s->sr_n >= SONG_SR_MAX) { song_refuse(s, SONG_JOB_FULL); return; }
     for (int t = 0; t < SONG_TRACKS; t++)
@@ -4519,8 +4572,9 @@ static int song_set_param_in(seq8_instance_t *inst, const char *key, const char 
         return 1;
     }
     if (!strcmp(key, "song_split")) {
-        /* "pos": the region over step pos split there (on the beat); its
-         * second half unique. At its start or end: nothing (answered) */
+        /* "pos": the region over step pos split there (on the beat); a
+         * linked region's second half linked, a unique one's unique. At its
+         * start or end: nothing (answered) */
         song_nums(val, a, 1);
         if (a[0] < 0) { song_answer(s); return 1; }
         song_uq_split(inst, (uint32_t)a[0]);

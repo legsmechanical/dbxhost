@@ -21,6 +21,7 @@
 #include "song_test_util.h"
 #include <sys/stat.h>
 #include <unistd.h>
+#include <stdlib.h>
 
 enum { M_PITCH, M_VINTAGE, M_WARP, M_REMIX, M_FREE, M_N };
 static const char *const MNAME[M_N] = { "Loop (Pitch)", "Vintage", "Warp", "REMIX", "Free" };
@@ -57,6 +58,17 @@ static void wait_jobs(hx_t *h) {
         usleep(200);                                   /* (a copy's sample loads on its own thread) */
     }
     HX_ASSERT(!I->song.ur.busy && I->song.job_head == I->song.job_tail, "the jobs never finished");
+}
+/* Split here as it was before Josh's 2026-12-03 ruling (a linked region's
+ * halves are now both links): the split, then its second half made a copy
+ * if it came out linked — what these copies' tests are about. */
+static void split_u(hx_t *h, const char *at) {
+    seq8_instance_t *I = (seq8_instance_t *)h->inst;
+    hx_set_param(h, "song_split", at);
+    wait_jobs(h);
+    const uint32_t c = (uint32_t)atoi(at) - (uint32_t)atoi(at) % 4u;
+    for (int k = 0; k < I->song.sr_n; k++)
+        if (I->song.sr[k].start == c && !(I->song.sr[k].flags & SONG_SR_UNIQUE)) { hx_set_param(h, "song_unique", at); wait_jobs(h); break; }
 }
 static void key(hx_t *h, const char *k, const char *fmt, int a, int b, int c) {
     char v[64];
@@ -232,7 +244,7 @@ int main(void) {
         key(h, "song_link", "%d %d %d", 0, 4, 0); hx_set_param(h, "song_link_done", "");
         hx_set_param(h, "song_len", "0 40");
         take(h, F, NB, -1, NULL, NULL, NULL);
-        hx_set_param(h, "song_split", "16");
+        split_u(h, "16");
         wait_jobs(h);
         take(h, G, NB, -1, NULL, NULL, NULL);
         for (int x = 0; x < NB * 128; x++)
@@ -292,7 +304,7 @@ int main(void) {
         key(h, "song_link", "%d %d %d", 0, 4, 0); hx_set_param(h, "song_link_done", "");
         hx_set_param(h, "song_len", "0 40");                     /* the clip (and the sample) end at 32 */
         take(h, F, NB, -1, NULL, NULL, NULL);
-        hx_set_param(h, "song_split", "16");                     /* [16,40): 16 steps to the end, 8 from Start */
+        split_u(h, "16");                     /* [16,40): 16 steps to the end, 8 from Start */
         wait_jobs(h);
         const song_rg_t *rb = rg_at(I, 16);
         HX_ASSERT(rb && !SONG_RG_LINKED(rb), "setup: a Free copy across the sample's end");
@@ -371,7 +383,7 @@ int main(void) {
             hx_set_param(h, "song_len", "0 32");
             hx_set_param(h, "song_unique", "0");
             wait_jobs(h);
-            hx_set_param(h, "song_split", "16");
+            split_u(h, "16");
             wait_jobs(h);
             const song_rg_t *r1 = rg_at(I, 0), *r2 = rg_at(I, 16);
             HX_ASSERT(r1 && r2 && !SONG_RG_LINKED(r1) && !SONG_RG_LINKED(r2) && r1->row != r2->row, "setup: two halves");
@@ -429,7 +441,7 @@ int main(void) {
             hx_set_param(h, "song_len", "0 32");
             hx_set_param(h, "song_unique", "0");
             wait_jobs(h);
-            hx_set_param(h, "song_split", "16");
+            split_u(h, "16");
             wait_jobs(h);
             take(h, F, 2 * SPAN / 128 + 8, -1, NULL, NULL, NULL);          /* from the top, into it */
             hx_stub_feed_reset();
@@ -528,9 +540,9 @@ int main(void) {
             take(h, F, NB, -1, NULL, NULL, NULL);
             static const char *const STEP[3] = { "a split", "its first half made unique", "its second half split again" };
             for (int st = 0; st < 3; st++) {
-                if (st == 0) hx_set_param(h, "song_split", "16");
+                if (st == 0) split_u(h, "16");
                 else if (st == 1) hx_set_param(h, "song_unique", "0");
-                else hx_set_param(h, "song_split", "24");
+                else split_u(h, "24");
                 wait_jobs(h);
                 if (st == 1) {
                     const song_rg_t *r1 = rg_at(I, 0), *r2 = rg_at(I, 16);
@@ -584,7 +596,7 @@ int main(void) {
             seq8_instance_t *I = (seq8_instance_t *)h->inst;
             key(h, "song_link", "%d %d %d", 0, 4, 0); hx_set_param(h, "song_link_done", "");
             hx_set_param(h, "song_len", "0 40");                 /* the clip is 32: round once, on 8 */
-            hx_set_param(h, "song_split", "16");                 /* [16,40): 16 to the clip's end, 8 from its top */
+            split_u(h, "16");                 /* [16,40): 16 to the clip's end, 8 from its top */
             wait_jobs(h);
             const song_rg_t *r = rg_at(I, 16);
             HX_ASSERT(r && !SONG_RG_LINKED(r) && au_slot(I, 4, CLIP_HID0 + r->row)->osat[0] == 384, "setup: a copy across its source's end");
@@ -788,7 +800,7 @@ int main(void) {
             seq8_instance_t *I = (seq8_instance_t *)h->inst;
             key(h, "song_link", "%d %d %d", 0, 4, 0); hx_set_param(h, "song_link_done", "");
             hx_set_param(h, "song_len", "0 32");
-            if (run == 1) { hx_set_param(h, "song_split", "8"); wait_jobs(h); }   /* [8,32): from the bar's middle */
+            if (run == 1) { split_u(h, "8"); wait_jobs(h); }   /* [8,32): from the bar's middle */
             hx_stub_feed_reset();
             song_play_from(h, 0);
             const int at = (int)(12.3 * 5512.5 / 128);        /* step 12.3: inside the copy, mid-bar */
@@ -838,10 +850,10 @@ int main(void) {
             hx_set_param(h, "song_len", "0 48");
             const int NB = 4 * SPAN / 128;
             take(h, F, NB, -1, NULL, NULL, NULL);
-            if (op == 0) hx_set_param(h, "song_split", "24");
+            if (op == 0) split_u(h, "24");
             else if (op == 3) {                                    /* (the second part's span crosses its runs) */
-                hx_set_param(h, "song_split", "24"); wait_jobs(h);
-                hx_set_param(h, "song_split", "40");
+                split_u(h, "24"); wait_jobs(h);
+                split_u(h, "40");
             } else if (op == 1) hx_set_param(h, "song_ins", "-1 8 8");
             else {
                 key(h, "song_link", "%d %d %d", 64, 4, 0); hx_set_param(h, "song_link_done", "");
@@ -899,7 +911,7 @@ int main(void) {
             hx_t *h = rig();
             key(h, "song_link", "%d %d %d", 0, 4, 0); hx_set_param(h, "song_link_done", "");
             hx_set_param(h, "song_len", "0 32");
-            if (v) { hx_set_param(h, "song_split", "16"); wait_jobs(h); }
+            if (v) { split_u(h, "16"); wait_jobs(h); }
             take_anchor(h, v ? G : F, 32 * 5512 / 128, ab);
             hx_destroy(h);
         }
@@ -928,7 +940,7 @@ int main(void) {
             hx_set_param(h, "song_len", "0 16");
             hx_set_param(h, "song_unique", "0");
             wait_jobs(h);
-            hx_set_param(h, "song_split", "8");                   /* [8,16): forward, its pass's tick 192 on */
+            split_u(h, "8");                   /* [8,16): forward, its pass's tick 192 on */
             wait_jobs(h);
             if (v) {   /* a linked region 40 long from 16: back through its second pass to tick 192 at 56 */
                 key(h, "song_link", "%d %d %d", 16, 4, 0); hx_set_param(h, "song_link_done", "");
@@ -969,7 +981,7 @@ int main(void) {
         const uint32_t g0 = w->gen;
         take(h, F, NB, -1, NULL, NULL, NULL);                        /* (again: what one play of it anchors) */
         const uint32_t g1 = w->gen;
-        hx_set_param(h, "song_split", "40");                       /* (the clip's 32 steps: back from 32) */
+        split_u(h, "40");                       /* (the clip's 32 steps: back from 32) */
         wait_jobs(h);
         take(h, G, NB, -1, NULL, NULL, NULL);
         /* (Warp: carried, not anchored again — at its own tempo a fresh
@@ -1000,7 +1012,7 @@ int main(void) {
             hx_set_param(h, "song_len", "0 32");
             if (v) {
                 hx_set_param(h, "song_unique", "0"); wait_jobs(h);
-                hx_set_param(h, "song_split", "16"); wait_jobs(h);
+                split_u(h, "16"); wait_jobs(h);
             }
             hx_set_param(h, "bpm", "97");
             take(h, v ? G : F, NB, -1, NULL, NULL, NULL);
@@ -1059,7 +1071,7 @@ int main(void) {
             hx_t *h = rig();
             key(h, "song_link", "%d %d %d", 0, 4, 0); hx_set_param(h, "song_link_done", "");
             hx_set_param(h, "song_len", "0 48");
-            if (v) { hx_set_param(h, "song_split", "16"); wait_jobs(h); hx_set_param(h, "song_split", "32"); wait_jobs(h); }
+            if (v) { split_u(h, "16"); wait_jobs(h); split_u(h, "32"); wait_jobs(h); }
             /* (to 97 at step 7, back at step 20: Warp crosses the edge at 16 on
              * Bungee, the one at 32 bypassing again, its drift trimmed) */
             g_bpm_at = 300; g_bpm_back = 860;
@@ -1162,7 +1174,7 @@ int main(void) {
         const int NB = 32 * 5512 / 128;
         take(h, F, NB, -1, NULL, NULL, NULL);
         HX_ASSERT(F[3 * 5512] > 3 * F[11 * 5512 + 2000] / 2 || g_mode == M_REMIX || g_mode == M_FREE, "control: the Gain lane is not heard");
-        hx_set_param(h, "song_split", "12");
+        split_u(h, "12");
         wait_jobs(h);
         take(h, G, NB, -1, NULL, NULL, NULL);
         for (int x = 0; x < NB * 128; x++) {

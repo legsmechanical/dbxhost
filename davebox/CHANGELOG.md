@@ -34,7 +34,7 @@ the section into a versioned heading at release time.
   a take never runs past the region, and merging regions first lets you record across them. Make
   unique gives every track in a region its own copy, written out as it plays (you hear no
   change); it works with the transport stopped, and while it runs the screen says MAKING UNIQUE
-  and every control waits. Split here makes the second part unique. [Delete] + a step
+  and every control waits. Split here keeps a linked region's two parts linked. [Delete] + a step
   deletes a region, and asks whether to close the gap it leaves. [Copy] + a region's step, then a
   step, pastes it there ([Shift] cuts), asking whether to overwrite or extend when it would land on
   another region. Merge previous and Merge next in a region's menu join it with the region before
