@@ -255,7 +255,10 @@ static int sp_track_paramauto(sp_ctx_t *cx) {
      * sweep heard on this track while Record was OFF becomes real automation
      * in the clip it was heard in. Consumes the capture buffer. */
     if (!strcmp(sub, "pa_capture_commit")) {
-        int c = clamp_i(my_atoi(val), 0, NUM_CLIPS - 1);
+        /* as tN_capture_commit: a copy or a link only as Record takes it
+         * (song_capture_ok), never clamped onto a Session clip */
+        int c = my_atoi(val);
+        if (!song_capture_ok(inst, tidx, c)) { pa_cap_clear(inst, tidx); return 1; }
         if (pa_cap_commit(inst, tidx, c))
             seq8_ilog(inst, "SEQ8 pa capture: commit");
         return 1;

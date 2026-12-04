@@ -694,7 +694,11 @@ static int cap_take_find_off(seq8_instance_t *inst, int i, uint8_t pitch,
 static int capture_write_take(seq8_instance_t *inst, int tidx, int clip,
                               double bpm, int target_len_steps) {
     if (!inst || tidx < 0 || tidx >= NUM_TRACKS) return 0;
-    if (clip < 0 || clip >= NUM_CLIPS) return 0;
+    if (clip < 0 || clip >= CLIP_SLOTS) return 0;
+    /* a region's copy (song_capture_ok let it through: the song plays it):
+     * overdubbed only, never laid out fresh, resized or launched by hand */
+    const int hidden = clip >= NUM_CLIPS;
+    if (hidden && !inst->playing) return 0;
     seq8_track_t *tr = &inst->tracks[tidx];
     int is_drum = inst->cap_take_is_drum;
     clip_t *mcl = &tr->clips[clip];
@@ -862,7 +866,11 @@ static int capture_clears_on(const char *key, const char *val) {
 
 static int capture_commit_take(seq8_instance_t *inst, int tidx, int clip) {
     if (!inst || tidx < 0 || tidx >= NUM_TRACKS) return 0;
-    if (clip < 0 || clip >= NUM_CLIPS) return 0;
+    if (clip < 0 || clip >= CLIP_SLOTS) return 0;
+    /* a region's copy (song_capture_ok let it through: the song plays it):
+     * overdubbed only, never laid out fresh, resized or launched by hand */
+    const int hidden = clip >= NUM_CLIPS;
+    if (hidden && !inst->playing) return 0;
     seq8_track_t *tr = &inst->tracks[tidx];
     int is_drum = (tr->pad_mode == PAD_MODE_DRUM);
     static uint8_t off_used[CAP_MAX_EVENTS];   /* set_param context is single-
@@ -916,7 +924,7 @@ static int capture_commit_take(seq8_instance_t *inst, int tidx, int clip) {
                 first_abs = ev->abs_tick; have_first = 1; break;
             }
         }
-        int fresh = mcl_empty && have_first;
+        int fresh = mcl_empty && have_first && !hidden;
         uint32_t span_end = 0;
         /* A first take keeps the BEAT it was played on: its offset into the
          * transport's bar, not the clip's own playhead (frozen on a clip that

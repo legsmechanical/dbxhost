@@ -37,6 +37,10 @@ static void song_ud_check(seq8_instance_t *inst);
 static void song_fit_empty(seq8_instance_t *inst, int t, int c, uint32_t len);
 static int  song_fit_wants(const seq8_instance_t *inst, int t, int c, int session);
 static int  song_fit_ready(const seq8_instance_t *inst, int t, int c);
+/* Is the transport running (the song, or the clips)? */
+static int song_playing(const seq8_instance_t *inst) {
+    return inst->playing || inst->song.run == SONG_RUNNING;
+}
 
 /* ---- composites: an Audio track's combined region --------------------------
  *
@@ -133,25 +137,38 @@ static void follow_request_stop(seq8_instance_t *inst);
 static void transport_restart(seq8_instance_t *inst);
 static void track_launch_at(seq8_instance_t *inst, int t, int clip, uint32_t elapsed);
 
+/* A number of at most 9 digits; -1 for none, or for a longer one (all its
+ * digits read: never split in two). */
 static int song_parse_num(const char **pp) {
     int v = 0, n = 0;
     const char *p = *pp;
-    while (*p >= '0' && *p <= '9' && n < 9) { v = v * 10 + (*p++ - '0'); n++; }
+    while (*p >= '0' && *p <= '9') { if (n < 9) v = v * 10 + (*p - '0'); p++; n++; }
     *pp = p;
-    return n ? v : -1;
+    return n && n <= 9 ? v : -1;
 }
 
-/* "a b c …" → up to n numbers; -1 for each missing one. Returns how many. */
+/* "a b c …" → up to n numbers; -1 for each missing one. Returns how many.
+ * "-1" alone is -1 (every track); any other minus ("-12"), or a number too
+ * long to read, makes the whole value malformed: every field -2, which no
+ * verb takes for a position, so the edit does nothing. */
 static int song_nums(const char *p, int *out, int n) {
     int k = 0;
     for (int i = 0; i < n; i++) out[i] = -1;
     while (k < n) {
         while (*p == ' ') p++;
-        if (*p == '-' && p[1] == '1') { out[k++] = -1; p += 2; continue; }
+        if (*p == '-') {
+            if (p[1] == '1' && !(p[2] >= '0' && p[2] <= '9')) { out[k++] = -1; p += 2; continue; }
+            goto bad;
+        }
         if (*p < '0' || *p > '9') break;
-        out[k++] = song_parse_num(&p);
+        const int v = song_parse_num(&p);
+        if (v < 0) goto bad;
+        out[k++] = v;
     }
     return k;
+bad:
+    for (int i = 0; i < n; i++) out[i] = -2;
+    return 0;
 }
 
 /* ---- song-wide regions: keeping the table and the per-track store true -- */
@@ -284,6 +301,21 @@ static void song_dc_release(seq8_instance_t *inst, drum_clip_t *dc) {
     }
 }
 
+/* A clip Undo / Redo step that names clip c of track t (a region's copy)
+ * goes when that copy is let go: the row no longer belongs to the region the
+ * step was taken in, and the next region to take it must never have its copy
+ * overwritten by another region's notes (Clear Song, Flatten, any edit that
+ * frees the row). Undo then answers "none", as for any step it cannot put
+ * back. */
+static void song_clip_undo_forget(seq8_instance_t *inst, int t, int c) {
+    for (int i = 0; inst->undo_valid && i < (int)inst->undo_clip_count; i++)
+        if (inst->undo_clip_tracks[i] == t && inst->undo_clip_indices[i] == c) inst->undo_valid = 0;
+    for (int i = 0; inst->redo_valid && i < (int)inst->redo_clip_count; i++)
+        if (inst->redo_clip_tracks[i] == t && inst->redo_clip_indices[i] == c) inst->redo_valid = 0;
+    if (inst->drum_undo_valid && inst->drum_undo_track == t && inst->drum_undo_clip == c) inst->drum_undo_valid = 0;
+    if (inst->drum_redo_valid && inst->drum_redo_track == t && inst->drum_redo_clip == c) inst->drum_redo_valid = 0;
+}
+
 /* Track t's row h back to an empty clip; what played it stops. */
 static void song_row_release(seq8_instance_t *inst, int t, int h) {
     const int c = CLIP_HID0 + h;
@@ -304,6 +336,7 @@ static void song_row_release(seq8_instance_t *inst, int t, int h) {
         return;
     }
     if ((inst->song.ukeep[t] >> h) & 1u) return;   /* an undo step names it: stopped, its notes kept */
+    song_clip_undo_forget(inst, t, c);
     pa_clear_track_clip(inst, t, c);
     clip_release_request(inst, t, c);            /* a grown region's block goes back */
     if (tr->drum_clips[c]) { song_dc_release(inst, tr->drum_clips[c]); drum_lanes_init(inst, tr->drum_clips[c]); }
@@ -1188,12 +1221,16 @@ static int song_ud_apply(seq8_instance_t *inst, int redo) {
     song_ud_t *u = &s->ud[redo ? SONG_UD_REDO : SONG_UD_UNDO];
     song_ud_t *o = &s->ud[redo ? SONG_UD_UNDO : SONG_UD_REDO];
     if (!u->ok) return SONG_JOB_NOUNDO;
+    /* a Combine's or Make unique's step: putting it back (or on again) swaps
+     * regions' content, which those edits themselves never do under playback */
+    if (u->build && song_playing(inst)) return SONG_JOB_PLAYING;
     if (s->ud_pend || !song_ud_idle(inst)) return SONG_JOB_BUSY;
     if (song_ud_hash_song(s) != u->check) { song_ud_drop(inst); return SONG_JOB_UCHANGED; }
     const uint32_t back = song_ud_hash_step(u);     /* the song once the step is in */
     song_ud_take(o, s);
     o->check = back;
     o->ok = 1;
+    o->build = u->build;                   /* (its Redo rebuilds as much as its Undo) */
     song_ud_put(s, u);
     u->ok = 0;
     s->sr_fresh = 0;
@@ -1738,12 +1775,78 @@ static void song_tail_at_end(seq8_instance_t *inst, int t, uint32_t pos) {
     song_tail_out(inst, t, &tr->clips[tr->active_clip]);
 }
 
+/* ---- a take stays inside its region ------------------------------------
+ *
+ * A take (Record, a punch-in, the editor's overdub) records into the clip the
+ * track plays where it was taken: one region's copy, or a link's Session clip
+ * where that is allowed (song_rec_arm). The song moving the track anywhere
+ * else — the next region (linked or a copy), a gap, a loop wrap or a jump that
+ * lands elsewhere, song_back putting a track that was off the song back on it
+ * — ends the take there, before the new clip is launched, so not one note of
+ * it is written past its region; the take's undo step (its clip) is then
+ * exactly the take. A loop wrap or jump back onto the same region carries on
+ * (the editor's overdub loops its region). Ended so, rec_err reads
+ * SONG_JOB_TAKE_END (rec_seq moves): the UI's Record is off. */
+static int song_take_on(const seq8_track_t *tr) {
+    return tr->recording || tr->record_armed || tr->recording_pending_page;
+}
+/* Every master step the song runs, before anything moves: a take not yet
+ * seen takes the region its track is on now (at the song's start, the one it
+ * starts in). */
+static void song_rec_note(seq8_instance_t *inst) {
+    song_t *s = &inst->song;
+    for (int t = 0; t < SONG_TRACKS; t++) {
+        const uint8_t b = (uint8_t)(1u << t);
+        if (!song_take_on(&inst->tracks[t])) { s->rec_have &= (uint8_t)~b; continue; }
+        if (s->rec_have & b) continue;
+        s->rec_have |= b;
+        /* (the song starting: the region it starts the track in — a take on
+         * as the song starts is taken there) */
+        const int c = s->enter ? song_rg_at(s, t, s->from) : s->cur[t];
+        if (c < 0 || c == SONG_RG_NONE || c >= s->rg_n[t] || ((s->off >> t) & 1u)) s->rec_none |= b;
+        else { s->rec_none &= (uint8_t)~b; s->rec_rg[t] = s->rg[t][c]; }
+    }
+}
+/* The take on track t ends where it is, as Record off ends it. */
+static void song_rec_end(seq8_instance_t *inst, int t) {
+    seq8_track_t *tr = &inst->tracks[t];
+    clip_t *cl = &tr->clips[tr->active_clip];
+    if (tr->recording) {
+        finalize_pending_notes(cl, tr);
+        inst->state_dirty = 1;                   /* (the take: record-time edits defer their mark) */
+    }
+    tr->fx_pending_count = 0;
+    clip_clear_suppress(cl);
+    tr->recording              = 0;
+    tr->record_armed           = 0;
+    tr->recording_pending_page = 0;
+    tr->recording_adaptive_arm = 0;
+    inst->song.rec_have &= (uint8_t)~(1u << t);
+    inst->song.rec_err = SONG_JOB_TAKE_END;
+    inst->song.rec_seq++;
+}
+/* Track t is about to go to region i (-1 none) at pos: its take, if any, ends
+ * unless that is the region it was taken in. */
+static void song_rec_hold(seq8_instance_t *inst, int t, int i) {
+    song_t *s = &inst->song;
+    const uint8_t b = (uint8_t)(1u << t);
+    if (!song_take_on(&inst->tracks[t]) || !(s->rec_have & b)) return;
+    if ((s->rec_none & b) && (i < 0 || i >= s->rg_n[t])) return;   /* (on no region, and still on none) */
+    if (i >= 0 && i < s->rg_n[t] && !(s->rec_none & b)) {
+        const song_rg_t *r = &s->rg[t][i], *k = &s->rec_rg[t];
+        if (r->start == k->start && r->len == k->len && r->id == k->id && r->lnk == k->lnk
+            && (SONG_RG_LINKED(r) || r->row == k->row)) return;
+    }
+    song_rec_end(inst, t);
+}
+
 /* Track t to what the song holds at pos, from this tick. ring_over: the song
  * got here by itself, so what is sounding finishes its gate. */
 static void song_place_track(seq8_instance_t *inst, int t, uint32_t pos, int ring_over) {
     song_t *s = &inst->song;
     seq8_track_t *tr = &inst->tracks[t];
     const int i = song_rg_at(s, t, pos);
+    song_rec_hold(inst, t, i);
     if (tr->recording) {
         clip_clear_suppress(&tr->clips[tr->active_clip]);
         memset(tr->drum_last_rec_step, 0xFF, sizeof(tr->drum_last_rec_step));
@@ -1793,13 +1896,17 @@ static void song_place_track(seq8_instance_t *inst, int t, uint32_t pos, int rin
          * the start of the chain carrying the clip straight on into it */
         const song_rg_t *r = &s->rg[t][i];
         uint32_t el = (r->off + (pos - r->start)) * (uint32_t)TICKS_PER_STEP, e0 = r->off * (uint32_t)TICKS_PER_STEP;
-        if (!ring_over) { song_chain_pos(inst, t, i, &el, &e0); el += (pos - r->start) * (uint32_t)TICKS_PER_STEP; }
+        /* (got to inside it — a start, a loop's wrap, a jump — its passes as
+         * playing through to here would have them: only a crossing onto its
+         * start launches it fresh) */
+        const int inside = !ring_over || pos != r->start;
+        if (inside) { song_chain_pos(inst, t, i, &el, &e0); el += (pos - r->start) * (uint32_t)TICKS_PER_STEP; }
         s->cur_row[t] = SONG_RG_NONE;
         s->cur_lnk[t] = r->lnk;
         s->cur_start[t] = r->start;
         s->lnk_on |= (uint8_t)(1u << t);
         track_launch_at(inst, t, SONG_RG_SLOT(r), el);
-        if (!ring_over && el != e0) song_set_passes(tr, SONG_RG_SLOT(r), el, e0);
+        if (inside && el != e0) song_set_passes(tr, SONG_RG_SLOT(r), el, e0);
         song_at_hold(inst, t, SONG_RG_SLOT(r));
         return;
     }
@@ -1979,6 +2086,7 @@ static void song_tick(seq8_instance_t *inst) {
     song_t *s = &inst->song;
     uint32_t pos;
     if (s->run != SONG_RUNNING) return;
+    song_rec_note(inst);                                     /* (before anything moves: where each take is) */
     if (s->enter || inst->global_tick < s->last_gt) {       /* a start, or the clock went back */
         s->origin = inst->global_tick - s->from;
         s->enter = 0;
@@ -2022,6 +2130,7 @@ static void song_tick(seq8_instance_t *inst) {
                 const int i = song_rg_at(s, t, pos);
                 if ((s->off >> t) & 1u) continue;
                 if ((i < 0 ? SONG_RG_NONE : (uint8_t)i) != s->cur[t] || ((s->replace >> t) & 1u) || song_part_moved(inst, t, i, pos)) {
+                    song_rec_hold(inst, t, i);          /* (a take ends at its region's edge, however it is crossed) */
                     if (song_continues(inst, t, i)) {     /* the same clip plays on: no relaunch */
                         s->cur[t] = (uint8_t)i;
                         s->cur_start[t] = s->rg[t][i].start;
@@ -2045,7 +2154,13 @@ static void song_tick(seq8_instance_t *inst) {
     }
     s->last_gt = inst->global_tick;
     s->prev_pos = pos;
-    if (pos >= song_length(s) && !song_runs_on(inst)) { song_end(inst); return; }
+    {   /* the song's end stops it — unless a loop still lies ahead of the
+         * playhead (one past the end, or in the empty tail): the silence
+         * plays on to its end, and it turns back there */
+        uint32_t la, lb;
+        const int loop_ahead = song_lp(s, &la, &lb) && pos < lb;
+        if (pos >= song_length(s) && !song_runs_on(inst) && !loop_ahead) { song_end(inst); return; }
+    }
     song_pa_play(inst, pos);
     song_ms_fire(inst, pos);
 }
@@ -2146,6 +2261,29 @@ static int song_rec_arm(seq8_instance_t *inst, int t) {
     s->rec_err = SONG_JOB_LINKED;
     s->rec_seq++;
     return 0;
+}
+
+/* May a Capture on track t land in clip c (tN_capture_commit,
+ * tN_pa_capture_commit)? As Record there (song_rec_arm): a region's copy only
+ * while the song plays it on that track — the take overdubs the copy, its
+ * length kept; a linked region's Session clip, refused as Record is
+ * (SONG_JOB_LINKED), never written through the link; a hidden row the song
+ * is not playing on the track now, refused (SONG_JOB_COPY_IDLE). Refusals
+ * answer through rec_err / rec_seq. 1 = yes. */
+static int song_capture_ok(seq8_instance_t *inst, int t, int c) {
+    song_t *s = &inst->song;
+    if (t < 0 || t >= NUM_TRACKS || c < 0 || c >= CLIP_SLOTS) return 0;
+    if (c >= NUM_CLIPS) {
+        const int i = s->cur[t];
+        if (s->run == SONG_RUNNING && inst->playing && !((s->off >> t) & 1u) && i != SONG_RG_NONE && i < s->rg_n[t]
+            && !SONG_RG_LINKED(&s->rg[t][i]) && inst->tracks[t].active_clip == c)
+            return 1;
+        s->rec_err = SONG_JOB_COPY_IDLE;
+        s->rec_seq++;
+        return 0;
+    }
+    if (c != inst->tracks[t].active_clip) return 1;   /* (another Session clip: as any edit of it) */
+    return song_rec_arm(inst, t);
 }
 
 /* The clip a track opens for editing: that region's row. Stopped, it becomes
@@ -2536,13 +2674,15 @@ static int song_pa_has_data(const song_t *s) {
     return 0;
 }
 
-/* `"sgp":"<target>|tick:val;…~<target>|…"`. Read once and bounded: the save
- * worker runs this against a live song. */
+/* `"sga":"<target>|tick:val;…~<target>|…"`. Read once and bounded: the save
+ * worker runs this against a live song. (Saved as "sgp" before, the key a
+ * composite's part rows also use: song_sgp_find tells an older file's two
+ * apart by their text.) */
 static void song_pa_serialize(const seq8_instance_t *inst, FILE *fp) {
     const song_t *s = &inst->song;
     int first = 1;
     if (!song_pa_has_data(s)) return;
-    fputs(",\"sgp\":\"", fp);
+    fputs(",\"sga\":\"", fp);
     for (int li = 0; li < SONG_PA_LANES; li++) {
         const song_pa_lane_t *l = &s->pa[li];
         const int n = __atomic_load_n(&l->count, __ATOMIC_ACQUIRE);
@@ -2555,13 +2695,27 @@ static void song_pa_serialize(const seq8_instance_t *inst, FILE *fp) {
     fputc('"', fp);
 }
 
+/* "sgp" in a file: a composite's part rows ("n.n.…", digits and dots), or
+ * — written by a build before "sga" — the song lanes (they hold a '|'). A
+ * file may hold both under that one key. The value of the first "sgp" of
+ * that kind, or NULL. */
+static const char *song_sgp_find(const char *buf, int lanes) {
+    static const char K[] = "\"sgp\":\"";
+    for (const char *p = strstr(buf, K); p; p = strstr(p + 1, K)) {
+        const char *v = p + sizeof K - 1, *e = v;
+        int bar = 0;
+        while (*e && *e != '"') bar |= *e++ == '|';
+        if (bar == lanes) return v;
+    }
+    return NULL;
+}
 static void song_pa_parse(seq8_instance_t *inst, const char *buf) {
     song_t *s = &inst->song;
     const char *p;
     char name[PA_TARGET_LEN];
     const uint8_t dirty = inst->state_dirty;     /* a load is not an edit */
     for (int i = 0; i < SONG_PA_LANES; i++) memset(&s->pa[i], 0, sizeof s->pa[i]);
-    if (!json_str_value(buf, "sgp", &p)) return;
+    if (!json_str_value(buf, "sga", &p) && !(p = song_sgp_find(buf, 1))) return;
     while (*p && *p != '"') {
         int n = 0, target;
         while (*p && *p != '|' && *p != '"' && n < PA_TARGET_LEN - 1) name[n++] = *p++;
@@ -2855,16 +3009,15 @@ static uint8_t song_uq_sounding(const seq8_instance_t *inst, uint8_t id) {
  * note there — its pitch, due where the copy is on that tick — so its own
  * tick finds the claim and stands down instead of playing it again. `el`:
  * the copy's elapsed ticks now. A claim with no such note is dropped. */
-static __typeof__(((seq8_track_t *)0)->early_tok) song_tok_keep;
 static void song_uq_claims(seq8_instance_t *inst, int t, int oldc, int c, uint32_t el, uint8_t ntok) {
     seq8_track_t *tr = &inst->tracks[t];
     const uint32_t now = groove_master_tick(inst);
     int k = 0;
     for (int i = 0; i < ntok && i < GROOVE_TOK_MAX; i++) {
-        const uint8_t lane = song_tok_keep[i].lane;
+        const uint8_t lane = inst->song_tok_keep[i].lane;
         const clip_t *oc, *ncl;
         int q;
-        if (song_tok_keep[i].clip != oldc) continue;
+        if (inst->song_tok_keep[i].clip != oldc) continue;
         if (lane == 0xFF) {
             oc = &tr->clips[oldc]; ncl = &tr->clips[c]; q = tr->pfx.quantize;
         } else {
@@ -2873,15 +3026,15 @@ static void song_uq_claims(seq8_instance_t *inst, int t, int oldc, int c, uint32
             ncl = &dl_r(tr->drum_clips[c], lane)->clip;
             q = dl_r(tr->drum_clips[c], lane)->pfx_params.quantize;
         }
-        if (song_tok_keep[i].ni >= oc->note_count) continue;
-        const uint8_t pitch = oc->notes[song_tok_keep[i].ni].pitch;
+        if (inst->song_tok_keep[i].ni >= oc->note_count) continue;
+        const uint8_t pitch = oc->notes[inst->song_tok_keep[i].ni].pitch;
         const uint32_t tps = ncl->ticks_per_step ? ncl->ticks_per_step : TICKS_PER_STEP;
         const uint32_t L = (uint32_t)(ncl->length ? ncl->length : 1) * tps;
-        const uint32_t x = (uint32_t)ncl->loop_start * tps + (el + (song_tok_keep[i].due - now)) % L;
+        const uint32_t x = (uint32_t)ncl->loop_start * tps + (el + (inst->song_tok_keep[i].due - now)) % L;
         for (uint16_t j = 0; j < ncl->note_count; j++) {
             const note_t *n = &ncl->notes[j];
             if (!n->active || n->pitch != pitch || note_audio_reverse_cmp_tick(n, ncl, q) != x) continue;
-            tr->early_tok[k] = song_tok_keep[i];
+            tr->early_tok[k] = inst->song_tok_keep[i];
             tr->early_tok[k].ni = j;
             tr->early_tok[k].clip = (uint8_t)c;
             k++;
@@ -2994,7 +3147,7 @@ static void song_edge_go_on(seq8_instance_t *inst, int t, int i) {
     const int16_t p = nc->program, bm = nc->bank_msb, bl = nc->bank_lsb;
     const int oldc = tr->active_clip;
     const uint8_t ntok = tr->early_tok_n;
-    memcpy(song_tok_keep, tr->early_tok, sizeof song_tok_keep);
+    memcpy(inst->song_tok_keep, tr->early_tok, sizeof inst->song_tok_keep);
     /* a live copy hands nothing off: it holds what the regions played, so
      * what the track has under way — notes, ratchet hits, echoes, what an
      * arpeggiator holds — goes on as it did across the span's edge */
@@ -3098,7 +3251,7 @@ static void song_uq_relaunch(seq8_instance_t *inst, int t, int same_content) {
     const int32_t keep_now = song_clip_tick(tr);
     if (same_content) {                          /* the launch clears a table groove's early claims */
         ntok = tr->early_tok_n;
-        memcpy(song_tok_keep, tr->early_tok, sizeof song_tok_keep);
+        memcpy(inst->song_tok_keep, tr->early_tok, sizeof inst->song_tok_keep);
     }
     track_launch_at(inst, t, c, el);
     nc->program = p; nc->bank_msb = bm; nc->bank_lsb = bl;
@@ -4356,7 +4509,7 @@ static void song_link_apply(seq8_instance_t *inst, uint32_t start, uint8_t mask,
     uint32_t longest = 0, len, room;
     int k = song_sr_at(s, start), fresh, nk;
     uint8_t write = mask;
-    if (start >= SONG_MAX_STEPS) return;
+    if (start >= SONG_MAX_STEPS) { song_refuse(s, SONG_JOB_BARS); return; }
     for (int t = 0; t < SONG_TRACKS; t++)
         if ((mask >> t) & 1u) {
             const uint32_t n = song_content_steps(&inst->tracks[t], slot[t]);
@@ -4460,7 +4613,7 @@ static void song_lmv_cut(seq8_instance_t *inst, int t, int from, int to) {
     memset(s->lmv_ids[t], 0, sizeof s->lmv_ids[t]);
     s->lmv_from[t] = (uint8_t)from;
     s->lmv_to[t] = (uint8_t)to;
-    if (song_lnk_move(inst, t, from, to, NULL, s->lmv_ids[t])) s->lmv_on = 1;
+    if (song_lnk_move(inst, t, from, to, NULL, s->lmv_ids[t])) { s->lmv_on = 1; s->lmv_mask |= (uint8_t)(1u << t); }
 }
 /* The clip Undo (redo 0) or Redo (1) of that step: the same links back, or
  * on again. */
@@ -4468,7 +4621,8 @@ static void song_lmv_turn(seq8_instance_t *inst, int redo) {
     song_t *s = &inst->song;
     if (s->lmv_on != (redo ? 2 : 1)) return;
     for (int t = 0; t < SONG_TRACKS; t++)
-        if (redo) song_lnk_move(inst, t, s->lmv_from[t], s->lmv_to[t], s->lmv_ids[t], NULL);
+        if (!((s->lmv_mask >> t) & 1u)) continue;     /* (a record from an older step's cut) */
+        else if (redo) song_lnk_move(inst, t, s->lmv_from[t], s->lmv_to[t], s->lmv_ids[t], NULL);
         else      song_lnk_move(inst, t, s->lmv_to[t], s->lmv_from[t], s->lmv_ids[t], NULL);
     s->lmv_on = redo ? 1 : 2;
 }
@@ -4517,7 +4671,25 @@ static int song_ud_idle(const seq8_instance_t *inst) {
 static int song_ud_room(int err) {
     return err == SONG_JOB_FULL || err == SONG_JOB_UFULL || err == SONG_JOB_NOROW || err == SONG_JOB_ROWS;
 }
-
+/* Do the kept undo / redo tables hold rows the song itself does not use? Only
+ * then can dropping them make room: a step that holds no row of its own (the
+ * edit before it linked, resized, or made a region unique whose rows are all
+ * still in the song) took none, and stays. */
+static int song_ud_holds_room(const seq8_instance_t *inst) {
+    const song_t *s = &inst->song;
+    for (int t = 0; t < SONG_TRACKS; t++) {
+        uint64_t used = s->prows[t] | s->hold[t];
+        for (int i = 0; i < s->rg_n[t] && i < SONG_ROWS; i++)
+            if (!SONG_RG_LINKED(&s->rg[t][i])) used |= 1ull << (s->rg[t][i].row & (SONG_ROWS - 1));
+        if (s->ukeep[t] & ~used) return 1;
+    }
+    return 0;
+}
+/* While the transport runs, only what rebuilds a region's content under the
+ * playhead is refused (Josh, 2026-12-04): Combine, Make unique and Flatten,
+ * each answered SONG_JOB_PLAYING with nothing changed, and Undo or Redo of a
+ * step one of them made (song_ud_apply, the step's `build`). Every other
+ * timeline edit and its Undo and Redo run while playing. */
 /* Consumes the whole song_ prefix: an unknown key is a no-op. Positions and
  * lengths are master steps. */
 static int song_set_param_in(seq8_instance_t *inst, const char *key, const char *val);
@@ -4550,21 +4722,31 @@ static int song_set_param(seq8_instance_t *inst, const char *key, const char *va
         /* a step is taken only with the engine idle: a copy or print still
          * under way would leave a row half-built in it. Otherwise the edit
          * is not undoable, and no older step survives it */
-        if (song_ud_idle(inst)) { song_ud_stage(inst); staged = 1; }
+        if (song_ud_idle(inst)) {
+            song_ud_stage(inst);
+            s->ud[SONG_UD_STAGE].build = !strcmp(key, "song_combine") || !strcmp(key, "song_unique");
+            staged = 1;
+        }
         else song_ud_drop(inst);
     }
     const uint32_t jseq0 = s->job_seq;
     inst->song.wide = (uint8_t)wide;
     int r = song_set_param_in(inst, key, val);
     if (staged && s->job_seq != jseq0 && song_ud_room(s->job_err)
-        && (s->ud[SONG_UD_UNDO].ok || s->ud[SONG_UD_REDO].ok)
+        && (s->ud[SONG_UD_UNDO].ok || s->ud[SONG_UD_REDO].ok) && song_ud_holds_room(inst)
         && song_ud_hash_song(s) == s->ud[SONG_UD_STAGE].check) {
-        /* refused for room while an undo step keeps rows: the step goes,
-         * and the edit is tried once more */
+        /* refused for room while an undo step keeps rows the song does not
+         * use: the step goes, and the edit is tried once more */
         song_ud_drop(inst);
         s->job_seq = jseq0;
         s->job_err = SONG_JOB_OK;
         r = song_set_param_in(inst, key, val);
+    }
+    if (staged && s->job_seq == jseq0 && s->ud_pend && song_ud_idle(inst)) {
+        /* staged, then neither answered nor anything left building: an edit
+         * that did nothing. It answers, so the staged step settles away and
+         * Undo is not left BUSY behind it */
+        song_refuse(s, SONG_JOB_EMPTY);
     }
     inst->song.wide = 0;
     if (grows) { s->ud[SONG_UD_UNDO].check = song_ud_hash_song(s); song_ud_keep(inst); }   /* (the step now ends here) */
@@ -4586,7 +4768,8 @@ static int song_set_param_in(seq8_instance_t *inst, const char *key, const char 
     if (!strcmp(key, "song_link")) {
         int slot[SONG_TRACKS] = {0};
         song_nums(val, a, 4);
-        if (a[0] < 0 || a[1] < 0 || a[1] >= NUM_TRACKS || a[2] < 0 || a[2] >= NUM_CLIPS) return 1;
+        if (a[0] < 0 || a[1] < 0 || a[1] >= NUM_TRACKS || a[2] < 0 || a[2] >= NUM_CLIPS) { song_refuse(s, SONG_JOB_EMPTY); return 1; }
+        if ((uint32_t)a[0] >= SONG_MAX_STEPS) { song_refuse(s, SONG_JOB_BARS); return 1; }
         const int empty = !song_slot_has_content(inst, a[1], a[2]);
         if (empty && !(a[3] == 1 && song_sr_at(s, (uint32_t)a[0]) >= 0)) {
             song_refuse(s, SONG_JOB_EMPTY);
@@ -4604,7 +4787,8 @@ static int song_set_param_in(seq8_instance_t *inst, const char *key, const char 
         int slot[SONG_TRACKS];
         uint8_t mask = 0;
         song_nums(val, a, 2);
-        if (a[0] < 0 || a[1] < 0 || a[1] >= NUM_CLIPS) return 1;
+        if (a[0] < 0 || a[1] < 0 || a[1] >= NUM_CLIPS) { song_refuse(s, SONG_JOB_EMPTY); return 1; }
+        if ((uint32_t)a[0] >= SONG_MAX_STEPS) { song_refuse(s, SONG_JOB_BARS); return 1; }
         for (int t = 0; t < SONG_TRACKS; t++) {
             slot[t] = a[1];
             if (song_slot_has_content(inst, t, a[1])) mask |= (uint8_t)(1u << t);
@@ -4967,9 +5151,11 @@ static int song_set_param_in(seq8_instance_t *inst, const char *key, const char 
             const int e = song_split_err(inst, a[0] < 0 ? 0 : a[0], a[0] < 0 ? NUM_TRACKS : a[0] + 1, (uint32_t)a[1], (uint32_t)a[2]);
             if (e) { song_refuse(s, e); return 1; }
         }
-        if (a[0] < 0) song_sr_cut_kept(s, (uint32_t)a[1], (uint32_t)a[2]);   /* (a kept region: it does not go by losing entries) */
-        for (int t = a[0] < 0 ? 0 : a[0]; t < (a[0] < 0 ? NUM_TRACKS : a[0] + 1); t++)
-            (void)song_clear_range_track(inst, t, (uint32_t)a[1], (uint32_t)a[2]);
+        if (a[0] < 0)   /* song-wide: the regions cut as their entries are, as a paste clears (a region
+                         * across the range splits, its second part a region of its own) */
+            song_sr_clear(inst, (uint32_t)a[1], (uint32_t)a[2]);
+        else
+            (void)song_clear_range_track(inst, a[0], (uint32_t)a[1], (uint32_t)a[2]);
         song_recur(inst);
         song_changed(inst);
         song_answer(s);
@@ -5230,6 +5416,21 @@ static int song_set_param_in(seq8_instance_t *inst, const char *key, const char 
 /* Returns -2 for a key that is not the song's. */
 static int song_get_param(const seq8_instance_t *inst, const char *key, char *out, int out_len) {
     const song_t *s = &inst->song;
+    if (!strncmp(key, "song_src_", 9)) {
+        /* "song_src_<t>_<c>": the Session clip track t came from when the song
+         * (or the region clip editor) put it on hidden row c — the one it goes
+         * back to when the song lets go (song_release_tracks). The UI's
+         * sidecar saves it in the hidden row's place: a hidden row is not a
+         * clip the project can reopen on. 0 for none. */
+        const char *q = key + 9;
+        const int t = song_parse_num(&q);
+        if (t < 0 || t >= NUM_TRACKS || *q != '_') return -2;
+        q++;
+        const int c = song_parse_num(&q);
+        if (c < 0 || *q) return -2;
+        const int src = c < NUM_CLIPS ? c : (s->prev_clip[t] < NUM_CLIPS ? s->prev_clip[t] : 0);
+        return snprintf(out, (size_t)out_len, "%d", src);
+    }
     if (!strcmp(key, "song_digest")) {
         /* "rev length loopset loopon a b jobs jerr jseq udseq|" — read every few
          * ticks in Song mode, so nothing here walks the clips */
@@ -5336,7 +5537,9 @@ static int song_get_param(const seq8_instance_t *inst, const char *key, char *ou
 
 /* Writes nothing without song data, which is what keeps a project with no song
  * byte-identical to one saved before Song mode existed. The regions' clips are
- * saved with every other clip (their rows are in song_hid_mask). */
+ * saved with every other clip (their rows are in song_save_mask; a row only
+ * an undo step keeps is not written, so a song deleted down to nothing saves
+ * no hidden clip either). */
 static void song_serialize(const seq8_instance_t *inst, FILE *fp) {
     const song_t *s = &inst->song;
     int first = 1;
@@ -5508,7 +5711,7 @@ static void song_parse(seq8_instance_t *inst, const char *buf) {
             if (*p == ';') p++;
         }
     }
-    if (json_str_value(buf, "sgp", &p)) {
+    if ((p = song_sgp_find(buf, 0)) != NULL) {
         /* a composite's parts: their rows in use (and loaded) before the
          * clips are read; song_parts_sync settles them once the song changes */
         for (int t = 0; t < SONG_TRACKS && *p && *p != '"'; t++) {
@@ -5521,7 +5724,35 @@ static void song_parse(seq8_instance_t *inst, const char *buf) {
             if (*p == '.') p++;
         }
     }
-    song_sr_reconcile(s);                            /* entries and regions agree, or part */
+    {   /* an entry naming a region "sgw" does not hold (that part of the file
+         * missing or cut short): its region made again from it — its id, span
+         * and kind — where that fits the table; an entry that still joins none
+         * goes after the reconcile, never kept as a region with no id that
+         * plays but that the screen cannot show. (An entry saved with id 0 is
+         * a free one, as ever.) */
+        uint64_t named[SONG_TRACKS] = {0};
+        for (int t = 0; t < SONG_TRACKS; t++)
+            for (int i = 0; i < s->rg_n[t]; i++) {
+                const song_rg_t *r = &s->rg[t][i];
+                if (!r->id) continue;
+                named[t] |= 1ull << i;
+                if (song_sr_id(s, r->id) >= 0 || s->sr_n >= SONG_SR_MAX) continue;
+                int clash = 0;
+                for (int k = 0; k < s->sr_n && !clash; k++)
+                    clash = s->sr[k].start < r->start + r->len && r->start < s->sr[k].start + s->sr[k].len;
+                if (clash) continue;
+                song_sr_t w;
+                memset(&w, 0, sizeof w);
+                w.id = r->id; w.start = r->start; w.len = r->len;
+                w.flags = SONG_RG_LINKED(r) ? 0 : SONG_SR_UNIQUE;
+                song_sr_put(s, &w);
+            }
+        song_sr_reconcile(s);                        /* entries and regions agree, or part */
+        for (int t = 0; t < SONG_TRACKS; t++)
+            for (int i = s->rg_n[t] - 1; i >= 0; i--)
+                if (((named[t] >> i) & 1u) && !s->rg[t][i].id) song_rg_remove(inst, t, i, 0);
+        song_sr_reconcile(s);
+    }
     if (json_str_value(buf, "scb", &p)) {
         for (int r = 0; r < SONG_SCENES && *p && *p != '"'; r++) {
             const int v = song_parse_num(&p);
@@ -5534,7 +5765,7 @@ static void song_parse(seq8_instance_t *inst, const char *buf) {
         int on = song_parse_num(&p), a = -1, b = -1;
         if (*p == ':') { p++; a = song_parse_num(&p); }
         if (*p == ':') { p++; b = song_parse_num(&p); }
-        if (on >= 0 && a >= 0 && b > a) {
+        if (on >= 0 && a >= 0 && b > a && (uint32_t)b <= SONG_MAX_STEPS) {   /* (bounded as the song_loop verb) */
             s->loop_set = 1;
             s->loop_on = on ? 1 : 0;
             s->loop_a = (uint32_t)a;

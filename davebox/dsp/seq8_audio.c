@@ -3748,7 +3748,7 @@ static void au_save_state(void *vinst, FILE *fp) {
             /* the INPUT bank, when it is not all defaults */
             if (ai->in_len || ai->in_ovr)
                 fprintf(fp, ",\"t%d_ain\":\"len=%d ovr=%d\"", t, ai->in_len, ai->in_ovr);
-            FOR_LIVE_CLIPS(inst, c) {
+            FOR_CLIPS_IN(c, song_save_mask(&inst->song)) {
                 const au_clip_t *cl = au_slot(inst, t, c);
                 {   /* a combined song region's composite: its parts (bounded: read once) */
                     const int np = __atomic_load_n(&cl->npart, __ATOMIC_ACQUIRE);   /* (published last, released: its parts are whole) */

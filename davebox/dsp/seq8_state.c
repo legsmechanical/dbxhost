@@ -572,7 +572,7 @@ static void seq8_serialize_body(seq8_instance_t *inst, FILE *fp, int off_thread)
         if (inst->tracks[t].transpose != 0)
             fprintf(fp, ",\"t%d_tr\":%d", t, (int)inst->tracks[t].transpose);
     for (t = 0; t < NUM_TRACKS; t++) {
-        FOR_LIVE_CLIPS(inst, c) {
+        FOR_CLIPS_IN(c, song_save_mask(&inst->song)) {
             /* A phrase preview holding this clip saves the ORIGINAL. */
             const clip_t *cl = aud_saved_clip(inst, t, c, 0xFF, &inst->tracks[t].clips[c]);
             /* A grown clip (a long song region): its size first, so a load
@@ -775,7 +775,7 @@ static void seq8_serialize_body(seq8_instance_t *inst, FILE *fp, int off_thread)
      * test_drum_lane_geometry_survives_load.c pins the worst case. */
     for (t = 0; t < NUM_TRACKS; t++) {
         if (inst->tracks[t].pad_mode != PAD_MODE_DRUM) continue;
-        FOR_LIVE_CLIPS(inst, c) {
+        FOR_CLIPS_IN(c, song_save_mask(&inst->song)) {
             int l;
             /* drum_clips[c] is legitimately NULL for empty slots even on a
              * drum-mode track (cleared/freed at runtime). Serializing such a
@@ -950,7 +950,7 @@ static void seq8_serialize_body(seq8_instance_t *inst, FILE *fp, int off_thread)
      * Value = "<pitch>|<tick>:<val>;..." — pitch 0-127 poly, 255 channel-wide. */
     { int _ta, _ca2, _la, _ia;
       for (_ta = 0; _ta < NUM_TRACKS; _ta++)
-          FOR_LIVE_CLIPS(inst, _ca2) {
+          FOR_CLIPS_IN(_ca2, song_save_mask(&inst->song)) {
               const at_auto_t *_ata = at_r(&inst->tracks[_ta], _ca2);
               for (_la = 0; _la < AT_MAX_LANES; _la++) {
                   int _nat = __atomic_load_n(&_ata->count[_la], __ATOMIC_RELAXED);
@@ -1459,6 +1459,17 @@ static void seq8_load_state(seq8_instance_t *inst) {
                 return;
             }
         }
+    }
+    /* A song in a newer song format ("sgv" past the 3 song_parse reads): the
+     * project is refused as a newer one is, never loaded without its song —
+     * the next save would write the project back with the song gone. */
+    if (json_get_int(buf, "sgv", 0) > 3) {
+        seq8_load_buf_free(buf);
+        pa_reset_all(inst);
+        song_reset(inst);
+        inst->state_version_mismatch = 2;
+        seq8_ilog(inst, "SEQ8 state: a song format this build does not know, not loaded");
+        return;
     }
     inst->state_version_mismatch = 0;
 

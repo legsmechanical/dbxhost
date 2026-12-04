@@ -308,6 +308,9 @@ typedef struct {
     song_sr_t sr[SONG_SR_MAX];
     uint8_t   sr_n;
     uint8_t   ok;                          /* holds a step */
+    uint8_t   build;                       /* made by Combine or Make unique: its Undo and Redo
+                                            * rebuild regions' content, so neither runs while the
+                                            * transport does (Josh, 2026-12-04) */
     uint32_t  check;                       /* the song's table must hash to this for the step to apply */
 } song_ud_t;
 
@@ -336,8 +339,11 @@ typedef struct {
     uint8_t        jump_on;                       /* a jump waits for the launch grid (song_jump) */
     /* A Session cut on its own track moved links (song_lnk_move): which, so
      * the clip Undo of that cut moves them back and its Redo again. 1: the
-     * cut is the undo step; 2: undone (Redo's). Every new undo step clears it. */
+     * cut is the undo step; 2: undone (Redo's). Every new undo step clears it,
+     * and lmv_mask with it: only the tracks THIS step's cuts moved are moved
+     * back (a record left from an older cut on another track is not). */
     uint8_t        lmv_on;
+    uint8_t        lmv_mask;                      /* tracks whose record is this step's (bit t) */
     uint8_t        lmv_from[SONG_TRACKS], lmv_to[SONG_TRACKS];
     uint8_t        lmv_ids[SONG_TRACKS][32];      /* region ids moved, a bit each */
     uint32_t       jump_to;                       /* ...to this step */
@@ -411,6 +417,11 @@ typedef struct {
     uint32_t       job_seq;                       /* bumped when one ends, either way */
     uint8_t        rec_err;                       /* kept for the UI's song_ms readback */
     uint32_t       rec_seq;
+    /* A take stays inside the region it was taken in (song_rec_hold): the
+     * region each recording track was on when its take was seen first (bit t
+     * of rec_have; rec_none: on no region), runtime only */
+    uint8_t        rec_have, rec_none;
+    song_rg_t      rec_rg[SONG_TRACKS];
     /* saved ("sgp"): each track's hidden rows a COMPOSITE names as a part (an
      * Audio track's combined region, au_clip_t npart) — in use as any
      * region's row is, kept while any composite of the track names them
@@ -456,7 +467,10 @@ enum { SONG_JOB_OK = 0, SONG_JOB_FULL, SONG_JOB_ROWS, SONG_JOB_QUEUE, SONG_JOB_E
         * which): SONG_JOB_FULL is its memory, SONG_JOB_ROWS a track's
         * SONG_ROWS regions (or hidden rows) */
        SONG_JOB_BARS,                      /* SONG_MAX_BARS */
-       SONG_JOB_REGIONS };                 /* SONG_SR_MAX song-wide regions */
+       SONG_JOB_REGIONS,                   /* SONG_SR_MAX song-wide regions */
+       /* rec_err only (the song_ms readback), never an edit's answer: */
+       SONG_JOB_TAKE_END,                  /* a take reached the edge of its region and ended there */
+       SONG_JOB_COPY_IDLE };               /* a Capture named a region's copy the song is not playing now */
 
 /* The hidden rows any track's regions use, one bit per row. */
 static inline uint64_t song_hid_mask(const song_t *s) {
@@ -465,6 +479,20 @@ static inline uint64_t song_hid_mask(const song_t *s) {
     for (int t = 0; t < SONG_TRACKS; t++) {
         m |= __atomic_load_n(&s->prows[t], __ATOMIC_RELAXED);   /* (a composite's parts) */
         m |= __atomic_load_n(&s->ukeep[t], __ATOMIC_RELAXED);   /* (rows an undo step keeps) */
+        const int n = __atomic_load_n(&s->rg_n[t], __ATOMIC_RELAXED);
+        for (int i = 0; i < n && i < SONG_ROWS; i++)
+            if (!SONG_RG_LINKED(&s->rg[t][i])) m |= 1ull << (s->rg[t][i].row & (SONG_ROWS - 1));
+    }
+    return m;
+}
+
+/* The hidden rows a save writes: the regions' and the composites' parts —
+ * not rows only an undo step keeps (runtime: an undo step is never saved, so
+ * a project whose song is gone saves no hidden clip at all). */
+static inline uint64_t song_save_mask(const song_t *s) {
+    uint64_t m = 0;
+    for (int t = 0; t < SONG_TRACKS; t++) {
+        m |= __atomic_load_n(&s->prows[t], __ATOMIC_RELAXED);
         const int n = __atomic_load_n(&s->rg_n[t], __ATOMIC_RELAXED);
         for (int i = 0; i < n && i < SONG_ROWS; i++)
             if (!SONG_RG_LINKED(&s->rg[t][i])) m |= 1ull << (s->rg[t][i].row & (SONG_ROWS - 1));

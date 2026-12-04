@@ -107,10 +107,11 @@ static int sp_globals_transport(sp_ctx_t *cx) {
             int focus_t = 0, focus_c = 0;
             while (*p >= '0' && *p <= '9') { focus_t = focus_t * 10 + (*p++ - '0'); }
             if (*p == ':') p++;
-            while (*p >= '0' && *p <= '9') { focus_c = focus_c * 10 + (*p++ - '0'); }
+            while (*p >= '0' && *p <= '9') { if (focus_c < 1000) focus_c = focus_c * 10 + (*p++ - '0'); else p++; }
             focus_t = clamp_i(focus_t, 0, NUM_TRACKS - 1);
-            focus_c = clamp_i(focus_c, 0, NUM_CLIPS - 1);
-            if (!inst->playing) {
+            /* a hidden row (a region's copy) is the song's: plain Play, the
+             * focus ignored, never clamped onto a Session clip */
+            if (!inst->playing && focus_c >= 0 && focus_c < NUM_CLIPS) {
                 seq8_track_t *_ftr = &inst->tracks[focus_t];
                 _ftr->active_clip   = (uint8_t)focus_c;
                 _ftr->queued_clip   = -1;
@@ -348,6 +349,8 @@ static int sp_globals_transport(sp_ctx_t *cx) {
                 inst->tracks[t].queued_clip       = -1;
             }
             merge_finalize(inst);
+            song_off(inst);              /* the song stops with the clock, as at a Stop */
+            inst->song.rec       = 0;
             inst->playing        = 0;
             inst->count_in_ticks = 0;
             send_panic_ex(inst, 1);     /* the PANIC gesture: all 16 channels */

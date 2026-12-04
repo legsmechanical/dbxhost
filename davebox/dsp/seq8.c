@@ -2997,6 +2997,9 @@ typedef struct {
     uint32_t    pg_want[PA_MAX_ENTRIES];          /* points a copy needs this lane to hold (0 = none) */
     uint8_t     pg_refused[PA_MAX_ENTRIES];       /* the last growth of this lane was refused */
     song_t      song;                             /* Song mode: sections, lengths, loop (seq8_song.c) */
+    /* song_uq_claims' scratch: a track's early tokens kept across the
+     * relaunch that clears them (per instance: never shared between two) */
+    __typeof__(((seq8_track_t *)0)->early_tok) song_tok_keep;
 } seq8_instance_t;
 
 /* What the serializer should write for clip (t,c) / lane: the original while a
@@ -11278,6 +11281,7 @@ static void au_undo_forget(seq8_instance_t *inst, const char *name) {
 
 static void undo_begin_single(seq8_instance_t *inst, int t, int c) {
     inst->song.lmv_on = 0;           /* (a cut's moved links: not this step's) */
+    inst->song.lmv_mask = 0;
     if (inst->undo_locked) return;
     inst->undo_bad = 0;                /* this step's snapshots, fresh */
     inst->undo_pa_long = 0;
@@ -11543,6 +11547,7 @@ static void drum_row_restore(seq8_instance_t *inst, int row, const drum_row_snap
 
 static void undo_begin_row(seq8_instance_t *inst, int row_c) {
     inst->song.lmv_on = 0;           /* (a cut's moved links: not this step's) */
+    inst->song.lmv_mask = 0;
     inst->undo_bad = 0;                /* this step's snapshots, fresh */
     inst->undo_pa_long = 0;
     int t;
@@ -11571,6 +11576,7 @@ static void undo_begin_row(seq8_instance_t *inst, int row_c) {
 /* Snapshot two clips (src + dst) for cut operations — restores both on undo. */
 static void undo_begin_clip_pair(seq8_instance_t *inst, int srcT, int srcC, int dstT, int dstC) {
     inst->song.lmv_on = 0;           /* (a cut's moved links: not this step's) */
+    inst->song.lmv_mask = 0;
     inst->undo_bad = 0;                /* this step's snapshots, fresh */
     inst->undo_pa_long = 0;
     inst->undo_clip_count      = 2;
@@ -11620,6 +11626,7 @@ static void undo_begin_drum_clip_pair(seq8_instance_t *inst, int srcT, int srcC,
  * place: every clip it replaces comes back with one Undo). */
 static void undo_begin_track_clips(seq8_instance_t *inst, int t, const uint8_t *cs, int n) {
     inst->song.lmv_on = 0;           /* (a cut's moved links: not this step's) */
+    inst->song.lmv_mask = 0;
     int i;
     if (inst->undo_locked || n < 1) return;
     inst->undo_bad = 0;                /* this step's snapshots, fresh (only once a step is taken) */
@@ -11664,6 +11671,7 @@ static void undo_begin_slicer(seq8_instance_t *inst, int t) {
 /* Snapshot two full rows (src + dst, 16 clips) for row cut operations. */
 static void undo_begin_row_pair(seq8_instance_t *inst, int srcRow, int dstRow) {
     inst->song.lmv_on = 0;           /* (a cut's moved links: not this step's) */
+    inst->song.lmv_mask = 0;
     inst->undo_bad = 0;                /* this step's snapshots, fresh */
     inst->undo_pa_long = 0;
     int t;
@@ -11702,6 +11710,7 @@ static void undo_begin_row_pair(seq8_instance_t *inst, int srcRow, int dstRow) {
  * Melodic clips go into undo_clips[]; drum clips via drum_row_snap. */
 static void undo_begin_scene_bake(seq8_instance_t *inst, int clip) {
     inst->song.lmv_on = 0;           /* (a cut's moved links: not this step's) */
+    inst->song.lmv_mask = 0;
     inst->undo_bad = 0;                /* this step's snapshots, fresh */
     inst->undo_pa_long = 0;
     int t, mc = 0;
@@ -11731,6 +11740,7 @@ static void undo_begin_scene_bake(seq8_instance_t *inst, int clip) {
 
 static void undo_begin_drum_clip(seq8_instance_t *inst, int t, int c) {
     inst->song.lmv_on = 0;           /* (a cut's moved links: not this step's) */
+    inst->song.lmv_mask = 0;
     if (inst->undo_locked) return;
     inst->dundo_pa_long = 0;           /* this step's automation snapshot, fresh */
     drum_clip_t *dc = inst->tracks[t].drum_clips[c];

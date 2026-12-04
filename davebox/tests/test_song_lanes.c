@@ -71,7 +71,7 @@ int main(void) {
         static char buf[1 << 16];
         FILE *fp = fmemopen(buf, sizeof buf, "w");
         song_serialize(I, fp); fclose(fp);
-        HX_ASSERT(strstr(buf, "\"sgp\":\"0:master_fx:fx1:cutoff|64:1000;80:3000;\""), "the lane was not saved");
+        HX_ASSERT(strstr(buf, "\"sga\":\"0:master_fx:fx1:cutoff|64:1000;80:3000;\""), "the lane was not saved (as \"sga\")");
         static char doc[1 << 16];
         snprintf(doc, sizeof doc, "{%s}", buf + 1);
         song_pa_parse(I, doc);

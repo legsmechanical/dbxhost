@@ -17,7 +17,11 @@ static int sp_track_record(sp_ctx_t *cx) {
     if (!strcmp(sub, "capture_commit")) {
         /* tN_capture_commit "C" — commit the retrospective-capture ring for
          * track N into clip C (see capture_commit in seq8_set_param.c). */
-        int _c = clamp_i(my_atoi(val), 0, NUM_CLIPS - 1);
+        /* a region's copy (a hidden row) or a linked region's clip only as
+         * Record would take it (song_capture_ok); never clamped onto a
+         * Session clip. A refusal still consumes the take. */
+        int _c = my_atoi(val);
+        if (!song_capture_ok(inst, tidx, _c)) { capture_clear(inst); return 1; }
         if (capture_commit(inst, tidx, _c))
             seq8_ilog(inst, "SEQ8 capture: commit");
         return 1;

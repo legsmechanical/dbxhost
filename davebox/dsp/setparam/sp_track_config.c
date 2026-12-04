@@ -71,7 +71,12 @@ static int sp_track_config(sp_ctx_t *cx) {
     /* tN_launch_keep: the same launch when the UI starts a clip by itself (the
      * focused empty clip, a take's clip). Nobody chose to leave the song. */
     if (!strcmp(sub, "launch_keep")) {
-        launch_clip_track(inst, tidx, clamp_i(my_atoi(val), 0, NUM_CLIPS - 1));
+        /* a hidden row (a region's copy, past the Session clips) is the
+         * song's to play: nothing to launch by hand. Never clamped onto a
+         * Session clip. */
+        const int c = my_atoi(val);
+        if (c < 0 || c >= NUM_CLIPS) return 1;
+        launch_clip_track(inst, tidx, c);
         return 1;
     }
 

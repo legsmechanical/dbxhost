@@ -197,10 +197,18 @@ int main(void) {
         /* control: the same entry as v3 loads */
         song_load_blob(I2, "{\"v\":38,\"sgv\":3,\"sgr\":\"1:0:16:0:1:3:0:0\"}");
         HX_ASSERT(I2->song.rg_n[1] == 1 && I2->song.rg[1][0].row == 3, "control: a v3 copy loads");
-        /* an entry naming a region that is not there leaves it */
+        /* an entry naming a region that is not there ("sgw" missing): the
+         * region is made again from it, never left with no id */
         song_load_blob(I2, "{\"v\":38,\"sgv\":3,\"sgr\":\"1:0:16:0:1:255:1:7\"}");
-        HX_ASSERT(I2->song.rg_n[1] == 1 && I2->song.rg[1][0].id == 0 && SONG_RG_SLOT(&I2->song.rg[1][0]) == 0,
-                  "an orphan link");
+        HX_ASSERT(I2->song.rg_n[1] == 1 && I2->song.rg[1][0].id == 7 && SONG_RG_SLOT(&I2->song.rg[1][0]) == 0
+                  && I2->song.sr_n == 1 && I2->song.sr[0].id == 7 && I2->song.sr[0].len == 16
+                  && !(I2->song.sr[0].flags & SONG_SR_UNIQUE) && I2->song.sr[0].tracks == 0x02,
+                  "an orphan link was not given its region back");
+        /* ...and where its region cannot be made again (it would cross one
+         * there): the entry goes, never kept with no id */
+        song_load_blob(I2, "{\"v\":38,\"sgv\":3,\"sgr\":\"1:0:16:0:1:255:1:7;2:8:16:0:1:255:1:9\",\"sgw\":\"7:0:16:0\"}");
+        HX_ASSERT(I2->song.rg_n[1] == 1 && I2->song.rg[1][0].id == 7 && I2->song.rg_n[2] == 0 && I2->song.sr_n == 1,
+                  "an entry whose region cannot be made again was kept");
         song_load_blob(I, keep);                       /* the song again, for what follows */
         HX_ASSERT(s->sr_n == was.sr_n, "control: reloaded");
     }
