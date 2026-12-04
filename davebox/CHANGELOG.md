@@ -199,6 +199,8 @@ the section into a versioned heading at release time.
 - **Reset gives the effects a new clip's values**, on the screen and in the saved clip alike.
 - **Leaving the Conductor role clears its shift** on every track.
 - **Undo leaves a playing clip's Iter count alone.**
+- **Undoing a drum clip cut brings the cut clip back.** Undo used to restore only where it
+  was pasted, leaving the original slot empty.
 - **The drum DELAY knobs** Gate and Clock Feedback cover their full ranges.
 
 #### Saving and export

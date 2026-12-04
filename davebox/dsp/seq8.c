@@ -1631,7 +1631,8 @@ typedef struct drum_snap_blk {
 typedef struct {
     drum_snap_blk_t *lane[NUM_TRACKS][DRUM_LANES];
     uint8_t has_clip;   /* bit t: track t had a drum clip on this row */
-    uint8_t failed;     /* bit t: out of memory; a restore leaves track t alone */
+    uint8_t failed;     /* bit t: out of memory, or not taken; a restore leaves track t alone */
+    uint8_t only;       /* the tracks it was taken of (its Redo image takes the same) */
 } drum_row_snap_t;
 #define DRUM_SNAP_RING 256   /* power of two */
 
@@ -11433,11 +11434,15 @@ static void drum_image_restore(seq8_instance_t *inst, int side, drum_clip_t *dc)
     }
 }
 
-static void drum_row_snap(seq8_instance_t *inst, int row, drum_row_snap_t *dst) {
+/* Row `row`'s drum clips on the tracks in `only` (bit t) into dst. A track
+ * left out is marked failed, so a restore leaves it alone. */
+static void drum_row_snap_tracks(seq8_instance_t *inst, int row, drum_row_snap_t *dst, uint8_t only) {
     int t, l;
     snap_row_release(inst, dst);
+    dst->only = only;
     for (t = 0; t < NUM_TRACKS; t++) {
         drum_clip_t *dc = inst->tracks[t].drum_clips[row];
+        if (!((only >> t) & 1u)) { dst->failed |= (uint8_t)(1u << t); continue; }
         if (!dc) continue;
         dst->has_clip |= (uint8_t)(1u << t);
         for (l = 0; l < DRUM_LANES; l++) {
@@ -11448,6 +11453,10 @@ static void drum_row_snap(seq8_instance_t *inst, int row, drum_row_snap_t *dst) 
             dst->lane[t][l] = b;
         }
     }
+}
+
+static void drum_row_snap(seq8_instance_t *inst, int row, drum_row_snap_t *dst) {
+    drum_row_snap_tracks(inst, row, dst, 0xFF);
 }
 
 /* Does snapshot lane s hold exactly what the shared empty lane l holds, in
@@ -11585,6 +11594,26 @@ static void undo_begin_clip_pair(seq8_instance_t *inst, int srcT, int srcC, int 
     inst->undo_slc_t = -1;           /* ...and a Slicer's slot, unless this step takes it */
     inst->redo_valid = 0;
     inst->drum_undo_valid = 0;
+    inst->drum_row_undo_valid = 0;   /* an earlier step's drum rows are not this one's */
+    inst->drum_row_redo_valid = 0;
+}
+
+/* A drum clip cut: both clips as one step — the clip_t pair (program,
+ * automation) and the two drum clips, as row images of only those tracks. */
+static void undo_begin_drum_clip_pair(seq8_instance_t *inst, int srcT, int srcC, int dstT, int dstC) {
+    if (inst->undo_locked) return;
+    undo_begin_clip_pair(inst, srcT, srcC, dstT, dstC);
+    if (srcC == dstC) {
+        drum_row_snap_tracks(inst, srcC, &inst->drum_row_undo_lanes[0], (uint8_t)((1u << srcT) | (1u << dstT)));
+        inst->drum_row_undo_clips[0] = (uint8_t)srcC;
+        inst->drum_row_undo_valid = 1;
+    } else {
+        drum_row_snap_tracks(inst, dstC, &inst->drum_row_undo_lanes[0], (uint8_t)(1u << dstT));
+        inst->drum_row_undo_clips[0] = (uint8_t)dstC;
+        drum_row_snap_tracks(inst, srcC, &inst->drum_row_undo_lanes[1], (uint8_t)(1u << srcT));
+        inst->drum_row_undo_clips[1] = (uint8_t)srcC;
+        inst->drum_row_undo_valid = 2;
+    }
 }
 
 /* Snapshot clips cs[0..n) of track t as one undo step (Flatten's takes in

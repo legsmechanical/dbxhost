@@ -352,7 +352,7 @@ static int sp_globals_edit(sp_ctx_t *cx) {
     }
 
     if (!strcmp(key, "drum_clip_cut")) {
-        /* drum_clip_cut "srcT srcC dstT dstC" — copy all 32 lanes then clear src; undo dst only */
+        /* drum_clip_cut "srcT srcC dstT dstC" — copy all 32 lanes then clear src; one Undo puts both back */
         const char *p = val;
         int nums[4], i;
         for (i = 0; i < 4; i++) {
@@ -373,7 +373,7 @@ static int sp_globals_edit(sp_ctx_t *cx) {
             if (!src || !dst || drum_clip_grown(src) || drum_clip_grown(dst)
                 || !pa_clip_fits(inst, srcT, srcC) || !pa_clip_fits(inst, dstT, dstC)) return 1;   /* a grown lane (notes or automation), either side: refused */
             int l;
-            undo_begin_drum_clip(inst, dstT, dstC);
+            undo_begin_drum_clip_pair(inst, srcT, srcC, dstT, dstC);
             clip_copy_program(&inst->tracks[dstT].clips[dstC], &inst->tracks[srcT].clips[srcC]);
             { clip_t *_sc = &inst->tracks[srcT].clips[srcC];   /* a cut moves it */
               _sc->program = _sc->bank_msb = _sc->bank_lsb = -1; }
@@ -566,7 +566,8 @@ static int sp_globals_edit(sp_ctx_t *cx) {
             int _s;
             /* Capture redo */
             for (_s = 0; _s < (int)inst->drum_row_undo_valid; _s++)
-                drum_row_snap(inst, (int)inst->drum_row_undo_clips[_s], &inst->drum_row_redo_lanes[_s]);
+                drum_row_snap_tracks(inst, (int)inst->drum_row_undo_clips[_s], &inst->drum_row_redo_lanes[_s],
+                                     inst->drum_row_undo_lanes[_s].only);
             memcpy(inst->drum_row_redo_clips, inst->drum_row_undo_clips, inst->drum_row_undo_valid);
             inst->drum_row_redo_valid = inst->drum_row_undo_valid;
             /* Restore */
@@ -696,7 +697,8 @@ static int sp_globals_edit(sp_ctx_t *cx) {
             int _s;
             /* Capture new undo */
             for (_s = 0; _s < (int)inst->drum_row_redo_valid; _s++)
-                drum_row_snap(inst, (int)inst->drum_row_redo_clips[_s], &inst->drum_row_undo_lanes[_s]);
+                drum_row_snap_tracks(inst, (int)inst->drum_row_redo_clips[_s], &inst->drum_row_undo_lanes[_s],
+                                     inst->drum_row_redo_lanes[_s].only);
             memcpy(inst->drum_row_undo_clips, inst->drum_row_redo_clips, inst->drum_row_redo_valid);
             inst->drum_row_undo_valid = inst->drum_row_redo_valid;
             /* Restore */
