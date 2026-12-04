@@ -1311,6 +1311,7 @@ function doPaste(g, mode) {
 function holdTick() {
     const h = S.songHeld;
     if (h && h.arm && !copyArmed(h)) { h.arm = null; S.screenDirty = true; }
+    if (h && h.out && !outArmed(h)) { h.out = null; S.screenDirty = true; }
     if (!h || h.menu || h.used || holdAssigned(h) || songModalUp() || S.songLoopHold) return;
     if (nowMs() - h.t0 < STEP_HOLD_MS || heldRegion(h) < 0) return;
     h.menu = { sel: 0 };
@@ -1375,6 +1376,7 @@ export function drawSongScreen() {
     if (h) {
         const start = h.pos;
         if (h.copy) { drawCopy(h); return; }
+        if (outArmed(h)) { drawOutAsk(h); return; }
         if (holdAssigned(h) && !h.copied) { drawAssigning(h, start); return; }   /* (copies: the region, below) */
         if (h.menu && heldRegion(h) >= 0) { drawRegionMenu(heldRegion(h), menuSel(h, regionRows(heldRegion(h)))); return; }
         const i = songRegionAt(start);
@@ -1756,6 +1758,17 @@ function copyTap(t, row) {
 function copyArmed(h) {
     return !!(h && h.arm && nowMs() - h.arm.ms < COPY_CONFIRM_MS);
 }
+/* A take-out asked about, waiting for its second tap. */
+function outArmed(h) {
+    return !!(h && h.out && nowMs() - h.out.ms < COPY_CONFIRM_MS);
+}
+function drawOutAsk(h) {
+    const i = holdRegion(h), w = i >= 0 ? S.song.sr[i] : null;
+    const name = w ? regionLabel(w, i) : 'REGION';
+    const lines = h.out.last ? [name + ' IS DELETED', 'TAP AGAIN TO TAKE OUT']
+                             : ['ITS NOTES IN ' + name + ' GO', 'TAP AGAIN TO TAKE OUT'];
+    drawKitPrompt('TAKE OUT T' + (h.out.t + 1), lines, [['PAD', 'TAKE OUT']]);
+}
 function drawCopy(h) {
     const i = copyRegion(h), w = i >= 0 ? S.song.sr[i] : null;
     const name = w ? regionLabel(w, i) : 'REGION';
@@ -1799,6 +1812,16 @@ function takeOut(t) {
     if (i < 0) return;
     if (editPending() || linkInFlight || linkQ.length) { showActionPopup('NOT TAKEN OUT', 'TAP AGAIN'); return; }
     const w = S.song.sr[i], name = regionLabel(w, i);
+    /* what loses work asks first (Josh, 2026-12-03): a unique region's track
+     * (its own copy goes) and a region's last track (the region goes) — a
+     * second tap of the same pad within COPY_CONFIRM_MS, the screen saying so */
+    const last = !(w.tracks & ~(1 << t)) && !(w.flags & SR_KEEP);
+    if ((isUnique(w) || last) && !(outArmed(h) && h.out.t === t)) {
+        h.out = { t, ms: nowMs(), last };
+        S.screenDirty = true;
+        return;
+    }
+    h.out = null;
     const was = { rs: h.rs, pos: h.pos, isNew: h.isNew, linked: h.linked };
     w.tracks &= ~(1 << t);
     w.slot[t] = -1;

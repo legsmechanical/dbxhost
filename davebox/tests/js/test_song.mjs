@@ -428,22 +428,41 @@ step('⭐⭐ a held unique region takes no Session clip: a lower pad, an unlit t
     assert(S.song.sr[1].tracks === 5, 'the mirror changed');
 });
 
-step('⭐⭐ a held unique region\'s lit top pad takes that track out; the last one out deletes the region', () => {
+step('⭐⭐ a held unique region\'s lit top pad takes that track out — asked first, a second tap does it; the last one out deletes the region', () => {
     take();
     stepDown(4);
     note(padFor(2, 0), 100); note(padFor(2, 0), 0);
     let w = flush();
+    assert(!w.some(([k]) => k === 'song_out'), 'the first tap took it out: ' + JSON.stringify(w));
+    let q = prompt();
+    assert(q && q.title === 'TAKE OUT T3' && q.lines[0] === 'ITS NOTES IN U2 GO' && q.lines[1] === 'TAP AGAIN TO TAKE OUT', 'the ask: ' + JSON.stringify(q));
+    /* too slow: the question goes, and the next tap asks again */
+    {
+        const f = S.clockFollowTicks; S.clockFollowTicks = true;
+        const t0 = S.clockMs;
+        while (S.clockMs - t0 < 1600) tick(1);
+        S.clockFollowTicks = f;
+    }
+    q = prompt();
+    assert(!q || q.title !== 'TAKE OUT T3', 'the question stayed: ' + JSON.stringify(q));
+    note(padFor(2, 0), 100); note(padFor(2, 0), 0);
+    assert(!take().some(([k]) => k === 'song_out'), 'a late second tap took it out');
+    note(padFor(2, 0), 100); note(padFor(2, 0), 0);
+    w = flush();
     assert(w.some(([k, v]) => k === 'song_out' && v === '64 2'), JSON.stringify(w));
     assert(S.song.sr[1].tracks === 1, 'the mirror: ' + JSON.stringify(S.song.sr[1]));
     tick(2);
     assert(blinks(0, 0) && led(2, 0) === 0 && (phase(1), led(2, 0) === 0), 'the top row: ' + [led(2, 0), led(0, 0)]);
+    note(padFor(0, 0), 100); note(padFor(0, 0), 0);
+    q = prompt();
+    assert(q && q.lines[0] === 'U2 IS DELETED', 'the last track\'s ask: ' + JSON.stringify(q));
     note(padFor(0, 0), 100); note(padFor(0, 0), 0);
     const p = r.S.actionPopupLines.slice();
     w = flush();
     assert(w.some(([k, v]) => k === 'song_out' && v === '64 0'), JSON.stringify(w));
     assert(S.song.sr.length === 1 && S.song.len === 32, 'the region is still there: ' + JSON.stringify(S.song.sr));
     assert(p[0] === 'TRACK 1 TAKEN OUT' && p[1] === 'U2 DELETED', 'popup ' + JSON.stringify(p));
-    const q = prompt();
+    q = prompt();
     assert(q && q.lines[0] === 'EMPTY STEP', 'the hold is not a new one: ' + JSON.stringify(q));
     stepUp(4); flush();
 });
@@ -453,6 +472,8 @@ step('⭐ an empty region\'s last track out: the region stays, empty', () => {
     take();
     stepDown(1);
     note(padFor(1, 0), 100); note(padFor(1, 0), 0);
+    assert(!take().some(([k]) => k === 'song_out'), 'a unique region\'s track out without asking');
+    note(padFor(1, 0), 100); note(padFor(1, 0), 0);   /* (the second tap: its copy goes) */
     const w = flush();
     assert(w.some(([k, v]) => k === 'song_out' && v === '0 1'), JSON.stringify(w));
     assert(S.song.sr.length === 1 && S.song.sr[0].tracks === 0, 'the empty region went: ' + JSON.stringify(S.song.sr));
@@ -464,6 +485,10 @@ step('⭐⭐ the last track out of a region held mid-way: the hold is new at its
     regions([[1, 0, 32, 0, 1, [0, N, N, N, N, N, N, N]]]); rev++; digest(32); settle();
     take();
     stepDown(1);                                   /* bar 2 of a 2-bar region, track 1 alone */
+    note(padFor(0, 0), 100); note(padFor(0, 0), 0);
+    let q = prompt();
+    assert(q && q.title === 'TAKE OUT T1' && q.lines[0] === 'S1 IS DELETED', 'the last track of a linked region: not asked ' + JSON.stringify(q));
+    assert(!take().some(([k]) => k === 'song_out'), 'out without asking');
     note(padFor(0, 0), 100); note(padFor(0, 0), 0);
     let w = flush();
     assert(w.some(([k, v]) => k === 'song_out' && v === '0 0'), JSON.stringify(w));
@@ -480,6 +505,7 @@ step('⭐⭐ the last track out, then a later step: an empty region from the reg
     take();
     stepDown(1);
     note(padFor(0, 0), 100); note(padFor(0, 0), 0);
+    note(padFor(0, 0), 100); note(padFor(0, 0), 0);   /* (asked, then out) */
     flush();
     stepDown(2); stepUp(2);
     stepUp(1);
@@ -494,6 +520,7 @@ step('⭐ a refused take-out of the last track: the hold gets its place back (a 
     stepDown(1);
     refuse.push(1);
     note(padFor(0, 0), 100); note(padFor(0, 0), 0);
+    note(padFor(0, 0), 100); note(padFor(0, 0), 0);   /* (asked, then out) */
     let w = flush();
     assert(w.some(([k, v]) => k === 'song_out' && v === '0 0'), JSON.stringify(w));
     settle();
