@@ -1,0 +1,108 @@
+/* tests/js/test_song_session_ask.mjs — Session edits of clips the song plays
+ * ask first (Josh, 2026-12-03), through the real dispatch: Delete + a clip pad,
+ * Shift + Delete, Copy + a paste over it, a cut to another track, Delete +
+ * a scene row. The first press says IN SONG: N REGIONS and does nothing; the
+ * same press again within the confirm window does it. A clip no linked
+ * region plays, a unique region's track, and a cut on its own track (the
+ * engine moves the links) go at once. The regions are read from the engine
+ * at the press (song_sr), not from the song screen's mirror. */
+import { rig, bootSong, step, assert, finish, DELETE, COPY, SHIFT } from './_song_rig.mjs';
+
+async function main() {
+const r = await bootSong();
+const { S, cc, note, tick } = r;
+const N = -1;
+
+/* S1 [0,16) and S3 [32,48) link track 1 clip A (row 0); S2 [16,32) links
+ * track 1 clip B and track 2 clip A; U4 is unique on track 3. The mirror is
+ * left empty: the press must read the engine. */
+const regions = (list) => {
+    rig.dsp.song_sr = list.length + '|' + list.map((w) => w.slice(0, 5).join(':') + ':' + w[5].join('.') + ';').join('');
+};
+regions([[1, 0, 16, 0, 1, [0, N, N, N, N, N, N, N]],
+         [2, 16, 16, 0, 3, [1, 0, N, N, N, N, N, N]],
+         [3, 32, 16, 0, 1, [0, N, N, N, N, N, N, N]],
+         [4, 48, 16, 1, 4, [N, N, N, N, N, N, N, N]]]);
+S.song.sr = [];
+for (let t = 0; t < 8; t++) for (let rw = 0; rw < 4; rw++) { S.clipNonEmpty[t][rw] = true; S.clipLength[t][rw] = 16; }
+S.songView = false; S.sessionView = true; S.sceneRow = 0;
+tick(2);
+
+const pad = (t, row) => 92 - row * 8 + t;
+const press = (n) => { note(n, 100); note(n, 0); tick(); };
+const popup = () => (S.actionPopupLines || []).join('|');
+const sent = () => S.pendingDefaultSetParams.map((x) => x.key).concat(rig.writes.map(([k]) => k));
+const clearSent = () => { S.pendingDefaultSetParams.length = 0; rig.writes.length = 0; };
+
+step('⭐⭐ Delete + a clip two regions play: asked, nothing cleared; again: cleared', () => {
+    clearSent();
+    cc(DELETE, 127);
+    press(pad(0, 0));
+    assert(popup() === 'IN SONG: 2 REGIONS|TAP AGAIN TO CLEAR', popup());
+    assert(S.clipNonEmpty[0][0] && !sent().length, 'cleared on the first press: ' + JSON.stringify(sent()));
+    press(pad(0, 0));
+    cc(DELETE, 0); tick();
+    assert(!S.clipNonEmpty[0][0], 'the second press did not clear it');
+    S.clipNonEmpty[0][0] = true;
+});
+
+step('⭐ a clip no linked region plays (track 4, or the unique region\'s track 3): at once', () => {
+    clearSent();
+    cc(DELETE, 127);
+    press(pad(3, 0));
+    press(pad(2, 1));
+    cc(DELETE, 0); tick();
+    assert(!S.clipNonEmpty[3][0] && !S.clipNonEmpty[2][1], 'asked for a clip the song does not link');
+    S.clipNonEmpty[3][0] = S.clipNonEmpty[2][1] = true;
+});
+
+step('⭐ the ask runs out: a press after the window asks again', () => {
+    cc(DELETE, 127);
+    press(pad(1, 0));
+    assert(popup() === 'IN SONG: 1 REGION|TAP AGAIN TO CLEAR', popup());
+    clearSent();
+    const f = S.clockFollowTicks; S.clockFollowTicks = true;
+    const t0 = S.clockMs;
+    while (S.clockMs - t0 < 1600) tick(1);
+    S.clockFollowTicks = f;
+    press(pad(1, 0));
+    cc(DELETE, 0); tick();
+    assert(S.clipNonEmpty[1][0], 'cleared after the window');
+});
+
+step('⭐⭐ Copy + a paste over a clip the song plays: asked; again: pasted', () => {
+    clearSent();
+    cc(COPY, 127);
+    press(pad(3, 2));                               /* the source: track 4 clip C */
+    press(pad(1, 0));                               /* over S2's track 2 clip A */
+    assert(popup() === 'IN SONG: 1 REGION|TAP AGAIN TO PASTE', popup());
+    assert(!sent().includes('clip_copy'), 'pasted on the first press');
+    press(pad(1, 0));
+    cc(COPY, 0); tick();
+    assert(sent().includes('clip_copy'), 'the second press did not paste: ' + JSON.stringify(sent()));
+    clearSent();
+});
+
+step('⭐⭐ a cut on its own track: no ask (the links follow); to another track: asked', () => {
+    cc(COPY, 127); cc(SHIFT, 127);
+    press(pad(0, 1));                               /* cut track 1 clip B (S2) */
+    cc(SHIFT, 0);
+    press(pad(0, 3));                               /* to track 1 clip D: its own track */
+    cc(COPY, 0); tick();
+    assert(sent().includes('clip_cut'), 'a cut on its own track asked: ' + popup());
+    clearSent();
+    S.clipNonEmpty[0][1] = true;
+    cc(COPY, 127); cc(SHIFT, 127);
+    press(pad(0, 1));
+    cc(SHIFT, 0);
+    press(pad(4, 3));                               /* to track 5: the link cannot follow */
+    assert(popup() === 'IN SONG: 1 REGION|TAP AGAIN TO PASTE' && !sent().includes('clip_cut'), popup());
+    press(pad(4, 3));
+    cc(COPY, 0); tick();
+    assert(sent().includes('clip_cut'), 'the second press did not cut');
+    clearSent();
+});
+
+finish('song_session_ask');
+}
+main();

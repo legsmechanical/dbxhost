@@ -334,6 +334,12 @@ typedef struct {
     uint8_t        off;                           /* tracks a hand took off the song (bit t) */
     uint8_t        back;                          /* back to the song on the next master step */
     uint8_t        jump_on;                       /* a jump waits for the launch grid (song_jump) */
+    /* A Session cut on its own track moved links (song_lnk_move): which, so
+     * the clip Undo of that cut moves them back and its Redo again. 1: the
+     * cut is the undo step; 2: undone (Redo's). Every new undo step clears it. */
+    uint8_t        lmv_on;
+    uint8_t        lmv_from[SONG_TRACKS], lmv_to[SONG_TRACKS];
+    uint8_t        lmv_ids[SONG_TRACKS][32];      /* region ids moved, a bit each */
     uint32_t       jump_to;                       /* ...to this step */
     uint32_t       from;                          /* where song_play starts */
     uint32_t       origin;                        /* global_tick of step 0, modulo 2^32 (step 0 may

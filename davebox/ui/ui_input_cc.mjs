@@ -7,7 +7,8 @@
  */
 
 import { songEnter, songReturn, songLeave, songOnCC, songOnPlay, songOnRec, songModalUp, songCloseOpen, songBackChord, songOwnsClick,
-         songClipEdPlay, songClipEdExit, songClipEdUp, songClipEdAssign, songClipEdSidesOff } from './ui_song.mjs';
+         songClipEdPlay, songClipEdExit, songClipEdUp, songClipEdAssign, songClipEdSidesOff,
+         songSessionAsk, pasteSlots, rowSlots } from './ui_song.mjs';
 import { inputBankKnob, inputBankReset } from './ui_audio_input.mjs';
 import { auRecPress } from './ui_audio_rec.mjs';
 import {
@@ -4170,11 +4171,13 @@ function _onCC_side(d1, d2) {
                     invalidateLEDCache();
                     showActionPopup(S.shiftHeld ? 'CUT' : 'COPIED');
                 } else if (S.copySrc.kind === 'row') {
+                    if (!songSessionAsk('PASTE', rowSlots(clipIdx))) return;
                     copyRow(S.copySrc.row, clipIdx);
                     invalidateLEDCache();
                     forceRedraw();
                     showActionPopup('PASTED');
                 } else if (S.copySrc.kind === 'cut_row') {
+                    if (!songSessionAsk('PASTE', rowSlots(clipIdx))) return;    /* (the source's links follow it) */
                     cutRow(S.copySrc.row, clipIdx);
                     S.copySrc = { kind: 'row', row: clipIdx };
                     invalidateLEDCache();
@@ -4191,11 +4194,13 @@ function _onCC_side(d1, d2) {
                     invalidateLEDCache();
                     showActionPopup(S.shiftHeld ? 'CUT' : 'COPIED');
                 } else if (S.copySrc.kind === 'drum_clip') {
+                    if (!songSessionAsk('PASTE', pasteSlots(S.copySrc.track, S.copySrc.clip, S.activeTrack, clipIdx, false))) return;
                     copyDrumClip(S.copySrc.track, S.copySrc.clip, S.activeTrack, clipIdx);
                     invalidateLEDCache();
                     forceRedraw();
                     showActionPopup('PASTED');
                 } else if (S.copySrc.kind === 'cut_drum_clip') {
+                    if (!songSessionAsk('PASTE', pasteSlots(S.copySrc.track, S.copySrc.clip, S.activeTrack, clipIdx, true))) return;
                     cutDrumClip(S.copySrc.track, S.copySrc.clip, S.activeTrack, clipIdx);
                     S.copySrc = { kind: 'drum_clip', track: S.activeTrack, clip: clipIdx };
                     invalidateLEDCache();
@@ -4212,12 +4217,14 @@ function _onCC_side(d1, d2) {
                     invalidateLEDCache();
                     showActionPopup(S.shiftHeld ? 'CUT' : 'COPIED');
                 } else if (S.copySrc.kind === 'clip') {
+                    if (!songSessionAsk('PASTE', pasteSlots(S.copySrc.track, S.copySrc.clip, S.activeTrack, clipIdx, false))) return;
                     if (copyClip(S.copySrc.track, S.copySrc.clip, S.activeTrack, clipIdx) !== false) {
                         invalidateLEDCache();
                         forceRedraw();
                         showActionPopup('PASTED');
                     }
                 } else if (S.copySrc.kind === 'cut_clip') {
+                    if (!songSessionAsk('PASTE', pasteSlots(S.copySrc.track, S.copySrc.clip, S.activeTrack, clipIdx, true))) return;
                     if (cutClip(S.copySrc.track, S.copySrc.clip, S.activeTrack, clipIdx) !== false) {
                         S.copySrc = { kind: 'clip', track: S.activeTrack, clip: clipIdx };
                         invalidateLEDCache();
@@ -4230,11 +4237,13 @@ function _onCC_side(d1, d2) {
         } else if (S.shiftHeld && S.deleteHeld) {
             if (S.sessionView) {
                 /* Shift+Delete+scene row (Session View): hard reset all 8 clips in row */
+                if (!songSessionAsk('CLEAR', rowSlots(clipIdx))) return;
                 for (let t = 0; t < NUM_TRACKS; t++) hardResetClip(t, clipIdx);
                 forceRedraw();
                 showActionPopup('CLIPS', 'CLEARED');
             } else {
                 /* Shift+Delete+clip (Track View): full factory reset */
+                if (!songSessionAsk('CLEAR', [[S.activeTrack, clipIdx]])) return;
                 hardResetClip(S.activeTrack, clipIdx);
                 forceRedraw();
                 showActionPopup('CLIP', 'CLEARED');
@@ -4242,6 +4251,7 @@ function _onCC_side(d1, d2) {
         } else if (S.deleteHeld) {
             if (S.sessionView) {
                 /* Delete + scene row button (Session View): clear all 8 clips in that row */
+                if (!songSessionAsk('CLEAR', rowSlots(clipIdx))) return;
                 clearRow(clipIdx);
                 forceRedraw();
                 showActionPopup('SEQUENCES', 'CLEARED');
@@ -4253,6 +4263,7 @@ function _onCC_side(d1, d2) {
                     else showActionPopup('NO', 'SAMPLE');
                     forceRedraw();
                 } else {
+                    if (!songSessionAsk('CLEAR', [[S.activeTrack, clipIdx]])) return;
                     clearClip(S.activeTrack, clipIdx, true);
                     forceRedraw();
                     showActionPopup('SEQUENCE', 'CLEARED');

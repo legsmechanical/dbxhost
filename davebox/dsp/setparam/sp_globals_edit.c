@@ -218,6 +218,7 @@ static int sp_globals_edit(sp_ctx_t *cx) {
             srcTr->rec_pending_count = 0;
             srcTr->recording = 0;
             if (srcTr->queued_clip == srcC) srcTr->queued_clip = -1;
+            if (srcT == dstT) song_lmv_cut(inst, srcT, srcC, dstC);   /* the song's links follow */
             rui_mark(inst, dstT, dstC);   /* dest filled + src cleared */
             rui_mark(inst, srcT, srcC);
             inst->state_dirty = 1;
@@ -305,6 +306,7 @@ static int sp_globals_edit(sp_ctx_t *cx) {
             }
             drum_clip_clips_init(inst, dsrc);   /* the source's clips cleared, effects and pitch kept */
         }
+        for (t = 0; t < NUM_TRACKS; t++) song_lmv_cut(inst, t, srcRow, dstRow);   /* the song's links follow */
         rui_touch(inst);   /* row cut spans all tracks (copy + clear) — full re-sync */
         inst->state_dirty = 1;
         return 1;
@@ -390,6 +392,7 @@ static int sp_globals_edit(sp_ctx_t *cx) {
                 pfx_sync_from_clip(dstTr);
             if (srcC == (int)srcTr->active_clip)
                 pfx_sync_from_clip(srcTr);
+            if (srcT == dstT) song_lmv_cut(inst, srcT, srcC, dstC);   /* the song's links follow */
             /* Both dst (new content) and src (cleared) changed. */
             rui_mark(inst, dstT, dstC);
             rui_mark(inst, srcT, srcC);
@@ -498,6 +501,7 @@ static int sp_globals_edit(sp_ctx_t *cx) {
                 pfx_sync_from_clip(&inst->tracks[t]);
             inst->drum_redo_stopped = (uint8_t)(inst->drum_undo_stopped && clip_rearm(inst, t, c));
             inst->drum_undo_valid = 0;
+            song_lmv_turn(inst, 0);               /* a cut's links back with it */
             snprintf(inst->last_restore_info, sizeof(inst->last_restore_info), "d %d %d", t, c);
             rui_touch(inst);
             return 1;
@@ -556,6 +560,7 @@ static int sp_globals_edit(sp_ctx_t *cx) {
         }
         if (inst->undo_slc_t >= 0) au_undo_restore(inst, &inst->undo_slc, 1, inst->undo_slc_t, AU_SLC);
         inst->undo_valid = 0;
+        song_lmv_turn(inst, 0);                   /* a cut's links back with it */
         /* Also restore drum rows if snapshotted alongside melodic row undo */
         if (inst->drum_row_undo_valid) {
             int _s;
@@ -631,6 +636,7 @@ static int sp_globals_edit(sp_ctx_t *cx) {
                 pfx_sync_from_clip(&inst->tracks[t]);
             inst->drum_undo_stopped = (uint8_t)(inst->drum_redo_stopped && clip_restop(inst, t, c));
             inst->drum_redo_valid = 0;
+            song_lmv_turn(inst, 1);               /* ...and on again */
             snprintf(inst->last_restore_info, sizeof(inst->last_restore_info), "d %d %d", t, c);
             rui_touch(inst);
             return 1;
@@ -684,6 +690,7 @@ static int sp_globals_edit(sp_ctx_t *cx) {
         }
         if (inst->redo_slc_t >= 0) au_undo_restore(inst, &inst->redo_slc, 1, inst->redo_slc_t, AU_SLC);
         inst->redo_valid = 0;
+        song_lmv_turn(inst, 1);                   /* ...and on again */
         /* Also restore drum rows if snapshotted alongside melodic row redo */
         if (inst->drum_row_redo_valid) {
             int _s;

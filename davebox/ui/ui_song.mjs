@@ -57,6 +57,7 @@ import { White, LightGrey, DarkGrey, MoveLeft, MoveRight, MoveUp, MoveDown, Move
     from '/data/UserData/schwung/shared/constants.mjs';
 import { setLED, decodeDelta } from '/data/UserData/schwung/shared/input_filter.mjs';
 import { nowMs } from './ui_clock.mjs';
+import { dspGetStr } from './ui_dsp_get.mjs';
 import { showActionPopup, showActionPopupFor } from './ui_persistence.mjs';
 import { forceRedraw, invalidateLEDCache } from './ui_leds.mjs';
 import { trackClipHasContent } from './ui_scene.mjs';
@@ -1752,6 +1753,44 @@ function zoom(dir) {
  * again within COPY_CONFIRM_MS, the screen saying so ("tap replaces, but
  * double tap is required to confirm and oled directs users"). */
 const COPY_CONFIRM_MS = 1500;
+
+/* ---- Session edits of clips the song plays --------------------------------
+ * (Josh, 2026-12-03) A clip a linked region plays is the region's music: a
+ * Delete, a Shift + Delete, a paste over it, or a cut of it to another track
+ * asks first (IN SONG: 3 REGIONS, TAP AGAIN TO CLEAR), and the same gesture
+ * on the same clips again within COPY_CONFIRM_MS does it. A cut on its own
+ * track does not ask: the engine moves the links with the clip
+ * (song_lnk_move). The regions are read from the engine at the gesture, not
+ * the mirror, which only the song screen keeps (a project loaded since). */
+let sessAsk = null;
+function songLinkCount(slots) {
+    const txt = dspGetStr('song_sr');
+    const sr = (txt && parseSongRegions(txt)) || S.song.sr || [];
+    let n = 0;
+    for (const w of sr) {
+        if (w.flags & (SR_UNIQUE | SR_BAKED)) continue;
+        if (slots.some(([t, c]) => ((w.tracks >> t) & 1) && w.slot[t] === c)) n++;
+    }
+    return n;
+}
+/* true: go ahead. `verb` names the gesture on the screen (CLEAR, PASTE). */
+export function songSessionAsk(verb, slots) {
+    if (!slots || !slots.length) return true;
+    const n = songLinkCount(slots);
+    if (!n) { sessAsk = null; return true; }
+    const key = verb + ' ' + slots.map(([t, c]) => t + '.' + c).join(',');
+    if (sessAsk && sessAsk.key === key && nowMs() - sessAsk.ms < COPY_CONFIRM_MS) { sessAsk = null; return true; }
+    sessAsk = { key, ms: nowMs() };
+    showActionPopup('IN SONG: ' + n + (n === 1 ? ' REGION' : ' REGIONS'), 'TAP AGAIN TO ' + verb);
+    return false;
+}
+/* A row's clips: every track's at row r. */
+export function rowSlots(r) { const o = []; for (let t = 0; t < 8; t++) o.push([t, r]); return o; }
+/* A paste's clips the song would lose: the destination, and the source when a
+ * cut leaves its track (on its own track the links follow it). */
+export function pasteSlots(srcT, srcC, dstT, dstC, cut) {
+    return cut && srcT !== dstT ? [[dstT, dstC], [srcT, srcC]] : [[dstT, dstC]];
+}
 function copyRegion(h) {
     const i = holdRegion(h);
     return i >= 0 && isUnique(S.song.sr[i]) ? i : -1;

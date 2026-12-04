@@ -4425,6 +4425,54 @@ static void song_link_apply(seq8_instance_t *inst, uint32_t start, uint8_t mask,
     song_changed(inst);
 }
 
+/* A Session cut to another slot of its own track (clip_cut, drum_clip_cut,
+ * each track of row_cut): every region that linked the clip links where it
+ * went, so the song plays what it played (Josh, 2026-12-03). Links already
+ * on `to` stay. A combined copy's edge into or out of that clip follows too.
+ * `only`: just these region ids (Undo / Redo of the cut), NULL every one;
+ * the ids moved are set in `out`. Returns how many entries moved. */
+static int song_lnk_move(seq8_instance_t *inst, int t, int from, int to, const uint8_t *only, uint8_t *out) {
+    song_t *s = &inst->song;
+    int n = 0;
+    if (t < 0 || t >= SONG_TRACKS || from == to || from < 0 || to < 0 || from >= NUM_CLIPS || to >= NUM_CLIPS) return 0;
+    for (int i = 0; i < s->rg_n[t]; i++) {
+        song_rg_t *r = &s->rg[t][i];
+        int hit = 0;
+        if (only && !((only[r->id >> 3] >> (r->id & 7)) & 1u)) continue;
+        if (r->lnk == from + 1)  { r->lnk = (uint8_t)(to + 1); hit = 1; }
+        if (r->cin == from + 1)  { r->cin = (uint8_t)(to + 1); hit = 1; }
+        if (r->cout == from + 1) { r->cout = (uint8_t)(to + 1); hit = 1; }
+        if (!hit) continue;
+        n++;
+        if (out) out[r->id >> 3] |= (uint8_t)(1u << (r->id & 7));
+    }
+    if (n) {
+        song_recur(inst);                       /* a track playing it re-places on the next step */
+        song_changed(inst);
+    }
+    return n;
+}
+/* A cut's links: moved now and recorded (the cut has just begun its undo
+ * step, which cleared the record). */
+static void song_lmv_cut(seq8_instance_t *inst, int t, int from, int to) {
+    song_t *s = &inst->song;
+    if (t < 0 || t >= SONG_TRACKS) return;
+    memset(s->lmv_ids[t], 0, sizeof s->lmv_ids[t]);
+    s->lmv_from[t] = (uint8_t)from;
+    s->lmv_to[t] = (uint8_t)to;
+    if (song_lnk_move(inst, t, from, to, NULL, s->lmv_ids[t])) s->lmv_on = 1;
+}
+/* The clip Undo (redo 0) or Redo (1) of that step: the same links back, or
+ * on again. */
+static void song_lmv_turn(seq8_instance_t *inst, int redo) {
+    song_t *s = &inst->song;
+    if (s->lmv_on != (redo ? 2 : 1)) return;
+    for (int t = 0; t < SONG_TRACKS; t++)
+        if (redo) song_lnk_move(inst, t, s->lmv_from[t], s->lmv_to[t], s->lmv_ids[t], NULL);
+        else      song_lnk_move(inst, t, s->lmv_to[t], s->lmv_from[t], s->lmv_ids[t], NULL);
+    s->lmv_on = redo ? 1 : 2;
+}
+
 static int song_lane_target(const char **pp, char *tg) {
     int n = 0;
     const char *p = *pp;

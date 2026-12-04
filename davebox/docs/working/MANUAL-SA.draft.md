@@ -2694,6 +2694,8 @@ launched its clip in that row.
 
 Song Mode arranges your Session clips into a song on a timeline. A song is made of **regions**: each one spans every track and holds at most one clip per track. A region **links** the Session clips it was made from, so editing a clip in Session changes every region that plays it.
 
+Because of that, Session View asks before it removes or replaces a clip the song plays. [Delete] or [Shift] + [Delete] on such a clip (or its row), a paste over it, or a cut of it to another track shows IN SONG: 2 REGIONS and does nothing; press the same pad or button again within a second and a half to go ahead. A cut to another slot of the same track does not ask: the song's links move with the clip, so the song plays what it played (Undo moves them back).
+
 - [Shift] + [Note/Session] moves between your clips and the song. Your clips come back on the view you left them on.
 - [Note/Session] in Song Mode goes to Session View, as it does everywhere.
 - In Song Mode, on the song screen and in a region's editor, the screen has a frame: the header runs edge to edge and a line hangs from each end down the sides. The screen inside is 4 pixels narrower. [Note/Session] is lit full while you are in Song Mode.
