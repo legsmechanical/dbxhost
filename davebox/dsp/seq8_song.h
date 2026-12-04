@@ -333,6 +333,8 @@ typedef struct {
     uint8_t        enter;                         /* place every track on the next master step */
     uint8_t        off;                           /* tracks a hand took off the song (bit t) */
     uint8_t        back;                          /* back to the song on the next master step */
+    uint8_t        jump_on;                       /* a jump waits for the launch grid (song_jump) */
+    uint32_t       jump_to;                       /* ...to this step */
     uint32_t       from;                          /* where song_play starts */
     uint32_t       origin;                        /* global_tick of step 0, modulo 2^32 (step 0 may
                                                    * lie before the clock's own 0: song_play from a

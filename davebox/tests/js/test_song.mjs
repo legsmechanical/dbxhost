@@ -729,6 +729,24 @@ step('⭐⭐ hold a step + Play plays from that step, loop or not', () => {
     assert(!rig.writes.some(([k]) => k === 'song_link_done'), 'a Play hold ended a link gesture it never started');
 });
 
+step('⭐⭐ playing, hold a step + Play: the jump waits for Launch quantize (song_jump); Shift + Play jumps now', () => {
+    S.playing = true; S.launchQuant = 5;
+    rig.writes.length = 0;
+    stepDown(5); tap(PLAY); stepUp(5);
+    assert(rig.writes.some(([k, v]) => k === 'song_jump' && v === '80') && !rig.writes.some(([k]) => k === 'song_play'), JSON.stringify(rig.writes));
+    assert((S.actionPopupLines || []).join('|') === 'JUMP TO BAR 6|AT NEXT BAR', (S.actionPopupLines || []).join('|'));
+    S.launchQuant = 3; rig.writes.length = 0;
+    stepDown(5); tap(PLAY); stepUp(5);
+    assert((S.actionPopupLines || []).join('|') === 'JUMP TO BAR 6|AT NEXT BEAT', (S.actionPopupLines || []).join('|'));
+    rig.writes.length = 0;
+    stepDown(5); cc(SHIFT, 127); tap(PLAY); cc(SHIFT, 0); stepUp(5);
+    assert(rig.writes.some(([k, v]) => k === 'song_play' && v === '80') && !rig.writes.some(([k]) => k === 'song_jump'), 'Shift: ' + JSON.stringify(rig.writes));
+    S.launchQuant = 0; rig.writes.length = 0;
+    stepDown(5); tap(PLAY); stepUp(5);
+    assert(rig.writes.some(([k, v]) => k === 'song_play' && v === '80'), 'Launch Now: at once ' + JSON.stringify(rig.writes));
+    S.playing = false; tick();
+});
+
 step('a plain Play while the song plays is the ordinary Stop', () => {
     S.playing = true;
     rig.writes.length = 0;

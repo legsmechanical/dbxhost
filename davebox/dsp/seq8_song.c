@@ -1899,6 +1899,7 @@ static void song_recur(seq8_instance_t *inst) {
  * clip world plays clips, not the song's copies. */
 static void song_release_tracks(seq8_instance_t *inst) {
     song_t *s = &inst->song;
+    s->jump_on = 0;                            /* (a jump still waiting goes with the stop) */
     for (int t = 0; t < NUM_TRACKS; t++) {
         seq8_track_t *tr = &inst->tracks[t];
         /* on a region's copy, or on the Session clip a link put it on */
@@ -1924,6 +1925,7 @@ static void song_off(seq8_instance_t *inst) {
     s->run = SONG_OFF;
     s->enter = 0;
     s->back = 0;
+    s->jump_on = 0;
     s->off = 0;
     s->replace = 0;
     memset(s->cur, SONG_RG_NONE, sizeof s->cur);
@@ -1937,6 +1939,7 @@ static void song_end(seq8_instance_t *inst) {
     s->run = SONG_OFF;
     s->enter = 0;
     s->back = 0;
+    s->jump_on = 0;
     s->off = 0;
     s->replace = 0;
     memset(s->cur, SONG_RG_NONE, sizeof s->cur);
@@ -1986,7 +1989,22 @@ static void song_tick(seq8_instance_t *inst) {
     } else {
         pos = song_pos(inst);
         uint32_t la, lb;
-        if (song_lp(s, &la, &lb) && pos >= lb && s->prev_pos < lb) {
+        if (s->jump_on && inst->global_tick % QUANT_STEPS[inst->launch_quant] == 0) {
+            /* a queued jump, on the launch grid: the song moves under the
+             * clock, as the loop turns back (the clock's bars stay put);
+             * every track back on the song, as a jump now does */
+            s->jump_on = 0;
+            s->off = 0;
+            s->back = 0;
+            for (int t = 0; t < NUM_TRACKS; t++) {
+                inst->tracks[t].queued_clip = -1;
+                inst->tracks[t].pending_page_stop = 0;
+            }
+            s->origin = inst->global_tick - s->jump_to;
+            pos = song_pos(inst);
+            song_place_all(inst, pos, 1);
+            song_ms_chase(inst, pos);
+        } else if (song_lp(s, &la, &lb) && pos >= lb && s->prev_pos < lb) {
             s->origin += lb - la;
             pos = song_pos(inst);
             song_place_all(inst, pos, 1);
@@ -2042,6 +2060,7 @@ static void song_start_at(seq8_instance_t *inst, uint32_t from) {
     s->from = from;
     s->enter = 1;
     s->back = 0;
+    s->jump_on = 0;
     s->off = 0;
     s->origin = 0;
     s->last_gt = 0;
@@ -4418,7 +4437,7 @@ static int song_lane_target(const char **pp, char *tg) {
 
 /* Keys that are not edits of the regions: they leave a new region growing. */
 static int song_key_keeps_growth(const char *key) {
-    return !strcmp(key, "song_play") || !strcmp(key, "song_back") || !strcmp(key, "song_loop")
+    return !strcmp(key, "song_play") || !strcmp(key, "song_jump") || !strcmp(key, "song_back") || !strcmp(key, "song_loop")
         || !strcmp(key, "song_loop_on") || !strcmp(key, "song_loop_clear")
         || !strcmp(key, "song_aud") || !strcmp(key, "song_edit")
         || !strcmp(key, "song_out");             /* (taking a mis-tapped clip back out is part of the gesture) */
@@ -4600,6 +4619,14 @@ static int song_set_param_in(seq8_instance_t *inst, const char *key, const char 
         return 1;
     }
     if (!strcmp(key, "song_play")) { song_play(inst, (uint32_t)(my_atoi(val) < 0 ? 0 : my_atoi(val))); return 1; }
+    if (!strcmp(key, "song_jump")) {
+        /* a held step's Play while the song plays: the jump waits for the
+         * launch grid (Launch quantize; Now jumps now, as song_play) */
+        const uint32_t to = (uint32_t)(my_atoi(val) < 0 ? 0 : my_atoi(val));
+        if (inst->playing && s->run == SONG_RUNNING && !s->enter && inst->launch_quant > 0) { s->jump_on = 1; s->jump_to = to; }
+        else song_play(inst, to);
+        return 1;
+    }
     if (!strcmp(key, "song_back")) {
         /* hold Note/Session + Play: every track back on the song, next step */
         if (s->run == SONG_RUNNING && s->off) s->back = 1;

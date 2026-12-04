@@ -1924,7 +1924,10 @@ export function songOnStepRelease(k) {
 /* Play in Song mode: a held step plays from there; otherwise from the loop
  * start while the loop is on, else the song start. A plain press while
  * playing is the ordinary Stop (Shift restarts). Returns true when it was the
- * song's. An empty song leaves Play to the transport. */
+ * song's. An empty song leaves Play to the transport. While the song plays a
+ * held step's jump waits for the launch grid (Josh, 2026-12-03: Launch
+ * quantize; the engine's song_jump); Shift + Play jumps now. */
+const JUMP_AT = ['', 'NEXT 1/16', 'NEXT 1/8', 'NEXT BEAT', 'NEXT 1/2', 'NEXT BAR'];
 export function songOnPlay() {
     if (!songLive() || !S.song.len || S.recordCountingIn) return false;
     const m = S.song, h = S.songHeld;
@@ -1932,6 +1935,12 @@ export function songOnPlay() {
     if (h) {
         h.used = true;
         from = h.pos;
+        const lq = S.launchQuant | 0;
+        if (S.playing && !S.shiftHeld && lq > 0) {
+            host_module_set_param('song_jump', String(from));
+            showActionPopup('JUMP TO ' + posText(from), 'AT ' + (JUMP_AT[lq] || 'NEXT BAR'));
+            return true;
+        }
     } else {
         if (S.playing && !S.shiftHeld) return false;
         from = m.loopSet && m.loopOn ? m.loopA : 0;

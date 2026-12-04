@@ -2753,7 +2753,7 @@ A region from one Session row is named after it (S1 for row 1); a region whose c
 
 **Playing the song**
 
-- [Play] plays the song from its start, or from the loop start while the loop is on. Hold a step and press [Play] to play from that step. [Play] in Session View or Track View plays your clips as usual.
+- [Play] plays the song from its start, or from the loop start while the loop is on. Hold a step and press [Play] to play from that step. While the song plays, the jump waits for the Launch setting (the next bar at 1-bar, the next beat at 1/4; the screen says when), so it lands in time; at Now, or with [Shift] + [Play], it jumps at once. [Play] in Session View or Track View plays your clips as usual.
 - Empty bars are silent. At the end of the song the transport stops, unless a track has left the song.
 - The song plays on while you switch to your clips. Launching or stopping a clip by hand takes only that track off the song; the others keep playing it.
 - Hold [Note/Session] and press [Play] to bring every track back to the song, at the bar it is playing.
