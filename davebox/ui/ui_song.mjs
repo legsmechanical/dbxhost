@@ -61,7 +61,7 @@ import { dspGetStr } from './ui_dsp_get.mjs';
 import { showActionPopup, showActionPopupFor } from './ui_persistence.mjs';
 import { forceRedraw, invalidateLEDCache } from './ui_leds.mjs';
 import { trackClipHasContent } from './ui_scene.mjs';
-import { drawKitHeader, drawKitHeaderParamPages, drawKitList, drawKitPrompt, drawKitHintRow, kitHudTap, MV_FOOTER_Y }
+import { drawKitHeader, drawKitHeaderParamPages, drawKitList, drawKitPrompt, drawKitHintRow, kitHudTap, MV_FOOTER_Y, HINT_MENU_KEY }
     from './ui_movy.mjs';
 import { drawSongConfirm } from './ui_dialogs.mjs';
 import { fontPrint4x5, fontWidth4x5 } from './ui_fonts_pp.mjs';
@@ -984,7 +984,13 @@ function drawRegionMenu(i, sel) {
     drawKitList(rows.map((r) => r.id === 'color'
         ? { label: r.label, hdr: true, value: songColorName(w.color), editing: edit }
         : { label: r.label, hdr: true }), sel, { visible: 4 });
-    drawKitHintRow(MV_FOOTER_Y, edit ? [['JOG', 'COLOR'], ['CLICK', 'DONE']] : [['STEP', 'LENGTH'], ['CLICK', 'DO']]);
+    /* a unique region's hold also takes [Note/Session] (Copy in) and a lit
+     * top-row pad (take that track out), which nothing else on the screen
+     * says: those two go first, under the button's own ≡ (Josh, 2026-12-03).
+     * STEP LENGTH gives way, as four pairs do not fit the row. */
+    drawKitHintRow(MV_FOOTER_Y, edit ? [['JOG', 'COLOR'], ['CLICK', 'DONE']]
+        : isUnique(w) ? [[HINT_MENU_KEY, 'COPY IN'], ['PAD', 'OUT'], ['CLICK', 'DO']]
+        : [['STEP', 'LENGTH'], ['CLICK', 'DO']]);
 }
 
 function drawEditDialog(g) {

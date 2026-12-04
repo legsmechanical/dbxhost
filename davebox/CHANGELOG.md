@@ -21,7 +21,7 @@ the section into a versioned heading at release time.
   with one says EMPTY in the header). Hold an empty step and tap a later one for an empty unique region
   to fill; Edit region clip there gives the track an empty clip as long as the region. While you
   hold a region's step the pads show what is in it: tap a linked region's blinking clip, or a unique
-  region's blinking pad on the top row, to take that track out (a unique region's track, or a region's last one, asks first: tap the same pad again). On a unique region's step, [Note/Session] shows the Session clips to copy in: a tap copies a clip, a side button a row, and replacing a track's clip there takes a second tap (the screen says so). Play from the song start, the loop start or a held step (while the song plays, a held step's jump waits for the Launch setting; [Shift] + [Play] jumps at once), and loop
+  region's blinking pad on the top row, to take that track out (a unique region's track, or a region's last one, asks first: tap the same pad again). On a unique region's step, [Note/Session] shows the Session clips to copy in: a tap copies a clip, a side button a row, and replacing a track's clip there takes a second tap (the screen says so); the unique region's menu names both at the bottom (≡ COPY IN, PAD OUT). Play from the song start, the loop start or a held step (while the song plays, a held step's jump waits for the Launch setting; [Shift] + [Play] jumps at once), and loop
   part of the song: hold [Loop] and tap the first and last steps (pages between them are fine),
   or hold a region's step and press [Loop]; the steps inside the loop and the [Loop] button blink,
   and the header says LOOP. Regions show on the steps in their own color (unique white, linked green, or

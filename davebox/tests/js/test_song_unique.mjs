@@ -184,6 +184,19 @@ step('⭐⭐ a unique region\'s menu: no Make unique (05c), the jog stops at Col
     reset();
 });
 
+step('⭐⭐ a unique region\'s menu names Copy in under the Note/Session ≡ and a pad\'s take-out; a linked one keeps STEP LENGTH', () => {
+    reset([[1, 0, 32, 1, 7, [N, N, N, N, N, N, N, N]], [2, 64, 32, 0, 3, [1, 1, N, N, N, N, N, N]]]);
+    stepDown(0); tickHold();
+    assert(hints() === JSON.stringify([['\u2261', 'COPY IN'], ['PAD', 'OUT'], ['CLICK', 'DO']]), 'unique hints ' + hints());
+    const row = frame().filter((x) => x.fam === 'KitHintRow').pop();
+    assert(row && row.d.hints.length === 3, 'not drawn');
+    stepUp(0);
+    stepDown(4); tickHold();
+    assert(hints() === JSON.stringify([['STEP', 'LENGTH'], ['CLICK', 'DO']]), 'linked hints ' + hints());
+    stepUp(0 + 4);
+    reset();
+});
+
 step('⭐⭐ Split here: song_split at the held step; a linked region\'s halves both linked in the mirror, a unique one\'s both unique', () => {
     stepDown(1); tickHold(); click(); stepUp(1);    /* bar 2 */
     assert(JSON.stringify(keys()) === JSON.stringify(['song_split=16']), 'keys');
