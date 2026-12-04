@@ -56,17 +56,18 @@ const BARS_MAX = 64;
 
 /* ---- the menu ---------------------------------------------------------- */
 
-/* A row that opens a screen (a picker, the options) carries the chevron; one
- * that opens a confirm or a notice does not (UI_LANGUAGE §5.0). */
+/* The row marks (Josh, 2026-12-03; UI_LANGUAGE §5.0): every row here but
+ * Live merge asks before it acts — a scene or clip picker, the options, the
+ * bake dialog — so it ends in "..."; Live merge arms a notice, no mark. */
 const SESSION_ITEMS = [
-    { id: 'bake',          label: 'Bake scene',     chevron: true },   /* the scene picker */
-    { id: 'resample',      label: 'Resample scene', chevron: true },
-    { id: 'resample_clip', label: 'Resample clip',  chevron: true },   /* the clip picker */
+    { id: 'bake',          label: 'Bake scene...' },       /* the scene picker */
+    { id: 'resample',      label: 'Resample scene...' },
+    { id: 'resample_clip', label: 'Resample clip...' },    /* the clip picker */
     { id: 'merge',         label: 'Live merge' },
 ];
 const TRACK_ITEMS = [
-    { id: 'bake',          label: 'Bake clip' },
-    { id: 'resample_clip', label: 'Resample clip',  chevron: true },   /* the active clip's options */
+    { id: 'bake',          label: 'Bake clip...' },        /* the bake dialog */
+    { id: 'resample_clip', label: 'Resample clip...' },    /* the active clip's options */
     { id: 'merge',         label: 'Live merge track' },
 ];
 

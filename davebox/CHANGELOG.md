@@ -62,6 +62,11 @@ the section into a versioned heading at release time.
   (was 160), making room for long songs.
 
 ### Changed
+- **Menu rows say what a click does.** A row that asks first (a Yes or No, a name, a length, a
+  pick) ends in ..., a row that opens another list or screen shows >, and a row with neither acts at
+  once. So Quit..., Clear Song... and Swap Module... now end in dots; Projects, Templates, Host
+  Settings and Move Settings lose theirs and show >; Export to MIDI no longer shows ... although it
+  never asked.
 - **Song screen shows the page, not the whole song**: the OLED draws the 16 steps the pads show,
   at the zoom, so a long song stays readable; it pages and zooms with the steps. It shows the
   selected track (in the header and a mark on its row) and the song loop (a line under the steps).

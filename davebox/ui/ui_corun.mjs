@@ -200,7 +200,7 @@ function onServiceReturn(id, _result) {
     }
     /* Host Settings is opened only from the Project menu: closing it returns
      * there. */
-    if (id === "global_settings") S.pendingMenuAt = 'Host Settings...';
+    if (id === "global_settings") S.pendingMenuAt = 'Host Settings';
     /* Overlay services (fx_picker) need no module-side cleanup. */
     S.screenDirty = true;
 }
@@ -574,5 +574,5 @@ function cleanupAfterMoveSettings() {
     S._forceKnobReemit = true;
     forceRedraw();
     /* The tick reopens Project Settings on the row (it owns the menu import). */
-    if (dest !== 'overview') S.pendingMenuAt = 'Move Settings...';
+    if (dest !== 'overview') S.pendingMenuAt = 'Move Settings';
 }

@@ -134,7 +134,7 @@ step('⭐⭐ a MIDI FX module\'s Module page offers Position, reading Post, abov
     const l = labels();
     assert(l.includes('Position'), 'rows: ' + JSON.stringify(l));
     assert(!l.includes('Notes to Seq'), 'the retired row is back: ' + JSON.stringify(l));
-    assert(l.indexOf('Position') < l.indexOf('Swap Module'), 'the row sits below the destructive ones: ' + JSON.stringify(l));
+    assert(l.indexOf('Position') < l.indexOf('Swap Module...'), 'the row sits below the destructive ones: ' + JSON.stringify(l));
     assert(rowOf('Position').value === 'Post', 'reads ' + rowOf('Position').value);
 });
 

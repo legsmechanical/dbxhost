@@ -479,7 +479,7 @@ step('⭐⭐ the SLICER editor\'s pages turn on the jog (SLICES · SHAPE · SAMP
     jog(1); ticks(1);
     assert(ed.page === 2, 'the jog turned past page 3');
     click(); ticks(2);
-    assert(ed.pick && ed.pick.menu === 'sample' && E.auPickRows(ed).map((r) => r.label).join() === 'Load sample,Trim,Normalize',
+    assert(ed.pick && ed.pick.menu === 'sample' && E.auPickRows(ed).map((r) => r.label).join() === 'Load sample...,Trim...,Normalize...',
            'page 3\'s click did not open the SAMPLE menu: ' + JSON.stringify({ pick: ed.pick, rows: E.auPickRows(ed).map((r) => r.label) }));
     assert(!sentLike(/_au_(mark_add|set_even)/).length, 'a click on page 3 edited the slices: ' + JSON.stringify(sentLike(/_au_/)));
     back(); ticks(1);
@@ -1150,7 +1150,7 @@ step('⭐⭐ the SLICER editor\'s page 1: the picked slice — K1 / K3 its edges
     for (let i = 0; i < 20 && sent('t4_au_all_play').length < 2; i++) { S.shiftHeld = true; cc(74, 127); S.shiftHeld = false; }
     reset();
     shiftClick();
-    assert(ed.pick && ed.pick.menu === 'slices' && E.auPickRows(ed).map((r) => r.label).join() === 'Load sample,Even,Transient,Lazy,Clear all,Convert to kit',
+    assert(ed.pick && ed.pick.menu === 'slices' && E.auPickRows(ed).map((r) => r.label).join() === 'Load sample...,Even,Transient,Lazy,Clear all...,Convert to kit',
            'Shift + click did not open the SLICE menu: ' + JSON.stringify(ed.pick));
     tx = globalThis.__texts(() => shown());
     assert(tx.indexOf('SLICES') >= 0, 'the menu is not headed SLICES: ' + JSON.stringify(tx.slice(0, 3)));

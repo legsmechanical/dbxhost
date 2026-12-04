@@ -657,7 +657,7 @@ function modalDialogUp() {
         }
         if (S.confirmClearSession) {
             /* Clearing reloads the project; the menu comes back once it has. */
-            if (S.confirmClearSel === 0) { doClearSession(); S.pendingMenuAt = 'Clear Sess'; }
+            if (S.confirmClearSel === 0) { doClearSession(); S.pendingMenuAt = 'Clear Sess...'; }
             else { S.confirmClearSession = false; }
             S.screenDirty = true;
             return;

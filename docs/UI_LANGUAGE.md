@@ -685,11 +685,19 @@ Corollaries, each of which was a real screen before the cohesion pass:
 - **Do not invent a selection idiom.** Inverse video is it. A `< NAME >` value
   row and a `[x]` checkbox both existed here; the second actively collided with
   §6, where square brackets mean *being edited*.
-- **A row that opens something shows a chevron; a row that holds a value shows
-  the value.** `chevron` and `value` are mutually exclusive by construction, so
-  the right-hand column always answers exactly one question. A row that opens an
-  overlay AND has a value to show (an enum param, a knob's assignment) keeps the
-  value — the chevron is for doors with nothing else to say.
+- **A row's end says what a click does** (Josh, 2026-12-03). A row that ASKS
+  before it acts — a Yes/No, the keyboard, a length, a picker of what to use —
+  ends its label in `...` (`Quit...`, `Rename...`, `Swap Module...`). A row that
+  OPENS another list or screen without asking shows a chevron (`Projects >`,
+  `Presets >`). A row that acts at once carries neither (`Merge next`,
+  `Export to MIDI`). A row that asks only sometimes (a region's Delete asks
+  only when a region follows) carries neither. Three dots, never the `…`
+  character.
+- **A row that holds a value shows the value.** `chevron` and `value` are
+  mutually exclusive by construction, so the right-hand column always answers
+  exactly one question. A row that opens an overlay AND has a value to show (an
+  enum param, a knob's assignment) keeps the value — the chevron is for doors
+  with nothing else to say.
 - **⭑ QUALIFY ON COLLISION ONLY** (Josh, 2026-08-27). A list of things named by
   DATA shows the bare name; a qualifier is added to a row **only when another row
   in the same list carries the same name**, and it is a `qual` (movy small, beside

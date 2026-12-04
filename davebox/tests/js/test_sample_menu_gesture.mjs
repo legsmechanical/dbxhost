@@ -116,8 +116,10 @@ step('⭐⭐ Session View: a Sample tap opens the menu — on screen — Bake / 
     tap(C.MoveSample);
     assert(S.sampleMenu, 'no menu');
     assert(S.sampleMenu.items.map((i) => i.id).join() === 'bake,resample,resample_clip,merge', 'items: ' + JSON.stringify(S.sampleMenu.items));
-    /* the list grammar: a row that opens a screen (a picker) carries the chevron */
-    assert(S.sampleMenu.items.map((i) => !!i.chevron).join() === 'true,true,true,false', 'chevrons: ' + JSON.stringify(S.sampleMenu.items));
+    /* the row marks (2026-12-03): a row that asks first (a picker, the options)
+     * ends in "...", and none here opens a list, so none carries the chevron */
+    assert(S.sampleMenu.items.map((i) => i.label.endsWith('...')).join() === 'true,true,true,false'
+           && !S.sampleMenu.items.some((i) => i.chevron), 'marks: ' + JSON.stringify(S.sampleMenu.items));
     onScreen(R.drawSampleMenu, 'the Sample menu');
 });
 

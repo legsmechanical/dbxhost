@@ -350,6 +350,7 @@ function drawGlobalMenuList() {
         /* an action row may carry a live `status` (the Dictation add-on) */
         return { label: item ? (item.label || '') : '', hdr: true,
                  value: (item && typeof item.status === 'function') ? item.status()
+                     : item && item.chevron ? '>'
                      : formatItemValue(item, isEditing, S.globalMenuState.editValue) };
     }), S.globalMenuState.selectedIndex, {});
 }
@@ -861,7 +862,7 @@ export function openLoadSnapshot() {
 export function closeSnapshotPicker(toMenu) {
     const p = S.snapshotPicker;
     S.snapshotPicker = null;
-    if (p && toMenu !== false) S.pendingMenuAt = p.mode === 'load' ? 'Load state' : 'Save state';
+    if (p && toMenu !== false) S.pendingMenuAt = p.mode === 'load' ? 'Load state' : 'Save state...';
     S.screenDirty = true;
 }
 
@@ -931,7 +932,9 @@ export function snapshotPickerClick() {
 /* Storage and the save chain: ui_template.mjs.                        */
 /* ------------------------------------------------------------------ */
 
-const TEMPLATE_MENU = ['Rename', 'Replace with Current', 'Delete'];
+/* All three ask first (the keyboard, a Yes/No): "..." on each, no chevron
+ * (Josh, 2026-12-03, the row marks). */
+const TEMPLATE_MENU = ['Rename...', 'Replace with Current...', 'Delete...'];
 
 function _tmCurrent() {
     const m = S.templateManager;
@@ -1026,8 +1029,8 @@ export function templateManagerClick() {
     }
     if (m.menu) {
         const row = TEMPLATE_MENU[m.menu.sel];
-        if (row === 'Rename') { _tmStartRename(t); return; }
-        m.confirm = { kind: row === 'Delete' ? 'delete' : 'replace', sel: 1 };   /* opens on No */
+        if (row === 'Rename...') { _tmStartRename(t); return; }
+        m.confirm = { kind: row === 'Delete...' ? 'delete' : 'replace', sel: 1 };   /* opens on No */
         S.screenDirty = true;
         return;
     }
@@ -1090,7 +1093,7 @@ export function drawTemplateManager() {
     }
     if (m.menu && t) {
         drawKitHeader(t.name || t.id, false);
-        drawKitList(TEMPLATE_MENU.map(l => ({ label: l, chevron: l === 'Rename' })), m.menu.sel, { hostLabels: false });
+        drawKitList(TEMPLATE_MENU.map(l => ({ label: l })), m.menu.sel, { hostLabels: false });
         return;
     }
     drawKitHeader('TEMPLATES', false);
@@ -1375,7 +1378,7 @@ function _closeProjectPadPicker_impl() {
     S.projectPadPicker = null;
     /* Opened from the Project menu: leaving it returns there — unless a project
      * was LOADED (Josh, 2026-10-02: "The loaded project"); _pppLoad clears it. */
-    if (_p && _p.fromMenu) S.pendingMenuAt = 'Projects...';
+    if (_p && _p.fromMenu) S.pendingMenuAt = 'Projects';
     computePadNoteMap();            /* pads become NOTES again (DSP side) */
     S.ledInitComplete = false;      /* repaint the sequencer surface */
     invalidateLEDCache();
@@ -1477,7 +1480,7 @@ export function _pppMenuModel(p, k) {
     } else {
         rows.push({ kind: 'load', label: 'Load' });
     }
-    rows.push({ kind: 'rename', label: 'Rename' });
+    rows.push({ kind: 'rename', label: 'Rename...' });
     rows.push({ kind: 'color',  label: 'Color' });
     return rows;
 }
@@ -2284,7 +2287,9 @@ function _drawProjectPadPicker_impl() {
             /* Action rows take the SMALL (movy label) font — the name above
              * stays in the header font, so the two element kinds read apart
              * at a glance (Josh, 2026-08-23). */
-            if (r.kind === 'rename' || r.kind === 'color')
+            /* (2026-12-03, the row marks: Rename asks, so it carries "..."
+             * instead; Color opens a list and keeps the chevron) */
+            if (r.kind === 'color')
                 return { label: r.label, chevron: true };
             return { label: r.label };
         }));

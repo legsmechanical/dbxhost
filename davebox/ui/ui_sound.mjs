@@ -645,16 +645,16 @@ function configRows(t) {
     if (GS.trackPadMode[t] !== PMC && !padSampled(GS.trackPadMode[t])) {
         rows.push({ key: 'midi_export', label: 'Export to MIDI',
             action: () => requestClipMidiExport(t),
-            get: () => 0, fmt: () => '...' });
+            get: () => 0, fmt: () => '' });                 /* acts at once: no mark */
     }
     /* Flatten track (named Freeze track until 2026-10-30; Josh: "freeze track lives on track config"):
      * every clip resampled into an Audio clip (ui_audio_convert) — on an
      * Audio track, each clip in place ("audio tracks ought to be able to be
      * frozen ... just like the others"). Not on a Conductor (no sound). */
     if (GS.trackPadMode[t] !== PMC) {
-        rows.push({ key: 'freeze', label: 'Flatten track',
+        rows.push({ key: 'freeze', label: 'Flatten track...',  /* asks first (its options) */
             action: () => freezeTrackRequest(t, GS.trackRoute[t] === 0 && !!engineLoadedModule(slotIndex(t), 'synth')),
-            get: () => 0, fmt: () => '...' });
+            get: () => 0, fmt: () => '' });
     }
     return rows;
 }
@@ -2805,7 +2805,7 @@ function openPresets() {
      * list on screen to shift-click, so without this row the gesture is simply
      * unreachable from where you are. Last in the list, because it is still the
      * destructive one: it throws away the sound you are editing. */
-    S.srcRows.push({ kind: 'swap', label: 'Swap Module' });
+    S.srcRows.push({ kind: 'swap', label: 'Swap Module' });   /* (drawn "Swap Module...": renderPresetSrc) */
     if (S.presetSrcIdx >= S.srcRows.length) S.presetSrcIdx = 0;
     S.view = VIEW_PRESET_SRC;
 }
@@ -3738,7 +3738,7 @@ const TRACK_MENU_GROUPS = [
     ['Transpose', 'VelIn', 'AftTch'],
     ['Looper', 'Mute Mode'],             /* what the track's notes do: looped, muted */
     ['Grv Amt', 'Grv Timing', 'Grv Velocity', 'Grv Random'],
-    ['Export to MIDI', 'Flatten track'],      /* the one-shot actions on the clips */
+    ['Export to MIDI', 'Flatten track...'],   /* the one-shot actions on the clips */
     ['Parallel'],
 ];
 const TRACK_MENU_DROPPED = { muted: true, soloed: true };
@@ -4245,7 +4245,7 @@ function renderModBus() {
         return;
     }
     renderInChain(rows.map((r) => (r.kind === 'new'
-        ? { label: ModBus.modBusRowLabel(r), hdr: true, chevron: true }
+        ? { label: ModBus.modBusRowLabel(r), hdr: true }             /* creates at once: no mark */
         : { label: ModBus.modBusRowLabel(r), hdr: true,
             value: modBusRowValueNamed(r), chevron: true })),
         S.modBusIdx);
@@ -4282,6 +4282,10 @@ function renderModBusGroup() {
         ? { label: it.label, hdr: true,
             value: String(ModBus.modBusSendValueForRow(row, it.id)),
             editing: i === S.modBusActIdx && S.modBusEditing }
+        /* the row marks (Josh, 2026-12-03): Rename and Delete ask first
+         * (the keyboard, the Cancel / Delete rows), the rest open a list */
+        : (it.id === 'rename' || it.id === 'delete')
+        ? { label: it.label + '...', hdr: true }
         : { label: it.label, hdr: true, chevron: true })),
         S.modBusActIdx);
 }
@@ -4351,7 +4355,7 @@ function renderModBusChain() {
     const _c = rows[S.modBusChainIdx];
     const bh = _c && _c.kind !== 'add' && _c.module ? followShift([['CLK', 'EDIT'], ['SHFT', 'CHANGE']]) : null;
     renderInChain(rows.map((c) => (c.kind === 'add'
-        ? { label: '+ Add effect', hdr: true }
+        ? { label: '+ Add effect...', hdr: true }                /* asks which (the browser) */
         : { label: c.label, hdr: true,
             /* The insert's OWN name first — several effects can ship in one
              * binary, and then the abbreviation is the same on every box.
@@ -4516,7 +4520,7 @@ function knobLegRows() {
             rows.push({ kind: 'travel', leg: j, label: ' Travel',
                         value: legFullTravel(leg) ? 'Full' : 'Bounded' });
     }
-    rows.push({ kind: 'add', label: '+ Add target', value: '' });
+    rows.push({ kind: 'add', label: '+ Add target...', value: '' });   /* asks which (a picker) */
     return rows;
 }
 export function soundKnobLegRowsForTest() { return knobLegRows(); }
@@ -5606,8 +5610,8 @@ function openListMenu(gen, from) {
      * than present and refusing, the same way a position with nowhere to go is
      * not offered Move Left. Clear is allowed on it. */
     if (mlFilter && !ModuleLists.isProtected(mlFilter)) {
-        rows.push({ act: 'rename', label: 'Rename ' + mlFilter });
-        rows.push({ act: 'delete', label: 'Delete ' + mlFilter });
+        rows.push({ act: 'rename', label: 'Rename ' + mlFilter + '...' });   /* both ask first */
+        rows.push({ act: 'delete', label: 'Delete ' + mlFilter + '...' });
     }
     rows.push({ act: 'clear', label: 'Clear ' + active });
 
@@ -12529,7 +12533,7 @@ function pickRowCell(r, idx) {
      * ⚠ `chevron` and `value` are mutually exclusive there (chevron wins),
      * which is why the Move Generator row carries its marker in the value
      * string instead — it has to show WHICH instrument it opens. */
-    if (r.kind === 'settings' || r.kind === 'config' || r.kind === 'patches')
+    if (r.kind === 'settings' || r.kind === 'config' || r.kind === 'patches' || r.kind === 'modbus')
         return { label: r.label, hdr: true, chevron: true };
     if (r.kind !== 'block') return { label: r.label, hdr: true };
     /* A bypassed block still says what it holds — you need to know WHAT is
@@ -13727,7 +13731,7 @@ function ppIo() {
                     const rows = [{ label: 'Preset', value: presetRowValue(),
                                     action: 'up_load' }];
                     if (presetRecord()) rows.push({ label: 'Save', action: 'up_save' });
-                    rows.push({ label: 'Save As', action: 'up_save_as' });
+                    rows.push({ label: 'Save As...', action: 'up_save_as' });   /* the keyboard */
                     if (presetRecord()) rows.push({ label: 'Delete', action: 'up_delete' });
                     return rows;
                 })() },
@@ -13739,25 +13743,25 @@ function ppIo() {
                      * tree to open — openMenu's own test — or it would answer
                      * "NO MENU" to a row we chose to show. */
                     ...((S.levels && (S.rootKey || S.modes))
-                        ? [{ label: 'Module Menu', action: 'module_menu' }] : []),
+                        ? [{ label: 'Module Menu', value: '>', action: 'module_menu' }] : []),   /* a list: the chevron */
                     /* ⭑ MODULE HELP (upstream #372 on dAVEBOx's own page): only
                      * when the module ships a help file — a row that answered
                      * "no help" would be a door to nothing. Cached per module. */
                     ...(engineModuleHelp(S.comp, S.moduleId)
-                        ? [{ label: 'Module Help', action: 'module_help' }] : []),
+                        ? [{ label: 'Module Help', value: '>', action: 'module_help' }] : []),
                     /* ⭑ BUSES: a second door to the Sound menu's Buses screen
                      * (Josh, 2026-09-26: "Just another way in to the same
                      * interface as the buses item on sound menu"). The same
                      * predicate as that row, so the two doors never disagree:
                      * only a module that splits its voices offers it. */
                     ...(ModBus.modBusDoorState(S.modBus) === 'open'
-                        ? [{ label: ModBus.MODBUS_LABEL, action: 'module_buses' }] : []),
+                        ? [{ label: ModBus.MODBUS_LABEL, value: '>', action: 'module_buses' }] : []),
                     /* ⭑ POSITION: Pre / Post for this MIDI FX module
                      * (fxPosOffered). The value is the engine's mirror:
                      * nothing is read from the device in here. */
                     ...(fxPosOffered()
                         ? [{ label: FX_POS_LABEL, value: GS.trackFxPre[S.track] ? 'Pre' : 'Post', action: 'fx_position' }] : []),
-                    { label: 'Swap Module', action: 'swap_module' },
+                    { label: 'Swap Module...', action: 'swap_module' },     /* asks which module */
                     /* ⭑ REMOVE IS THE `[ none ]` PICK, reached through the same
                      * applyModulePick — not a second way to clear a slot. */
                     { label: 'Remove Module', action: 'remove_module' },
@@ -14603,7 +14607,9 @@ function clearListMsgBand() {
 }
 
 function renderPresetSrc() {
-    renderInChain(S.srcRows.map(r => r.label), S.presetSrcIdx);
+    /* the row marks (Josh, 2026-12-03): the lists a chevron, Swap Module
+     * "..." (it asks which module) */
+    renderInChain(S.srcRows.map(r => r.kind === 'swap' ? r.label + '...' : { label: r.label, chevron: true }), S.presetSrcIdx);
 }
 
 function renderChainPatches() {
@@ -14616,7 +14622,8 @@ function renderChainPatches() {
         return;
     }
     /* '*' marks the slot's current patch — the one [Save] would overwrite. */
-    const rows = ['[Save]', '[Save as…]'].concat(
+    /* both ask first (the overwrite Yes/No or the keyboard): "..." */
+    const rows = ['[Save...]', '[Save as...]'].concat(
         S.patchNames.map(n => (n === S.patchCur ? '*' : ' ') + n));
     /* ⚠ A message keeps the FULL screen: it lives at y58, under where the box
      * ends, so floating would simply hide it. §5.0's not-a-list exception. */
@@ -14644,7 +14651,7 @@ function renderPresetList() {
         return;
     }
     drawKitHeader('USER PRESETS', false);
-    const rows = ['[Save current…]'].concat(S.userPresets.map(p => p.name));
+    const rows = ['[Save current...]'].concat(S.userPresets.map(p => p.name));
     /* a preset row: the click loads, Shift + click deletes (it asks) —
      * the band is the message's while one shows */
     const uh = !S.presetMsg && S.userIdx >= 1 && S.userPresets[S.userIdx - 1]

@@ -1167,7 +1167,7 @@ screen('xpose-confirm', '6.2 Key and Scale', 'Transpose clips?',
             if (!S.confirmXpose) throw new Error('no transpose confirm'); });
 screen('menu-foot', '30.1 Project Settings', 'Project Settings — the foot of the list',
     'Near the foot of the list are Suspend session, Quit and Host Settings. Projects, Save and Load state, Clear Sess and Export sit just above them.',
-    () => { openSettings(); menuTo('Quit'); });
+    () => { openSettings(); menuTo('Quit...'); });
 screen('tap-tempo', '30.1 Project Settings', 'Tap Tempo',
     'Hold [Shift] and press [Step 5], then tap any pad in time and the tempo follows. Turn the jog to fine-tune it.',
     () => { press(MoveShift); noteOn(STEP(4), 127); noteOff(STEP(4)); release(MoveShift); ticks(2);
@@ -1175,7 +1175,7 @@ screen('tap-tempo', '30.1 Project Settings', 'Tap Tempo',
             for (let i = 0; i < 4; i++) { noteOn(PAD(9), 100); noteOff(PAD(9)); ticks(47); } });
 screen('save-state-confirm', '5.3 Save States', 'Save state',
     'Save state in Project Settings asks first, and says how many of the 16 snapshots are used.',
-    () => { openSettings(); menuTo('Save state'); click(); ticks(2); if (!S.confirmSaveState) throw new Error('no confirm'); });
+    () => { openSettings(); menuTo('Save state...'); click(); ticks(2); if (!S.confirmSaveState) throw new Error('no confirm'); });
 screen('snapshot-picker', '5.3 Save States', 'Load state',
     'Load state in Project Settings lists the saved snapshots by date and time, newest first.',
     () => {
@@ -1190,25 +1190,25 @@ screen('snapshot-picker', '5.3 Save States', 'Load state',
     });
 screen('clear-session-confirm', '30.1 Project Settings', 'Clear Session',
     'Clear Session asks you to confirm first, because it cannot be undone.',
-    () => { openSettings(); menuTo('Clear Sess'); click(); ticks(2); if (!S.confirmClearSession) throw new Error('no confirm'); });
+    () => { openSettings(); menuTo('Clear Sess...'); click(); ticks(2); if (!S.confirmClearSession) throw new Error('no confirm'); });
 screen('export-confirm', '27.1 Export to Ableton', 'Export to Ableton',
     'With the transport stopped, Export to Ableton in Project Settings asks you to confirm before it writes the bundle.',
-    () => { stopTransport(); openSettings(); menuTo('Export to Ableton'); click(); ticks(4);
+    () => { stopTransport(); openSettings(); menuTo('Export to Ableton...'); click(); ticks(4);
             if (!S.confirmExport) throw new Error('no export confirm'); });
 screen('export-conductor', '27.1 Export to Ableton', 'Export — Apply Conductor?',
     'With a Conductor in the set, the export asks whether to fold its transposition into the responding clips.',
-    () => { stopTransport(); openSettings(); menuTo('Export to Ableton'); click(); ticks(4);
+    () => { stopTransport(); openSettings(); menuTo('Export to Ableton...'); click(); ticks(4);
             jog(-1); ticks(1); click(); ticks(2);
             if (!S.confirmExportCondPhase) throw new Error('no Apply Conductor step'); });
 screen('quit-confirm', '5.2 Saving, Suspending and Leaving', 'Quit',
     'Quit in Project Settings saves and leaves the session.',
-    () => { openSettings(); menuTo('Quit'); click(); ticks(2); if (S.confirmExit !== 'quit') throw new Error('no quit confirm'); });
+    () => { openSettings(); menuTo('Quit...'); click(); ticks(2); if (S.confirmExit !== 'quit') throw new Error('no quit confirm'); });
 screen('suspend-confirm', '5.2 Saving, Suspending and Leaving', 'Suspend session',
     'Suspend session in Project Settings parks dAVEBOx in the background.',
-    () => { openSettings(); menuTo('Suspend session'); click(); ticks(2); if (S.confirmExit !== 'suspend') throw new Error('no suspend confirm'); });
+    () => { openSettings(); menuTo('Suspend session...'); click(); ticks(2); if (S.confirmExit !== 'suspend') throw new Error('no suspend confirm'); });
 screen('exiting', '5.2 Saving, Suspending and Leaving', 'Exiting',
     'This is the last frame before the device is handed back.',
-    () => { openSettings(); menuTo('Quit'); click(); ticks(2); jog(-1); ticks(1); click(); ticks(12);
+    () => { openSettings(); menuTo('Quit...'); click(); ticks(2); jog(-1); ticks(1); click(); ticks(12);
             if (!S.exitFarewell) throw new Error('no farewell screen'); });
 
 /* 2 — Projects (Shift + Step 1) */

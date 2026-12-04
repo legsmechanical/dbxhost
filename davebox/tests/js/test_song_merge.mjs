@@ -263,7 +263,7 @@ step('⭐⭐ Flatten Song: the Song menu row, a confirm (No the default), then t
     reset(THREE);
     songMenu();
     let l = list();
-    assert(l && l.rows.map((x) => x.label).join(',') === 'Follow,Flatten Song,Clear Song', JSON.stringify(l && l.rows));
+    assert(l && l.rows.map((x) => x.label).join(',') === 'Follow,Flatten Song...,Clear Song...', JSON.stringify(l && l.rows));
     jog(1); click();
     assert(S.songConfirm && S.songConfirm.kind === 'flatten' && S.songConfirm.sel === 1, 'no confirm, or Yes the default');
     click();                                        /* No */

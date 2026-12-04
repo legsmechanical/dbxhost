@@ -47,6 +47,11 @@ import { grooveOptions, grooveCurrentIndex, grooveSelect, grooveLabel,
 
 /* Launch quantization: 0=Now, 1=1/16, 2=1/8, 3=1/4, 4=1/2, 5=1-bar; default 0 */
 
+/* THE ROW MARKS (Josh, 2026-12-03): a row that asks before it acts (a
+ * Yes/No, a keyboard, a picker) ends in "..."; a row that opens another list
+ * or screen without asking shows a chevron; one that acts at once, neither. */
+function door(item) { if (item) item.chevron = true; return item; }
+
 function buildGlobalMenuItems() {
     return [
         /* ---- the track section DISSOLVED (2026-08-13) ----
@@ -282,10 +287,10 @@ function buildGlobalMenuItems() {
          * closes the menu itself. Shift+Step 1 is the shortcut twin.
          * Projects (project-cmd.sh, projects.json) are part of this host, so
          * the entry is always present. */
-        createAction('Projects...', function() {
+        door(createAction('Projects', function() {
             openProjectPadPicker();
             if (S.projectPadPicker) S.projectPadPicker.fromMenu = true;   /* Back returns here */
-        }),
+        })),
         /* Saved project TEMPLATES (Josh, 2026-09-30: "put set as template in
          * the project menu"; 2026-10-21: "multiple templates and a template
          * manager"). Save names a new one from the project you are in;
@@ -293,47 +298,47 @@ function buildGlobalMenuItems() {
         createAction(SAVE_ROW, function() {
             requestSaveTemplate();
         }),
-        anyTemplates() ? createAction(LIST_ROW, function() {
+        anyTemplates() ? door(createAction(LIST_ROW, function() {
             openTemplateManager();
-        }) : null,
+        })) : null,
         createDivider(),
-        createAction('Save state', function() {
+        createAction('Save state...', function() {
             S.confirmSaveCount = loadSnapshotManifest(S.currentSetUuid).length;
             S.confirmSaveState = true;
             S.confirmSaveSel   = 1;   /* default No */
         }),
-        createAction('Load state', function() {
+        door(createAction('Load state', function() {
             openLoadSnapshot();
-        }),
-        createAction('Clear Sess', function() {
+        })),
+        createAction('Clear Sess...', function() {
             S.confirmClearSession = true;
             S.confirmClearSel     = 1;
             S.screenDirty         = true;
         }),
         createDivider(),
-        createAction('Export to Ableton', function() {
+        createAction('Export to Ableton...', function() {
             requestExport();
         }),
         /* Audio clips' samples live in the project; a sample no clip (and no
          * saved state) uses any more stays until this (ui_audio_chooser).
          * Josh, 2026-10-26: "we need a mechanism to purge unused samples". */
-        createAction('Purge samples', function() {
+        createAction('Purge samples...', function() {
             const p = auPurgeScan();
             if (!p.files.length) { showMenuInfo('No unused samples', 'in this project.'); return; }
             S.confirmPurge = p; S.confirmPurgeSel = 1;   /* opens on No */
             S.screenDirty = true;
         }),
         createDivider(),
-        createAction('Suspend session', function() {
+        createAction('Suspend session...', function() {
             /* Park dAVEBOx in the background — after the exit confirm
              * (Josh, 2026-09-05); Yes runs _suspendModule.
              * ⚠ "same as hold-Back" no longer: holding Back does nothing now,
              * and this is the only way to suspend. */
             S.confirmExit = 'suspend'; S.confirmExitSel = 1;
-            S.confirmExitFromMenu = 'Suspend session';   /* No returns here */
+            S.confirmExitFromMenu = 'Suspend session...';   /* No returns here */
             S.globalMenuOpen = false;
         }),
-        createAction('Quit', function() {
+        createAction('Quit...', function() {
             /* Confirm first (Josh, 2026-09-05); Yes runs exitSessionNow():
              * save, then the exit a tick later so the save lands.
              *
@@ -350,7 +355,7 @@ function buildGlobalMenuItems() {
              * Either way we save first, and either way the exit happens a tick
              * later so the save actually lands. */
             S.confirmExit = 'quit'; S.confirmExitSel = 1;
-            S.confirmExitFromMenu = 'Quit';   /* No returns here */
+            S.confirmExitFromMenu = 'Quit...';   /* No returns here */
             S.globalMenuOpen = false;
         }),
         createDivider(),
@@ -358,15 +363,15 @@ function buildGlobalMenuItems() {
          * overlay SERVICE on top of the running session (claims re-derive on
          * close). This replaced the deleted Shift+Vol+Step2 / Shift+Step2-hold
          * host gestures (2026-08-09) — the menu entry is now the only door. */
-        createAction('Host Settings...', function() {
+        door(createAction('Host Settings', function() {
             host_open_service('global_settings', { keep_mask: DAVEBOX_PICKER_KEEP_MASK });
             S.globalMenuOpen = false;
-        }),
+        })),
         /* Move's own Settings menu, in co-run (Josh, 2026-09-28) — the
          * session's copy of Move's settings, never the user's own. */
-        createAction('Move Settings...', function() {
+        door(createAction('Move Settings', function() {
             enterMoveSettingsCoRun();
-        }),
+        })),
         /* Bluetooth: the radio itself, for Bluetooth MIDI devices. Off powers
          * the controller down (paired devices drop); On lets a trusted device
          * come back by itself. Shown only on a unit that has a controller. */
@@ -385,9 +390,9 @@ function buildGlobalMenuItems() {
             set: function(v) { setDaveWindowOn(v); },
             onLabel: 'On', offLabel: 'Off'
         }),
-        createAction('Open Your Dave Box', function() {
+        door(createAction('Open Your Dave Box', function() {
             openDaveBox();     /* closes the menu itself when it opens */
-        }),
+        })),
     ].filter(Boolean);   /* drops the host-gated entries when absent */
 }
 

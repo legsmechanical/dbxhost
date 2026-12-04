@@ -152,7 +152,7 @@ step('⭐ a synth that splits its voices: the Module page offers Buses, before S
     openTrackEditor(true);
     const l = labelsOf();
     assert(l.includes('Buses'), 'no Buses row: ' + JSON.stringify(l));
-    assert(l.indexOf('Buses') === l.indexOf('Swap Module') - 1, 'Buses not just above Swap Module: ' + JSON.stringify(l));
+    assert(l.indexOf('Buses') === l.indexOf('Swap Module...') - 1, 'Buses not just above Swap Module: ' + JSON.stringify(l));
 });
 step('⭐⭐ THE GESTURE: click in, jog to Buses, click — the bus list is on screen', () => {
     click(); ticks(1);
@@ -181,7 +181,7 @@ step('⭐ Back at the bus list lands on the Module page, not the Sound menu', ()
 step('⚠ CONTROL: a synth that declares NO voices gets no Buses row; Swap is still there', () => {
     openTrackEditor(false);
     const l = labelsOf();
-    assert(!l.includes('Buses') && l.includes('Swap Module'), 'rows: ' + JSON.stringify(l));
+    assert(!l.includes('Buses') && l.includes('Swap Module...'), 'rows: ' + JSON.stringify(l));
     assert(swallowed === null, 'an exception was swallowed: ' + swallowed);
 });
 

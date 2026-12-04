@@ -205,7 +205,7 @@ export function drawAutomationBankBody() {
     const rows = autoBankRows(t, c);
     const listRows = rows.map(r => ({ label: r.label, value: rowValue(r, t, c) }));
     if (a.menu) {
-        listRows.push({ label: '+ Add lane' });
+        listRows.push({ label: '+ Add lane...' });            /* asks which (a picker) */
         if (rows.length) listRows.push({ label: 'Clear all', hdr: true });
     }
     if (a.sel >= listRows.length) a.sel = Math.max(0, listRows.length - 1);

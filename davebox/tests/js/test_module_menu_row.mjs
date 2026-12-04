@@ -136,7 +136,7 @@ step('⭐ the Module page offers "Module Menu" first, above Swap and Remove', ()
     enterMasterFxBlock();
     const p = walkTo('Module');
     const labels = (p.entries || []).map(e => e.label);
-    assert(labels[0] === 'Module Menu' && labels.indexOf('Swap Module') === 1 &&
+    assert(labels[0] === 'Module Menu' && labels.indexOf('Swap Module...') === 1 &&
            labels.indexOf('Remove Module') === 2, 'Module page rows: ' + JSON.stringify(labels));
 });
 
@@ -226,7 +226,7 @@ step('CONTROL: a module with NO hierarchy tree is not offered the row', () => {
     const p = walkTo('Module');
     const labels = (p.entries || []).map(e => e.label);
     assert(labels.indexOf('Module Menu') < 0, 'a row that would only answer NO MENU: ' + JSON.stringify(labels));
-    assert(labels.indexOf('Swap Module') >= 0, 'rig: the Module page is not the one we expect');
+    assert(labels.indexOf('Swap Module...') >= 0, 'rig: the Module page is not the one we expect');
 });
 
 if (swallowed !== null) { console.error('  FAIL — a SWALLOWED exception reached the jserr log:\n' + swallowed); failed = 1; }

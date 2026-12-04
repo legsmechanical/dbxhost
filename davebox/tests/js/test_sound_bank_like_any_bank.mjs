@@ -129,7 +129,7 @@ step('(1) a map pick at rest of MIX records it AT ONCE and saves the sidecar in 
 step('(2) SUSPEND from a track resting on SOUND+CFG keeps SOUND+CFG', () => {
     put(0, BANK_SOUND, false);
     files.delete(UIP);
-    menuAction('Suspend session');
+    menuAction('Suspend session...');
     jog(1); click();                                 /* No -> Yes, confirm */
     assert(S.pendingSuspendManaged, 'rig: did not suspend');
     assert(S.trackActiveBank[0] === BANK_SOUND, 'suspend moved the track off SOUND+CFG: ' + S.trackActiveBank[0]);

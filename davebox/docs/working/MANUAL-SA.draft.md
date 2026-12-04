@@ -256,6 +256,10 @@ In a list, turn the jog to move and press it to open or change a row. A number s
 while you change it; press again to set it. In a list of choices, [Back] leaves the value as it was.
 In Project Settings, [Back] also cancels a change in progress.
 
+A row's end says what a press does. A row ending in ... asks you something first: a Yes or No, a
+name, a length, or what to pick. A row with > at the right opens another list or screen. A row with
+neither does its job at once.
+
 ### 3.6.1 Typing a Name
 
 The on-screen keyboard opens whenever you name something. Turn the jog to a key and click to type
@@ -518,7 +522,7 @@ Input Quantize, and the project settings, including a loaded groove. No clips, n
 A Slicer comes along whole, sample included; Audio tracks arrive empty.
 
 To use a template, see [Creating a Project](#512-creating-a-project). To rename, replace or delete
-one, choose Templates... in Project Settings.
+one, choose Templates in Project Settings.
 
 If a template uses a module this Move doesn't have, that slot starts empty (MODULES MISSING).
 
@@ -2302,7 +2306,7 @@ Samples you no longer use stay in the project. To remove them, choose Purge samp
 For anything else, use Schwung's two samplers. Both work inside dAVEBOx.
 
 - Quantized Sampler: hold [Shift], touch the Volume knob and press [Sample].
-- Skipback: hold [Shift], touch the Volume knob and press [Capture]. Set its length under Host Settings... → Audio → Skipback Len.
+- Skipback: hold [Shift], touch the Volume knob and press [Capture]. Set its length under Host Settings → Audio → Skipback Len.
 
 ---
 
@@ -3376,15 +3380,15 @@ To open Project Settings, hold [Shift] and press [Step 2]. Many settings also ha
 | Launch | When a launched clip or scene starts. At 1-bar it starts from its beginning; otherwise in step with the song. See [Launching Clips](#221-launching-clips) | Now, 1/16, 1/8, 1/4, 1/2, 1-bar | Now |
 | Beat Marks | Dim markers on [Steps 1], 5, 9 and 13 | On, Off | On |
 | MIDI In | Channel filter for external input | All, 1–16 | All |
-| Projects... | The project picker. See [Projects](#51-the-project-picker) | Action | — |
+| Projects | The project picker. See [Projects](#51-the-project-picker) | Action | — |
 | Save as Template... | Save this project as a starting point for new ones | Action | — |
-| Templates... | Rename, replace or delete templates | Action | — |
-| Save state / Load state | Named snapshots. See [Save States](#53-save-states) | Action | — |
-| Clear Sess | Clear the whole project back to empty | Action | — |
-| Export to Ableton | See [Export to Ableton](#271-export-to-ableton) | Action | — |
-| Purge samples | Remove samples no clip or saved state uses. See [The Project's Samples](#194-the-projects-samples) | Action | — |
-| Suspend session | Park dAVEBOx and go back to Move. See [Saving, Suspending and Leaving](#52-saving-suspending-and-leaving) | Action | — |
-| Quit | Save and hand the device back to official Schwung | Action | — |
+| Templates | Rename, replace or delete templates | Action | — |
+| Save state... / Load state | Named snapshots. See [Save States](#53-save-states) | Action | — |
+| Clear Sess... | Clear the whole project back to empty | Action | — |
+| Export to Ableton... | See [Export to Ableton](#271-export-to-ableton) | Action | — |
+| Purge samples... | Remove samples no clip or saved state uses. See [The Project's Samples](#194-the-projects-samples) | Action | — |
+| Suspend session... | Park dAVEBOx and go back to Move. See [Saving, Suspending and Leaving](#52-saving-suspending-and-leaving) | Action | — |
+| Quit... | Save and hand the device back to official Schwung | Action | — |
 
 The scales are Major, Minor, Dorian, Phrygian, Lydian, Mixolydian, Locrian, Harmonic Minor, Melodic Minor, Pentatonic Major, Pentatonic Minor, Blues, Whole Tone and Diminished.
 
@@ -3400,8 +3404,8 @@ These rows in Project Settings apply to every project.
 | Monitor | When you hear the Move's input. See [Recording into an Audio Clip](#191-recording-into-an-audio-clip) | Off, Rec, On | Rec |
 | Input | Both input channels, or one on both sides | Stereo, Mono L, Mono R | Stereo |
 | Input Gain | Input level, for recording and monitoring | −24 to +24 dB | 0 dB |
-| Host Settings... | dAVEBOx's copy of Schwung's settings. See [dAVEBOx and Official Schwung](#303-davebox-and-official-schwung) | Action | — |
-| Move Settings... | dAVEBOx's copy of Move's settings menu | Action | — |
+| Host Settings | dAVEBOx's copy of Schwung's settings. See [dAVEBOx and Official Schwung](#303-davebox-and-official-schwung) | Action | — |
+| Move Settings | dAVEBOx's copy of Move's settings menu | Action | — |
 | Bluetooth | The radio, for [Bluetooth MIDI](#281-external-midi-in-and-out). Only on a Move that has one | On, Off | — |
 | Dictation | Download, update or remove the dictation add-on | Action | — |
 

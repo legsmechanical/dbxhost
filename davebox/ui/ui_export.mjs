@@ -1207,7 +1207,7 @@ function exportTakesFail(...lines) {
     if (S.resampleTake && S.resampleTake.exportTakes) S.resampleTake = null;
     host_system_cmd("rm -rf '" + EXPORT_TAKES_DIR + "'");
     showActionPopupFor(4000, 'NOT EXPORTED', ...lines);
-    S.pendingMenuAt = 'Export to Ableton';
+    S.pendingMenuAt = 'Export to Ableton...';
 }
 
 function takeName(k) { return (k.t + 1) + clipLetter(k.c); }
@@ -1437,7 +1437,7 @@ function exportRun(auTakes) {
         S.screenDirty       = true;
     } else {
         showActionPopup('EXPORT FAIL', String(errMsg).slice(0, 18));
-        S.pendingMenuAt = 'Export to Ableton';   /* back to the Project menu */
+        S.pendingMenuAt = 'Export to Ableton...';   /* back to the Project menu */
     }
 }
 

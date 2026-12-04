@@ -130,7 +130,7 @@ step('a plain tap opens the menu with "(Can\'t open)" instead of Load; Rename an
     dlg.projectPadPickerTap(2);
     assert(S.projectPadPicker.menu && S.projectPadPicker.menu.k === 2, 'the tap did not open pad 2\'s menu');
     const r = rowsOf();
-    assert(r[0] === "(Can't open)" && !r.includes('Load') && r.includes('Rename') && r.includes('Color'), 'rows: ' + JSON.stringify(r));
+    assert(r[0] === "(Can't open)" && !r.includes('Load') && r.includes('Rename...') && r.includes('Color'), 'rows: ' + JSON.stringify(r));
     assert(S.projectPadPicker.menu.sel === 1, 'the cursor starts on the status row, sel=' + S.projectPadPicker.menu.sel);
     /* The status shows as the name row's VALUE — it must be ITS word. It said
      * CURRENT for every status on the device. */

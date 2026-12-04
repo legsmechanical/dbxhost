@@ -1148,7 +1148,7 @@ step('⭑ the leg list shows each leg with its Lo and Hi, then `+ Add target`', 
     assert(rows[2].kind === 'hi' && rows[2].value === '100%', 'Hi, got ' + rows[2].value);
     assert(rows[3].kind === 'travel' && rows[3].value === 'Bounded',
            '⭐ Travel, defaulting to Bounded (Josh, 2026-09-10), got ' + rows[3].value);
-    assert(rows[4].kind === 'add' && rows[4].label === '+ Add target', 'the add row, got ' + rows[4].label);
+    assert(rows[4].kind === 'add' && rows[4].label === '+ Add target...', 'the add row, got ' + rows[4].label);
 });
 step('⭑⭑ `+ Add target` ADDS a leg — it does not replace the first (the thing Shift+touch could never do)', () => {
     for (let i = 0; i < 4; i++) jog(1);                 /* onto + Add target */

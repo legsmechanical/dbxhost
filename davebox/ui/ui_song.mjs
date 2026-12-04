@@ -723,8 +723,8 @@ export function songOwnsClick() {
 const MENU_MAIN = ['follow', 'flatten', 'clear'];
 function songMenuRows() {
     return [{ label: 'Follow', hdr: true, value: S.songFollow === false ? 'Off' : 'On' },
-            { label: 'Flatten Song', hdr: true },
-            { label: 'Clear Song', hdr: true }];
+            { label: 'Flatten Song...', hdr: true },          /* (both ask first: "...") */
+            { label: 'Clear Song...', hdr: true }];
 }
 
 export function drawSongModal() {
@@ -981,9 +981,12 @@ function drawRegionMenu(i, sel) {
     const h = S.songHeld, edit = !!(h && h.menu && h.menu.edit);
     /* four rows clear the hint row (a fifth would draw over it): the window
      * scrolls with the selection, as every list over a footer does */
+    /* the row marks (Josh, 2026-12-03): Edit region clip opens the editor
+     * (a chevron), Insert... asks a length; Delete asks only when a region
+     * follows, so it carries neither */
     drawKitList(rows.map((r) => r.id === 'color'
         ? { label: r.label, hdr: true, value: songColorName(w.color), editing: edit }
-        : { label: r.label, hdr: true }), sel, { visible: 4 });
+        : { label: r.label, hdr: true, chevron: r.id === 'edit' }), sel, { visible: 4 });
     /* a unique region's hold also takes [Note/Session] (Copy in) and a lit
      * top-row pad (take that track out), which nothing else on the screen
      * says: those two, under the button's own ≡ (Josh, 2026-12-03). STEP

@@ -145,7 +145,7 @@ const screen = () => { INK = []; render.drawUI(); return INK.join(' | ').toUpper
 const back = () => { cc(51, 127); cc(51, 0); ticks(1); };
 const keyboardConfirm = () => { for (let i = 0; i < 120; i++) jog(1); click(); };   /* the last key: Confirm */
 const TPL = (id, name) => ({ id: id, name: name, source_name: 'x' });
-const SAVE = 'Save as Template...', LIST = 'Templates...';
+const SAVE = 'Save as Template...', LIST = 'Templates';
 const menuAt = () => { const it = (S.globalMenuItems || [])[S.globalMenuState ? S.globalMenuState.selectedIndex : -1]; return it && it.label; };
 
 step('the Project menu: Save as Template... after Projects...; no Templates... while there are none; no old rows', () => {
@@ -153,7 +153,7 @@ step('the Project menu: Save as Template... after Projects...; no Templates... w
     listing.templates = [];
     menu.openGlobalMenu();
     const l = labels();
-    assert(l.indexOf(SAVE) === l.indexOf('Projects...') + 1, 'rows ' + J(l));
+    assert(l.indexOf(SAVE) === l.indexOf('Projects') + 1, 'rows ' + J(l));
     assert(l.indexOf(LIST) < 0, 'Templates... with no templates');
     assert(l.indexOf('Set as Template') < 0 && l.indexOf('Clear Template') < 0, 'an old row: ' + J(l));
     S.globalMenuOpen = false;

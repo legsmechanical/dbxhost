@@ -161,7 +161,7 @@ step('⭐ the Module page offers Module Help between Module Menu and Swap Module
     enterMasterFxBlock();
     walkTo('Module');
     const l = labelsOf();
-    assert(JSON.stringify(l) === JSON.stringify(['Module Menu', 'Module Help', 'Swap Module', 'Remove Module']),
+    assert(JSON.stringify(l) === JSON.stringify(['Module Menu', 'Module Help', 'Swap Module...', 'Remove Module']),
            'rows: ' + JSON.stringify(l));
 });
 step('⭐⭐ THE GESTURE: click in, jog to Module Help, click — the topics are on screen', () => {
@@ -215,13 +215,13 @@ step('⚠ CONTROL: a module with NO help file gets no Module Help row; Swap is s
     reenter('flatfx');
     walkTo('Module');
     const l = labelsOf();
-    assert(!l.includes('Module Help') && l.includes('Swap Module'), 'rows: ' + JSON.stringify(l));
+    assert(!l.includes('Module Help') && l.includes('Swap Module...'), 'rows: ' + JSON.stringify(l));
 });
 step('⚠ CONTROL: a BROKEN help file means no row, and nothing thrown', () => {
     reenter('badfx');
     walkTo('Module');
     const l = labelsOf();
-    assert(!l.includes('Module Help') && l.includes('Swap Module'), 'rows: ' + JSON.stringify(l));
+    assert(!l.includes('Module Help') && l.includes('Swap Module...'), 'rows: ' + JSON.stringify(l));
     assert(swallowed === null, 'an exception was swallowed: ' + swallowed);
 });
 

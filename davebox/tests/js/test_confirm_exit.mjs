@@ -141,7 +141,7 @@ step('⭐ a held Back never suspends and raises no modal — it backs out', () =
 });
 step('the menu Suspend modal opens on No, and Back on it is No', () => {
     reset();
-    menuAction('Suspend session');
+    menuAction('Suspend session...');
     if (S.confirmExit !== 'suspend') throw new Error('confirmExit=' + S.confirmExit);
     if (armed()) throw new Error('the menu suspended without asking');
     if (S.confirmExitSel !== 1) throw new Error('the modal must open on No');
@@ -150,10 +150,10 @@ step('the menu Suspend modal opens on No, and Back on it is No', () => {
     if (armed()) throw new Error('Back armed an exit');
 });
 step('jog-click on No dismisses; jog turn flips to Yes; click on Yes SUSPENDS', () => {
-    reset(); menuAction('Suspend session');
+    reset(); menuAction('Suspend session...');
     cc(JOG_CLICK, 127); cc(JOG_CLICK, 0);
     if (S.confirmExit || armed()) throw new Error('No did not just dismiss');
-    menuAction('Suspend session');
+    menuAction('Suspend session...');
     cc(JOG_TURN, 1);                       /* one detent: No → Yes */
     if (S.confirmExitSel !== 0) throw new Error('turn did not move to Yes');
     cc(JOG_CLICK, 127); cc(JOG_CLICK, 0);
@@ -163,14 +163,14 @@ step('jog-click on No dismisses; jog turn flips to Yes; click on Yes SUSPENDS', 
 });
 step("the menu's Suspend session asks first", () => {
     reset();
-    menuAction('Suspend session');
+    menuAction('Suspend session...');
     if (S.confirmExit !== 'suspend') throw new Error('confirmExit=' + S.confirmExit);
     if (S.globalMenuOpen) throw new Error('the menu should close under the modal');
     if (armed()) throw new Error('menu Suspend fired without asking');
 });
 step("the menu's Quit asks first, and Yes QUITS (not suspends)", () => {
     reset();
-    menuAction('Quit');
+    menuAction('Quit...');
     if (S.confirmExit !== 'quit') throw new Error('confirmExit=' + S.confirmExit);
     if (armed()) throw new Error('menu Quit fired without asking');
     cc(JOG_TURN, 1); cc(JOG_CLICK, 127); cc(JOG_CLICK, 0);
@@ -185,7 +185,7 @@ step("the host's Shift+Back (onSessionExitRequest) is TAKEN and asks first", () 
     if (armed()) throw new Error('Shift+Back exited without asking');
 });
 step('a second request while the modal is up changes nothing', () => {
-    reset(); menuAction('Suspend session');
+    reset(); menuAction('Suspend session...');
     cc(JOG_TURN, 1);                       /* on Yes */
     globalThis.onSessionExitRequest();      /* a quit request over a suspend modal */
     if (S.confirmExit !== 'suspend' || S.confirmExitSel !== 0)
@@ -203,7 +203,7 @@ step('a second request while the modal is up changes nothing', () => {
 step('Quit while PLAYING arms the stop, and the drain stops BEFORE the save', () => {
     reset();
     S.playing = true;
-    menuAction('Quit');
+    menuAction('Quit...');
     cc(JOG_TURN, 1); cc(JOG_CLICK, 127); cc(JOG_CLICK, 0);
     if (!S.pendingExitAfterSave) throw new Error('Yes did not quit');
     if (!S.pendingStopBeforeSave) throw new Error('the stop was not armed');
@@ -223,7 +223,7 @@ step('Quit while PLAYING arms the stop, and the drain stops BEFORE the save', ()
 step('control: Quit while STOPPED saves on tick 1, with no transport write', () => {
     reset();
     S.playing = false;
-    menuAction('Quit');
+    menuAction('Quit...');
     cc(JOG_TURN, 1); cc(JOG_CLICK, 127); cc(JOG_CLICK, 0);
     if (!S.pendingExitAfterSave) throw new Error('Yes did not quit');
     if (S.pendingStopBeforeSave) throw new Error('a stop was armed while stopped');

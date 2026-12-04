@@ -102,7 +102,7 @@ step('⭐ the list ends with + Add lane, then Clear all; the row hints CLK ADD',
     jog(1); ticks(1);
     assert(menu().sel === 1, 'the cursor did not reach the row after the lane');
     assert(hints() === JSON.stringify([['CLK', 'ADD']]), 'hints on + Add lane: ' + hints());
-    assert(printed.indexOf('+ Add lane') >= 0, '+ Add lane is not on screen: ' + JSON.stringify(printed));
+    assert(printed.indexOf('+ Add lane...') >= 0, '+ Add lane is not on screen: ' + JSON.stringify(printed));
     jog(1); ticks(1);
     assert(menu().sel === 2 && hints() === JSON.stringify([['CLK', 'CLEAR']]), 'Clear all is the last row');
     jog(5); ticks(1);

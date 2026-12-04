@@ -41,7 +41,7 @@ const MISSING_OUT    = TEMPLATES_DIR + '/.last-missing.json';
 const ID_RE = /^[A-Za-z0-9_-]{1,40}$/;
 
 export const SAVE_ROW = 'Save as Template...';
-export const LIST_ROW = 'Templates...';
+export const LIST_ROW = 'Templates';
 
 /* The saved templates, by name, as the last project listing named them. Every
  * verb below re-lists (project-cmd.sh runs do_list after each), so this is

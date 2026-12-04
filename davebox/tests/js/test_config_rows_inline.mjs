@@ -110,7 +110,7 @@ step('⭐ the config rows sit in their ruled groups at the foot (Josh, 2026-09-2
     assert(k[firstCfg - 1] === 'div', 'no rule above the config rows: ' + k.join(','));
     const st = snd.soundPickStateForTest();
     const tail = st.kinds.slice(firstCfg).map((x, i) => x === 'div' ? '---' : st.labels[firstCfg + i]).join('|');
-    assert(/^Mode\|---\|Transpose\|VelIn(\|AftTch)?\|---\|Looper\|Mute Mode\|---\|Grv Amt\|---\|Export to MIDI\|Flatten track\|---\|Parallel$/.test(tail),
+    assert(/^Mode\|---\|Transpose\|VelIn(\|AftTch)?\|---\|Looper\|Mute Mode\|---\|Grv Amt\|---\|Export to MIDI\|Flatten track\.\.\.\|---\|Parallel$/.test(tail),
            'the foot is not in the ruled order: ' + tail);
     assert(!k.includes('config'), 'the CONFIG door is still there: ' + k.join(','));
     /* The doors it used to sit with are still above it, in their old order. */

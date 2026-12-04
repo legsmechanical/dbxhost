@@ -109,17 +109,17 @@ const backInMenuAt = (label, what) => { ticks(3); assert(row() === label, what +
 
 step('⭐ Projects… then Back: back in the Project menu, on Projects…', () => {
     ready();
-    useRow('Projects...');
+    useRow('Projects');
     ticks(2);
     assert(S.projectPadPicker, 'rig: the picker did not open');
     back(); ticks(2);
     if (S.projectPadPicker) { back(); ticks(2); }
-    backInMenuAt('Projects...', 'Projects… Back');
+    backInMenuAt('Projects', 'Projects… Back');
 });
 
 step('Projects… then LOAD a project: lands in the project, not the menu (ruled)', () => {
     ready();
-    useRow('Projects...');
+    useRow('Projects');
     ticks(2);
     const p = S.projectPadPicker;
     assert(p && p.fromMenu, 'rig: picker not marked as opened from the menu');
@@ -130,7 +130,7 @@ step('Projects… then LOAD a project: lands in the project, not the menu (ruled
 
 step('Projects… then Note/Session (go home): the menu stays shut', () => {
     ready();
-    useRow('Projects...');
+    useRow('Projects');
     ticks(2);
     cc(50, 127); cc(50, 0); ticks(3);
     assert(!S.globalMenuOpen, 'go-home reopened the Project menu');
@@ -138,14 +138,14 @@ step('Projects… then Note/Session (go home): the menu stays shut', () => {
 
 step('Quit → No: back on Quit; and Back (= No) too', () => {
     ready();
-    useRow('Quit');
+    useRow('Quit...');
     assert(S.confirmExit === 'quit' && !S.globalMenuOpen, 'rig: no exit confirm');
     click();                                   /* sel 1 = No */
-    backInMenuAt('Quit', 'Quit No');
+    backInMenuAt('Quit...', 'Quit No');
     S.globalMenuOpen = false;
-    useRow('Suspend session');
+    useRow('Suspend session...');
     back();
-    backInMenuAt('Suspend session', 'Suspend Back');
+    backInMenuAt('Suspend session...', 'Suspend Back');
 });
 
 step('Load state with no snapshots: the menu stays, with the notice', () => {
@@ -158,7 +158,7 @@ step('Load state with no snapshots: the menu stays, with the notice', () => {
 step('Export while playing: the menu stays, with the notice', () => {
     ready();
     S.playing = true;
-    useRow('Export to Ableton');
+    useRow('Export to Ableton...');
     ticks(1);
     assert(S.globalMenuOpen, 'the menu closed on STOP TRANSPORT');
     S.playing = false;
@@ -166,13 +166,13 @@ step('Export while playing: the menu stays, with the notice', () => {
 
 step('Clear Sess → Yes: the project reloads, then the Project menu is back on Clear Sess', () => {
     ready();
-    useRow('Clear Sess');
+    useRow('Clear Sess...');
     assert(S.confirmClearSession, 'rig: no clear confirm');
     jog(-1);                                   /* to Yes */
     click();
     assert(!S.globalMenuOpen, 'rig: the clear did not start');
     ticks(12);
-    backInMenuAt('Clear Sess', 'Clear Sess');
+    backInMenuAt('Clear Sess...', 'Clear Sess');
 });
 
 step('Open Your Dave Box → Back: on its row', () => {
@@ -189,10 +189,10 @@ step('Host Settings… closes → on its row', () => {
     ready();
     corun.initPrimarySurface();
     assert(REG && typeof REG.onServiceReturn === 'function', 'rig: no service-return hook');
-    useRow('Host Settings...');
+    useRow('Host Settings');
     assert(!S.globalMenuOpen, 'rig: the menu stayed open under the service');
     REG.onServiceReturn('global_settings');
-    backInMenuAt('Host Settings...', 'Host Settings close');
+    backInMenuAt('Host Settings', 'Host Settings close');
 });
 
 step('Load state with snapshots → Back: on Load state', () => {
@@ -215,16 +215,16 @@ step('Save as Template... (none saved) → Confirm: back in the menu on its row,
     listing.templates = [{ id: 'ta', name: 'Kit', source_name: 'x' }];
     ticks(6);
     backInMenuAt('Save as Template...', 'Save as Template...');
-    assert(labels().indexOf('Templates...') >= 0, 'the menu was not rebuilt: ' + J(labels()));
+    assert(labels().indexOf('Templates') >= 0, 'the menu was not rebuilt: ' + J(labels()));
 });
 
 step('Templates... → Back: on Templates...', () => {
     ready();
     listing.templates = [{ id: 'ta', name: 'Kit', source_name: 'x' }];
-    useRow('Templates...');
+    useRow('Templates');
     assert(S.templateManager, 'rig: the TEMPLATES screen did not open');
     back();
-    backInMenuAt('Templates...', 'Templates... Back');
+    backInMenuAt('Templates', 'Templates... Back');
 });
 
 if (failed) { console.log('FAIL: test_menu_return'); process.exit(1); }

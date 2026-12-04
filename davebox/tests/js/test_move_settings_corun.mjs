@@ -89,8 +89,8 @@ const ms = (n) => { const end = nowMs() + n; for (let g = 0; g < 10000 && nowMs(
 function openMoveSettings() {
     shiftStep2(); ticks(2);
     assert(S.globalMenuOpen, 'Shift+Step 2 did not open Project Settings');
-    for (let g = 0; g < 80 && selected() !== 'Move Settings...'; g++) { jog(1); ticks(1); }
-    assert(selected() === 'Move Settings...', 'no "Move Settings..." row in Project Settings; last row: ' + selected());
+    for (let g = 0; g < 80 && selected() !== 'Move Settings'; g++) { jog(1); ticks(1); }
+    assert(selected() === 'Move Settings', 'no "Move Settings..." row in Project Settings; last row: ' + selected());
     opened = []; injected = [];
     click(); ticks(1);
 }
@@ -151,7 +151,7 @@ step('⭐ Back at the top of Move\'s menu: Move leaves, and so do we — no clos
     assert(injected.length === 0, 'a close was sent to a menu Move already left (it would REOPEN it): ' + JSON.stringify(injected));
     serviceReturned();
     assert(!S.moveSettingsOpen, 'still marked open');
-    assert(S.globalMenuOpen && selected() === 'Move Settings...', 'not back on the row: menu=' + S.globalMenuOpen + ' row=' + selected());
+    assert(S.globalMenuOpen && selected() === 'Move Settings', 'not back on the row: menu=' + S.globalMenuOpen + ' row=' + selected());
 });
 
 step('⭐ Shift+Step 2 closes Move\'s menu FIRST, and gives the screen back only once it is gone', () => {
@@ -164,7 +164,7 @@ step('⭐ Shift+Step 2 closes Move\'s menu FIRST, and gives the screen back only
     uiMode = 0; ms(500);                                   /* Move left its menu */
     assert(closes === 1, 'service not closed after Move left: ' + closes);
     serviceReturned();
-    assert(S.globalMenuOpen && selected() === 'Move Settings...', 'not back on the row');
+    assert(S.globalMenuOpen && selected() === 'Move Settings', 'not back on the row');
 });
 
 step('⭐ a close that REOPENED the menu (it had just closed) is caught and sent again, then given up', () => {

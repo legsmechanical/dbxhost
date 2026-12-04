@@ -600,6 +600,8 @@ function sampleAutoField(k, plain, page, sl, slEdit) {
 function bpmText(v) { return v % 10 ? (v / 10).toFixed(1) : String(v / 10); }
 
 /* The picker's rows at its level. */
+/* The row marks (Josh, 2026-12-03): Load sample (the file browser), Trim and
+ * Normalize (Overwrite / New) and Clear all (Yes / No) ask first: "...". */
 export function auPickRows(ed) {
     const p = ed.pick;
     if (!p) return [];
@@ -612,11 +614,11 @@ export function auPickRows(ed) {
      * pages 1-2 (Shift + click) — Load sample first, the chopping tools,
      * Clear all, Convert to kit; the SAMPLE menu on page 3 — what deals with
      * the whole file */
-    if (p.menu === 'slices') return [{ id: 'load', label: 'Load sample', chevron: true }]
+    if (p.menu === 'slices') return [{ id: 'load', label: 'Load sample...' }]
         .concat(i.state === 2 ? [{ id: 'even', label: 'Even' }, { id: 'transient', label: 'Transient' }, { id: 'lazy', label: 'Lazy' },
-                                 { id: 'clear', label: 'Clear all' }, { id: 'kit', label: 'Convert to kit' }] : []);
-    if (p.menu === 'sample') return [{ id: 'load', label: 'Load sample', chevron: true }]
-        .concat(i.state === 2 ? [{ id: 'trim', label: 'Trim' }, { id: 'norm', label: 'Normalize' }] : []);
+                                 { id: 'clear', label: 'Clear all...' }, { id: 'kit', label: 'Convert to kit' }] : []);
+    if (p.menu === 'sample') return [{ id: 'load', label: 'Load sample...' }]
+        .concat(i.state === 2 ? [{ id: 'trim', label: 'Trim...' }, { id: 'norm', label: 'Normalize...' }] : []);
     /* SAMPLE's menu (Josh, 2026-10-30: "it should load a menu for consistency.
      * AND i want to add trim and normalize options there"); chopping is
      * SLICES' alone */
@@ -626,8 +628,8 @@ export function auPickRows(ed) {
     /* (Chop sample left: an Audio clip reaches a Slicer by copy and paste —
      * Josh, 2026-11-02) */
     if (p.level === 1) return i.state === 2
-        ? [{ id: 'load', label: 'Load sample', chevron: true }, { id: 'trim', label: 'Trim' }, { id: 'norm', label: 'Normalize' }]
-        : [{ id: 'load', label: 'Load sample', chevron: true }];
+        ? [{ id: 'load', label: 'Load sample...' }, { id: 'trim', label: 'Trim...' }, { id: 'norm', label: 'Normalize...' }]
+        : [{ id: 'load', label: 'Load sample...' }];
     /* Convert to kit (Josh, 2026-10-30: "slice menu option: convert to kit"):
      * the chops as a Move drum kit (ui_audio_kit) — a Slice clip's: a Loop
      * clip chopping from SAMPLE has none yet */
