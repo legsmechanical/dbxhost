@@ -8,7 +8,7 @@
  * while playing is the ordinary Stop); opened while playing it jumps there;
  * another track opens its own clip in the region; Rec overdubs there (stopped:
  * the count-in; playing: a punch-in) while the song screen still says no; Back returns
- * to the song screen (the engine let go, a playing song stopped);
+ * to the song screen (the engine let go, a playing song plays on);
  * Shift + Note/Session returns too, keeping the clip world's view;
  * Note/Session goes to Session View and closes it. */
 import { rig, bootSong, step, assert, finish, SHIFT, JOG, JOG_TURN, BACK, NOTE_SESSION, LOOP as LOOP_B } from './_song_rig.mjs';
@@ -221,7 +221,7 @@ step('⭐⭐ a region whose id is not in yet (an edit unanswered) is not opened:
     reset();
 });
 
-step('⭐⭐ a unique region opens its copy at once (no prompt); Back while playing stops it', () => {
+step('⭐⭐ a unique region opens its copy at once (no prompt); Back while playing keeps playing', () => {
     menu(4); click(); stepUp(4);
     assert(S.songClipEd && !S.songDlg, 'a unique region asked');
     let k = keys();
@@ -231,10 +231,9 @@ step('⭐⭐ a unique region opens its copy at once (no prompt); Back while play
     rig.writes.length = 0;
     tap(BACK);
     const ws = rig.writes.map(([a, b]) => a + '=' + b);
-    const stopped = ws.indexOf('transport=stop') >= 0 && ws.indexOf('transport=stop') < ws.indexOf('song_edit=0 0');
-    assert(stopped, 'the stop must go before the close (the close hands the tracks back): ' + JSON.stringify(ws));
+    assert(!ws.some((x) => /^transport=/.test(x)) && ws.includes('song_edit=0 0'), 'leaving the editor stopped the song: ' + JSON.stringify(ws));
     k = keys();
-    assert(S.songView && stopped && k.includes('song_aud=-1'), 'Back while playing: ' + JSON.stringify(k) + ' stop ' + stopped);
+    assert(S.songView && S.playing && k.includes('song_aud=-1'), 'Back while playing: ' + JSON.stringify(k));
     home();
 });
 

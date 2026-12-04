@@ -1425,7 +1425,7 @@ export function drawSongScreen() {
  * in place of the song loop, which is kept); started while the song plays it
  * jumps there. Another track: its clip in the same region. Back (Track View
  * with nothing open over it), or Shift + Note/Session, returns to the song
- * screen, stopped; Note/Session goes to Session View as everywhere. Record
+ * screen, still playing if it was; Note/Session goes to Session View as everywhere. Record
  * there overdubs (Track View's own: count-in or punch-in). The
  * engine keeps the track on that clip while the editor is open (song_edit),
  * also after a stop, when the song otherwise hands it back. */
@@ -1537,7 +1537,9 @@ export function songClipEdSidesOff() {
     const e = S.songClipEd;
     return !!(e && !S.sessionView && isUnique(S.song.sr.find((x) => x.id === e.id)));
 }
-/* Out of the editor: the engine lets go (and stops, if it plays). Back to
+/* Out of the editor: the engine lets go. Playing, it keeps playing (Josh,
+ * 2026-12-03): the region's loop ends and the song plays on from where it
+ * is; the tracks the editor moved go back at the song's own stop. Back to
  * the song screen when `toSong`; the caller puts any other view up. */
 export function songClipEdExit(toSong) {
     const e = S.songClipEd;
@@ -1545,9 +1547,6 @@ export function songClipEdExit(toSong) {
     S.songClipEd = null;
     if (S.songDlg && S.songDlg.inEd) S.songDlg = null;
     disarmRecord();                        /* a take (or its count-in) was the editor's */
-    /* the stop first: the song lets go (the editor's track on its clip), then
-     * the close hands every track the editor moved back to its Session clip */
-    if (S.playing) host_module_set_param('transport', 'stop');
     host_module_set_param('song_edit', e.t + ' 0');
     host_module_set_param('song_aud', '-1');
     if (toSong) songReturn();

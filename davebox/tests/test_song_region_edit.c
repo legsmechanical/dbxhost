@@ -124,6 +124,25 @@ int main(void) {
     hx_set_param(h, "transport", "stop");
     song_flush(h);
     HX_ASSERT(I->tracks[1].active_clip == 3 && !I->song.ed_mask, "closed while running, then stopped: not back on 3");
+    /* ...as the UI closes it now (the editor left while playing keeps
+     * playing): the loop ends, the song plays on from where it is, the
+     * editor's track in the region's copy; a later stop hands it back */
+    edit(h, 1, id2);
+    hx_set_param(h, "song_aud", "16 48");
+    song_play_from(h, 16);
+    song_run_to(h, song_now(h) + ST(4));
+    edit(h, 1, 0);
+    hx_set_param(h, "song_aud", "-1");
+    song_cap_reset(h);
+    {
+        const uint32_t t0 = song_now(h);
+        song_run_to(h, t0 + ST(28) - 1);
+        HX_ASSERT(I->playing && I->song.run == SONG_RUNNING, "left the editor while playing: the song stopped");
+        const song_on_t w[] = {{t0 + ST(12), 64}};
+        song_expect(w, 1, "left while playing: the region's copy plays on, no relaunch, nothing past it");
+    }
+    stop(h);
+    HX_ASSERT(I->tracks[1].active_clip == 3 && !I->song.ed_mask, "left while playing, then stopped: not back on 3");
 
     /* ---- clips playing (the song off): the editor never switches a clip under them ---- */
     I->tracks[1].active_clip = 3;

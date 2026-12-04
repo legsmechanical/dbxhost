@@ -30,7 +30,7 @@ the section into a versioned heading at release time.
   first when it is a linked Session clip); its header names the region (U3, S1 LINKED) and the
   row under the track numbers shows what each track plays there. In Song Mode the screen has a
   frame, the header running edge to edge with a line down each side, and [Note/Session] is lit
-  full. [Play] there loops the region; in a linked region its track buttons switch the region to a different Session clip for that track, an empty one too, which then starts as long as the region (the screen asks first; press the same button again to switch). [Record] there
+  full. [Play] there loops the region, and leaving the editor while it plays keeps the song playing; in a linked region its track buttons switch the region to a different Session clip for that track, an empty one too, which then starts as long as the region (the screen asks first; press the same button again to switch). [Record] there
   overdubs the clip while the region loops (a count-in from stopped, a punch-in while playing);
   a take never runs past the region, and merging regions first lets you record across them. Make
   unique gives every track in a region its own copy, written out as it plays (you hear no
