@@ -74,7 +74,7 @@ step('⭐⭐ hold a region\'s step: held first, then past the threshold the regi
     tick(HOLD);                                      /* (on its first row: Edit region clip) */
     assert(headerText() === 'S1  BARS 1-2  LINKED', 'header ' + headerText());
     assert(labels() === 'Edit region clip,Split here,Insert...,Merge next,Delete,Make unique,Color=Default', 'rows ' + labels());
-    assert(hints() === JSON.stringify([['STEP', 'LENGTH'], ['CLICK', 'DO']]), 'hints ' + hints());
+    assert(hints() === JSON.stringify([['STEP', 'LENGTH']]), 'hints ' + hints());
     assert(list().sel === 0, 'sel ' + list().sel);
     jog(1);
     assert(list().sel === 1, 'the jog did not move: ' + list().sel);

@@ -67,7 +67,7 @@ step('⭐⭐ a linked region\'s menu: Edit region clip, Split here, Insert..., M
     assert(headerText() === 'S1  BARS 1-2  LINKED', 'header ' + headerText());
     assert(labels() === 'Edit region clip,Split here,Insert...,Merge next,Delete,Make unique,Color=Default', 'rows ' + labels());
     assert(list().sel === 0, 'Edit region clip is not the first row');
-    assert(hints() === JSON.stringify([['STEP', 'LENGTH'], ['CLICK', 'DO']]), 'hints ' + hints());
+    assert(hints() === JSON.stringify([['STEP', 'LENGTH']]), 'hints ' + hints());
     stepUp(1);
     assert(!keys().length, 'the menu wrote');
 });
@@ -184,15 +184,15 @@ step('⭐⭐ a unique region\'s menu: no Make unique (05c), the jog stops at Col
     reset();
 });
 
-step('⭐⭐ a unique region\'s menu names Copy in under the Note/Session ≡ and a pad\'s take-out; a linked one keeps STEP LENGTH', () => {
+step('⭐⭐ a unique region\'s menu names Copy in under the Note/Session ≡ and a pad\'s take-out; a linked one STEP LENGTH; no CLICK DO', () => {
     reset([[1, 0, 32, 1, 7, [N, N, N, N, N, N, N, N]], [2, 64, 32, 0, 3, [1, 1, N, N, N, N, N, N]]]);
     stepDown(0); tickHold();
-    assert(hints() === JSON.stringify([['\u2261', 'COPY IN'], ['PAD', 'OUT'], ['CLICK', 'DO']]), 'unique hints ' + hints());
+    assert(hints() === JSON.stringify([['\u2261', 'COPY IN'], ['PAD', 'TAKE OUT']]), 'unique hints ' + hints());
     const row = frame().filter((x) => x.fam === 'KitHintRow').pop();
-    assert(row && row.d.hints.length === 3, 'not drawn');
+    assert(row && row.d.hints.length === 2, 'not drawn');
     stepUp(0);
     stepDown(4); tickHold();
-    assert(hints() === JSON.stringify([['STEP', 'LENGTH'], ['CLICK', 'DO']]), 'linked hints ' + hints());
+    assert(hints() === JSON.stringify([['STEP', 'LENGTH']]), 'linked hints ' + hints());
     stepUp(0 + 4);
     reset();
 });
