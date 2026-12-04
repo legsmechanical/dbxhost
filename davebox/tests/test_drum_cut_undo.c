@@ -64,6 +64,20 @@ int main(void) {
     HX_ASSERT(has(I, 0, 1, 3, 4), "⭐⭐ Undo of a cut to another track left the source empty");
     HX_ASSERT(has(I, 1, 3, 9, 1) && !has(I, 1, 3, 3, 4), "...or the destination wrong");
 
+    /* ---- the step holds ONLY the two clips: a change to another track's
+     * clip in those rows that it does not own (written straight here) is
+     * left alone by Undo and by Redo ---- */
+    hx_set_param(h, "drum_clip_cut", "0 1 0 2");
+    put(I, 1, 2, 11, 5, 70);                                 /* track 1, the destination row */
+    hx_set_param(h, "undo_restore", "1");
+    HX_ASSERT(has(I, 0, 1, 3, 4), "setup: undone");
+    HX_ASSERT(has(I, 1, 2, 11, 5), "⭐ Undo of a drum cut rewrote another track's clip in the row");
+    put(I, 1, 1, 12, 6, 70);                                 /* track 1, the source row */
+    hx_set_param(h, "redo_restore", "1");
+    HX_ASSERT(!has(I, 0, 1, 3, 4), "setup: redone");
+    HX_ASSERT(has(I, 1, 1, 12, 6) && has(I, 1, 2, 11, 5), "⭐ Redo of a drum cut rewrote another track's clip in the row");
+    hx_set_param(h, "undo_restore", "1");
+
     /* ---- the same row on another track ---- */
     hx_set_param(h, "drum_clip_cut", "0 1 1 1");
     hx_set_param(h, "undo_restore", "1");
