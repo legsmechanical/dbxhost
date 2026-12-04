@@ -292,12 +292,12 @@ int main(void) {
         for (int k = 0; k < SONG_ROWS; k++) { link1(h, 16 * k, 1, 0); made += s->job_err == SONG_JOB_OK; }
         HX_ASSERT(made == SONG_ROWS && s->rg_n[1] == SONG_ROWS && s->sr_n == SONG_ROWS, "control: a track's worth");
         { const uint32_t seq = s->job_seq; link1(h, 16 * SONG_ROWS, 1, 0);
-          HX_ASSERT(s->job_err == SONG_JOB_FULL && s->job_seq != seq && s->sr_n == SONG_ROWS && s->rg_n[1] == SONG_ROWS,
+          HX_ASSERT(s->job_err == SONG_JOB_ROWS && s->job_seq != seq && s->sr_n == SONG_ROWS && s->rg_n[1] == SONG_ROWS,
                     "a full track was not refused whole"); }
         for (int k = SONG_ROWS; k < SONG_SR_MAX; k++) link1(h, 16 * k, 2, 0);
         HX_ASSERT(s->sr_n == SONG_SR_MAX, "control: the table filled");
         link1(h, 16 * SONG_SR_MAX, 3, 0);
-        HX_ASSERT(s->job_err == SONG_JOB_FULL && s->sr_n == SONG_SR_MAX && s->rg_n[3] == 0, "a full table was not refused");
+        HX_ASSERT(s->job_err == SONG_JOB_REGIONS && s->sr_n == SONG_SR_MAX && s->rg_n[3] == 0, "a full table was not refused");
         /* ...a track added to a region already there still fits */
         link1(h, 0, 3, 0);
         HX_ASSERT(s->job_err == SONG_JOB_OK && s->rg_n[3] == 1, "a full table refused a track into an existing region");

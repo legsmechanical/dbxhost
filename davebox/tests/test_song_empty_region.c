@@ -215,7 +215,7 @@ int main(void) {
     {
         char m[96];
         snprintf(m, sizeof m, "full: %d regions, last err %d", s->sr_n, s->job_err);
-        HX_ASSERT(s->sr_n == SONG_UQ_MAX && s->job_err == SONG_JOB_FULL, m);
+        HX_ASSERT(s->sr_n == SONG_UQ_MAX && s->job_err == SONG_JOB_UFULL, m);
     }
 
     hx_destroy(h);

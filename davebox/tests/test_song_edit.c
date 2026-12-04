@@ -168,7 +168,7 @@ int main(void) {
         link1(h, SONG_MAX_STEPS - 16, 1, 0);
         const uint32_t seq = s->job_seq, len = song_length(s);
         hx_set_param(h, "song_ins", "-1 0 32");
-        HX_ASSERT(s->job_seq == seq + 1 && s->job_err == SONG_JOB_FULL && song_length(s) == len,
+        HX_ASSERT(s->job_seq == seq + 1 && s->job_err == SONG_JOB_BARS && song_length(s) == len,
                   "an insert past the song's end was not refused");
     }
 

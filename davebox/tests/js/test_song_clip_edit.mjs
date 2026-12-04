@@ -375,7 +375,7 @@ step('⭐⭐ the same button again switches: linked, the link (no Session launch
     refuse.push(1);
     sw(2); tick(8);
     k = keys();
-    assert(popup() === 'NOT SWITCHED|SONG FULL' && !k.some((x) => /^song_edit/.test(x)), 'a refusal: ' + popup() + ' ' + JSON.stringify(k));
+    assert(popup() === 'NOT SWITCHED|SONG FULL|NO MEMORY' && !k.some((x) => /^song_edit/.test(x)), 'a refusal: ' + popup() + ' ' + JSON.stringify(k));
     assert(S.song.sr[0].slot[0] === 3, 'a refusal moved the mirror');
     home();
 });

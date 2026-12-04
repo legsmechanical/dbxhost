@@ -686,7 +686,7 @@ int main(void) {
     {
         const uint32_t rev = s->rev;
         key(h, "song_paste", "0 %d 0 0", (int)SONG_MAX_STEPS - 4, 0, 0, 0);
-        HX_ASSERT(s->job_err == SONG_JOB_FULL && s->rev == rev, "a paste past the end");
+        HX_ASSERT(s->job_err == SONG_JOB_BARS && s->rev == rev, "a paste past the end");
         hx_set_param(h, "song_paste", "5 120 0 0");      /* not a region's start */
         HX_ASSERT(s->job_err == SONG_JOB_MOVED && s->rev == rev, "a paste of no region");
     }

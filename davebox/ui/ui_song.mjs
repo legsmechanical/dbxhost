@@ -85,14 +85,19 @@ const ZOOM_UNITS = { 4: '1/4-NOTE', 8: '1/2-BAR', 16: '1-BAR', 32: '2-BAR', 64: 
 /* How long after a local edit a digest is not believed: it may have been read
  * before the write landed, and would put the old song back for a frame. */
 const SONG_ECHO_MS = 250;
-const JOB_REASONS = { 1: 'SONG FULL', 2: 'SONG FULL', 3: 'TOO MANY AT ONCE', 4: 'CLIP IS EMPTY',
+/* A reason of two lines is SONG FULL and which of the song's limits (Josh,
+ * 2026-12-03): its memory, a track's 64 regions, 999 bars, 128 regions. */
+const JOB_REASONS = { 1: ['SONG FULL', 'NO MEMORY'], 2: ['SONG FULL', 'TRACK HAS 64 REGIONS'], 3: 'TOO MANY AT ONCE', 4: 'CLIP IS EMPTY',
                       5: 'TOO MANY NOTES', 7: 'EFFECTS DIFFER', 8: 'REGION IS UNIQUE', 9: 'REGION CHANGED',
                       11: 'NO ROOM FOR A COPY',
                       /* a Merge's own (dsp/seq8_song.h SONG_JOB_PROGRAM ..) */
                       12: 'PROGRAMS DIFFER', 13: 'CONDUCTOR DIFFERS',
                       15: 'TOO MANY DRUM NOTES', 17: 'TOO MANY PARTS', 18: 'TRANSPORT RUNNING',
                       /* Undo / Redo (SONG_JOB_BUSY ..) */
-                      19: 'TRY AGAIN', 20: 'NOTHING LEFT', 21: 'SONG CHANGED' };
+                      19: 'TRY AGAIN', 20: 'NOTHING LEFT', 21: 'SONG CHANGED',
+                      /* the song's limits (SONG_JOB_BARS ..) */
+                      22: ['SONG FULL', '999 BARS'], 23: ['SONG FULL', '128 REGIONS'] };
+const reasonLines = (err) => [].concat(JOB_REASONS[err] || 'REFUSED');
 const JOB_UFULL = 10;                    /* the engine's SONG_JOB_UFULL: 62 unique regions */
 const SONG_FULL_MS = 2500;
 /* The capacity card: unique regions are 62 at most. */
@@ -208,7 +213,7 @@ function readJobs(jobs, err, seq) {
         /* a refused edit says which; either way the song is read again (the
          * screen showed the write as done) */
         if (err === JOB_UFULL) songFullCard();
-        else showActionPopup(f && f.edit ? f.edit : 'CAN NOT ASSIGN', JOB_REASONS[err] || 'REFUSED');
+        else showActionPopup(f && f.edit ? f.edit : 'CAN NOT ASSIGN', ...reasonLines(err));
         m.rev = -1;
         if (f && f.refused) f.refused();
         if (f && f.hold && f.hold === S.songHeld) {
@@ -1116,7 +1121,7 @@ function deleteRegion(start, len, ripple) {
 function openInsert(at) {
     if (editPending()) { showActionPopup('CAN NOT INSERT', 'TAP AGAIN'); return; }
     const z = S.songZoom, cap = Math.floor((SONG_MAX_STEPS - S.song.len) / z) * z;
-    if (cap < z) { showActionPopup('CAN NOT INSERT', 'SONG FULL'); return; }
+    if (cap < z) { showActionPopup('CAN NOT INSERT', 'SONG FULL', '999 BARS'); return; }
     S.songDlg = { kind: 'insert', at, z, n: z, cap };
     edited();
 }

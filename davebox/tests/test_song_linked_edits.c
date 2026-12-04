@@ -84,7 +84,7 @@ int main(void) {
         HX_ASSERT(s->sr_n == SONG_SR_MAX, "control: the table is full");
         const uint32_t seq = s->job_seq;
         hx_set_param(h, "song_ins", "-1 8 4");
-        HX_ASSERT(s->job_err == SONG_JOB_FULL && s->job_seq != seq, "a split with the table full was not refused");
+        HX_ASSERT(s->job_err == SONG_JOB_REGIONS && s->job_seq != seq, "a split with the table full was not refused");
         HX_ASSERT(s->sr[0].start == 0 && s->sr[0].len == 16 && s->sr[1].start == 16, "a refused insert changed something");
         hx_set_param(h, "song_ins", "-1 16 4");               /* on a boundary: nothing to split */
         HX_ASSERT(s->sr_n == SONG_SR_MAX && s->sr[1].start == 20, "an insert between regions was refused");

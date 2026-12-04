@@ -49,7 +49,8 @@ the section into a versioned heading at release time.
   comes before and after it sounds as it did; inside, the regions play straight on as one clip. Merge works with the
   transport stopped; while it runs (about two seconds at most) the screen says MERGING and every
   control waits. Flatten Song, in the Song menu, merges the whole song into one region. A
-  song holds up to 62 unique regions. Changing a track's type changes its
+  song holds up to 62 unique regions. SONG FULL says which limit was reached
+  (NO MEMORY, 999 BARS, 128 REGIONS, TRACK HAS 64 REGIONS). Changing a track's type changes its
   copies in unique regions as it changes its clips, clips longer than 16 bars
   included. Launching a clip by hand takes only that
   track off the song; hold [Note/Session] and press [Play] to bring every track back. [Undo]

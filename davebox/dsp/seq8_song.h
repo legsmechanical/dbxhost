@@ -443,7 +443,12 @@ enum { SONG_JOB_OK = 0, SONG_JOB_FULL, SONG_JOB_ROWS, SONG_JOB_QUEUE, SONG_JOB_E
        SONG_JOB_PLAYING,                   /* a Combine, Make unique or Flatten asked for, or due to swap, while the transport runs */
        SONG_JOB_BUSY,                      /* Undo / Redo while an edit is still being built */
        SONG_JOB_NOUNDO,                    /* Undo / Redo with no step kept */
-       SONG_JOB_UCHANGED };                /* Undo / Redo after something else changed the regions (the step goes) */
+       SONG_JOB_UCHANGED,                  /* Undo / Redo after something else changed the regions (the step goes) */
+       /* the song's limits, each its own (Josh, 2026-12-03: SONG FULL said
+        * which): SONG_JOB_FULL is its memory, SONG_JOB_ROWS a track's
+        * SONG_ROWS regions (or hidden rows) */
+       SONG_JOB_BARS,                      /* SONG_MAX_BARS */
+       SONG_JOB_REGIONS };                 /* SONG_SR_MAX song-wide regions */
 
 /* The hidden rows any track's regions use, one bit per row. */
 static inline uint64_t song_hid_mask(const song_t *s) {

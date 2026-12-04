@@ -380,8 +380,16 @@ step('⭐⭐ a refused edit says which, and the song is read again', () => {
     refuse.push(1);                                  /* the DSP refuses it; the song as it was */
     stepDown(1); tickHold(); jog(1); click(); stepUp(1); click();
     tick(6);
-    assert(S.actionPopupLines.join('|') === 'CAN NOT INSERT|SONG FULL', JSON.stringify(S.actionPopupLines));
+    assert(S.actionPopupLines.join('|') === 'CAN NOT INSERT|SONG FULL|NO MEMORY', JSON.stringify(S.actionPopupLines));
     settle();
+    /* each of the song's limits its own second line */
+    for (const [e, why] of [[2, 'TRACK HAS 64 REGIONS'], [22, '999 BARS'], [23, '128 REGIONS']]) {
+        refuse.push(e);
+        stepDown(1); tickHold(); jog(1); click(); stepUp(1); click();
+        tick(6);
+        assert(S.actionPopupLines.join('|') === 'CAN NOT INSERT|SONG FULL|' + why, e + ': ' + JSON.stringify(S.actionPopupLines));
+        settle();
+    }
     assert(srText() === '0+32 64+32', 'the refused edit stayed on screen: ' + srText());
     reset();
 });
@@ -406,7 +414,7 @@ step('⭐⭐ pads under a held region step keep linking: the assigning screen, n
 step('a near-full song refuses Insert... with a card', () => {
     regions([[1, 0, 999 * 16, 0, 1, [0, N, N, N, N, N, N, N]]]); rev++; digest(999 * 16); settle();
     stepDown(0); tickHold(); jog(1); click(); stepUp(0);
-    assert(!S.songDlg && S.actionPopupLines.join('|') === 'CAN NOT INSERT|SONG FULL', JSON.stringify(S.actionPopupLines));
+    assert(!S.songDlg && S.actionPopupLines.join('|') === 'CAN NOT INSERT|SONG FULL|999 BARS', JSON.stringify(S.actionPopupLines));
     reset();
 });
 
