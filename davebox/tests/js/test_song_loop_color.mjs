@@ -21,7 +21,8 @@ import { rig, bootSong, step, assert, finish, SHIFT, DELETE, LOOP, JOG, JOG_TURN
 
 async function main() {
 const r = await bootSong();
-const { S, hc, cc, tick, chord, frame, header, prompt, list, stepDown, stepUp, take } = r;
+const { S, hc, cc, tick, chord, frame, header, prompt, list, stepDown, stepUp, take, menuTo } = r;
+const colorAt = (l) => l.rows.findIndex((x) => x.label === 'Color');
 const { TICK_MS_FOR_TESTS } = await import('../../ui/ui_state.mjs');
 const sf = await import('../../ui/ui_song_frame.mjs');
 const PLAY = 85;
@@ -131,14 +132,15 @@ step('⭐⭐ the Loop button blinks while the song loop is on (with the loop\'s 
 step('⭐⭐ the Color row: click, the jog runs the palette, the steps follow, song_color written; click again ends it', () => {
     holdMenu(1);                                      /* bar 2, inside R1 */
     let l = list();
-    assert(l && l.rows[5].label === 'Color' && l.rows[5].value === 'Default' && !l.rows[5].editing, 'row ' + JSON.stringify(l && l.rows[5]));
-    jog(4); click();
+    const C = colorAt(l);
+    assert(C >= 0 && l.rows[C].value === 'Default' && !l.rows[C].editing, 'row ' + JSON.stringify(l && l.rows[C]));
+    menuTo('color'); click();
     l = list();
-    assert(S.songHeld && l.rows[5].editing, 'not editing: ' + JSON.stringify(l.rows[5]));
+    assert(S.songHeld && l.rows[C].editing, 'not editing: ' + JSON.stringify(l.rows[C]));
     take();
     jog(2);                                           /* Default -> White -> Red */
     l = list();
-    assert(l.rows[5].value === 'Red' && S.song.sr[0].color === 1, 'value ' + l.rows[5].value + ' color ' + S.song.sr[0].color);
+    assert(l.rows[C].value === 'Red' && S.song.sr[0].color === 1, 'value ' + l.rows[C].value + ' color ' + S.song.sr[0].color);
     tick(4);
     const k = keys();
     assert(k[k.length - 1] === 'song_color=0 1', 'keys ' + JSON.stringify(k));
@@ -148,9 +150,9 @@ step('⭐⭐ the Color row: click, the jog runs the palette, the steps follow, s
     assert(led(1) === 1, 'the held step blinks in its region color: ' + led(1));
     click();
     l = list();
-    assert(S.songHeld && !l.rows[5].editing && !S.songDlg, 'the click did not end the edit (or ended the hold)');
+    assert(S.songHeld && !l.rows[C].editing && !S.songDlg, 'the click did not end the edit (or ended the hold)');
     jog(-1);
-    assert(list().sel === 4 && S.song.sr[0].color === 1, 'the jog still edits after the click');
+    assert(list().sel === C - 1 && S.song.sr[0].color === 1, 'the jog still edits after the click');
     stepUp(1);
     at(OFF_OFF);
     assert(led(0) === 1 && led(1) === 65, 'the region shows its color: ' + leds());
@@ -160,7 +162,7 @@ step('⭐⭐ the Color row: click, the jog runs the palette, the steps follow, s
 step('⭐ a spun jog folds into one queued color write', () => {
     defer = true;
     holdMenu(4);                                      /* R2 */
-    jog(4); click(); take();
+    menuTo('color'); click(); take();
     jog(3);
     tick(4);
     let k = keys().filter((x) => /^song_color/.test(x));
@@ -181,10 +183,10 @@ step('⭐⭐ Split here keeps the color on both halves; Make unique keeps a chos
     at(OFF_OFF);
     assert(led(5) === BLUE, 'the second half on the steps: ' + led(5));
     reset();
-    holdMenu(4); jog(3); click(); stepUp(4);          /* Make unique on R2 */
+    holdMenu(4); menuTo('unique'); click(); stepUp(4);          /* Make unique on R2 */
     assert(S.song.sr[1].color === BLUE && (S.song.sr[1].flags & 1), 'make unique ' + JSON.stringify(S.song.sr[1]));
     reset();
-    holdMenu(0); jog(3); click(); stepUp(0);          /* Make unique on R1, default */
+    holdMenu(0); menuTo('unique'); click(); stepUp(0);          /* Make unique on R1, default */
     at(OFF_OFF);
     assert(led(0) === WHITE && led(1) === GREY, 'a default region made unique is white: ' + leds());
     reset();
@@ -359,7 +361,10 @@ step('⭐⭐ the region menu never draws over its hint row: four rows show, the 
         }
     };
     try {
-        for (const [k, n] of [[1, 5], [6, 4]]) {          /* R1 linked: five rows; R3 unique: four */
+        for (const k of [1, 6]) {                       /* R1 linked; R3 unique */
+            holdMenu(k);
+            const n = r.song.songRegionMenuRows().ids.length - 1;   /* (past the first row, as holdMenu lands) */
+            stepUp(k);
             for (let sel = 0; sel < n; sel++) {
                 holdMenu(k);
                 jog(sel);
@@ -378,9 +383,9 @@ step('⭐⭐ the region menu never draws over its hint row: four rows show, the 
         globalThis.fill_rect = saved.f; globalThis.set_pixel = saved.p; globalThis.print = saved.pr; globalThis.clear_screen = saved.c;
         r.kit.setKitHudSink((fam, d) => { rig.draw.push({ fam, d }); });
     }
-    holdMenu(1); jog(4);
+    holdMenu(1); menuTo('color');
     const l = list();
-    assert(l && l.opts.visible === 4 && l.sel === 5, 'not a four-row window on the selection: ' + JSON.stringify(l && l.opts));
+    assert(l && l.opts.visible === 4 && l.sel === colorAt(l), 'not a four-row window on the selection: ' + JSON.stringify(l && l.opts));
     stepUp(1);
     reset();
 });
@@ -392,8 +397,8 @@ step('⭐⭐ behind a busy engine: color turns queue in order, an Insert waits (
      * write (the same region, folded or in order). Holds by ticks here. */
     const hold = (k) => { stepDown(k); tick(30); assert(S.songHeld && S.songHeld.menu, 'setup: no menu on step ' + k); cc(JOG_TURN, 1); };
     defer = true; jobs = 1; digest(112); tick(4);
-    hold(1); jog(4); click(); jog(1); stepUp(1);      /* R1 White: in flight, unanswered */
-    hold(4); jog(4); click(); jog(1); stepUp(4);      /* R2 (at 64) one on: queued behind it */
+    hold(1); menuTo('color'); click(); jog(1); stepUp(1);      /* R1 White: in flight, unanswered */
+    hold(4); menuTo('color'); click(); jog(1); stepUp(4);      /* R2 (at 64) one on: queued behind it */
     const r2 = S.song.sr[1].color;
     hold(0); jog(1); click();                         /* Insert... at 0: waits */
     assert(!S.songDlg && S.actionPopupLines.join('|') === 'CAN NOT INSERT|TAP AGAIN', 'Insert behind the colors: ' + JSON.stringify(S.actionPopupLines));
@@ -408,7 +413,7 @@ step('⭐⭐ behind a busy engine: color turns queue in order, an Insert waits (
     hold(0); jog(1); click(); jog(3); click(); stepUp(0);
     assert(keys().some((x) => /^song_ins=/.test(x)), 'setup: the insert');
     const c0 = S.song.sr.map((w) => w.color).join(',');
-    hold(4); jog(4); click(); jog(1); stepUp(4);
+    hold(4); menuTo('color'); click(); jog(1); stepUp(4);
     assert(S.song.sr.map((w) => w.color).join(',') === c0, 'the mirror took the turn: ' + c0 + ' -> ' + S.song.sr.map((w) => w.color));
     const after = keys();
     assert(!after.some((x) => /^song_color=/.test(x)), 'a turn went behind the insert: ' + JSON.stringify(after));
@@ -418,13 +423,14 @@ step('⭐⭐ behind a busy engine: color turns queue in order, an Insert waits (
 });
 
 step('⭐ the palette stops at both ends', () => {
-    holdMenu(1); jog(4); click(); take();
+    holdMenu(1); menuTo('color'); click(); take();
     jog(-1);
-    assert(S.song.sr[0].color === 0 && list().rows[5].value === 'Default', 'below Default: ' + S.song.sr[0].color);
+    const C = colorAt(list());
+    assert(S.song.sr[0].color === 0 && list().rows[C].value === 'Default', 'below Default: ' + S.song.sr[0].color);
     tick(4);
     assert(!keys().some((x) => /^song_color/.test(x)), 'a turn below Default wrote');
     jog(40);
-    assert(S.song.sr[0].color === 26 && list().rows[5].value === 'Magenta', 'the last color: ' + S.song.sr[0].color);
+    assert(S.song.sr[0].color === 26 && list().rows[C].value === 'Magenta', 'the last color: ' + S.song.sr[0].color);
     jog(3);
     assert(S.song.sr[0].color === 26, 'past the last color: ' + S.song.sr[0].color);
     stepUp(1);

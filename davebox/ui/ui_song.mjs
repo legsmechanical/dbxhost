@@ -29,15 +29,13 @@
  * Editing a region: hold a step inside it past the tap/hold threshold (Track
  * View's, STEP_HOLD_MS) with nothing else pressed and its menu comes up (jog
  * to choose, click to do it): Split here (the second half unique), Insert...
- * opens a length on the jog in steps of the zoom, Delete removes it, Make
- * unique (a linked region: every track a copy of its own), Color (click,
- * the jog runs the palette with the steps following, click again). Hold a region's
- * step + tap another step: the region now ends where that step ends (never
- * into the next region). Hold a region's step, then hold a step on ANOTHER
- * region past the same threshold: Combine — the two regions and everything
- * between them made one unique region, its play effects still live
- * (click; letting go of the second step goes back to the first's menu). A
- * plain tap of that second step still resizes, on its release. Delete + a step in a region deletes it; with a region
+ * opens a length on the jog in steps of the zoom, Merge previous / Merge
+ * next (stopped only: the region and its neighbor, with any gap between,
+ * made one unique region, its play effects still live), Delete removes it,
+ * Make unique (a linked region: every track a copy of its own), Color
+ * (click, the jog runs the palette with the steps following, click again).
+ * Hold a region's step + tap another step: the region now ends where that
+ * step ends (never into the next region). Delete + a step in a region deletes it; with a region
  * after it, a prompt asks whether to close the gap (everything after moves
  * left) or leave it.
  *
@@ -90,7 +88,7 @@ const SONG_ECHO_MS = 250;
 const JOB_REASONS = { 1: 'SONG FULL', 2: 'SONG FULL', 3: 'TOO MANY AT ONCE', 4: 'CLIP IS EMPTY',
                       5: 'TOO MANY NOTES', 7: 'EFFECTS DIFFER', 8: 'REGION IS UNIQUE', 9: 'REGION CHANGED',
                       11: 'NO ROOM FOR A COPY',
-                      /* a Combine's own (dsp/seq8_song.h SONG_JOB_PROGRAM ..) */
+                      /* a Merge's own (dsp/seq8_song.h SONG_JOB_PROGRAM ..) */
                       12: 'PROGRAMS DIFFER', 13: 'CONDUCTOR DIFFERS',
                       15: 'TOO MANY DRUM NOTES', 17: 'TOO MANY PARTS', 18: 'TRANSPORT RUNNING',
                       /* Undo / Redo (SONG_JOB_BUSY ..) */
@@ -99,7 +97,7 @@ const JOB_UFULL = 10;                    /* the engine's SONG_JOB_UFULL: 62 uniq
 const SONG_FULL_MS = 2500;
 /* The capacity card: unique regions are 62 at most. */
 export function songFullCard() {
-    showActionPopupFor(SONG_FULL_MS, 'SONG FULL', '62 UNIQUE REGIONS', 'COMBINE OR DELETE ONE');
+    showActionPopupFor(SONG_FULL_MS, 'SONG FULL', '62 UNIQUE REGIONS', 'MERGE OR DELETE ONE');
 }
 
 /* ---- the mirror ---------------------------------------------------------- */
@@ -338,7 +336,7 @@ function songEdit(title, key, val) {
     linkWrite(key, val, { edit: title, key });
 }
 /* The jobs that run only with the transport stopped and take every input
- * while they run (Josh, 2026-11-30): Combine, Make unique (and Flatten, which
+ * while they run (Josh, 2026-11-30): Merge, Make unique (and Flatten, which
  * has no gesture in this version). A flight's `lock` says what the screen
  * says: `card` while it runs, `done` (with `name`) when it is in, `fail` when
  * the wait for its answer gives up. */
@@ -346,7 +344,7 @@ const lockOf = (card, done, fail, name) => ({ card, done, fail, name: name || nu
 /* A locking job asked for and not answered yet (queued, or its copies being
  * built): until its swap, its refusal, or the wait for its answer giving up
  * (songFlush) — so a job that failed or was abandoned cannot keep it. */
-/* A Combine's Audio being rendered after it (ui_song_bake) holds it too. */
+/* A Merge's Audio being rendered after it (ui_song_bake) holds it too. */
 const BAKE_LOCK = { card: 'RENDERING AUDIO' };
 function lockingJob() {
     if (linkInFlight && linkInFlight.lock) return linkInFlight.lock;
@@ -355,7 +353,7 @@ function lockingJob() {
     return e ? e.flight.lock : null;
 }
 export function songJobLocked() { return !!lockingJob(); }
-/* COMBINING / MAKING UNIQUE on the screen for the whole of it (Josh,
+/* MERGING / MAKING UNIQUE on the screen for the whole of it (Josh,
  * 2026-11-30), held a little at a time: the card goes by itself once the
  * job is over. */
 function lockCard() {
@@ -375,7 +373,7 @@ export function songJobLock(status, d1, d2) {
     const release = k === 0x80 || ((k === 0x90 || k === 0xB0) && d2 === 0);
     if (release && lockHeld.delete(id)) return true;
     if (!songJobLocked()) return false;
-    /* a render after a Combine: Back cancels it (ui_resample resampleModalCC) */
+    /* a render after a Merge: Back cancels it (ui_resample resampleModalCC) */
     if (S.songBake && k === 0xB0 && (d1 === MoveBack || d1 === MoveShift)) return false;
     if (k === 0xA0 || k === 0xD0) return true;   /* (pressure) */
     if (!press) return false;
@@ -407,7 +405,7 @@ const LINK_ANSWER_MS = 1500;
 /* A unique edit answers once its copies are built: waited for while the
  * engine still has jobs queued, up to this. */
 const LINK_JOBS_MS = 10000;
-/* A locking job (Combine, Flatten Song, Make unique) builds every copy it
+/* A locking job (Merge, Flatten Song, Make unique) builds every copy it
  * makes before it answers: a whole song with many regions and drum lanes
  * measured 14 s (review, 2026-12-02). Waited for while the engine still
  * works, up to this — giving up early would let input in while the engine
@@ -480,8 +478,8 @@ function lastPage() {
 }
 
 /* A region's name: S<row> when its links all come from one Session row, MIX
- * when they do not; U<n> unique (a combined region too, and one saved
- * while Combine still baked: one kind of region now), n its place in the song. */
+ * when they do not; U<n> unique (a merged region too, and one saved
+ * while a Merge still baked: one kind of region now), n its place in the song. */
 export function songRegionName(w, i) {
     if (w.flags & (SR_UNIQUE | SR_BAKED)) return 'U' + (i + 1);
     let row = -1;
@@ -643,7 +641,7 @@ export function songStepColor(k) {
     const bright = r ? songRegionColor(r.w) : LED_OFF;
     const own = r ? (r.start ? bright : songDimColor(bright)) : LED_OFF;
     const h = S.songHeld, l = S.songLoopHold;
-    const held = (h && h.pos >= a && h.pos < b) || (h && h.b && h.b.pos >= a && h.b.pos < b) || (l && l.a && !l.fired && l.a[0] === a);   /* (the first step, until the last is tapped) */
+    const held = (h && h.pos >= a && h.pos < b) || (l && l.a && !l.fired && l.a[0] === a);   /* (the first step, until the last is tapped) */
     if (held) return blink() ? (r ? bright : White) : LED_OFF;
     if (l) {
         const s = loopSpan();
@@ -896,15 +894,40 @@ function drawAssigning(h, start) {
 /* ---- region edits: the menu, the dialogs, the mirror kept ahead --------- */
 
 /* The held region's menu: what a held region can do. A unique region has
- * no Make unique, nor has any while the transport runs. */
-const ROWS_LINKED = [{ id: 'edit', label: 'Edit region clip' },
-                     { id: 'split', label: 'Split here' }, { id: 'insert', label: 'Insert...' },
-                     { id: 'delete', label: 'Delete' }, { id: 'unique', label: 'Make unique' },
-                     { id: 'color', label: 'Color' }];
-const ROWS_UNIQUE = ROWS_LINKED.filter((r) => r.id !== 'unique');
+ * no Make unique; Merge previous / Merge next only where there is a region
+ * before / after it (Josh, 2026-12-03: Merge is a menu row, not a gesture).
+ * Make unique and Merge only with the transport stopped (Josh, 2026-11-30:
+ * not offered while it plays). */
+const ROWS_ALL = [{ id: 'edit', label: 'Edit region clip' },
+                  { id: 'split', label: 'Split here' }, { id: 'insert', label: 'Insert...' },
+                  { id: 'mergeprev', label: 'Merge previous' }, { id: 'mergenext', label: 'Merge next' },
+                  { id: 'delete', label: 'Delete' }, { id: 'unique', label: 'Make unique' },
+                  { id: 'color', label: 'Color' }];
 const isUnique = (w) => !!(w && (w.flags & (SR_UNIQUE | SR_BAKED)));
-/* (Make unique only with the transport stopped, Josh 2026-11-30: not offered while it plays) */
-function regionRows(w) { return isUnique(w) || S.playing ? ROWS_UNIQUE : ROWS_LINKED; }
+/* The menu's selection is a row, not a place in the list: rows come and go
+ * (the transport starting takes Merge and Make unique away), and a click
+ * must never land on the row that slid into the place of one that went. A
+ * selected row that went selects nothing: the click does nothing. */
+function menuSel(h, rows) {
+    const at = rows.findIndex((r) => r.id === h.menu.id);
+    return at >= 0 ? at : h.menu.id ? -1 : Math.min(h.menu.sel, rows.length - 1);
+}
+function regionRows(i) {
+    const w = S.song.sr[i], n = S.song.sr.length;
+    return ROWS_ALL.filter((r) =>
+        r.id === 'unique' ? !isUnique(w) && !S.playing
+        : r.id === 'mergeprev' ? i > 0 && !S.playing
+        : r.id === 'mergenext' ? i >= 0 && i < n - 1 && !S.playing
+        : true);
+}
+/* The held region's menu as it stands: its row ids, and the selected one's
+ * place (-1: none) — for the tests, which choose rows by name. */
+export function songRegionMenuRows() {
+    const h = S.songHeld, i = heldRegion(h);
+    if (!h || !h.menu || i < 0) return null;
+    const rows = regionRows(i);
+    return { ids: rows.map((r) => r.id), sel: menuSel(h, rows) };
+}
 
 const holdAssigned = (h) => h.assigned.some((x) => x >= 0);
 /* The region a hold is on: the one that started where it did when the step
@@ -921,7 +944,7 @@ function holdRegion(h) {
 const regionLabel = (w, i) => songRegionName(w, i) || 'REGION';
 
 function drawRegionMenu(i, sel) {
-    const w = S.song.sr[i], rows = regionRows(w);
+    const w = S.song.sr[i], rows = regionRows(i);
     const kind = isUnique(w) ? 'UNIQUE' : 'LINKED';
     drawKitHeader(regionLabel(w, i) + '  ' + spanText(w.start, srEnd(w)) + '  ' + kind, false);
     const h = S.songHeld, edit = !!(h && h.menu && h.menu.edit);
@@ -929,7 +952,7 @@ function drawRegionMenu(i, sel) {
      * scrolls with the selection, as every list over a footer does */
     drawKitList(rows.map((r) => r.id === 'color'
         ? { label: r.label, hdr: true, value: songColorName(w.color), editing: edit }
-        : { label: r.label, hdr: true }), Math.min(sel, rows.length - 1), { visible: 4 });
+        : { label: r.label, hdr: true }), sel, { visible: 4 });
     drawKitHintRow(MV_FOOTER_Y, edit ? [['JOG', 'COLOR'], ['CLICK', 'DONE']] : [['STEP', 'LENGTH'], ['CLICK', 'DO']]);
 }
 
@@ -959,22 +982,10 @@ function drawEditDialog(g) {
     drawKitHintRow(MV_FOOTER_Y, [['CLICK', 'OK'], ['BACK', 'CANCEL']]);
 }
 
-/* The Combine menu: the two held regions by name (the anchor first), one
- * row with the span it makes, and what a click does. */
-function combineRegion(h) {
-    return h && h.b ? S.song.sr.findIndex((w) => w.start === h.b.rs) : -1;
-}
 function combineSpan(i, j) {
     const m = S.song, lo = Math.min(i, j), hi = Math.max(i, j);
     return [m.sr[lo].start, srEnd(m.sr[hi])];
 }
-function drawCombineMenu(i, j) {
-    const m = S.song, [a, b] = combineSpan(i, j);
-    drawKitHeader(regionLabel(m.sr[i], i) + ' + ' + regionLabel(m.sr[j], j), false);
-    drawKitList([{ label: 'Combine', hdr: true, value: songLenText(b - a) }], 0, {});
-    drawKitHintRow(MV_FOOTER_Y, [['CLICK', 'COMBINE INTO ONE']]);
-}
-
 /* The mirror, ahead of the DSP's answer (the echo guard keeps it until the
  * digest has the edit): each mirrors the engine's own rule. */
 function mirrorLen() {
@@ -1146,24 +1157,20 @@ function doUnique(i, then) {
     lockCard();
 }
 
-/* Combine: the anchor's region, the second held one and everything between
- * them, one unique region, baked; its color the anchor's (none: the unique
- * default). The hold ends here. */
-function doCombine(h) {
-    const i = heldRegion(h), j = combineRegion(h);
-    if (i < 0 || j < 0 || i === j) return;
-    if (S.playing) return;                 /* (only stopped: the menu is not there while it plays) */
-    combineRange(i, j, lockOf('COMBINING', 'COMBINED', 'CAN NOT COMBINE'));
-    S.songHeld = null;                     /* (both releases are still swallowed: songStepsDown) */
-    if (h.linked) linkWrite('song_link_done', '');
-    edited();
+/* Merge previous / Merge next: the held region and the one before or after
+ * it, with any gap between, one unique region; its color the held one's.
+ * Only stopped (the menu has no Merge while it plays). The hold ends here. */
+function doMerge(i, j) {
+    if (i < 0 || j < 0 || i === j || S.playing) return;
+    if (editPending()) { showActionPopup('CAN NOT MERGE', 'TAP AGAIN'); return; }
+    combineRange(i, j, lockOf('MERGING', 'MERGED', 'CAN NOT MERGE'));
 }
 /* Regions i and j (the first one's color) and everything between them, one
  * unique region: the engine's song_combine, the mirror ahead of it. */
 function combineRange(i, j, w0) {
     const m = S.song;
     const lo = Math.min(i, j), hi = Math.max(i, j), [a, b] = combineSpan(i, j);
-    /* once it is in, an Audio track's combined region is rendered to one
+    /* once it is in, an Audio track's merged region is rendered to one
      * file (ui_song_bake) */
     linkWrite('song_combine', m.sr[i].start + ' ' + m.sr[j].start,
               { edit: w0.fail, lock: w0, then: () => songBakeStart(a, b, w0.done, w0.name) });
@@ -1173,12 +1180,12 @@ function combineRange(i, j, w0) {
                 slot: new Array(8).fill(-1), color: m.sr[i].color | 0 };
     m.sr.splice(lo, hi - lo + 1, w);
     mirrorLen();
-    w0.name = songRegionName(w, lo);       /* (said once it is in: COMBINING until then) */
+    w0.name = songRegionName(w, lo);       /* (said once it is in: MERGING until then) */
     lockCard();
 }
 
 /* Flatten Song (Josh, 2026-12-02): the whole song, first region to last, one
- * unique region — Combine over all of it, so its rules are Combine's (effects
+ * unique region — a Merge over all of it, so its rules are Merge's (effects
  * live, a track baked only where its regions' settings differ; stopped only).
  * One linked region alone: made unique. Asked first (no undo). */
 function flattenSong() {
@@ -1220,8 +1227,10 @@ function colorTurn(i, d) {
 function regionDo() {
     const h = S.songHeld, i = heldRegion(h);
     if (i < 0) return;
-    const rows = regionRows(S.song.sr[i]);
-    const row = rows[Math.min(h.menu.sel, rows.length - 1)].id;
+    const rows = regionRows(i);
+    const at = menuSel(h, rows);
+    if (at < 0) return;                    /* (the selected row went) */
+    const row = rows[at].id;
     if (row === 'color') {
         h.menu.edit = !h.menu.edit;
         S.screenDirty = true;
@@ -1232,6 +1241,8 @@ function regionDo() {
     if (row === 'insert') openInsert(h.pos);
     else if (row === 'split') doSplit(i, h.pos);
     else if (row === 'unique') doUnique(i);
+    else if (row === 'mergeprev') doMerge(i, i - 1);
+    else if (row === 'mergenext') doMerge(i, i + 1);
     else if (row === 'edit') openClipEd(i);
     else startDelete(i);
     edited();
@@ -1297,14 +1308,7 @@ function doPaste(g, mode) {
 function holdTick() {
     const h = S.songHeld;
     if (h && h.arm && !copyArmed(h)) { h.arm = null; S.screenDirty = true; }
-    if (h && h.b && h.b.combine && S.playing) { h.b.combine = false; h.b.dead = true; S.screenDirty = true; }   /* (started: the menu goes) */
-    if (h && h.b && !h.b.combine && !h.b.dead && !S.playing && !songModalUp() && !S.songLoopHold && nowMs() - h.b.t0 >= STEP_HOLD_MS) {
-        /* the second step held: Combine, while both regions are still there */
-        const i = heldRegion(h), j = combineRegion(h);
-        if (i >= 0 && j >= 0 && i !== j) { h.b.combine = true; S.screenDirty = true; invalidateLEDCache(); }
-        return;
-    }
-    if (!h || h.b || h.menu || h.used || holdAssigned(h) || songModalUp() || S.songLoopHold) return;
+    if (!h || h.menu || h.used || holdAssigned(h) || songModalUp() || S.songLoopHold) return;
     if (nowMs() - h.t0 < STEP_HOLD_MS || heldRegion(h) < 0) return;
     h.menu = { sel: 0 };
     S.screenDirty = true;
@@ -1369,8 +1373,7 @@ export function drawSongScreen() {
         const start = h.pos;
         if (h.copy) { drawCopy(h); return; }
         if (holdAssigned(h) && !h.copied) { drawAssigning(h, start); return; }   /* (copies: the region, below) */
-        if (h.b && h.b.combine && heldRegion(h) >= 0 && combineRegion(h) >= 0) { drawCombineMenu(heldRegion(h), combineRegion(h)); return; }
-        if (h.menu && heldRegion(h) >= 0) { drawRegionMenu(heldRegion(h), h.menu.sel); return; }
+        if (h.menu && heldRegion(h) >= 0) { drawRegionMenu(heldRegion(h), menuSel(h, regionRows(heldRegion(h)))); return; }
         const i = songRegionAt(start);
         if (i >= 0) { drawOverview(i); return; }
         drawKitPrompt(posText(start), ['EMPTY STEP', 'TAP CLIPS OR A SCENE,', 'OR A STEP: EMPTY REGION'], [['PAD', 'CLIP'], ['SIDE', 'SCENE']]);
@@ -1834,19 +1837,9 @@ export function songOnStepPress(k) {
         }
     } else if (S.songHeld) {
         const h = S.songHeld;
-        if (k !== h.btn && !h.looped && !(h.b && h.b.combine)) {
-            /* a step on ANOTHER region may be the second step of a Combine:
-             * its tap resizes on its release, its hold is the Combine (the
-             * step a gap or the held region's own: the resize, at once). A
-             * newer press takes over from a second step still pending (its
-             * release then does nothing): the last step pressed wins. Under
-             * the Combine menu a step does nothing. */
-            const pos = stepTarget(k), i = heldRegion(h), j = songRegionAt(pos);
-            h.b = null;
-            if (i >= 0 && j >= 0 && j !== i && !holdAssigned(h) && !S.playing)   /* (playing: no Combine, the resize at once as ever) */
-                h.b = { btn: k, pos, t0: nowMs(), rs: S.song.sr[j].start, combine: false };
-            else resize(k);
-        }
+        /* a step on another region, a gap or the held region's own: the
+         * resize, at once (Merge is the menu's, not a gesture) */
+        if (k !== h.btn && !h.looped) resize(k);
     } else if (S.deleteHeld) {
         const i = songRegionAt(stepTarget(k));
         if (i >= 0) startDelete(i);
@@ -1867,22 +1860,8 @@ export function songOnStepRelease(k) {
     if (!S.songStepsDown.delete(k)) return false;
     const h = S.songHeld;
     if (h && h.btn === k) {
-        /* the first step let go while a second is still down, short of a
-         * Combine: that second step was a tap, and a tap resizes — now,
-         * while its region is still the held one (its own release is then
-         * the song's, and does nothing) */
-        if (h.b && !h.b.combine && !h.b.dead) resize(h.b.btn);
         S.songHeld = null;
         if (h.linked) linkWrite('song_link_done', '');
-        invalidateLEDCache();
-        forceRedraw();
-    } else if (h && h.b && h.b.btn === k) {
-        /* the second step let go: a tap resizes (as a press always did);
-         * after the Combine came up, back to the first step's own menu */
-        const b = h.b;
-        h.b = null;
-        if (b.combine) { if (!h.menu) h.menu = { sel: 0 }; S.screenDirty = true; }   /* (at once, not a poll later) */
-        else if (!b.dead) resize(k);
         invalidateLEDCache();
         forceRedraw();
     }
@@ -1984,7 +1963,7 @@ export function songOnCC(d1, d2) {
     if (d1 === MoveLoop) { loopCC(d2); return true; }
     {   /* Note/Session on a unique region's hold: Copy in, on and off */
         const h = S.songHeld;
-        if (d1 === MoveNoteSession && h && !S.songLoopHold && !h.b && (h.copy || copyRegion(h) >= 0)) {
+        if (d1 === MoveNoteSession && h && !S.songLoopHold && (h.copy || copyRegion(h) >= 0)) {
             if (d2 === 127) copyToggle(h);
             return true;
         }
@@ -2022,16 +2001,16 @@ export function songOnCC(d1, d2) {
     }
     /* the held region's menu: jog chooses, click does it */
     const h = S.songHeld;
-    if (h && h.b && h.b.combine && !S.songLoopHold) {
-        if (d1 === MoveMainKnob) return true;                    /* (one row) */
-        if (d1 === MoveMainButton) { if (d2 === 127) doCombine(h); return true; }
-    }
     if (h && h.menu && !holdAssigned(h) && !S.songLoopHold) {
         if (d1 === MoveMainKnob) {
             const d = decodeDelta(d2), i = heldRegion(h);
-            const n = regionRows(S.song.sr[i]).length;
+            const rows = regionRows(i), n = rows.length;
             if (d && h.menu.edit && i >= 0) colorTurn(i, d);
-            else if (d) { h.menu.sel = Math.max(0, Math.min(n - 1, h.menu.sel + (d > 0 ? 1 : -1))); S.screenDirty = true; }
+            else if (d) {
+                h.menu.sel = Math.max(0, Math.min(n - 1, menuSel(h, rows) + (d > 0 ? 1 : -1)));
+                h.menu.id = rows[h.menu.sel].id;
+                S.screenDirty = true;
+            }
             return true;
         }
         if (d1 === MoveMainButton) { if (d2 === 127) regionDo(); return true; }

@@ -1,12 +1,12 @@
-/* ui_song_bake.mjs — A COMBINED AUDIO REGION BECOMES ONE FILE.
+/* ui_song_bake.mjs — A MERGED AUDIO REGION BECOMES ONE FILE.
  *
- * Josh, 2026-12-02: a combined region on an Audio track points at several
+ * Josh, 2026-12-02: a merged region on an Audio track points at several
  * samples (the engine's composite), so its clip cannot be edited as one —
  * "yes" to rendering it; "Real time, with progress" when the fast render
  * cannot run.
  *
- * Once a Combine (or Flatten Song) is in, every Audio track whose region in
- * the combined span is still a composite is rendered, one after another: the
+ * Once a Merge (or Flatten Song) is in, every Audio track whose region in
+ * the merged span is still a composite is rendered, one after another: the
  * engine's song_take plays that span as the song plays it into the track's
  * slot before its effects (they stay on the track), faster than real time
  * where the host can, else as it plays (the card says why, as a Resample
@@ -50,8 +50,8 @@ export function parseSongComps(txt) {
     return { seq: h[0], ok: h[1], comps };
 }
 
-/* A Combine over song steps [a, b) is in: render what it left as parts.
- * `title` / `name`: what the done card said (COMBINED U3). */
+/* A Merge over song steps [a, b) is in: render what it left as parts.
+ * `title` / `name`: what the done card said (MERGED U3). */
 export function songBakeStart(a, b, title, name) {
     S.songBake = { phase: 'list', a, b, title, name: name || '', list: [], i: 0, at: nowMs(), seen: false,
                    stopSent: false, seq: -1, shown: '', lines: null };
@@ -117,7 +117,7 @@ export function songBakeTick() {
             return;
         }
         g.seq = r.seq;
-        /* the composites the Combine left, each played from its start */
+        /* the composites the Merge left, each played from its start */
         const todo = r.comps.filter((c) => c.start >= g.a && c.start < g.b && c.off === 0 && c.len >= c.span);
         if (!todo.length) { S.songBake = null; return; }
         if (S.clockFollowOn) { fail(g, 'Clock Follow is on'); return; }

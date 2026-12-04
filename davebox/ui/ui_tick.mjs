@@ -2583,7 +2583,7 @@ export function _tickImpl() {
             else showMenuInfo('Stop playback', 'to change the', 'track type.');
         }
         auConvertTick();
-        songBakeTick();                  /* a Combine's Audio regions rendered (ui_song_bake) */
+        songBakeTick();                  /* a Merge's Audio regions rendered (ui_song_bake) */
         if (S.pendingAuKit) {
             const _k = S.pendingAuKit;
             S.pendingAuKit = null;

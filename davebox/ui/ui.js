@@ -595,7 +595,7 @@ function _onMidiInternalImpl(data) {
     /* LOW BATTERY is over everything: it takes every press until a jog click
      * dismisses it, and the click's release with it (ui_battery). */
     if (lowBatteryInput(status, d1, d2)) return;
-    /* A Combine or Make unique being built: every input waits (ui_song songJobLock). */
+    /* A Merge or Make unique being built: every input waits (ui_song songJobLock). */
     if (songJobLock(status, d1, d2)) return;
     /* RECORD's speaker-feedback question (an Audio track's input take,
      * ui_audio_rec): jog click Yes, Back No, every other button held off —

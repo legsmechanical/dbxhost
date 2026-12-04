@@ -24,21 +24,21 @@ the section into a versioned heading at release time.
   or hold a region's step and press [Loop]; the steps inside the loop and the [Loop] button blink,
   and the header says LOOP. Regions show on the steps in their own color (unique white, linked green, or
   one you choose from the region's menu). Hold a region's step to open its menu (Edit region clip,
-  Split here, Insert..., Delete, Make unique, Color), or hold it and tap a later step to change its
+  Split here, Insert..., Merge previous, Merge next, Delete, Make unique, Color), or hold it and tap a later step to change its
   length. Edit region clip opens the selected track's clip in that region in Track View (asking
   first when it is a linked Session clip); its header names the region (U3, S1 LINKED) and the
   row under the track numbers shows what each track plays there. In Song Mode the screen has a
   frame, the header running edge to edge with a line down each side, and [Note/Session] is lit
   full. [Play] there loops the region; in a linked region its track buttons switch the region to a different Session clip for that track, an empty one too, which then starts as long as the region (the screen asks first; press the same button again to switch). [Record] there
   overdubs the clip while the region loops (a count-in from stopped, a punch-in while playing);
-  a take never runs past the region, and combining regions first lets you record across them. Make
+  a take never runs past the region, and merging regions first lets you record across them. Make
   unique gives every track in a region its own copy, written out as it plays (you hear no
   change); it works with the transport stopped, and while it runs the screen says MAKING UNIQUE
   and every control waits. Split here makes the second part unique. [Delete] + a step
   deletes a region, and asks whether to close the gap it leaves. [Copy] + a region's step, then a
   step, pastes it there ([Shift] cuts), asking whether to overwrite or extend when it would land on
-  another region. Hold a region's step, then hold a step on another region, to Combine them and
-  everything between into one unique region that keeps its play effects live, like any unique
+  another region. Merge previous and Merge next in a region's menu join it with the region before
+  or after it into one unique region that keeps its play effects live, like any unique
   region (a setting a later region plays differently becomes automation at its start; a Slicer's
   REMIX is written into the notes; a track whose regions differ in a setting automation cannot
   carry — a drum lane's effects, SEQ ARP's step pattern, a random mode — has its effects written
@@ -46,9 +46,9 @@ the section into a versioned heading at release time.
   sample, exactly as long as the region, so its clip can be edited like any other: faster than
   real time where it can be, otherwise in real time with RENDERING AUDIO and how far it is on
   the screen ([Back] cancels, and the region keeps its regions' audio as separate parts). What
-  comes before and after it sounds as it did; inside, the regions play straight on as one clip. Combine works with the
-  transport stopped; while it runs (about two seconds at most) the screen says COMBINING and every
-  control waits. Flatten Song, in the Song menu, combines the whole song into one region. A
+  comes before and after it sounds as it did; inside, the regions play straight on as one clip. Merge works with the
+  transport stopped; while it runs (about two seconds at most) the screen says MERGING and every
+  control waits. Flatten Song, in the Song menu, merges the whole song into one region. A
   song holds up to 62 unique regions. Changing a track's type changes its
   copies in unique regions as it changes its clips, clips longer than 16 bars
   included. Launching a clip by hand takes only that
@@ -81,12 +81,12 @@ the section into a versioned heading at release time.
   still ringing on the lane, an echo ends no earlier than the hit that made it, and echoes still
   due at the copy's end ring on into what follows. A baked melodic copy's last arpeggio notes past
   its end play on into a gap as they did, instead of being cut or taken up again by the arpeggiator.
-- **Combine keeps a clip's Retrig** where that clip has no echoes of its own: its first note still
+- **Merge keeps a clip's Retrig** where that clip has no echoes of its own: its first note still
   clears the echoes ringing from the clip before, as it did.
 - **Stuck notes with SEQ ARP**: a quantized or swung note still sounding when a clip with SEQ ARP
   took over (a song region launching it, or a clip switch) could lose its note-off and hang on the
   instrument until Stop; it now ends on time.
-- **Combine and Make unique on a Slicer track**: a ratchet's later hits, a chop laid early for the
+- **Merge and Make unique on a Slicer track**: a ratchet's later hits, a chop laid early for the
   next step and a written-in REMIX's flips, pitches and ROLL levels keep the sound they had, even
   where they land on a step of the copy that holds another one.
 - **Flatten with MIDI DELAY or SEQ ARP**: the regions' echoes and arpeggios are now written in as
@@ -100,9 +100,9 @@ the section into a versioned heading at release time.
 - Audio in the song, Loop (Pitch) and Free: a region that starts its clip again (the same clip
   after a region that stopped partway through it) now plays its sample from the top, and the
   sample before a region plays right up to the region's first tick instead of fading a moment
-  early, so a region made unique or combined sounds exactly as it did.
+  early, so a region made unique or merged sounds exactly as it did.
 - Make unique on a Slicer region with REMIX on writes the remix into the copy's notes (REMIX off
-  in the copy), as Combine does, so it sounds as it did; the copy used to remix its longer,
+  in the copy), as Merge does, so it sounds as it did; the copy used to remix its longer,
   written-out clip differently.
 - **Audio in unique song regions repeats only its own part**: a unique region on an Audio track
   made longer, and each part of a split, an insert or an overwrite, now repeats only its own stretch

@@ -589,7 +589,7 @@ export const S = {
     songFollow: true,      /* the step page follows the playhead */
     songHeld: null,        /* { btn, pos, t0, rs, used, linked, isNew, assigned[8], menu } while a step is down */
     songMenu: false,
-    songBake: null,         /* a Combine's Audio regions being rendered to one file each (ui_song_bake) */
+    songBake: null,         /* a Merge's Audio regions being rendered to one file each (ui_song_bake) */
     songClipEd: null,      /* the region clip editor, open: { id, start, len, t, name, sync, was, page } (ui_song.mjs) */
     songDlg: null,         /* a region edit's dialog: { kind: 'insert' | 'gap', ... } */
     songConfirm: null,     /* { kind, sel, title, lines } */

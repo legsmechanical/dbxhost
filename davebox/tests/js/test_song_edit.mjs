@@ -9,7 +9,7 @@ import { rig, bootSong, step, assert, finish, SHIFT, DELETE, JOG, JOG_TURN, BACK
 
 async function main() {
 const r = await bootSong();
-const { S, cc, note, tick, chord, frame, prompt, list, stepDown, stepUp, padFor, take } = r;
+const { S, cc, note, tick, chord, frame, prompt, list, stepDown, stepUp, padFor, take, menuTo } = r;
 
 let rev = 1, seq = 1;
 const digest = (lenSteps, o) => {
@@ -73,13 +73,13 @@ step('⭐⭐ hold a region\'s step: held first, then past the threshold the regi
     assert(!list(), 'the menu came up on the press');
     tick(HOLD);                                      /* (on its first row: Edit region clip) */
     assert(headerText() === 'S1  BARS 1-2  LINKED', 'header ' + headerText());
-    assert(labels() === 'Edit region clip,Split here,Insert...,Delete,Make unique,Color=Default', 'rows ' + labels());
+    assert(labels() === 'Edit region clip,Split here,Insert...,Merge next,Delete,Make unique,Color=Default', 'rows ' + labels());
     assert(hints() === JSON.stringify([['STEP', 'LENGTH'], ['CLICK', 'DO']]), 'hints ' + hints());
     assert(list().sel === 0, 'sel ' + list().sel);
     jog(1);
     assert(list().sel === 1, 'the jog did not move: ' + list().sel);
-    jog(6);
-    assert(list().sel === 5, 'past the end: ' + list().sel);
+    jog(7);
+    assert(list().sel === 6, 'past the end: ' + list().sel);
     stepUp(1);
     assert(!S.songHeld && !list() && !keys().length, 'the menu outlived the step, or wrote');
 });
@@ -93,7 +93,7 @@ step('⭐ hold a step in a GAP: no menu, the empty-step screen stays', () => {
 
 step('⭐⭐ the menu\'s Delete with a region after it: the gap prompt, which outlives the step; Back cancels', () => {
     stepDown(0); tickHold();
-    jog(2); click();
+    menuTo('delete'); click();
     stepUp(0);
     assert(S.songDlg && S.songDlg.kind === 'gap', 'no gap prompt');
     assert(headerText() === 'DELETE S1', 'header ' + headerText());
@@ -107,7 +107,7 @@ step('⭐⭐ the menu\'s Delete with a region after it: the gap prompt, which ou
 step('⭐⭐ Close the gap: song_rm over the region, the rest pulled left (the loop with it)', () => {
     S.song.loopSet = S.song.loopOn = true; S.song.loopA = 64; S.song.loopB = 96;
     stepDown(0); tickHold();
-    jog(2); click(); stepUp(0);
+    menuTo('delete'); click(); stepUp(0);
     click();
     assert(JSON.stringify(keys()) === JSON.stringify(['song_rm=-1 0 32']), 'keys');
     assert(srText() === '32+32' && S.song.len === 64, 'mirror ' + srText() + ' len ' + S.song.len);
@@ -180,7 +180,7 @@ step('⭐⭐ a refused edit under a link in flight: its own title, and the link\
 
 step('⭐⭐ Loop pressed over the region menu: the region is looped, the menu closes, jog and click do nothing', () => {
     stepDown(0); tickHold();
-    assert(list() && labels() === 'Edit region clip,Split here,Insert...,Delete,Make unique,Color=Default', 'setup: the menu');
+    assert(list() && labels() === 'Edit region clip,Split here,Insert...,Merge next,Delete,Make unique,Color=Default', 'setup: the menu');
     cc(LOOP, 127); tick();
     jog(1); click();
     assert(!S.songDlg && S.songHeld && !S.songHeld.menu, 'the menu stayed or acted: ' + JSON.stringify(S.songHeld && S.songHeld.menu));
@@ -240,7 +240,7 @@ step('the menu\'s choice ends a hold that had linked with song_link_done (a guar
     stepDown(0); tickHold();
     assert(list(), 'setup: the menu');
     S.songHeld.linked = true;                        /* as if a link had gone out and been taken back */
-    jog(2); click();                                 /* Delete: S2 follows, so the prompt */
+    menuTo('delete'); click();                       /* Delete: S2 follows, so the prompt */
     stepUp(0); tick(24);
     assert(keys().indexOf('song_link_done=') >= 0, 'the link gesture was never ended');
     cc(BACK, 127); cc(BACK, 0); tick();
@@ -388,7 +388,7 @@ step('⭐⭐ a refused edit says which, and the song is read again', () => {
 
 step('⭐⭐ pads under a held region step keep linking: the assigning screen, not the menu', () => {
     stepDown(0); tick(HOLD);
-    assert(list() && labels() === 'Edit region clip,Split here,Insert...,Delete,Make unique,Color=Default', 'setup: the menu');
+    assert(list() && labels() === 'Edit region clip,Split here,Insert...,Merge next,Delete,Make unique,Color=Default', 'setup: the menu');
     note(padFor(3, 2), 100); note(padFor(3, 2), 0);
     tick(4);
     assert(headerText() === 'S1  BAR 1', 'header ' + headerText());

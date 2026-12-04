@@ -10,7 +10,7 @@ import { rig, bootSong, step, assert, finish, SHIFT, COPY, JOG, JOG_TURN, BACK }
 
 async function main() {
 const r = await bootSong();
-const { S, song, cc, note, tick, chord, frame, list, stepDown, stepUp, padFor, take } = r;
+const { S, song, cc, note, tick, chord, frame, list, stepDown, stepUp, padFor, take, menuTo } = r;
 
 let rev = 1, seq = 1;
 const digest = (lenSteps, o) => {
@@ -62,10 +62,10 @@ chord();
 assert(S.songView, 'setup: the song world');
 reset();
 
-step('⭐⭐ a linked region\'s menu: Edit region clip, Split here, Insert..., Delete, Make unique, Color (05b)', () => {
+step('⭐⭐ a linked region\'s menu: Edit region clip, Split here, Insert..., Merge next, Delete, Make unique, Color (05b)', () => {
     stepDown(1); tick(HOLD);
     assert(headerText() === 'S1  BARS 1-2  LINKED', 'header ' + headerText());
-    assert(labels() === 'Edit region clip,Split here,Insert...,Delete,Make unique,Color=Default', 'rows ' + labels());
+    assert(labels() === 'Edit region clip,Split here,Insert...,Merge next,Delete,Make unique,Color=Default', 'rows ' + labels());
     assert(list().sel === 0, 'Edit region clip is not the first row');
     assert(hints() === JSON.stringify([['STEP', 'LENGTH'], ['CLICK', 'DO']]), 'hints ' + hints());
     stepUp(1);
@@ -74,7 +74,7 @@ step('⭐⭐ a linked region\'s menu: Edit region clip, Split here, Insert..., D
 
 step('⭐⭐ Make unique: song_unique for the region, the mirror says U1 at once', () => {
     stepDown(1); tickHold();
-    jog(3); click(); stepUp(1);
+    menuTo('unique'); click(); stepUp(1);
     assert(JSON.stringify(keys()) === JSON.stringify(['song_unique=0']), 'keys');
     assert(srText() === '0+32u 64+32', 'mirror ' + srText());
     assert(S.song.sr[0].slot.every((x) => x === -1), 'the mirror still shows links');
@@ -97,11 +97,13 @@ step('⭐⭐ while the transport runs, no Make unique in the menu; up when it st
     S.playing = false; tick();
     reset();
     stepDown(1); tickHold();
-    jog(3);
-    assert(labels() === 'Edit region clip,Split here,Insert...,Delete,Make unique,Color=Default' && list().sel === 4, 'setup: on Make unique');
+    menuTo('unique');
+    assert(labels() === 'Edit region clip,Split here,Insert...,Merge next,Delete,Make unique,Color=Default' && list().sel === 5, 'setup: on Make unique');
     S.playing = true; tick();
     assert(labels() === 'Edit region clip,Split here,Insert...,Delete,Color=Default', 'the row outlived the start: ' + labels());
+    assert(song.songRegionMenuRows().sel === -1, 'a row selected in place of Make unique');   /* (no frame: the polls keep their phase) */
     click(); click(); stepUp(1);
+    assert(!S.songDlg, 'the click acted on another row');
     assert(!keys().some((k) => /^song_unique/.test(k)), 'made unique once it started');
     S.playing = false; tick();
     reset();
@@ -109,7 +111,7 @@ step('⭐⭐ while the transport runs, no Make unique in the menu; up when it st
 
 const startUnique = () => {
     defer = true;
-    stepDown(1); tickHold(); jog(3); click();
+    stepDown(1); tickHold(); menuTo('unique'); click();
     assert(JSON.stringify(keys()) === JSON.stringify(['song_unique=0']), 'setup: Make unique sent');
     tick(8);
 };
@@ -175,9 +177,9 @@ step('⭐⭐ a unique region\'s menu: no Make unique (05c), the jog stops at Col
     reset([[1, 0, 32, 1, 7, [N, N, N, N, N, N, N, N]], [2, 64, 32, 0, 3, [1, 1, N, N, N, N, N, N]]]);
     stepDown(0); tickHold();
     assert(headerText() === 'U1  BARS 1-2  UNIQUE', 'header ' + headerText());
-    assert(labels() === 'Edit region clip,Split here,Insert...,Delete,Color=Default', 'rows ' + labels());
-    jog(6);
-    assert(list().sel === 4, 'past Color: ' + list().sel);
+    assert(labels() === 'Edit region clip,Split here,Insert...,Merge next,Delete,Color=Default', 'rows ' + labels());
+    jog(7);
+    assert(list().sel === 5, 'past Color: ' + list().sel);
     stepUp(0);
     reset();
 });
@@ -283,7 +285,7 @@ step('⭐ a paste that cuts into its own source ends the copy (the source is not
     assert(!S.copySrc, 'an Overwrite over its source kept the copy: ' + JSON.stringify(S.copySrc));
     stepDown(0); stepUp(0);                         /* a new source */
     stepDown(1); stepUp(1); click();                /* Extend inside it */
-    assert(!S.copySrc, 'an Extend inside its source kept the copy');
+    assert(!S.copySrc, 'an Extend inside its source kept the copy ' + JSON.stringify([S.copySrc, S.songDlg, S.actionPopupLines, keys()]));
     cc(COPY, 0); tick();
     reset();
 });
@@ -291,12 +293,12 @@ step('⭐ a paste that cuts into its own source ends the copy (the source is not
 step('⭐ a refusal says why: no row for a copy, too many notes', () => {
     reset();
     refuse.push(11);
-    stepDown(5); tickHold(); jog(3); click(); stepUp(5);
+    stepDown(5); tickHold(); menuTo('unique'); click(); stepUp(5);
     tick(6);
     assert(popup() === 'CAN NOT MAKE UNIQUE|NO ROOM FOR A COPY', popup());
     reset();
     refuse.push(5);
-    stepDown(5); tickHold(); jog(3); click(); stepUp(5);
+    stepDown(5); tickHold(); menuTo('unique'); click(); stepUp(5);
     tick(6);
     assert(popup() === 'CAN NOT MAKE UNIQUE|TOO MANY NOTES', popup());
     reset();
@@ -328,9 +330,9 @@ step('⭐ a cut onto its own place does nothing; Copy + an empty step says so', 
 
 step('⭐⭐ 62 unique regions: the SONG FULL card (12), and the mirror read again', () => {
     refuse.push(10);
-    stepDown(1); tickHold(); jog(3); click(); stepUp(1);
+    stepDown(1); tickHold(); menuTo('unique'); click(); stepUp(1);
     tick(6);
-    assert(popup() === 'SONG FULL|62 UNIQUE REGIONS|COMBINE OR DELETE ONE', popup());
+    assert(popup() === 'SONG FULL|62 UNIQUE REGIONS|MERGE OR DELETE ONE', popup());
     settle();
     assert(srText() === '0+32 64+32', 'the refused Make unique stayed on screen: ' + srText());
     reset();

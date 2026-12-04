@@ -67,7 +67,18 @@ export async function bootSong() {
     const padFor = (t, row) => 92 - row * 8 + t;      /* row 0 = the top row */
     const sideFor = (row) => 43 - row;                /* row 0 = the top button */
     const take = () => { const w = rig.writes.filter(([k]) => /^(song_|scene_bars_)/.test(k)); rig.writes.length = 0; return w; };
-    return { S, kit, song, hc, cc, note, tick, tap, chord, frame, header, prompt, list, stepDown, stepUp, padFor, sideFor, take };
+    /* the held region's menu: jog to a row by its id (no frame drawn, so the
+     * polls keep their phase) */
+    const menuTo = (id) => {
+        const m = song.songRegionMenuRows();
+        if (!m) throw new Error('no region menu (for ' + id + ')');
+        const at = m.ids.indexOf(id);
+        if (at < 0) throw new Error('no ' + id + ' row: ' + m.ids.join(','));
+        const d = at - m.sel;
+        for (let i = 0; i < Math.abs(d); i++) cc(JOG_TURN, d > 0 ? 1 : 127);
+        tick();
+    };
+    return { S, kit, song, hc, cc, note, tick, tap, chord, frame, header, prompt, list, stepDown, stepUp, padFor, sideFor, take, menuTo };
 }
 
 let failed = 0;

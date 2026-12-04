@@ -1,5 +1,5 @@
-/* tests/js/test_song_bake.mjs — a combined Audio region rendered to one file
- * (ui_song_bake; Josh, 2026-12-02), through the real gestures: Combine (and
+/* tests/js/test_song_bake.mjs — a merged Audio region rendered to one file
+ * (ui_song_bake; Josh, 2026-12-02), through the real gestures: Merge (and
  * Flatten Song) answered, the engine's song_comps names a composite in the
  * span, and the render starts by itself — song_take for that track over the
  * region, a file in the project's samples folder named for the project, the
@@ -12,7 +12,7 @@ import { rig, bootSong, step, assert, finish, JOG, JOG_TURN, SHIFT, BACK } from 
 
 async function main() {
 const r = await bootSong();
-const { S, cc, tick, chord, list, stepDown, stepUp, take } = r;
+const { S, cc, tick, chord, list, stepDown, stepUp, take, menuTo } = r;
 
 let rev = 1, seq = 1;
 const digest = (lenSteps, o) => {
@@ -34,7 +34,7 @@ const land = () => { if (pendingLoad) { rig.dsp.song_comps = pendingLoad; pendin
             return;
         }
         if (!ANSWERED.test(k)) return;
-        if (k === 'song_combine') { if (comps === null) delete rig.dsp.song_comps; else rig.dsp.song_comps = comps; }    /* (what the Combine left) */
+        if (k === 'song_combine') { if (comps === null) delete rig.dsp.song_comps; else rig.dsp.song_comps = comps; }    /* (what the Merge left) */
         seq++; digest(176);
     };
 }
@@ -58,11 +58,11 @@ const keys = () => take().map(([k, v]) => k + '=' + v);
 const written = (k) => rig.writes.filter((x) => x[0] === k).map((x) => x[1]);
 const SAMPLES = '/proj/My Song/samples';
 const FILE = SAMPLES + '/My Song 5 U1 120bpm.wav';
-/* Combine regions 1 and 2 by the gesture (hold, second hold, click) */
+/* Merge regions 1 and 2 by the menu (hold, Merge next, click) */
 const combine = () => {
-    stepDown(0); tick(4); stepDown(4); tick(HOLD);
-    click();
-    stepUp(4); stepUp(0);
+    stepDown(0); tick(HOLD);
+    menuTo('mergenext'); click();
+    stepUp(0);
 };
 const ticks = (n) => tick(n || 1);
 /* the take wrote its file (the last song_take's path) */
@@ -81,11 +81,11 @@ chord();
 assert(S.songView, 'setup: the song world');
 reset();
 
-step('⭐⭐ Combine leaves a composite: it renders by itself — song_take over the region, a file in the samples folder', () => {
+step('⭐⭐ Merge leaves a composite: it renders by itself — song_take over the region, a file in the samples folder', () => {
     comps = '0 0|4:9:0:96:0:96;';
     combine();
     const k = keys();
-    assert(k.includes('song_combine=0 64'), 'no Combine ' + JSON.stringify(k));
+    assert(k.includes('song_combine=0 64'), 'no Merge ' + JSON.stringify(k));
     ticks(4);
     assert(S.songBake && S.resampleTake, 'the render did not start');
     const tk = written('song_take');
@@ -123,7 +123,7 @@ step('⭐⭐ the take done: the transport stops, song_au_bake loads the file, th
     assert(S.songBake && S.songBake.phase === 'bake', 'done before its file was in');
     land(); ticks(2);
     assert(!S.songBake && !S.resampleTake, 'still rendering');
-    assert(popup() === 'COMBINED|U1|Audio rendered', 'done card ' + popup());
+    assert(popup() === 'MERGED|U1|Audio rendered', 'done card ' + popup());
     assert(!r.song.songJobLocked(), 'input still held after the render');
     reset();
 });
@@ -139,7 +139,7 @@ step('⭐⭐ Back cancels: the transport stops, nothing is loaded, the region st
     assert(written('transport').includes('stop'), 'Back did not stop the take');
     S.resampleState = 5; ticks(2);
     assert(!S.songBake && !S.resampleTake && !written('song_au_bake').length, 'cancelled, still baked or held');
-    assert(popup() === 'COMBINED|U1|Audio not rendered|Cancelled', 'card ' + popup());
+    assert(popup() === 'MERGED|U1|Audio not rendered|Cancelled', 'card ' + popup());
     S.resampleState = 0; ticks();
     reset();
 });
@@ -151,7 +151,7 @@ step('⭐ the engine refuses the load (the region changed): said; a take that fa
     globalThis.__stubStat[FILE] = { size: 1, mode: 0o100644 };
     S.resampleState = 4; ticks(3);
     S.resampleState = 0; ticks(3);
-    assert(!S.songBake && popup() === 'COMBINED|U1|Audio not rendered|Region changed', 'card ' + popup());
+    assert(!S.songBake && popup() === 'MERGED|U1|Audio not rendered|Region changed', 'card ' + popup());
     /* the file did not load: the region is left as it was, said */
     bakeOk = 3;
     reset();
@@ -159,13 +159,13 @@ step('⭐ the engine refuses the load (the region changed): said; a take that fa
     S.resampleState = 4; ticks(3); S.resampleState = 0; ticks(3);
     assert(S.songBake && S.songBake.phase === 'bake', 'setup: loading');
     land(); ticks(2);
-    assert(!S.songBake && popup() === 'COMBINED|U1|Audio not rendered|The render did not load', 'card ' + popup());
+    assert(!S.songBake && popup() === 'MERGED|U1|Audio not rendered|The render did not load', 'card ' + popup());
     bakeOk = 1;
     reset();
     combine(); ticks(4);
     rig.dsp.resample_err = '2';
     S.resampleState = 6; ticks(2);
-    assert(!S.songBake && popup() === 'COMBINED|U1|Audio not rendered|Clock Follow is on', 'card ' + popup());
+    assert(!S.songBake && popup() === 'MERGED|U1|Audio not rendered|Clock Follow is on', 'card ' + popup());
     S.resampleState = 0; ticks();
     reset();
 });
@@ -173,7 +173,7 @@ step('⭐ the engine refuses the load (the region changed): said; a take that fa
 step('⭐⭐ no composite in the span (no Audio track, or outside it): nothing is rendered', () => {
     comps = '0 0|';
     combine(); ticks(4);
-    assert(!S.songBake && !written('song_take').length && popup() === 'COMBINED|U1',
+    assert(!S.songBake && !written('song_take').length && popup() === 'MERGED|U1',
            'rendered: ' + popup() + ' ' + JSON.stringify(written('song_take')) + ' ' + !!S.songBake);
     reset();
     comps = '0 0|4:9:200:16:0:16;';
