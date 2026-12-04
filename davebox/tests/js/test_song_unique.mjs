@@ -62,13 +62,13 @@ chord();
 assert(S.songView, 'setup: the song world');
 reset();
 
-step('⭐⭐ a linked region\'s menu: Edit region clip, Split here, Insert..., Merge next, Delete, Make unique, Color (05b)', () => {
+step('⭐⭐ a linked region\'s menu: Edit region clips, Split here, Insert..., Merge next, Delete, Make unique, Color (05b)', () => {
     stepDown(1); tick(HOLD);
     assert(headerText() === 'S1  BARS 1-2  LINKED', 'header ' + headerText());
-    assert(labels() === 'Edit region clip,Split here,Insert...,Merge next,Delete,Make unique,Color=Default', 'rows ' + labels());
+    assert(labels() === 'Edit region clips,Split here,Insert...,Merge next,Delete,Make unique,Color=Default', 'rows ' + labels());
     const L = list();          /* (one read: each draws a frame, which ticks) */
-    assert(L.sel === 0, 'Edit region clip is not the first row');
-    /* the row marks: Edit region clip opens the editor (a chevron); no other row does */
+    assert(L.sel === 0, 'Edit region clips is not the first row');
+    /* the row marks: Edit region clips opens the editor (a chevron); no other row does */
     assert(L.rows.map((r) => !!r.chevron).join() === 'true,false,false,false,false,false,false',
            'chevrons ' + JSON.stringify(L.rows));
     assert(hints() === JSON.stringify([['STEP', 'LENGTH']]), 'hints ' + hints());
@@ -94,7 +94,7 @@ step('⭐⭐ while the transport runs, no Make unique in the menu; up when it st
     reset();
     S.playing = true; tick();
     stepDown(1); tickHold();
-    assert(labels() === 'Edit region clip,Split here,Insert...,Delete,Color=Default', 'playing: rows ' + labels());
+    assert(labels() === 'Edit region clips,Split here,Insert...,Delete,Color=Default', 'playing: rows ' + labels());
     jog(6); click();                                /* (the last row: Color, its edit) */
     click(); stepUp(1);
     assert(!keys().some((k) => /^song_unique/.test(k)), 'playing: made unique');
@@ -102,9 +102,9 @@ step('⭐⭐ while the transport runs, no Make unique in the menu; up when it st
     reset();
     stepDown(1); tickHold();
     menuTo('unique');
-    assert(labels() === 'Edit region clip,Split here,Insert...,Merge next,Delete,Make unique,Color=Default' && list().sel === 5, 'setup: on Make unique');
+    assert(labels() === 'Edit region clips,Split here,Insert...,Merge next,Delete,Make unique,Color=Default' && list().sel === 5, 'setup: on Make unique');
     S.playing = true; tick();
-    assert(labels() === 'Edit region clip,Split here,Insert...,Delete,Color=Default', 'the row outlived the start: ' + labels());
+    assert(labels() === 'Edit region clips,Split here,Insert...,Delete,Color=Default', 'the row outlived the start: ' + labels());
     assert(song.songRegionMenuRows().sel === -1, 'a row selected in place of Make unique');   /* (no frame: the polls keep their phase) */
     click(); click(); stepUp(1);
     assert(!S.songDlg, 'the click acted on another row');
@@ -181,7 +181,7 @@ step('⭐⭐ a unique region\'s menu: no Make unique (05c), the jog stops at Col
     reset([[1, 0, 32, 1, 7, [N, N, N, N, N, N, N, N]], [2, 64, 32, 0, 3, [1, 1, N, N, N, N, N, N]]]);
     stepDown(0); tickHold();
     assert(headerText() === 'U1  BARS 1-2  UNIQUE', 'header ' + headerText());
-    assert(labels() === 'Edit region clip,Split here,Insert...,Merge next,Delete,Color=Default', 'rows ' + labels());
+    assert(labels() === 'Edit region clips,Split here,Insert...,Merge next,Delete,Color=Default', 'rows ' + labels());
     jog(7);
     assert(list().sel === 5, 'past Color: ' + list().sel);
     stepUp(0);

@@ -927,7 +927,7 @@ function drawAssigning(h, start) {
  * before / after it (Josh, 2026-12-03: Merge is a menu row, not a gesture).
  * Make unique and Merge only with the transport stopped (Josh, 2026-11-30:
  * not offered while it plays). */
-const ROWS_ALL = [{ id: 'edit', label: 'Edit region clip' },
+const ROWS_ALL = [{ id: 'edit', label: 'Edit region clips' },
                   { id: 'split', label: 'Split here' }, { id: 'insert', label: 'Insert...' },
                   { id: 'mergeprev', label: 'Merge previous' }, { id: 'mergenext', label: 'Merge next' },
                   { id: 'delete', label: 'Delete' }, { id: 'unique', label: 'Make unique' },
@@ -981,7 +981,7 @@ function drawRegionMenu(i, sel) {
     const h = S.songHeld, edit = !!(h && h.menu && h.menu.edit);
     /* four rows clear the hint row (a fifth would draw over it): the window
      * scrolls with the selection, as every list over a footer does */
-    /* the row marks (Josh, 2026-12-03): Edit region clip opens the editor
+    /* the row marks (Josh, 2026-12-03): Edit region clips opens the editor
      * (a chevron), Insert... asks a length; Delete asks only when a region
      * follows, so it carries neither */
     drawKitList(rows.map((r) => r.id === 'color'
@@ -1100,7 +1100,7 @@ function resize(k) {
  * k ends, a beat at least, never into the next region (LENGTH TO NEXT). Not
  * once a clip went in with this hold (that region is being made). From here
  * the hold is that region's: another tap resizes it, its menu opens (a
- * unique region takes no Session clip: Edit region clip fills it). */
+ * unique region takes no Session clip: Edit region clips fills it). */
 function makeEmpty(h, k) {
     const m = S.song;
     if (!h.isNew || holdAssigned(h) || h.linked || editPending()) return;
@@ -1430,7 +1430,7 @@ export function drawSongScreen() {
 }
 
 /* ---- the region clip editor ------------------------------------------------
- * Edit region clip (Josh, 2026-12-01): the region menu's first row opens the
+ * Edit region clips (Josh, 2026-12-01): the region menu's first row opens the
  * selected track's clip in that region in Track View — the Session clip a
  * linked region plays (after asking: it is the same clip everywhere it is
  * linked, or Make unique first), or the region's own copy. Play there plays

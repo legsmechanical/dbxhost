@@ -1,4 +1,4 @@
-/* tests/js/test_song_clip_edit.mjs — Edit region clip (Josh, 2026-12-01),
+/* tests/js/test_song_clip_edit.mjs — Edit region clips (Josh, 2026-12-01),
  * through the real dispatch: the region menu's first row; on a linked track
  * a prompt (Edit linked clip / Make unique first — only the first while the
  * transport runs); a unique region's copy opens at once; a track with no clip
@@ -69,9 +69,9 @@ chord();
 assert(S.songView, 'setup: the song world');
 reset();
 
-step('⭐⭐ the region menu opens on Edit region clip; on a linked track it asks (Edit linked clip / Make unique first); Back cancels', () => {
+step('⭐⭐ the region menu opens on Edit region clips; on a linked track it asks (Edit linked clip / Make unique first); Back cancels', () => {
     menu(1);
-    assert(list().sel === 0 && labels().split(',')[0] === 'Edit region clip', 'first row: ' + labels());
+    assert(list().sel === 0 && labels().split(',')[0] === 'Edit region clips', 'first row: ' + labels());
     click(); stepUp(1);
     assert(S.songDlg && S.songDlg.kind === 'editlink', 'no prompt');
     assert(headerText() === 'T1 CLIP IS LINKED', 'header ' + headerText());
@@ -520,7 +520,7 @@ step('⭐⭐ an empty region stops at the next one; none once a clip went in wit
     reset();
 });
 
-step('⭐⭐ Edit region clip on a track with no clip in a unique region: an empty clip of its own, then the editor on it; an Audio track says so', () => {
+step('⭐⭐ Edit region clips on a track with no clip in a unique region: an empty clip of its own, then the editor on it; an Audio track says so', () => {
     home(); take();
     S.activeTrack = 4; tick();                      /* T5: no clip in U2 */
     defer = true;

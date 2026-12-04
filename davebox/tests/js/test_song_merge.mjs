@@ -77,16 +77,16 @@ const merge = (k, label) => { stepDown(k); tickHold(); pick(label); click(); };
 
 step('⭐⭐ the menu: Merge next on the first region, Merge previous on the last, both in between, neither alone', () => {
     stepDown(0); tickHold();
-    assert(rowsOf() === 'Edit region clip,Split here,Insert...,Merge next,Delete,Make unique,Color=Default', 'S1 ' + rowsOf());
+    assert(rowsOf() === 'Edit region clips,Split here,Insert...,Merge next,Delete,Make unique,Color=Default', 'S1 ' + rowsOf());
     stepUp(0);
     stepDown(4); tickHold();
-    assert(rowsOf() === 'Edit region clip,Split here,Insert...,Merge previous,Delete,Make unique,Color=Default', 'S2 ' + rowsOf());
+    assert(rowsOf() === 'Edit region clips,Split here,Insert...,Merge previous,Delete,Make unique,Color=Default', 'S2 ' + rowsOf());
     stepUp(4);
     assert(!keys().length, 'the menu wrote');
     reset([[1, 0, 16, 0, 1, [0, N, N, N, N, N, N, N]], [2, 32, 16, 0, 2, [N, 1, N, N, N, N, N, N]],
            [3, 64, 32, 0, 4, [N, N, 2, N, N, N, N, N]]]);
     stepDown(2); tickHold();
-    assert(rowsOf() === 'Edit region clip,Split here,Insert...,Merge previous,Merge next,Delete,Make unique,Color=Default', 'middle ' + rowsOf());
+    assert(rowsOf() === 'Edit region clips,Split here,Insert...,Merge previous,Merge next,Delete,Make unique,Color=Default', 'middle ' + rowsOf());
     stepUp(2);
     reset([[1, 0, 32, 0, 7, [0, 0, 0, N, N, N, N, N]]]);
     stepDown(0); tickHold();

@@ -68,7 +68,9 @@ globalThis.shadow_get_shift_held = () => 0;
 /* ⚠ TRIPWIRE: the entry wrapper swallows exceptions into the jserr log. */
 let swallowed = null;
 globalThis.host_ui_publish = () => false;   /* the Screen view: nobody watching */
+const presetFiles = globalThis.__stubStdWritten = {};   /* os.remove reads this map */
 globalThis.host_write_file = (path, body) => {
+    if (String(path).endsWith('.json') && String(path).indexOf('jserr') < 0) presetFiles[String(path)] = String(body);
     if (String(path).indexOf('jserr') >= 0 && swallowed === null) swallowed = String(body).slice(0, 900);
     return true;
 };
@@ -86,6 +88,7 @@ const { stubParamPagesDevice } = await import('./stubs/param_pages_device.mjs');
 stubParamPagesDevice();
 const { S: GS } = await import('../../ui/ui_state.mjs');
 const snd = await import('../../ui/ui_sound.mjs');
+const osStub = await import('os');
 
 const VIEW_EDIT = 1, VIEW_MENU = 6;          /* ui_sound.mjs's view enum */
 const cc    = (d1, d2) => snd.soundOnCC(d1, d2, (v) => (v < 64 ? v : v - 128));
@@ -215,6 +218,54 @@ step('⭐⭐ the My Presets "Preset" row does not draw its label and value on ' 
             throw new Error('print() at x=' + c.x + ' ("' + c.text + '") overflows the ' +
                 '128px screen — not truncated to fit');
     }
+});
+
+/* ⭐⭐ My Presets' Delete asks first (Josh, 2026-12-04): the row reads
+ * Delete..., the click opens DELETE? on the preset the page is on, defaulting
+ * to No; No and Back keep the file and come back to the page; Yes deletes it
+ * and comes back too. */
+const VIEW_PRESET_LIST = 4;
+function savePreset(name) {
+    const before = Object.keys(presetFiles);
+    snd.soundQueueActionForTest({ t: 'usrsavedo', name });
+    ticks(6);
+    const path = Object.keys(presetFiles).find(k => before.indexOf(k) < 0);
+    if (!path) throw new Error('rig: the save wrote no preset file');
+    const dir = path.slice(0, path.lastIndexOf('/'));
+    osStub.__setReaddir({ [dir]: Object.keys(presetFiles).filter(k => k.startsWith(dir + '/')).map(k => k.slice(dir.length + 1)) });
+    return path;
+}
+function clickDelete() {
+    const page = walkBackTo('My Presets');
+    const labels = (page.entries || []).map(r => r && r.label);
+    const di = labels.indexOf('Delete...');
+    if (di < 0) throw new Error('no "Delete..." row: ' + JSON.stringify(labels));
+    click(); ticks(1);                                   /* into the page */
+    for (let i = 0; i < di; i++) { jog(1); ticks(1); }
+    click(); ticks(2);
+}
+step('⭐⭐ My Presets: Delete... asks (DELETE?, No first); No keeps the file and returns to the page', () => {
+    const path = savePreset('Del Me');
+    clickDelete();
+    assert(snd.soundViewForTest() === VIEW_PRESET_LIST, 'no DELETE? screen: view ' + snd.soundViewForTest());
+    assert(presetFiles[path] !== undefined, 'deleted before the answer');
+    click(); ticks(3);                                   /* No */
+    assert(snd.soundViewForTest() === VIEW_EDIT && pp().on, 'No did not return to the page: view ' + snd.soundViewForTest());
+    assert(presetFiles[path] !== undefined, 'No deleted the file');
+});
+step('⭐⭐ ...Back keeps it too; Yes deletes it and returns to the page', () => {
+    const path = Object.keys(presetFiles).find(k => k.indexOf('Del') >= 0);
+    clickDelete();
+    back(); ticks(3);
+    assert(snd.soundViewForTest() === VIEW_EDIT && pp().on, 'Back did not return to the page');
+    assert(presetFiles[path] !== undefined, 'Back deleted the file');
+    const dir = path.slice(0, path.lastIndexOf('/'));
+    const others = Object.keys(presetFiles).filter(k => k !== path && k.startsWith(dir + '/'));
+    clickDelete();
+    jog(1); ticks(1); click(); ticks(4);                 /* Yes */
+    assert(presetFiles[path] === undefined, 'Yes did not delete the file');
+    assert(others.length && others.every(k => presetFiles[k] !== undefined), 'Yes deleted another preset too: ' + JSON.stringify(others));
+    assert(snd.soundViewForTest() === VIEW_EDIT && pp().on, 'Yes did not return to the page: view ' + snd.soundViewForTest());
 });
 
 step('CONTROL: a module with NO hierarchy tree is not offered the row', () => {

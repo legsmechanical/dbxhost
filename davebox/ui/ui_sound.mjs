@@ -860,6 +860,7 @@ const S = {
 
     /* Shift+click on a preset asks to delete it; plain click loads. */
     confirmDel: false,
+    confirmDelPage: false,      /* the DELETE? came from the Module page's Delete row */
     confirmItem: null,          /* dynamic-list row awaiting "are you sure" */
     confirmIdx: 0,              /* 0 = No, 1 = Yes */
 
@@ -2814,6 +2815,7 @@ function openUserPresets() {
     S.userPresets = engineListUserPresets(S.moduleId);
     S.userIdx = S.userPresets.length ? 1 : SAVE_ROW;
     S.confirmDel = false;
+    S.confirmDelPage = false;
     S.view = VIEW_PRESET_LIST;
     S.presetMsg = '';
     captureOriginal();
@@ -2948,6 +2950,31 @@ function deleteRecordedPreset() {
     /* The sound stays; only the file it came from is gone. */
     setPresetRecord(null);
     S.userPresets = engineListUserPresets(S.moduleId);
+}
+
+/* The Module page's Delete row asks first (Josh, 2026-12-04): the user preset
+ * list's own DELETE? screen, on the preset the page is on. Yes deletes it, No
+ * or Back keeps it, and either way you are back on the page. A preset the list
+ * no longer shows (its file already gone) has nothing to ask about: the delete
+ * says why it failed, as before. */
+function openRecordedPresetDelete() {
+    const r = presetRecord();
+    if (!r) { S.presetMsg = 'NO PRESET'; return; }
+    openUserPresets();
+    const i = S.userPresets.findIndex((p) => p && p.path === r.path);
+    if (i < 0) { S.view = VIEW_EDIT; deleteRecordedPreset(); ppRefreshPresets(); return; }
+    S.userIdx = i + 1;
+    S.confirmDel = true;
+    S.confirmIdx = 0;                   /* No first */
+    S.confirmDelPage = true;
+    ppErrandView = S.view;
+}
+function closeRecordedPresetDelete() {
+    S.confirmDel = false;
+    S.confirmDelPage = false;
+    ppErrandView = null;
+    S.view = VIEW_EDIT;
+    S.dirty = true;
 }
 
 /* The on-screen keyboard is a shared host component with a host-agnostic
@@ -5613,7 +5640,7 @@ function openListMenu(gen, from) {
         rows.push({ act: 'rename', label: 'Rename ' + mlFilter + '...' });   /* both ask first */
         rows.push({ act: 'delete', label: 'Delete ' + mlFilter + '...' });
     }
-    rows.push({ act: 'clear', label: 'Clear ' + active });
+    rows.push({ act: 'clear', label: 'Clear ' + active + '...' });   /* asks too */
 
     const prevFrom = S.enumPick ? S.enumPick.from : S.view;
     openEnumPicker('Lists', rows.map(r => r.divider ? { divider: true } : r.label),
@@ -5784,9 +5811,13 @@ function commitListMenu(r) {
     }
 
     if (r.act === 'clear') {
-        const res = ModuleLists.clearList(mlState, active);
-        if (res.ok) mlSave();
-        mlReopen();
+        /* Asked, like Delete (Josh, 2026-12-04): a clear empties a curated
+         * list in one click as surely as a delete removes it. */
+        openConfirmOverlay('Clear ' + active + '?', () => {
+            const res = ModuleLists.clearList(mlState, active);
+            if (res.ok) mlSave();
+            mlReopen();
+        });
         return;
     }
 
@@ -8699,6 +8730,7 @@ function runActionBody(a) {
     else if (a.t === 'baked')   openBaked();
     else if (a.t === 'usrload') loadUserPreset();
     else if (a.t === 'usrdel')  deleteUserPreset();
+    else if (a.t === 'updel')   { closeRecordedPresetDelete(); deleteRecordedPreset(); ppRefreshPresets(); }
     else if (a.t === 'usrsave') startSaveFlow();
     /* ⚠ REFRESH AFTER THE SAVE, like its siblings. Josh, 2026-09-02: "the name
      * of the current preset doesn't update after you do a save as." Save As is
@@ -11389,7 +11421,10 @@ export function soundOnCC(d1, d2, decodeDelta) {
             else                           S.pendingAction = { t: 'usrlist' };
         }
         else if (S.view === VIEW_PRESET_LIST) {
-            if (S.confirmDel) {
+            if (S.confirmDel && S.confirmDelPage) {
+                if (S.confirmIdx === 1) S.pendingAction = { t: 'updel' };
+                else closeRecordedPresetDelete();
+            } else if (S.confirmDel) {
                 if (S.confirmIdx === 1) S.pendingAction = { t: 'usrdel' };
                 else { S.confirmDel = false; }
             } else if (S.userIdx === SAVE_ROW) {
@@ -11550,6 +11585,7 @@ export function soundOnCC(d1, d2, decodeDelta) {
                 S.help = null;
             }
             if (S.view === VIEW_PRESET_LIST || S.view === VIEW_PRESET_BAKED) revertOriginal();
+            S.confirmDel = false; S.confirmDelPage = false;   /* (Back from a page Delete's DELETE?: kept) */
             ppErrandView = null;
             S.view = VIEW_EDIT;
             S.dirty = true;
@@ -13732,7 +13768,7 @@ function ppIo() {
                                     action: 'up_load' }];
                     if (presetRecord()) rows.push({ label: 'Save', action: 'up_save' });
                     rows.push({ label: 'Save As...', action: 'up_save_as' });   /* the keyboard */
-                    if (presetRecord()) rows.push({ label: 'Delete', action: 'up_delete' });
+                    if (presetRecord()) rows.push({ label: 'Delete...', action: 'up_delete' });   /* asks */
                     return rows;
                 })() },
                 { name: 'Module', entries: [
@@ -13835,7 +13871,7 @@ function ppIo() {
              * reason: the changed row is visible on the page you are left
              * looking at. */
             else if (action === 'up_save') { overwriteUserPreset(); ppRefreshPresets(); }
-            else if (action === 'up_delete') { deleteRecordedPreset(); ppRefreshPresets(); }
+            else if (action === 'up_delete') openRecordedPresetDelete();
             else if (action === 'fx_position') toggleFxPosition();
             else if (action === 'remove_module') requestModulePick({ id: '', name: '[ none ]' });
             else if (action === 'up_save_as') startSaveFlow();

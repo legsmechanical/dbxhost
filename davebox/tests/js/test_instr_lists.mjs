@@ -517,6 +517,31 @@ step('⭑ Delete ASKS first, and defaults to No', () => {
         throw new Error('answering No deleted the list anyway');
 });
 
+step('⭑ Clear asks too (Josh, 2026-12-04): Clear Live..., No first; No keeps it, Yes empties it', () => {
+    const members = () => (JSON.parse(listsFile).lists.find(l => l.name === 'Live') || {}).modules || [];
+    if (!members().length) throw new Error('rig: Live is empty before the clear');
+    const openClear = () => {
+        resetUi();
+        snd.soundListsSetFilterForTest('Live');
+        openInstr();
+        jogTo(0); cc(3, 127); cc(3, 0); ticks(2);         /* Lists menu */
+        const m = snd.soundEnumPickForTest();
+        const ci = m.options.indexOf('Clear Live...');
+        if (ci < 0) throw new Error('no "Clear Live..." row: ' + JSON.stringify(m.options));
+        jogTo(ci); cc(3, 127); cc(3, 0); ticks(2);
+        const c = snd.soundEnumPickForTest();
+        if (!c || c.options.indexOf('No') < 0 || c.sel !== c.options.indexOf('No'))
+            throw new Error('Clear did not ask, No first: ' + JSON.stringify(c && c.options));
+        return c;
+    };
+    openClear();
+    cc(3, 127); cc(3, 0); ticks(2);                       /* No */
+    if (!members().length) throw new Error('answering No cleared the list anyway');
+    const c = openClear();
+    jogTo(c.options.indexOf('Yes')); cc(3, 127); cc(3, 0); ticks(2);
+    if (members().length) throw new Error('Yes did not clear the list: ' + listsFile);
+});
+
 step('⭑ a DUPLICATE name is refused, and the keyboard comes back', () => {
     resetUi();
     let p = openInstr();

@@ -191,7 +191,7 @@ step('⭐ the linked S1 from the song screen: S1 LINKED, its Session letters, th
     r.tap(BACK); tick(4);
     assert(S.songView && !S.songClipEd, 'setup: the song screen');
     stepDown(0); tick(HOLD);
-    r.cc(JOG, 127); r.cc(JOG, 0); tick();            /* Edit region clip: the linked prompt */
+    r.cc(JOG, 127); r.cc(JOG, 0); tick();            /* Edit region clips: the linked prompt */
     stepUp(0);
     r.cc(JOG, 127); r.cc(JOG, 0); tick(8);           /* Edit linked clip */
     assert(S.songClipEd && !S.songView, 'setup: the editor on S1');

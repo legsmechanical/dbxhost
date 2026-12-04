@@ -19,15 +19,15 @@ the section into a versioned heading at release time.
   Session changes the song too: clearing, pasting over or cutting such a clip to another track asks
   first (IN SONG: 2 REGIONS, press again), and a cut on the same track takes the song's links with it (a link to an empty clip is drawn as an outline, and a held region
   with one says EMPTY in the header). Hold an empty step and tap a later one for an empty unique region
-  to fill; Edit region clip there gives the track an empty clip as long as the region. While you
+  to fill; Edit region clips there gives the track an empty clip as long as the region. While you
   hold a region's step the pads show what is in it: tap a linked region's blinking clip, or a unique
   region's blinking pad on the top row, to take that track out (a unique region's track, or a region's last one, asks first: tap the same pad again). On a unique region's step, [Note/Session] shows the Session clips to copy in: a tap copies a clip, a side button a row, and replacing a track's clip there takes a second tap (the screen says so); the unique region's menu names both at the bottom (≡ COPY IN, PAD TAKE OUT). Play from the song start, the loop start or a held step (while the song plays, a held step's jump waits for the Launch setting; [Shift] + [Play] jumps at once), and loop
   part of the song: hold [Loop] and tap the first and last steps (pages between them are fine),
   or hold a region's step and press [Loop]; the steps inside the loop and the [Loop] button blink,
   and the header says LOOP. Regions show on the steps in their own color (unique white, linked green, or
-  one you choose from the region's menu). Hold a region's step to open its menu (Edit region clip,
+  one you choose from the region's menu). Hold a region's step to open its menu (Edit region clips,
   Split here, Insert..., Merge previous, Merge next, Delete, Make unique, Color), or hold it and tap a later step to change its
-  length. Edit region clip opens the selected track's clip in that region in Track View (asking
+  length. Edit region clips opens the selected track's clip in that region in Track View (asking
   first when it is a linked Session clip); its header names the region (U3, S1 LINKED) and the
   row under the track numbers shows what each track plays there. In Song Mode the screen has a
   frame, the header running edge to edge with a line down each side, and [Note/Session] is lit
@@ -67,6 +67,8 @@ the section into a versioned heading at release time.
   once. So Quit..., Clear Song... and Swap Module... now end in dots; Projects, Templates, Host
   Settings and Move Settings lose theirs and show >; Export to MIDI no longer shows ... although it
   never asked.
+- **Deleting a preset from a module's My Presets page, and clearing an instrument list, now ask
+  first.** Both used to act on a single click.
 - **Song screen shows the page, not the whole song**: the OLED draws the 16 steps the pads show,
   at the zoom, so a long song stays readable; it pages and zooms with the steps. It shows the
   selected track (in the header and a mark on its row) and the song loop (a line under the steps).

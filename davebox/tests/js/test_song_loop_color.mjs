@@ -77,7 +77,7 @@ const keys = () => take().map(([k, v]) => k + '=' + v);
 const popup = () => S.actionPopupLines.join('|');
 const jog = (n) => { for (let i = 0; i < Math.abs(n); i++) cc(JOG_TURN, n > 0 ? 1 : 127); tick(); };
 const click = () => { cc(JOG, 127); cc(JOG, 0); tick(); };
-const holdMenu = (k) => { stepDown(k); later(OFF_OFF); at(OFF_OFF + 400); tick(8); assert(S.songHeld && S.songHeld.menu, 'setup: no menu'); cc(JOG_TURN, 1); };   /* (past Edit region clip, the first row) */   /* past the hold threshold */
+const holdMenu = (k) => { stepDown(k); later(OFF_OFF); at(OFF_OFF + 400); tick(8); assert(S.songHeld && S.songHeld.menu, 'setup: no menu'); cc(JOG_TURN, 1); };   /* (past Edit region clips, the first row) */   /* past the hold threshold */
 const clearLoop = () => { cc(DELETE, 127); cc(LOOP, 127); cc(LOOP, 0); cc(DELETE, 0); tick(); take(); };
 
 for (let t = 0; t < 8; t++) for (let rw = 0; rw < 3; rw++) { S.clipNonEmpty[t][rw] = true; S.clipLength[t][rw] = 16; }

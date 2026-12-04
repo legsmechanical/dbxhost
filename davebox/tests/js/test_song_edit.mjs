@@ -71,9 +71,9 @@ step('⭐⭐ hold a region\'s step: held first, then past the threshold the regi
     stepDown(1);                                     /* bar 2, inside S1 */
     tick(3);
     assert(!list(), 'the menu came up on the press');
-    tick(HOLD);                                      /* (on its first row: Edit region clip) */
+    tick(HOLD);                                      /* (on its first row: Edit region clips) */
     assert(headerText() === 'S1  BARS 1-2  LINKED', 'header ' + headerText());
-    assert(labels() === 'Edit region clip,Split here,Insert...,Merge next,Delete,Make unique,Color=Default', 'rows ' + labels());
+    assert(labels() === 'Edit region clips,Split here,Insert...,Merge next,Delete,Make unique,Color=Default', 'rows ' + labels());
     assert(hints() === JSON.stringify([['STEP', 'LENGTH']]), 'hints ' + hints());
     assert(list().sel === 0, 'sel ' + list().sel);
     jog(1);
@@ -180,7 +180,7 @@ step('⭐⭐ a refused edit under a link in flight: its own title, and the link\
 
 step('⭐⭐ Loop pressed over the region menu: the region is looped, the menu closes, jog and click do nothing', () => {
     stepDown(0); tickHold();
-    assert(list() && labels() === 'Edit region clip,Split here,Insert...,Merge next,Delete,Make unique,Color=Default', 'setup: the menu');
+    assert(list() && labels() === 'Edit region clips,Split here,Insert...,Merge next,Delete,Make unique,Color=Default', 'setup: the menu');
     cc(LOOP, 127); tick();
     jog(1); click();
     assert(!S.songDlg && S.songHeld && !S.songHeld.menu, 'the menu stayed or acted: ' + JSON.stringify(S.songHeld && S.songHeld.menu));
@@ -396,7 +396,7 @@ step('⭐⭐ a refused edit says which, and the song is read again', () => {
 
 step('⭐⭐ pads under a held region step keep linking: the assigning screen, not the menu', () => {
     stepDown(0); tick(HOLD);
-    assert(list() && labels() === 'Edit region clip,Split here,Insert...,Merge next,Delete,Make unique,Color=Default', 'setup: the menu');
+    assert(list() && labels() === 'Edit region clips,Split here,Insert...,Merge next,Delete,Make unique,Color=Default', 'setup: the menu');
     note(padFor(3, 2), 100); note(padFor(3, 2), 0);
     tick(4);
     assert(headerText() === 'S1  BAR 1', 'header ' + headerText());
