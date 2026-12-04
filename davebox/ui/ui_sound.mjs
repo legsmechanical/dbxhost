@@ -5349,7 +5349,7 @@ const VIEW_TREE = {
                           crumb: () => 'Session FX' },
     [VIEW_ENUM]:        { parent: () => (S.enumPick ? S.enumPick.from : null),
                           float: true, backPure: true,
-                          crumb: () => (S.enumPick ? S.enumPick.label : 'Value') },
+                          crumb: () => (S.enumPick ? (S.enumPick.title || S.enumPick.label) : 'Value') },   /* a confirm names its question */
     /* ⚠ NOT `backPure`: Back from the waveform also closes the editor, clears
      * the errand and hands the grid back its suppression flags, so it keeps its
      * own branch — the table's own rule for a screen whose Back does more than

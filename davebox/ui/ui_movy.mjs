@@ -3108,6 +3108,9 @@ export function drawKitCrumbs(parts) {
     if (crumbRunW(pieces) > room) {
         while (tail.length > 1 && crumbRunW([head, null, ...tail]) > room) tail = tail.slice(1);
         pieces = [head, null, ...tail];
+        /* The last crumb alone still too wide with the head (a confirm's
+         * question naming a long list): it goes on its own, never off the box. */
+        if (crumbRunW(pieces) > room) pieces = [tail[tail.length - 1]];
     }
     const w = crumbRunW(pieces) + 2 + CRUMB_PAD * 2;
     const x = Math.round((SCREEN_W - w) / 2);

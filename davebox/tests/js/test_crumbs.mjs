@@ -79,6 +79,15 @@ step('⭑⭑ a LONG path never escapes the bar', () => {
         throw new Error(`the bar is ${s.hi - s.lo + 1}px wide, past its own 126px cap`);
 });
 
+step('⭑⭑ ONE last crumb too wide to share the bar goes alone, never off it (a confirm naming a long list)', () => {
+    clear_screen();
+    kit.drawKitCrumbs(['T3', 'Instrument', 'Delete My Longest Lists?']);
+    const s = spanX();
+    if (!s) throw new Error('nothing drawn');
+    if (s.hi > 127 || s.lo < 0 || s.hi - s.lo + 1 > 126)
+        throw new Error(`ink at ${s.lo}..${s.hi} — outside the bar or the screen`);
+});
+
 step('⭑⭑ the TRACK crumb survives at any depth', () => {
     /* It is first, so it is what a naive head-drop removes soonest — and it is
      * the crumb Josh most wanted kept. The observable is its ink: the head is

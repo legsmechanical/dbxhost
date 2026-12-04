@@ -104,7 +104,7 @@ const snd = await import('../../ui/ui_sound.mjs');
 const A = await import('../../ui/ui_automation.mjs');
 const tickmod = await import('../../ui/ui_tick.mjs');
 const render = await import('../../ui/ui_render.mjs');
-const { MV_FOOTER_H, MV_FOOTER_Y } = await import('../../ui/ui_movy.mjs');
+const { MV_FOOTER_H, MV_FOOTER_Y, setKitHudSink } = await import('../../ui/ui_movy.mjs');
 
 /* Draw one frame and count the ink in the BOX FOOT -- where the hint band
  * lives. The box runs from topY 2 to y 62, so its foot is the last
@@ -535,6 +535,13 @@ step('⭑ Clear asks too (Josh, 2026-12-04): Clear Live..., No first; No keeps i
         return c;
     };
     openClear();
+    /* the screen names the question, not just CONFIRM (the crumb) */
+    let crumbs = null;
+    setKitHudSink((kind, d) => { if (kind === 'KitCrumbs') crumbs = d.parts; });
+    snd.soundRender();
+    setKitHudSink(null);
+    if (!crumbs || crumbs[crumbs.length - 1] !== 'Clear Live?')
+        throw new Error('the confirm does not say what it asks: ' + JSON.stringify(crumbs));
     cc(3, 127); cc(3, 0); ticks(2);                       /* No */
     if (!members().length) throw new Error('answering No cleared the list anyway');
     const c = openClear();
