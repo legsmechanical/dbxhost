@@ -2585,8 +2585,11 @@ export const MV_HDR_GAP = 4;
  * shipped there. */
 export const MV_HDR_MIN_LEFT = Math.floor(SCREEN_W * 0.55);
 
-export function drawKitHeaderParamPages(left, right, inverted) {
+/* `mark`: px kept clear left of the right-hand text for a caller's own mark
+ * (the song screen's follow glyph); returns that space's x (-1: none). */
+export function drawKitHeaderParamPages(left, right, inverted, mark) {
     if (hudSink) hudSink('KitHeaderParamPages', { left, right, inverted: !!inverted });
+    const mk = mark > 0 ? mark + MV_HDR_GAP : 0;
     const l = String(left == null ? '' : left).toUpperCase();
     const rIn = String(right == null ? '' : right).toUpperCase();
     if (inverted) {
@@ -2603,9 +2606,10 @@ export function drawKitHeaderParamPages(left, right, inverted) {
         r = fit4x5(rIn, Math.max(0, SCREEN_W - 4 - MV_HDR_MIN_LEFT - MV_HDR_GAP));
         rw = r ? fontWidth4x5(r) : 0;
     }
-    const lt = fit4x5(l, SCREEN_W - 4 - (rw ? rw + MV_HDR_GAP : 0));
+    const lt = fit4x5(l, SCREEN_W - 4 - (rw ? rw + MV_HDR_GAP : 0) - mk);
     fontPrint4x5(2, 1, lt, ink);
     if (rw) fontPrint4x5(SCREEN_W - rw - 2, 1, r, ink);
+    return mk ? SCREEN_W - 2 - (rw ? rw + MV_HDR_GAP : 0) - mark : -1;
 }
 
 /* ---- grid ---- */

@@ -71,6 +71,8 @@ import { refreshPerClipBankParams, syncClipsTargeted } from './ui_dsp_bridge.mjs
 import { disarmRecord } from './ui_record.mjs';
 import { _switchActiveTrack } from './ui_editops.mjs';
 import { songBakeStart, songBakeCard, songBakeDrop } from './ui_song_bake.mjs';
+import { seqFollowOn, setSeqFollowOn, followActive } from './ui_prefs.mjs';
+import { drawFollowGlyph, FOLLOW_GLYPH_W } from './ui_render.mjs';
 
 export const SONG_BAR = 16;              /* song steps per bar */
 export const SONG_MAX_BARS = 999;
@@ -89,7 +91,8 @@ const SONG_ECHO_MS = 250;
 /* A reason of two lines is SONG FULL and which of the song's limits (Josh,
  * 2026-12-03): its memory, a track's 64 regions, 999 bars, 128 regions. */
 const JOB_REASONS = { 1: ['SONG FULL', 'NO MEMORY'], 2: ['SONG FULL', 'TRACK HAS 64 REGIONS'], 3: 'TOO MANY AT ONCE', 4: 'CLIP IS EMPTY',
-                      5: 'TOO MANY NOTES', 7: 'EFFECTS DIFFER', 8: 'REGION IS UNIQUE', 9: 'REGION CHANGED',
+                      5: 'TOO MANY NOTES', 6: 'PATTERN TOO LONG', 7: 'EFFECTS DIFFER', 8: 'REGION IS LINKED',
+                      9: 'REGION CHANGED',
                       11: 'NO ROOM FOR A COPY',
                       /* a Merge's own (dsp/seq8_song.h SONG_JOB_PROGRAM ..) */
                       12: 'PROGRAMS DIFFER', 13: 'CONDUCTOR DIFFERS',
@@ -97,8 +100,22 @@ const JOB_REASONS = { 1: ['SONG FULL', 'NO MEMORY'], 2: ['SONG FULL', 'TRACK HAS
                       /* Undo / Redo (SONG_JOB_BUSY ..) */
                       19: 'TRY AGAIN', 20: 'NOTHING LEFT', 21: 'SONG CHANGED',
                       /* the song's limits (SONG_JOB_BARS ..) */
-                      22: ['SONG FULL', '999 BARS'], 23: ['SONG FULL', '128 REGIONS'] };
+                      22: ['SONG FULL', '999 BARS'], 23: ['SONG FULL', '128 REGIONS'],
+                      /* a take's or a Capture's, read from song_ms (recAnswer) */
+                      24: 'END OF REGION', 25: 'REGION NOT PLAYING' };
+const JOB_LINKED = 8, JOB_TAKE_END = 24, JOB_COPY_IDLE = 25;
 const reasonLines = (err) => [].concat(JOB_REASONS[err] || 'REFUSED');
+/* The Undo button with a song step on it (ui_input_cc): a step made by
+ * Merge, Make unique or Flatten Song swaps those regions in or out, which,
+ * like the jobs themselves, waits for the transport (Josh, 2026-12-04: only
+ * the "potentially problematic" ones). Refused before the button turns to
+ * Redo. Any other step goes to the engine, whose refusal is shown as any
+ * edit's. true: refused, and said so. */
+export function songUndoRefused(redo) {
+    if (!S.playing || !S.song.udJob) return false;
+    showActionPopup(redo ? 'CAN NOT REDO' : 'CAN NOT UNDO', 'TRANSPORT RUNNING');
+    return true;
+}
 const JOB_UFULL = 10;                    /* the engine's SONG_JOB_UFULL: 62 unique regions */
 const SONG_FULL_MS = 2500;
 /* The capacity card: unique regions are 62 at most. */
@@ -112,7 +129,7 @@ export function songEmptyMirror() {
     return { rev: -1, len: 0, loopSet: false, loopOn: false, loopA: 0, loopB: 0,
              jobs: 0, jerr: 0, jseq: -1, run: false, pos: 0, off: 0,
              msCount: 0, msFull: false, rec: false, msRev: -1, recSeq: -1,
-             sr: [], cs: null, udSeq: -1 };
+             sr: [], cs: null, udSeq: -1, udJob: false };
 }
 
 /* song_sr: "n|id:start:len:flags:tracks:s0.s1.….s7:color;…" -> [{ id, start,
@@ -138,7 +155,9 @@ export function parseSongRegions(txt) {
 
 /* One poll: `get` answers a key. A failed read keeps the mirror and retries. */
 export function songPoll(get) {
-    if (!songLive()) { if (S.songClipEd || songJobLocked()) songPollJobs(get); return; }   /* (also once it closed mid-edit) */
+    /* (also once it closed mid-edit, and for an edit sent from elsewhere —
+     * a song Undo pressed in another view is answered there) */
+    if (!songLive()) { if (S.songClipEd || songJobLocked() || songEditsOut()) songPollJobs(get); return; }
     holdTick();
     readPosition(get);
     const d = get('song_digest');
@@ -148,9 +167,9 @@ export function songPoll(get) {
     const h = String(d).slice(0, bar).split(' ').map((x) => parseInt(x, 10));
     if ((h.length !== 9 && h.length !== 10) || h.some((x) => !(x >= 0))) return;
     const m = S.song;
+    readJobs(h[6], h[7], h[8]);            /* (first: a step the cue now names is the edit just answered) */
     readUndo(h[9]);
     readContent(get('song_cs'));
-    readJobs(h[6], h[7], h[8]);
     if (nowMs() - S.songEditMs < SONG_ECHO_MS) return;
     if (h[0] === m.rev) return;
     const txt = get('song_sr');
@@ -175,8 +194,8 @@ function songPollJobs(get) {
     if (bar < 0) return;
     const h = String(d).slice(0, bar).split(' ').map((x) => parseInt(x, 10));
     if ((h.length !== 9 && h.length !== 10) || h.some((x) => !(x >= 0))) return;
-    readUndo(h[9]);
     readJobs(h[6], h[7], h[8]);
+    readUndo(h[9]);
 }
 
 /* UNDO: the engine keeps one step of the song's edits (the regions as they
@@ -190,6 +209,10 @@ function readUndo(seq) {
     if (!(m.udSeq >= 0)) { m.udSeq = seq; return; }      /* (a first read: a baseline) */
     if (seq === m.udSeq) return;
     m.udSeq = seq;
+    /* the engine makes the step as an edit answers (its copies built), and
+     * edits go one at a time: the step is the last answered edit's. Undo
+     * and Redo of it do not move the cue, so it stays that kind. */
+    m.udJob = lastAnsweredJob;
     markJsUndo('song', songUndo, songRedo);
 }
 function songUndo() { songEdit('CAN NOT UNDO', 'song_undo', ''); }
@@ -199,6 +222,7 @@ function songRedo() { songEdit('CAN NOT REDO', 'song_redo', ''); }
  * go out one at a time and the next waits for this answer (songFlush), so
  * each answer is its own link's. A refusal says why and takes back only what
  * that link put on its hold's screen — never another hold's. */
+let lastAnsweredJob = false;        /* the last edit answered was a Merge / Make unique / Flatten */
 function readJobs(jobs, err, seq) {
     const m = S.song;
     m.jobs = jobs;
@@ -208,24 +232,39 @@ function readJobs(jobs, err, seq) {
     m.jerr = err;
     const f = linkInFlight;
     linkInFlight = null;
+    if (f && !err) lastAnsweredJob = !!f.job;
     if (f && f.lock && !err) showActionPopup(f.lock.done, f.lock.name || '');
     if (f && f.then && !err) f.then();
     if (err) {
         /* a refused edit says which; either way the song is read again (the
-         * screen showed the write as done) */
-        if (err === JOB_UFULL) songFullCard();
-        else showActionPopup(f && f.edit ? f.edit : 'CAN NOT ASSIGN', ...reasonLines(err));
+         * screen showed the write as done). An answer with no flight waiting
+         * (one already given up on) says nothing: its title is not known. */
+        if (f && err === JOB_UFULL) songFullCard();
+        else if (f) showActionPopup(f.edit || 'CAN NOT ASSIGN', ...reasonLines(err));
         m.rev = -1;
-        if (f && f.refused) f.refused();
-        if (f && f.hold && f.hold === S.songHeld) {
-            for (const [t, row, prev] of f.undo) if (f.hold.assigned[t] === row) f.hold.assigned[t] = prev;
-            S.screenDirty = true;
-        }
+        if (f) flightTakenBack(f);
     }
     /* the engine has done this write: believe the next digest — unless
      * something was written after it, whose echo is still on its way */
     if (f && f.wseq === writeSeq) S.songEditMs = -1e9;
     songFlush();
+}
+/* A flight refused or never answered: what it put on its hold's screen goes
+ * (never another hold's). */
+function flightTakenBack(f) {
+    if (f.refused) f.refused();
+    if (f.hold && f.hold === S.songHeld) {
+        for (const [t, row, prev] of f.undo) if (f.hold.assigned[t] === row) f.hold.assigned[t] = prev;
+        S.screenDirty = true;
+    }
+}
+/* No answer came: said under its own title, and the song read again (the
+ * mirror showed it as done). */
+function noAnswer(f) {
+    showActionPopup(f.lock ? f.lock.fail : f.edit || 'CAN NOT ASSIGN', 'NO ANSWER');
+    S.song.rev = -1;
+    S.songEditMs = -1e9;
+    flightTakenBack(f);
 }
 
 /* song_cs: each Session slot's content length in song steps, as the DSP
@@ -253,6 +292,11 @@ export function songPollMs(txt) {
     const m = S.song, full = f[1] === 1;
     if (f[0] !== m.msCount || full !== m.msFull || (f[2] === 1) !== m.rec) S.screenDirty = true;
     m.msCount = f[0]; m.msFull = full; m.rec = f[2] === 1;
+    if (f.length >= 6 && f[4] !== m.recSeq) {
+        const first = m.recSeq < 0;
+        m.recSeq = f[4];
+        if (!first) recAnswer(f[5]);
+    }
     if (f[3] === m.msRev) return;
     const first = m.msRev < 0;
     m.msRev = f[3];
@@ -266,18 +310,46 @@ export function songPollMs(txt) {
     forceRedraw();
 }
 
+/* The engine's word on a take or a Capture (song_ms: rec_seq moved, rec_err
+ * says why). A take the song ended at its region's edge, or a Record the
+ * engine refused, leaves Record off here too; a Capture refused says so. */
+function recAnswer(err) {
+    if (err === JOB_TAKE_END) {
+        disarmRecord();
+        showActionPopup('TAKE ENDED', JOB_REASONS[JOB_TAKE_END]);
+    } else if (err === JOB_COPY_IDLE) {
+        showActionPopup('CAN NOT CAPTURE', JOB_REASONS[JOB_COPY_IDLE]);
+    } else if (err === JOB_LINKED) {
+        /* Record armed here: it was Record's arm; else a Capture's commit */
+        const rec = S.recordArmed;
+        if (rec) disarmRecord();
+        showActionPopup(rec ? 'CAN NOT RECORD' : 'CAN NOT CAPTURE', JOB_REASONS[JOB_LINKED]);
+    } else return;
+    invalidateLEDCache();
+    forceRedraw();
+}
+
 /* The Session sync never reads a hidden row (a unique region's copy), so the
  * UI holds what it shows of one only from here: the clip the active track is
  * on, when that clip or the song changes. And a row released while stopped
  * moves its track off it in the engine, which the transport poll reports only
- * while playing. A linked region plays a Session slot (< 16): nothing here. */
+ * while playing — but the poll's state_snapshot carries every track's clip
+ * either way (songSnapClips), so this reads nothing of its own: a blocking
+ * read per track per poll cost up to half a poll. A linked region plays a
+ * Session slot (< 16): nothing here. */
+const snapClip = [-1, -1, -1, -1, -1, -1, -1, -1];
+export function songSnapClips(v) {
+    for (let t = 0; t < 8; t++) {
+        const c = parseInt(v[9 + t], 10);
+        snapClip[t] = c >= 0 ? c : -1;
+    }
+}
 function songSyncHidden() {
     if (!S.playing) {
         for (let t = 0; t < 8; t++) {
             if (S.trackActiveClip[t] < CLIP_HID0) continue;
-            const v = host_module_get_param('t' + t + '_active_clip');
-            if (v === null || v === undefined || v === '') continue;
-            const c = parseInt(v, 10) | 0;
+            const c = snapClip[t];
+            if (c < 0) continue;
             if (c !== S.trackActiveClip[t]) {
                 S.trackActiveClip[t] = c;
                 S.lastDspActiveClip[t] = c;
@@ -321,8 +393,11 @@ function readPosition(get) {
     m.run = run; m.pos = f[1]; m.off = f[2];
     S.screenDirty = true;
     if (stepMoved) invalidateLEDCache();
-    /* Follow: the step page keeps the playhead on it */
-    if (run && S.songFollow !== false && !S.songHeld && !S.songLoopHold) {
+    /* Follow: Track View's Seq Follow, the one device-wide switch (ui_prefs),
+     * by its rules — [<] [>] while it plays pause it until the transport
+     * stops. And not while a step, Loop, Copy or Delete is held: their next
+     * tap is a place on this page */
+    if (run && followActive() && !S.songHeld && !S.songLoopHold && !S.copyHeld && !S.deleteHeld) {
         const pg = Math.floor(m.pos / (16 * S.songZoom));
         if (pg !== S.songPage) { S.songPage = pg; invalidateLEDCache(); }
     }
@@ -430,15 +505,23 @@ export function songFlush() {
             if (linkInFlight.lock) lockCard();
             return;
         }
-        if (linkInFlight.lock) {                  /* (no answer: it is over, the song read again) */
-            showActionPopup(linkInFlight.lock.fail, 'NO ANSWER');
-            S.song.rev = -1;
-        }
+        /* no answer: it is over, said so, the song read again */
+        const f = linkInFlight;
+        linkInFlight = null;                          /* (never answered: do not wedge) */
+        noAnswer(f);
     }
-    linkInFlight = null;                              /* (never answered: do not wedge) */
     lockCard();                                       /* (queued behind another edit) */
     if (!linkQ.length || linkSentTick === S.tickCount) return;
-    if (linkQ[0].flight && S.song.jseq < 0) return;   /* no answer could be told apart yet */
+    if (linkQ[0].flight && S.song.jseq < 0) {         /* no answer could be told apart yet */
+        /* ...for as long as the digest cannot be read: then it is given up,
+         * as an unanswered one is (a locking job queued here holds the input) */
+        const h = linkQ[0];
+        if (!(h.blk >= 0)) h.blk = nowMs();
+        if (nowMs() - h.blk < LINK_ANSWER_MS) return;
+        linkQ.shift();
+        noAnswer(h.flight);
+        return;
+    }
     const e = linkQ.shift();
     linkSentTick = S.tickCount;
     S.songEditMs = nowMs();
@@ -446,6 +529,8 @@ export function songFlush() {
     if (e.flight) { linkInFlight = e.flight; linkInFlight.ms = nowMs(); linkInFlight.wseq = writeSeq; }
     host_module_set_param(e.key, e.val);
 }
+/* A song edit queued or not answered yet: its answer is read in every view. */
+export function songEditsOut() { return !!(linkInFlight || linkQ.length); }
 /* A project switch: whatever was queued belonged to the last one. */
 export function songDropQueue() {
     linkQ.length = 0;
@@ -469,14 +554,14 @@ export function songRegionAt(pos) {
     }
     return -1;
 }
-/* Where a held step points: its first song step, or — when that is a gap and
- * a region starts inside the step — that region's start (the LED lights the
- * step for it). */
+/* Where a step points: the region its LED shows (stepRegion — one that
+ * starts inside the step first, at 2-, 4- and 8-bar zoom too), at that
+ * region's start; else the step's first song step. So the step a gesture
+ * acts on is the one it lights. */
 function stepTarget(k) {
     const [a, b] = stepSpan(k);
-    if (songRegionAt(a) >= 0) return a;
-    const w = S.song.sr.find((x) => x.start >= a && x.start < b);
-    return w ? w.start : a;
+    const r = stepRegion(a, b);
+    return r && r.start ? r.w.start : a;
 }
 function lastPage() {
     const span = 16 * S.songZoom;
@@ -649,6 +734,10 @@ export function songStepColor(k) {
     const h = S.songHeld, l = S.songLoopHold;
     const held = (h && h.pos >= a && h.pos < b) || (l && l.a && !l.fired && l.a[0] === a);   /* (the first step, until the last is tapped) */
     if (held) return blink() ? (r ? bright : White) : LED_OFF;
+    /* the copy source: White and off, as every copy source blinks
+     * (UI_LANGUAGE §7) — on the step that lights its start */
+    const c = S.copySrc;
+    if (S.copyHeld && isSongCopy(c) && c.start >= a && c.start < b) return blink() ? White : LED_OFF;
     if (l) {
         const s = loopSpan();
         if (!s || b <= s[0] || a >= s[1]) return LED_OFF;
@@ -722,7 +811,7 @@ export function songOwnsClick() {
 
 const MENU_MAIN = ['follow', 'flatten', 'clear'];
 function songMenuRows() {
-    return [{ label: 'Follow', hdr: true, value: S.songFollow === false ? 'Off' : 'On' },
+    return [{ label: 'Follow', hdr: true, value: seqFollowOn() ? 'On' : 'Off' },
             { label: 'Flatten Song...', hdr: true },          /* (both ask first: "...") */
             { label: 'Clear Song...', hdr: true }];
 }
@@ -799,12 +888,18 @@ function drawOverview(held) {
      * region's strip is often too narrow for it) */
     const tag = held >= 0 && m.sr[held] ? emptyTag(m.sr[held]) : '';
     const right = tag ? songRegionName(m.sr[held], held) + tag : headerRight();
-    drawKitHeaderParamPages(songTitle('SONG T' + (S.activeTrack + 1)), right, true);
+    /* Seq Follow's glyph, as on Track View's overview (steady: following;
+     * blinking: paused by [<] [>]; none: off), in the header's ink left of
+     * its right-hand text — the title gives way for it */
+    const gx = drawKitHeaderParamPages(songTitle('SONG T' + (S.activeTrack + 1)), right, true,
+                                       seqFollowOn() ? FOLLOW_GLYPH_W : 0);
+    if (gx >= 0) drawFollowGlyph(gx, 1, 0);
     const p0 = songStepPos(0), p1 = songStepPos(16), span = p1 - p0;
     const top = SONG_LANE_Y, rowH = SONG_LANE_H, bot = top + 8 * rowH - 1;
     const bx = (p) => Math.floor((p - p0) * SW / span);
     const hud = { regions: [], lanes: [[], [], [], [], [], [], [], []], page: { start: p0, end: p1 }, playhead: -1, right,
-                  track: S.activeTrack, loop: null };
+                  track: S.activeTrack, loop: null,
+                  follow: !seqFollowOn() ? 'off' : S.followPaused ? 'paused' : 'on' };
     /* an outline, open on a side that runs on past the page */
     const frameBox = (x, y, w, h, openL, openR) => {
         rect(x, y, w, 1, 1); rect(x, y + h - 1, w, 1, 1);
@@ -1103,9 +1198,14 @@ function resize(k) {
  * unique region takes no Session clip: Edit region clips fills it). */
 function makeEmpty(h, k) {
     const m = S.song;
-    if (!h.isNew || holdAssigned(h) || h.linked || editPending()) return;
+    if (!h.isNew) return;
     const start = h.pos, b = stepSpan(k)[1];
-    if (b <= start || songRegionAt(start) >= 0) return;
+    if (b <= start) return;
+    /* a clip went in with this hold: that region is being made, and its
+     * length is set once it is (hold its step again) */
+    if (holdAssigned(h) || h.linked) { showActionPopup('CAN NOT RESIZE', 'HOLD THE STEP AGAIN'); return; }
+    if (songRegionAt(start) >= 0) return;
+    if (editPending()) { showActionPopup('CAN NOT MAKE', 'TAP AGAIN'); return; }
     let len = Math.max(4, b - start);
     const next = m.sr.find((x) => x.start > start);
     const room = Math.min(next ? next.start - start : Infinity, SONG_MAX_STEPS - start);
@@ -1127,7 +1227,7 @@ function startDelete(i) {
     /* whether a region follows is the DSP's answer while an edit is on its
      * way (that edit may yet be refused): a Delete meanwhile — two steps of
      * one chord — is not taken */
-    if (editPending()) return;
+    if (editPending()) { showActionPopup('CAN NOT DELETE', 'TAP AGAIN'); return; }
     const m = S.song, w = m.sr[i], name = regionLabel(w, i);
     if (i + 1 < m.sr.length) {
         S.songDlg = { kind: 'gap', sel: 0, start: w.start, name };
@@ -1194,7 +1294,7 @@ function doUnique(i, then) {
     if (S.playing) return;
     const w = S.song.sr[i];
     const l = lockOf('MAKING UNIQUE', 'MADE UNIQUE', 'CAN NOT MAKE UNIQUE');
-    linkWrite('song_unique', String(w.start), { edit: 'CAN NOT MAKE UNIQUE', lock: l, then: then || null });
+    linkWrite('song_unique', String(w.start), { edit: 'CAN NOT MAKE UNIQUE', lock: l, then: then || null, job: true });
     w.flags |= SR_UNIQUE;
     w.slot = new Array(8).fill(-1);
     l.name = songRegionName(w, i);         /* (said once it is in: MAKING UNIQUE until then) */
@@ -1217,7 +1317,7 @@ function combineRange(i, j, w0) {
     /* once it is in, an Audio track's merged region is rendered to one
      * file (ui_song_bake) */
     linkWrite('song_combine', m.sr[i].start + ' ' + m.sr[j].start,
-              { edit: w0.fail, lock: w0, then: () => songBakeStart(a, b, w0.done, w0.name) });
+              { edit: w0.fail, lock: w0, then: () => songBakeStart(a, b, w0.done, w0.name), job: true });
     let tracks = 0;
     for (let x = lo; x <= hi; x++) tracks |= m.sr[x].tracks;
     const w = { id: -1, start: a, len: b - a, flags: SR_UNIQUE, tracks,   /* (as the engine makes it) */
@@ -1256,7 +1356,8 @@ function colorWrite(start, c) {
 }
 function colorTurn(i, d) {
     const w = S.song.sr[i];
-    if (editPending('song_color')) return;       /* (a turn behind another edit: dropped, the next one goes) */
+    /* a turn behind another edit is dropped, and says so: the next one goes */
+    if (editPending('song_color')) { showActionPopup('CAN NOT COLOR', 'TURN AGAIN'); return; }
     let at = SONG_COLORS.findIndex((x) => x.c === (w.color | 0));
     if (at < 0) at = 0;
     const nx = Math.max(0, Math.min(SONG_COLORS.length - 1, at + (d > 0 ? 1 : -1)));
@@ -1408,7 +1509,9 @@ export function drawSongScreen() {
     if (S.songLoopHold) {
         const l = S.songLoopHold, r = loopSpan();
         let lines;
-        if (l.a) lines = [spanText(r[0], r[1]), l.fired ? 'TAP TO MOVE THE END' : 'TAP THE LAST STEP'];
+        /* (a fired hold whose loop the engine dropped or refused: no loop) */
+        if (l.a && !r) lines = ['NO LOOP', 'TAP THE LAST STEP'];
+        else if (l.a) lines = [spanText(r[0], r[1]), l.fired ? 'TAP TO MOVE THE END' : 'TAP THE LAST STEP'];
         else if (!l.swallow && !l.used) lines = ['TAP THE FIRST STEP', 'THEN THE LAST'];
         else lines = m.loopSet ? [spanText(m.loopA, m.loopB), m.loopOn ? 'ON' : 'OFF'] : ['NO LOOP'];
         drawKitPrompt('SONG LOOP', lines, null);
@@ -1516,6 +1619,15 @@ function clipEdEnter(w, name, t) {
     forceRedraw();
 }
 export function songClipEdUp() { return !!S.songClipEd; }
+/* Bake, Print and Resample take Session clips only: on a unique region's own
+ * copy (the editor's clip, a row past the Session's) the engine does nothing,
+ * so the Sample menu's Bake clip... and Resample clip... say so instead.
+ * true: refused. */
+export function songCopyRefused(verb) {
+    if (S.sessionView || !(S.trackActiveClip[S.activeTrack] >= SESSION_ROWS)) return false;
+    showActionPopup('CAN NOT ' + verb, 'IN A UNIQUE REGION');
+    return true;
+}
 /* The editor's region, live (an edit elsewhere can renumber it), and its index. */
 function clipEdRegion() {
     const e = S.songClipEd;
@@ -1738,6 +1850,9 @@ let zoomAnchor = -1;               /* the place a run of zooms keeps */
 function page(dir) {
     zoomAnchor = -1;
     S.songPage = Math.max(0, Math.min(lastPage(), S.songPage + dir));
+    /* paging by hand while it plays pauses Follow, as in Track View: the
+     * page stays where the player went until the transport stops */
+    if (S.playing) S.followPaused = true;
     const a = songStepPos(0);
     showActionPopup(spanText(a, a + 16 * S.songZoom));
 }
@@ -2027,8 +2142,10 @@ export function songOnRec() {
         }
         return false;
     }
-    if (!songLive() || songModalUp() || !songAtRest() || S.shiftHeld) return false;
-    showActionPopup('RECORD', 'NOT IN SONG MODE');
+    if (!songLive() || songModalUp() || !songAtRest()) return false;
+    /* Shift + Record too: Step Record is the clip world's, and would write
+     * Session clips from the song's steps */
+    showActionPopup(S.shiftHeld ? 'STEP RECORD' : 'RECORD', 'NOT IN SONG MODE');
     return true;
 }
 
@@ -2073,6 +2190,11 @@ export function songOnCC(d1, d2) {
         return true;
     }
     if (!songAtRest()) return false;
+    /* Loop let go whose press Track View took (off the song's rest: the Arp
+     * Steps page, say, closed since): Track View's release, or its Loop
+     * stays held — and Play under a held Loop is the clip world's restart.
+     * No latch from it here (a tap's latch is Track View's loop view). */
+    if (d1 === MoveLoop && d2 === 0 && S.loopHeld && !S.songLoopHold) { S.loopLatchEligible = false; return false; }
     if (d1 === MoveLoop) { loopCC(d2); return true; }
     {   /* Note/Session on a unique region's hold: Copy in, on and off */
         const h = S.songHeld;
@@ -2232,7 +2354,8 @@ function menuCC(d1, d2) {
     }
     if (d1 === MoveMainButton && d2 === 127) {
         const row = MENU_MAIN[m.sel];
-        if (row === 'follow') { S.songFollow = S.songFollow === false; S.screenDirty = true; return true; }
+        /* the shared Seq Follow switch, as [<] / [>] + [Play] toggles it */
+        if (row === 'follow') { setSeqFollowOn(!seqFollowOn()); S.followPaused = false; S.screenDirty = true; return true; }
         S.songMenu = false;
         if (row === 'flatten') {
             const sr = S.song.sr;

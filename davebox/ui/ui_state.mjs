@@ -586,7 +586,6 @@ export const S = {
             sr: [] },
     songPage: 0,           /* the step page: 16 steps of songZoom song steps */
     songZoom: 16,          /* song steps (1/16) per step: 4, 8, 16, 32, 64, 128 */
-    songFollow: true,      /* the step page follows the playhead */
     songHeld: null,        /* { btn, pos, t0, rs, used, linked, isNew, assigned[8], menu } while a step is down */
     songMenu: false,
     songBake: null,         /* a Merge's Audio regions being rendered to one file each (ui_song_bake) */

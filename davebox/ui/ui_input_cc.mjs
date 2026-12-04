@@ -6,8 +6,8 @@
  * Extracted from ui.js (Phase 5b, increment 7 of the modularity refactor).
  */
 
-import { songEnter, songReturn, songLeave, songOnCC, songOnPlay, songOnRec, songModalUp, songCloseOpen, songBackChord, songOwnsClick,
-         songClipEdPlay, songClipEdExit, songClipEdUp, songClipEdAssign, songClipEdSidesOff,
+import { songEnter, songReturn, songLeave, songOnCC, songOnPlay, songOnRec, songModalUp, songCloseOpen, songBackChord, songOwnsClick, songUndoRefused,
+         songClipEdPlay, songClipEdExit, songClipEdUp, songClipEdAssign, songClipEdSidesOff, songCopyRefused,
          songSessionAsk, pasteSlots, rowSlots } from './ui_song.mjs';
 import { inputBankKnob, inputBankReset } from './ui_audio_input.mjs';
 import { auRecPress } from './ui_audio_rec.mjs';
@@ -497,7 +497,9 @@ function _onCC_jog(d1, d2) {
     if (d1 === 3 && d2 === 127 && S.recordBlockedDialog) {
         const _sel = S.recordBlockedDialogSel | 0;
         S.recordBlockedDialog = false;
-        if (_sel === 1) {
+        if (_sel === 1 && songCopyRefused('BAKE')) {
+            /* (a unique region's copy: nothing to bake there) */
+        } else if (_sel === 1) {
             /* Open bake confirm at active clip — same path as Capture-bare-tap. */
             S.sampleFlow = false;          /* not from the Sample menu: Back closes it */
             const _bt = S.activeTrack, _bc = S.trackActiveClip[_bt];
@@ -3500,6 +3502,11 @@ function _onCC_transport(d1, d2) {
          * unrelated older edit out of the DSP's one-deep slot. Kinds that need this:
          * MACROS, ARP IN, the SOUND + CONFIG level VALUES — none of them
          * lives anywhere a clip snapshot can reach. See markJsUndo. */
+        /* a song step made by Merge / Make unique / Flatten waits for the
+         * transport (ui_song songUndoRefused): refused before the button
+         * turns, so it still holds the step */
+        if (S.shiftHeld && S.redoJs && S.redoJs.kind === 'song' && songUndoRefused(true)) { forceRedraw(); return; }
+        if (!S.shiftHeld && S.undoJs && S.undoJs.kind === 'song' && songUndoRefused(false)) { forceRedraw(); return; }
         if (S.shiftHeld && S.redoJs) {
             const u = S.redoJs;
             S.redoJs = null;
@@ -4060,6 +4067,12 @@ function _onCC_transport(d1, d2) {
 /* The Sample menu's pick (ui_resample.mjs holds the menu itself). */
 function _sampleMenuPick() {
     const id = sampleMenuPick();
+    /* (a unique region's copy: Session clips only — ui_song songCopyRefused) */
+    if ((id === 'bake' || id === 'resample_clip') && songCopyRefused(id === 'bake' ? 'BAKE' : 'RESAMPLE')) {
+        closeSampleFlow();
+        forceRedraw();
+        return;
+    }
     if (id === 'bake') {
         if (S.sessionView) { S.scenePickFor = 'bake'; S.pendingSceneBakePicker = true; }
         else _openClipBake();

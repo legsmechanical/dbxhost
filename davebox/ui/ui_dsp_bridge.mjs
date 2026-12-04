@@ -25,7 +25,7 @@
  * Extracted from ui.js (Phase 6a of the modularity refactor, increment 1).
  */
 
-import { songPoll, songPollPos, songPollMs, songLeave, songEmptyMirror, songFlush, songDropQueue, songJobLocked } from './ui_song.mjs';
+import { songPoll, songPollPos, songPollMs, songLeave, songEmptyMirror, songFlush, songDropQueue, songJobLocked, songEditsOut, songSnapClips } from './ui_song.mjs';
 import { auInStale } from './ui_audio_input.mjs';
 import { restoreChordSidecar, resetChordTransient, clearHeldChords } from './ui_chord_pads.mjs';
 import { chordPadsOn, restoreCustomSidecar } from './ui_custom_chords.mjs';
@@ -544,8 +544,10 @@ export function pollDSP() {
     const pget = dget;                          /* this tick's prefetch, else a round-trip */
     if (tickWants('song_ms')) songPollMs(pget('song_ms'));
     songFlush();                                /* the queued song links, one a poll */
-    if (S.songView || songJobLocked()) songPoll(pget);   /* (a Merge's or Make unique's answer: the input waits for it) */
-    else if ((S.tickCount % POLL_INTERVAL) === 0) songPollPos(pget);
+    /* (a Merge's or Make unique's answer: the input waits for it; an edit's
+     * from another view, a song Undo there: answered there) */
+    if (S.songView || songJobLocked() || songEditsOut()) songPoll(pget);
+    if (!S.songView && (S.tickCount % POLL_INTERVAL) === 0) songPollPos(pget);
     /* bpm mirror — MIDI handlers can't get_param (silently null there), so
      * anything transport-side that needs tempo reads S.bpmMirror instead
      * (audit js-input-3: count-in cadence fell back to 120 BPM). */
@@ -727,6 +729,7 @@ export function pollDSP() {
     if (!snap) return;
     const v = snap.split(' ');
     if (v.length < 53) return;
+    songSnapClips(v);                           /* (the song's hidden rows, stopped: ui_song songSyncHidden) */
     const _wasPlaying = S.playing;
     S.playing = (v[0] === '1');
     /* The host's mid-session slot autosave holds while the transport runs —

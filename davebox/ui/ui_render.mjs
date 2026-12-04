@@ -1692,12 +1692,13 @@ function drawRow2Labels() {
  * absent = the switch is off. The switch is Left/Right held + Play. */
 export const FOLLOW_GLYPH_W = 5;
 const FOLLOW_GLYPH = [0b10001, 0b11001, 0b11101, 0b11001, 0b10001];
-export function drawFollowGlyph(x, y) {
+export function drawFollowGlyph(x, y, ink) {
     if (!seqFollowOn()) return;
     if (S.followPaused && !S.flashEighth) return;
+    const v = ink === 0 ? 0 : 1;          /* (0: on a filled header — the song screen's) */
     for (let r = 0; r < FOLLOW_GLYPH.length; r++)
         for (let c = 0; c < FOLLOW_GLYPH_W; c++)
-            if (FOLLOW_GLYPH[r] & (1 << (FOLLOW_GLYPH_W - 1 - c))) set_pixel(x + c, y + r, 1);
+            if (FOLLOW_GLYPH[r] & (1 << (FOLLOW_GLYPH_W - 1 - c))) set_pixel(x + c, y + r, v);
 }
 
 const PERF_MOD_NAMES = [

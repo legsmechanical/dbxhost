@@ -29,7 +29,7 @@ let edited = false;
         if (k === 'song_loop') { const [a, b] = v.split(' ').map(Number); if (a >= 0 && b > a) { eng.set = 1; eng.a = a; eng.b = b; } }
         else if (k === 'song_loop_on') eng.on = v[0] === '1' && eng.set ? 1 : 0;
         else if (k === 'song_loop_clear') { eng.set = eng.on = 0; eng.a = eng.b = 0; }
-        else if (/^song_(len|clr|ins|rm|unique|split|paste|link|link_row|color|clear)$/.test(k)) edited = true;
+        else if (/^song_(len|clr|ins|rm|unique|split|paste|link|link_row|color|clear|new)$/.test(k)) edited = true;   /* (song_new: an empty region) */
     };
 }
 function rng(seed) { let x = seed >>> 0; return () => { x = (x * 1664525 + 1013904223) >>> 0; return x / 4294967296; }; }
