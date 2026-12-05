@@ -314,6 +314,12 @@ typedef struct {
     song_pa_lane_t pa[SONG_PA_LANES];             /* song lanes */
     /* runtime */
     uint32_t       rev;                           /* bumped by every change the UI mirrors */
+    uint32_t       gen;                           /* moved by every write of rg / rg_n / sr / sr_n (the store,
+                                                   * seq8_song.c): unmoved, the tables are unchanged */
+#ifdef SEQ8_TESTING
+    uint32_t       tv_gen, tv_hash;               /* song_gen_verify's last look: gen, and every field hashed */
+    uint8_t        tv_ok;
+#endif
     /* runtime playback: never saved, all zero with no song running */
     uint8_t        run;                           /* SONG_OFF / SONG_RUNNING */
     uint8_t        enter;                         /* place every track on the next master step */

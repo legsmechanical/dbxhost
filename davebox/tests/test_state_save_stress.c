@@ -87,6 +87,7 @@ static void one_edit(hx_t *h) {
             (void)rnd(2);                        /* (the retired loop flag's draw: kept so the sequence does not move) */
             hid_row_ensure(inst, n);             /* as a placement does */
             __atomic_store_n(&inst->song.rg_n[0], (uint8_t)(n + 1), __ATOMIC_RELEASE);   /* internal: the race under test — the song grows under the save worker */
+            inst->song.gen++;   /* internal: a write around the store moves gen as the store does (song_gen_verify) */
         } else {
             song_reset(inst);
         }
