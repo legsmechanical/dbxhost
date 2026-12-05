@@ -11165,26 +11165,50 @@ static void au_undo_forget(seq8_instance_t *inst, const char *name) {
     if (inst->redo_slc_t >= 0 && !strcmp(inst->redo_slc.name, name)) inst->redo_valid = 0;
 }
 
-static void undo_begin_single(seq8_instance_t *inst, int t, int c) {
-    inst->song.lmv_on = 0;           /* (a cut's moved links: not this step's) */
+/* The song, told a clip undo step opens (every undo_begin_*): a Session
+ * cut's moved links (song_lmv_cut) are not this step's, so its Undo does not
+ * move them back (song_lmv_turn). */
+static inline void song_undo_opened(seq8_instance_t *inst) {
+    inst->song.lmv_on = 0;
     inst->song.lmv_mask = 0;
-    if (inst->undo_locked) return;
+}
+
+/* ---- a clip undo step opening: the same three moves in every undo_begin_* ----
+ * fresh snapshots, each clip taken into its slot, then the step opened (it is
+ * the one Undo restores; Flatten's step, a Slicer's slot unless this step
+ * takes it, the Redo and the drum-clip step go). The song is told first
+ * (song_undo_opened), where each opening always told it. */
+static void undo_clip_step_fresh(seq8_instance_t *inst) {
     inst->undo_bad = 0;                /* this step's snapshots, fresh */
     inst->undo_pa_long = 0;
-    inst->undo_clip_count    = 1;
-    inst->undo_clip_tracks[0]  = (uint8_t)t;
-    inst->undo_clip_indices[0] = (uint8_t)c;
-    undo_snap(inst, &inst->undo_clips[0], 0, &inst->tracks[t].clips[c]);
-    pa_undo_capture(inst, inst->undo_pa[0], &inst->undo_pa_count[0],
-                    &inst->undo_pa_partial[0], t, c);
-    memcpy(&inst->undo_auto_at[0], at_r(&inst->tracks[t], c), sizeof(at_auto_t));
-    au_undo_snap(inst, &inst->undo_au[0], &inst->undo_au_on[0], t, c);
+}
+/* Clip c of track t into the step's slot i: the clip, its automation, its
+ * pad pressure and its Audio clip. (first: the step's first slot) */
+static void undo_take_clip(seq8_instance_t *inst, int i, int t, int c, int first) {
+    inst->undo_clip_tracks[i]  = (uint8_t)t;
+    inst->undo_clip_indices[i] = (uint8_t)c;
+    undo_snap(inst, &inst->undo_clips[i], first ? 0 : -1, &inst->tracks[t].clips[c]);
+    pa_undo_capture(inst, inst->undo_pa[i], &inst->undo_pa_count[i],
+                    &inst->undo_pa_partial[i], t, c);
+    memcpy(&inst->undo_auto_at[i], at_r(&inst->tracks[t], c), sizeof(at_auto_t));
+    au_undo_snap(inst, &inst->undo_au[i], &inst->undo_au_on[i], t, c);
+}
+static void undo_clip_step_open(seq8_instance_t *inst, int clear_stopped) {
     inst->undo_valid = 1;
-    memset(inst->undo_stopped, 0, sizeof inst->undo_stopped);
+    if (clear_stopped) memset(inst->undo_stopped, 0, sizeof inst->undo_stopped);
     flat_drop(inst);                 /* a new step: Flatten's goes */
     inst->undo_slc_t = -1;           /* ...and a Slicer's slot, unless this step takes it */
     inst->redo_valid = 0;
     inst->drum_undo_valid = 0;
+}
+
+static void undo_begin_single(seq8_instance_t *inst, int t, int c) {
+    song_undo_opened(inst);          /* (a cut's moved links: not this step's) */
+    if (inst->undo_locked) return;
+    undo_clip_step_fresh(inst);
+    inst->undo_clip_count    = 1;
+    undo_take_clip(inst, 0, t, c, 1);
+    undo_clip_step_open(inst, 1);
 }
 
 static void drum_snap_from_lane(drum_rec_snap_lane_t *d, const drum_lane_t *lane) {
@@ -11432,27 +11456,14 @@ static void drum_row_restore(seq8_instance_t *inst, int row, const drum_row_snap
 }
 
 static void undo_begin_row(seq8_instance_t *inst, int row_c) {
-    inst->song.lmv_on = 0;           /* (a cut's moved links: not this step's) */
-    inst->song.lmv_mask = 0;
-    inst->undo_bad = 0;                /* this step's snapshots, fresh */
-    inst->undo_pa_long = 0;
+    song_undo_opened(inst);          /* (a cut's moved links: not this step's) */
+    undo_clip_step_fresh(inst);
     int t;
     inst->undo_clip_count = NUM_TRACKS;
     for (t = 0; t < NUM_TRACKS; t++) {
-        inst->undo_clip_tracks[t]  = (uint8_t)t;
-        inst->undo_clip_indices[t] = (uint8_t)row_c;
-        undo_snap(inst, &inst->undo_clips[t], t == 0 ? 0 : -1, &inst->tracks[t].clips[row_c]);
-        pa_undo_capture(inst, inst->undo_pa[t], &inst->undo_pa_count[t],
-                        &inst->undo_pa_partial[t], t, row_c);
-        memcpy(&inst->undo_auto_at[t], at_r(&inst->tracks[t], row_c), sizeof(at_auto_t));
-        au_undo_snap(inst, &inst->undo_au[t], &inst->undo_au_on[t], t, row_c);
+        undo_take_clip(inst, t, t, row_c, t == 0);
     }
-    inst->undo_valid = 1;
-    memset(inst->undo_stopped, 0, sizeof inst->undo_stopped);
-    flat_drop(inst);                 /* a new step: Flatten's goes */
-    inst->undo_slc_t = -1;           /* ...and a Slicer's slot, unless this step takes it */
-    inst->redo_valid = 0;
-    inst->drum_undo_valid = 0;
+    undo_clip_step_open(inst, 1);
     drum_row_snap(inst, row_c, &inst->drum_row_undo_lanes[0]);
     inst->drum_row_undo_clips[0] = (uint8_t)row_c;
     inst->drum_row_undo_valid = 1;
@@ -11461,31 +11472,12 @@ static void undo_begin_row(seq8_instance_t *inst, int row_c) {
 
 /* Snapshot two clips (src + dst) for cut operations — restores both on undo. */
 static void undo_begin_clip_pair(seq8_instance_t *inst, int srcT, int srcC, int dstT, int dstC) {
-    inst->song.lmv_on = 0;           /* (a cut's moved links: not this step's) */
-    inst->song.lmv_mask = 0;
-    inst->undo_bad = 0;                /* this step's snapshots, fresh */
-    inst->undo_pa_long = 0;
+    song_undo_opened(inst);          /* (a cut's moved links: not this step's) */
+    undo_clip_step_fresh(inst);
     inst->undo_clip_count      = 2;
-    inst->undo_clip_tracks[0]  = (uint8_t)srcT;
-    inst->undo_clip_indices[0] = (uint8_t)srcC;
-    undo_snap(inst, &inst->undo_clips[0], 0, &inst->tracks[srcT].clips[srcC]);
-    pa_undo_capture(inst, inst->undo_pa[0], &inst->undo_pa_count[0],
-                    &inst->undo_pa_partial[0], srcT, srcC);
-    memcpy(&inst->undo_auto_at[0], at_r(&inst->tracks[srcT], srcC), sizeof(at_auto_t));
-    au_undo_snap(inst, &inst->undo_au[0], &inst->undo_au_on[0], srcT, srcC);
-    inst->undo_clip_tracks[1]  = (uint8_t)dstT;
-    inst->undo_clip_indices[1] = (uint8_t)dstC;
-    undo_snap(inst, &inst->undo_clips[1], -1, &inst->tracks[dstT].clips[dstC]);
-    pa_undo_capture(inst, inst->undo_pa[1], &inst->undo_pa_count[1],
-                    &inst->undo_pa_partial[1], dstT, dstC);
-    memcpy(&inst->undo_auto_at[1], at_r(&inst->tracks[dstT], dstC), sizeof(at_auto_t));
-    au_undo_snap(inst, &inst->undo_au[1], &inst->undo_au_on[1], dstT, dstC);
-    inst->undo_valid = 1;
-    memset(inst->undo_stopped, 0, sizeof inst->undo_stopped);
-    flat_drop(inst);                 /* a new step: Flatten's goes */
-    inst->undo_slc_t = -1;           /* ...and a Slicer's slot, unless this step takes it */
-    inst->redo_valid = 0;
-    inst->drum_undo_valid = 0;
+    undo_take_clip(inst, 0, srcT, srcC, 1);
+    undo_take_clip(inst, 1, dstT, dstC, 0);
+    undo_clip_step_open(inst, 1);
     inst->drum_row_undo_valid = 0;   /* an earlier step's drum rows are not this one's */
     inst->drum_row_redo_valid = 0;
 }
@@ -11511,30 +11503,17 @@ static void undo_begin_drum_clip_pair(seq8_instance_t *inst, int srcT, int srcC,
 /* Snapshot clips cs[0..n) of track t as one undo step (Flatten's takes in
  * place: every clip it replaces comes back with one Undo). */
 static void undo_begin_track_clips(seq8_instance_t *inst, int t, const uint8_t *cs, int n) {
-    inst->song.lmv_on = 0;           /* (a cut's moved links: not this step's) */
-    inst->song.lmv_mask = 0;
+    song_undo_opened(inst);          /* (a cut's moved links: not this step's) */
     int i;
     if (inst->undo_locked || n < 1) return;
-    inst->undo_bad = 0;                /* this step's snapshots, fresh (only once a step is taken) */
-    inst->undo_pa_long = 0;
+    undo_clip_step_fresh(inst);        /* (only once a step is taken) */
     if (n > UNDO_MAX_CLIPS) n = UNDO_MAX_CLIPS;
     inst->undo_clip_count = (uint8_t)n;
     for (i = 0; i < n; i++) {
         int c = cs[i];
-        inst->undo_clip_tracks[i]  = (uint8_t)t;
-        inst->undo_clip_indices[i] = (uint8_t)c;
-        undo_snap(inst, &inst->undo_clips[i], i == 0 ? 0 : -1, &inst->tracks[t].clips[c]);
-        pa_undo_capture(inst, inst->undo_pa[i], &inst->undo_pa_count[i],
-                        &inst->undo_pa_partial[i], t, c);
-        memcpy(&inst->undo_auto_at[i], at_r(&inst->tracks[t], c), sizeof(at_auto_t));
-        au_undo_snap(inst, &inst->undo_au[i], &inst->undo_au_on[i], t, c);
+        undo_take_clip(inst, i, t, c, i == 0);
     }
-    inst->undo_valid = 1;
-    memset(inst->undo_stopped, 0, sizeof inst->undo_stopped);
-    flat_drop(inst);                 /* a new step: Flatten's goes */
-    inst->undo_slc_t = -1;           /* ...and a Slicer's slot, unless this step takes it */
-    inst->redo_valid = 0;
-    inst->drum_undo_valid = 0;
+    undo_clip_step_open(inst, 1);
     inst->drum_row_undo_valid = 0;
     inst->drum_row_redo_valid = 0;
 }
@@ -11556,34 +11535,15 @@ static void undo_begin_slicer(seq8_instance_t *inst, int t) {
 
 /* Snapshot two full rows (src + dst, 16 clips) for row cut operations. */
 static void undo_begin_row_pair(seq8_instance_t *inst, int srcRow, int dstRow) {
-    inst->song.lmv_on = 0;           /* (a cut's moved links: not this step's) */
-    inst->song.lmv_mask = 0;
-    inst->undo_bad = 0;                /* this step's snapshots, fresh */
-    inst->undo_pa_long = 0;
+    song_undo_opened(inst);          /* (a cut's moved links: not this step's) */
+    undo_clip_step_fresh(inst);
     int t;
     inst->undo_clip_count = NUM_TRACKS * 2;
     for (t = 0; t < NUM_TRACKS; t++) {
-        inst->undo_clip_tracks[t]  = (uint8_t)t;
-        inst->undo_clip_indices[t] = (uint8_t)srcRow;
-        undo_snap(inst, &inst->undo_clips[t], t == 0 ? 0 : -1, &inst->tracks[t].clips[srcRow]);
-        pa_undo_capture(inst, inst->undo_pa[t], &inst->undo_pa_count[t],
-                        &inst->undo_pa_partial[t], t, srcRow);
-        memcpy(&inst->undo_auto_at[t], at_r(&inst->tracks[t], srcRow), sizeof(at_auto_t));
-        au_undo_snap(inst, &inst->undo_au[t], &inst->undo_au_on[t], t, srcRow);
-        inst->undo_clip_tracks[t + NUM_TRACKS]  = (uint8_t)t;
-        inst->undo_clip_indices[t + NUM_TRACKS] = (uint8_t)dstRow;
-        undo_snap(inst, &inst->undo_clips[t + NUM_TRACKS], -1, &inst->tracks[t].clips[dstRow]);
-        pa_undo_capture(inst, inst->undo_pa[t + NUM_TRACKS], &inst->undo_pa_count[t + NUM_TRACKS],
-                        &inst->undo_pa_partial[t + NUM_TRACKS], t, dstRow);
-        memcpy(&inst->undo_auto_at[t + NUM_TRACKS], at_r(&inst->tracks[t], dstRow), sizeof(at_auto_t));
-        au_undo_snap(inst, &inst->undo_au[t + NUM_TRACKS], &inst->undo_au_on[t + NUM_TRACKS], t, dstRow);
+        undo_take_clip(inst, t, t, srcRow, t == 0);
+        undo_take_clip(inst, t + NUM_TRACKS, t, dstRow, 0);
     }
-    inst->undo_valid = 1;
-    memset(inst->undo_stopped, 0, sizeof inst->undo_stopped);
-    flat_drop(inst);                 /* a new step: Flatten's goes */
-    inst->undo_slc_t = -1;           /* ...and a Slicer's slot, unless this step takes it */
-    inst->redo_valid = 0;
-    inst->drum_undo_valid = 0;
+    undo_clip_step_open(inst, 1);
     drum_row_snap(inst, dstRow, &inst->drum_row_undo_lanes[0]);
     inst->drum_row_undo_clips[0] = (uint8_t)dstRow;
     drum_row_snap(inst, srcRow, &inst->drum_row_undo_lanes[1]);
@@ -11595,29 +11555,17 @@ static void undo_begin_row_pair(seq8_instance_t *inst, int srcRow, int dstRow) {
 /* Snapshot all 8 tracks at a given clip for scene bake undo.
  * Melodic clips go into undo_clips[]; drum clips via drum_row_snap. */
 static void undo_begin_scene_bake(seq8_instance_t *inst, int clip) {
-    inst->song.lmv_on = 0;           /* (a cut's moved links: not this step's) */
-    inst->song.lmv_mask = 0;
-    inst->undo_bad = 0;                /* this step's snapshots, fresh */
-    inst->undo_pa_long = 0;
+    song_undo_opened(inst);          /* (a cut's moved links: not this step's) */
+    undo_clip_step_fresh(inst);
     int t, mc = 0;
     for (t = 0; t < NUM_TRACKS; t++) {
         if (inst->tracks[t].pad_mode != PAD_MODE_DRUM) {
-            inst->undo_clip_tracks[mc]  = (uint8_t)t;
-            inst->undo_clip_indices[mc] = (uint8_t)clip;
-            undo_snap(inst, &inst->undo_clips[mc], mc == 0 ? 0 : -1, &inst->tracks[t].clips[clip]);
-            pa_undo_capture(inst, inst->undo_pa[mc], &inst->undo_pa_count[mc],
-                            &inst->undo_pa_partial[mc], t, clip);
-            memcpy(&inst->undo_auto_at[mc], at_r(&inst->tracks[t], clip), sizeof(at_auto_t));
-            au_undo_snap(inst, &inst->undo_au[mc], &inst->undo_au_on[mc], t, clip);
+            undo_take_clip(inst, mc, t, clip, mc == 0);
             mc++;
         }
     }
     inst->undo_clip_count    = (uint8_t)mc;
-    inst->undo_valid         = 1;
-    flat_drop(inst);                 /* a new step: Flatten's goes */
-    inst->undo_slc_t = -1;           /* ...and a Slicer's slot, unless this step takes it */
-    inst->redo_valid         = 0;
-    inst->drum_undo_valid    = 0;
+    undo_clip_step_open(inst, 0);    /* (a scene bake's leaves undo_stopped as it was) */
     drum_row_snap(inst, clip, &inst->drum_row_undo_lanes[0]);
     inst->drum_row_undo_clips[0] = (uint8_t)clip;
     inst->drum_row_undo_valid    = 1;
@@ -11625,8 +11573,7 @@ static void undo_begin_scene_bake(seq8_instance_t *inst, int clip) {
 }
 
 static void undo_begin_drum_clip(seq8_instance_t *inst, int t, int c) {
-    inst->song.lmv_on = 0;           /* (a cut's moved links: not this step's) */
-    inst->song.lmv_mask = 0;
+    song_undo_opened(inst);          /* (a cut's moved links: not this step's) */
     if (inst->undo_locked) return;
     inst->dundo_pa_long = 0;           /* this step's automation snapshot, fresh */
     drum_clip_t *dc = inst->tracks[t].drum_clips[c];

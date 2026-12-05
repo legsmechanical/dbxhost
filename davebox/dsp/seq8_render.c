@@ -296,6 +296,8 @@ static void track_launch_at(seq8_instance_t *inst, int t, int clip, uint32_t ela
     /* The incoming clip's program / bank (for Now too: ruled 2026-11-21). */
     clip_send_program(tr, &tr->clips[tr->active_clip]);
     if (now) {
+        /* (never true today: each placement above leaves the tick inside
+         * the new clip's step; kept as the copy had it) */
         if (tr->tick_in_step >= tr->clips[clip].ticks_per_step) tr->tick_in_step = 0;
         clip_clear_suppress(&tr->clips[clip]);   /* (now) the clip itself, on every kind of track */
     }
