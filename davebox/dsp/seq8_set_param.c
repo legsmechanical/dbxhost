@@ -1187,82 +1187,13 @@ typedef struct {
  * quantized or stopped = queue for the next boundary. tN_launch_clip and a
  * scene launch (ruled 2026-11-21: each track of a scene switches exactly as
  * LAUNCH_CLIP would switch it at the same moment) both come here. */
+static void track_launch_at(seq8_instance_t *inst, int t, int clip, uint32_t elapsed);   /* seq8_render.c */
 static void launch_clip_track(seq8_instance_t *inst, int tidx, int new_cidx) {
     seq8_track_t *tr = &inst->tracks[tidx];
     if (inst->launch_quant == 0 && (tr->clip_playing || inst->playing)) {
-        /* Now + transport active: fire immediately */
-        silence_track_notes_v2(inst, tr);
-        clip_t  *_ncl   = &tr->clips[new_cidx];
-        uint16_t newlen = _ncl->length;
-        uint16_t _nls   = _ncl->loop_start;
-        {
-            /* Where the new clip comes in (Josh, 2026-10-28, on a 1-bar and
-             * a 4-bar clip: "it's not switching at the right spot" → song
-             * position; "we should fix there too" — every clip type).
-             * Same length (and both forward) as the playing clip: it takes
-             * over that clip's phase, as it always did (a clip launched on
-             * a bar runs from its own start, not the song's). Otherwise, or
-             * with nothing playing: where it would be had it played since
-             * the transport started, in any direction — the song position,
-             * as a quantized launch and a drum lane (below) already do. The
-             * old clip's step % length put a 4-bar clip launched from a
-             * 1-bar one always in its first bar; the stopped-clip form
-             * counted master 1/16 steps against a clip whose steps may be
-             * quarters; a reversed or ping-pong clip jumped to its start. */
-            const clip_t *_ocl = &tr->clips[tr->active_clip];
-            uint32_t ntps = _ncl->ticks_per_step ? _ncl->ticks_per_step : TICKS_PER_STEP;
-            uint32_t otps = _ocl->ticks_per_step ? _ocl->ticks_per_step : TICKS_PER_STEP;
-            if (au_shot(inst, tidx, new_cidx)) {
-                /* a one-shot clip always plays from its top (Josh, 2026-11-10) */
-                tr->current_step = initial_clip_step(_nls, newlen, _ncl->playback_dir);
-                _ncl->pp_dir_state = initial_pp_dir(_ncl->playback_dir);
-                tr->tick_in_step = 0;
-            } else if (tr->clip_playing && _ncl->playback_dir == 0 && _ocl->playback_dir == 0 &&
-                otps == ntps && _ocl->length == newlen)
-                tr->current_step = (uint16_t)(_nls + tr->current_step % newlen);
-            else
-                melodic_anchor_playhead(inst, tr, _ncl);
-        }
-        /* The OLD clip's automation lets go here TOO. Three other paths
-         * switch a clip and all three released — the quantized boundary and
-         * the page stop (seq8_render.c) and the stopped preview below — so
-         * this one read as covered while being the one a hand actually
-         * takes: launch_quant=Now with the transport running. Josh, device
-         * 2026-09-12, twice: *"clip B with no automation picks up where clip
-         * A's automation left off and stays there."* Nothing ever staged a
-         * resting value, so there was nothing for JS to drain.
-         * SPI thread: REQUEST it — the ring keeps its one producer.
-         * pa_switch_request does BOTH halves: the outgoing clip lets go and
-         * the incoming one asserts its own rest (Josh, 2026-09-13). */
-        pa_switch_request(inst, tidx, (int)tr->active_clip, new_cidx);
-        tr->active_clip      = (uint8_t)new_cidx;
-        /* Launch Now: cycled lanes stay in step with the song (a 1-bar
-         * launch's origin must not survive into this clip). One aligned
-         * 32-bit store, read by the audio thread — no tearing. */
-        tr->pa_origin        = 0;
-        tr->song_origin      = 0;
-        pfx_sync_from_clip(tr);
-        /* The incoming clip's program / bank, as a quantized launch sends
-         * them at its boundary (ruled 2026-11-21). */
-        clip_send_program(tr, &tr->clips[new_cidx]);   /* A5-program */
-        if (tr->tick_in_step >= tr->clips[new_cidx].ticks_per_step)
-            tr->tick_in_step = 0;
-        /* Clear lingering recording-suppressor flags on the newly-
-         * active clip (see render_block queued-launch path). */
-        clip_clear_suppress(&tr->clips[new_cidx]);
-        if (tr->pad_mode == PAD_MODE_DRUM && tr->drum_clips[new_cidx]) {
-            int dl;
-            for (dl = 0; dl < DRUM_LANES; dl++) {
-                drum_lane_t *_dnw = dl_rt(tr->drum_clips[new_cidx], dl);
-                if (_dnw) clip_clear_suppress(&_dnw->clip);   /* unowned: no notes */
-                drum_lane_anchor_dc(inst, tr, tr->drum_clips[new_cidx], dl);
-            }
-        }
-        tr->clip_playing     = 1;
-        tr->queued_clip      = -1;
-        tr->pending_page_stop = 0;
-        tr->will_relaunch    = 0;
-        rui_mark(inst, tidx, new_cidx);   /* rui_index ac/qc/pl */
+        /* Now + transport active: fire immediately, through the one launch
+         * body (seq8_render.c) */
+        track_launch_at(inst, tidx, new_cidx, TRACK_LAUNCH_NOW);
     } else {
         /* Quantized or stopped: queue for next boundary. When stopped
          * with launch_quant=Now, also set will_relaunch so the next

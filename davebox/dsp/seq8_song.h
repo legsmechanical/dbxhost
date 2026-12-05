@@ -559,5 +559,9 @@ enum { SONG_OFF = 0, SONG_RUNNING = 1 };
 /* track_launch_at: place the clip as a hand launch does (the master clock),
  * instead of a given number of ticks into it. */
 #define TRACK_LAUNCH_HAND UINT32_MAX
+/* ...the same at a page stop, and launch_quant Now at the moment it is asked
+ * (the SPI thread). */
+#define TRACK_LAUNCH_PAGE (UINT32_MAX - 1u)
+#define TRACK_LAUNCH_NOW  (UINT32_MAX - 2u)
 
 #endif
