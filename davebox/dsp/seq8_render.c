@@ -1506,7 +1506,7 @@ static void render_block_body(void *instance, int16_t *out_lr, int frames) {
 
         /* The song, before any track plays this step: a section change is a
          * launch on this tick. Its end stops the transport here. */
-        if (inst->song.run != SONG_OFF && inst->master_tick_in_step == 0) {
+        if (song_running(inst) && inst->master_tick_in_step == 0) {
             song_tick(inst);
             if (!inst->playing) break;
         }

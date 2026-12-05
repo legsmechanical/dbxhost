@@ -201,7 +201,7 @@ static void au_apply_results(seq8_instance_t *inst) {
         if (r.gen != cl->gen) { au_drop(inst, r.smp); continue; }       /* superseded */
         /* a song region's bake (song_au_bake): its composite goes only now,
          * the file in; one that did not load leaves the region as it was */
-        if (inst->song.bk_on && r.track == inst->song.bk_t && r.clip == inst->song.bk_c && r.gen == inst->song.bk_gen
+        if (song_bake_awaits(inst, &r)
                 && !r.edit && !song_bake_land(inst, &r)) {
             au_drop(inst, r.smp);
             au_mark(inst, r.track, r.clip);
@@ -1206,7 +1206,7 @@ static void au_render(seq8_instance_t *inst, int frames) {
                 } else if (!at->free_on || at->loop_clip != c) {
                     /* (a Tape start in the song — a copy's, or a clip a region
                      * launched — lets what sounds play on to its tick: au_free_start) */
-                    const int fkeep = tape && ticked && (forg || inst->song.run == SONG_RUNNING);
+                    const int fkeep = tape && ticked && (forg || song_running(inst));
                     if (lv && !fkeep) au_voice_release(lv, 64);
                     au_warp_off(inst, t);
                     if (ticked) {                       /* the launch tick: from here on its own */
@@ -1441,7 +1441,7 @@ static void au_render(seq8_instance_t *inst, int frames) {
                          * sounds: the clip's sample starts where the clip now
                          * is, on the tick's frame, as a copy's does, and what
                          * sounded plays to there; the same clip again too) */
-                        const int again = !org && lv && at->last_tick < 0 && inst->song.run == SONG_RUNNING;
+                        const int again = !org && lv && at->last_tick < 0 && song_running(inst);
                         if (!lv || at->loop_clip != c || s < s0 || (lv->step < 0) != (prev != 0) || again
                             || (org && (s - s0 > jump || at->last_tick < 0))) {
                             /* where the sample is at this block's first frame,

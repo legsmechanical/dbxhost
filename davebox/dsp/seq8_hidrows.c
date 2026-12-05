@@ -94,13 +94,12 @@ static void hid_pool_refill(seq8_instance_t *inst) {
         inst->dc_ring[ph % DC_RING] = dc;
         __atomic_store_n(&inst->dc_ring_head, ph + 1, __ATOMIC_RELEASE);
     }
-    if (!song_has_regions(&inst->song)
-        && __atomic_load_n(&inst->song.job_head, __ATOMIC_RELAXED) == __atomic_load_n(&inst->song.job_tail, __ATOMIC_RELAXED)) return;
+    if (!song_rows_wanted(inst)) return;
     locked = __atomic_load_n(&inst->hid_locked, __ATOMIC_ACQUIRE);
     owned = song_hid_mask(&inst->song);
     /* rows a job holds (a placement being built, a source kept for a copy)
      * are not spare: counting them as spare starved the jobs of rows */
-    for (int t = 0; t < SONG_TRACKS; t++) owned |= __atomic_load_n(&inst->song.hold[t], __ATOMIC_RELAXED);
+    owned |= song_rows_held(inst);
     /* a row held for a unique edit's copies before it was locked: locked now */
     for (h = 0; h < SONG_ROWS; h++)
         if (((owned & ~locked) >> h) & 1u) { hid_row_lock(inst, h); locked |= 1ull << h; }

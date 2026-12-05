@@ -289,8 +289,6 @@ static int conv_kind(const char *v) {
     return CV_NONE;
 }
 static void set_param(void *instance, const char *key, const char *val);
-static void song_track_converting(seq8_instance_t *inst, int t);
-static void song_parts_sync(seq8_instance_t *inst);
 
 /* A clip slice by slice back to a fresh clip (clip_init), `cl->cap` steps
  * and every note slot cleared; *pos carries on from where the last block

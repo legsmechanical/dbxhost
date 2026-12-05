@@ -3002,6 +3002,9 @@ typedef struct {
     __typeof__(((seq8_track_t *)0)->early_tok) song_tok_keep;
 } seq8_instance_t;
 
+/* The engine's seam with the song: all it may call there (tests/test_song_seam.sh). */
+#include "seq8_song_api.h"
+
 /* What the serializer should write for clip (t,c) / lane: the original while a
  * preview holds it. */
 static const clip_t *aud_saved_clip(const seq8_instance_t *inst, int t, int c, int lane, const clip_t *live) {
@@ -4287,13 +4290,11 @@ static void song_carry_end_pitch(seq8_instance_t *inst, seq8_track_t *tr, uint8_
 static void song_carry_end_lane(seq8_instance_t *inst, seq8_track_t *tr, uint8_t lane);
 static void song_carry_end_out(seq8_instance_t *inst, seq8_track_t *tr, const uint8_t *gen, int gc, uint16_t skey);
 static void song_carry_rekey(seq8_instance_t *inst, seq8_track_t *tr, uint8_t key);
-static int  song_track_baked(const seq8_instance_t *inst, int t);
 static void song_carry_end_note(seq8_instance_t *inst, seq8_track_t *tr, uint8_t pitch);
 static void song_drum_lane_ends(seq8_instance_t *inst, seq8_track_t *tr, drum_pfx_t *px, uint16_t skey, uint8_t pitch);
 static void song_carry_silence(seq8_instance_t *inst, seq8_track_t *tr);
 static void song_carry_hand_off(seq8_instance_t *inst, seq8_track_t *tr);
 static void song_carry_tick(seq8_instance_t *inst, seq8_track_t *tr);
-static int  song_edge(const seq8_instance_t *inst, int t);
 static void post_release_all(seq8_instance_t *inst, seq8_track_t *tr);
 static void clip_pfx_params_init(clip_pfx_params_t *p);
 /* v=34 trig conditions — defined after effective_note_tick */
@@ -4354,12 +4355,6 @@ static uint32_t pa_read_seq(const seq8_instance_t *inst);
 static uint32_t pa_read_seq_after(const seq8_instance_t *inst);
 static void pa_parse(seq8_instance_t *inst, const char *buf, size_t blen);
 static void pa_reset_all(seq8_instance_t *inst);
-/* The song is a section of the state file too (seq8_song_io.c). */
-static void song_serialize(const seq8_instance_t *inst, FILE *fp);
-static void song_parse(seq8_instance_t *inst, const char *buf);
-static void song_pa_parse(seq8_instance_t *inst, const char *buf);
-static void song_reset(seq8_instance_t *inst);
-static int  song_has_data(const seq8_instance_t *inst);
 static void pa_copy_clip(seq8_instance_t *inst, int st, int sc, int dt, int dc);
 static void pa_pin_clip_length(seq8_instance_t *inst, int track, int clip,
                                uint32_t old_start, uint32_t old_ticks);
@@ -5109,7 +5104,6 @@ static int looper_capture_store(seq8_instance_t *inst, uint32_t tick, uint8_t tr
  * only TAKES what still comes out of the queue from before it (an echo of
  * the region before, which the region's arpeggiator took live) and plays
  * nothing — its notes, struck or not, go past it. */
-static int song_track_baked(const seq8_instance_t *inst, int t);
 static int arp_absorbs(const play_fx_t *fx) {
     if (!g_inst || fx->arp.style == 0 || fx->track_idx >= NUM_TRACKS) return 0;
     return g_inst->tracks[fx->track_idx].clip_playing && song_track_baked(g_inst, fx->track_idx);
@@ -11163,14 +11157,6 @@ static void au_undo_forget(seq8_instance_t *inst, const char *name) {
         }
     if (inst->undo_slc_t >= 0 && !strcmp(inst->undo_slc.name, name)) inst->undo_valid = 0;
     if (inst->redo_slc_t >= 0 && !strcmp(inst->redo_slc.name, name)) inst->redo_valid = 0;
-}
-
-/* The song, told a clip undo step opens (every undo_begin_*): a Session
- * cut's moved links (song_lmv_cut) are not this step's, so its Undo does not
- * move them back (song_lmv_turn). */
-static inline void song_undo_opened(seq8_instance_t *inst) {
-    inst->song.lmv_on = 0;
-    inst->song.lmv_mask = 0;
 }
 
 /* ---- a clip undo step opening: the same three moves in every undo_begin_* ----

@@ -848,8 +848,7 @@ static uint64_t pa_referenced_mask(const seq8_instance_t *inst) {
             if (inst->pa_live[t][k].used) PA_MARK(inst->pa_live[t][k].target);
     for (int i = 0; i < PA_MAX_ENTRIES; i++)
         if (inst->pa_entries[i].used) PA_MARK(inst->pa_entries[i].target);
-    for (int i = 0; i < SONG_PA_LANES; i++)
-        if (inst->song.pa[i].used) PA_MARK(inst->song.pa[i].target);
+    m |= song_lane_targets(inst);
     if (inst->undo_valid)
         for (int s = 0; s < (int)inst->undo_clip_count && s < UNDO_MAX_CLIPS; s++)
             for (int k = 0; k < (int)inst->undo_pa_count[s] && k < PA_UNDO_ENTRIES; k++)
@@ -2517,7 +2516,6 @@ static int pa_owner_of(const seq8_instance_t *inst, int target) {
 }
 
 /* 1 if `track` may write `target`; 0 (and the conflict flagged) otherwise. */
-static int song_pa_holds(const seq8_instance_t *inst, int target);
 static int pa_may_write(seq8_instance_t *inst, int track, int target) {
     if (song_pa_holds(inst, target)) { inst->pa_owner_conflict = NUM_TRACKS + 1; return 0; }   /* the song's */
     int o = pa_owner_of(inst, target);
