@@ -1122,6 +1122,54 @@ static uint32_t song_ud_hash(const song_rg_t (*rg)[SONG_ROWS], const uint8_t *rg
 static uint32_t song_ud_hash_song(const song_t *s) { return song_ud_hash(s->rg, s->rg_n, s->sr, s->sr_n); }
 static uint32_t song_ud_hash_step(const song_ud_t *u) { return song_ud_hash(u->rg, u->rg_n, u->sr, u->sr_n); }
 
+/* The undo hash is only ever compared, and the tables change only through
+ * the store, which moves song_t.gen (the top of this file). So the hash is
+ * computed again only when gen has moved:
+ *   song_ud_hash_now  the song's hash now, kept with the gen it was taken at;
+ *   song_ud_same      does the song still hash to step u's check? With gen
+ *                     where it stood when u last matched, the tables are
+ *                     what they were then: yes, unhashed. With gen moved, the
+ *                     hash decides exactly as it always did — a table written
+ *                     back with the same values, or changed and changed back,
+ *                     still matches (a bare counter would drop the step).
+ * Under the tests every answer given unhashed is checked against the hash. */
+#ifdef SEQ8_TESTING
+static void song_ud_verify(song_t *s, uint32_t want, const char *what) {
+    SONG_GEN_VERIFY(s, what);
+    if (song_ud_hash_song(s) != want) {
+        fprintf(stderr, "SONG_GEN: %s with gen unmoved (%u), but the table no longer hashes to it\n", what, (unsigned)s->gen);
+        abort();
+    }
+}
+#define SONG_UD_VERIFY(s, want, what) song_ud_verify((s), (want), (what))
+#else
+#define SONG_UD_VERIFY(s, want, what) ((void)0)
+#endif
+static uint32_t song_ud_hash_now(song_t *s) {
+    if (s->hok && s->hgen == s->gen) {
+        SONG_UD_VERIFY(s, s->hval, "the hash kept");
+        return s->hval;
+    }
+    s->hval = song_ud_hash_song(s);
+    s->hgen = s->gen;
+    s->hok = 1;
+    return s->hval;
+}
+static int song_ud_same(song_t *s, song_ud_t *u) {
+    if (u->gen == s->gen) {
+        SONG_UD_VERIFY(s, u->check, "a step's check");
+        return 1;
+    }
+    if (song_ud_hash_now(s) != u->check) return 0;
+    u->gen = s->gen;                                /* (it matches here: unhashed while gen stands) */
+    return 1;
+}
+/* Step u's check: the song as it is now. */
+static void song_ud_mark(song_t *s, song_ud_t *u) {
+    u->check = song_ud_hash_now(s);
+    u->gen = s->gen;
+}
+
 static void song_ud_take(song_ud_t *u, const song_t *s) {
     memcpy(u->rg, s->rg, sizeof u->rg); memcpy(u->rg_n, s->rg_n, sizeof u->rg_n);
     memcpy(u->sr, s->sr, sizeof u->sr); u->sr_n = s->sr_n;
@@ -1167,7 +1215,7 @@ static void song_ud_drop(seq8_instance_t *inst) {
 static void song_ud_stage(seq8_instance_t *inst) {
     song_t *s = &inst->song;
     song_ud_take(&s->ud[SONG_UD_STAGE], s);
-    s->ud[SONG_UD_STAGE].check = song_ud_hash_song(s);
+    song_ud_mark(s, &s->ud[SONG_UD_STAGE]);
     s->ud_pend = 1;
     s->ud_jseq = s->job_seq;
     song_ud_keep(inst);
@@ -1178,10 +1226,9 @@ static void song_ud_settle(seq8_instance_t *inst) {
     song_t *s = &inst->song;
     if (!s->ud_pend || s->job_seq == s->ud_jseq || s->uq.op) return;
     s->ud_pend = 0;
-    const uint32_t now = song_ud_hash_song(s);
-    if (now != s->ud[SONG_UD_STAGE].check) {
+    if (!song_ud_same(s, &s->ud[SONG_UD_STAGE])) {
         s->ud[SONG_UD_UNDO] = s->ud[SONG_UD_STAGE];
-        s->ud[SONG_UD_UNDO].check = now;
+        song_ud_mark(s, &s->ud[SONG_UD_UNDO]);
         s->ud[SONG_UD_UNDO].ok = 1;
         s->ud[SONG_UD_REDO].ok = 0;
         s->ud_seq++;
@@ -1197,10 +1244,9 @@ static void song_ud_settle(seq8_instance_t *inst) {
 static void song_ud_check(seq8_instance_t *inst) {
     song_t *s = &inst->song;
     if (s->ud_pend || !(s->ud[SONG_UD_UNDO].ok || s->ud[SONG_UD_REDO].ok)) return;
-    const uint32_t now = song_ud_hash_song(s);
     int gone = 0;
     for (int k = SONG_UD_UNDO; k <= SONG_UD_REDO; k++)
-        if (s->ud[k].ok && s->ud[k].check != now) { s->ud[k].ok = 0; gone = 1; }
+        if (s->ud[k].ok && !song_ud_same(s, &s->ud[k])) { s->ud[k].ok = 0; gone = 1; }
     if (gone) song_ud_keep(inst);
 }
 /* Undo (redo 0) or Redo (1): the kept table back, the one it replaces kept
@@ -1214,13 +1260,16 @@ static int song_ud_apply(seq8_instance_t *inst, int redo) {
      * regions' content, which those edits themselves never do under playback */
     if (u->build && song_playing(inst)) return SONG_JOB_PLAYING;
     if (s->ud_pend || !song_ud_idle(inst)) return SONG_JOB_BUSY;
-    if (song_ud_hash_song(s) != u->check) { song_ud_drop(inst); return SONG_JOB_UCHANGED; }
+    if (!song_ud_same(s, u)) { song_ud_drop(inst); return SONG_JOB_UCHANGED; }
     const uint32_t back = song_ud_hash_step(u);     /* the song once the step is in */
     song_ud_take(o, s);
     o->check = back;
     o->ok = 1;
     o->build = u->build;                   /* (its Redo rebuilds as much as its Undo) */
     song_store_restore(s, u);
+    o->gen = s->hgen = s->gen;             /* (the song's tables are u's now: they hash to back) */
+    s->hval = back;
+    s->hok = 1;
     u->ok = 0;
     s->sr_fresh = 0;
     /* the rows the step now kept for the other name are kept from here; the
@@ -5122,7 +5171,7 @@ static int song_set_param(seq8_instance_t *inst, const char *key, const char *va
     int r = song_verb_run(inst, v, key, val);
     if (staged && s->job_seq != jseq0 && song_ud_room(s->job_err)
         && (s->ud[SONG_UD_UNDO].ok || s->ud[SONG_UD_REDO].ok) && song_ud_holds_room(inst)
-        && song_ud_hash_song(s) == s->ud[SONG_UD_STAGE].check) {
+        && song_ud_same(s, &s->ud[SONG_UD_STAGE])) {
         /* refused for room while an undo step keeps rows the song does not
          * use: the step goes, and the edit is tried once more */
         song_ud_drop(inst);
@@ -5136,7 +5185,7 @@ static int song_set_param(seq8_instance_t *inst, const char *key, const char *va
          * Undo is not left BUSY behind it */
         song_refuse(s, SONG_JOB_EMPTY);
     }
-    if (grows) { s->ud[SONG_UD_UNDO].check = song_ud_hash_song(s); song_ud_keep(inst); }   /* (the step now ends here) */
+    if (grows) { song_ud_mark(s, &s->ud[SONG_UD_UNDO]); song_ud_keep(inst); }   /* (the step now ends here) */
     song_ud_settle(inst);
     song_ud_check(inst);
     SONG_GEN_VERIFY(s, key);

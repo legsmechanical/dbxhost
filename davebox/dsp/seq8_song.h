@@ -296,6 +296,8 @@ typedef struct {
                                             * rebuild regions' content, so neither runs while the
                                             * transport does (Josh, 2026-12-04) */
     uint32_t  check;                       /* the song's table must hash to this for the step to apply */
+    uint32_t  gen;                         /* song_t.gen when the song last hashed to check: while gen
+                                            * stands there, the step applies unhashed (song_ud_same) */
 } song_ud_t;
 
 typedef struct {
@@ -419,6 +421,8 @@ typedef struct {
     uint32_t       ud_seq;                        /* bumped when an edit becomes the undo step: the UI's
                                                    * cue to put the song on the Undo button */
     uint64_t       ukeep[SONG_TRACKS];            /* rows the kept tables name (bit row): in use, not freed */
+    uint32_t       hgen, hval;                    /* the table's undo hash (hval) as it was at gen hgen */
+    uint8_t        hok;                           /*   (song_ud_hash_now: hashed again only once gen moves) */
 } song_t;
 
 enum { SONG_JOB_OK = 0, SONG_JOB_FULL, SONG_JOB_ROWS, SONG_JOB_QUEUE, SONG_JOB_EMPTY,
