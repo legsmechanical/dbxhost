@@ -5873,8 +5873,10 @@ static void groove_scan_early(seq8_instance_t *inst) {
  * is waiting: a note played ahead of its tick could belong to a pass that the
  * launch then replaces. Such a track plays its early slots on time. */
 static inline int groove_track_early_n(const seq8_instance_t *inst, const seq8_track_t *tr) {
+    const int n = (int)inst->grt[tr - inst->tracks].early_n;
+    if (!n) return 0;                    /* (no early slots: the song's edge is not asked) */
     if (tr->queued_clip >= 0 || tr->pending_page_stop || song_edge(inst, (int)(tr - inst->tracks))) return 0;
-    return (int)inst->grt[tr - inst->tracks].early_n;
+    return n;
 }
 
 /* A stepped lane's read-ahead for this track — the same rule, so a lock never

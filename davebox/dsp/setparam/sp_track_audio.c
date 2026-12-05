@@ -1092,9 +1092,11 @@ static void au_render(seq8_instance_t *inst, int frames) {
     int t, i, f;
     if (frames <= 0 || frames > 128) return;
     au_apply_results(inst);
+    /* the song's hidden rows, once a block: nothing below changes them */
+    const uint64_t hm = song_hid_mask(&inst->song);
     for (t = 0; t < NUM_TRACKS; t++)
         if (pad_mode_sampled(inst->tracks[t].pad_mode))
-            FOR_AU_SLOTS(inst, i) au_trans_settle(au_slot(inst, t, i));
+            FOR_AU_SLOTS_IN(i, hm) au_trans_settle(au_slot(inst, t, i));
     for (t = 0; t < NUM_TRACKS; t++) {
         seq8_track_t *tr = &inst->tracks[t];
         au_track_t *at = &inst->au_trk[t];
@@ -1117,7 +1119,7 @@ static void au_render(seq8_instance_t *inst, int frames) {
          * clip switch is gone (its lane gives the value back at the switch).
          * A Slicer's slot is every clip's, the playing one's included. */
         if (tr->pad_mode == PAD_MODE_AUDIO)
-            FOR_LIVE_CLIPS(inst, i) {
+            FOR_CLIPS_IN(i, hm) {
                 au_clip_t *oc = au_slot(inst, t, i);
                 if (i != tr->active_clip && (oc->ov || oc->ovs)) {
                     if (oc->ov & AU_OV_BPM) oc->tr_due = 1;

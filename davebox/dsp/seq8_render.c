@@ -724,7 +724,7 @@ static void track_play_tick(seq8_instance_t *inst, int t) {
      * drum iterates all 32 lanes, applying each lane's pfx params before scanning. */
     if (tr->pad_mode == PAD_MODE_DRUM && tr->drum_clips[tr->active_clip]) {
         if (tr->clip_playing && !note_mute(inst, t)) {
-            int l;
+            int l, _gn_t = -1;   /* the track's early slots: asked once a tick, by the first lane that plays */
             for (l = 0; l < DRUM_LANES; l++) {
                 /* an unowned lane has no notes: nothing to fire */
                 drum_lane_t *lane = dl_rt(tr->drum_clips[tr->active_clip], l);
@@ -734,7 +734,8 @@ static void track_play_tick(seq8_instance_t *inst, int t) {
                 if (dlc->note_count == 0) continue;
                 if (effective_drum_mute(tr, l)) continue;
                 uint8_t  lane_note = lane->midi_note;
-                int _gp, _gn = groove_track_early_n(inst, tr);
+                if (_gn_t < 0) _gn_t = groove_track_early_n(inst, tr);
+                int _gp, _gn = _gn_t;
                 for (_gp = 0; _gp <= _gn; _gp++) {
                 groove_pass_t _g;
                 if (!groove_pass(inst, tr, dlc, tr->drum_current_step[l], tr->drum_tick_in_step[l], _gp, &_g)) continue;

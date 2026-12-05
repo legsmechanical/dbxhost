@@ -457,6 +457,10 @@ typedef struct {
     uint64_t       ukeep[SONG_TRACKS];            /* rows the kept tables name (bit row): in use, not freed */
     uint32_t       hgen, hval;                    /* the table's undo hash (hval) as it was at gen hgen */
     uint8_t        hok;                           /*   (song_ud_hash_now: hashed again only once gen moves) */
+    /* song_track_baked's answer per track, asked per note: good while gen,
+     * the track's clip and its kind stand (all it reads from the tables
+     * moves gen). Written by the thread that asks (audio or SPI: serialized). */
+    struct { uint32_t gen; uint8_t clip, pm, v, ok; } bkc[SONG_TRACKS];
 } song_t;
 
 enum { SONG_JOB_OK = 0, SONG_JOB_FULL, SONG_JOB_ROWS, SONG_JOB_QUEUE, SONG_JOB_EMPTY,

@@ -61,8 +61,16 @@ static int song_shared_row(const seq8_instance_t *inst, uint8_t mask, int locked
 }
 
 static int song_sr_id(const song_t *s, uint8_t id) {
-    for (int k = 0; k < s->sr_n; k++) if (s->sr[k].id == id) return k;
-    return -1;
+    const int k = (int)s->sri[id] - 1;      /* (the store's index: the first region with that id) */
+#ifdef SEQ8_TESTING
+    int j = 0;
+    while (j < s->sr_n && s->sr[j].id != id) j++;
+    if ((j < s->sr_n ? j : -1) != k) {
+        fprintf(stderr, "SONG_GEN: the region index for id %u says %d, the regions %d\n", (unsigned)id, k, j < s->sr_n ? j : -1);
+        abort();
+    }
+#endif
+    return k;
 }
 /* Track t's entry in the song-wide region `id`, or -1. */
 static int song_rg_of(const song_t *s, int t, uint8_t id) {

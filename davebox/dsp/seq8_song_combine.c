@@ -234,16 +234,37 @@ static size_t song_comb_cost(const seq8_instance_t *inst, int t, uint32_t a, uin
  * (song_carry_end_out); a drum note there without its lane (FL_PAD_KEY) by
  * its note. A Combine's baked drum copy is not one: its baked lanes' notes
  * all carry their lane, and a lane kept live is played as live. */
-static int song_track_baked(const seq8_instance_t *inst, int t) {
+static int song_track_baked_scan(const seq8_instance_t *inst, int t, int c) {
     const song_t *s = &inst->song;
-    const int c = inst->tracks[t].active_clip;
-    if (c < CLIP_HID0 || t < 0 || t >= SONG_TRACKS) return 0;
     const int i = song_rg_on_clip(s, t, c);
     if (i < 0) return 0;
     const song_rg_t *r = &s->rg[t][i];
     if (r->e.bk) return inst->tracks[t].pad_mode != PAD_MODE_DRUM;
     const int k = song_sr_id(s, r->id);
     return k >= 0 && (s->sr[k].flags & SONG_SR_BAKED);   /* (a Combine saved before the mark was per track) */
+}
+/* Asked per note (pfx_note_on, the arp, a carried note): the scan's answer
+ * kept per track until gen, the clip or the track's kind moves. Under the
+ * tests every answer is checked against the scan. */
+static int song_track_baked(const seq8_instance_t *inst, int t) {
+    const int c = inst->tracks[t].active_clip;
+    if (c < CLIP_HID0 || t < 0 || t >= SONG_TRACKS) return 0;
+    song_t *s = (song_t *)&inst->song;      /* (the cache only: the tables are read) */
+    const uint8_t pm = inst->tracks[t].pad_mode;
+    if (!s->bkc[t].ok || s->bkc[t].gen != s->gen || s->bkc[t].clip != (uint8_t)c || s->bkc[t].pm != pm) {
+        s->bkc[t].v = (uint8_t)song_track_baked_scan(inst, t, c);
+        s->bkc[t].gen = s->gen;
+        s->bkc[t].clip = (uint8_t)c;
+        s->bkc[t].pm = pm;
+        s->bkc[t].ok = 1;
+    }
+#ifdef SEQ8_TESTING
+    if (s->bkc[t].v != song_track_baked_scan(inst, t, c)) {
+        fprintf(stderr, "SONG_GEN: song_track_baked's kept answer for track %d is stale (gen %u)\n", t, (unsigned)s->gen);
+        abort();
+    }
+#endif
+    return s->bkc[t].v;
 }
 
 /* Combine the regions over steps pa and pb (two different regions, either
