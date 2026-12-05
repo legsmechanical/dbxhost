@@ -43,6 +43,10 @@ static int fl_comb_qo(const seq8_instance_t *inst, int i, const clip_pfx_params_
 static const song_rg_t *fl_rg(const song_t *s, int i) {
     return &s->rg[s->fl.t][s->fl.i0 + i];
 }
+/* ...and its span (its song-wide region's). */
+static song_span_t fl_sp(const song_t *s, int i) {
+    return song_sp(s, s->fl.t, s->fl.i0 + i);
+}
 
 /* The slot a region's content is read from: its row; a link its Session
  * clip, read, never written. */
@@ -113,8 +117,9 @@ static uint32_t fl_sig(const seq8_instance_t *inst, int t) {
     FLH(s->fl.i0); FLH(n);
     for (int i = 0; i < n; i++) {
         const song_rg_t *r = fl_rg(s, i);
+        const song_span_t sp = fl_sp(s, i);
         const int sc = fl_src_slot(s, t, i);
-        FLH(r->start); FLH(r->len); FLH(r->off); FLH((uint32_t)r->row | (uint32_t)r->lnk << 16); FLH(sc);
+        FLH(sp.start); FLH(sp.len); FLH(r->off); FLH((uint32_t)r->row | (uint32_t)r->lnk << 16); FLH(sc);
         if (tr->pad_mode == PAD_MODE_DRUM) {
             const drum_clip_t *dc = tr->drum_clips[sc];
             FLH(ur_drum_sig(dc));
@@ -799,6 +804,7 @@ static int fl_region_setup(seq8_instance_t *inst, int i, int notes) {
     song_unroll_t *u = &s->ur;
     const seq8_track_t *tr = &inst->tracks[f->t];
     const song_rg_t *r = fl_rg(s, i);
+    const song_span_t sp = fl_sp(s, i);
     const int sc = fl_src_slot(s, f->t, i);
     /* the unit's clip for its notes; the region's own clip (a drum clip's
      * container) for its automation */
@@ -819,7 +825,7 @@ static int fl_region_setup(seq8_instance_t *inst, int i, int notes) {
     u->cyc = (uint32_t)playback_cycle_steps(u->dir, u->aud, u->L) * u->tps;
     if (!u->cyc) return 0;
     u->el0 = u->pos0 = r->off * (uint32_t)TICKS_PER_STEP;
-    u->R = r->len * (uint32_t)TICKS_PER_STEP;
+    u->R = sp.len * (uint32_t)TICKS_PER_STEP;
     u->k0 = u->kp = u->el0 / u->cyc;
     if (SONG_RG_LINKED(r)) {
         /* a link its clip carries straight on into — from the link before
@@ -840,7 +846,7 @@ static int fl_region_setup(seq8_instance_t *inst, int i, int notes) {
      * a combined copy carried on into holds them already) */
     u->Rx = 0;
     if (notes && f->i0 + i + 1 < s->rg_n[f->t] && i + 1 < f->rn && song_link_cont(inst, f->t, f->i0 + i + 1))
-        u->Rx = f->span - (r->start - f->a0) * (uint32_t)TICKS_PER_STEP;
+        u->Rx = f->span - (sp.start - f->a0) * (uint32_t)TICKS_PER_STEP;
     u->kN = (u->pos0 + u->R - 1) / u->cyc + 1;
     u->k = u->k0;
     /* the first region, carried on into from before the span, or a link
@@ -869,7 +875,7 @@ static int fl_region_setup(seq8_instance_t *inst, int i, int notes) {
             u->lenb = (uint16_t)(((uint32_t)LEN_TICK_NUM[fl_up.note_length_mode] * u->tps + LEN_TICK_DEN[fl_up.note_length_mode] / 2u)
                                  / LEN_TICK_DEN[fl_up.note_length_mode]);
     }
-    u->xo = (r->start - f->a0) * (uint32_t)TICKS_PER_STEP;
+    u->xo = (sp.start - f->a0) * (uint32_t)TICKS_PER_STEP;
     u->wi = f->wi && notes;
     if (u->wi) {
         /* its effects, as its track plays them; its rolls from the same seed
@@ -1170,7 +1176,7 @@ static int fl_lane_hist(seq8_instance_t *inst, pa_entry_t *d) {
         if (!u->lpts && !gb) return 1;
         uint16_t hv = u->lpts ? u->lval : gv;     /* (a lane of no point gives back at once) */
         if (f->hq && gb) hv = gv;                  /* a launch without the lane gave it back */
-        const uint32_t xo0 = (fl_rg(s, 0)->start - f->a0) * (uint32_t)TICKS_PER_STEP;
+        const uint32_t xo0 = (fl_sp(s, 0).start - f->a0) * (uint32_t)TICKS_PER_STEP;
         if (xo0) fl_pt(f, d, 0, hv);               /* held from the span's start */
         if (f->hq) f->pend = 0;                    /* (no lane on since: nothing more to give back) */
         else { f->pend = gb ? 1 : 2; f->pendv = gv; }
@@ -1193,7 +1199,7 @@ static int fl_lane_pass(seq8_instance_t *inst, pa_entry_t *d) {
             /* a SETTING lane before the track's first region in the span: the
              * value the clip before the span left there (or the first
              * region's own, nothing before it) */
-            const uint32_t xo = (fl_rg(s, 0)->start - f->a0) * (uint32_t)TICKS_PER_STEP;
+            const uint32_t xo = (fl_sp(s, 0).start - f->a0) * (uint32_t)TICKS_PER_STEP;
             if (xo) {
                 const int k = f->sidx[f->ti];
                 const pa_seq_def_t *sd = &pa_seq_defs[k];
@@ -1206,7 +1212,7 @@ static int fl_lane_pass(seq8_instance_t *inst, pa_entry_t *d) {
         if (!f->rin && ((f->sset >> f->ti) & 1u) && !e && fl_usrc(inst, f->ri)) {
             /* a SETTING lane, the region without a lane of its own: its own
              * setting, from its start (held up to there) */
-            const uint32_t xo = (fl_rg(s, f->ri)->start - f->a0) * (uint32_t)TICKS_PER_STEP;
+            const uint32_t xo = (fl_sp(s, f->ri).start - f->a0) * (uint32_t)TICKS_PER_STEP;
             const int k = f->sidx[f->ti];
             const int v = fl_comb_val(inst, f->ri, k);
             const pa_seq_def_t *sd = &pa_seq_defs[k];
@@ -1219,7 +1225,7 @@ static int fl_lane_pass(seq8_instance_t *inst, pa_entry_t *d) {
             continue;
         }
         if (!f->rin) {
-            const uint32_t xo = (fl_rg(s, f->ri)->start - f->a0) * (uint32_t)TICKS_PER_STEP;
+            const uint32_t xo = (fl_sp(s, f->ri).start - f->a0) * (uint32_t)TICKS_PER_STEP;
             /* this region's launch hands over: the last value held up to it */
             if (f->have && xo && (f->pend || e || ((f->sset >> f->ti) & 1u))) fl_pt(f, d, xo - 1u, f->lastv);
             if (f->pend == 1 && !e) fl_pt(f, d, xo, f->pendv);   /* launched without the lane: its give-back */
@@ -1305,7 +1311,7 @@ static int fl_at_hist(seq8_instance_t *inst, at_auto_t *da) {
         const at_auto_t *sa = at_r(tr, fl_src_slot(s, f->t, f->hp));
         if (!(f->drum ? ur_at_walk_drum(u, sa, l, NULL) : ur_at_walk(u, NULL, sa, l, NULL))) return 0;
         f->hph = 2;
-        const uint32_t xo0 = (fl_rg(s, 0)->start - f->a0) * (uint32_t)TICKS_PER_STEP;
+        const uint32_t xo0 = (fl_sp(s, 0).start - f->a0) * (uint32_t)TICKS_PER_STEP;
         /* held from the span's start: over a stretch before the track's
          * first region in it, or into that region when it is the same clip
          * launched again (no release: at_auto_release) */
@@ -1327,7 +1333,7 @@ static int fl_at_pass(seq8_instance_t *inst, at_auto_t *da) {
         const int l = fl_at_lane(inst, f->ri, pitch);
         const at_auto_t *sa = at_r(tr, fl_src_slot(s, f->t, f->ri));
         if (!f->rin) {
-            const uint32_t xo = (fl_rg(s, f->ri)->start - f->a0) * (uint32_t)TICKS_PER_STEP;
+            const uint32_t xo = (fl_sp(s, f->ri).start - f->a0) * (uint32_t)TICKS_PER_STEP;
             /* each launch sends what was sent back to 0 (at_auto_release):
              * the last value held up to it */
             /* pressure is sent back to 0 only when the launch changes the
@@ -1377,7 +1383,7 @@ static void fl_lanes_begin(seq8_instance_t *inst) {
      * lane of the track's last region before the span held its value over
      * that stretch, so the joined lane holds it too (fl_lane_hist), and gives
      * it back where the first region launches without it */
-    if (fl_rg(s, 0)->start > f->a0) {
+    if (fl_sp(s, 0).start > f->a0) {
         const int p = fl_prev_launch(inst);
         const int sc = p ? fl_src_slot(s, f->t, p) : -1;
         for (int k = 0; p && k < PA_MAX_ENTRIES; k++) {
@@ -1395,7 +1401,7 @@ static void fl_lanes_begin(seq8_instance_t *inst) {
         /* the track's first region starting after the span does: up to it,
          * live, the clip that played before the span still set the effects
          * (what it left ringing went through them) — that region's too */
-        const int pv = fl_rg(s, 0)->start > f->a0 ? fl_prev_launch(inst) : 0;
+        const int pv = fl_sp(s, 0).start > f->a0 ? fl_prev_launch(inst) : 0;
         f->spv = (int8_t)pv;
         for (int k = FL_SET_FIRST; k <= FL_SET_LAST; k++) {
             int seen = 0, v0 = 0, differs = 0;
@@ -1462,7 +1468,7 @@ static void fl_pick_tps(seq8_instance_t *inst) {
             const clip_t *c = fl_usrc(inst, i);
             if (!c) continue;
             const uint32_t tc = c->ticks_per_step ? c->ticks_per_step : TICKS_PER_STEP;
-            const uint32_t xo = (r->start - f->a0) * (uint32_t)TICKS_PER_STEP, el = r->off * (uint32_t)TICKS_PER_STEP;
+            const uint32_t xo = (fl_sp(s, i).start - f->a0) * (uint32_t)TICKS_PER_STEP, el = r->off * (uint32_t)TICKS_PER_STEP;
             ok = tc % T == 0 && (xo + T * 64u - el % (T * 64u)) % T == 0;
         }
         if (ok) { f->tps_out = (uint16_t)T; break; }
@@ -1707,10 +1713,10 @@ static int song_flatten_run(seq8_instance_t *inst, const song_job_t *j) {
              * is not what the Combine was asked for */
             int i0 = -1, n = 0;
             for (int i = 0; i < s->rg_n[f->t]; i++) {
-                const song_rg_t *r = &s->rg[f->t][i];
-                const uint32_t e = r->start + r->len;
-                if (e <= f->ca || r->start >= f->cb) continue;
-                if (r->start < f->ca || e > f->cb) { fl_abandon(inst, SONG_JOB_MOVED); return 1; }
+                const song_span_t sp = song_sp(s, f->t, i);
+                const uint32_t e = sp.start + sp.len;
+                if (e <= f->ca || sp.start >= f->cb) continue;
+                if (sp.start < f->ca || e > f->cb) { fl_abandon(inst, SONG_JOB_MOVED); return 1; }
                 if (i0 < 0) i0 = i;
                 n++;
             }
@@ -1969,7 +1975,7 @@ static int song_flatten_run(seq8_instance_t *inst, const song_job_t *j) {
                 if (!dup && f->an < AT_MAX_LANES) f->apitch[f->an++] = a->pitch[l];
             }
         }
-        if (fl_rg(s, 0)->start > f->a0) {   /* (as the cc lanes: the region before's, held) */
+        if (fl_sp(s, 0).start > f->a0) {   /* (as the cc lanes: the region before's, held) */
             const int p = fl_prev_launch(inst);
             const at_auto_t *a = p ? at_r(tr, fl_src_slot(s, f->t, p)) : NULL;
             for (int l = 0; a && l < AT_MAX_LANES; l++) {

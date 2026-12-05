@@ -35,7 +35,7 @@ static void steps_of(int t, int c, char *out, int n) {
     hx_get_param(H, k, out, n);
 }
 static int row_of(int t, uint32_t start) {
-    for (int i = 0; i < S->rg_n[t]; i++) if (S->rg[t][i].start == start) return S->rg[t][i].row;
+    for (int i = 0; i < S->rg_n[t]; i++) if (song_st(S, t, i) == start) return S->rg[t][i].row;
     return -1;
 }
 

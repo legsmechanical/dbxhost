@@ -33,11 +33,11 @@ static void link1(int start, int t, int c) {
     wait_jobs();
 }
 static int row_of(int t, uint32_t start) {
-    for (int i = 0; i < S->rg_n[t]; i++) if (S->rg[t][i].start == start) return S->rg[t][i].row;
+    for (int i = 0; i < S->rg_n[t]; i++) if (song_st(S, t, i) == start) return S->rg[t][i].row;
     return -1;
 }
 static int src_of(int t, uint32_t start) {
-    for (int i = 0; i < S->rg_n[t]; i++) if (S->rg[t][i].start == start) return S->rg[t][i].lnk - 1;
+    for (int i = 0; i < S->rg_n[t]; i++) if (song_st(S, t, i) == start) return S->rg[t][i].lnk - 1;
     return -1;
 }
 static int has_pitch(int t, int c, int pitch) {

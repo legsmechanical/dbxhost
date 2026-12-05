@@ -142,10 +142,15 @@ static void own_all_rows(seq8_instance_t *inst) {
         for (int i = 0; i < SONG_ROWS; i++) {
             song_rg_t *r = &inst->song.rg[t][i];   /* internal: fixture — every hidden row owned, which no edit path builds */
             memset(r, 0, sizeof *r);
-            r->start = (uint32_t)i * 16u; r->len = 16; r->row = (uint8_t)i;
+            r->row = (uint8_t)i; r->id = (uint8_t)(i + 1);   /* (its span: its region's) */
         }
         inst->song.rg_n[t] = SONG_ROWS;   /* internal: fixture — every hidden row owned, which no edit path builds */
     }
+    for (int i = 0; i < SONG_ROWS; i++)   /* internal: fixture — their song-wide regions */
+        inst->song.sr[i] = (song_sr_t){ .start = (uint32_t)i * 16u, .len = 16, .id = (uint8_t)(i + 1), .flags = SONG_SR_UNIQUE,
+                                        .tracks = (uint8_t)((1u << NUM_TRACKS) - 1u) };
+    inst->song.sr_n = SONG_ROWS;   /* internal: fixture — their song-wide regions */
+    song_sri_build(&inst->song);   /* internal: fixture — the store's region index, as the store keeps it */
     for (int i = 0; i < SONG_ROWS; i++) hid_row_ensure(inst, i);   /* as a placement does */
 }
 
@@ -198,8 +203,12 @@ int main(void) {
 
         hid_row_ensure(inst, 0); hid_row_ensure(inst, 1);   /* as a placement does */
         inst->song.rg_n[1] = 2;   /* internal: fixture — a song poked in directly, the serializer is what is tested */
-        inst->song.rg[1][0] = (song_rg_t){ .start = 0, .len = 32, .row = 0 };   /* internal: fixture — a song poked in directly, the serializer is what is tested */
-        inst->song.rg[1][1] = (song_rg_t){ .start = 32, .len = 64, .off = 4, .row = 1 };   /* internal: fixture — a song poked in directly, the serializer is what is tested */
+        inst->song.rg[1][0] = (song_rg_t){ .row = 0, .id = 1 };   /* internal: fixture — a song poked in directly, the serializer is what is tested */
+        inst->song.rg[1][1] = (song_rg_t){ .off = 4, .row = 1, .id = 2 };   /* internal: fixture — a song poked in directly, the serializer is what is tested */
+        inst->song.sr[0] = (song_sr_t){ .start = 0, .len = 32, .id = 1, .flags = SONG_SR_UNIQUE, .tracks = 1u << 1 };   /* internal: fixture — their song-wide regions */
+        inst->song.sr[1] = (song_sr_t){ .start = 32, .len = 64, .id = 2, .flags = SONG_SR_UNIQUE, .tracks = 1u << 1 };   /* internal: fixture — their song-wide regions */
+        inst->song.sr_n = 2;   /* internal: fixture — their song-wide regions */
+        song_sri_build(&inst->song);   /* internal: fixture — the store's region index, as the store keeps it */
         inst->state_dirty = 1;
         n = fetch(h);
         r = ref_serialize(inst);

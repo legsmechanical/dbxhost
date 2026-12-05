@@ -110,8 +110,8 @@ int main(void) {
       HX_ASSERT(S->sr_n == 2 && S->rg_n[1] == 2, m); }
     for (int i = 0; i < S->rg_n[1]; i++) {
         const song_rg_t *r = &S->rg[1][i];
-        const int k = song_sr_at(S, r->start);
-        HX_ASSERT(r->id && k >= 0 && S->sr[k].id == r->id && S->sr[k].start == r->start && S->sr[k].len == r->len,
+        const int k = song_sr_at(S, song_st(S, 1, i));
+        HX_ASSERT(r->id && k >= 0 && S->sr[k].id == r->id && S->sr[k].start == song_st(S, 1, i) && S->sr[k].len == song_ln(S, 1, i),
                   "a piece left without its song-wide region");
     }
     hx_set_param(H, "song_clear", "");
@@ -128,7 +128,7 @@ int main(void) {
     wait_jobs();
     { char m[96]; snprintf(m, sizeof m, "a unique region's tail cleared: sr_n %d, entries %d", S->sr_n, S->rg_n[1]);
       HX_ASSERT(S->sr_n == 1 && S->sr[0].start == 0 && S->sr[0].len == 16 && (S->sr[0].flags & SONG_SR_UNIQUE)
-                && S->rg_n[1] == 1 && S->rg[1][0].id == S->sr[0].id && S->rg[1][0].len == 16, m); }
+                && S->rg_n[1] == 1 && S->rg[1][0].id == S->sr[0].id && song_ln(S, 1, 0) == 16, m); }
 
     /* a unique region's middle (its tail a copy of its own: the unique edit's clear) */
     hx_set_param(H, "song_clear", "");
@@ -147,8 +147,8 @@ int main(void) {
       HX_ASSERT(S->sr_n == 2 && S->rg_n[1] == 2, m); }
     for (int i = 0; i < S->rg_n[1]; i++) {
         const song_rg_t *r = &S->rg[1][i];
-        const int k = song_sr_at(S, r->start);
-        HX_ASSERT(r->id && k >= 0 && S->sr[k].id == r->id && S->sr[k].start == r->start && S->sr[k].len == r->len
+        const int k = song_sr_at(S, song_st(S, 1, i));
+        HX_ASSERT(r->id && k >= 0 && S->sr[k].id == r->id && S->sr[k].start == song_st(S, 1, i) && S->sr[k].len == song_ln(S, 1, i)
                   && (S->sr[k].flags & SONG_SR_UNIQUE) && !SONG_RG_LINKED(r), "a unique piece left without its song-wide region");
     }
 
@@ -174,12 +174,12 @@ int main(void) {
     for (int t = 1; t <= 2; t++)
         for (int i = 0; i < S->rg_n[t]; i++) {
             const song_rg_t *r = &S->rg[t][i];
-            const int k = song_sr_at(S, r->start);
+            const int k = song_sr_at(S, song_st(S, t, i));
             char m[96];
-            snprintf(m, sizeof m, "track %d's piece at %u left without its song-wide region (sr_n %d)", t, (unsigned)r->start, S->sr_n);
-            HX_ASSERT(r->id && k >= 0 && S->sr[k].id == r->id && S->sr[k].start == r->start && S->sr[k].len == r->len, m);
+            snprintf(m, sizeof m, "track %d's piece at %u left without its song-wide region (sr_n %d)", t, (unsigned)song_st(S, t, i), S->sr_n);
+            HX_ASSERT(r->id && k >= 0 && S->sr[k].id == r->id && S->sr[k].start == song_st(S, t, i) && S->sr[k].len == song_ln(S, t, i), m);
         }
-    HX_ASSERT(S->rg_n[2] == 1 && S->rg[2][0].start == 40 && S->rg[2][0].len == 24, "the linked region's tail");
+    HX_ASSERT(S->rg_n[2] == 1 && song_st(S, 2, 0) == 40 && song_ln(S, 2, 0) == 24, "the linked region's tail");
 
     hx_destroy(H);
     printf("PASS: the song loop and the transport, played\n");

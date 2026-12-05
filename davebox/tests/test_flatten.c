@@ -46,7 +46,7 @@ static uint64_t held(const seq8_instance_t *I) {
 }
 /* a combined copy's baked mark (song_rg_t.bk), -1 no entry */
 static int ent_bk(const seq8_instance_t *I, int t, uint32_t start) {
-    for (int i = 0; i < I->song.rg_n[t]; i++) if (I->song.rg[t][i].start == start) return I->song.rg[t][i].bk;   /* internal: bk (a combined copy baked) has no read-back */
+    for (int i = 0; i < I->song.rg_n[t]; i++) if (song_st(&I->song, t, i) == start) return I->song.rg[t][i].bk;   /* internal: bk (a combined copy baked) has no read-back */
     return -1;
 }
 /* track t's copy at step start: its clip (in its hidden row), or NULL */

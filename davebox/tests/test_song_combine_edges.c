@@ -66,7 +66,7 @@ static int ent(hx_t *h, int t, uint32_t start, song_rb_entry_t *e) {
 /* the same entry's combined-edge fields (cin cq ca cb cout ce c0 cat), which
  * no read-back carries */
 static const song_rg_t *cent(seq8_instance_t *I, int t, uint32_t start) {
-    for (int i = 0; i < I->song.rg_n[t]; i++) if (I->song.rg[t][i].start == start) return &I->song.rg[t][i];   /* internal: the combined-edge fields have no read-back */
+    for (int i = 0; i < I->song.rg_n[t]; i++) if (song_st(&I->song, t, i) == start) return &I->song.rg[t][i];   /* internal: the combined-edge fields have no read-back */
     return NULL;
 }
 /* play() as unroll_fuzz.h's, counting the Program changes that go out */

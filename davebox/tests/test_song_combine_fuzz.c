@@ -481,7 +481,7 @@ static int fuzz(int s0, int s1, int verbose) {
                 }
                 for (int x = 0; x < I->song.rg_n[t]; x++) {   /* internal: FUZZDUMP, a debug dump of the entries' every field */
                     const song_rg_t *r = &I->song.rg[t][x];   /* internal: (FUZZDUMP) */
-                    printf("   t%d rg %u+%u lnk%d row%d off%u cin%d cout%d bk%d", t, r->start, r->len, r->lnk, r->row, r->off, r->cin, r->cout, r->bk);
+                    printf("   t%d rg %u+%u lnk%d row%d off%u cin%d cout%d bk%d", t, song_st(&I->song, t, x), song_ln(&I->song, t, x), r->lnk, r->row, r->off, r->cin, r->cout, r->bk);
                     if (!SONG_RG_LINKED(r)) {
                         const clip_t *cl = &I->tracks[t].clips[CLIP_HID0 + r->row];
                         printf(" tps%u L%u q%d len%d g%d:", cl->ticks_per_step, cl->length, cl->pfx_params.quantize, cl->pfx_params.note_length_mode, cl->pfx_params.gate_time);
@@ -634,7 +634,7 @@ static int fuzz(int s0, int s1, int verbose) {
                 }
                 for (int x = 0; x < I->song.rg_n[t]; x++) {   /* internal: FUZZDBG, a debug dump of the entries' every field */
                     const song_rg_t *r = &I->song.rg[t][x];   /* internal: (FUZZDBG) */
-                    printf("   t%d rg %u+%u off%u row%d lnk%d cin%d cout%d cat%d\n", t, r->start, r->len, r->off, r->row, r->lnk, r->cin, r->cout, r->cat);
+                    printf("   t%d rg %u+%u off%u row%d lnk%d cin%d cout%d cat%d\n", t, song_st(&I->song, t, x), song_ln(&I->song, t, x), r->off, r->row, r->lnk, r->cin, r->cout, r->cat);
                     if (!SONG_RG_LINKED(r)) {
                         const clip_t *cl = &I->tracks[t].clips[CLIP_HID0 + r->row];
                         printf("     copy L%u tps%u:", cl->length, cl->ticks_per_step);

@@ -82,8 +82,14 @@ static void one_edit(hx_t *h) {
         if (inst->song.rg_n[0] < 8) {   /* internal: the race under test — the song grows under the save worker */
             const int n = inst->song.rg_n[0];   /* internal: the race under test — the song grows under the save worker */
             song_rg_t *r = &inst->song.rg[0][n];   /* internal: the race under test — the song grows under the save worker */
+            song_sr_t *w = &inst->song.sr[n];   /* internal: the race under test — its song-wide region, which holds the span */
+            memset(w, 0, sizeof *w);
+            w->start = (uint32_t)n * 128u; w->len = (uint32_t)(16 * (1 + rnd(8))); w->id = (uint8_t)(n + 1);
+            w->flags = SONG_SR_UNIQUE; w->tracks = 1u;
+            __atomic_store_n(&inst->song.sri[n + 1], (uint8_t)(n + 1), __ATOMIC_RELEASE);   /* internal: the store's region index */
+            __atomic_store_n(&inst->song.sr_n, (uint8_t)(n + 1), __ATOMIC_RELEASE);   /* internal: the race under test */
             memset(r, 0, sizeof *r);
-            r->start = (uint32_t)n * 128u; r->len = (uint32_t)(16 * (1 + rnd(8))); r->row = (uint8_t)n;
+            r->row = (uint8_t)n; r->id = (uint8_t)(n + 1);
             (void)rnd(2);                        /* (the retired loop flag's draw: kept so the sequence does not move) */
             hid_row_ensure(inst, n);             /* as a placement does */
             __atomic_store_n(&inst->song.rg_n[0], (uint8_t)(n + 1), __ATOMIC_RELEASE);   /* internal: the race under test — the song grows under the save worker */

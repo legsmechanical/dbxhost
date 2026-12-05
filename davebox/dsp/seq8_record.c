@@ -355,7 +355,7 @@ static void rec_begin(seq8_instance_t *inst) {
     rec.tend = 0;
     {   /* another region of the track right at the span's end (it brings its own effects) */
         const int nx = f->i0 + f->rn;
-        rec.nx = nx < s->rg_n[t] && s->rg[t][nx].start == f->cb ? nx : -1;
+        rec.nx = nx < s->rg_n[t] && song_st(s, t, nx) == f->cb ? nx : -1;
         rec.tail_arp = rec.nx < 0;
     }
     rec.on = 0; rec.oi = 0;
@@ -494,8 +494,8 @@ static int rec_run(seq8_instance_t *inst, int budget) {
             const uint32_t pos = (rec.base + x + (uint32_t)TICKS_PER_STEP - 1u) / (uint32_t)TICKS_PER_STEP;
             uint32_t n = rec.limit;
             for (int i = 0; i < s->rg_n[t]; i++)
-                if (s->rg[t][i].start >= pos) {
-                    const uint32_t xs = s->rg[t][i].start * (uint32_t)TICKS_PER_STEP - rec.base;
+                if (song_st(s, t, i) >= pos) {
+                    const uint32_t xs = song_st(s, t, i) * (uint32_t)TICKS_PER_STEP - rec.base;
                     if (xs < n) n = xs;
                     break;
                 }

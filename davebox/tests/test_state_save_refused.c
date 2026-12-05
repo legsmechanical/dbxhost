@@ -60,10 +60,15 @@ static void fill_notes(hx_t *h, int nclips, uint32_t tick_base) {
             for (int i = 0; i < SONG_ROWS; i++) {
                 song_rg_t *r = &inst->song.rg[t][i];   /* internal: fixture — every hidden row owned, which no edit path builds */
                 memset(r, 0, sizeof *r);
-                r->start = (uint32_t)i * 16u; r->len = 16; r->row = (uint8_t)i;
+                r->row = (uint8_t)i; r->id = (uint8_t)(i + 1);   /* (its span: its region's) */
             }
             inst->song.rg_n[t] = SONG_ROWS;   /* internal: fixture — every hidden row owned, which no edit path builds */
         }
+        for (int i = 0; i < SONG_ROWS; i++)   /* internal: fixture — their song-wide regions */
+            inst->song.sr[i] = (song_sr_t){ .start = (uint32_t)i * 16u, .len = 16, .id = (uint8_t)(i + 1), .flags = SONG_SR_UNIQUE,
+                                            .tracks = (uint8_t)((1u << NUM_TRACKS) - 1u) };
+        inst->song.sr_n = SONG_ROWS;   /* internal: fixture — their song-wide regions */
+        song_sri_build(&inst->song);   /* internal: fixture — the store's region index, as the store keeps it */
         for (int i = 0; i < SONG_ROWS; i++) hid_row_ensure(inst, i);   /* as a placement does */
     }
     for (int t = 0; t < NUM_TRACKS && k < nclips; t++)

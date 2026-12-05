@@ -36,8 +36,8 @@
  * Both encodings keep 0 meaning "none", so a zeroed one is a copy of no
  * song-wide region (never one in the store). */
 typedef struct {
-    uint32_t start;                /* step the region starts on */
-    uint32_t len;                  /* steps it lasts, >= 1 */
+    /* (its start and length are its song-wide region's: song_sp reads them
+     * through `id`, and an entry never holds a copy of its own) */
     uint32_t off;                  /* steps into its content it starts at */
     uint8_t  row;                  /* a copy's hidden row, 0..SONG_ROWS-1; SONG_RG_NONE for a link */
     uint8_t  lnk;                  /* a link: Session slot + 1; 0: a copy (hidden row) */
@@ -60,6 +60,20 @@ typedef struct {
 
 #define SONG_RG_LINKED(r)   ((r)->lnk != 0)
 #define SONG_RG_SLOT(r)     ((int)(r)->lnk - 1)
+
+/* A span of steps: where an entry plays (its region's, song_sp). */
+typedef struct {
+    uint32_t start;                /* step it starts on */
+    uint32_t len;                  /* steps it lasts, >= 1 */
+} song_span_t;
+
+/* An entry PLACED: its span and the entry. What an edit builds an entry as,
+ * and what a view of one is (song_view, song_pl); the store keeps the two
+ * apart (song_rg_put). */
+typedef struct {
+    uint32_t  start, len;
+    song_rg_t r;
+} song_pl_t;
 
 /* A SONG-WIDE region (the simplified song model): a span of the timeline that
  * covers every track, holding at most one region per track. The song-wide
@@ -318,6 +332,17 @@ typedef struct {
     uint32_t       rev;                           /* bumped by every change the UI mirrors */
     uint32_t       gen;                           /* moved by every write of rg / rg_n / sr / sr_n (the store,
                                                    * seq8_song.c): unmoved, the tables are unchanged */
+    /* derived, kept by the store (never written anywhere else): each region
+     * id's index in sr + 1 (0: no region), what an entry reads its span
+     * through */
+    uint8_t        sri[256];
+    /* the store's, inside one edit only: entries whose span is held apart
+     * from their region's (bit i of dt_m[t], the span in dt[t][i]) while an
+     * edit has moved one and not yet the other. Every reconcile (song_changed)
+     * ends it: an entry its region does not match goes, as ever. Empty at
+     * rest, so playback reads every span from the regions. */
+    uint64_t       dt_m[SONG_TRACKS];
+    song_span_t    dt[SONG_TRACKS][SONG_ROWS];
 #ifdef SEQ8_TESTING
     uint32_t       tv_gen, tv_hash;               /* song_gen_verify's last look: gen, and every field hashed */
     uint8_t        tv_ok;
@@ -402,7 +427,7 @@ typedef struct {
      * region each recording track was on when its take was seen first (bit t
      * of rec_have; rec_none: on no region), runtime only */
     uint8_t        rec_have, rec_none;
-    song_rg_t      rec_rg[SONG_TRACKS];
+    song_pl_t      rec_rg[SONG_TRACKS];
     /* saved ("sgp"): each track's hidden rows a COMPOSITE names as a part (an
      * Audio track's combined region, au_clip_t npart) — in use as any
      * region's row is, kept while any composite of the track names them
