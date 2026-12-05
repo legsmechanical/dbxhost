@@ -354,6 +354,9 @@ typedef struct {
 #ifdef SEQ8_TESTING
     uint32_t       tv_gen, tv_hash;               /* song_gen_verify's last look: gen, and every field hashed */
     uint8_t        tv_ok;
+    uint32_t       t_launched[SONG_TRACKS];       /* song_track_launched: calls per track, */
+    uint32_t       t_launch_how[SONG_TRACKS];     /* ...the last one's kind (track_launch_at's elapsed) */
+    uint8_t        t_launch_clip[SONG_TRACKS];    /* ...and its clip */
 #endif
     /* runtime playback: never saved, all zero with no song running */
     uint8_t        run;                           /* SONG_OFF / SONG_RUNNING */

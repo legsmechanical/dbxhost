@@ -69,6 +69,7 @@ static int  song_count_in_done(seq8_instance_t *inst);
 static int  song_count_in_ok(seq8_instance_t *inst, int t);
 static void song_off(seq8_instance_t *inst);
 static void song_transport_stopped(seq8_instance_t *inst, int panic);
+static void song_track_launched(seq8_instance_t *inst, int t, int clip, uint32_t how);   /* every launch's end (track_launch_at) */
 static void song_job_step(seq8_instance_t *inst);                /* a bounded share of the jobs, each block */
 
 /* ---- what a track plays, asked per note / per step ---- */

@@ -629,6 +629,20 @@ static void song_transport_stopped(seq8_instance_t *inst, int panic) {
     s->rec = 0;
 }
 
+/* A launch landed on track t: the end of track_launch_at, every kind (a
+ * hand's at its quantized boundary, Now, a page stop's queued clip, a song
+ * section's; `how` is the body's elapsed). The one place what must follow
+ * any launch goes. Nothing does yet; the tests count the calls. Either
+ * thread (Now is the SPI thread's, the rest render's): no I/O, no log. */
+static void song_track_launched(seq8_instance_t *inst, int t, int clip, uint32_t how) {
+#ifdef SEQ8_TESTING
+    song_t *s = &inst->song;
+    if (t >= 0 && t < SONG_TRACKS) { s->t_launched[t]++; s->t_launch_how[t] = how; s->t_launch_clip[t] = (uint8_t)clip; }
+#else
+    (void)inst; (void)t; (void)clip; (void)how;
+#endif
+}
+
 /* The end of the song stops the transport. Following Move's clock the stop has
  * to travel through Move, so the tracks go quiet now and the transport edge
  * arrives when Move answers. */

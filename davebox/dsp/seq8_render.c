@@ -365,6 +365,7 @@ static void track_launch_at(seq8_instance_t *inst, int t, int clip, uint32_t ela
         tr->recording    = 1;
         tr->record_armed = 0;
     }
+    song_track_launched(inst, t, clip, elapsed);   /* (every kind lands here) */
 }
 
 /* Clock-follow housekeeping run once per block from render_block: advance the
