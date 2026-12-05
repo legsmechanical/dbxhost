@@ -4470,7 +4470,7 @@ static uint32_t pa_read_seq(const seq8_instance_t *inst);
 static uint32_t pa_read_seq_after(const seq8_instance_t *inst);
 static void pa_parse(seq8_instance_t *inst, const char *buf, size_t blen);
 static void pa_reset_all(seq8_instance_t *inst);
-/* The song is a section of the state file too (seq8_song.c). */
+/* The song is a section of the state file too (seq8_song_io.c). */
 static void song_serialize(const seq8_instance_t *inst, FILE *fp);
 static void song_parse(seq8_instance_t *inst, const char *buf);
 static void song_pa_parse(seq8_instance_t *inst, const char *buf);

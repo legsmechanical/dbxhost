@@ -1,6 +1,6 @@
 /* seq8_song.h — the Song mode store's types. A header for the same reason as
  * seq8_param_auto.h: the instance struct embeds the store, while the functions
- * (seq8_song.c) need the instance type.
+ * (seq8_song.c and its parts, seq8_song_<job>.c) need the instance type.
  *
  * THE MODEL (v2): a song is one timeline per track, made of REGIONS — Live's
  * Arrangement. A region is a clip the song owns (a hidden row of its track),
@@ -30,7 +30,7 @@
  * Session clip carried straight on across the span's edge before it was
  * combined (song_edge_cont): the copy goes on from that clip, and that clip
  * from the copy, with no launch between them, as they did. All zero on any
- * other entry. Their logic is one section of seq8_song.c ("combined
+ * other entry. Their logic is one file, seq8_song_edges.c ("combined
  * copies' edges"). */
 typedef struct {
     uint8_t  cin;                  /* the Session slot + 1 played into its start; 0 none */
@@ -255,7 +255,7 @@ typedef struct {
     uint8_t  sidx[FL_TARGETS];
 } song_flat_t;
 
-/* A unique edit (seq8_song.c, "unique regions"): Make unique, Split, a
+/* A unique edit (seq8_song_unique.c, "unique regions"): Make unique, Split, a
  * paste that copies a unique region, a clip assigned into a unique region.
  * Its copies are built first, one job per track, into rows held for it, while
  * the song plays on as it was; then one job applies the whole edit at once
@@ -337,7 +337,7 @@ typedef struct {
     /* runtime */
     uint32_t       rev;                           /* bumped by every change the UI mirrors */
     uint32_t       gen;                           /* moved by every write of rg / rg_n / sr / sr_n (the store,
-                                                   * seq8_song.c): unmoved, the tables are unchanged */
+                                                   * seq8_song_store.c): unmoved, the tables are unchanged */
     /* derived, kept by the store (never written anywhere else): each region
      * id's index in sr + 1 (0: no region), what an entry reads its span
      * through; and each track's first entry with each id, its index + 1

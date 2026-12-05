@@ -149,7 +149,7 @@ static uint32_t rs_ticks_to_frames(const seq8_instance_t *inst, uint32_t ticks) 
                        + inst->tick_delta / 2) / inst->tick_delta);
 }
 
-static void song_take_end(seq8_instance_t *inst);   /* seq8_song.c */
+static void song_take_end(seq8_instance_t *inst);   /* seq8_song_take.c */
 
 /* Transport stop (any path), at its START: a pending or running take is
  * cancelled. */
@@ -384,7 +384,7 @@ static int rs_offline_try(seq8_instance_t *inst, int bars, int tail, int src, in
 
 static void resample_clip_launch(seq8_instance_t *inst, const char *val, int offline_ok);
 static void export_take_launch(seq8_instance_t *inst, const char *val, int offline_ok);
-static void song_take_launch(seq8_instance_t *inst, const char *val, int offline_ok);   /* seq8_song.c */
+static void song_take_launch(seq8_instance_t *inst, const char *val, int offline_ok);   /* seq8_song_take.c */
 
 /* render_block: the host's take, as this take's progress and outcome. */
 static void rs_offline_poll(seq8_instance_t *inst) {
