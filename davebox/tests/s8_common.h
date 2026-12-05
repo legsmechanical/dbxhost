@@ -20,7 +20,7 @@ static void s8_own_rows(hx_t *h, int n) {
         for (int i = 0; i < n; i++) {
             song_rg_t *r = &inst->song.rg[t][i];
             memset(r, 0, sizeof *r);
-            r->start = (uint32_t)i * 16u; r->len = 16; r->row = (uint8_t)i; r->loop = 1; r->id = (uint8_t)(i + 1);
+            r->start = (uint32_t)i * 16u; r->len = 16; r->row = (uint8_t)i; r->id = (uint8_t)(i + 1);
             inst->song.rg_n[t] = (uint8_t)(i + 1);
             hid_row_ensure(inst, i);
         }

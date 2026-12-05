@@ -6,7 +6,7 @@
  * I/O, no logging.
  *
  * Each region is walked with the unroll engine (song_t.ur): its notes as they
- * play — passes, Iter, direction, offset, a play-once region's end — written
+ * play — passes, Iter, direction, offset — written
  * at the region's place in the one clip (ur.xo), built in the rows the
  * Combine holds and left there for its swap (song_comb_apply). An edit to the
  * track's regions or their clips meanwhile starts it again. Only with the
@@ -114,7 +114,7 @@ static uint32_t fl_sig(const seq8_instance_t *inst, int t) {
     for (int i = 0; i < n; i++) {
         const song_rg_t *r = fl_rg(s, i);
         const int sc = fl_src_slot(s, t, i);
-        FLH(r->start); FLH(r->len); FLH(r->off); FLH((uint32_t)r->row | (uint32_t)r->loop << 8 | (uint32_t)r->lnk << 16); FLH(sc);
+        FLH(r->start); FLH(r->len); FLH(r->off); FLH((uint32_t)r->row | (uint32_t)r->lnk << 16); FLH(sc);
         if (tr->pad_mode == PAD_MODE_DRUM) {
             const drum_clip_t *dc = tr->drum_clips[sc];
             FLH(ur_drum_sig(dc));
@@ -272,7 +272,7 @@ static int fl_wi_note(song_unroll_t *u, const clip_t *src, clip_t *dst, int64_t 
     return made;
 }
 
-static int fl_launches(const seq8_instance_t *inst, int i);
+static int fl_prev_launch(const seq8_instance_t *inst);
 static int fl_region_setup(seq8_instance_t *inst, int i, int notes);
 /* the recorder (seq8_record.c) */
 #ifndef REC_BUDGET
@@ -593,7 +593,7 @@ static void fl_echoes(seq8_instance_t *inst, song_flat_t *f, clip_t *d, const cl
 static int fl_walk_begin(seq8_instance_t *inst, const clip_t *T) {
     song_t *s = &inst->song;
     song_flat_t *f = &s->fl;
-    if (!fl_launches(inst, f->ri) || !fl_usrc(inst, f->ri) || !fl_region_setup(inst, f->ri, 0)) return 0;
+    if (!fl_usrc(inst, f->ri) || !fl_region_setup(inst, f->ri, 0)) return 0;
     const uint32_t xo = s->ur.xo;
     f->rend = xo + s->ur.R;
     fl_upfx(inst, f->ri, &fl_up);
@@ -791,8 +791,8 @@ static void fl_abandon(seq8_instance_t *inst, int err) {
 }
 
 /* Region i of the track walked with the Unroll engine: what it plays, from
- * its offset, for as long as it plays (its length; a play-once region to its
- * content's end), landing at its place in the one clip. 0 = it plays nothing. */
+ * its offset, for its length, landing at its place in the one clip. 0 = it
+ * plays nothing. */
 static int fl_region_setup(seq8_instance_t *inst, int i, int notes) {
     song_t *s = &inst->song;
     song_flat_t *f = &s->fl;
@@ -819,15 +819,7 @@ static int fl_region_setup(seq8_instance_t *inst, int i, int notes) {
     u->cyc = (uint32_t)playback_cycle_steps(u->dir, u->aud, u->L) * u->tps;
     if (!u->cyc) return 0;
     u->el0 = u->pos0 = r->off * (uint32_t)TICKS_PER_STEP;
-    u->rloop = r->loop;
-    if (r->loop) {
-        u->R = r->len * (uint32_t)TICKS_PER_STEP;
-    } else {
-        const uint32_t content = song_content_ticks(tr, sc);
-        if (u->el0 >= content) return 0;
-        u->R = content - u->el0;
-        if (u->R > r->len * (uint32_t)TICKS_PER_STEP) u->R = r->len * (uint32_t)TICKS_PER_STEP;
-    }
+    u->R = r->len * (uint32_t)TICKS_PER_STEP;
     u->k0 = u->kp = u->el0 / u->cyc;
     if (SONG_RG_LINKED(r)) {
         /* a link its clip carries straight on into — from the link before
@@ -1054,8 +1046,7 @@ static int fl_agree(const seq8_instance_t *inst, int t, int16_t pb[3]) {
     for (int i = 0; i < s->fl.rn; i++) {
         const clip_t *c = &tr->clips[fl_src_slot(s, t, i)];
         const int16_t v[3] = { c->program, c->bank_msb, c->bank_lsb };
-        const int launches = fl_launches(inst, i);
-        for (int k = 0; k < 3 && launches; k++) {   /* (a region that never launches sends nothing) */
+        for (int k = 0; k < 3; k++) {
             /* unset sends nothing (the one before stays): fine after a set
              * one; but a region that played with none before one that sets
              * it would take it, sent at the one region's start */
@@ -1074,15 +1065,6 @@ static int fl_agree(const seq8_instance_t *inst, int t, int16_t pb[3]) {
 }
 
 /* ---- lanes -------------------------------------------------------------- */
-
-/* Does region i launch its clip at all? A play-once region whose offset is
- * past its content's end plays nothing (song_place_track): no launch, so
- * nothing is handed over at its start. */
-static int fl_launches(const seq8_instance_t *inst, int i) {
-    const song_t *s = &inst->song;
-    const song_rg_t *r = fl_rg(s, i);
-    return r->loop || r->off * (uint32_t)TICKS_PER_STEP < song_content_ticks(&inst->tracks[s->fl.t], fl_src_slot(s, s->fl.t, i));
-}
 
 /* The value lane e gives back when the clip it is on is left for one without
  * it (pa_release_scan): 1 = there is one. */
@@ -1160,12 +1142,11 @@ static int fl_lane_hist(seq8_instance_t *inst, pa_entry_t *d) {
     const uint16_t tgt = f->tgt[f->ti];
     if (f->hph == 0) {
         f->hph = 2;
-        int p = 0, q = 0;
-        for (int i = -1; f->i0 + i >= 0 && !p; i--) if (fl_launches(inst, i)) p = i;
+        int p = fl_prev_launch(inst), q = 0;
         if (!p) return 1;                          /* nothing played before: its rest (the walk's own rule) */
         f->hq = 0;
         if (!fl_entry(inst, p, tgt)) {
-            for (int i = p - 1; f->i0 + i >= 0 && !q; i--) if (fl_launches(inst, i) && fl_entry(inst, i, tgt)) q = i;
+            for (int i = p - 1; f->i0 + i >= 0 && !q; i--) if (fl_entry(inst, i, tgt)) q = i;
             if (!q) return 1;
             f->hq = 1;
             p = q;
@@ -1208,7 +1189,6 @@ static int fl_lane_pass(seq8_instance_t *inst, pa_entry_t *d) {
     while (f->ri < f->rn) {
         const pa_entry_t *e = fl_entry(inst, f->ri, tgt);
         const seq8_track_t *tr = &inst->tracks[f->t];
-        if (!f->rin && !fl_launches(inst, f->ri)) { f->ri++; continue; }
         if (!f->rin && !f->ri && ((f->sset >> f->ti) & 1u) && !f->have) {
             /* a SETTING lane before the track's first region in the span: the
              * value the clip before the span left there (or the first
@@ -1294,12 +1274,10 @@ static void fl_at_pt(song_flat_t *f, at_auto_t *da, uint32_t x, uint8_t v) {
     f->have = 1; f->lastx = x; f->lastv = v;
 }
 
-/* The track's last region before a Combine's span that launches (its walk
- * index, below 0), or 0: none. */
+/* The track's last region before a Combine's span (its walk index, -1), or
+ * 0: none. */
 static int fl_prev_launch(const seq8_instance_t *inst) {
-    const song_flat_t *f = &inst->song.fl;
-    for (int i = -1; f->i0 + i >= 0; i--) if (fl_launches(inst, i)) return i;
-    return 0;
+    return inst->song.fl.i0 > 0 ? -1 : 0;
 }
 
 /* A Combine's joined pressure lane where its span starts, before the
@@ -1348,7 +1326,6 @@ static int fl_at_pass(seq8_instance_t *inst, at_auto_t *da) {
     while (f->ri < f->rn) {
         const int l = fl_at_lane(inst, f->ri, pitch);
         const at_auto_t *sa = at_r(tr, fl_src_slot(s, f->t, f->ri));
-        if (!f->rin && !fl_launches(inst, f->ri)) { f->ri++; continue; }
         if (!f->rin) {
             const uint32_t xo = (fl_rg(s, f->ri)->start - f->a0) * (uint32_t)TICKS_PER_STEP;
             /* each launch sends what was sent back to 0 (at_auto_release):
@@ -1401,8 +1378,7 @@ static void fl_lanes_begin(seq8_instance_t *inst) {
      * that stretch, so the joined lane holds it too (fl_lane_hist), and gives
      * it back where the first region launches without it */
     if (fl_rg(s, 0)->start > f->a0) {
-        int p = 0;
-        for (int i = -1; f->i0 + i >= 0 && !p; i--) if (fl_launches(inst, i)) p = i;
+        const int p = fl_prev_launch(inst);
         const int sc = p ? fl_src_slot(s, f->t, p) : -1;
         for (int k = 0; p && k < PA_MAX_ENTRIES; k++) {
             const pa_entry_t *e = &inst->pa_entries[k];
@@ -1424,7 +1400,7 @@ static void fl_lanes_begin(seq8_instance_t *inst) {
         for (int k = FL_SET_FIRST; k <= FL_SET_LAST; k++) {
             int seen = 0, v0 = 0, differs = 0;
             for (int i = pv ? pv : 0; i < f->rn && !differs; i = (i < 0 ? 0 : i + 1)) {
-                if (!fl_usrc(inst, i) || !fl_launches(inst, i)) continue;
+                if (!fl_usrc(inst, i)) continue;
                 clip_pfx_params_t p;
                 fl_upfx(inst, i, &p);
                 if (!fl_set_heard(&p, k)) continue;
@@ -1966,8 +1942,7 @@ static int song_flatten_run(seq8_instance_t *inst, const song_job_t *j) {
                     /* a Combine's: given back past its span (no resting value
                      * recorded) as the region that ended it gave back — or,
                      * that region without the lane, its last value: nothing */
-                    int i = f->rn - 1;
-                    while (i > 0 && !fl_launches(inst, i)) i--;
+                    const int i = f->rn - 1;
                     const pa_entry_t *le = fl_entry(inst, i, f->tgt[f->ti]);
                     uint16_t gv;
                     if (le && fl_give_back(inst, le, &gv)) d->rest1 = (uint16_t)(gv + 1);
@@ -2040,7 +2015,7 @@ static int song_flatten_run(seq8_instance_t *inst, const song_job_t *j) {
     case FL_SWAP: {
         /* the copy is built and stays held: the Combine's swap puts it in */
         const uint8_t t = f->t;
-        song_uq_got(s, t, SONG_UQR_MAIN, 0, 1);
+        song_uq_got(s, t, SONG_UQR_MAIN, 0);
         inst->note_epoch_t[t]++;
         memset(f, 0, sizeof *f);
         memset(u, 0, sizeof *u);

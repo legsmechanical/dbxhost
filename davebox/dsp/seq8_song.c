@@ -19,7 +19,7 @@ static void song_rg_remove(seq8_instance_t *inst, int t, int i, int release);
 static int  song_unroll_run(seq8_instance_t *inst, const song_job_t *j);   /* seq8_unroll.c */
 static int  song_flatten_run(seq8_instance_t *inst, const song_job_t *j);  /* seq8_flatten.c */
 static int  song_shared_row(const seq8_instance_t *inst, uint8_t mask, int locked_only, uint64_t also);
-static void song_uq_got(song_t *s, int t, int role, uint32_t off, uint8_t loop);
+static void song_uq_got(song_t *s, int t, int role, uint32_t off);
 static void au_warp_carry(seq8_instance_t *inst, int t, int oldc, int c, int32_t old_now, int32_t new_now, uint32_t Ln);
 static int song_au_origin(seq8_instance_t *inst, int t, int src, int c, uint32_t off, uint32_t len, uint32_t foff);
 static void song_uq_swap(seq8_instance_t *inst);
@@ -67,7 +67,7 @@ static int song_view(const seq8_instance_t *inst, int t, int i, uint32_t pos, so
         const uint32_t in = loc - a->pst[k], e = r->start + r->len;
         v->start = pos - in;
         v->len = (pos + (a->pln[k] - in) < e ? pos + (a->pln[k] - in) : e) - v->start;
-        v->off = a->poff[k]; v->row = a->prow[k]; v->loop = 1; v->lnk = 0;
+        v->off = a->poff[k]; v->row = a->prow[k]; v->lnk = 0;
         return 1;
     }
     return 0;
@@ -208,7 +208,7 @@ static void song_sr_reconcile(seq8_instance_t *inst, int load) {
             song_sr_t *w = k == 0xFF ? NULL : &s->sr[k];
  /* (an offset is the entry's own: a split's second half carries its phase) */
             const int ok = w && !((w->tracks >> t) & 1u) && r->start == w->start && r->len == w->len
-                           && ((w->flags & SONG_SR_UNIQUE) ? !SONG_RG_LINKED(r) : (SONG_RG_LINKED(r) && r->loop));
+                           && ((w->flags & SONG_SR_UNIQUE) ? !SONG_RG_LINKED(r) : SONG_RG_LINKED(r));
             if (!ok) {
                 SONG_ASSERT(load, "track %d entry %d (start %u len %u id %u) joins no region", t, i,
                             (unsigned)r->start, (unsigned)r->len, (unsigned)r->id);
@@ -780,7 +780,7 @@ static int song_job_run(seq8_instance_t *inst, song_job_t *j) {
     if (j->kind == SONG_JOB_UQS) { song_uq_swap(inst); return 1; }
     if (j->kind == SONG_JOB_UQB) {
         if (s->uq.err && !s->ur.busy) return 1;  /* the edit failed already: nothing more to build */
-        if (!j->loop) return song_unroll_run(inst, j);   /* written out as it plays */
+        if (!j->asis) return song_unroll_run(inst, j);   /* written out as it plays */
         /* copied as it is (an Audio clip shares its sample), into the held row */
         if (!((__atomic_load_n(&inst->hid_locked, __ATOMIC_ACQUIRE) >> j->row) & 1u)) return 0;
         if (!j->row_set) { hid_row_ensure(inst, j->row); song_row_release(inst, j->t, j->row); j->row_set = 1; }
@@ -812,7 +812,7 @@ static int song_job_run(seq8_instance_t *inst, song_job_t *j) {
          * track then goes on from it with nothing to wait for) */
         if (au && au_slot(inst, j->t, CLIP_HID0 + j->row)->name[0]
             && au_slot(inst, j->t, CLIP_HID0 + j->row)->state == 1) return 0;
-        song_uq_got(s, j->t, j->role, au ? 0 : j->off, j->eloop);
+        song_uq_got(s, j->t, j->role, au ? 0 : j->off);
         return 1;
     }
     return 1;
@@ -876,7 +876,7 @@ static uint32_t song_ud_hash(const song_rg_t (*rg)[SONG_ROWS], const uint8_t *rg
         UDH(rg_n[t]);
         for (int i = 0; i < rg_n[t] && i < SONG_ROWS; i++) {
             const song_rg_t *r = &rg[t][i];
-            UDH(r->start); UDH(r->len); UDH(r->off); UDH(r->row); UDH(r->loop); UDH(r->lnk); UDH(r->id);
+            UDH(r->start); UDH(r->len); UDH(r->off); UDH(r->row); UDH(r->lnk); UDH(r->id);
             UDH(r->cin); UDH(r->cout); UDH(r->cq); UDH(r->ca); UDH(r->cb); UDH(r->ce); UDH(r->c0);
             UDH(r->cat); UDH(r->bk);
         }
@@ -1237,10 +1237,10 @@ static int song_edge_cont(const seq8_instance_t *inst, int t, int i, uint32_t *e
     const seq8_track_t *tr = &inst->tracks[t];
     const song_rg_t *a = &s->rg[t][i - 1], *b = &s->rg[t][i];
     if (tr->pad_mode == PAD_MODE_AUDIO || song_rg_end(a) != b->start) return 0;
-    if (!SONG_RG_LINKED(b) && b->cin && b->loop && SONG_RG_LINKED(a) && a->lnk == b->cin && b->off == b->ca)
+    if (!SONG_RG_LINKED(b) && b->cin && SONG_RG_LINKED(a) && a->lnk == b->cin && b->off == b->ca)
         return song_same_place(tr, SONG_RG_SLOT(a), (a->off + a->len) * (uint32_t)TICKS_PER_STEP,
                                b->cq * (uint32_t)TICKS_PER_STEP);
-    if (SONG_RG_LINKED(b) && !SONG_RG_LINKED(a) && a->cout && a->cout == b->lnk && a->loop && a->off + a->len == a->cb
+    if (SONG_RG_LINKED(b) && !SONG_RG_LINKED(a) && a->cout && a->cout == b->lnk && a->off + a->len == a->cb
         && song_same_place(tr, SONG_RG_SLOT(b), a->ce * (uint32_t)TICKS_PER_STEP, b->off * (uint32_t)TICKS_PER_STEP)) {
         if (el) *el = a->ce * (uint32_t)TICKS_PER_STEP;
         if (e0) *e0 = a->c0 * (uint32_t)TICKS_PER_STEP;
@@ -1270,7 +1270,7 @@ static void song_chain_pos(const seq8_instance_t *inst, int t, int k, uint32_t *
  * edge now? */
 static int song_edge_cont_now(const seq8_instance_t *inst, int t, int i) {
     const song_t *s = &inst->song;
-    if (i < 1 || i >= s->rg_n[t] || s->cur[t] != (uint8_t)(i - 1) || ((s->replace >> t) & 1u) || ((s->done >> t) & 1u)
+    if (i < 1 || i >= s->rg_n[t] || s->cur[t] != (uint8_t)(i - 1) || ((s->replace >> t) & 1u)
         || !inst->tracks[t].clip_playing) return 0;
     const song_rg_t *a = &s->rg[t][i - 1];
     if (s->cur_start[t] != a->start || (SONG_RG_LINKED(a) ? s->cur_lnk[t] != a->lnk : (s->cur_lnk[t] || s->cur_row[t] != a->row)))
@@ -1621,8 +1621,6 @@ static void song_place_track(seq8_instance_t *inst, int t, uint32_t pos, int rin
     const uint8_t au_fo = inst->au_trk[t].free_on;
     s->cur[t] = i < 0 ? SONG_RG_NONE : (uint8_t)i;
     s->replace &= (uint8_t)~(1u << t);
-    s->done &= (uint8_t)~(1u << t);
-    s->stop_mask &= (uint8_t)~(1u << t);
     if (i < 0) {
         tr->clip_playing       = 0;
         tr->will_relaunch      = 0;
@@ -1676,41 +1674,10 @@ static void song_place_track(seq8_instance_t *inst, int t, uint32_t pos, int rin
         s->cur_row[t] = r->row;
         s->cur_lnk[t] = 0;
         s->cur_start[t] = r->start;
-        if (!r->loop && el >= song_content_ticks(tr, c)) {
-            s->done |= (uint8_t)(1u << t);
-            tr->clip_playing = 0;
-            tr->will_relaunch = 0;
-            return;
-        }
-        s->lnk_on &= (uint8_t)~(1u << t);       /* (only once it leaves the slot: a play-once
-                                                 * region past its content above stays there) */
+        s->lnk_on &= (uint8_t)~(1u << t);
         track_launch_at(inst, t, c, el);
         if (au_on && au_oldc != c && song_au_continues(inst, t, au_oldc, c, au_tick, song_clip_tick(tr)))
             song_au_carry(inst, t, au_oldc, c, au_lt, au_fo, au_tick, song_clip_tick(tr));
-        if (!r->loop) {
-            /* ends on its own tick, however its length falls against the steps */
-            s->stop_at[t] = inst->global_tick * (uint32_t)TICKS_PER_STEP + inst->master_tick_in_step
-                            + (song_content_ticks(tr, c) - el);
-            s->stop_mask |= (uint8_t)(1u << t);
-        }
-    }
-}
-
-/* Every master tick while the song runs: a play-once region whose content has
- * ended stops now (its last note rings on through the carry). */
-static void song_stop_check(seq8_instance_t *inst) {
-    song_t *s = &inst->song;
-    const uint32_t now = inst->global_tick * (uint32_t)TICKS_PER_STEP + inst->master_tick_in_step;
-    if (!s->stop_mask) return;
-    for (int t = 0; t < SONG_TRACKS; t++) {
-        seq8_track_t *tr = &inst->tracks[t];
-        if (!((s->stop_mask >> t) & 1u) || now < s->stop_at[t]) continue;
-        s->stop_mask &= (uint8_t)~(1u << t);
-        if ((s->off >> t) & 1u) continue;
-        song_carry_hand_off(inst, tr);
-        tr->clip_playing = 0;
-        tr->will_relaunch = 0;
-        s->done |= (uint8_t)(1u << t);
     }
 }
 
@@ -1777,7 +1744,6 @@ static void song_release_tracks(seq8_instance_t *inst) {
         tr->queued_clip = -1;
         tr->song_origin = 0;
     }
-    s->stop_mask = 0;
     s->lnk_on = 0;
     song_ed_focus(inst);                       /* the region clip editor keeps its clip */
     if (!s->ed_id) s->ed_mask = 0;             /* (closed while the song ran: handed back just now) */
@@ -1828,7 +1794,7 @@ static void song_take_tracks(seq8_instance_t *inst, uint8_t mask) {
     if (s->run == SONG_OFF) return;
     s->off |= mask;
     for (int t = 0; t < NUM_TRACKS; t++)
-        if ((mask >> t) & 1u) { s->cur[t] = SONG_RG_NONE; s->replace &= (uint8_t)~(1u << t); s->done &= (uint8_t)~(1u << t); s->stop_mask &= (uint8_t)~(1u << t); s->lnk_on &= (uint8_t)~(1u << t); }
+        if ((mask >> t) & 1u) { s->cur[t] = SONG_RG_NONE; s->replace &= (uint8_t)~(1u << t); s->lnk_on &= (uint8_t)~(1u << t); }
 }
 
 /* Should the song run on past its end? While recording, or while a track is
@@ -1897,16 +1863,6 @@ static void song_tick(seq8_instance_t *inst) {
                         song_edge_go_on(inst, t, i);
                     else
                         song_place_track(inst, t, pos, 1);
-                } else if (i >= 0 && !s->rg[t][i].loop && !((s->done >> t) & 1u)) {
-                    const song_rg_t *r = &s->rg[t][i];
-                    const uint32_t el = (r->off + (pos - r->start)) * (uint32_t)TICKS_PER_STEP;
-                    if (el >= song_content_ticks(&inst->tracks[t], CLIP_HID0 + r->row)) {
-                        seq8_track_t *tr = &inst->tracks[t];
-                        song_carry_hand_off(inst, tr);
-                        tr->clip_playing = 0;
-                        tr->will_relaunch = 0;
-                        s->done |= (uint8_t)(1u << t);
-                    }
                 }
             }
         }
@@ -1939,7 +1895,6 @@ static void song_start_at(seq8_instance_t *inst, uint32_t from) {
     s->origin = 0;
     s->last_gt = 0;
     memset(s->cur, SONG_RG_NONE, sizeof s->cur);
-    s->stop_mask = 0;
     s->replace = 0;
     for (int t = 0; t < NUM_TRACKS; t++) {
         inst->tracks[t].song_origin = 0;
@@ -2636,16 +2591,15 @@ static void song_sr_put(song_t *s, const song_sr_t *w) {
     s->sr_n++;
 }
 
-/* Is track t's copy of clip `src` (from `off`, `len` steps, the source
- * looping or not) written out? An Audio clip, an empty one, or one that plays
- * once past its content's end is copied as it is. */
-static int song_uq_unrolls(const seq8_instance_t *inst, int t, int src, uint32_t off, uint32_t len, int looping) {
+/* Is track t's copy of clip `src` written out (along its span)? An empty
+ * clip is copied as it is. */
+static int song_uq_unrolls(const seq8_instance_t *inst, int t, int src) {
     const seq8_track_t *tr = &inst->tracks[t];
     /* (an Audio clip too: its automation is written out along the span, as
      * any clip's; its audio is the copy's origin — song_au_origin) */
     if (!song_slot_has_content(inst, t, src)) return 0;
     if (tr->pad_mode == PAD_MODE_DRUM && !tr->drum_clips[src]) return 0;
-    return looping || (uint64_t)(off + len) * TICKS_PER_STEP <= song_content_ticks(tr, src);
+    return 1;
 }
 /* What one copy takes from the song's memory. */
 static size_t song_uq_cost(const seq8_instance_t *inst, int t, int src, uint32_t len, int unroll) {
@@ -2659,25 +2613,24 @@ static size_t song_uq_cost(const seq8_instance_t *inst, int t, int src, uint32_t
 /* One copy a unique edit will build: track t's clip src, from `off` for
  * `len` steps, into row `row`, as role. mode 0: written out where it can be
  * (song_uq_unrolls), 1: copied as it is, 2: written out (a stage's row: it
- * is empty until its own copy runs). eloop: the source loops (a copied
- * copy's entry keeps it). */
+ * is empty until its own copy runs). */
 typedef struct {
-    uint8_t  t, src, row, mode, role, eloop;
+    uint8_t  t, src, row, mode, role;
     uint32_t start, len, off;
     uint32_t foff;                                /* from a Session slot: its region's own entry (song_job_t) */
     uint8_t  fit;                                 /* an empty clip for the region clip editor (song_job_t) */
     uint8_t  blank;                               /* no source: a fresh empty clip (song_job_t) */
 } song_uq_plan_t;
 #define SONG_UQ_PLAN (SONG_TRACKS * 2)
-static song_uq_plan_t song_uq_p(int t, int src, uint32_t start, uint32_t len, uint32_t off, int eloop, int row, int mode, int role) {
+static song_uq_plan_t song_uq_p(int t, int src, uint32_t start, uint32_t len, uint32_t off, int row, int mode, int role) {
     song_uq_plan_t p;
     memset(&p, 0, sizeof p);
     p.t = (uint8_t)t; p.src = (uint8_t)src; p.start = start; p.len = len; p.off = off;
-    p.eloop = (uint8_t)(eloop != 0); p.row = (uint8_t)row; p.mode = (uint8_t)mode; p.role = (uint8_t)role;
+    p.row = (uint8_t)row; p.mode = (uint8_t)mode; p.role = (uint8_t)role;
     return p;
 }
 static int song_uq_plan_unrolls(const seq8_instance_t *inst, const song_uq_plan_t *p) {
-    return p->mode == 2 || (p->mode == 0 && song_uq_unrolls(inst, p->t, p->src, p->off, p->len, p->eloop));
+    return p->mode == 2 || (p->mode == 0 && song_uq_unrolls(inst, p->t, p->src));
 }
 /* The planned copies: queue room and the song's memory, or why not. */
 static int song_uq_room(const seq8_instance_t *inst, const song_uq_plan_t *p, int n) {
@@ -2697,8 +2650,7 @@ static void song_uq_push(seq8_instance_t *inst, const song_uq_plan_t *p) {
     j->t = (uint8_t)t; j->kind = SONG_JOB_UQB; j->src = p->src;
     j->start = p->start; j->len = p->len; j->off = p->off;
     j->row = p->row;
-    j->loop = (uint8_t)!un;                      /* 1: copied as it is */
-    j->eloop = p->eloop;
+    j->asis = (uint8_t)!un;                      /* 1: copied as it is */
     j->role = p->role;
     j->foff = p->foff;
     j->fit = p->fit;
@@ -2717,11 +2669,11 @@ static void song_uq_push(seq8_instance_t *inst, const song_uq_plan_t *p) {
 }
 /* A copy built: what its entry will play (a written-out copy: from its top,
  * looping, being exactly its span). */
-static void song_uq_got(song_t *s, int t, int role, uint32_t off, uint8_t loop) {
+static void song_uq_got(song_t *s, int t, int role, uint32_t off) {
     s->uq.done[t]++;
-    if (role == SONG_UQR_MAIN) { s->uq.off[t] = off; s->uq.loop[t] = loop; }
-    else if (role == SONG_UQR_FIRST) { s->uq.off1[t] = off; s->uq.loop1[t] = loop; }
-    else if (role == SONG_UQR_SECOND) { s->uq.off2[t] = off; s->uq.loop2[t] = loop; }
+    if (role == SONG_UQR_MAIN) s->uq.off[t] = off;
+    else if (role == SONG_UQR_FIRST) s->uq.off1[t] = off;
+    else if (role == SONG_UQR_SECOND) s->uq.off2[t] = off;
 }
 /* ...and the job that applies the edit once every copy is built. */
 static void song_uq_close(seq8_instance_t *inst) {
@@ -2759,7 +2711,7 @@ static uint8_t song_uq_sounding(const seq8_instance_t *inst, uint8_t id) {
     if (s->run != SONG_RUNNING || s->enter) return 0;
     for (int t = 0; t < SONG_TRACKS; t++)
         if (!((s->off >> t) & 1u) && s->cur[t] != SONG_RG_NONE && s->cur[t] < s->rg_n[t]
-            && s->rg[t][s->cur[t]].id == id && inst->tracks[t].clip_playing && !((s->done >> t) & 1u))
+            && s->rg[t][s->cur[t]].id == id && inst->tracks[t].clip_playing)
             m |= (uint8_t)(1u << t);
     return m;
 }
@@ -2966,8 +2918,6 @@ static void song_edge_go_on(seq8_instance_t *inst, int t, int i) {
     if (SONG_RG_LINKED(r)) s->lnk_on |= (uint8_t)(1u << t);
     else s->lnk_on &= (uint8_t)~(1u << t);
     s->replace &= (uint8_t)~(1u << t);
-    s->done &= (uint8_t)~(1u << t);
-    s->stop_mask &= (uint8_t)~(1u << t);
 }
 
 /* Track t, which was sounding the region an edit just changed, goes on from
@@ -2995,7 +2945,6 @@ static void song_uq_relaunch(seq8_instance_t *inst, int t, int same_content) {
     }
     const int c = CLIP_HID0 + r->row;
     const uint32_t el = (pos - r->start + r->off) * (uint32_t)TICKS_PER_STEP + inst->master_tick_in_step;
-    if (!r->loop && el >= song_content_ticks(tr, c)) return;      /* (past its content: song_tick ends it) */
     clip_t *nc = &tr->clips[c];
     const clip_t *oc = &tr->clips[tr->active_clip];
     const int16_t p = nc->program, bm = nc->bank_msb, bl = nc->bank_lsb;
@@ -3023,12 +2972,6 @@ static void song_uq_relaunch(seq8_instance_t *inst, int t, int same_content) {
     s->cur_start[t] = r->start;
     s->lnk_on &= (uint8_t)~(1u << t);
     s->replace &= (uint8_t)~(1u << t);
-    s->stop_mask &= (uint8_t)~(1u << t);
-    if (!r->loop) {
-        s->stop_at[t] = inst->global_tick * (uint32_t)TICKS_PER_STEP + inst->master_tick_in_step
-                        + (song_content_ticks(tr, c) - el);
-        s->stop_mask |= (uint8_t)(1u << t);
-    }
 }
 
 /* Clear [a, b) song-wide, as an overwrite does: regions inside go, regions
@@ -3193,7 +3136,7 @@ static int song_uq_xplan(const seq8_instance_t *inst, int k, uint32_t a, uint32_
     for (int t = 0; t < SONG_TRACKS; t++) {
         if (!((w->tracks >> t) & 1u)) continue;
         const song_rg_t *r = &s->rg[t][song_rg_of(s, t, w->id)];
-        if (a > S && (song_uq_unrolls(inst, t, CLIP_HID0 + r->row, r->off, a - S, r->loop) || song_comp(inst, t, r))) m1 |= (uint8_t)(1u << t);
+        if (a > S && (song_uq_unrolls(inst, t, CLIP_HID0 + r->row) || song_comp(inst, t, r))) m1 |= (uint8_t)(1u << t);
     }
     const int h2 = song_shared_row(inst, w->tracks, 0, also);
     const int h1 = m1 ? song_shared_row(inst, m1, 0, also | (h2 >= 0 ? 1ull << h2 : 0)) : SONG_RG_NONE;
@@ -3203,9 +3146,9 @@ static int song_uq_xplan(const seq8_instance_t *inst, int k, uint32_t a, uint32_
         const song_rg_t *r = &s->rg[t][song_rg_of(s, t, w->id)];
         const int src = CLIP_HID0 + r->row;
         const uint32_t o2 = r->off + (b - S);
-        if ((m1 >> t) & 1u) p[(*n)++] = song_uq_p(t, src, S, a - S, r->off, r->loop, h1, song_comp(inst, t, r) ? 1 : 2, SONG_UQR_FIRST);
-        p[(*n)++] = song_uq_p(t, src, b, E - b, o2, r->loop, h2,
-                              song_uq_unrolls(inst, t, src, o2, E - b, r->loop) ? 2 : 1, SONG_UQR_SECOND);
+        if ((m1 >> t) & 1u) p[(*n)++] = song_uq_p(t, src, S, a - S, r->off, h1, song_comp(inst, t, r) ? 1 : 2, SONG_UQR_FIRST);
+        p[(*n)++] = song_uq_p(t, src, b, E - b, o2, h2,
+                              song_uq_unrolls(inst, t, src) ? 2 : 1, SONG_UQR_SECOND);
     }
     return SONG_JOB_OK;
 }
@@ -3253,7 +3196,7 @@ static void song_uq_shape(seq8_instance_t *inst, uint8_t *old, uint8_t *yid) {
             r->len = q->xa - S;
             if (q->row1[t] != SONG_RG_NONE) {
                 old[t] = r->row;
-                r->row = q->row1[t]; r->off = q->off1[t]; r->loop = q->loop1[t];
+                r->row = q->row1[t]; r->off = q->off1[t];
             }
         } else {
             old[t] = r->row;
@@ -3262,7 +3205,7 @@ static void song_uq_shape(seq8_instance_t *inst, uint8_t *old, uint8_t *yid) {
         song_rg_t sec;
         memset(&sec, 0, sizeof sec);
         sec.start = q->xb; sec.len = E - q->xb;
-        sec.off = q->off2[t]; sec.row = q->row2[t]; sec.loop = q->loop2[t]; sec.id = y.id;
+        sec.off = q->off2[t]; sec.row = q->row2[t]; sec.id = y.id;
         sec.bk = xbk;
         song_rg_insert(s, t, &sec);
     }
@@ -3343,7 +3286,7 @@ static int song_uq_apply(seq8_instance_t *inst) {
         for (int t = 0; t < SONG_TRACKS; t++) {
             if (!((q->want >> t) & 1u)) continue;
             song_rg_t *r = &s->rg[t][song_rg_of(s, t, q->id)];
-            r->lnk = 0; r->row = q->row[t]; r->off = q->off[t]; r->loop = q->loop[t];
+            r->lnk = 0; r->row = q->row[t]; r->off = q->off[t];
         }
         s->sr[k].flags |= SONG_SR_UNIQUE;
         break;
@@ -3361,13 +3304,13 @@ static int song_uq_apply(seq8_instance_t *inst) {
             song_rg_t *r = &s->rg[t][song_rg_of(s, t, q->id)];
             if (q->row1[t] != SONG_RG_NONE) {    /* a copy's first half: its own span now */
                 old[t] = r->row;
-                r->row = q->row1[t]; r->off = q->off1[t]; r->loop = q->loop1[t];
+                r->row = q->row1[t]; r->off = q->off1[t];
             }
             r->len = q->at - q->start;
             song_rg_t right;
             memset(&right, 0, sizeof right);
             right.start = q->at; right.len = nw.len;
-            right.off = q->off[t]; right.row = q->row[t]; right.loop = q->loop[t]; right.id = nw.id;
+            right.off = q->off[t]; right.row = q->row[t]; right.id = nw.id;
             right.bk = r->bk;                    /* (a baked copy's halves: baked) */
             song_rg_insert(s, t, &right);
         }
@@ -3388,13 +3331,13 @@ static int song_uq_apply(seq8_instance_t *inst) {
             if (i >= 0) {
                 song_rg_t *r = &s->rg[t][i];
                 old[t] = r->row;
-                r->row = q->row[t]; r->off = q->off[t]; r->loop = q->loop[t];
+                r->row = q->row[t]; r->off = q->off[t];
             } else {
                 song_rg_t r;
                 (void)song_clear_range_track(inst, t, q->start, end);
                 memset(&r, 0, sizeof r);
                 r.start = q->start; r.len = q->len; r.off = q->off[t];
-                r.row = q->row[t]; r.loop = q->loop[t]; r.id = q->id;
+                r.row = q->row[t]; r.id = q->id;
                 song_rg_insert(s, t, &r);
             }
         }
@@ -3493,7 +3436,7 @@ static void song_uq_make(seq8_instance_t *inst, uint32_t pos) {
         if (!((w.tracks >> t) & 1u)) continue;
         const int i = song_rg_of(s, t, w.id);
         const song_rg_t *r = &s->rg[t][i];
-        p[n] = song_uq_p(t, SONG_RG_SLOT(r), w.start, w.len, r->off, 1, h, 0, SONG_UQR_MAIN);
+        p[n] = song_uq_p(t, SONG_RG_SLOT(r), w.start, w.len, r->off, h, 0, SONG_UQR_MAIN);
         /* its entry: where the clip was launched — a link carried straight
          * on from the one before it (a split's or an insert's second half)
          * was entered where that chain began (an Audio clip's sample runs
@@ -3584,8 +3527,8 @@ static void song_uq_split(seq8_instance_t *inst, uint32_t pos) {
     for (int t = 0; t < SONG_TRACKS; t++) {
         if (!((w.tracks >> t) & 1u)) continue;
         const song_rg_t *r = &s->rg[t][song_rg_of(s, t, w.id)];
-        if (SONG_RG_LINKED(r)) { if (song_uq_unrolls(inst, t, SONG_RG_SLOT(r), r->off, w.len, 1)) mst |= (uint8_t)(1u << t); }
-        else if (song_uq_unrolls(inst, t, CLIP_HID0 + r->row, r->off, w.len, r->loop) || song_comp(inst, t, r)) m1 |= (uint8_t)(1u << t);
+        if (SONG_RG_LINKED(r)) { if (song_uq_unrolls(inst, t, SONG_RG_SLOT(r))) mst |= (uint8_t)(1u << t); }
+        else if (song_uq_unrolls(inst, t, CLIP_HID0 + r->row) || song_comp(inst, t, r)) m1 |= (uint8_t)(1u << t);
     }
     const int h2 = song_shared_row(inst, w.tracks, 0, 0);
     const int h1 = m1 ? song_shared_row(inst, m1, 0, h2 >= 0 ? 1ull << h2 : 0) : SONG_RG_NONE;
@@ -3596,20 +3539,20 @@ static void song_uq_split(seq8_instance_t *inst, uint32_t pos) {
         const song_rg_t *r = &s->rg[t][song_rg_of(s, t, w.id)];
         if (SONG_RG_LINKED(r)) {
             if ((mst >> t) & 1u) {
-                p[n] = song_uq_p(t, SONG_RG_SLOT(r), w.start, w.len, r->off, 1, hs, 2, SONG_UQR_STAGE);
+                p[n] = song_uq_p(t, SONG_RG_SLOT(r), w.start, w.len, r->off, hs, 2, SONG_UQR_STAGE);
                 p[n++].foff = r->off;
-                p[n++] = song_uq_p(t, CLIP_HID0 + hs, cut, end - cut, d, 1, h2, 2, SONG_UQR_MAIN);
+                p[n++] = song_uq_p(t, CLIP_HID0 + hs, cut, end - cut, d, h2, 2, SONG_UQR_MAIN);
             } else                               /* (Audio, or an empty clip: copied, its phase carried on) */
             {
-                p[n] = song_uq_p(t, SONG_RG_SLOT(r), cut, end - cut, r->off + d, 1, h2, 1, SONG_UQR_MAIN);
+                p[n] = song_uq_p(t, SONG_RG_SLOT(r), cut, end - cut, r->off + d, h2, 1, SONG_UQR_MAIN);
                 p[n++].foff = r->off;
             }
         } else if ((m1 >> t) & 1u) {
             const int md = song_comp(inst, t, r) ? 1 : 2;   /* (a composite: copied, its window) */
-            p[n++] = song_uq_p(t, CLIP_HID0 + r->row, cut, end - cut, r->off + d, r->loop, h2, md, SONG_UQR_MAIN);
-            p[n++] = song_uq_p(t, CLIP_HID0 + r->row, w.start, d, r->off, r->loop, h1, md, SONG_UQR_FIRST);
+            p[n++] = song_uq_p(t, CLIP_HID0 + r->row, cut, end - cut, r->off + d, h2, md, SONG_UQR_MAIN);
+            p[n++] = song_uq_p(t, CLIP_HID0 + r->row, w.start, d, r->off, h1, md, SONG_UQR_FIRST);
         } else
-            p[n++] = song_uq_p(t, CLIP_HID0 + r->row, cut, end - cut, r->off + d, r->loop, h2, 1, SONG_UQR_MAIN);
+            p[n++] = song_uq_p(t, CLIP_HID0 + r->row, cut, end - cut, r->off + d, h2, 1, SONG_UQR_MAIN);
     }
     {
         const int e = song_uq_room(inst, p, n);
@@ -3662,7 +3605,7 @@ static void song_uq_assign(seq8_instance_t *inst, int k, uint8_t mask, const int
         if ((mask >> t) & 1u) {
             const int row = ((clash >> t) & 1u) ? alt : hreg, b = (blank >> t) & 1u;
             /* (a blank one costs what its row's fresh clip does) */
-            p[n] = song_uq_p(t, b ? CLIP_HID0 + row : slot[t], w.start, w.len, 0, 1, row, b ? 1 : 0, SONG_UQR_MAIN);
+            p[n] = song_uq_p(t, b ? CLIP_HID0 + row : slot[t], w.start, w.len, 0, row, b ? 1 : 0, SONG_UQR_MAIN);
             p[n].fit = (uint8_t)((fit >> t) & 1u);
             p[n++].blank = (uint8_t)b;
         }
@@ -3868,7 +3811,7 @@ static uint32_t song_comb_sig(const seq8_instance_t *inst, uint32_t a, uint32_t 
         for (int i = 0; i < s->rg_n[t] && s->rg[t][i].start < b; i++) {
             const song_rg_t *r = &s->rg[t][i];
             CBH(t); CBH(r->start); CBH(r->len); CBH(r->off);
-            CBH((uint32_t)r->row | (uint32_t)r->lnk << 8 | (uint32_t)r->loop << 16 | (uint32_t)r->id << 24);
+            CBH((uint32_t)r->row | (uint32_t)r->lnk << 8 | (uint32_t)r->id << 24);
             CBH((uint32_t)r->cin | (uint32_t)r->cout << 8 | (uint32_t)r->cat << 16); CBH(r->cq); CBH(r->ce); CBH(r->c0);
             const int sc = SONG_RG_LINKED(r) ? SONG_RG_SLOT(r) : CLIP_HID0 + r->row;
             if (sc < 0 || sc >= CLIP_SLOTS || seen[sc]++) continue;
@@ -4005,7 +3948,7 @@ static void song_combine(seq8_instance_t *inst, uint32_t pa, uint32_t pb) {
                     return;
                 }
                 taken |= 1ull << rr;
-                pp[npp] = song_uq_p(t, SONG_RG_SLOT(r), r->start, r->len, r->off, 1, rr, 0, 0xFF);
+                pp[npp] = song_uq_p(t, SONG_RG_SLOT(r), r->start, r->len, r->off, rr, 0, 0xFF);
                 pp[npp++].foff = r->off;
                 cprow[t][np] = (uint8_t)rr; cpoff[t][np] = 0; cbuilt[t][np] = 1;
             } else {
@@ -4052,7 +3995,7 @@ static void song_combine(seq8_instance_t *inst, uint32_t pa, uint32_t pb) {
         memset(j, 0, sizeof *j);
         j->t = q->t; j->kind = SONG_JOB_UQB; j->src = q->src;
         j->start = q->start; j->len = q->len; j->off = q->off;
-        j->row = q->row; j->loop = (uint8_t)!un; j->eloop = q->eloop; j->role = 0xFF; j->foff = q->foff;
+        j->row = q->row; j->asis = (uint8_t)!un; j->role = 0xFF; j->foff = q->foff;
         j->quiet = 1;
         j->cost = (uint32_t)song_uq_cost(inst, q->t, q->src, q->len, un);
         s->promised += j->cost;
@@ -4121,12 +4064,8 @@ static int song_comb_apply(seq8_instance_t *inst) {
             edge[t].cin = s->rg[t][f].cin;            /* a combined copy's own edge, combined again */
             edge[t].cq = s->rg[t][f].cq;
         }
-        {   /* the clip the span's last launch put on (a play-once region past its content launches nothing) */
-            int k = l;
-            while (k >= f && !SONG_RG_LINKED(&s->rg[t][k]) && !s->rg[t][k].loop
-                   && s->rg[t][k].off * (uint32_t)TICKS_PER_STEP >= song_content_ticks(&inst->tracks[t], CLIP_HID0 + s->rg[t][k].row)) k--;
-            if (k >= f && SONG_RG_LINKED(&s->rg[t][k])) edge[t].cat = s->rg[t][k].lnk;
-        }
+        /* the clip the span's last launch put on */
+        if (SONG_RG_LINKED(&s->rg[t][l])) edge[t].cat = s->rg[t][l].lnk;
         if (song_rg_end(&s->rg[t][l]) == b && SONG_RG_LINKED(&s->rg[t][l]) && song_link_cont(inst, t, l + 1)) {
             uint32_t el, e0;
             song_chain_pos(inst, t, l, &el, &e0);
@@ -4177,7 +4116,7 @@ static int song_comb_apply(seq8_instance_t *inst) {
         song_rg_t r;
         memset(&r, 0, sizeof r);
         r.start = a; r.len = b - a; r.off = 0;
-        r.row = q->row[t]; r.loop = 1; r.id = w.id;
+        r.row = q->row[t]; r.id = w.id;
         r.bk = (uint8_t)((q->cbk >> t) & 1u);
         if (edge[t].cin || edge[t].cout || edge[t].cat) {
             r.cin = edge[t].cin; r.cq = edge[t].cq; r.ca = 0; r.cb = edge[t].cb;
@@ -4225,7 +4164,7 @@ static void song_paste_do(seq8_instance_t *inst, uint32_t src, uint32_t at, int 
             for (int t = 0; t < SONG_TRACKS; t++) {
                 if (!((w.tracks >> t) & 1u)) continue;
                 const song_rg_t *r = &s->rg[t][song_rg_of(s, t, w.id)];
-                p[n++] = song_uq_p(t, CLIP_HID0 + r->row, w.start, w.len, r->off, r->loop, h, 1, SONG_UQR_MAIN);
+                p[n++] = song_uq_p(t, CLIP_HID0 + r->row, w.start, w.len, r->off, h, 1, SONG_UQR_MAIN);
             }
         }
         if (kx >= 0) {
@@ -4317,7 +4256,7 @@ static void song_link_apply(seq8_instance_t *inst, uint32_t start, uint8_t mask,
         if (!song_clear_range_track(inst, t, w.start, w.start + len)) continue;   /* (checked above: never) */
         memset(&r, 0, sizeof r);
         r.start = w.start; r.len = len; r.off = 0;
-        r.row = SONG_RG_NONE; r.loop = 1;
+        r.row = SONG_RG_NONE;
         r.lnk = (uint8_t)(c + 1); r.id = w.id;
         song_rg_insert(s, t, &r);
         s->sr[k].tracks |= (uint8_t)(1u << t);
@@ -4924,15 +4863,16 @@ static int song_get_param(const seq8_instance_t *inst, const char *key, char *ou
         return n < out_len ? n : out_len - 1;
     }
     if (!strncmp(key, "song_rg_", 8)) {
-        /* song_rg_<t> = "n|start:len:off:loop:row;…" */
+        /* song_rg_<t> = "n|start:len:off:loop:row;…" (loop: always 1) */
         const char *q = key + 8;
         int t = song_parse_num(&q), n;
         if (t < 0 || t >= NUM_TRACKS) return snprintf(out, (size_t)out_len, "0|");
         n = snprintf(out, (size_t)out_len, "%d|", s->rg_n[t]);
         for (int i = 0; i < s->rg_n[t] && n < out_len - 48; i++) {
             const song_rg_t *r = &s->rg[t][i];
+            /* (loop retired: every entry loops; kept so the format does not move) */
             n += snprintf(out + n, (size_t)(out_len - n), "%u:%u:%u:%d:%d;", (unsigned)r->start,
-                          (unsigned)r->len, (unsigned)r->off, r->loop, r->row);
+                          (unsigned)r->len, (unsigned)r->off, 1, r->row);
         }
         return n < out_len ? n : out_len - 1;
     }
@@ -5013,7 +4953,8 @@ static void song_serialize(const seq8_instance_t *inst, FILE *fp) {
     const song_t *s = &inst->song;
     int first = 1;
     if (!song_has_data(inst)) return;
-    /* v3: "sgr" entries are t:start:len:off:loop:row:lnk:id (lnk = Session
+    /* v3: "sgr" entries are t:start:len:off:loop:row:lnk:id (loop: always 1,
+     * retired — every entry loops; lnk = Session
      * slot + 1 for a link, 0 for a copy; id its song-wide region, 0 none),
      * then :cin:cq:ca:cb:cout:ce:c0:cat for a combined copy with an edge a
      * linked clip carried on across, or pressure held past its end, or baked
@@ -5027,8 +4968,9 @@ static void song_serialize(const seq8_instance_t *inst, FILE *fp) {
         const int n = __atomic_load_n(&s->rg_n[t], __ATOMIC_RELAXED);
         for (int i = 0; i < n && i < SONG_ROWS; i++) {
             const song_rg_t *r = &s->rg[t][i];
+            /* (loop retired: every entry loops; kept so the format does not move) */
             fprintf(fp, "%s%d:%u:%u:%u:%d:%d:%d:%d", first ? "" : ";", t, (unsigned)r->start,
-                    (unsigned)r->len, (unsigned)r->off, r->loop, r->row, r->lnk, r->id);
+                    (unsigned)r->len, (unsigned)r->off, 1, r->row, r->lnk, r->id);
             if (r->cin || r->cout || r->cat || r->bk)   /* a combined copy's edges (only then: song_rg_t.cin) */
                 fprintf(fp, ":%d:%u:%u:%u:%d:%u:%u:%d", r->cin, (unsigned)r->cq, (unsigned)r->ca, (unsigned)r->cb,
                         r->cout, (unsigned)r->ce, (unsigned)r->c0, r->cat | (r->bk ? 0x80 : 0));   /* (baked: cat's top bit) */
@@ -5150,10 +5092,9 @@ static void song_parse(seq8_instance_t *inst, const char *buf) {
                 memset(&r, 0, sizeof r);
                 r.start = (uint32_t)v[1]; r.len = (uint32_t)v[2];
                 r.off = (uint32_t)v[3] < SONG_MAX_STEPS ? (uint32_t)v[3] : 0;
-                r.loop = v[4] != 0;
+                /* (v[4], the retired loop field: ignored — every entry loops) */
                 r.lnk = (uint8_t)(linked ? v[6] : 0);
                 r.row = linked ? SONG_RG_NONE : (uint8_t)v[5];
-                if (linked) r.loop = 1;              /* a link always loops */
                 r.id = (uint8_t)v[7];
                 if (!linked && ce[0] <= NUM_CLIPS && ce[4] <= NUM_CLIPS && ce[7] <= NUM_CLIPS) {
                     r.cin = (uint8_t)ce[0]; r.cq = (uint32_t)ce[1]; r.ca = (uint32_t)ce[2]; r.cb = (uint32_t)ce[3];

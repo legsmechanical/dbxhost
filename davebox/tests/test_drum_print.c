@@ -100,8 +100,8 @@ static int fuzz(int s0, int s1, int *ran) {
         hx_t *h = hx_create(NULL);
         HX_NO_LEAD(h);
         drum_clip(h, seed, desc, &len, &off, &loop);
-        /* a play-once seed: only a print placed one (a link loops, and so
-         * does every copy Make unique writes) */
+        /* a seed drawn not looping: skipped, since every entry loops (the
+         * draw stays, so the seeds do not move) */
         if (!loop) { hx_destroy(h); continue; }
         (*ran)++;
         region_off(h, 2, off, len);

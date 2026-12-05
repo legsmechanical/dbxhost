@@ -86,7 +86,7 @@ static struct {
     uint8_t      placed, past;         /* the song has placed the copy; it is past the span's end */
     /* the song's state for the track while the copy plays (rec_sg_put) */
     uint8_t      sg_cur, sg_row, sg_lnk, sg_bits;
-    uint32_t     sg_start, sg_stop_at;
+    uint32_t     sg_start;
     /* the order the span sent its notes in: written in it (a tick's strikes
      * struck in the order they were) — each note's place, and the notes
      * sorted by tick and place (a heapsort, resumable) */
@@ -339,7 +339,7 @@ static void rec_begin(seq8_instance_t *inst) {
     rec.placed = 0; rec.past = 0;
     /* the song's own state for the track, as a play has it (kept, put back) */
     rec.sg_cur = SONG_RG_NONE; rec.sg_row = SONG_RG_NONE; rec.sg_lnk = 0; rec.sg_start = 0;
-    rec.sg_bits = 0; rec.sg_stop_at = 0;
+    rec.sg_bits = 0;
     /* the clock as a play from the song's top has it there: the blocks
      * before the one the span's first tick falls in, the accumulator left
      * over, every sample counter at their end — so each note and echo falls
@@ -390,16 +390,14 @@ static int rec_idle(const seq8_track_t *tr) {
 /* The song's per-track playback state for track t: the recorder's own while
  * it plays (rec.sg_*), the live one's (none: the transport is stopped) kept
  * and put back around each slice. */
-#define REC_SG_BITS(s, t) ((uint8_t)((((s)->lnk_on >> (t)) & 1u) | ((((s)->done >> (t)) & 1u) << 1) \
-                          | ((((s)->stop_mask >> (t)) & 1u) << 2) | ((((s)->replace >> (t)) & 1u) << 3) | ((((s)->off >> (t)) & 1u) << 4)))
-static void rec_sg_put(song_t *s, int t, uint8_t cur, uint8_t row, uint8_t lnk, uint32_t start, uint8_t bits, uint32_t stop_at) {
+#define REC_SG_BITS(s, t) ((uint8_t)((((s)->lnk_on >> (t)) & 1u) | ((((s)->replace >> (t)) & 1u) << 1) \
+                          | ((((s)->off >> (t)) & 1u) << 2)))
+static void rec_sg_put(song_t *s, int t, uint8_t cur, uint8_t row, uint8_t lnk, uint32_t start, uint8_t bits) {
     const uint8_t m = (uint8_t)(1u << t);
-    s->cur[t] = cur; s->cur_row[t] = row; s->cur_lnk[t] = lnk; s->cur_start[t] = start; s->stop_at[t] = stop_at;
+    s->cur[t] = cur; s->cur_row[t] = row; s->cur_lnk[t] = lnk; s->cur_start[t] = start;
     s->lnk_on = (uint8_t)((s->lnk_on & ~m) | ((bits & 1u) ? m : 0));
-    s->done = (uint8_t)((s->done & ~m) | ((bits & 2u) ? m : 0));
-    s->stop_mask = (uint8_t)((s->stop_mask & ~m) | ((bits & 4u) ? m : 0));
-    s->replace = (uint8_t)((s->replace & ~m) | ((bits & 8u) ? m : 0));
-    s->off = (uint8_t)((s->off & ~m) | ((bits & 16u) ? m : 0));
+    s->replace = (uint8_t)((s->replace & ~m) | ((bits & 2u) ? m : 0));
+    s->off = (uint8_t)((s->off & ~m) | ((bits & 4u) ? m : 0));
 }
 
 /* The song on master step pos, for track t (song_tick's, one track): the
@@ -416,34 +414,11 @@ static void rec_song_step(seq8_instance_t *inst, int t, uint32_t pos) {
             song_edge_go_on(inst, t, i);
         else
             song_place_track(inst, t, pos, 1);
-    } else if (i >= 0 && !s->rg[t][i].loop && !((s->done >> t) & 1u)) {
-        const song_rg_t *r = &s->rg[t][i];
-        const uint32_t el = (r->off + (pos - r->start)) * (uint32_t)TICKS_PER_STEP;
-        if (el >= song_content_ticks(&inst->tracks[t], CLIP_HID0 + r->row)) {
-            seq8_track_t *tr = &inst->tracks[t];
-            song_carry_hand_off(inst, tr);
-            tr->clip_playing = 0;
-            tr->will_relaunch = 0;
-            s->done |= (uint8_t)(1u << t);
-        }
     }
-}
-/* ...and every master tick: a play-once region running out (song_stop_check's). */
-static void rec_song_stop(seq8_instance_t *inst, int t) {
-    song_t *s = &inst->song;
-    seq8_track_t *tr = &inst->tracks[t];
-    const uint32_t now = inst->global_tick * (uint32_t)TICKS_PER_STEP + inst->master_tick_in_step;
-    if (!((s->stop_mask >> t) & 1u) || now < s->stop_at[t]) return;
-    s->stop_mask &= (uint8_t)~(1u << t);
-    song_carry_hand_off(inst, tr);
-    tr->clip_playing = 0;
-    tr->will_relaunch = 0;
-    s->done |= (uint8_t)(1u << t);
 }
 /* The span's end: the song goes on into what follows (a region carrying the
  * clip straight on there hands nothing off); the copy plays nothing more. */
 static void rec_song_end(seq8_instance_t *inst, int t) {
-    song_t *s = &inst->song;
     seq8_track_t *tr = &inst->tracks[t];
     const uint32_t pos = (rec.base + rec.limit) / (uint32_t)TICKS_PER_STEP;
     rec.past = 1;
@@ -454,7 +429,6 @@ static void rec_song_end(seq8_instance_t *inst, int t) {
     } else if (!on) song_carry_hand_off(inst, tr);
     tr->clip_playing = 0;
     tr->will_relaunch = 0;
-    s->stop_mask &= (uint8_t)~(1u << t);
 }
 
 /* What the copy changes outside its own slot, kept around a slice. */
@@ -470,7 +444,7 @@ static struct {
     uint8_t  in_tick;
     uint32_t origin;
     uint8_t  sg_cur, sg_row, sg_lnk, sg_bits;
-    uint32_t sg_start, sg_stop_at;
+    uint32_t sg_start;
 } rec_keep;
 
 /* The copy in its slot and the live track out, or back: a melodic track's
@@ -506,8 +480,8 @@ static int rec_run(seq8_instance_t *inst, int budget) {
     rec_keep.in_tick = inst->in_tick;
     rec_keep.origin = s->origin;
     rec_keep.sg_cur = s->cur[t]; rec_keep.sg_row = s->cur_row[t]; rec_keep.sg_lnk = s->cur_lnk[t];
-    rec_keep.sg_start = s->cur_start[t]; rec_keep.sg_bits = REC_SG_BITS(s, t); rec_keep.sg_stop_at = s->stop_at[t];
-    rec_sg_put(s, t, rec.sg_cur, rec.sg_row, rec.sg_lnk, rec.sg_start, rec.sg_bits, rec.sg_stop_at);
+    rec_keep.sg_start = s->cur_start[t]; rec_keep.sg_bits = REC_SG_BITS(s, t);
+    rec_sg_put(s, t, rec.sg_cur, rec.sg_row, rec.sg_lnk, rec.sg_start, rec.sg_bits);
     s->origin = 0;
     memset(&inst->groove, 0, sizeof inst->groove);
     memset(&inst->tgroove[t], 0, sizeof inst->tgroove[t]);
@@ -565,10 +539,7 @@ static int rec_run(seq8_instance_t *inst, int budget) {
             inst->rec_pre = x <= rec.s0;
             if (!rec.past) {
                 if (x >= rec.limit) rec_song_end(inst, t);
-                else {
-                    if (inst->master_tick_in_step == 0) rec_song_step(inst, t, inst->global_tick);
-                    rec_song_stop(inst, t);
-                }
+                else if (inst->master_tick_in_step == 0) rec_song_step(inst, t, inst->global_tick);
             }
             if (x >= rec.limit) tr->clip_playing = 0;   /* (past the span: what sounds rings out) */
             rec.in_tick = 1; rec.cur = x; rec.ltick = x; rec.lblk = rec.blk;
@@ -604,8 +575,8 @@ static int rec_run(seq8_instance_t *inst, int budget) {
 
     inst->rec_on = 0; inst->rec_tag = 0; inst->rec_pre = 0; inst->rec_off = 0;
     rec.sg_cur = s->cur[t]; rec.sg_row = s->cur_row[t]; rec.sg_lnk = s->cur_lnk[t];
-    rec.sg_start = s->cur_start[t]; rec.sg_bits = REC_SG_BITS(s, t); rec.sg_stop_at = s->stop_at[t];
-    rec_sg_put(s, t, rec_keep.sg_cur, rec_keep.sg_row, rec_keep.sg_lnk, rec_keep.sg_start, rec_keep.sg_bits, rec_keep.sg_stop_at);
+    rec.sg_start = s->cur_start[t]; rec.sg_bits = REC_SG_BITS(s, t);
+    rec_sg_put(s, t, rec_keep.sg_cur, rec_keep.sg_row, rec_keep.sg_lnk, rec_keep.sg_start, rec_keep.sg_bits);
     s->origin = rec_keep.origin;
     inst->global_tick = rec_keep.global_tick; inst->arp_master_tick = rec_keep.arp_master_tick;
     inst->master_tick_in_step = rec_keep.mtis;

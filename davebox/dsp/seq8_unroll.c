@@ -4,7 +4,7 @@
  * per audio block: no allocation, no file I/O, no logging.
  *
  * Make unique gives each track of a linked region a copy of its own: a
- * looping clip's copy (SONG_JOB_UQB, song_uq_unrolls) is the span written out
+ * clip's copy (SONG_JOB_UQB, song_uq_unrolls) is the span written out
  * start to end — passes, Iter, direction, the offset, automation lanes — into
  * the row the edit holds for it (song_t.ur, set up from its job when it gets
  * to the head of the queue). Combine (seq8_flatten.c) walks each of its
@@ -785,7 +785,7 @@ static int song_unroll_run(seq8_instance_t *inst, const song_job_t *j) {
         u->busy = 1;
         u->t = j->t; u->sc = j->src;
         u->src_row = j->src >= CLIP_HID0 ? (uint8_t)(j->src - CLIP_HID0) : SONG_RG_NONE;
-        u->start = j->start; u->len = j->len; u->off = j->off; u->rloop = 1;
+        u->start = j->start; u->len = j->len; u->off = j->off;
         /* any source (a Session slot too), into the row the edit holds for
          * it; it asks nothing of the regions */
         u->uq = 1; u->urow = j->row; u->urole = j->role; u->foff = j->foff;
@@ -1103,7 +1103,7 @@ static int song_unroll_run(seq8_instance_t *inst, const song_job_t *j) {
             if (r < 0) { ur_abandon(inst, SONG_JOB_FULL); return 1; }
             if (au_slot(inst, u->t, dcl)->name[0] && au_slot(inst, u->t, dcl)->state == 1) return 0;
         }
-        song_uq_got(s, u->t, u->urole, 0, 1);
+        song_uq_got(s, u->t, u->urole, 0);
         memset(u, 0, sizeof *u);
         return 1;
     }

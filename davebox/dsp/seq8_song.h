@@ -5,7 +5,7 @@
  * THE MODEL (v2): a song is one timeline per track, made of REGIONS — Live's
  * Arrangement. A region is a clip the song owns (a hidden row of its track),
  * placed at a start step for a length, starting `off` steps into its content,
- * looping or playing once. Session clips are only sources: placing one copies
+ * looping to fill it. Session clips are only sources: placing one copies
  * it, and after that the two never meet again. Every position here is in
  * master steps (16 to a bar) from the song's start. */
 #ifndef SEQ8_SONG_H
@@ -32,7 +32,7 @@
  *     region's; Make unique, Combine and the unique edits write it).
  *   a LINK (lnk = Session slot + 1): plays that Session clip itself, looping
  *     to fill the region, its phase counted from start - off. No row (row is
- *     SONG_RG_NONE), no copy, no job; never play-once.
+ *     SONG_RG_NONE), no copy, no job.
  * Both encodings keep 0 meaning "none", so a zeroed one is a copy of no
  * song-wide region (never one in the store). */
 typedef struct {
@@ -40,7 +40,6 @@ typedef struct {
     uint32_t len;                  /* steps it lasts, >= 1 */
     uint32_t off;                  /* steps into its content it starts at */
     uint8_t  row;                  /* a copy's hidden row, 0..SONG_ROWS-1; SONG_RG_NONE for a link */
-    uint8_t  loop;                 /* 1: content repeats to the end; 0: plays once */
     uint8_t  lnk;                  /* a link: Session slot + 1; 0: a copy (hidden row) */
     uint8_t  id;                   /* the song-wide region it belongs to (song_sr_t.id), never 0 */
     /* A COMBINED copy's edges (song_comb_apply), where a linked region's
@@ -115,12 +114,12 @@ enum { SONG_JOB_FLATTEN = 5,              /* a Combine's track written into one 
        SONG_JOB_UQB = 6,                  /* a unique copy built into a held row: no region changes (song_t.uq) */
        SONG_JOB_UQS = 7 };                /* the unique edit those copies were for, applied at once (song_t.uq) */
 typedef struct {
-    uint8_t  t, src, loop, kind;   /* src: the clip slot copied */
+    uint8_t  t, src, kind;         /* src: the clip slot copied */
+    uint8_t  asis;                 /* UQB: 1 copied as it is, 0 written out along its span (song_unroll_run) */
     uint32_t start, len, off;
     uint8_t  row, row_set;         /* UQB / FLATTEN: the row the edit holds for it; UQB: taken */
     uint32_t cost;                 /* bytes of the song's budget promised to its copy (song_t.promised) */
     uint8_t  quiet;                /* part of a unique edit: its end is not an answer (the edit answers once) */
-    uint8_t  eloop;                /* UQB copying (loop 1): the loop the copy's entry plays with */
     uint8_t  role;                 /* UQB: the copy's part in the edit (SONG_UQR_*) */
     uint8_t  copied;               /* UQB copying: made, its sample (an Audio clip) still loading */
     uint32_t foff;                 /* UQB from a Session slot: the steps into it its region was entered
@@ -139,7 +138,6 @@ typedef struct {
  * the head. Runtime only. */
 typedef struct {
     uint8_t  busy, phase, t, src_row, dst_row, dst_set, dir, aud, lphase, lprev, q, al, at_def, at_v;
-    uint8_t  rloop;                      /* the region's loop as set up */
     uint8_t  qo;                         /* the written clip's quantize: the clip's, or 0 when it is written into the positions */
     uint8_t  lpend;                      /* a fast lane's value due on the next slice's first tick (it read there) */
     /* a drum region: every owned lane in turn, each on its own length,
@@ -266,8 +264,7 @@ typedef struct {
     uint8_t  stage[SONG_TRACKS];       /* a stage's row, let go at the swap (SONG_RG_NONE: none) */
     uint8_t  lnk[SONG_TRACKS];         /* the entry each copy came from, as it was: link slot + 1, or 0 */
     uint8_t  srow[SONG_TRACKS];        /*   ...its row (a copy) */
-    uint8_t  loop[SONG_TRACKS], loop1[SONG_TRACKS];  /* each built copy's entry: its loop */
-    uint32_t off[SONG_TRACKS], off1[SONG_TRACKS];    /*   ...and offset */
+    uint32_t off[SONG_TRACKS], off1[SONG_TRACKS];    /* each built copy's entry: its offset */
     uint32_t start, len, at;           /* the region as asked; split: the cut; paste: the destination */
     /* an edit cutting into a unique region X over [xa, xb) (xa == xb: an
      * insert): X's parts are written to their own spans first (the part
@@ -275,7 +272,7 @@ typedef struct {
     uint8_t  xid, ekind;
     uint32_t xstart, xlen, xa, xb;
     uint8_t  xsrow[SONG_TRACKS];       /* X's rows as they were */
-    uint8_t  row2[SONG_TRACKS], loop2[SONG_TRACKS];
+    uint8_t  row2[SONG_TRACKS];
     uint32_t off2[SONG_TRACKS];
     /* a Combine: the regions in [start, start + len) as they were (song_comb_sig),
      * and the color the one region takes (the held anchor's) */
@@ -346,16 +343,11 @@ typedef struct {
     uint8_t        lnk_on;                        /* tracks the song put on a linked Session clip (bit t):
                                                    * song_release_tracks takes them back to prev_clip */
     uint32_t       prev_pos;                      /* the step the last song_tick played (loop crossing) */
-    uint32_t       stop_at[SONG_TRACKS];          /* a play-once region's content ends on this master
-                                                   * tick (stop_mask bit t): stopped on the tick, not
-                                                   * at the next step, so it never wraps */
-    uint8_t        stop_mask;
     uint8_t        replace;                       /* tracks an edit took off the region they were playing
                                                    * (bit t): placed again on the next step, even into a
                                                    * gap, where cur alone (NONE = NONE) would see nothing
                                                    * to do and leave the clip sounding */
     uint8_t        prev_clip[SONG_TRACKS];        /* each track's Session clip before the song took it */
-    uint8_t        done;                          /* a play-once region ran out (bit t) */
     /* the region clip editor (Edit region clips): while it is open, the song
      * loops its region in place of the song loop (aud, never saved), and the
      * track it edits sits on that region's clip whenever the song lets go */

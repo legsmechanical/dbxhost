@@ -23,7 +23,7 @@
  * The songs that still differ are named, by cause, KNOWN-OPEN (above main).
  * CSF_NOSPLIT=1 (a measure): the same songs, nothing split.
  * Echoes and arpeggios across a combined seam are the Combine fuzz's
- * (FUZZFX, FUZZBAKE variants); a play-once region the UI cannot build. */
+ * (FUZZFX, FUZZBAKE variants). */
 #include "unroll_fuzz.h"
 
 static long g_total, g_restrike, g_split, g_dropped, g_offset, g_unique;

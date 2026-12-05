@@ -142,7 +142,7 @@ static void own_all_rows(seq8_instance_t *inst) {
         for (int i = 0; i < SONG_ROWS; i++) {
             song_rg_t *r = &inst->song.rg[t][i];   /* internal: fixture — every hidden row owned, which no edit path builds */
             memset(r, 0, sizeof *r);
-            r->start = (uint32_t)i * 16u; r->len = 16; r->row = (uint8_t)i; r->loop = 1;
+            r->start = (uint32_t)i * 16u; r->len = 16; r->row = (uint8_t)i;
         }
         inst->song.rg_n[t] = SONG_ROWS;   /* internal: fixture — every hidden row owned, which no edit path builds */
     }
@@ -198,7 +198,7 @@ int main(void) {
 
         hid_row_ensure(inst, 0); hid_row_ensure(inst, 1);   /* as a placement does */
         inst->song.rg_n[1] = 2;   /* internal: fixture — a song poked in directly, the serializer is what is tested */
-        inst->song.rg[1][0] = (song_rg_t){ .start = 0, .len = 32, .row = 0, .loop = 1 };   /* internal: fixture — a song poked in directly, the serializer is what is tested */
+        inst->song.rg[1][0] = (song_rg_t){ .start = 0, .len = 32, .row = 0 };   /* internal: fixture — a song poked in directly, the serializer is what is tested */
         inst->song.rg[1][1] = (song_rg_t){ .start = 32, .len = 64, .off = 4, .row = 1 };   /* internal: fixture — a song poked in directly, the serializer is what is tested */
         inst->state_dirty = 1;
         n = fetch(h);

@@ -60,7 +60,7 @@ static void fill_notes(hx_t *h, int nclips, uint32_t tick_base) {
             for (int i = 0; i < SONG_ROWS; i++) {
                 song_rg_t *r = &inst->song.rg[t][i];   /* internal: fixture — every hidden row owned, which no edit path builds */
                 memset(r, 0, sizeof *r);
-                r->start = (uint32_t)i * 16u; r->len = 16; r->row = (uint8_t)i; r->loop = 1;
+                r->start = (uint32_t)i * 16u; r->len = 16; r->row = (uint8_t)i;
             }
             inst->song.rg_n[t] = SONG_ROWS;   /* internal: fixture — every hidden row owned, which no edit path builds */
         }
