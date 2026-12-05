@@ -20,21 +20,24 @@ static void link1(hx_t *h, int start, int t, int c) {
     hx_set_param(h, "song_link_done", "");
 }
 static void wait_jobs(hx_t *h) {
-    seq8_instance_t *inst = (seq8_instance_t *)h->inst;
-    for (int k = 0; k < 8000 && (inst->song.ur.busy || inst->song.job_head != inst->song.job_tail); k++) hx_render(h, 1);
-    HX_ASSERT(!inst->song.ur.busy && inst->song.job_head == inst->song.job_tail, "the jobs never finished");
+    HX_ASSERT(song_jobs_wait_n(h, 8000, 0) >= 0, "the jobs never finished");
 }
 static void edit(hx_t *h, int t, int id) {
     char v[32];
     snprintf(v, sizeof v, "%d %d", t, id);
     hx_set_param(h, "song_edit", v);
 }
-static uint32_t spos(seq8_instance_t *I) { return song_pos(I); }
+/* the song's step, as song_pos reads it */
+static uint32_t spos(hx_t *h) { return song_rb_pos(h).pos; }
 /* render until the song is at `p` (it may wrap: first time it reads p) */
 static void run_to_pos(hx_t *h, uint32_t p) {
     seq8_instance_t *I = (seq8_instance_t *)h->inst;
     int g = 0;
-    while (!(I->song.run == SONG_RUNNING && spos(I) == p && I->master_tick_in_step == 0) && g++ < 200000) hx_render(h, 1);
+    for (;;) {
+        const song_rb_pos_t q = song_rb_pos(h);
+        if ((q.run == 1 && q.pos == p && I->master_tick_in_step == 0) || g++ >= 200000) break;
+        hx_render(h, 1);
+    }
     HX_ASSERT(g < 200000, "the song never reached the position");
 }
 /* a pad as the UI plays it while recording: the press (sound, and the tick
@@ -67,10 +70,15 @@ int main(void) {
     link1(h, 16, 1, 0);
     hx_set_param(h, "song_unique", "16");
     wait_jobs(h);
-    HX_ASSERT(I->song.sr_n == 2 && (I->song.sr[1].flags & 1) && I->song.sr[1].len == 16, "setup: R1 linked, R2 unique");
-    const int id1 = I->song.sr[0].id, id2 = I->song.sr[1].id;
+    song_rb_region_t sr[SONG_RB_MAX];
+    HX_ASSERT(song_regions(h, sr) == 2 && (sr[1].flags & 1) && sr[1].len == 16, "setup: R1 linked, R2 unique");
+    const int id1 = sr[0].id, id2 = sr[1].id;
     int row2 = -1;
-    for (int i = 0; i < I->song.rg_n[1]; i++) if (I->song.rg[1][i].id == id2) row2 = I->song.rg[1][i].row;
+    {
+        song_rb_entry_t e[SONG_RB_MAX];
+        const int n = song_entries(h, 1, e);
+        for (int i = 0; i < n; i++) if (e[i].id == id2) row2 = e[i].row;
+    }
     HX_ASSERT(row2 >= 0, "setup: R2's copy");
     const int hc = CLIP_HID0 + row2;
 
@@ -81,8 +89,8 @@ int main(void) {
     hx_set_param(h, "record_count_in", "1");
     { int g = 0; while (I->count_in_ticks > 0 && g++ < 40000) hx_render(h, 1); }
     hx_render(h, 2);
-    HX_ASSERT(I->playing && I->song.run == SONG_RUNNING, "the count-in did not start the song");
-    HX_ASSERT(spos(I) >= 16 && spos(I) < 32, "the song did not start at the editor's region");
+    HX_ASSERT(I->playing && song_rb_pos(h).run == 1, "the count-in did not start the song");
+    HX_ASSERT(spos(h) >= 16 && spos(h) < 32, "the song did not start at the editor's region");
     HX_ASSERT(I->tracks[1].recording && I->tracks[1].active_clip == hc, "not recording into the region's copy");
     /* a note on region step 5, then two full passes: it never leaves the region */
     run_to_pos(h, 21);
@@ -91,7 +99,7 @@ int main(void) {
         uint32_t lo = 999, hi = 0;
         for (int b = 0; b < 4000; b++) {
             hx_render(h, 1);
-            const uint32_t p = spos(I);
+            const uint32_t p = spos(h);
             if (p < lo) lo = p;
             if (p > hi) hi = p;
         }
@@ -123,9 +131,9 @@ int main(void) {
     hx_set_param(h, "song_aud", "0 16");
     song_play_from(h, 0);
     run_to_pos(h, 2);
-    { const int seq0 = I->song.rec_seq;
+    { const unsigned seq0 = song_rb_ms(h).rec_seq;
       hx_set_param(h, "t1_recording", "1");
-      HX_ASSERT(I->tracks[1].recording && I->song.rec_seq == seq0, "Edit linked clip: a punch-in was refused"); }
+      HX_ASSERT(I->tracks[1].recording && song_rb_ms(h).rec_seq == seq0, "Edit linked clip: a punch-in was refused"); }
     run_to_pos(h, 3);
     pad_on(h); hx_render(h, 4); pad_off(h);
     hx_render(h, 20);
@@ -139,9 +147,10 @@ int main(void) {
     hx_set_param(h, "song_aud", "-1");
     song_play_from(h, 0);
     run_to_pos(h, 2);
-    { const int seq0 = I->song.rec_seq;
+    { const unsigned seq0 = song_rb_ms(h).rec_seq;
       hx_set_param(h, "t1_recording", "1");
-      HX_ASSERT(!I->tracks[1].recording && I->song.rec_seq == seq0 + 1 && I->song.rec_err == SONG_JOB_LINKED,
+      const song_rb_ms_t ms = song_rb_ms(h);
+      HX_ASSERT(!I->tracks[1].recording && ms.rec_seq == seq0 + 1 && ms.rec_err == SONG_JOB_LINKED,
                 "without the editor a linked region must refuse"); }
     hx_set_param(h, "transport", "stop");
     song_flush(h);
@@ -164,7 +173,7 @@ int main(void) {
     edit(h, 1, id2);                                   /* (no song_aud) */
     hx_set_param(h, "record_count_in", "1");
     { int g = 0; while (I->count_in_ticks > 0 && g++ < 40000) hx_render(h, 1); }
-    HX_ASSERT(I->playing && I->song.run == SONG_OFF, "the editor without its loop started the song");
+    HX_ASSERT(I->playing && song_rb_pos(h).run == 0, "the editor without its loop started the song");
     hx_set_param(h, "t1_recording", "0");
     hx_set_param(h, "transport", "stop");
     song_flush(h);
@@ -172,7 +181,7 @@ int main(void) {
     hx_set_param(h, "song_aud", "16 32");             /* (the loop without the editor) */
     hx_set_param(h, "record_count_in", "1");
     { int g = 0; while (I->count_in_ticks > 0 && g++ < 40000) hx_render(h, 1); }
-    HX_ASSERT(I->playing && I->song.run == SONG_OFF, "the loop without the editor started the song");
+    HX_ASSERT(I->playing && song_rb_pos(h).run == 0, "the loop without the editor started the song");
     hx_set_param(h, "t1_recording", "0");
     hx_set_param(h, "transport", "stop");
     song_flush(h);
@@ -183,7 +192,7 @@ int main(void) {
     hx_set_param(h, "song_aud", "16 32");
     hx_set_param(h, "record_count_in", "1");
     { int g = 0; while (I->count_in_ticks > 0 && g++ < 40000) hx_render(h, 1); }
-    HX_ASSERT(I->song.run == SONG_RUNNING && !I->song.enter && I->song.cur[1] != SONG_RG_NONE,
+    HX_ASSERT(song_rb_pos(h).run == 1 && !I->song.enter && I->song.cur[1] != SONG_RG_NONE,   /* internal: no read-back says the entry is done and track 1 placed */
               "the region was not placed at the count-in's end");
     hx_set_param(h, "t1_recording", "0");
     hx_set_param(h, "transport", "stop");
@@ -211,7 +220,7 @@ int main(void) {
     /* ---- a track with no clip in the region: no count-in ---- */
     edit(h, 3, id2);                                   /* (track 3 has nothing in R2) */
     hx_set_param(h, "song_aud", "16 32");
-    HX_ASSERT(I->song.ed_t == 3, "setup");
+    HX_ASSERT(I->song.ed_t == 3, "setup");   /* internal: no read-back of the editor's track */
     hx_set_param(h, "record_count_in", "3");
     HX_ASSERT(I->count_in_ticks == 0, "a track with no clip in the region counted in");
     edit(h, 3, 0);

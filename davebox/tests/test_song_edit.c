@@ -14,30 +14,42 @@ static void link1(hx_t *h, int start, int t, int c) {
     hx_set_param(h, "song_link", v);
     hx_set_param(h, "song_link_done", "");
 }
-static int sr_at(seq8_instance_t *I, uint32_t start) {
-    for (int k = 0; k < I->song.sr_n; k++) if (I->song.sr[k].start == start) return k;
+/* the region starting at step start (its index in song_sr, *w a copy), or -1 */
+static int sr_at(hx_t *h, uint32_t start, song_rb_region_t *w) {
+    static song_rb_region_t l[SONG_RB_MAX];
+    const int n = song_regions(h, l);
+    for (int k = 0; k < n && k < SONG_RB_MAX; k++) if (l[k].start == start) { if (w) *w = l[k]; return k; }
     return -1;
 }
-static int rg_at(seq8_instance_t *I, int t, uint32_t start) {
-    for (int i = 0; i < I->song.rg_n[t]; i++) if (I->song.rg[t][i].start == start) return i;
-    return -1;
+/* how many song-wide regions there are */
+static int sr_n(hx_t *h) {
+    static song_rb_region_t l[SONG_RB_MAX];
+    return song_regions(h, l);
 }
-static void expect_sr(seq8_instance_t *I, uint32_t start, uint32_t len, uint8_t tracks, const char *what) {
+/* how many entries track t has */
+static int rg_n(hx_t *h, int t) {
+    static song_rb_entry_t l[SONG_RB_MAX];
+    return song_entries(h, t, l);
+}
+static void expect_sr(hx_t *h, uint32_t start, uint32_t len, uint8_t tracks, const char *what) {
     char m[200];
-    const int k = sr_at(I, start);
+    song_rb_region_t w;
+    const int k = sr_at(h, start, &w);
     snprintf(m, sizeof m, "%s: region at %u: %s len %u tracks %02x (want len %u tracks %02x)", what, start,
-             k >= 0 ? "found" : "MISSING", k >= 0 ? I->song.sr[k].len : 0, k >= 0 ? I->song.sr[k].tracks : 0, len, tracks);
-    HX_ASSERT(k >= 0 && I->song.sr[k].len == len && I->song.sr[k].tracks == tracks, m);
+             k >= 0 ? "found" : "MISSING", k >= 0 ? w.len : 0, k >= 0 ? w.tracks : 0, len, tracks);
+    HX_ASSERT(k >= 0 && w.len == len && w.tracks == tracks, m);
 }
 /* track t's entry at start: a looping link to slot c, len long */
-static void expect_link(seq8_instance_t *I, int t, uint32_t start, uint32_t len, int c, uint32_t off, const char *what) {
+static void expect_link(hx_t *h, int t, uint32_t start, uint32_t len, int c, uint32_t off, const char *what) {
     char m[200];
-    const int i = rg_at(I, t, start);
-    const song_rg_t *r = i >= 0 ? &I->song.rg[t][i] : NULL;
-    snprintf(m, sizeof m, "%s: track %d at %u: %s len %u lnk %d off %u loop %d id %d", what, t, start,
-             r ? "found" : "MISSING", r ? r->len : 0, r ? r->lnk : -1, r ? r->off : 0, r ? r->loop : -1, r ? r->id : -1);
-    HX_ASSERT(r && r->len == len && SONG_RG_LINKED(r) && SONG_RG_SLOT(r) == c && r->loop == 1 && r->off == off
-              && r->id == I->song.sr[sr_at(I, start)].id, m);
+    song_rb_entry_t e;
+    song_rb_region_t w;
+    const int i = song_entry_at(h, t, start, &e), k = sr_at(h, start, &w);
+    const song_rb_entry_t *r = i >= 0 ? &e : NULL;
+    snprintf(m, sizeof m, "%s: track %d at %u: %s len %u slot %d off %u loop %d id %d", what, t, start,
+             r ? "found" : "MISSING", r ? r->len : 0, r ? r->slot : -2, r ? r->off : 0, r ? r->loop : -1, r ? r->id : -1);
+    HX_ASSERT(r && r->len == len && r->slot >= 0 && r->slot == c && r->loop == 1 && r->off == off
+              && k >= 0 && r->id == w.id, m);
 }
 static void len_key(hx_t *h, int start, int len) {
     char v[48];
@@ -49,7 +61,7 @@ int main(void) {
     hx_t *h = hx_create(NULL);
     seq8_instance_t *I = (seq8_instance_t *)h->inst;
     HX_NO_LEAD(h);
-    song_t *s = &I->song;
+    song_t *s = &I->song;                                   /* internal: only for the reads labeled below */
 
     song_note(h, 1, 0, 0, 60);
     song_note(h, 2, 0, 0, 62);
@@ -58,61 +70,62 @@ int main(void) {
     /* A [0,16) tracks 1, 2 · B [32,48) track 1 */
     hx_set_param(h, "song_link_row", "0 0"); hx_set_param(h, "song_link_done", "");
     link1(h, 32, 1, 1);
-    expect_sr(I, 0, 16, 0x06, "setup A");
-    expect_sr(I, 32, 16, 0x02, "setup B");
+    expect_sr(h, 0, 16, 0x06, "setup A");
+    expect_sr(h, 32, 16, 0x02, "setup B");
 
     /* ---- lengthen: every entry takes it, still a looping link ---- */
     {
-        const uint32_t rev = s->rev;
+        const uint32_t rev = song_dg(h).rev;
         I->state_dirty = 0;
         len_key(h, 4, 24);                                  /* any step inside A names it */
-        expect_sr(I, 0, 24, 0x06, "lengthened");
-        expect_link(I, 1, 0, 24, 0, 0, "track 1 loops to fill");
-        expect_link(I, 2, 0, 24, 0, 0, "track 2 loops to fill");
-        HX_ASSERT(s->rev != rev && I->state_dirty, "a resize is not an edit the UI or the save sees");
+        expect_sr(h, 0, 24, 0x06, "lengthened");
+        expect_link(h, 1, 0, 24, 0, 0, "track 1 loops to fill");
+        expect_link(h, 2, 0, 24, 0, 0, "track 2 loops to fill");
+        HX_ASSERT(song_dg(h).rev != rev && I->state_dirty, "a resize is not an edit the UI or the save sees");
     }
     /* ---- lengthening stops at the next region ---- */
     len_key(h, 0, 64);
-    expect_sr(I, 0, 32, 0x06, "clamped to the next region's start");
-    expect_link(I, 1, 0, 32, 0, 0, "track 1 clamped");
-    expect_sr(I, 32, 16, 0x02, "the next region untouched");
+    expect_sr(h, 0, 32, 0x06, "clamped to the next region's start");
+    expect_link(h, 1, 0, 32, 0, 0, "track 1 clamped");
+    expect_sr(h, 32, 16, 0x02, "the next region untouched");
     /* ---- shorten, down to one step ---- */
     len_key(h, 0, 4);
-    expect_sr(I, 0, 4, 0x06, "shortened to a beat");
-    expect_link(I, 2, 0, 4, 0, 0, "track 2 shortened");
+    expect_sr(h, 0, 4, 0x06, "shortened to a beat");
+    expect_link(h, 2, 0, 4, 0, 0, "track 2 shortened");
     len_key(h, 32, 1);
-    expect_sr(I, 32, 1, 0x02, "one step");
+    expect_sr(h, 32, 1, 0x02, "one step");
     len_key(h, 32, 0);
-    expect_sr(I, 32, 1, 0x02, "a zero length was taken");
+    expect_sr(h, 32, 1, 0x02, "a zero length was taken");
     /* ---- a gap, or nothing changing, is a no-op ---- */
     {
-        const uint32_t rev = s->rev;
+        const uint32_t rev = song_dg(h).rev;
         len_key(h, 20, 8);
         len_key(h, 0, 4);
-        HX_ASSERT(s->rev == rev && s->sr_n == 2, "a resize at a gap or to the same length changed the song");
+        HX_ASSERT(song_dg(h).rev == rev && sr_n(h) == 2, "a resize at a gap or to the same length changed the song");
     }
     /* ---- the last region stops at the song's end ---- */
     len_key(h, 32, (int)SONG_MAX_STEPS);
-    expect_sr(I, 32, SONG_MAX_STEPS - 32, 0x02, "clamped to the song's end");
+    expect_sr(h, 32, SONG_MAX_STEPS - 32, 0x02, "clamped to the song's end");
     len_key(h, 32, 16);
     /* ---- what a track holds in the new part makes way ---- */
     {
         song_put(h, 2, 0, 8, 4, 1);                         /* a copy of track 2's own, in [8,12) */
-        for (int k = 0; k < 400 && s->job_head != s->job_tail; k++) hx_render(h, 1);
-        HX_ASSERT(rg_at(I, 2, 8) >= 0 && s->rg[2][rg_at(I, 2, 8)].id == 0, "setup: a free copy after A on track 2");
+        song_jobs_wait_n(h, 400, 0);
+        song_rb_entry_t e;
+        HX_ASSERT(song_entry_at(h, 2, 8, &e) >= 0 && e.id == 0, "setup: a free copy after A on track 2");
         len_key(h, 0, 16);
-        expect_sr(I, 0, 16, 0x06, "lengthened over the copy");
-        HX_ASSERT(s->rg_n[2] == 1 && rg_at(I, 2, 8) < 0, "the copy in the new part stayed: overlap");
-        expect_link(I, 2, 0, 16, 0, 0, "track 2 over the copy");
+        expect_sr(h, 0, 16, 0x06, "lengthened over the copy");
+        HX_ASSERT(rg_n(h, 2) == 1 && song_entry_at(h, 2, 8, NULL) < 0, "the copy in the new part stayed: overlap");
+        expect_link(h, 2, 0, 16, 0, 0, "track 2 over the copy");
     }
 
     /* ---- shortening under the playhead lets the track go ---- */
     {
         song_play_from(h, 0);
         song_run_to(h, song_now(h) + 10 * TICKS_PER_STEP);
-        HX_ASSERT(s->cur[1] != SONG_RG_NONE, "control: track 1 plays A");
+        HX_ASSERT(s->cur[1] != SONG_RG_NONE, "control: track 1 plays A");   /* internal: which entry a track plays now, no read-back carries it */
         len_key(h, 0, 8);
-        HX_ASSERT(s->cur[1] == SONG_RG_NONE && s->cur[2] == SONG_RG_NONE, "a region cut before the playhead kept playing");
+        HX_ASSERT(s->cur[1] == SONG_RG_NONE && s->cur[2] == SONG_RG_NONE, "a region cut before the playhead kept playing");   /* internal: which entry a track plays now, no read-back carries it */
         hx_set_param(h, "song_play", "0");
         hx_set_param(h, "transport", "stop");
         song_flush(h);
@@ -122,31 +135,31 @@ int main(void) {
     /* ---- delete, leaving the gap: song_clr over its span ---- */
     hx_set_param(h, "song_loop", "32 48");
     hx_set_param(h, "song_clr", "-1 0 16");
-    HX_ASSERT(s->sr_n == 1 && sr_at(I, 0) < 0 && s->rg_n[2] == 0, "the region did not go");
-    expect_sr(I, 32, 16, 0x02, "the later region stayed where it was");
-    HX_ASSERT(s->loop_a == 32 && s->loop_b == 48, "the loop moved with no ripple");
+    HX_ASSERT(sr_n(h) == 1 && sr_at(h, 0, NULL) < 0 && rg_n(h, 2) == 0, "the region did not go");
+    expect_sr(h, 32, 16, 0x02, "the later region stayed where it was");
+    { const song_dg_t d = song_dg(h); HX_ASSERT(d.loop_a == 32 && d.loop_b == 48, "the loop moved with no ripple"); }
     /* ---- delete, closing the gap: song_rm pulls the rest left, the loop too ---- */
     hx_set_param(h, "song_link_row", "0 0"); hx_set_param(h, "song_link_done", "");
     link1(h, 64, 1, 0);
     hx_set_param(h, "song_rm", "-1 0 16");
-    HX_ASSERT(s->sr_n == 2 && sr_at(I, 0) < 0, "the region did not go");
-    expect_sr(I, 16, 16, 0x02, "pulled left by its length");
-    expect_sr(I, 48, 16, 0x02, "the one after pulled left too");
-    HX_ASSERT(s->loop_a == 16 && s->loop_b == 32, "the loop did not move with the ripple");
-    expect_link(I, 1, 16, 16, 1, 0, "its entry moved with it");
+    HX_ASSERT(sr_n(h) == 2 && sr_at(h, 0, NULL) < 0, "the region did not go");
+    expect_sr(h, 16, 16, 0x02, "pulled left by its length");
+    expect_sr(h, 48, 16, 0x02, "the one after pulled left too");
+    { const song_dg_t d = song_dg(h); HX_ASSERT(d.loop_a == 16 && d.loop_b == 32, "the loop did not move with the ripple"); }
+    expect_link(h, 1, 16, 16, 1, 0, "its entry moved with it");
 
     /* ---- insert inside a region: split, both halves linked, the gap between ---- */
     hx_set_param(h, "song_ins", "-1 20 8");
-    expect_sr(I, 16, 4, 0x02, "the first half");
-    expect_sr(I, 28, 12, 0x02, "the second half, after the gap");
-    expect_link(I, 1, 16, 4, 1, 0, "the first half links its clip");
-    expect_link(I, 1, 28, 12, 1, 4, "the second half links its clip, its phase carried on");
-    expect_sr(I, 56, 16, 0x02, "the region after moved by the insert");
-    HX_ASSERT(s->loop_a == 16 && s->loop_b == 40, "the loop end did not move with the insert");
+    expect_sr(h, 16, 4, 0x02, "the first half");
+    expect_sr(h, 28, 12, 0x02, "the second half, after the gap");
+    expect_link(h, 1, 16, 4, 1, 0, "the first half links its clip");
+    expect_link(h, 1, 28, 12, 1, 4, "the second half links its clip, its phase carried on");
+    expect_sr(h, 56, 16, 0x02, "the region after moved by the insert");
+    { const song_dg_t d = song_dg(h); HX_ASSERT(d.loop_a == 16 && d.loop_b == 40, "the loop end did not move with the insert"); }
     /* insert at a region's start: the region moves whole */
     hx_set_param(h, "song_ins", "-1 56 16");
-    expect_sr(I, 72, 16, 0x02, "moved whole, not split");
-    HX_ASSERT(s->sr_n == 3, "an insert at a start split something");
+    expect_sr(h, 72, 16, 0x02, "moved whole, not split");
+    HX_ASSERT(sr_n(h) == 3, "an insert at a start split something");
 
     /* ---- every edit answers at once (job_seq), done, a no-op or refused ---- */
     {
@@ -158,17 +171,20 @@ int main(void) {
         link1(h, 0, 1, 0);
         for (int q = 0; q < 6; q++) {
             char m[96];
-            s->job_err = 99;
-            const uint32_t seq = s->job_seq;
+            s->job_err = 99;                                  /* internal: setup poke, so an answer that leaves the error alone shows */
+            const uint32_t seq = song_dg(h).jseq;
             hx_set_param(h, ok[q][0], ok[q][1]);
-            snprintf(m, sizeof m, "%s %s was not answered OK (err %d)", ok[q][0], ok[q][1], s->job_err);
-            HX_ASSERT(s->job_seq == seq + 1 && s->job_err == SONG_JOB_OK, m);
+            const song_dg_t d = song_dg(h);
+            snprintf(m, sizeof m, "%s %s was not answered OK (err %d)", ok[q][0], ok[q][1], d.err);
+            HX_ASSERT(d.jseq == seq + 1 && d.err == SONG_JOB_OK, m);
         }
         /* an insert past the song's end is refused, not dropped */
         link1(h, SONG_MAX_STEPS - 16, 1, 0);
-        const uint32_t seq = s->job_seq, len = song_length(s);
+        const song_dg_t d0 = song_dg(h);
+        const uint32_t seq = d0.jseq, len = d0.len;
         hx_set_param(h, "song_ins", "-1 0 32");
-        HX_ASSERT(s->job_seq == seq + 1 && s->job_err == SONG_JOB_BARS && song_length(s) == len,
+        const song_dg_t d = song_dg(h);
+        HX_ASSERT(d.jseq == seq + 1 && d.err == SONG_JOB_BARS && d.len == len,
                   "an insert past the song's end was not refused");
     }
 
@@ -197,7 +213,7 @@ int main(void) {
                 snprintf(m, sizeof m, "%s %s: %d notes in the gap, clip_playing %d", keys[q][0], keys[q][1],
                          hits, I->tracks[3].clip_playing);
                 HX_ASSERT(hits == 0 && !I->tracks[3].clip_playing, m);
-                HX_ASSERT(!(s->replace & (1u << 3)), "the re-place mark outlived the placing: the track relaunches every step");
+                HX_ASSERT(!(s->replace & (1u << 3)), "the re-place mark outlived the placing: the track relaunches every step");   /* internal: the playback re-place mark, no read-back carries it */
             } else
                 HX_ASSERT(hits == 2, "control: with no edit both notes play");
             hx_set_param(h, "transport", "stop");

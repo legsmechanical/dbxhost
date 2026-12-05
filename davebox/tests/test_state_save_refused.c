@@ -58,17 +58,17 @@ static void fill_notes(hx_t *h, int nclips, uint32_t tick_base) {
     if (nclips > NUM_TRACKS * NUM_CLIPS) {       /* past the Session rows: the song owns them all */
         for (int t = 0; t < NUM_TRACKS; t++) {
             for (int i = 0; i < SONG_ROWS; i++) {
-                song_rg_t *r = &inst->song.rg[t][i];
+                song_rg_t *r = &inst->song.rg[t][i];   /* internal: fixture — every hidden row owned, which no edit path builds */
                 memset(r, 0, sizeof *r);
                 r->start = (uint32_t)i * 16u; r->len = 16; r->row = (uint8_t)i; r->loop = 1;
             }
-            inst->song.rg_n[t] = SONG_ROWS;
+            inst->song.rg_n[t] = SONG_ROWS;   /* internal: fixture — every hidden row owned, which no edit path builds */
         }
         for (int i = 0; i < SONG_ROWS; i++) hid_row_ensure(inst, i);   /* as a placement does */
     }
     for (int t = 0; t < NUM_TRACKS && k < nclips; t++)
         for (int c = 0; c < CLIP_SLOTS && k < nclips; c++) {
-            if (c == NUM_CLIPS || (c > NUM_CLIPS && !song_has_regions(&inst->song))) continue;
+            if (c == NUM_CLIPS || (c > NUM_CLIPS && !song_has_regions(&inst->song))) continue;   /* internal: fixture — fill the hidden rows only when the song owns them */
             k++;
             clip_t *cl = &inst->tracks[t].clips[c];
             for (int i = 0; i < MAX_NOTES_PER_CLIP; i++) {
@@ -89,7 +89,7 @@ static void clear_notes(hx_t *h) {
     seq8_instance_t *inst = (seq8_instance_t *)h->inst;
     for (int t = 0; t < NUM_TRACKS; t++)
         for (int c = 0; c < CLIP_SLOTS; c++) inst->tracks[t].clips[c].note_count = 0;
-    memset(inst->song.rg_n, 0, sizeof inst->song.rg_n);
+    memset(inst->song.rg_n, 0, sizeof inst->song.rg_n);   /* internal: undo the fixture's regions so the project fits again */
     inst->state_dirty = 1;
 }
 

@@ -40,20 +40,30 @@ static void key(hx_t *h, const char *k, const char *fmt, int a, int b, int c) {
 }
 static void wait_jobs(hx_t *h) {
     seq8_instance_t *I = (seq8_instance_t *)h->inst;
-    for (int k = 0; k < 8000 && (I->song.ur.busy || I->song.job_head != I->song.job_tail); k++) {
+    for (int k = 0; k < 8000 && song_jobs_busy(I); k++) {
         hx_render(h, 1);
         usleep(200);
     }
-    HX_ASSERT(!I->song.ur.busy && I->song.job_head == I->song.job_tail, "the jobs never finished");
+    HX_ASSERT(!song_jobs_busy(I), "the jobs never finished");
 }
 static void wait_loaded(hx_t *h, int t, int c) {
     seq8_instance_t *I = (seq8_instance_t *)h->inst;
     for (int i = 0; i < 4000 && au_slot(I, t, c)->state == 1; i++) { hx_render(h, 1); usleep(500); }
 }
-static const song_rg_t *rg_at(seq8_instance_t *I, int t, uint32_t start) {
-    for (int i = 0; i < I->song.rg_n[t]; i++) if (I->song.rg[t][i].start == start) return &I->song.rg[t][i];
-    return NULL;
+/* track t's entry at step start, as the UI reads it (song_rg_<t>); NULL: none */
+static const song_rb_entry_t *rg_at(hx_t *h, int t, uint32_t start) {
+    static song_rb_entry_t e;
+    return song_entry_at(h, t, start, &e) >= 0 ? &e : NULL;
 }
+/* song_comps' head: the bake's answer, "bake_seq bake_ok|" */
+static void comps_bake(hx_t *h, unsigned *seq, int *ok) {
+    char b[1024];
+    b[0] = 0;
+    hx_get_param(h, "song_comps", b, sizeof b);
+    HX_ASSERT(sscanf(b, "%u %d|", seq, ok) == 2, "song_comps did not parse");
+}
+static int bake_ok(hx_t *h) { unsigned q; int ok; comps_bake(h, &q, &ok); return ok; }
+static uint8_t bake_seq(hx_t *h) { unsigned q; int ok; comps_bake(h, &q, &ok); return (uint8_t)q; }
 static char g_root[256];
 static char g_state[1u << 20], g_setup[16384];
 
@@ -107,13 +117,13 @@ static hx_t *rig(void) {
     hx_set_param(h, "song_len", "24 16");
     key(h, "song_combine", "%d %d", 0, 24, 0);
     wait_jobs(h);
-    HX_ASSERT(I->song.job_err == SONG_JOB_OK, "setup: combined");
-    const song_rg_t *r = rg_at(I, 4, 0);
+    HX_ASSERT(song_dg(h).err == SONG_JOB_OK, "setup: combined");
+    const song_rb_entry_t *r = rg_at(h, 4, 0);
     HX_ASSERT(r && r->len == 40 && au_slot(I, 4, CLIP_HID0 + r->row)->npart == 2, "setup: a composite of two parts, 40 steps");
-    HX_ASSERT(song_length(&I->song) == 40, "setup: it ends the song");
+    HX_ASSERT(song_dg(h).len == 40, "setup: it ends the song");
     return h;
 }
-static int region_id(seq8_instance_t *I) { return rg_at(I, 4, 0)->id; }
+static int region_id(hx_t *h) { return rg_at(h, 4, 0)->id; }
 
 /* run until the take leaves ARMED / STARTING / RECORDING; returns the slot
  * energy fed while it recorded */
@@ -146,7 +156,7 @@ int main(void) {
 
     hx_t *h = rig();
     seq8_instance_t *I = (seq8_instance_t *)h->inst;
-    const int id = region_id(I);
+    const int id = region_id(h);
 
     /* ---- song_comps: the composite ---- */
     HX_ASSERT(hx_get_param(h, "song_comps", out, sizeof out) > 0, "song_comps");
@@ -176,7 +186,7 @@ int main(void) {
     hx_render(h, 8);
     hx_set_param(h, "resample_clear", "1");
     {   /* a part still loading would render silence: refused */
-        const song_rg_t *rr = rg_at(I, 4, 0);
+        const song_rb_entry_t *rr = rg_at(h, 4, 0);
         au_clip_t *pc = au_slot(I, 4, CLIP_HID0 + au_slot(I, 4, CLIP_HID0 + rr->row)->prow[1]);
         const uint8_t st0 = pc->state;
         pc->state = 1;
@@ -204,7 +214,7 @@ int main(void) {
         hx_stub_feed_reset();
         snprintf(v, sizeof v, "4 0 40 |%s/rt.wav", g_root);
         hx_set_param(h, "song_take", v);
-        HX_ASSERT(I->playing && I->resample_state == RS_ARMED && I->song.run == SONG_RUNNING, "the take did not start the song");
+        HX_ASSERT(I->playing && I->resample_state == RS_ARMED && song_rb_pos(h).run, "the take did not start the song");
         HX_ASSERT(I->resample_rt_why == RS_RT_HOST, "real time without saying why");
         const uint64_t e = run_take(h, &blocks);
         HX_ASSERT(I->resample_state == RS_DONE, "the take did not finish (the song's end stopped it?)");
@@ -214,13 +224,14 @@ int main(void) {
         HX_ASSERT(frames == rs_ticks_to_frames(I, 40 * TICKS_PER_STEP), "the take is not the span's frames");
         HX_ASSERT(path && strstr(path, "rt.wav"), "the take's path");
         HX_ASSERT(e > 0, "the slot was silent during the take");
-        HX_ASSERT(I->song.aud && I->song.aud_a == 0 && I->song.aud_b == 40, "the span does not loop during the take");
+        HX_ASSERT(I->song.aud && I->song.aud_a == 0 && I->song.aud_b == 40, "the span does not loop during the take");   /* internal: the take's own loop (song.aud) — no read-back */
         hx_set_param(h, "transport", "stop");
         hx_render(h, 4);
         hx_set_param(h, "resample_clear", "1");
-        HX_ASSERT(!I->song.aud && !I->song.tk && I->song.loop_on && I->song.loop_a == 16 && I->song.loop_b == 24,
+        const song_dg_t d = song_dg(h);
+        HX_ASSERT(!I->song.aud && !I->song.tk && d.loop_on && d.loop_a == 16 && d.loop_b == 24,   /* internal: the editor's loop and the take (song.aud, song.tk) — no read-back */
                   "the stop did not put the loops back");
-        HX_ASSERT(I->song.run == SONG_OFF && I->tracks[4].active_clip == 2 && I->tracks[1].active_clip == 3,
+        HX_ASSERT(!song_rb_pos(h).run && I->tracks[4].active_clip == 2 && I->tracks[1].active_clip == 3,
                   "the tracks are not back on their Session clips");
         hx_set_param(h, "song_loop_on", "0");
     }
@@ -237,7 +248,7 @@ int main(void) {
         hx_set_param(h, "transport", "stop");
         hx_render(h, 4);
         hx_set_param(h, "resample_clear", "1");
-        HX_ASSERT(I->song.aud && I->song.aud_a == 0 && I->song.aud_b == 16, "the editor's loop was lost");
+        HX_ASSERT(I->song.aud && I->song.aud_a == 0 && I->song.aud_b == 16, "the editor's loop was lost");   /* internal: the editor's loop (song.aud) — no read-back */
         hx_set_param(h, "song_aud", "-1");
     }
 
@@ -265,7 +276,7 @@ int main(void) {
         hx_render(h, 64);
         hx_set_param(h, "transport", "stop");
         hx_render(h, 4);
-        HX_ASSERT(I->resample_state == RS_CANCELLED && !I->song.aud && !I->song.tk && I->song.run == SONG_OFF,
+        HX_ASSERT(I->resample_state == RS_CANCELLED && !I->song.aud && !I->song.tk && !song_rb_pos(h).run,   /* internal: the editor's loop and the take (song.aud, song.tk) — no read-back */
                   "a cancelled take left its loop");
         hx_set_param(h, "resample_clear", "1");
     }
@@ -293,7 +304,7 @@ int main(void) {
         HX_ASSERT(I->resample_offline && hx_stub_ot_begins() == 2, "setup: offline again");
         hx_stub_ot_set(MOVE_OFFLINE_FAILED, 0, 0);
         hx_render(h, 1);
-        HX_ASSERT(I->playing && I->song.run == SONG_RUNNING && I->resample_state >= RS_ARMED
+        HX_ASSERT(I->playing && song_rb_pos(h).run && I->resample_state >= RS_ARMED
                   && I->resample_rt_why == RS_RT_FAILED, "a failed offline take did not record in real time");
         hx_set_param(h, "transport", "stop");
         hx_render(h, 4);
@@ -310,24 +321,24 @@ int main(void) {
         mkdir(dir, 0775);
         snprintf(pth, sizeof pth, "%s/take.wav", dir);
         write_ramp(pth, 5.0, 2);
-        const song_rg_t *r = rg_at(I, 4, 0);
+        const song_rb_entry_t *r = rg_at(h, 4, 0);
         const int row = r->row, c = CLIP_HID0 + row;
         const au_clip_t *cl = au_slot(I, 4, c);
         const int p0 = cl->prow[0], p1 = cl->prow[1];
-        HX_ASSERT(((I->song.prows[4] >> p0) & 1u) && ((I->song.prows[4] >> p1) & 1u), "setup: the parts' rows");
+        HX_ASSERT(((I->song.prows[4] >> p0) & 1u) && ((I->song.prows[4] >> p1) & 1u), "setup: the parts' rows");   /* internal: the rows composites name as parts (song.prows) — no read-back */
         /* refused: the wrong span, playing, a melodic track */
-        const uint8_t s0 = I->song.bake_seq;
+        const uint8_t s0 = bake_seq(h);
         snprintf(v, sizeof v, "4 %d 39 |%s", id, pth);
         hx_set_param(h, "song_au_bake", v);
-        HX_ASSERT(!I->song.bake_ok && I->song.bake_seq == (uint8_t)(s0 + 1) && cl->npart == 2, "the wrong span was baked");
+        HX_ASSERT(!bake_ok(h) && bake_seq(h) == (uint8_t)(s0 + 1) && cl->npart == 2, "the wrong span was baked");
         snprintf(v, sizeof v, "1 %d 40 |%s", id, pth);
         hx_set_param(h, "song_au_bake", v);
-        HX_ASSERT(!I->song.bake_ok && cl->npart == 2, "a melodic track was baked");
+        HX_ASSERT(!bake_ok(h) && cl->npart == 2, "a melodic track was baked");
         hx_set_param(h, "transport", "play");
         hx_render(h, 4);
         snprintf(v, sizeof v, "4 %d 40 |%s", id, pth);
         hx_set_param(h, "song_au_bake", v);
-        HX_ASSERT(!I->song.bake_ok && cl->npart == 2, "baked while playing");
+        HX_ASSERT(!bake_ok(h) && cl->npart == 2, "baked while playing");
         hx_set_param(h, "transport", "stop");
         hx_render(h, 4);
         /* a file that does not load: nothing changes, said */
@@ -335,10 +346,10 @@ int main(void) {
             char bad[300];
             snprintf(bad, sizeof bad, "4 %d 40 |%s/missing.wav", id, dir);
             hx_set_param(h, "song_au_bake", bad);
-            HX_ASSERT(I->song.bake_ok == 1 && I->song.bk_on && cl->npart == 2, "a bake did not wait for its file");
-            for (int i = 0; i < 4000 && I->song.bk_on; i++) { hx_render(h, 1); usleep(500); }
-            HX_ASSERT(I->song.bake_ok == 3 && cl->npart == 2 && cl->pspan == 40, "a file that did not load lost the parts");
-            HX_ASSERT(((I->song.prows[4] >> p0) & 1u) && ((I->song.prows[4] >> p1) & 1u)
+            HX_ASSERT(bake_ok(h) == 1 && I->song.bk_on && cl->npart == 2, "a bake did not wait for its file");   /* internal: the bake's file load under way (song.bk_on) — no read-back */
+            for (int i = 0; i < 4000 && I->song.bk_on; i++) { hx_render(h, 1); usleep(500); }   /* internal: waits on the bake's file load (song.bk_on) */
+            HX_ASSERT(bake_ok(h) == 3 && cl->npart == 2 && cl->pspan == 40, "a file that did not load lost the parts");
+            HX_ASSERT(((I->song.prows[4] >> p0) & 1u) && ((I->song.prows[4] >> p1) & 1u)   /* internal: the rows composites name as parts (song.prows) — no read-back */
                       && au_slot(I, 4, CLIP_HID0 + p0)->name[0] && au_slot(I, 4, CLIP_HID0 + p1)->name[0],
                       "a failed bake let a part's row go");
         }
@@ -346,15 +357,16 @@ int main(void) {
         hx_set_param(h, "bpm", "100");
         hx_render(h, 4);
         hx_set_param(h, "song_au_bake", v);
-        HX_ASSERT(I->song.bake_ok == 1 && cl->npart == 2, "the composite went before its file was in");
-        for (int i = 0; i < 4000 && I->song.bk_on; i++) { hx_render(h, 1); usleep(500); }
-        HX_ASSERT(I->song.bake_ok == 2, "not baked");
+        HX_ASSERT(bake_ok(h) == 1 && cl->npart == 2, "the composite went before its file was in");
+        for (int i = 0; i < 4000 && I->song.bk_on; i++) { hx_render(h, 1); usleep(500); }   /* internal: waits on the bake's file load (song.bk_on) */
+        HX_ASSERT(bake_ok(h) == 2, "not baked");
         HX_ASSERT(!cl->npart && !cl->pspan, "still a composite");
-        HX_ASSERT(!((I->song.prows[4] >> p0) & 1u) && !((I->song.prows[4] >> p1) & 1u), "the parts' rows are still the song's");
+        HX_ASSERT(!((I->song.prows[4] >> p0) & 1u) && !((I->song.prows[4] >> p1) & 1u), "the parts' rows are still the song's");   /* internal: the rows composites name as parts (song.prows) — no read-back */
         HX_ASSERT(p0 != row && p1 != row, "setup: the parts' rows are not the region's own");
         hx_set_param(h, "song_undo_drop", "");          /* (an undo step keeps the rows it names) */
-        HX_ASSERT(!((song_track_rows(&I->song, 4) >> p0) & 1u) && !((song_track_rows(&I->song, 4) >> p1) & 1u)
-                  && !I->song.hold[4], "a part's row is still in use");
+        const uint64_t used = song_track_rows(&I->song, 4);   /* internal: the track's rows in use (song_track_rows) — no read-back */
+        const int held = I->song.hold[4];                      /* internal: the track's rows held (song.hold) — no read-back */
+        HX_ASSERT(!((used >> p0) & 1u) && !((used >> p1) & 1u) && !held, "a part's row is still in use");
         HX_ASSERT(!au_slot(I, 4, CLIP_HID0 + p0)->name[0] && !au_slot(I, 4, CLIP_HID0 + p1)->name[0],
                   "a part's row was not let go (it still holds its sample)");
         HX_ASSERT(cl->state == 2 && !strcmp(cl->name, "take.wav"), "the take did not load");
@@ -390,7 +402,7 @@ int main(void) {
     {
         song_note(h, 7, 2, 0, 40);
         key(h, "song_link", "%d %d %d", 300, 7, 2); hx_set_param(h, "song_link_done", "");
-        HX_ASSERT(song_length(&I->song) > 257, "setup: a song past 257 steps");
+        HX_ASSERT(song_dg(h).len > 257, "setup: a song past 257 steps");
         snprintf(v, sizeof v, "4 0 257 |%s/x.wav", g_root);
         hx_set_param(h, "song_take", v);
         HX_ASSERT(I->resample_state == RS_FAILED && I->resample_err == RS_ERR_SPAN && !I->playing,
@@ -417,7 +429,7 @@ int main(void) {
         snprintf(v, sizeof v, "4 0 40 |%s/off.wav", g_root);
         hx_t *cp = copy_of(snap, g_setup, "song_take", v);
         seq8_instance_t *C = (seq8_instance_t *)cp->inst;
-        HX_ASSERT(C->offline && C->playing && C->song.run == SONG_RUNNING && C->resample_state == RS_ARMED,
+        HX_ASSERT(C->offline && C->playing && song_rb_pos(cp).run && C->resample_state == RS_ARMED,
                   "the copy did not play the song for the take");
         const int slot = C->tracks[4].pfx.slot;
         static uint64_t eb[4000];

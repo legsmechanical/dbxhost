@@ -52,33 +52,39 @@ static void write_ramp8(const char *path, double secs) {
 }
 static void wait_jobs(hx_t *h) {
     seq8_instance_t *I = (seq8_instance_t *)h->inst;
-    for (int k = 0; k < 8000 && (I->song.ur.busy || I->song.job_head != I->song.job_tail
-                                 || au_slot(I, 4, I->tracks[4].active_clip)->state == 1); k++) {
+    for (int k = 0; k < 8000 && (song_jobs_busy(I) || au_slot(I, 4, I->tracks[4].active_clip)->state == 1); k++) {
         hx_render(h, 1);
         usleep(200);                                   /* (a copy's sample loads on its own thread) */
     }
-    HX_ASSERT(!I->song.ur.busy && I->song.job_head == I->song.job_tail, "the jobs never finished");
+    HX_ASSERT(!song_jobs_busy(I), "the jobs never finished");
 }
 /* Split here as it was before Josh's 2026-12-03 ruling (a linked region's
  * halves are now both links): the split, then its second half made a copy
  * if it came out linked — what these copies' tests are about. */
 static void split_u(hx_t *h, const char *at) {
-    seq8_instance_t *I = (seq8_instance_t *)h->inst;
+    song_rb_region_t sr[SONG_RB_MAX];
     hx_set_param(h, "song_split", at);
     wait_jobs(h);
     const uint32_t c = (uint32_t)atoi(at) - (uint32_t)atoi(at) % 4u;
-    for (int k = 0; k < I->song.sr_n; k++)
-        if (I->song.sr[k].start == c && !(I->song.sr[k].flags & SONG_SR_UNIQUE)) { hx_set_param(h, "song_unique", at); wait_jobs(h); break; }
+    const int n = song_regions(h, sr);
+    for (int k = 0; k < n; k++)
+        if (sr[k].start == c && !(sr[k].flags & SONG_SR_UNIQUE)) { hx_set_param(h, "song_unique", at); wait_jobs(h); break; }
 }
 static void key(hx_t *h, const char *k, const char *fmt, int a, int b, int c) {
     char v[64];
     snprintf(v, sizeof v, fmt, a, b, c);
     hx_set_param(h, k, v);
 }
-static const song_rg_t *rg_at(seq8_instance_t *I, uint32_t start) {
-    for (int i = 0; i < I->song.rg_n[4]; i++) if (I->song.rg[4][i].start == start) return &I->song.rg[4][i];
-    return NULL;
+/* track 4's entry at step start as the UI reads it (song_rg_4 + song_rgx_4),
+ * NULL: none. Each call fills the next of a few buffers, so the two or three
+ * a check holds at once stay apart. */
+static const song_rb_entry_t *rg_at(hx_t *h, uint32_t start) {
+    static song_rb_entry_t pool[8];
+    static int next;
+    song_rb_entry_t *e = &pool[next++ & 7];
+    return song_entry_at(h, 4, start, e) >= 0 ? e : NULL;
 }
+#define RB_LINKED(e) ((e)->slot >= 0)                  /* a link (it plays a Session slot), not a copy */
 
 static char g_root[256];
 static int g_mode;
@@ -124,7 +130,7 @@ static void take(hx_t *h, int16_t *out, int nb, int at, const char *k, const cha
         if (b == g_bpm_at) hx_set_param(h, "bpm", "97");
         if (b == g_bpm_back) hx_set_param(h, "bpm", "120");
         blk(h);
-        if (k && swapped && b >= at && *swapped < 0 && !I->song.uq.op) *swapped = b;
+        if (k && swapped && b >= at && *swapped < 0 && !song_jobs_busy(I)) *swapped = b;
         if (k && b >= at && swapped && *swapped < 0) usleep(300);
         const int16_t *x = hx_stub_feed_last(4);
         for (int f = 0; f < 128; f++) out[b * 128 + f] = x ? x[f * 2] : 0;
@@ -299,15 +305,14 @@ int main(void) {
     {
         g_mode = M_FREE;
         hx_t *h = rig();
-        seq8_instance_t *I = (seq8_instance_t *)h->inst;
         const int NB = 40 * 5512 / 128;
         key(h, "song_link", "%d %d %d", 0, 4, 0); hx_set_param(h, "song_link_done", "");
         hx_set_param(h, "song_len", "0 40");                     /* the clip (and the sample) end at 32 */
         take(h, F, NB, -1, NULL, NULL, NULL);
         split_u(h, "16");                     /* [16,40): 16 steps to the end, 8 from Start */
         wait_jobs(h);
-        const song_rg_t *rb = rg_at(I, 16);
-        HX_ASSERT(rb && !SONG_RG_LINKED(rb), "setup: a Free copy across the sample's end");
+        const song_rb_entry_t *rb = rg_at(h, 16);
+        HX_ASSERT(rb && !RB_LINKED(rb), "setup: a Free copy across the sample's end");
         take(h, G, NB, -1, NULL, NULL, NULL);
         for (int x = 0; x < NB * 128; x++)
             if (F[x] != G[x]) {
@@ -361,8 +366,8 @@ int main(void) {
             hx_set_param(h, "song_len", "0 16");      /* the clip's first bar (it is two) */
             hx_set_param(h, "song_unique", "0");
             wait_jobs(h);
-            const song_rg_t *r = rg_at(I, 0);
-            HX_ASSERT(r && !SONG_RG_LINKED(r), "setup: unique");
+            const song_rb_entry_t *r = rg_at(h, 0);
+            HX_ASSERT(r && !RB_LINKED(r), "setup: unique");
             const au_clip_t *a = au_slot(I, 4, CLIP_HID0 + r->row);
             const clip_t *cl = &I->tracks[4].clips[CLIP_HID0 + r->row];
             snprintf(m, sizeof m, "Make unique (%s): origin %u, its source %u, its loop %u ticks", MNAME[g_mode], a->osat[0], a->olen, (unsigned)cl->length * cl->ticks_per_step);
@@ -385,8 +390,8 @@ int main(void) {
             wait_jobs(h);
             split_u(h, "16");
             wait_jobs(h);
-            const song_rg_t *r1 = rg_at(I, 0), *r2 = rg_at(I, 16);
-            HX_ASSERT(r1 && r2 && !SONG_RG_LINKED(r1) && !SONG_RG_LINKED(r2) && r1->row != r2->row, "setup: two halves");
+            const song_rb_entry_t *r1 = rg_at(h, 0), *r2 = rg_at(h, 16);
+            HX_ASSERT(r1 && r2 && !RB_LINKED(r1) && !RB_LINKED(r2) && r1->row != r2->row, "setup: two halves");
             const au_clip_t *a1 = au_slot(I, 4, CLIP_HID0 + r1->row), *a2 = au_slot(I, 4, CLIP_HID0 + r2->row);
             snprintf(m, sizeof m, "Split (%s): origins %u / %u", MNAME[g_mode], a1->osat[0], a2->osat[0]);
             HX_ASSERT(a1->osat[0] == 0 && a2->osat[0] == 16u * TICKS_PER_STEP && a1->olen == a2->olen && a1->olen, m);
@@ -402,8 +407,10 @@ int main(void) {
                 static char blob[SONG_BLOB_MAX];
                 struct { int c; uint32_t org, olen, ols; uint16_t len, tps; } was[8];
                 int nw = 0;
-                for (int i = 0; i < I->song.rg_n[4] && nw < 8; i++) {
-                    const int c = CLIP_HID0 + I->song.rg[4][i].row;
+                song_rb_entry_t l[SONG_RB_MAX];
+                const int ln = song_entries(h, 4, l);
+                for (int i = 0; i < ln && nw < 8; i++) {
+                    const int c = CLIP_HID0 + l[i].row;
                     const au_clip_t *x = au_slot(I, 4, c);
                     was[nw].c = c; was[nw].org = x->osat[0]; was[nw].olen = x->olen; was[nw].ols = x->ols;
                     was[nw].len = I->tracks[4].clips[c].length; was[nw].tps = I->tracks[4].clips[c].ticks_per_step;
@@ -508,8 +515,8 @@ int main(void) {
             hx_set_param(h, "song_len", "0 48");                 /* a pass and a half: there, half back */
             hx_set_param(h, "song_unique", "0");
             wait_jobs(h);
-            const song_rg_t *r = rg_at(I, 0);
-            HX_ASSERT(r && !SONG_RG_LINKED(r) && au_slot(I, 4, CLIP_HID0 + r->row)->olen == 768, "setup: a ping-pong copy");
+            const song_rb_entry_t *r = rg_at(h, 0);
+            HX_ASSERT(r && !RB_LINKED(r) && au_slot(I, 4, CLIP_HID0 + r->row)->olen == 768, "setup: a ping-pong copy");
             hx_set_param(h, "song_len", "0 96");                 /* round twice */
             take(h, F, 6 * SPAN / 128 + 8, -1, NULL, NULL, NULL);
             /* (Warp's first pass waits for the stretcher's lead: from a bar in;
@@ -545,16 +552,16 @@ int main(void) {
                 else split_u(h, "24");
                 wait_jobs(h);
                 if (st == 1) {
-                    const song_rg_t *r1 = rg_at(I, 0), *r2 = rg_at(I, 16);
+                    const song_rb_entry_t *r1 = rg_at(h, 0), *r2 = rg_at(h, 16);
                     const clip_t *c1 = r1 ? &I->tracks[4].clips[CLIP_HID0 + r1->row] : NULL;
-                    HX_ASSERT(r1 && !SONG_RG_LINKED(r1) && (uint32_t)c1->length * c1->ticks_per_step == 16u * TICKS_PER_STEP,
+                    HX_ASSERT(r1 && !RB_LINKED(r1) && (uint32_t)c1->length * c1->ticks_per_step == 16u * TICKS_PER_STEP,
                               "setup: the first half its own span");
                     /* its loop's top (its counter back at 0) is where the second half carries on */
                     HX_ASSERT(r2 && song_au_continues(I, 4, CLIP_HID0 + r1->row, CLIP_HID0 + r2->row, 0, 0),
                               "the second half does not read as carrying on from the first");
                 }
                 if (st == 2) {
-                    const song_rg_t *r3 = rg_at(I, 24);
+                    const song_rb_entry_t *r3 = rg_at(h, 24);
                     HX_ASSERT(r3 && au_slot(I, 4, CLIP_HID0 + r3->row)->osat[0] == 24u * TICKS_PER_STEP, "a copy of a copy: not its source's origin");
                 }
                 take(h, G, NB, -1, NULL, NULL, NULL);
@@ -580,9 +587,9 @@ int main(void) {
             wait_jobs(h);
             hx_set_param(h, "song_unique", "16");
             wait_jobs(h);
-            HX_ASSERT(rg_at(I, 0) && rg_at(I, 16) && !SONG_RG_LINKED(rg_at(I, 16)), "setup: two unique regions");
+            HX_ASSERT(rg_at(h, 0) && rg_at(h, 16) && !RB_LINKED(rg_at(h, 16)), "setup: two unique regions");
             {   /* the second does not carry on from the first (each from the clip's top) */
-                const int ca = CLIP_HID0 + rg_at(I, 0)->row, cb = CLIP_HID0 + rg_at(I, 16)->row;
+                const int ca = CLIP_HID0 + rg_at(h, 0)->row, cb = CLIP_HID0 + rg_at(h, 16)->row;
                 HX_ASSERT(!song_au_continues(I, 4, ca, cb, 0, 0), "two regions of the clip's top read as one carrying on");
             }
             take(h, F, 2 * SPAN / 128 + 8, -1, NULL, NULL, NULL);
@@ -598,8 +605,8 @@ int main(void) {
             hx_set_param(h, "song_len", "0 40");                 /* the clip is 32: round once, on 8 */
             split_u(h, "16");                 /* [16,40): 16 to the clip's end, 8 from its top */
             wait_jobs(h);
-            const song_rg_t *r = rg_at(I, 16);
-            HX_ASSERT(r && !SONG_RG_LINKED(r) && au_slot(I, 4, CLIP_HID0 + r->row)->osat[0] == 384, "setup: a copy across its source's end");
+            const song_rb_entry_t *r = rg_at(h, 16);
+            HX_ASSERT(r && !RB_LINKED(r) && au_slot(I, 4, CLIP_HID0 + r->row)->osat[0] == 384, "setup: a copy across its source's end");
             hx_set_param(h, "song_len", "16 48");                /* round twice */
             take(h, F, (16 * 5512 + 2 * 24 * 5512) / 128 + 8, -1, NULL, NULL, NULL);
             const int sp = 24 * 5512 + 12;                       /* 24 steps, frames (5512.5 a step) */
@@ -652,12 +659,12 @@ int main(void) {
                         wait_jobs(h);
                         /* the right part: an insert's [16,40) from the region's
                          * step 8 on; an overwrite's [16,32) from its step 16 */
-                        const song_rg_t *rr = rg_at(I, 16);
+                        const song_rb_entry_t *rr = rg_at(h, 16);
                         const uint32_t want = (op ? 16u : 8u) * TICKS_PER_STEP;
                         const int steps = op ? 16 : 24;
                         snprintf(m, sizeof m, "%s (%s): the right part's origin %u (want %u)", what, MNAME[g_mode],
                                  rr ? au_slot(I, 4, CLIP_HID0 + rr->row)->osat[0] : 0, want);
-                        HX_ASSERT(rr && !SONG_RG_LINKED(rr) && au_slot(I, 4, CLIP_HID0 + rr->row)->osat[0] == want, m);
+                        HX_ASSERT(rr && !RB_LINKED(rr) && au_slot(I, 4, CLIP_HID0 + rr->row)->osat[0] == want, m);
                         take(h, F, 3 * SPAN / 128, -1, NULL, NULL, NULL);
                         hx_set_param(h, "song_len", op ? "16 48" : "16 72");   /* the right part made longer: three times */
                         take(h, G, 6 * SPAN / 128, -1, NULL, NULL, NULL);
@@ -695,7 +702,7 @@ int main(void) {
                     } else {
                         take(h, G, 3 * SPAN / 128, 300, k, v, &swapped);
                         snprintf(m, sizeof m, "%s while playing (%s): no swap", what, MNAME[g_mode]);
-                        HX_ASSERT(swapped > 0 && I->song.job_err == SONG_JOB_OK, m);
+                        HX_ASSERT(swapped > 0 && song_dg(h).err == SONG_JOB_OK, m);
                         for (int x = 0; x < 3 * SPAN / 128 * 128; x++)
                             if (!same_at(F, G, x, 3 * SPAN / 128 * 128)) {
                                 snprintf(m, sizeof m, "%s while playing (%s): frame %d is %d, %d made stopped (swap at block %d)",
@@ -711,7 +718,6 @@ int main(void) {
          * only stopped, Josh 2026-11-30) ---- */
         for (int op = 1; op < 2; op++) {
             hx_t *h = rig();
-            seq8_instance_t *I = (seq8_instance_t *)h->inst;
             int swapped;
             for (int run = 0; run < 2; run++) {
                 hx_set_param(h, "song_clear", "");
@@ -721,7 +727,7 @@ int main(void) {
                 take(h, run ? G : F, 3 * SPAN / 128, run ? at : -1, op ? "song_split" : "song_unique", op ? "40" : "0", run ? &swapped : NULL);
             }
             snprintf(m, sizeof m, "%s (%s): no swap", op ? "Split" : "Make unique", MNAME[g_mode]);
-            HX_ASSERT(swapped > 0 && I->song.job_err == SONG_JOB_OK, m);
+            HX_ASSERT(swapped > 0 && song_dg(h).err == SONG_JOB_OK, m);
             for (int x = 0; x < 3 * SPAN / 128 * 128; x++)
                 if (!same_at(F, G, x, 3 * SPAN / 128 * 128)) {
                     snprintf(m, sizeof m, "%s while playing (%s): frame %d is %d, was %d (block %d, swap at %d)",
@@ -748,13 +754,13 @@ int main(void) {
         const uint32_t la0 = I->lane_rt_allocs;
         hx_set_param(h, "song_unique", "0");
         int asked = 0;
-        for (int k = 0; k < 8000 && (I->song.ur.busy || I->song.job_head != I->song.job_tail); k++) {
+        for (int k = 0; k < 8000 && song_jobs_busy(I); k++) {
             for (int c = CLIP_HID0; c < CLIP_SLOTS; c++) if (I->cb_pending[4][c]) asked = 1;
             blk(h);
             usleep(100);
         }
-        const song_rg_t *r = rg_at(I, 0);
-        HX_ASSERT(r && !SONG_RG_LINKED(r), "257 steps: not unique");
+        const song_rb_entry_t *r = rg_at(h, 0);
+        HX_ASSERT(r && !RB_LINKED(r), "257 steps: not unique");
         const clip_t *cl = &I->tracks[4].clips[CLIP_HID0 + r->row];
         char m[160];
         snprintf(m, sizeof m, "257 steps: the copy's clip cap %u, length %u x %u", (unsigned)cl->cap, (unsigned)cl->length, (unsigned)cl->ticks_per_step);
@@ -842,7 +848,6 @@ int main(void) {
             static const char *const OPN[4] = { "a split", "an insert", "an overwrite", "a split of a split" };
             char m[200];
             hx_t *h = rig();
-            seq8_instance_t *I = (seq8_instance_t *)h->inst;
             key(h, "song_link", "%d %d %d", 0, 4, 0); hx_set_param(h, "song_link_done", "");
             hx_set_param(h, "song_len", "0 16");
             hx_set_param(h, "song_unique", "0");
@@ -863,11 +868,13 @@ int main(void) {
             wait_jobs(h);
             take(h, G, NB, -1, NULL, NULL, NULL);
             /* (its regions: copies, none linked to the clip — but the pasted one) */
-            for (int i = 0; i < I->song.rg_n[4]; i++) {
-                const song_rg_t *r = &I->song.rg[4][i];
+            song_rb_entry_t l[SONG_RB_MAX];
+            const int ln = song_entries(h, 4, l);
+            for (int i = 0; i < ln; i++) {
+                const song_rb_entry_t *r = &l[i];
                 if (r->start >= 64 || (op == 2 && r->start == 8)) continue;
                 snprintf(m, sizeof m, "%s of a longer copy (%s): the region at %u is linked", OPN[op], MNAME[g_mode], r->start);
-                HX_ASSERT(!SONG_RG_LINKED(r), m);
+                HX_ASSERT(!RB_LINKED(r), m);
             }
             /* frame for frame as before: a split all through; an insert
              * before it, and its right part 8 steps on (from a little after
@@ -1033,18 +1040,17 @@ int main(void) {
         const int NB = 3 * SPAN / 128;
         for (int v = 0; v < 2; v++) {
             hx_t *h = rig();
-            seq8_instance_t *I = (seq8_instance_t *)h->inst;
             key(h, "song_link", "%d %d %d", 0, 4, 0); hx_set_param(h, "song_link_done", "");
             hx_set_param(h, "song_len", "0 32");
             hx_set_param(h, "song_ins", "-1 8 8");
             wait_jobs(h);
-            const song_rg_t *r = rg_at(I, 16);
+            const song_rb_entry_t *r = rg_at(h, 16);
             snprintf(m, sizeof m, "setup (%s): the insert's right part (off %u)", MNAME[g_mode], r ? r->off : 0);
-            HX_ASSERT(r && SONG_RG_LINKED(r) && r->off == 8, m);
+            HX_ASSERT(r && RB_LINKED(r) && r->off == 8, m);
             if (v) {
                 hx_set_param(h, "song_unique", "16"); wait_jobs(h);
-                r = rg_at(I, 16);
-                HX_ASSERT(r && !SONG_RG_LINKED(r), "setup: not made unique");
+                r = rg_at(h, 16);
+                HX_ASSERT(r && !RB_LINKED(r), "setup: not made unique");
             }
             take(h, v ? G : F, NB, -1, NULL, NULL, NULL);
             hx_destroy(h);

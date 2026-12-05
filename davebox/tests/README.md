@@ -87,6 +87,55 @@ every structural move:
 when adding one, prove it can fail (corrupt a value/golden, watch it fail,
 revert) before committing.
 
+## Song mode refactor safety net (2026-12-04)
+
+Made on the Song mode code before its refactor; the refactor keeps every one
+of these byte for byte. Each was proved to catch a change before it was
+committed. Regenerate only for an intended behavior change, with
+`UPDATE_GOLDENS=1`, and read the diff (`git diff tests/goldens/song`).
+
+- `test_song_goldens.c` → `tests/goldens/song/<song>.{save,midi,audio}` — 13
+  songs built through the keys the UI sends. Each pins its save bytes (the
+  scratch root shown as `@ROOT@`), a load → save byte round trip, and what it
+  plays from step 0 (every MIDI event, slot parameter write and song-lane value
+  with its master tick; a hash of every slot's audio), built and reloaded.
+- `test_song_readback_golden.c` → `readback.txt` — every song key the UI sends,
+  each edit with its Undo and Redo, the refusals and the transport; after each
+  step every song read-back (`song_digest` counters as how far they moved).
+  The engine→UI contract.
+- `fuzz_golden.h` → `tests/goldens/song/fuzz/<unit>.txt` — the Combine, Slicer
+  and Audio fuzzers' plays hashed seed by seed. The fuzzers compare a song with
+  itself after an edit; this catches a change to how every song plays (proved:
+  the song starting a step late, the fuzzer said PASS, the golden failed).
+- `js/test_song_ui_trace.mjs` → `ui_trace.txt` — a fixed gesture script through
+  the real ui.js against a scripted engine: every write, LED change and drawn
+  screen, tick by tick, on a fake clock.
+- Floats (audio, echoes timed in samples) differ across platforms: the `.audio`
+  and fuzz goldens name the platform they were made on, and elsewhere their
+  check prints a `skip —` line (counted in the suite's skip report).
+
+**Reading the song in a test:** through the read-back helpers in
+`song_test_util.h` (`song_regions`, `song_entries`, `song_dg`, `song_rb_pos`,
+`song_rb_ms`), never `inst->song` fields; wait for background work with
+`song_jobs_wait` / `song_jobs_busy`, the ONE definition of "the song's jobs are
+done". A read no read-back carries (undo internals, combined-edge fields, a
+white-box poke) stays, marked `/* internal: why */` — the labeled set the
+refactor may have to update. Tests that build songs with the old per-track
+verbs (`song_put`, `song_rg*`, `song_unroll`, …) are ported in the refactor's
+Phase 1.
+
+**Quick check of a refactor step:** `tests/run-song-fast.sh` (≈40 s): every unit
+named `*song*` (C and JS) with the fuzzers on a tenth of their seeds
+(`DBX_FUZZ_FAST=1`). It is `DBX_TEST_FILTER=<regex>` on `tests/run.sh`; what a
+filter leaves out is listed under "skipped". The full suite still runs at each
+phase end and in the commit hook.
+
+**The benchmark** (`tests/bench/run.sh`, reports, never fails): ns per render
+block for a dense project played as clips, a linked song and a unique song, and
+DSP reads per UI tick in each song state (`js/test_song_bench_reads.mjs`, also a
+suite unit). Run it on a quiet machine; the numbers before the refactor are in
+the refactor plan.
+
 ## JS pure-helper tests (`tests/js/`)
 
 Node-based unit pins for the pure helpers in `ui/ui_constants.mjs`

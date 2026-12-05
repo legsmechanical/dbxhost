@@ -13,13 +13,26 @@ static int pushes(seq8_instance_t *I, int target) {
     I->pa_ring_tail = I->pa_ring_head;
     return n;
 }
+/* song_pa ("n|target,count;…", the song lanes the UI lists): the lanes, and
+ * target's point count (-1: not listed) */
+static int lane_points(hx_t *h, const char *target, int *lanes) {
+    char b[1024];
+    b[0] = 0;
+    hx_get_param(h, "song_pa", b, sizeof b);
+    *lanes = atoi(b);
+    const size_t n = strlen(target);
+    for (const char *p = strchr(b, '|'); p && p[1]; p = strchr(p, ';')) {
+        p++;
+        if (!strncmp(p, target, n) && p[n] == ',') return atoi(p + n + 1);
+    }
+    return -1;
+}
 
 int main(void) {
     hx_t *h = hx_create(NULL);
     HX_ASSERT(h, "create failed");
     seq8_instance_t *I = (seq8_instance_t *)h->inst;
     HX_NO_LEAD(h);
-    song_t *s = &I->song;
     const char *TG = "0:master_fx:fx1:cutoff";
 
     /* a region keeps the song running; points at steps 16 and 24 (lane units
@@ -64,7 +77,8 @@ int main(void) {
 
     /* bars inserted before it move the lane */
     hx_set_param(h, "song_ins", "-1 0 16");
-    HX_ASSERT(s->pa[0].count == 2 && s->pa[0].pts[0].tick == 64, "the lane did not move with the bars");
+    int lanes = 0;
+    HX_ASSERT(lane_points(h, TG, &lanes) == 2 && lanes == 1 && I->song.pa[0].pts[0].tick == 64, "the lane did not move with the bars");   /* internal: a song lane's points (pts) have no read-back */
 
     /* saved and loaded */
     {
@@ -75,7 +89,7 @@ int main(void) {
         static char doc[1 << 16];
         snprintf(doc, sizeof doc, "{%s}", buf + 1);
         song_pa_parse(I, doc);
-        HX_ASSERT(s->pa[0].used && s->pa[0].count == 2 && s->pa[0].pts[1].val == 3000, "the lane did not load");
+        HX_ASSERT(lane_points(h, TG, &lanes) == 2 && lanes == 1 && I->song.pa[0].pts[1].val == 3000, "the lane did not load");   /* internal: a song lane's points (pts) have no read-back */
     }
 
     /* removing its bars deletes the lane */

@@ -233,9 +233,10 @@ static void fplay(hx_t *h, uint32_t end, ev_t *out, int *n) {
     for (int t = 0; t < NUM_TRACKS; t++) memset(I->tracks[t].pfx.pitch_refcount, 0, sizeof I->tracks[t].pfx.pitch_refcount);
 }
 static void wait_jobs(hx_t *h) {
-    seq8_instance_t *I = (seq8_instance_t *)h->inst;
-    for (int k = 0; k < 60000 && (I->song.fl.busy || I->song.ur.busy || I->song.job_head != I->song.job_tail); k++) hx_render(h, 1);
+    song_jobs_wait_n(h, 60000, 0);
 }
+static song_rb_region_t g_sr[SONG_RB_MAX];     /* the song-wide regions, as last read */
+static song_rb_entry_t g_rg[SONG_RB_MAX];
 static void pfx_trace(hx_t *h, const char *who) {
     seq8_instance_t *I = (seq8_instance_t *)h->inst;
         if (getenv("FUZZPFX")) {
@@ -259,6 +260,7 @@ static int fuzz(int s0, int s1, int verbose) {
     static const int TPS[] = { 12, 24, 48, 96 };
     int fails = 0, refused = 0;
     for (int seed = s0; seed <= s1; seed++) {
+        fzg_seed(seed);
         rs = (uint32_t)seed * 2654435761u;
         hx_t *h = hx_create(NULL);
         seq8_instance_t *I = (seq8_instance_t *)h->inst;
@@ -420,7 +422,7 @@ static int fuzz(int s0, int s1, int verbose) {
         const int end = at;
         hx_set_param(h, "t7_c1_step_0_toggle", "40 1");
         { char v[32]; snprintf(v, sizeof v, "%d 7 1", end); hx_set_param(h, "song_link", v); hx_set_param(h, "song_link_done", ""); }
-        const int nsr = I->song.sr_n - 1;
+        const int nsr = song_regions(h, g_sr) - 1;
         if (nsr < 2) { hx_destroy(h); continue; }
         pfx_trace(h, "live");
         fplay(h, (uint32_t)end, g_a, &g_an);
@@ -440,32 +442,35 @@ static int fuzz(int s0, int s1, int verbose) {
         int edge = 0;
         {
             const int lo = i < j ? i : j, hi = i < j ? j : i;
-            const uint32_t A = I->song.sr[lo].start, B = I->song.sr[hi].start + I->song.sr[hi].len;
-            for (int t = 1; t <= 2; t++)
-                for (int x = 0; x + 1 < I->song.rg_n[t]; x++) {
-                    const song_rg_t *a = &I->song.rg[t][x], *b = &I->song.rg[t][x + 1];
-                    if (SONG_RG_LINKED(a) && SONG_RG_LINKED(b) && a->lnk == b->lnk && a->start + a->len == b->start
+            const uint32_t A = g_sr[lo].start, B = g_sr[hi].start + g_sr[hi].len;
+            for (int t = 1; t <= 2; t++) {
+                const int ne = song_entries(h, t, g_rg);
+                for (int x = 0; x + 1 < ne; x++) {
+                    const song_rb_entry_t *a = &g_rg[x], *b = &g_rg[x + 1];
+                    if (a->slot >= 0 && b->slot >= 0 && a->slot == b->slot && a->start + a->len == b->start
                         && (b->start == A || b->start == B)) edge = 1;
                 }
+            }
         }
         char v[32];
-        snprintf(v, sizeof v, "%u %u", I->song.sr[i].start, I->song.sr[j].start);
+        snprintf(v, sizeof v, "%u %u", g_sr[i].start, g_sr[j].start);
         dn += snprintf(desc + dn, sizeof desc - dn, " | combine %s", v);
         {   /* the span, in ticks: what sounds wholly inside it is the one clip's */
             const int lo = i < j ? i : j, hi = i < j ? j : i;
-            g_sa = ST(I->song.sr[lo].start); g_sb = ST(I->song.sr[hi].start + I->song.sr[hi].len);
+            g_sa = ST(g_sr[lo].start); g_sb = ST(g_sr[hi].start + g_sr[hi].len);
             if (getenv("FUZZSTRICT")) g_sb = 0;
         }
-        const uint32_t seq = I->song.job_seq;
+        const uint32_t seq = song_dg(h).jseq;
         hx_set_param(h, "song_combine", v);
         wait_jobs(h);
-        const int err = I->song.job_err;
-        int bad = I->song.job_seq != seq + 1;
+        const song_dg_t dg = song_dg(h);
+        const int err = dg.err;
+        int bad = dg.jseq != seq + 1;
         if (!bad && err == SONG_JOB_NOTES) { refused++; hx_destroy(h); continue; }   /* past a clip's notes: refused, said */
-        bad |= err != SONG_JOB_OK || I->song.sr_n != nsr - abs(i - j) + 1;
-        for (int t = 0; t < SONG_TRACKS; t++) bad |= I->song.hold[t] != 0;
+        bad |= err != SONG_JOB_OK || song_regions(h, g_sr) != nsr - abs(i - j) + 1;
+        for (int t = 0; t < SONG_TRACKS; t++) bad |= I->song.hold[t] != 0;   /* internal: rows held for a job under way have no read-back */
         for (int t = 0; t < SONG_TRACKS; t++)    /* a track's copy baked (a setting automation cannot carry differed) */
-            for (int x = 0; x < I->song.rg_n[t]; x++) g_baked += I->song.rg[t][x].bk;
+            for (int x = 0; x < I->song.rg_n[t]; x++) g_baked += I->song.rg[t][x].bk;   /* internal: bk (a combined copy baked) has no read-back */
         if (getenv("FUZZDUMP")) {
             for (int t = 1; t <= 2; t++) {
                 for (int c = 0; c < 2; c++) {
@@ -474,8 +479,8 @@ static int fuzz(int s0, int s1, int verbose) {
                     for (int q = 0; q < cl->note_count; q++) if (cl->notes[q].active) printf(" [%u g%u p%u]", cl->notes[q].tick, cl->notes[q].gate, cl->notes[q].pitch);
                     printf("\n");
                 }
-                for (int x = 0; x < I->song.rg_n[t]; x++) {
-                    const song_rg_t *r = &I->song.rg[t][x];
+                for (int x = 0; x < I->song.rg_n[t]; x++) {   /* internal: FUZZDUMP, a debug dump of the entries' every field */
+                    const song_rg_t *r = &I->song.rg[t][x];   /* internal: (FUZZDUMP) */
                     printf("   t%d rg %u+%u lnk%d row%d off%u loop%d cin%d cout%d bk%d", t, r->start, r->len, r->lnk, r->row, r->off, r->loop, r->cin, r->cout, r->bk);
                     if (!SONG_RG_LINKED(r)) {
                         const clip_t *cl = &I->tracks[t].clips[CLIP_HID0 + r->row];
@@ -525,14 +530,15 @@ static int fuzz(int s0, int s1, int verbose) {
              * end) now inside the new span — and it still plays the same */
             if (!bad && g_recomb) {
                 const int lo = i < j ? i : j;
-                if (lo + 1 < I->song.sr_n - 1) {
+                if (lo + 1 < song_regions(h, g_sr) - 1) {
                     char w[32];
-                    snprintf(w, sizeof w, "%u %u", I->song.sr[lo].start, I->song.sr[lo + 1].start);
-                    g_sa = ST(I->song.sr[lo].start); g_sb = ST(I->song.sr[lo + 1].start + I->song.sr[lo + 1].len);   /* (the wider span) */
-                    const uint32_t q = I->song.job_seq;
+                    snprintf(w, sizeof w, "%u %u", g_sr[lo].start, g_sr[lo + 1].start);
+                    g_sa = ST(g_sr[lo].start); g_sb = ST(g_sr[lo + 1].start + g_sr[lo + 1].len);   /* (the wider span) */
+                    const uint32_t q = song_dg(h).jseq;
                     hx_set_param(h, "song_combine", w);
                     wait_jobs(h);
-                    if (I->song.job_seq == q + 1 && I->song.job_err == SONG_JOB_OK) {
+                    const song_dg_t d2 = song_dg(h);
+                    if (d2.jseq == q + 1 && d2.err == SONG_JOB_OK) {
                         fplay(h, (uint32_t)end, g_b, &g_bn);
                         if (sn_stuck(NULL) + sn_held(g_live_end, NULL)) { g_stuck_comb++; printf("  seed %d: the song combined again left notes sounding\n", seed); sn_stuck("combined again"); sn_held(g_live_end, "combined again"); }
                         bad = cmp_live(0) != 0;
@@ -551,9 +557,12 @@ static int fuzz(int s0, int s1, int verbose) {
                  * regions around it play them.) */
                 static note_t keep[2][4096];
                 int kn[2] = { 0, 0 }, kr[2] = { -1, -1 };
-                for (int t = 1; t <= 2; t++)
-                    for (int x = 0; x < I->song.rg_n[t]; x++)
-                        if (!SONG_RG_LINKED(&I->song.rg[t][x]) && I->song.rg[t][x].start == I->song.sr[i < j ? i : j].start) kr[t - 1] = I->song.rg[t][x].row;
+                song_regions(h, g_sr);
+                for (int t = 1; t <= 2; t++) {
+                    const int ne = song_entries(h, t, g_rg);
+                    for (int x = 0; x < ne; x++)
+                        if (g_rg[x].slot < 0 && g_rg[x].start == g_sr[i < j ? i : j].start) kr[t - 1] = g_rg[x].row;
+                }
                 for (int t = 1; t <= 2; t++) {
                     if (kr[t - 1] < 0) continue;
                     const seq8_track_t *tr = &I->tracks[t];
@@ -623,8 +632,8 @@ static int fuzz(int s0, int s1, int verbose) {
                     for (int q = 0; q < pe->count && q < 40; q++) printf(" %u=%u", pe->points[q].tick, pe->points[q].val);
                     printf("\n");
                 }
-                for (int x = 0; x < I->song.rg_n[t]; x++) {
-                    const song_rg_t *r = &I->song.rg[t][x];
+                for (int x = 0; x < I->song.rg_n[t]; x++) {   /* internal: FUZZDBG, a debug dump of the entries' every field */
+                    const song_rg_t *r = &I->song.rg[t][x];   /* internal: (FUZZDBG) */
                     printf("   t%d rg %u+%u off%u row%d lnk%d loop%d cin%d cout%d cat%d\n", t, r->start, r->len, r->off, r->row, r->lnk, r->loop, r->cin, r->cout, r->cat);
                     if (!SONG_RG_LINKED(r)) {
                         const clip_t *cl = &I->tracks[t].clips[CLIP_HID0 + r->row];
@@ -647,7 +656,7 @@ static int fuzz(int s0, int s1, int verbose) {
         if (bad) {
             fails++;
             if (verbose) {
-                printf("  seed %d: err %d sr_n %d%s —%s\n", seed, err, I->song.sr_n, edge ? " (a chain across an edge)" : "", desc);
+                printf("  seed %d: err %d sr_n %d%s —%s\n", seed, err, song_regions(h, g_sr), edge ? " (a chain across an edge)" : "", desc);
                 if (err == SONG_JOB_OK) { cmp_live(1); for (int cc = 21; cc <= 22; cc++) cmp_cc((uint8_t)cc, ST(end), 1); cmp_cc(255, ST(end), 1); }
             }
         }
@@ -660,7 +669,10 @@ static int fuzz(int s0, int s1, int verbose) {
 }
 
 int main(int argc, char **argv) {
-    const int s0 = argc > 1 ? atoi(argv[1]) : 1, s1 = argc > 2 ? atoi(argv[2]) : (FUZZ_FX ? 400 : 200);
+    const int s0 = argc > 1 ? atoi(argv[1]) : 1;
+    int s1 = argc > 2 ? atoi(argv[2]) : (FUZZ_FX ? 400 : 200);
+    /* DBX_FUZZ_FAST=1 (the quick check of each refactor step): a tenth of the seeds */
+    if (getenv("DBX_FUZZ_FAST") && argc <= 2) s1 = s0 + (s1 - s0) / 10;
     g_cc_unsent_ok = 1;
     g_fx = getenv("FUZZFX") ? atoi(getenv("FUZZFX")) : 0;
     g_at = getenv("FUZZAT") ? atoi(getenv("FUZZAT")) : FUZZ_AT;

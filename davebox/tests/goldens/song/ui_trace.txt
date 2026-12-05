@@ -1,0 +1,418 @@
+t1
+  pad 92:124 93:124 94:124 95:124 96:124 97:124 98:124 99:124 84:0 85:0 86:0 87:0 88:0 89:0 90:0 91:0 76:0 77:0 78:0 79:0 80:0 81:0 82:0 83:0 68:0 69:0 70:0 71:0 72:0 73:0 74:0 75:0 16:127 17:127 18:127 19:127 20:0 21:0 22:0 23:0 24:0 25:0 26:0 27:0 28:0 29:0 30:0 31:0
+  btn 85:0 86:0 118:124 51:0 58:7 52:124 88:16 49:16 50:16 56:16 60:16 119:16 55:16 54:16 62:0 63:0 16:0 17:0 18:0 19:0 20:0 21:0 22:0 23:0 24:0 25:0 26:0 27:0 28:0 29:0 30:0 31:0 40:0 41:0 42:0 43:0 71:127 72:125 73:8 74:126 75:25 76:16 77:29 78:32
+  draw
+    KitHeader {"text":"dAVEBOx","wordmark":true}
+    Info2 {"right":"VOLUME","arrows":true}
+    Tracks {"rows":[{"clip":"A","has":false,"active":true,"playing":false,"queued":false,"muted":false,"soloed":false},{"clip":"A","has":false,"active":false,"playing":false,"queued":false,"muted":false,"soloed":false},{"clip":"A","has":false,"active":false,"playing":false,"queued":false,"muted":false,"soloed":false},{"clip":"A","has":false,"active":false,"playing":false,"queued":false,"muted":false,"soloed":false},{"clip":"A","has":false,"active":false,"playing":false,"queued":false,"muted":false,"soloed":false},{"clip":"A","has":false,"active":false,"playing":false,"queued":false,"muted":false,"soloed":false},{"clip":"A","has":false,"active":false,"playing":false,"queued":false,"muted":false,"soloed":false},{"clip":"A","has":false,"active":false,"playing":false,"queued":false,"muted":false,"soloed":false}]}
+    KitHintRow {"hints":[["HLD","BANKS"],["TCH","MIX"]]}
+## into the song world (Shift + Note/Session)
+t21
+  pad 97:127 84:124 85:127 86:124 87:124 88:124 89:124 90:124 91:124 76:124 77:124 78:124 79:124 80:127 81:124 82:124 83:124 68:127 69:124 70:124 71:124 72:124 73:124 74:124 75:127 16:11 17:85 18:0 19:0 20:11 21:85
+  btn 58:60 50:120 62:16 63:16 71:124 72:124 73:124 74:124 75:70 76:70 77:70 78:70
+  draw
+    KitHeaderParamPages {"left":"SONG T1","right":"BAR 1/6","inverted":true}
+    SongOverview {"regions":[{"name":"S1","start":0,"len":32,"x":1,"w":15,"held":false,"named":true,"openL":false,"openR":false},{"name":"S2","start":64,"len":32,"x":33,"w":15,"held":false,"named":true,"openL":false,"openR":false}],"lanes":[[{"kind":"empty","x":1,"w":15,"slot":0,"notches":[]},{"kind":"empty","x":33,"w":15,"slot":1,"notches":[]}],[{"kind":"empty","x":1,"w":15,"slot":0,"notches":[]},{"kind":"empty","x":33,"w":15,"slot":1,"notches":[]}],[{"kind":"empty","x":1,"w":15,"slot":0,"notches":[]}],[],[],[],[],[]],"page":{"start":0,"end":256},"playhead":-1,"right":"BAR 1/6","track":0,"loop":null,"follow":"on"}
+## a region made: step 3 held, a pad, let go
+t43
+  pad 92:0 93:0 94:0 95:0 96:0 97:0 98:0 99:0 84:0 85:0 86:0 87:0 88:0 89:0 90:0 91:0 76:0 77:0 78:0 79:0 80:0 81:0 82:0 83:0 68:0 69:0 70:0 71:0 72:0 73:0 74:0 75:0
+  draw
+    KitPrompt {"title":"BAR 3","lines":["EMPTY STEP","TAP CLIPS OR A SCENE,","OR A STEP: EMPTY REGION"],"hints":[["PAD","CLIP"],["SIDE","SCENE"]]}
+    KitHeader {"text":"BAR 3","invert":false}
+    KitHintRow {"hints":[["PAD","CLIP"],["SIDE","SCENE"]]}
+t44
+  w song_link=32 3 0
+t48
+  w song_link_done=
+  pad 92:124 93:124 94:124 95:124 96:124 97:127 98:124 99:124 84:124 85:127 86:124 87:124 88:124 89:124 90:124 91:124 76:124 77:124 78:124 79:124 80:127 81:124 82:124 83:124 68:127 69:124 70:124 71:124 72:124 73:124 74:124 75:127
+  draw
+    KitHeaderParamPages {"left":"SONG T1","right":"BAR 1/6","inverted":true}
+    SongOverview {"regions":[{"name":"S1","start":0,"len":32,"x":1,"w":15,"held":false,"named":true,"openL":false,"openR":false},{"name":"S2","start":64,"len":32,"x":33,"w":15,"held":false,"named":true,"openL":false,"openR":false}],"lanes":[[{"kind":"empty","x":1,"w":15,"slot":0,"notches":[]},{"kind":"empty","x":33,"w":15,"slot":1,"notches":[]}],[{"kind":"empty","x":1,"w":15,"slot":0,"notches":[]},{"kind":"empty","x":33,"w":15,"slot":1,"notches":[]}],[{"kind":"empty","x":1,"w":15,"slot":0,"notches":[]}],[],[],[],[],[]],"page":{"start":0,"end":256},"playhead":-1,"right":"BAR 1/6","track":0,"loop":null,"follow":"on"}
+## step 1 held into its menu, jogged through, Back
+t59
+  pad 92:66 93:95 94:78 95:0 96:0 97:0 98:0 99:0 84:0 85:0 86:0 87:0 88:0 89:0 90:0 91:0 76:0 77:0 78:0 79:0 80:0 81:0 82:0 83:0 68:0 69:0 70:0 71:0 72:0 73:0 74:0 75:0 16:0
+  draw
+    KitHeaderParamPages {"left":"SONG T1","right":"S1 EMPTY","inverted":true}
+    SongOverview {"regions":[{"name":"S1","start":0,"len":32,"x":1,"w":15,"held":true,"named":true,"openL":false,"openR":false},{"name":"S2","start":64,"len":32,"x":33,"w":15,"held":false,"named":true,"openL":false,"openR":false}],"lanes":[[{"kind":"empty","x":1,"w":15,"slot":0,"notches":[]},{"kind":"empty","x":33,"w":15,"slot":1,"notches":[]}],[{"kind":"empty","x":1,"w":15,"slot":0,"notches":[]},{"kind":"empty","x":33,"w":15,"slot":1,"notches":[]}],[{"kind":"empty","x":1,"w":15,"slot":0,"notches":[]}],[],[],[],[],[]],"page":{"start":0,"end":256},"playhead":-1,"right":"S1 EMPTY","track":0,"loop":null,"follow":"on"}
+t63
+  pad 92:127 93:125 94:8 16:11
+t83
+  pad 92:66 93:95 94:78 16:0
+t84
+  draw
+    KitHeader {"text":"S1  BARS 1-2  EMPTY","invert":false}
+    KitList {"rows":[{"label":"Edit region clips","hdr":true,"chevron":true},{"label":"Split here","hdr":true,"chevron":false},{"label":"Insert...","hdr":true,"chevron":false},{"label":"Merge next","hdr":true,"chevron":false},{"label":"Delete","hdr":true,"chevron":false},{"label":"Make unique","hdr":true,"chevron":false},{"label":"Color","hdr":true,"value":"Default","editing":false}],"sel":0,"opts":{"visible":4}}
+    KitHintRow {"hints":[["STEP","LENGTH"]]}
+t89
+  draw
+    KitHeader {"text":"S1  BARS 1-2  EMPTY","invert":false}
+    KitList {"rows":[{"label":"Edit region clips","hdr":true,"chevron":true},{"label":"Split here","hdr":true,"chevron":false},{"label":"Insert...","hdr":true,"chevron":false},{"label":"Merge next","hdr":true,"chevron":false},{"label":"Delete","hdr":true,"chevron":false},{"label":"Make unique","hdr":true,"chevron":false},{"label":"Color","hdr":true,"value":"Default","editing":false}],"sel":1,"opts":{"visible":4}}
+    KitHintRow {"hints":[["STEP","LENGTH"]]}
+t90
+  draw
+    KitHeader {"text":"S1  BARS 1-2  EMPTY","invert":false}
+    KitList {"rows":[{"label":"Edit region clips","hdr":true,"chevron":true},{"label":"Split here","hdr":true,"chevron":false},{"label":"Insert...","hdr":true,"chevron":false},{"label":"Merge next","hdr":true,"chevron":false},{"label":"Delete","hdr":true,"chevron":false},{"label":"Make unique","hdr":true,"chevron":false},{"label":"Color","hdr":true,"value":"Default","editing":false}],"sel":2,"opts":{"visible":4}}
+    KitHintRow {"hints":[["STEP","LENGTH"]]}
+t91
+  draw
+    KitHeader {"text":"S1  BARS 1-2  EMPTY","invert":false}
+    KitList {"rows":[{"label":"Edit region clips","hdr":true,"chevron":true},{"label":"Split here","hdr":true,"chevron":false},{"label":"Insert...","hdr":true,"chevron":false},{"label":"Merge next","hdr":true,"chevron":false},{"label":"Delete","hdr":true,"chevron":false},{"label":"Make unique","hdr":true,"chevron":false},{"label":"Color","hdr":true,"value":"Default","editing":false}],"sel":3,"opts":{"visible":4}}
+    KitHintRow {"hints":[["STEP","LENGTH"]]}
+t92
+  draw
+    KitHeader {"text":"S1  BARS 1-2  EMPTY","invert":false}
+    KitList {"rows":[{"label":"Edit region clips","hdr":true,"chevron":true},{"label":"Split here","hdr":true,"chevron":false},{"label":"Insert...","hdr":true,"chevron":false},{"label":"Merge next","hdr":true,"chevron":false},{"label":"Delete","hdr":true,"chevron":false},{"label":"Make unique","hdr":true,"chevron":false},{"label":"Color","hdr":true,"value":"Default","editing":false}],"sel":1,"opts":{"visible":4}}
+    KitHintRow {"hints":[["STEP","LENGTH"]]}
+t94
+  pad 92:124 93:124 94:124 95:124 96:124 97:127 98:124 99:124 84:124 85:127 86:124 87:124 88:124 89:124 90:124 91:124 76:124 77:124 78:124 79:124 80:127 81:124 82:124 83:124 68:127 69:124 70:124 71:124 72:124 73:124 74:124 75:127 16:11
+  draw
+    KitHeaderParamPages {"left":"SONG T1","right":"BAR 1/6","inverted":true}
+    SongOverview {"regions":[{"name":"S1","start":0,"len":32,"x":1,"w":15,"held":false,"named":true,"openL":false,"openR":false},{"name":"S2","start":64,"len":32,"x":33,"w":15,"held":false,"named":true,"openL":false,"openR":false}],"lanes":[[{"kind":"empty","x":1,"w":15,"slot":0,"notches":[]},{"kind":"empty","x":33,"w":15,"slot":1,"notches":[]}],[{"kind":"empty","x":1,"w":15,"slot":0,"notches":[]},{"kind":"empty","x":33,"w":15,"slot":1,"notches":[]}],[{"kind":"empty","x":1,"w":15,"slot":0,"notches":[]}],[],[],[],[],[]],"page":{"start":0,"end":256},"playhead":-1,"right":"BAR 1/6","track":0,"loop":null,"follow":"on"}
+## Make unique from the menu
+t105
+  pad 92:127 93:125 94:8 95:0 96:0 97:0 98:0 99:0 84:0 85:0 86:0 87:0 88:0 89:0 90:0 91:0 76:0 77:0 78:0 79:0 80:0 81:0 82:0 83:0 68:0 69:0 70:0 71:0 72:0 73:0 74:0 75:0
+  draw
+    KitHeaderParamPages {"left":"SONG T1","right":"S1 EMPTY","inverted":true}
+    SongOverview {"regions":[{"name":"S1","start":0,"len":32,"x":1,"w":15,"held":true,"named":true,"openL":false,"openR":false},{"name":"S2","start":64,"len":32,"x":33,"w":15,"held":false,"named":true,"openL":false,"openR":false}],"lanes":[[{"kind":"empty","x":1,"w":15,"slot":0,"notches":[]},{"kind":"empty","x":33,"w":15,"slot":1,"notches":[]}],[{"kind":"empty","x":1,"w":15,"slot":0,"notches":[]},{"kind":"empty","x":33,"w":15,"slot":1,"notches":[]}],[{"kind":"empty","x":1,"w":15,"slot":0,"notches":[]}],[],[],[],[],[]],"page":{"start":0,"end":256},"playhead":-1,"right":"S1 EMPTY","track":0,"loop":null,"follow":"on"}
+t125
+  pad 92:66 93:95 94:78 16:0
+t128
+  draw
+    KitHeader {"text":"S1  BARS 1-2  EMPTY","invert":false}
+    KitList {"rows":[{"label":"Edit region clips","hdr":true,"chevron":true},{"label":"Split here","hdr":true,"chevron":false},{"label":"Insert...","hdr":true,"chevron":false},{"label":"Merge next","hdr":true,"chevron":false},{"label":"Delete","hdr":true,"chevron":false},{"label":"Make unique","hdr":true,"chevron":false},{"label":"Color","hdr":true,"value":"Default","editing":false}],"sel":0,"opts":{"visible":4}}
+    KitHintRow {"hints":[["STEP","LENGTH"]]}
+t135
+  draw
+    KitHeader {"text":"S1  BARS 1-2  EMPTY","invert":false}
+    KitList {"rows":[{"label":"Edit region clips","hdr":true,"chevron":true},{"label":"Split here","hdr":true,"chevron":false},{"label":"Insert...","hdr":true,"chevron":false},{"label":"Merge next","hdr":true,"chevron":false},{"label":"Delete","hdr":true,"chevron":false},{"label":"Make unique","hdr":true,"chevron":false},{"label":"Color","hdr":true,"value":"Default","editing":false}],"sel":5,"opts":{"visible":4}}
+    KitHintRow {"hints":[["STEP","LENGTH"]]}
+t136
+  w song_unique=0
+  pad 92:124 93:124 94:124 95:124 96:124 97:127 98:124 99:124 84:124 85:127 86:124 87:124 88:124 89:124 90:124 91:124 76:124 77:124 78:124 79:124 80:127 81:124 82:124 83:124 68:127 69:124 70:124 71:124 72:124 73:124 74:124 75:127 16:11
+  draw
+    KitHeaderParamPages {"left":"SONG T1","right":"BAR 1/6","inverted":true}
+    SongOverview {"regions":[{"name":"S1","start":0,"len":32,"x":1,"w":15,"held":false,"named":true,"openL":false,"openR":false},{"name":"S2","start":64,"len":32,"x":33,"w":15,"held":false,"named":true,"openL":false,"openR":false}],"lanes":[[{"kind":"empty","x":1,"w":15,"slot":0,"notches":[]},{"kind":"empty","x":33,"w":15,"slot":1,"notches":[]}],[{"kind":"empty","x":1,"w":15,"slot":0,"notches":[]},{"kind":"empty","x":33,"w":15,"slot":1,"notches":[]}],[{"kind":"empty","x":1,"w":15,"slot":0,"notches":[]}],[],[],[],[],[]],"page":{"start":0,"end":256},"playhead":-1,"right":"BAR 1/6","track":0,"loop":null,"follow":"on"}
+    NoticeCard {"lines":["MADE UNIQUE","U1"],"highlight":-1}
+    Backdrop {}
+## Copy: step 1, then step 7
+t149
+  pad 16:120
+  draw
+    KitHeaderParamPages {"left":"SONG T1","right":"BAR 1/6","inverted":true}
+    SongOverview {"regions":[{"name":"S1","start":0,"len":32,"x":1,"w":15,"held":false,"named":true,"openL":false,"openR":false},{"name":"S2","start":64,"len":32,"x":33,"w":15,"held":false,"named":true,"openL":false,"openR":false}],"lanes":[[{"kind":"empty","x":1,"w":15,"slot":0,"notches":[]},{"kind":"empty","x":33,"w":15,"slot":1,"notches":[]}],[{"kind":"empty","x":1,"w":15,"slot":0,"notches":[]},{"kind":"empty","x":33,"w":15,"slot":1,"notches":[]}],[{"kind":"empty","x":1,"w":15,"slot":0,"notches":[]}],[],[],[],[],[]],"page":{"start":0,"end":256},"playhead":-1,"right":"BAR 1/6","track":0,"loop":null,"follow":"on"}
+    NoticeCard {"lines":["COPIED","S1"],"highlight":-1}
+    Backdrop {}
+t154
+  w song_paste=0 96 0 0
+  draw
+    KitHeaderParamPages {"left":"SONG T1","right":"BAR 1/6","inverted":true}
+    SongOverview {"regions":[{"name":"S1","start":0,"len":32,"x":1,"w":15,"held":false,"named":true,"openL":false,"openR":false},{"name":"S2","start":64,"len":32,"x":33,"w":15,"held":false,"named":true,"openL":false,"openR":false}],"lanes":[[{"kind":"empty","x":1,"w":15,"slot":0,"notches":[]},{"kind":"empty","x":33,"w":15,"slot":1,"notches":[]}],[{"kind":"empty","x":1,"w":15,"slot":0,"notches":[]},{"kind":"empty","x":33,"w":15,"slot":1,"notches":[]}],[{"kind":"empty","x":1,"w":15,"slot":0,"notches":[]}],[],[],[],[],[]],"page":{"start":0,"end":256},"playhead":-1,"right":"BAR 1/6","track":0,"loop":null,"follow":"on"}
+    NoticeCard {"lines":["PASTED","S1"],"highlight":-1}
+    Backdrop {}
+t159
+  pad 16:11
+## Delete held, step 5
+t169
+  btn 71:0 72:0 73:0 74:0 75:0 76:0 77:0 78:0
+t170
+  w song_clr=-1 64 96
+  pad 20:0 21:0
+  draw
+    KitHeaderParamPages {"left":"SONG T1","right":"BAR 1/2","inverted":true}
+    SongOverview {"regions":[{"name":"S1","start":0,"len":32,"x":1,"w":15,"held":false,"named":true,"openL":false,"openR":false}],"lanes":[[{"kind":"empty","x":1,"w":15,"slot":0,"notches":[]}],[{"kind":"empty","x":1,"w":15,"slot":0,"notches":[]}],[{"kind":"empty","x":1,"w":15,"slot":0,"notches":[]}],[],[],[],[],[]],"page":{"start":0,"end":256},"playhead":-1,"right":"BAR 1/2","track":0,"loop":null,"follow":"on"}
+    NoticeCard {"lines":["DELETED","S2"],"highlight":-1}
+    Backdrop {}
+t172
+  pad 20:11 21:85
+  draw
+    KitHeaderParamPages {"left":"SONG T1","right":"BAR 1/6","inverted":true}
+    SongOverview {"regions":[{"name":"S1","start":0,"len":32,"x":1,"w":15,"held":false,"named":true,"openL":false,"openR":false},{"name":"S2","start":64,"len":32,"x":33,"w":15,"held":false,"named":true,"openL":false,"openR":false}],"lanes":[[{"kind":"empty","x":1,"w":15,"slot":0,"notches":[]},{"kind":"empty","x":33,"w":15,"slot":1,"notches":[]}],[{"kind":"empty","x":1,"w":15,"slot":0,"notches":[]},{"kind":"empty","x":33,"w":15,"slot":1,"notches":[]}],[{"kind":"empty","x":1,"w":15,"slot":0,"notches":[]}],[],[],[],[],[]],"page":{"start":0,"end":256},"playhead":-1,"right":"BAR 1/6","track":0,"loop":null,"follow":"on"}
+    NoticeCard {"lines":["DELETED","S2"],"highlight":-1}
+    Backdrop {}
+t175
+  btn 71:124 72:124 73:124 74:124 75:70 76:70 77:70 78:70
+## Undo, Shift + Undo
+t185
+  w song_undo=
+  draw
+    KitHeaderParamPages {"left":"SONG T1","right":"BAR 1/6","inverted":true}
+    SongOverview {"regions":[{"name":"S1","start":0,"len":32,"x":1,"w":15,"held":false,"named":true,"openL":false,"openR":false},{"name":"S2","start":64,"len":32,"x":33,"w":15,"held":false,"named":true,"openL":false,"openR":false}],"lanes":[[{"kind":"empty","x":1,"w":15,"slot":0,"notches":[]},{"kind":"empty","x":33,"w":15,"slot":1,"notches":[]}],[{"kind":"empty","x":1,"w":15,"slot":0,"notches":[]},{"kind":"empty","x":33,"w":15,"slot":1,"notches":[]}],[{"kind":"empty","x":1,"w":15,"slot":0,"notches":[]}],[],[],[],[],[]],"page":{"start":0,"end":256},"playhead":-1,"right":"BAR 1/6","track":0,"loop":null,"follow":"on"}
+    NoticeCard {"lines":["UNDO","SONG"],"highlight":-1}
+    Backdrop {}
+t196
+  w song_redo=
+  pad 16:118 17:118 20:118 21:118 22:118 23:118 24:118 25:118 26:118 30:118 31:118
+  btn 86:127 50:16 16:118 17:118 20:118 21:118 22:118 23:118 24:118 25:118 26:118 30:118 31:118
+  draw
+    KitHeaderParamPages {"left":"SONG T1","right":"BAR 1/6","inverted":true}
+    SongOverview {"regions":[{"name":"S1","start":0,"len":32,"x":1,"w":15,"held":false,"named":true,"openL":false,"openR":false},{"name":"S2","start":64,"len":32,"x":33,"w":15,"held":false,"named":true,"openL":false,"openR":false}],"lanes":[[{"kind":"empty","x":1,"w":15,"slot":0,"notches":[]},{"kind":"empty","x":33,"w":15,"slot":1,"notches":[]}],[{"kind":"empty","x":1,"w":15,"slot":0,"notches":[]},{"kind":"empty","x":33,"w":15,"slot":1,"notches":[]}],[{"kind":"empty","x":1,"w":15,"slot":0,"notches":[]}],[],[],[],[],[]],"page":{"start":0,"end":256},"playhead":-1,"right":"BAR 1/6","track":0,"loop":null,"follow":"on"}
+    NoticeCard {"lines":["REDO","SONG"],"highlight":-1}
+    Backdrop {}
+t197
+  pad 16:11 17:85 20:11 21:85 22:0 23:0 24:0 25:0 26:0 30:0 31:0
+  btn 86:0 50:120 16:0 17:0 20:0 21:0 22:0 23:0 24:0 25:0 26:0 30:0 31:0
+## the song loop: Loop held, steps 1 and 4
+t207
+  pad 16:0 17:0 20:0 21:0
+  draw
+    KitPrompt {"title":"SONG LOOP","lines":["TAP THE FIRST STEP","THEN THE LAST"],"hints":null}
+    KitHeader {"text":"SONG LOOP","invert":false}
+    NoticeCard {"lines":["REDO","SONG"],"highlight":-1}
+    Backdrop {}
+t208
+  draw
+    KitPrompt {"title":"SONG LOOP","lines":["BAR 1","TAP THE LAST STEP"],"hints":null}
+    KitHeader {"text":"SONG LOOP","invert":false}
+    NoticeCard {"lines":["REDO","SONG"],"highlight":-1}
+    Backdrop {}
+t211
+  w song_loop=0 64
+  w song_loop_on=1
+  pad 16:11 17:11 18:118 19:118
+  btn 58:120
+  draw
+    KitPrompt {"title":"SONG LOOP","lines":["BARS 1-4","TAP TO MOVE THE END"],"hints":null}
+    KitHeader {"text":"SONG LOOP","invert":false}
+    NoticeCard {"lines":["SONG LOOP","BARS 1-4"],"highlight":-1}
+    Backdrop {}
+t214
+  pad 17:85 20:11 21:85
+  draw
+    KitHeaderParamPages {"left":"SONG T1  LOOP","right":"BAR 1/6","inverted":true}
+    SongOverview {"regions":[{"name":"S1","start":0,"len":32,"x":1,"w":15,"held":false,"named":true,"openL":false,"openR":false},{"name":"S2","start":64,"len":32,"x":33,"w":15,"held":false,"named":true,"openL":false,"openR":false}],"lanes":[[{"kind":"empty","x":1,"w":15,"slot":0,"notches":[]},{"kind":"empty","x":33,"w":15,"slot":1,"notches":[]}],[{"kind":"empty","x":1,"w":15,"slot":0,"notches":[]},{"kind":"empty","x":33,"w":15,"slot":1,"notches":[]}],[{"kind":"empty","x":1,"w":15,"slot":0,"notches":[]}],[],[],[],[],[]],"page":{"start":0,"end":256},"playhead":-1,"right":"BAR 1/6","track":0,"loop":{"x0":0,"x1":31,"on":true},"follow":"on"}
+    NoticeCard {"lines":["SONG LOOP","BARS 1-4"],"highlight":-1}
+    Backdrop {}
+## zoom out and in, page right and left
+t224
+  pad 16:118 17:118 18:0 19:0 20:118 21:118 22:118 23:118 24:118 25:118 26:118 30:118 31:118
+  btn 86:127 50:16 16:118 17:118 20:118 21:118 22:118 23:118 24:118 25:118 26:118 30:118 31:118
+  draw
+    KitHeaderParamPages {"left":"SONG T1  LOOP","right":"1/2  1.1","inverted":true}
+    SongOverview {"regions":[{"name":"S1","start":0,"len":32,"x":1,"w":31,"held":false,"named":true,"openL":false,"openR":false},{"name":"S2","start":64,"len":32,"x":65,"w":31,"held":false,"named":true,"openL":false,"openR":false}],"lanes":[[{"kind":"empty","x":1,"w":31,"slot":0,"notches":[]},{"kind":"empty","x":65,"w":31,"slot":1,"notches":[]}],[{"kind":"empty","x":1,"w":31,"slot":0,"notches":[]},{"kind":"empty","x":65,"w":31,"slot":1,"notches":[]}],[{"kind":"empty","x":1,"w":31,"slot":0,"notches":[]}],[],[],[],[],[]],"page":{"start":0,"end":128},"playhead":-1,"right":"1/2  1.1","track":0,"loop":{"x0":0,"x1":63,"on":true},"follow":"on"}
+    NoticeCard {"lines":["SONG LOOP","BARS 1-4"],"highlight":-1}
+    Backdrop {}
+t225
+  pad 16:11 17:85 18:85 19:85 24:11 25:85 26:85 27:85 30:0 31:0
+  btn 86:0 50:120 16:0 17:0 20:0 21:0 22:0 23:0 24:0 25:0 26:0 30:0 31:0
+t231
+  pad 16:118 17:118 18:0 19:0 24:118 25:118 26:118 27:0 30:118 31:118
+  btn 86:127 50:16 16:118 17:118 20:118 21:118 22:118 23:118 24:118 25:118 26:118 30:118 31:118
+  draw
+    KitHeaderParamPages {"left":"SONG T1  LOOP","right":"BAR 1/6","inverted":true}
+    SongOverview {"regions":[{"name":"S1","start":0,"len":32,"x":1,"w":15,"held":false,"named":true,"openL":false,"openR":false},{"name":"S2","start":64,"len":32,"x":33,"w":15,"held":false,"named":true,"openL":false,"openR":false}],"lanes":[[{"kind":"empty","x":1,"w":15,"slot":0,"notches":[]},{"kind":"empty","x":33,"w":15,"slot":1,"notches":[]}],[{"kind":"empty","x":1,"w":15,"slot":0,"notches":[]},{"kind":"empty","x":33,"w":15,"slot":1,"notches":[]}],[{"kind":"empty","x":1,"w":15,"slot":0,"notches":[]}],[],[],[],[],[]],"page":{"start":0,"end":256},"playhead":-1,"right":"BAR 1/6","track":0,"loop":{"x0":0,"x1":31,"on":true},"follow":"on"}
+    NoticeCard {"lines":["SONG LOOP","BARS 1-4"],"highlight":-1}
+    Backdrop {}
+t232
+  pad 16:11 17:85 18:118 19:118 20:11 21:85 22:0 23:0 24:0 25:0 26:0 30:0 31:0
+  btn 86:0 50:120 16:0 17:0 20:0 21:0 22:0 23:0 24:0 25:0 26:0 30:0 31:0
+t238
+  pad 16:0 17:0 18:0 19:0 20:0 21:0
+  draw
+    KitHeaderParamPages {"left":"SONG T1  LOOP","right":"BAR 1/6","inverted":true}
+    SongOverview {"regions":[],"lanes":[[],[],[],[],[],[],[],[]],"page":{"start":256,"end":512},"playhead":-1,"right":"BAR 1/6","track":0,"loop":null,"follow":"on"}
+    NoticeCard {"lines":["BARS 17-32"],"highlight":-1}
+    Backdrop {}
+t245
+  pad 16:11 17:85 18:118 19:118 20:11 21:85
+  draw
+    KitHeaderParamPages {"left":"SONG T1  LOOP","right":"BAR 1/6","inverted":true}
+    SongOverview {"regions":[{"name":"S1","start":0,"len":32,"x":1,"w":15,"held":false,"named":true,"openL":false,"openR":false},{"name":"S2","start":64,"len":32,"x":33,"w":15,"held":false,"named":true,"openL":false,"openR":false}],"lanes":[[{"kind":"empty","x":1,"w":15,"slot":0,"notches":[]},{"kind":"empty","x":33,"w":15,"slot":1,"notches":[]}],[{"kind":"empty","x":1,"w":15,"slot":0,"notches":[]},{"kind":"empty","x":33,"w":15,"slot":1,"notches":[]}],[{"kind":"empty","x":1,"w":15,"slot":0,"notches":[]}],[],[],[],[],[]],"page":{"start":0,"end":256},"playhead":-1,"right":"BAR 1/6","track":0,"loop":{"x0":0,"x1":31,"on":true},"follow":"on"}
+    NoticeCard {"lines":["BARS 1-16"],"highlight":-1}
+    Backdrop {}
+t250
+  pad 16:0 17:0 18:0 19:0
+  btn 58:60
+## the region color from the menu
+t252
+  pad 92:66 93:95 94:78 95:0 96:0 97:0 98:0 99:0 84:0 85:0 86:0 87:0 88:0 89:0 90:0 91:0 76:0 77:0 78:0 79:0 80:0 81:0 82:0 83:0 68:0 69:0 70:0 71:0 72:0 73:0 74:0 75:0
+  draw
+    KitHeaderParamPages {"left":"SONG T1  LOOP","right":"S1 EMPTY","inverted":true}
+    SongOverview {"regions":[{"name":"S1","start":0,"len":32,"x":1,"w":15,"held":true,"named":true,"openL":false,"openR":false},{"name":"S2","start":64,"len":32,"x":33,"w":15,"held":false,"named":true,"openL":false,"openR":false}],"lanes":[[{"kind":"empty","x":1,"w":15,"slot":0,"notches":[]},{"kind":"empty","x":33,"w":15,"slot":1,"notches":[]}],[{"kind":"empty","x":1,"w":15,"slot":0,"notches":[]},{"kind":"empty","x":33,"w":15,"slot":1,"notches":[]}],[{"kind":"empty","x":1,"w":15,"slot":0,"notches":[]}],[],[],[],[],[]],"page":{"start":0,"end":256},"playhead":-1,"right":"S1 EMPTY","track":0,"loop":{"x0":0,"x1":31,"on":true},"follow":"on"}
+    NoticeCard {"lines":["BARS 1-16"],"highlight":-1}
+    Backdrop {}
+t270
+  pad 92:127 93:125 94:8 16:11
+t276
+  draw
+    KitHeader {"text":"S1  BARS 1-2  EMPTY","invert":false}
+    KitList {"rows":[{"label":"Edit region clips","hdr":true,"chevron":true},{"label":"Split here","hdr":true,"chevron":false},{"label":"Insert...","hdr":true,"chevron":false},{"label":"Merge next","hdr":true,"chevron":false},{"label":"Delete","hdr":true,"chevron":false},{"label":"Make unique","hdr":true,"chevron":false},{"label":"Color","hdr":true,"value":"Default","editing":false}],"sel":0,"opts":{"visible":4}}
+    KitHintRow {"hints":[["STEP","LENGTH"]]}
+    NoticeCard {"lines":["BARS 1-16"],"highlight":-1}
+    Backdrop {}
+t282
+  draw
+    KitHeader {"text":"S1  BARS 1-2  EMPTY","invert":false}
+    KitList {"rows":[{"label":"Edit region clips","hdr":true,"chevron":true},{"label":"Split here","hdr":true,"chevron":false},{"label":"Insert...","hdr":true,"chevron":false},{"label":"Merge next","hdr":true,"chevron":false},{"label":"Delete","hdr":true,"chevron":false},{"label":"Make unique","hdr":true,"chevron":false},{"label":"Color","hdr":true,"value":"Default","editing":false}],"sel":6,"opts":{"visible":4}}
+    KitHintRow {"hints":[["STEP","LENGTH"]]}
+    NoticeCard {"lines":["BARS 1-16"],"highlight":-1}
+    Backdrop {}
+t283
+  draw
+    KitHeader {"text":"S1  BARS 1-2  EMPTY","invert":false}
+    KitList {"rows":[{"label":"Edit region clips","hdr":true,"chevron":true},{"label":"Split here","hdr":true,"chevron":false},{"label":"Insert...","hdr":true,"chevron":false},{"label":"Merge next","hdr":true,"chevron":false},{"label":"Delete","hdr":true,"chevron":false},{"label":"Make unique","hdr":true,"chevron":false},{"label":"Color","hdr":true,"value":"Default","editing":true}],"sel":6,"opts":{"visible":4}}
+    KitHintRow {"hints":[["JOG","COLOR"],["CLICK","DONE"]]}
+    NoticeCard {"lines":["BARS 1-16"],"highlight":-1}
+    Backdrop {}
+t284
+  w song_color=0 120
+  w song_color=0 2
+  pad 16:2
+  draw
+    KitHeader {"text":"S1  BARS 1-2  EMPTY","invert":false}
+    KitList {"rows":[{"label":"Edit region clips","hdr":true,"chevron":true},{"label":"Split here","hdr":true,"chevron":false},{"label":"Insert...","hdr":true,"chevron":false},{"label":"Merge next","hdr":true,"chevron":false},{"label":"Delete","hdr":true,"chevron":false},{"label":"Make unique","hdr":true,"chevron":false},{"label":"Color","hdr":true,"value":"Deep Red","editing":true}],"sel":6,"opts":{"visible":4}}
+    KitHintRow {"hints":[["JOG","COLOR"],["CLICK","DONE"]]}
+    NoticeCard {"lines":["BARS 1-16"],"highlight":-1}
+    Backdrop {}
+t285
+  draw
+    KitHeader {"text":"S1  BARS 1-2  EMPTY","invert":false}
+    KitList {"rows":[{"label":"Edit region clips","hdr":true,"chevron":true},{"label":"Split here","hdr":true,"chevron":false},{"label":"Insert...","hdr":true,"chevron":false},{"label":"Merge next","hdr":true,"chevron":false},{"label":"Delete","hdr":true,"chevron":false},{"label":"Make unique","hdr":true,"chevron":false},{"label":"Color","hdr":true,"value":"Deep Red","editing":false}],"sel":6,"opts":{"visible":4}}
+    KitHintRow {"hints":[["STEP","LENGTH"]]}
+    NoticeCard {"lines":["BARS 1-16"],"highlight":-1}
+    Backdrop {}
+t286
+  pad 92:124 93:124 94:124 95:124 96:124 97:127 98:124 99:124 84:124 85:127 86:124 87:124 88:124 89:124 90:124 91:124 76:124 77:124 78:124 79:124 80:127 81:124 82:124 83:124 68:127 69:124 70:124 71:124 72:124 73:124 74:124 75:127 16:0
+  draw
+    KitHeaderParamPages {"left":"SONG T1  LOOP","right":"BAR 1/6","inverted":true}
+    SongOverview {"regions":[{"name":"S1","start":0,"len":32,"x":1,"w":15,"held":false,"named":true,"openL":false,"openR":false},{"name":"S2","start":64,"len":32,"x":33,"w":15,"held":false,"named":true,"openL":false,"openR":false}],"lanes":[[{"kind":"empty","x":1,"w":15,"slot":0,"notches":[]},{"kind":"empty","x":33,"w":15,"slot":1,"notches":[]}],[{"kind":"empty","x":1,"w":15,"slot":0,"notches":[]},{"kind":"empty","x":33,"w":15,"slot":1,"notches":[]}],[{"kind":"empty","x":1,"w":15,"slot":0,"notches":[]}],[],[],[],[],[]],"page":{"start":0,"end":256},"playhead":-1,"right":"BAR 1/6","track":0,"loop":{"x0":0,"x1":31,"on":true},"follow":"on"}
+    NoticeCard {"lines":["BARS 1-16"],"highlight":-1}
+    Backdrop {}
+t288
+  pad 16:11 17:85
+  draw
+    KitHeaderParamPages {"left":"SONG T1","right":"BAR 1/6","inverted":true}
+    SongOverview {"regions":[{"name":"S1","start":0,"len":32,"x":1,"w":15,"held":false,"named":true,"openL":false,"openR":false},{"name":"S2","start":64,"len":32,"x":33,"w":15,"held":false,"named":true,"openL":false,"openR":false}],"lanes":[[{"kind":"empty","x":1,"w":15,"slot":0,"notches":[]},{"kind":"empty","x":33,"w":15,"slot":1,"notches":[]}],[{"kind":"empty","x":1,"w":15,"slot":0,"notches":[]},{"kind":"empty","x":33,"w":15,"slot":1,"notches":[]}],[{"kind":"empty","x":1,"w":15,"slot":0,"notches":[]}],[],[],[],[],[]],"page":{"start":0,"end":256},"playhead":-1,"right":"BAR 1/6","track":0,"loop":null,"follow":"on"}
+    NoticeCard {"lines":["BARS 1-16"],"highlight":-1}
+    Backdrop {}
+t293
+  draw
+    KitHeaderParamPages {"left":"SONG T1","right":"BAR 1/6","inverted":true}
+    SongOverview {"regions":[{"name":"S1","start":0,"len":32,"x":1,"w":15,"held":false,"named":true,"openL":false,"openR":false},{"name":"S2","start":64,"len":32,"x":33,"w":15,"held":false,"named":true,"openL":false,"openR":false}],"lanes":[[{"kind":"empty","x":1,"w":15,"slot":0,"notches":[]},{"kind":"empty","x":33,"w":15,"slot":1,"notches":[]}],[{"kind":"empty","x":1,"w":15,"slot":0,"notches":[]},{"kind":"empty","x":33,"w":15,"slot":1,"notches":[]}],[{"kind":"empty","x":1,"w":15,"slot":0,"notches":[]}],[],[],[],[],[]],"page":{"start":0,"end":256},"playhead":-1,"right":"BAR 1/6","track":0,"loop":null,"follow":"on"}
+## Play: the playhead across bars 1-6, Stop
+t297
+  w transport=stop
+  btn 85:126
+t300
+  pad 16:120
+  draw
+    KitHeaderParamPages {"left":"SONG T1","right":"BAR 1/6","inverted":true}
+    SongOverview {"regions":[{"name":"S1","start":0,"len":32,"x":1,"w":15,"held":false,"named":true,"openL":false,"openR":false},{"name":"S2","start":64,"len":32,"x":33,"w":15,"held":false,"named":true,"openL":false,"openR":false}],"lanes":[[{"kind":"empty","x":1,"w":15,"slot":0,"notches":[]},{"kind":"empty","x":33,"w":15,"slot":1,"notches":[]}],[{"kind":"empty","x":1,"w":15,"slot":0,"notches":[]},{"kind":"empty","x":33,"w":15,"slot":1,"notches":[]}],[{"kind":"empty","x":1,"w":15,"slot":0,"notches":[]}],[],[],[],[],[]],"page":{"start":0,"end":256},"playhead":2,"right":"BAR 1/6","track":0,"loop":null,"follow":"on"}
+t304
+  draw
+    KitHeaderParamPages {"left":"SONG T1","right":"BAR 1/6","inverted":true}
+    SongOverview {"regions":[{"name":"S1","start":0,"len":32,"x":1,"w":15,"held":false,"named":true,"openL":false,"openR":false},{"name":"S2","start":64,"len":32,"x":33,"w":15,"held":false,"named":true,"openL":false,"openR":false}],"lanes":[[{"kind":"empty","x":1,"w":15,"slot":0,"notches":[]},{"kind":"empty","x":33,"w":15,"slot":1,"notches":[]}],[{"kind":"empty","x":1,"w":15,"slot":0,"notches":[]},{"kind":"empty","x":33,"w":15,"slot":1,"notches":[]}],[{"kind":"empty","x":1,"w":15,"slot":0,"notches":[]}],[],[],[],[],[]],"page":{"start":0,"end":256},"playhead":6,"right":"BAR 1/6","track":0,"loop":null,"follow":"on"}
+t308
+  pad 16:11 17:120
+  draw
+    KitHeaderParamPages {"left":"SONG T1","right":"BAR 2/6","inverted":true}
+    SongOverview {"regions":[{"name":"S1","start":0,"len":32,"x":1,"w":15,"held":false,"named":true,"openL":false,"openR":false},{"name":"S2","start":64,"len":32,"x":33,"w":15,"held":false,"named":true,"openL":false,"openR":false}],"lanes":[[{"kind":"empty","x":1,"w":15,"slot":0,"notches":[]},{"kind":"empty","x":33,"w":15,"slot":1,"notches":[]}],[{"kind":"empty","x":1,"w":15,"slot":0,"notches":[]},{"kind":"empty","x":33,"w":15,"slot":1,"notches":[]}],[{"kind":"empty","x":1,"w":15,"slot":0,"notches":[]}],[],[],[],[],[]],"page":{"start":0,"end":256},"playhead":10,"right":"BAR 2/6","track":0,"loop":null,"follow":"on"}
+t312
+  draw
+    KitHeaderParamPages {"left":"SONG T1","right":"BAR 2/6","inverted":true}
+    SongOverview {"regions":[{"name":"S1","start":0,"len":32,"x":1,"w":15,"held":false,"named":true,"openL":false,"openR":false},{"name":"S2","start":64,"len":32,"x":33,"w":15,"held":false,"named":true,"openL":false,"openR":false}],"lanes":[[{"kind":"empty","x":1,"w":15,"slot":0,"notches":[]},{"kind":"empty","x":33,"w":15,"slot":1,"notches":[]}],[{"kind":"empty","x":1,"w":15,"slot":0,"notches":[]},{"kind":"empty","x":33,"w":15,"slot":1,"notches":[]}],[{"kind":"empty","x":1,"w":15,"slot":0,"notches":[]}],[],[],[],[],[]],"page":{"start":0,"end":256},"playhead":14,"right":"BAR 2/6","track":0,"loop":null,"follow":"on"}
+t316
+  pad 17:85 18:120
+  draw
+    KitHeaderParamPages {"left":"SONG T1","right":"BAR 3/6","inverted":true}
+    SongOverview {"regions":[{"name":"S1","start":0,"len":32,"x":1,"w":15,"held":false,"named":true,"openL":false,"openR":false},{"name":"S2","start":64,"len":32,"x":33,"w":15,"held":false,"named":true,"openL":false,"openR":false}],"lanes":[[{"kind":"empty","x":1,"w":15,"slot":0,"notches":[]},{"kind":"empty","x":33,"w":15,"slot":1,"notches":[]}],[{"kind":"empty","x":1,"w":15,"slot":0,"notches":[]},{"kind":"empty","x":33,"w":15,"slot":1,"notches":[]}],[{"kind":"empty","x":1,"w":15,"slot":0,"notches":[]}],[],[],[],[],[]],"page":{"start":0,"end":256},"playhead":18,"right":"BAR 3/6","track":0,"loop":null,"follow":"on"}
+t320
+  draw
+    KitHeaderParamPages {"left":"SONG T1","right":"BAR 3/6","inverted":true}
+    SongOverview {"regions":[{"name":"S1","start":0,"len":32,"x":1,"w":15,"held":false,"named":true,"openL":false,"openR":false},{"name":"S2","start":64,"len":32,"x":33,"w":15,"held":false,"named":true,"openL":false,"openR":false}],"lanes":[[{"kind":"empty","x":1,"w":15,"slot":0,"notches":[]},{"kind":"empty","x":33,"w":15,"slot":1,"notches":[]}],[{"kind":"empty","x":1,"w":15,"slot":0,"notches":[]},{"kind":"empty","x":33,"w":15,"slot":1,"notches":[]}],[{"kind":"empty","x":1,"w":15,"slot":0,"notches":[]}],[],[],[],[],[]],"page":{"start":0,"end":256},"playhead":22,"right":"BAR 3/6","track":0,"loop":null,"follow":"on"}
+t324
+  pad 18:0 19:120
+  draw
+    KitHeaderParamPages {"left":"SONG T1","right":"BAR 4/6","inverted":true}
+    SongOverview {"regions":[{"name":"S1","start":0,"len":32,"x":1,"w":15,"held":false,"named":true,"openL":false,"openR":false},{"name":"S2","start":64,"len":32,"x":33,"w":15,"held":false,"named":true,"openL":false,"openR":false}],"lanes":[[{"kind":"empty","x":1,"w":15,"slot":0,"notches":[]},{"kind":"empty","x":33,"w":15,"slot":1,"notches":[]}],[{"kind":"empty","x":1,"w":15,"slot":0,"notches":[]},{"kind":"empty","x":33,"w":15,"slot":1,"notches":[]}],[{"kind":"empty","x":1,"w":15,"slot":0,"notches":[]}],[],[],[],[],[]],"page":{"start":0,"end":256},"playhead":26,"right":"BAR 4/6","track":0,"loop":null,"follow":"on"}
+t328
+  draw
+    KitHeaderParamPages {"left":"SONG T1","right":"BAR 4/6","inverted":true}
+    SongOverview {"regions":[{"name":"S1","start":0,"len":32,"x":1,"w":15,"held":false,"named":true,"openL":false,"openR":false},{"name":"S2","start":64,"len":32,"x":33,"w":15,"held":false,"named":true,"openL":false,"openR":false}],"lanes":[[{"kind":"empty","x":1,"w":15,"slot":0,"notches":[]},{"kind":"empty","x":33,"w":15,"slot":1,"notches":[]}],[{"kind":"empty","x":1,"w":15,"slot":0,"notches":[]},{"kind":"empty","x":33,"w":15,"slot":1,"notches":[]}],[{"kind":"empty","x":1,"w":15,"slot":0,"notches":[]}],[],[],[],[],[]],"page":{"start":0,"end":256},"playhead":30,"right":"BAR 4/6","track":0,"loop":null,"follow":"on"}
+t332
+  pad 19:0 20:120
+  draw
+    KitHeaderParamPages {"left":"SONG T1","right":"BAR 5/6","inverted":true}
+    SongOverview {"regions":[{"name":"S1","start":0,"len":32,"x":1,"w":15,"held":false,"named":true,"openL":false,"openR":false},{"name":"S2","start":64,"len":32,"x":33,"w":15,"held":false,"named":true,"openL":false,"openR":false}],"lanes":[[{"kind":"empty","x":1,"w":15,"slot":0,"notches":[]},{"kind":"empty","x":33,"w":15,"slot":1,"notches":[]}],[{"kind":"empty","x":1,"w":15,"slot":0,"notches":[]},{"kind":"empty","x":33,"w":15,"slot":1,"notches":[]}],[{"kind":"empty","x":1,"w":15,"slot":0,"notches":[]}],[],[],[],[],[]],"page":{"start":0,"end":256},"playhead":34,"right":"BAR 5/6","track":0,"loop":null,"follow":"on"}
+t336
+  draw
+    KitHeaderParamPages {"left":"SONG T1","right":"BAR 5/6","inverted":true}
+    SongOverview {"regions":[{"name":"S1","start":0,"len":32,"x":1,"w":15,"held":false,"named":true,"openL":false,"openR":false},{"name":"S2","start":64,"len":32,"x":33,"w":15,"held":false,"named":true,"openL":false,"openR":false}],"lanes":[[{"kind":"empty","x":1,"w":15,"slot":0,"notches":[]},{"kind":"empty","x":33,"w":15,"slot":1,"notches":[]}],[{"kind":"empty","x":1,"w":15,"slot":0,"notches":[]},{"kind":"empty","x":33,"w":15,"slot":1,"notches":[]}],[{"kind":"empty","x":1,"w":15,"slot":0,"notches":[]}],[],[],[],[],[]],"page":{"start":0,"end":256},"playhead":38,"right":"BAR 5/6","track":0,"loop":null,"follow":"on"}
+t340
+  pad 20:11 21:120
+  draw
+    KitHeaderParamPages {"left":"SONG T1","right":"BAR 6/6","inverted":true}
+    SongOverview {"regions":[{"name":"S1","start":0,"len":32,"x":1,"w":15,"held":false,"named":true,"openL":false,"openR":false},{"name":"S2","start":64,"len":32,"x":33,"w":15,"held":false,"named":true,"openL":false,"openR":false}],"lanes":[[{"kind":"empty","x":1,"w":15,"slot":0,"notches":[]},{"kind":"empty","x":33,"w":15,"slot":1,"notches":[]}],[{"kind":"empty","x":1,"w":15,"slot":0,"notches":[]},{"kind":"empty","x":33,"w":15,"slot":1,"notches":[]}],[{"kind":"empty","x":1,"w":15,"slot":0,"notches":[]}],[],[],[],[],[]],"page":{"start":0,"end":256},"playhead":42,"right":"BAR 6/6","track":0,"loop":null,"follow":"on"}
+t344
+  draw
+    KitHeaderParamPages {"left":"SONG T1","right":"BAR 6/6","inverted":true}
+    SongOverview {"regions":[{"name":"S1","start":0,"len":32,"x":1,"w":15,"held":false,"named":true,"openL":false,"openR":false},{"name":"S2","start":64,"len":32,"x":33,"w":15,"held":false,"named":true,"openL":false,"openR":false}],"lanes":[[{"kind":"empty","x":1,"w":15,"slot":0,"notches":[]},{"kind":"empty","x":33,"w":15,"slot":1,"notches":[]}],[{"kind":"empty","x":1,"w":15,"slot":0,"notches":[]},{"kind":"empty","x":33,"w":15,"slot":1,"notches":[]}],[{"kind":"empty","x":1,"w":15,"slot":0,"notches":[]}],[],[],[],[],[]],"page":{"start":0,"end":256},"playhead":46,"right":"BAR 6/6","track":0,"loop":null,"follow":"on"}
+t346
+  w song_play=0
+  btn 85:0
+t348
+  pad 21:85
+  draw
+    KitHeaderParamPages {"left":"SONG T1","right":"BAR 1/6","inverted":true}
+    SongOverview {"regions":[{"name":"S1","start":0,"len":32,"x":1,"w":15,"held":false,"named":true,"openL":false,"openR":false},{"name":"S2","start":64,"len":32,"x":33,"w":15,"held":false,"named":true,"openL":false,"openR":false}],"lanes":[[{"kind":"empty","x":1,"w":15,"slot":0,"notches":[]},{"kind":"empty","x":33,"w":15,"slot":1,"notches":[]}],[{"kind":"empty","x":1,"w":15,"slot":0,"notches":[]},{"kind":"empty","x":33,"w":15,"slot":1,"notches":[]}],[{"kind":"empty","x":1,"w":15,"slot":0,"notches":[]}],[],[],[],[],[]],"page":{"start":0,"end":256},"playhead":-1,"right":"BAR 1/6","track":0,"loop":null,"follow":"on"}
+## the region clip editor: step 1 held, Edit, out with Back
+t357
+  pad 92:127 93:125 94:8 95:0 96:0 97:0 98:0 99:0 84:0 85:0 86:0 87:0 88:0 89:0 90:0 91:0 76:0 77:0 78:0 79:0 80:0 81:0 82:0 83:0 68:0 69:0 70:0 71:0 72:0 73:0 74:0 75:0
+  draw
+    KitHeaderParamPages {"left":"SONG T1","right":"S1 EMPTY","inverted":true}
+    SongOverview {"regions":[{"name":"S1","start":0,"len":32,"x":1,"w":15,"held":true,"named":true,"openL":false,"openR":false},{"name":"S2","start":64,"len":32,"x":33,"w":15,"held":false,"named":true,"openL":false,"openR":false}],"lanes":[[{"kind":"empty","x":1,"w":15,"slot":0,"notches":[]},{"kind":"empty","x":33,"w":15,"slot":1,"notches":[]}],[{"kind":"empty","x":1,"w":15,"slot":0,"notches":[]},{"kind":"empty","x":33,"w":15,"slot":1,"notches":[]}],[{"kind":"empty","x":1,"w":15,"slot":0,"notches":[]}],[],[],[],[],[]],"page":{"start":0,"end":256},"playhead":-1,"right":"S1 EMPTY","track":0,"loop":null,"follow":"on"}
+t374
+  pad 92:66 93:95 94:78 16:0
+t380
+  draw
+    KitHeader {"text":"S1  BARS 1-2  EMPTY","invert":false}
+    KitList {"rows":[{"label":"Edit region clips","hdr":true,"chevron":true},{"label":"Split here","hdr":true,"chevron":false},{"label":"Insert...","hdr":true,"chevron":false},{"label":"Merge next","hdr":true,"chevron":false},{"label":"Delete","hdr":true,"chevron":false},{"label":"Make unique","hdr":true,"chevron":false},{"label":"Color","hdr":true,"value":"Default","editing":false}],"sel":0,"opts":{"visible":4}}
+    KitHintRow {"hints":[["STEP","LENGTH"]]}
+t388
+  pad 92:124 93:124 94:124 95:124 96:124 97:127 98:124 99:124 84:124 85:127 86:124 87:124 88:124 89:124 90:124 91:124 76:124 77:124 78:124 79:124 80:127 81:124 82:124 83:124 68:127 69:124 70:124 71:124 72:124 73:124 74:124 75:127 16:11
+  draw
+    KitHeader {"text":"T1 CLIP IS LINKED","invert":false}
+    KitList {"rows":[{"label":"Edit linked clip","hdr":true},{"label":"Make unique first","hdr":true}],"sel":0,"opts":{}}
+    KitHintRow {"hints":[["CLICK","OK"],["BACK","CANCEL"]]}
+t410
+  w song_aud=0 32
+  w song_edit=0 1
+  pad 16:66 17:0 20:66 21:0 24:66 28:66
+  btn 40:124 41:124 42:124 43:127
+  draw
+    KitBankHeader {"name":"CLIP","glyph":"clip","right":"S1 LINKED"}
+    Info {"left":"A Minor","underline":true,"held":""}
+    Info2 {"right":"Vel Live","follow":true}
+    Tracks {"rows":[{"clip":"A","has":true,"active":true,"playing":false,"queued":false,"muted":false,"soloed":false},{"clip":"A","has":true,"active":false,"playing":false,"queued":false,"muted":false,"soloed":false},{"clip":"A","has":true,"active":false,"playing":false,"queued":false,"muted":false,"soloed":false},{"clip":"","has":false,"active":false,"playing":false,"queued":false,"muted":false,"soloed":false},{"clip":"","has":false,"active":false,"playing":false,"queued":false,"muted":false,"soloed":false},{"clip":"","has":false,"active":false,"playing":false,"queued":false,"muted":false,"soloed":false},{"clip":"","has":false,"active":false,"playing":false,"queued":false,"muted":false,"soloed":false},{"clip":"","has":false,"active":false,"playing":false,"queued":false,"muted":false,"soloed":false}]}
+    KitHintRow {"hints":[["HLD","BANKS"],["TCH","EDIT"],["SHFT","TRK"]]}
+    Position {"pages":1,"view":0,"play":-1,"step":-1,"len":16,"left":false,"right":false}
+    NoticeCard {"lines":["EDIT S1","T1 LINKED"],"highlight":-1}
+    Backdrop {}
+t431
+  draw
+    KitBankHeader {"name":"CLIP","glyph":"clip","right":"S1 LINKED"}
+    Info {"left":"A Minor","underline":true,"held":""}
+    Info2 {"right":"Vel Live","follow":true}
+    Tracks {"rows":[{"clip":"A","has":true,"active":true,"playing":false,"queued":false,"muted":false,"soloed":false},{"clip":"A","has":true,"active":false,"playing":false,"queued":false,"muted":false,"soloed":false},{"clip":"A","has":true,"active":false,"playing":false,"queued":false,"muted":false,"soloed":false},{"clip":"","has":false,"active":false,"playing":false,"queued":false,"muted":false,"soloed":false},{"clip":"","has":false,"active":false,"playing":false,"queued":false,"muted":false,"soloed":false},{"clip":"","has":false,"active":false,"playing":false,"queued":false,"muted":false,"soloed":false},{"clip":"","has":false,"active":false,"playing":false,"queued":false,"muted":false,"soloed":false},{"clip":"","has":false,"active":false,"playing":false,"queued":false,"muted":false,"soloed":false}]}
+    KitHintRow {"hints":[["HLD","BANKS"],["TCH","EDIT"],["SHFT","TRK"]]}
+    Position {"pages":1,"view":0,"play":-1,"step":-1,"len":16,"left":false,"right":false}
+    NoticeCard {"lines":["NO NOTE","Play a pad first"],"highlight":-1}
+    Backdrop {}
+t442
+  w song_edit=0 0
+  w song_aud=-1
+  pad 92:0 93:0 94:0 95:0 96:0 97:0 98:0 99:0 84:0 85:0 86:0 87:0 88:0 89:0 90:0 91:0 76:0 77:0 78:0 79:0 80:0 81:0 82:0 83:0 68:0 69:0 70:0 71:0 72:0 73:0 74:0 75:0 16:11 17:85 20:11 21:85 24:0 28:0
+  btn 40:0 41:0 42:0 43:0
+  draw
+    KitHeaderParamPages {"left":"SONG T1","right":"BAR 1/6","inverted":true}
+    SongOverview {"regions":[{"name":"S1","start":0,"len":32,"x":1,"w":15,"held":false,"named":true,"openL":false,"openR":false},{"name":"S2","start":64,"len":32,"x":33,"w":15,"held":false,"named":true,"openL":false,"openR":false}],"lanes":[[{"kind":"empty","x":1,"w":15,"slot":0,"notches":[]},{"kind":"empty","x":33,"w":15,"slot":1,"notches":[]}],[{"kind":"empty","x":1,"w":15,"slot":0,"notches":[]},{"kind":"empty","x":33,"w":15,"slot":1,"notches":[]}],[{"kind":"empty","x":1,"w":15,"slot":0,"notches":[]}],[],[],[],[],[]],"page":{"start":0,"end":256},"playhead":-1,"right":"BAR 1/6","track":0,"loop":null,"follow":"on"}
+    NoticeCard {"lines":["NO NOTE","Play a pad first"],"highlight":-1}
+    Backdrop {}
+## out of the song world
+t484
+  pad 92:124 93:124 94:124 95:124 96:124 97:124 98:124 99:124 16:127 17:127 18:127 19:127 20:0 21:0
+  btn 58:7 50:16 62:0 63:0 71:127 72:125 73:8 74:126 75:25 76:16 77:29 78:32
+  draw
+    KitHeader {"text":"dAVEBOx","wordmark":true}
+    Info2 {"right":"VOLUME","arrows":true}
+    Tracks {"rows":[{"clip":"A","has":false,"active":true,"playing":false,"queued":false,"muted":false,"soloed":false},{"clip":"A","has":false,"active":false,"playing":false,"queued":false,"muted":false,"soloed":false},{"clip":"A","has":false,"active":false,"playing":false,"queued":false,"muted":false,"soloed":false},{"clip":"A","has":false,"active":false,"playing":false,"queued":false,"muted":false,"soloed":false},{"clip":"A","has":false,"active":false,"playing":false,"queued":false,"muted":false,"soloed":false},{"clip":"A","has":false,"active":false,"playing":false,"queued":false,"muted":false,"soloed":false},{"clip":"A","has":false,"active":false,"playing":false,"queued":false,"muted":false,"soloed":false},{"clip":"A","has":false,"active":false,"playing":false,"queued":false,"muted":false,"soloed":false}]}
+    KitHintRow {"hints":[["HLD","BANKS"],["TCH","MIX"]]}

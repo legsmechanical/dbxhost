@@ -4,6 +4,7 @@
 #ifndef UNROLL_FUZZ_H
 #define UNROLL_FUZZ_H
 #include "song_test_util.h"
+#include "fuzz_golden.h"
 #define ST(n) ((uint32_t)(n) * TICKS_PER_STEP)
 typedef struct { uint32_t tick; uint8_t kind, a, b; uint32_t blk; uint8_t ch; } ev_t;   /* (ch: the MIDI channel, for pairing a note's on and off) */   /* blk: the audio block it went out in, from the play's start */
 static uint32_t g_blk;
@@ -64,6 +65,14 @@ static void play(hx_t *h, uint32_t end, ev_t *out, int *n) {
          * long song's lanes would fill it, and every event after went unseen) */
         if (hx_stub_event_count() > 4096) { hx_clear_capture(h); g_seen = 0; }
     }
+    /* what it played, for the seed's golden (fuzz_golden.h): ticks, not blocks */
+    for (int i = 0; i < *n; i++) {
+        const ev_t *e = &out[i];
+        const uint8_t w[8] = { (uint8_t)e->tick, (uint8_t)(e->tick >> 8), (uint8_t)(e->tick >> 16), (uint8_t)(e->tick >> 24),
+                               e->kind, e->a, e->b, e->ch };
+        fzg_add(w, sizeof w);
+    }
+    fzg_u32((uint32_t)*n);
     /* A bar more, tracked, not captured: what a note held to the end does
      * then (sn_held) — one ending on its own gate just past the end is not
      * held; one still on a bar later is */

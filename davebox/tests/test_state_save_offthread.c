@@ -140,11 +140,11 @@ static uint32_t gen_of(seq8_instance_t *inst) {
 static void own_all_rows(seq8_instance_t *inst) {
     for (int t = 0; t < NUM_TRACKS; t++) {
         for (int i = 0; i < SONG_ROWS; i++) {
-            song_rg_t *r = &inst->song.rg[t][i];
+            song_rg_t *r = &inst->song.rg[t][i];   /* internal: fixture — every hidden row owned, which no edit path builds */
             memset(r, 0, sizeof *r);
             r->start = (uint32_t)i * 16u; r->len = 16; r->row = (uint8_t)i; r->loop = 1;
         }
-        inst->song.rg_n[t] = SONG_ROWS;
+        inst->song.rg_n[t] = SONG_ROWS;   /* internal: fixture — every hidden row owned, which no edit path builds */
     }
     for (int i = 0; i < SONG_ROWS; i++) hid_row_ensure(inst, i);   /* as a placement does */
 }
@@ -197,9 +197,9 @@ int main(void) {
         HX_ASSERT(!strstr(g_got, "\"sgr\":"), "no song key without a song");
 
         hid_row_ensure(inst, 0); hid_row_ensure(inst, 1);   /* as a placement does */
-        inst->song.rg_n[1] = 2;
-        inst->song.rg[1][0] = (song_rg_t){ .start = 0, .len = 32, .row = 0, .loop = 1 };
-        inst->song.rg[1][1] = (song_rg_t){ .start = 32, .len = 64, .off = 4, .row = 1 };
+        inst->song.rg_n[1] = 2;   /* internal: fixture — a song poked in directly, the serializer is what is tested */
+        inst->song.rg[1][0] = (song_rg_t){ .start = 0, .len = 32, .row = 0, .loop = 1 };   /* internal: fixture — a song poked in directly, the serializer is what is tested */
+        inst->song.rg[1][1] = (song_rg_t){ .start = 32, .len = 64, .off = 4, .row = 1 };   /* internal: fixture — a song poked in directly, the serializer is what is tested */
         inst->state_dirty = 1;
         n = fetch(h);
         r = ref_serialize(inst);
@@ -446,7 +446,7 @@ int main(void) {
         HX_ASSERT(inst->state_snap_len == 0, "no snapshot on offer");
         for (int t = 0; t < NUM_TRACKS; t++)
             for (int c = 0; c < CLIP_SLOTS; c++) inst->tracks[t].clips[c].note_count = 0;
-        memset(inst->song.rg_n, 0, sizeof inst->song.rg_n);
+        memset(inst->song.rg_n, 0, sizeof inst->song.rg_n);   /* internal: undo the own_all_rows fixture so the project fits again */
         hx_set_param(h, "bpm", "128");
         n = fetch(h);
         HX_ASSERT(n > 0 && inst->save_refused == 0, "a project that fits again saves and clears it");
@@ -645,16 +645,16 @@ int main(void) {
         /* Two rows owned, a note in a row nobody owns, and a byte past the
          * region array that reads as that row: a wild count must not reach it. */
         own_all_rows(inst);
-        for (int t = 0; t < NUM_TRACKS; t++) inst->song.rg_n[t] = 2;
-        memset(&inst->song.rg[7][2], 0, sizeof(song_rg_t) * (SONG_ROWS - 2));
-        inst->song.rg_n[7] = SONG_ROWS;          /* "full": the most the reader may take */
+        for (int t = 0; t < NUM_TRACKS; t++) inst->song.rg_n[t] = 2;   /* internal: fixture — region counts set by hand for the torn-count check */
+        memset(&inst->song.rg[7][2], 0, sizeof(song_rg_t) * (SONG_ROWS - 2));   /* internal: fixture — region counts set by hand for the torn-count check */
+        inst->song.rg_n[7] = SONG_ROWS;          /* internal: "full", the most the reader may take — set by hand for the torn-count check */
         inst->tracks[0].clips[CLIP_HID0 + 5].note_count = 1;
         inst->tracks[0].clips[CLIP_HID0 + 5].notes[0] = (note_t){ .tick = 0, .gate = 6, .pitch = 60, .vel = 100, .active = 1 };
-        inst->song.scene_bars[2] = 5;
-        SAME_AS_FULL("a track's region count", inst->song.rg_n[7] = 255, inst->song.rg_n[7] = SONG_ROWS);
-        inst->song.scene_bars[2] = 0;
+        inst->song.scene_bars[2] = 5;   /* internal: fixture — scene bars set by hand so the song serializes */
+        SAME_AS_FULL("a track's region count", inst->song.rg_n[7] = 255, inst->song.rg_n[7] = SONG_ROWS);   /* internal: a torn region count, the race the check stands in for */
+        inst->song.scene_bars[2] = 0;   /* internal: fixture undone */
         inst->tracks[0].clips[CLIP_HID0 + 5].note_count = 0;
-        memset(inst->song.rg_n, 0, sizeof inst->song.rg_n);
+        memset(inst->song.rg_n, 0, sizeof inst->song.rg_n);   /* internal: fixture undone */
 
         inst->aud.active = 1; inst->aud.track = 4; inst->aud.clip = 1;
         memset(inst->aud.lanes, 0x11, sizeof(inst->aud.lanes));

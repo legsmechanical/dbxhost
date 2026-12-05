@@ -210,7 +210,6 @@ int main(void) {
      * bar 2, unmuted in bar 3, T3 soloed in bar 4 */
     h = project();
     {
-        seq8_instance_t *I = (seq8_instance_t *)h->inst;
         rlink(h, 0, 1, 0); keyf(h, "song_link", "%d %d %d", 0, 2, 0, 0); key(h, "song_link_done", "");
         keyf(h, "song_len", "%d %d", 0, 64, 0, 0);
         hx_set_param(h, "song_rec", "1");
@@ -222,7 +221,7 @@ int main(void) {
         hx_set_param(h, "transport", "stop");
         hx_set_param(h, "song_rec", "0");
         for (int i = 0; i < 64; i++) hx_render(h, 1);
-        HX_ASSERT(I->song.ms_n == 4, "setup: the four mute/solo changes were recorded");
+        HX_ASSERT(song_rb_ms(h).n == 4, "setup: the four mute/solo changes were recorded");
     }
     pin(h, "mutes", 64);
 

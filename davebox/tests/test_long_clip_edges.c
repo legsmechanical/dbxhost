@@ -15,6 +15,7 @@
  *   - converting a track with a grown clip gave lanes windows past their steps
  *   - giving a block back kept notes past step 256 that then played at s % 256 */
 #include "harness.h"
+#include "song_test_util.h"
 
 static int ons(int pitch) {
     int k = 0;
@@ -299,14 +300,16 @@ int main(void) {
         HX_ASSERT(clip_grow(rc, 1024), "control: a grown region clip");
         hx_set_param(h, "t2_c17_length", "1024");
         hx_set_param(h, "t2_c17_step_40_toggle", "60 100");
-        inst->song.rg[2][0] = (song_rg_t){ .start = 0, .len = 64, .row = 0, .loop = 0 };
-        inst->song.rg_n[2] = 1;
+        inst->song.rg[2][0] = (song_rg_t){ .start = 0, .len = 64, .row = 0, .loop = 0 };   /* internal: fixture — a region poked in over the grown row, the split is what is tested */
+        inst->song.rg_n[2] = 1;   /* internal: fixture — a region poked in over the grown row, the split is what is tested */
         hx_set_param(h, "t2_c0_step_0_toggle", "60 100");
         hx_set_param(h, "song_put", "2 0 16 16 1");      /* splits the region at 16 and 32 */
         for (int i = 0; i < 20; i++) hx_render(h, 1);
         int right = -1;
-        for (int i = 0; i < inst->song.rg_n[2]; i++) if (inst->song.rg[2][i].start == 32) right = inst->song.rg[2][i].row;
-        HX_ASSERT(inst->song.rg_n[2] == 3 && right >= 0 && inst->tracks[2].clips[CLIP_HID0 + right].steps[40],
+        song_rb_entry_t e[SONG_RB_MAX];
+        const int ne = song_entries(h, 2, e);
+        for (int i = 0; i < ne; i++) if (e[i].start == 32) right = e[i].row;
+        HX_ASSERT(ne == 3 && right >= 0 && inst->tracks[2].clips[CLIP_HID0 + right].steps[40],
                   "the long region splits, its right half whole (test_long_region_split has the rest)");
         hx_destroy(h);
     }

@@ -110,8 +110,9 @@ int main(void) {
         hx_set_param(h, "t2_l5_note_add", "72 100 12");
         hx_set_param(h, "song_put", "2 0 0 64 1");
         for (int i = 0; i < 20; i++) hx_render(h, 1);
-        HX_ASSERT(inst->song.rg_n[2] == 1, "control: a region");
-        const int rc = CLIP_HID0 + inst->song.rg[2][0].row;
+        song_rb_entry_t e[SONG_RB_MAX];
+        HX_ASSERT(song_entries(h, 2, e) == 1, "control: a region");
+        const int rc = CLIP_HID0 + e[0].row;
         HX_ASSERT(lane_grow_request(inst, 2, rc, 5, 1024), "asked");
         hx_render(h, 3);
         clip_t *rl = &inst->tracks[2].drum_clips[rc]->lane_p[5]->clip;

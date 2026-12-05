@@ -27,13 +27,8 @@
 #define ST(n) ((uint32_t)(n) * TICKS_PER_STEP)
 
 static void wait_jobs(hx_t *h) {
-    seq8_instance_t *inst = (seq8_instance_t *)h->inst;
     /* (an Audio track's copy waits for its sample's load: the loader thread, given time) */
-    for (int k = 0; k < 8000 && (inst->song.ur.busy || inst->song.job_head != inst->song.job_tail); k++) {
-        hx_render(h, 1);
-        if (k > 200) usleep(200);
-    }
-    HX_ASSERT(!inst->song.ur.busy && inst->song.job_head == inst->song.job_tail, "the jobs never finished");
+    HX_ASSERT(song_jobs_wait_n(h, 8000, 200) >= 0, "the jobs never finished");
 }
 static void key(hx_t *h, const char *k, const char *fmt, int a, int b, int c, int d) {
     char v[64];
@@ -44,34 +39,59 @@ static void link1(hx_t *h, int start, int t, int c) {
     key(h, "song_link", "%d %d %d", start, t, c, 0);
     hx_set_param(h, "song_link_done", "");
 }
-static int sr_at(seq8_instance_t *I, uint32_t start) {
-    for (int k = 0; k < I->song.sr_n; k++) if (I->song.sr[k].start == start) return k;
+/* the song read back as the UI reads it (song_sr, song_rg_<t> + song_rgx_<t>) */
+static int n_regions(hx_t *h) {
+    static song_rb_region_t l[SONG_RB_MAX];
+    return song_regions(h, l);
+}
+/* the song-wide region starting at `start` (its index in song_regions), or -1 */
+static int sr_at(hx_t *h, uint32_t start) {
+    static song_rb_region_t l[SONG_RB_MAX];
+    const int n = song_regions(h, l);
+    for (int k = 0; k < n; k++) if (l[k].start == start) return k;
     return -1;
 }
-static int rg_at(seq8_instance_t *I, int t, uint32_t start) {
-    for (int i = 0; i < I->song.rg_n[t]; i++) if (I->song.rg[t][i].start == start) return i;
-    return -1;
+/* ...the region itself; none there: no flags, no tracks */
+static song_rb_region_t sr_get(hx_t *h, uint32_t start) {
+    static song_rb_region_t l[SONG_RB_MAX];
+    song_rb_region_t w;
+    const int n = song_regions(h, l);
+    memset(&w, 0, sizeof w);
+    w.id = -1;
+    for (int k = 0; k < n; k++) if (l[k].start == start) return l[k];
+    return w;
 }
-static const song_rg_t *ent(seq8_instance_t *I, int t, uint32_t start) {
-    const int i = rg_at(I, t, start);
-    return i < 0 ? NULL : &I->song.rg[t][i];
+static int has_ent(hx_t *h, int t, uint32_t start) {
+    return song_entry_at(h, t, start, NULL) >= 0;
 }
-static int n_unique(seq8_instance_t *I) {
+/* track t's entry starting at `start`; none there: row -1, slot -2, id -1
+ * (so it matches no entry that is there) */
+static song_rb_entry_t ent(hx_t *h, int t, uint32_t start) {
+    song_rb_entry_t e;
+    if (song_entry_at(h, t, start, &e) >= 0) return e;
+    memset(&e, 0xFF, sizeof e);
+    e.slot = -2;
+    return e;
+}
+static int n_unique(hx_t *h) {
+    static song_rb_region_t l[SONG_RB_MAX];
+    const int sn = song_regions(h, l);
     int n = 0;
-    for (int k = 0; k < I->song.sr_n; k++) n += (I->song.sr[k].flags & SONG_SR_UNIQUE) != 0;
+    for (int k = 0; k < sn; k++) n += (l[k].flags & SONG_SR_UNIQUE) != 0;
     return n;
 }
 static uint64_t held(seq8_instance_t *I) {
     uint64_t m = 0;
-    for (int t = 0; t < SONG_TRACKS; t++) m |= I->song.hold[t];
+    for (int t = 0; t < SONG_TRACKS; t++) m |= I->song.hold[t];   /* internal: rows held for a build have no read-back */
     return m;
 }
-static void expect_sr(seq8_instance_t *I, uint32_t start, uint32_t len, int unique, const char *what) {
+static void expect_sr(hx_t *h, uint32_t start, uint32_t len, int unique, const char *what) {
     char m[200];
-    const int k = sr_at(I, start);
+    const int k = sr_at(h, start);
+    const song_rb_region_t w = sr_get(h, start);
     snprintf(m, sizeof m, "%s: region at %u %s len %u flags %d (want len %u %s)", what, start, k >= 0 ? "found" : "MISSING",
-             k >= 0 ? I->song.sr[k].len : 0, k >= 0 ? I->song.sr[k].flags : -1, len, unique ? "unique" : "linked");
-    HX_ASSERT(k >= 0 && I->song.sr[k].len == len && !!(I->song.sr[k].flags & SONG_SR_UNIQUE) == !!unique, m);
+             k >= 0 ? w.len : 0, k >= 0 ? w.flags : -1, len, unique ? "unique" : "linked");
+    HX_ASSERT(k >= 0 && w.len == len && !!(w.flags & SONG_SR_UNIQUE) == !!unique, m);
 }
 
 /* ---- playback: note-ons (and program changes) on master ticks ----------- */
@@ -106,7 +126,7 @@ static void take_at(hx_t *h, uint32_t end, on_t *out, int *n, int64_t at, const 
         /* an edit's Audio copy waits on the loader thread: give it time
          * while the edit is under way, or a fast build plays the song out
          * before the copy is in and the edit lands after the stop */
-        if (sent && (I->song.uq.op || I->song.job_head != I->song.job_tail)) usleep(200);
+        if (sent && song_jobs_busy(I)) usleep(200);
         hx_render(h, 1);
         drain(out, n, song_now(h) ? song_now(h) - 1 : 0);
     }
@@ -218,7 +238,7 @@ static void content(hx_t *h) {
 int main(void) {
     hx_t *h = hx_create(NULL);
     seq8_instance_t *I = (seq8_instance_t *)h->inst;
-    song_t *s = &I->song;
+    song_t *s = &I->song;   /* internal: the handle the labeled reads below use */
     HX_NO_LEAD(h);
     content(h);
 
@@ -226,38 +246,39 @@ int main(void) {
     hx_set_param(h, "song_link_row", "0 0"); hx_set_param(h, "song_link_done", "");
     hx_set_param(h, "song_len", "0 48");
     link1(h, 48, 7, 2);
-    expect_sr(I, 0, 48, 0, "setup: a linked region, 3 bars");
-    HX_ASSERT(s->sr[sr_at(I, 0)].tracks == 0x0E, "setup: tracks 1-3");
+    expect_sr(h, 0, 48, 0, "setup: a linked region, 3 bars");
+    HX_ASSERT(sr_get(h, 0).tracks == 0x0E, "setup: tracks 1-3");
     take(h, 48, g_a, &g_an, -1, NULL, NULL);
     {
-        const uint32_t seq = s->job_seq;
+        const uint32_t seq = song_dg(h).jseq;
         hx_set_param(h, "song_unique", "20");          /* any step inside it */
-        HX_ASSERT(s->job_seq == seq && s->uq.op == SONG_UQ_MAKE, "Make unique answered before its copies were built");
-        HX_ASSERT(!(s->sr[sr_at(I, 0)].flags & SONG_SR_UNIQUE), "the region changed before its copies were built");
+        HX_ASSERT(song_dg(h).jseq == seq && s->uq.op == SONG_UQ_MAKE, "Make unique answered before its copies were built");   /* internal: which edit is under way */
+        HX_ASSERT(!(sr_get(h, 0).flags & SONG_SR_UNIQUE), "the region changed before its copies were built");
         /* while the copies are built the song's revision stays: a screen
          * holding the edit ahead does not read the song back as it was */
-        const uint32_t rev = s->rev;
-        for (int k = 0; k < 8000 && (uint8_t)(s->job_head - s->job_tail) > 1; k++) hx_render(h, 1);
-        HX_ASSERT(s->job[s->job_tail % SONG_JOBS].kind == SONG_JOB_UQS && s->rev == rev,
+        const uint32_t rev = song_dg(h).rev;
+        for (int k = 0; k < 8000 && song_dg(h).jobs > 1; k++) hx_render(h, 1);
+        HX_ASSERT(s->job[s->job_tail % SONG_JOBS].kind == SONG_JOB_UQS && song_dg(h).rev == rev,   /* internal: the kind of the job at the queue's head */
                   "a copy being built moved the song's revision");
         wait_jobs(h);
-        HX_ASSERT(s->rev != rev, "the swap did not move the revision");
+        HX_ASSERT(song_dg(h).rev != rev, "the swap did not move the revision");
         char m[96];
-        snprintf(m, sizeof m, "Make unique answered %u times (err %d)", s->job_seq - seq, s->job_err);
-        HX_ASSERT(s->job_seq == seq + 1 && s->job_err == SONG_JOB_OK, m);
+        snprintf(m, sizeof m, "Make unique answered %u times (err %d)", song_dg(h).jseq - seq, song_dg(h).err);
+        HX_ASSERT(song_dg(h).jseq == seq + 1 && song_dg(h).err == SONG_JOB_OK, m);
     }
-    expect_sr(I, 0, 48, 1, "made unique");
+    expect_sr(h, 0, 48, 1, "made unique");
     {
-        const song_rg_t *a = ent(I, 1, 0), *b = ent(I, 2, 0), *c = ent(I, 3, 0);
-        HX_ASSERT(a && b && c && !SONG_RG_LINKED(a) && !SONG_RG_LINKED(b) && !SONG_RG_LINKED(c), "an entry still links");
-        HX_ASSERT(a->row == b->row && b->row == c->row, "the copies are not in one row index");
-        HX_ASSERT(a->len == 48 && a->loop == 1 && a->off == 0 && a->id == s->sr[sr_at(I, 0)].id,
+        const int ha = has_ent(h, 1, 0), hb = has_ent(h, 2, 0), hc = has_ent(h, 3, 0);
+        const song_rb_entry_t a = ent(h, 1, 0), b = ent(h, 2, 0), c = ent(h, 3, 0);
+        HX_ASSERT(ha && hb && hc && a.slot < 0 && b.slot < 0 && c.slot < 0, "an entry still links");
+        HX_ASSERT(a.row == b.row && b.row == c.row, "the copies are not in one row index");
+        HX_ASSERT(a.len == 48 && a.loop == 1 && a.off == 0 && a.id == sr_get(h, 0).id,
                   "track 1's copy is not the region's span, looping from its top");
-        HX_ASSERT(I->tracks[1].clips[CLIP_HID0 + a->row].length == 48 && I->tracks[1].clips[CLIP_HID0 + a->row].loop_start == 0,
+        HX_ASSERT(I->tracks[1].clips[CLIP_HID0 + a.row].length == 48 && I->tracks[1].clips[CLIP_HID0 + a.row].loop_start == 0,
                   "track 1's copy is not exactly 48 steps");
-        HX_ASSERT(I->tracks[1].clips[CLIP_HID0 + a->row].step_iter[5] == 0, "the copy kept an Iter: not written out");
-        HX_ASSERT(I->tracks[2].drum_clips[CLIP_HID0 + b->row], "the drum copy has no drum clip");
-        HX_ASSERT(!held(I) && !s->uq.op, "rows still held after the edit");
+        HX_ASSERT(I->tracks[1].clips[CLIP_HID0 + a.row].step_iter[5] == 0, "the copy kept an Iter: not written out");
+        HX_ASSERT(I->tracks[2].drum_clips[CLIP_HID0 + b.row], "the drum copy has no drum clip");
+        HX_ASSERT(!held(I) && !song_jobs_busy(I), "rows still held after the edit");   /* internal: held rows */
     }
     take(h, 48, g_b, &g_bn, -1, NULL, NULL);
     same("made unique, played");
@@ -281,36 +302,36 @@ int main(void) {
     }
     /* again: nothing to do, answered */
     {
-        const uint32_t seq = s->job_seq;
+        const uint32_t seq = song_dg(h).jseq;
         hx_set_param(h, "song_unique", "0");
         hx_set_param(h, "song_unique", "200");          /* a gap */
-        HX_ASSERT(s->job_seq == seq + 2 && s->job_err == SONG_JOB_OK && !s->uq.op && s->job_head == s->job_tail,
+        HX_ASSERT(song_dg(h).jseq == seq + 2 && song_dg(h).err == SONG_JOB_OK && !song_jobs_busy(I) && song_dg(h).jobs == 0,
                   "a unique region or a gap: not answered at once as a no-op");
     }
 
     /* ================= save / load ================= */
     {
         static char blob[SONG_BLOB_MAX];
-        song_rg_t was[4];
+        song_rb_entry_t was[4];
         int nc = 0;
-        const int srn = s->sr_n;
-        for (int t = 1; t <= 3; t++) was[t] = *ent(I, t, 0);
+        const int srn = n_regions(h);
+        for (int t = 1; t <= 3; t++) was[t] = ent(h, t, 0);
         nc = I->tracks[1].clips[CLIP_HID0 + was[1].row].note_count;
         song_save_blob(I, blob);
         hx_destroy(h);                                 /* (one instance at a time: the pools are the process's) */
         h = hx_create(NULL);
         I = (seq8_instance_t *)h->inst;
-        s = &I->song;
+        s = &I->song;   /* internal: the handle the labeled reads below use */
         HX_NO_LEAD(h);
         song_load_blob(I, blob);
-        HX_ASSERT(s->sr_n == srn, "regions lost");
-        expect_sr(I, 0, 48, 1, "loaded: still unique");
+        HX_ASSERT(n_regions(h) == srn, "regions lost");
+        expect_sr(h, 0, 48, 1, "loaded: still unique");
         for (int t = 1; t <= 3; t++) {
-            const song_rg_t *b = ent(I, t, 0);
-            HX_ASSERT(b && !SONG_RG_LINKED(b) && b->row == was[t].row && b->off == was[t].off && b->loop == was[t].loop
-                      && b->id == was[t].id, "a unique entry did not round-trip");
+            const song_rb_entry_t b = ent(h, t, 0);
+            HX_ASSERT(has_ent(h, t, 0) && b.slot < 0 && b.row == was[t].row && b.off == was[t].off && b.loop == was[t].loop
+                      && b.id == was[t].id, "a unique entry did not round-trip");
         }
-        HX_ASSERT(I->tracks[1].clips[CLIP_HID0 + ent(I, 1, 0)->row].note_count == nc, "the copy's notes did not round-trip");
+        HX_ASSERT(I->tracks[1].clips[CLIP_HID0 + ent(h, 1, 0).row].note_count == nc, "the copy's notes did not round-trip");
         take(h, 48, g_b, &g_bn, -1, NULL, NULL);
         same("loaded, played");
     }
@@ -318,31 +339,31 @@ int main(void) {
     /* ================= Split ================= */
     /* a unique region: two unique ones, the notes where they were */
     {
-        const uint32_t seq = s->job_seq;
-        const int row0 = ent(I, 1, 0)->row;
+        const uint32_t seq = song_dg(h).jseq;
+        const int row0 = ent(h, 1, 0).row;
         hx_set_param(h, "song_split", "18");            /* off the beat: on the beat before (16) */
         wait_jobs(h);
-        HX_ASSERT(s->job_seq == seq + 1 && s->job_err == SONG_JOB_OK, "the split did not answer once");
-        expect_sr(I, 0, 16, 1, "first half");
-        expect_sr(I, 16, 32, 1, "second half");
+        HX_ASSERT(song_dg(h).jseq == seq + 1 && song_dg(h).err == SONG_JOB_OK, "the split did not answer once");
+        expect_sr(h, 0, 16, 1, "first half");
+        expect_sr(h, 16, 32, 1, "second half");
         hx_set_param(h, "song_undo_drop", "");          /* (an undo step keeps the rows it names) */
-        HX_ASSERT(ent(I, 1, 0)->row != row0 && ent(I, 1, 0)->row == ent(I, 2, 0)->row, "the first half is not its own copy, in one row index");
-        HX_ASSERT(ent(I, 1, 16)->row == ent(I, 2, 16)->row && ent(I, 1, 16)->row != row0, "the second half is not in one new row index");
-        HX_ASSERT(!((song_track_rows(s, 1) >> row0) & 1u) && I->tracks[1].clips[CLIP_HID0 + row0].note_count == 0,
+        HX_ASSERT(ent(h, 1, 0).row != row0 && ent(h, 1, 0).row == ent(h, 2, 0).row, "the first half is not its own copy, in one row index");
+        HX_ASSERT(ent(h, 1, 16).row == ent(h, 2, 16).row && ent(h, 1, 16).row != row0, "the second half is not in one new row index");
+        HX_ASSERT(!((song_track_rows(s, 1) >> row0) & 1u) && I->tracks[1].clips[CLIP_HID0 + row0].note_count == 0,   /* internal: a track's rows (song_track_rows: undo-kept and composite rows too) have no read-back */
                   "the whole region's old copy was not let go");
-        HX_ASSERT(I->tracks[1].clips[CLIP_HID0 + ent(I, 1, 0)->row].length == 16 && I->tracks[1].clips[CLIP_HID0 + ent(I, 1, 16)->row].length == 32,
+        HX_ASSERT(I->tracks[1].clips[CLIP_HID0 + ent(h, 1, 0).row].length == 16 && I->tracks[1].clips[CLIP_HID0 + ent(h, 1, 16).row].length == 32,
                   "the halves' copies are not their own spans");
-        HX_ASSERT(n_unique(I) == 2, "unique regions");
+        HX_ASSERT(n_unique(h) == 2, "unique regions");
         take(h, 48, g_b, &g_bn, -1, NULL, NULL);
         same("a unique region split");
     }
     /* at an edge: nothing, answered */
     {
-        const uint32_t seq = s->job_seq, rev = s->rev;
+        const uint32_t seq = song_dg(h).jseq, rev = song_dg(h).rev;
         hx_set_param(h, "song_split", "16");
         hx_set_param(h, "song_split", "0");
         hx_set_param(h, "song_split", "2");             /* rounds down to the region's start */
-        HX_ASSERT(s->job_seq == seq + 3 && s->rev == rev && s->sr_n == 3, "a split at an edge did something");
+        HX_ASSERT(song_dg(h).jseq == seq + 3 && song_dg(h).rev == rev && n_regions(h) == 3, "a split at an edge did something");
     }
     /* the halves made longer repeat only their own: the second ... */
     {
@@ -386,22 +407,22 @@ int main(void) {
         wait_jobs(h);
         link1(h, 0, 1, 1);                               /* track 1 replaced: its own row index now */
         wait_jobs(h);
-        HX_ASSERT(ent(I, 1, 0)->row != ent(I, 2, 0)->row, "setup: a diverged row index");
+        HX_ASSERT(ent(h, 1, 0).row != ent(h, 2, 0).row, "setup: a diverged row index");
         take(h, 48, g_a, &g_an, -1, NULL, NULL);
-        song_rg_t was[8][2];
-        for (int t = 1; t <= 3; t++) { was[t][0] = *ent(I, t, 0); was[t][1] = *ent(I, t, 20); }
+        song_rb_entry_t was[8][2];
+        for (int t = 1; t <= 3; t++) { was[t][0] = ent(h, t, 0); was[t][1] = ent(h, t, 20); }
         song_save_blob(I, blob);
         hx_destroy(h);
         h = hx_create(NULL);
         I = (seq8_instance_t *)h->inst;
-        s = &I->song;
+        s = &I->song;   /* internal: the handle the labeled reads below use */
         HX_NO_LEAD(h);
         song_load_blob(I, blob);
         for (int t = 1; t <= 3; t++)
             for (int x = 0; x < 2; x++) {
-                const song_rg_t *b = ent(I, t, x ? 20 : 0);
-                HX_ASSERT(b && b->row == was[t][x].row && b->off == was[t][x].off && b->loop == was[t][x].loop && b->len == was[t][x].len
-                          && !SONG_RG_LINKED(b), "a split half or a diverged row did not round-trip");
+                const song_rb_entry_t b = ent(h, t, x ? 20 : 0);
+                HX_ASSERT(has_ent(h, t, x ? 20 : 0) && b.row == was[t][x].row && b.off == was[t][x].off && b.loop == was[t][x].loop && b.len == was[t][x].len
+                          && b.slot < 0, "a split half or a diverged row did not round-trip");
             }
         take(h, 48, g_b, &g_bn, -1, NULL, NULL);
         same("split halves and a diverged row, loaded");
@@ -415,11 +436,11 @@ int main(void) {
     take(h, 48, g_a, &g_an, -1, NULL, NULL);
     hx_set_param(h, "song_split", "12");                 /* inside the clip's second pass */
     wait_jobs(h);
-    expect_sr(I, 0, 12, 0, "first half stays linked");
-    expect_sr(I, 12, 36, 0, "second half linked");
-    HX_ASSERT(SONG_RG_LINKED(ent(I, 1, 0)) && SONG_RG_LINKED(ent(I, 1, 12)) && ent(I, 1, 12)->off == ent(I, 1, 0)->off + 12
-              && SONG_RG_SLOT(ent(I, 1, 12)) == SONG_RG_SLOT(ent(I, 1, 0)), "the second half does not link the same slot, its phase carried on");
-    HX_ASSERT(!held(I) && song_track_rows(s, 1) == 0, "a linked split took a row");
+    expect_sr(h, 0, 12, 0, "first half stays linked");
+    expect_sr(h, 12, 36, 0, "second half linked");
+    HX_ASSERT(ent(h, 1, 0).slot >= 0 && ent(h, 1, 12).slot >= 0 && ent(h, 1, 12).off == ent(h, 1, 0).off + 12
+              && ent(h, 1, 12).slot == ent(h, 1, 0).slot, "the second half does not link the same slot, its phase carried on");
+    HX_ASSERT(!held(I) && song_track_rows(s, 1) == 0, "a linked split took a row");   /* internal: held rows, a track's rows (no read-back) */
     take(h, 48, g_b, &g_bn, -1, NULL, NULL);
     same("a linked region split");
 
@@ -441,12 +462,12 @@ int main(void) {
     const int pc0 = g_pc;
     HX_ASSERT(pc0 >= 2, "control: the linked run sends its programs");
     {   /* made unique stopped: the same notes, the same programs */
-        const uint32_t seq = s->job_seq;
+        const uint32_t seq = song_dg(h).jseq;
         hx_set_param(h, "song_unique", "0");
         wait_jobs(h);
-        HX_ASSERT(s->job_seq == seq + 1 && s->job_err == SONG_JOB_OK, "made unique, stopped");
-        expect_sr(I, 0, 48, 1, "made unique, stopped");
-        HX_ASSERT(s->sr[sr_at(I, 0)].tracks & 0x60, "setup: the arp and Audio tracks are in it");
+        HX_ASSERT(song_dg(h).jseq == seq + 1 && song_dg(h).err == SONG_JOB_OK, "made unique, stopped");
+        expect_sr(h, 0, 48, 1, "made unique, stopped");
+        HX_ASSERT(sr_get(h, 0).tracks & 0x60, "setup: the arp and Audio tracks are in it");
         take(h, 48, g_b, &g_bn, -1, NULL, NULL);
         same("made unique: as it played linked");
         char m[96];
@@ -462,38 +483,38 @@ int main(void) {
         link1(h, 0, 1, 0); link1(h, 0, 2, 0); link1(h, 0, 3, 0);
         hx_set_param(h, "song_len", "0 48");
         link1(h, 48, 7, 2);
-        const uint32_t seq = s->job_seq;
+        const uint32_t seq = song_dg(h).jseq;
         if (!v) {
             song_play_from(h, 0);
             song_run_to(h, ST(10));
             HX_ASSERT(I->playing, "setup: playing");
             hx_set_param(h, "song_unique", "0");
-            HX_ASSERT(s->job_seq == seq + 1 && s->job_err == SONG_JOB_PLAYING && !s->uq.op && !held(I)
-                      && s->job_head == s->job_tail, "Make unique asked while playing: refused at once, nothing built");
+            HX_ASSERT(song_dg(h).jseq == seq + 1 && song_dg(h).err == SONG_JOB_PLAYING && !song_jobs_busy(I) && !held(I)   /* internal: held rows */
+                      && song_dg(h).jobs == 0, "Make unique asked while playing: refused at once, nothing built");
         } else {
             hx_set_param(h, "song_unique", "0");
-            HX_ASSERT(s->uq.op == SONG_UQ_MAKE, "setup: its copies being built");
+            HX_ASSERT(s->uq.op == SONG_UQ_MAKE, "setup: its copies being built");   /* internal: which edit is under way */
             song_play_from(h, 0);                        /* (as an outside start would) */
         }
         wait_jobs(h);
         char m[120];
         snprintf(m, sizeof m, "Make unique %s: answered %u times, %d (want PLAYING)",
-                 v ? "started while it was built" : "asked while playing", s->job_seq - seq, s->job_err);
-        HX_ASSERT(s->job_seq == seq + 1 && s->job_err == SONG_JOB_PLAYING, m);
-        expect_sr(I, 0, 48, 0, "...still linked");
-        HX_ASSERT(!held(I) && !s->uq.op && !s->promised && I->tracks[1].active_clip == 0, "...nothing held, track 1 on its Session clip");
+                 v ? "started while it was built" : "asked while playing", song_dg(h).jseq - seq, song_dg(h).err);
+        HX_ASSERT(song_dg(h).jseq == seq + 1 && song_dg(h).err == SONG_JOB_PLAYING, m);
+        expect_sr(h, 0, 48, 0, "...still linked");
+        HX_ASSERT(!held(I) && !song_jobs_busy(I) && !s->promised && I->tracks[1].active_clip == 0, "...nothing held, track 1 on its Session clip");   /* internal: held rows, the promised flag */
         hx_set_param(h, "transport", "stop");
         for (int i = 0; i < 64; i++) hx_render(h, 1);
         hx_set_param(h, "song_unique", "0");
         wait_jobs(h);
-        HX_ASSERT(s->job_err == SONG_JOB_OK, "stopped, it is made unique");
-        expect_sr(I, 0, 48, 1, "stopped, made unique");
+        HX_ASSERT(song_dg(h).err == SONG_JOB_OK, "stopped, it is made unique");
+        expect_sr(h, 0, 48, 1, "stopped, made unique");
     }
     /* split while playing over the second half: the same notes */
     take(h, 48, g_a, &g_an, -1, NULL, NULL);
     take(h, 48, g_b, &g_bn, 9, "song_split", "8");
     same("a split behind the playhead, playing");
-    expect_sr(I, 8, 40, 1, "split while playing");
+    expect_sr(h, 8, 40, 1, "split while playing");
     I->tracks[1].clips[0].program = -1;
     I->tracks[3].clips[0].program = -1;
 
@@ -504,9 +525,9 @@ int main(void) {
         hx_set_param(h, "song_unique", "0");
         hx_set_param(h, "song_len", "0 32");             /* before any copy is built */
         wait_jobs(h);
-        HX_ASSERT(s->job_err == SONG_JOB_MOVED, "a region that changed was made unique anyway");
-        expect_sr(I, 0, 32, 0, "still linked");
-        HX_ASSERT(!held(I) && !(song_track_rows(s, 1)), "rows left held or used");
+        HX_ASSERT(song_dg(h).err == SONG_JOB_MOVED, "a region that changed was made unique anyway");
+        expect_sr(h, 0, 32, 0, "still linked");
+        HX_ASSERT(!held(I) && !(song_track_rows(s, 1)), "rows left held or used");   /* internal: held rows, a track's rows (no read-back) */
     }
 
     /* ================= an insert inside a unique region ================= */
@@ -519,32 +540,32 @@ int main(void) {
     hx_set_param(h, "song_unique", "64");
     wait_jobs(h);
     {
-        const uint32_t seq = s->job_seq;
+        const uint32_t seq = song_dg(h).jseq;
         hx_set_param(h, "song_ins", "-1 16 8");
         wait_jobs(h);
-        HX_ASSERT(s->job_seq == seq + 1, "the insert's split copies answered again (a second answer reaches the next edit)");
-        expect_sr(I, 0, 16, 1, "the insert's first half");
-        expect_sr(I, 24, 16, 1, "the insert's second half: unique");
-        HX_ASSERT(ent(I, 1, 24)->row == ent(I, 2, 24)->row && ent(I, 2, 24)->row == ent(I, 3, 24)->row,
+        HX_ASSERT(song_dg(h).jseq == seq + 1, "the insert's split copies answered again (a second answer reaches the next edit)");
+        expect_sr(h, 0, 16, 1, "the insert's first half");
+        expect_sr(h, 24, 16, 1, "the insert's second half: unique");
+        HX_ASSERT(ent(h, 1, 24).row == ent(h, 2, 24).row && ent(h, 2, 24).row == ent(h, 3, 24).row,
                   "the second half's copies are not in one row index");
     }
 
     /* ================= Insert, remove, clear, paste into a unique region: its parts their own ================= */
     {
-        const uint32_t seq0 = s->job_seq;
+        const uint32_t seq0 = song_dg(h).jseq;
         make_u(h);
-        const uint32_t seq = s->job_seq;
+        const uint32_t seq = song_dg(h).jseq;
         (void)seq0;
         hx_set_param(h, "song_ins", "-1 16 8");
-        HX_ASSERT(s->job_seq == seq && s->uq.op == SONG_UQ_EDIT, "an insert into a unique region did not wait for its parts");
+        HX_ASSERT(song_dg(h).jseq == seq && s->uq.op == SONG_UQ_EDIT, "an insert into a unique region did not wait for its parts");   /* internal: which edit is under way */
         wait_jobs(h);
-        HX_ASSERT(s->job_seq == seq + 1 && s->job_err == SONG_JOB_OK, "the insert did not answer once");
-        expect_sr(I, 0, 16, 1, "the insert's first part");
-        expect_sr(I, 24, 32, 1, "the insert's second part");
-        HX_ASSERT(I->tracks[1].clips[CLIP_HID0 + ent(I, 1, 0)->row].length == 16
-                  && I->tracks[1].clips[CLIP_HID0 + ent(I, 1, 24)->row].length == 32, "the parts' copies are not their own spans");
-        HX_ASSERT(ent(I, 1, 24)->row == ent(I, 3, 24)->row && ent(I, 1, 0)->row == ent(I, 3, 0)->row, "a part's copies are not in one row index");
-        HX_ASSERT(!held(I), "rows left held");
+        HX_ASSERT(song_dg(h).jseq == seq + 1 && song_dg(h).err == SONG_JOB_OK, "the insert did not answer once");
+        expect_sr(h, 0, 16, 1, "the insert's first part");
+        expect_sr(h, 24, 32, 1, "the insert's second part");
+        HX_ASSERT(I->tracks[1].clips[CLIP_HID0 + ent(h, 1, 0).row].length == 16
+                  && I->tracks[1].clips[CLIP_HID0 + ent(h, 1, 24).row].length == 32, "the parts' copies are not their own spans");
+        HX_ASSERT(ent(h, 1, 24).row == ent(h, 3, 24).row && ent(h, 1, 0).row == ent(h, 3, 0).row, "a part's copies are not in one row index");
+        HX_ASSERT(!held(I), "rows left held");   /* internal: held rows */
         { const seg_t sg[] = { { 0, 16, 0 }, { 16, 48, 24 } }; expect_map(h, sg, 2, 56, "an insert inside a unique region"); }
         hx_set_param(h, "song_len", "24 64");            /* the second part, longer: its own 32 twice */
         { const seg_t sg[] = { { 0, 16, 0 }, { 16, 48, 24 }, { 16, 48, 56 } }; expect_map(h, sg, 3, 88, "the insert's second part made longer"); }
@@ -559,16 +580,16 @@ int main(void) {
             song_play_from(h, 0);
             song_run_to(h, ST(3) + (uint32_t)tryk * 5);
             hx_set_param(h, "song_ins", "-1 16 8");
-            for (int k = 0; k < 8000 && s->uq.op; k++) {
+            for (int k = 0; k < 8000 && song_jobs_busy(I); k++) {
                 const uint32_t before = song_now(h), step = before / TICKS_PER_STEP;
                 hx_render(h, 1);
                 /* (no step began in the block: the song's own step would place it anyway) */
-                if (!s->uq.op && before % TICKS_PER_STEP && song_now(h) / TICKS_PER_STEP == step) {
-                    HX_ASSERT(I->tracks[1].active_clip == CLIP_HID0 + ent(I, 1, 0)->row && s->cur_row[1] == ent(I, 1, 0)->row
-                              && !(s->replace & 2u), "playing in the cut region's first part: not on its copy at once");
+                if (!song_jobs_busy(I) && before % TICKS_PER_STEP && song_now(h) / TICKS_PER_STEP == step) {
+                    HX_ASSERT(I->tracks[1].active_clip == CLIP_HID0 + ent(h, 1, 0).row && s->cur_row[1] == ent(h, 1, 0).row   /* internal: the row the song plays a track on, and its replace flags */
+                              && !(s->replace & 2u), "playing in the cut region's first part: not on its copy at once");   /* internal: the replace flags */
                     checked = 1;
                 }
-                if (s->uq.op && k > 200) usleep(200);
+                if (song_jobs_busy(I) && k > 200) usleep(200);
             }
             hx_set_param(h, "transport", "stop");
             for (int i = 0; i < 64; i++) hx_render(h, 1);
@@ -579,10 +600,10 @@ int main(void) {
         make_u(h);
         hx_set_param(h, "song_rm", "-1 16 8");
         wait_jobs(h);
-        HX_ASSERT(s->job_err == SONG_JOB_OK, "the remove");
-        expect_sr(I, 0, 16, 1, "the remove's first part");
-        expect_sr(I, 16, 24, 1, "the remove's second part");
-        HX_ASSERT(I->tracks[1].clips[CLIP_HID0 + ent(I, 1, 16)->row].length == 24, "the remove's second part is not its own span");
+        HX_ASSERT(song_dg(h).err == SONG_JOB_OK, "the remove");
+        expect_sr(h, 0, 16, 1, "the remove's first part");
+        expect_sr(h, 16, 24, 1, "the remove's second part");
+        HX_ASSERT(I->tracks[1].clips[CLIP_HID0 + ent(h, 1, 16).row].length == 24, "the remove's second part is not its own span");
         { const seg_t sg[] = { { 0, 16, 0 }, { 24, 48, 16 } }; expect_map(h, sg, 2, 40, "a remove inside a unique region"); }
         hx_set_param(h, "song_len", "16 48");
         { const seg_t sg[] = { { 0, 16, 0 }, { 24, 48, 16 }, { 24, 48, 40 } }; expect_map(h, sg, 3, 64, "the remove's second part made longer"); }
@@ -591,9 +612,9 @@ int main(void) {
         make_u(h);
         hx_set_param(h, "song_clr", "-1 0 16");
         wait_jobs(h);
-        HX_ASSERT(s->job_err == SONG_JOB_OK && sr_at(I, 0) < 0, "the clear");
-        expect_sr(I, 16, 32, 1, "what the clear left");
-        HX_ASSERT(I->tracks[1].clips[CLIP_HID0 + ent(I, 1, 16)->row].length == 32 && ent(I, 1, 16)->off == 0, "what the clear left is not its own span");
+        HX_ASSERT(song_dg(h).err == SONG_JOB_OK && sr_at(h, 0) < 0, "the clear");
+        expect_sr(h, 16, 32, 1, "what the clear left");
+        HX_ASSERT(I->tracks[1].clips[CLIP_HID0 + ent(h, 1, 16).row].length == 32 && ent(h, 1, 16).off == 0, "what the clear left is not its own span");
         hx_set_param(h, "song_len", "16 64");
         { const seg_t sg[] = { { 16, 48, 16 }, { 16, 48, 48 } }; expect_map(h, sg, 2, 80, "what the clear left, made longer"); }
     }
@@ -602,21 +623,21 @@ int main(void) {
         link1(h, 96, 4, 1);                              /* A [96,112): note 72 */
         hx_set_param(h, "song_paste", "96 16 0 0");      /* over [16,32) */
         wait_jobs(h);
-        HX_ASSERT(s->job_err == SONG_JOB_OK, "the overwrite");
-        expect_sr(I, 0, 16, 1, "the overwrite's first part");
-        expect_sr(I, 16, 16, 0, "the paste");
-        expect_sr(I, 32, 16, 1, "the overwrite's second part");
-        HX_ASSERT(I->tracks[1].clips[CLIP_HID0 + ent(I, 1, 32)->row].length == 16, "the overwrite's second part is not its own span");
+        HX_ASSERT(song_dg(h).err == SONG_JOB_OK, "the overwrite");
+        expect_sr(h, 0, 16, 1, "the overwrite's first part");
+        expect_sr(h, 16, 16, 0, "the paste");
+        expect_sr(h, 32, 16, 1, "the overwrite's second part");
+        HX_ASSERT(I->tracks[1].clips[CLIP_HID0 + ent(h, 1, 32).row].length == 16, "the overwrite's second part is not its own span");
         { const seg_t sg[] = { { 0, 16, 0 }, { 32, 48, 32 } }; expect_map(h, sg, 2, 48, "an Overwrite across a unique region"); }
         make_u(h);
         link1(h, 96, 4, 1);
         hx_set_param(h, "song_paste", "96 16 1 1");      /* Extend at 16, the source cut */
         wait_jobs(h);
-        HX_ASSERT(s->job_err == SONG_JOB_OK, "the extend");
-        expect_sr(I, 0, 16, 1, "the extend's first part");
-        expect_sr(I, 16, 16, 0, "the cut paste");
-        expect_sr(I, 32, 32, 1, "the extend's second part");
-        HX_ASSERT(I->tracks[1].clips[CLIP_HID0 + ent(I, 1, 32)->row].length == 32 && !held(I), "the extend's second part is not its own span");
+        HX_ASSERT(song_dg(h).err == SONG_JOB_OK, "the extend");
+        expect_sr(h, 0, 16, 1, "the extend's first part");
+        expect_sr(h, 16, 16, 0, "the cut paste");
+        expect_sr(h, 32, 32, 1, "the extend's second part");
+        HX_ASSERT(I->tracks[1].clips[CLIP_HID0 + ent(h, 1, 32).row].length == 32 && !held(I), "the extend's second part is not its own span");   /* internal: held rows */
         { const seg_t sg[] = { { 0, 16, 0 }, { 16, 48, 32 } }; expect_map(h, sg, 2, 64, "an Extend inside a unique region"); }
     }
 
@@ -624,47 +645,47 @@ int main(void) {
     hx_set_param(h, "song_clear", "");
     link1(h, 0, 1, 0);                                   /* A [0,8) */
     link1(h, 32, 1, 1);                                  /* B [32,48) */
-    expect_sr(I, 0, 8, 0, "setup A");
-    expect_sr(I, 32, 16, 0, "setup B");
+    expect_sr(h, 0, 8, 0, "setup A");
+    expect_sr(h, 32, 16, 0, "setup B");
     {   /* into an empty stretch */
-        const uint32_t seq = s->job_seq;
+        const uint32_t seq = song_dg(h).jseq;
         hx_set_param(h, "song_paste", "0 64 0 0");
-        HX_ASSERT(s->job_seq == seq + 1 && s->job_err == SONG_JOB_OK, "a linked paste did not answer at once");
-        expect_sr(I, 64, 8, 0, "pasted");
-        HX_ASSERT(ent(I, 1, 64) && ent(I, 1, 64)->lnk == 1 && ent(I, 1, 64)->id != ent(I, 1, 0)->id, "the paste does not link the same slot");
-        expect_sr(I, 0, 8, 0, "the source stayed");
+        HX_ASSERT(song_dg(h).jseq == seq + 1 && song_dg(h).err == SONG_JOB_OK, "a linked paste did not answer at once");
+        expect_sr(h, 64, 8, 0, "pasted");
+        HX_ASSERT(has_ent(h, 1, 64) && ent(h, 1, 64).slot == 0 && ent(h, 1, 64).id != ent(h, 1, 0).id, "the paste does not link the same slot");
+        expect_sr(h, 0, 8, 0, "the source stayed");
     }
     /* Overwrite partway into B: B cut */
     hx_set_param(h, "song_paste", "0 44 0 0");
-    expect_sr(I, 32, 12, 0, "B cut to where the paste lands");
-    expect_sr(I, 44, 8, 0, "pasted over B's end");
-    expect_sr(I, 64, 8, 0, "the region after untouched");
+    expect_sr(h, 32, 12, 0, "B cut to where the paste lands");
+    expect_sr(h, 44, 8, 0, "pasted over B's end");
+    expect_sr(h, 64, 8, 0, "the region after untouched");
     /* Overwrite inside B: split around it, its second part carrying its phase */
     hx_set_param(h, "song_clear", "");
     link1(h, 0, 1, 0);                                   /* A [0,8) */
     link1(h, 32, 1, 1);                                  /* B [32,48) */
     hx_set_param(h, "song_paste", "0 37 0 0");           /* off the beat: on the beat before */
-    expect_sr(I, 32, 4, 0, "B's first part");
-    expect_sr(I, 36, 8, 0, "pasted inside B");
-    expect_sr(I, 44, 4, 0, "B's second part, a region of its own");
-    HX_ASSERT(ent(I, 1, 44)->lnk == 2 && ent(I, 1, 44)->off == 12, "B's second part lost its phase");
+    expect_sr(h, 32, 4, 0, "B's first part");
+    expect_sr(h, 36, 8, 0, "pasted inside B");
+    expect_sr(h, 44, 4, 0, "B's second part, a region of its own");
+    HX_ASSERT(ent(h, 1, 44).slot == 1 && ent(h, 1, 44).off == 12, "B's second part lost its phase");
     /* onto its own source: overwritten by itself, nothing else moves */
     hx_set_param(h, "song_paste", "36 36 0 0");
-    HX_ASSERT(s->job_err == SONG_JOB_OK, "a paste onto itself refused");
-    expect_sr(I, 36, 8, 0, "pasted onto itself");
-    expect_sr(I, 32, 4, 0, "B's first part untouched");
-    expect_sr(I, 44, 4, 0, "B's second part untouched");
+    HX_ASSERT(song_dg(h).err == SONG_JOB_OK, "a paste onto itself refused");
+    expect_sr(h, 36, 8, 0, "pasted onto itself");
+    expect_sr(h, 32, 4, 0, "B's first part untouched");
+    expect_sr(h, 44, 4, 0, "B's second part untouched");
     /* into its own source (overwrite from its middle): the source cut where the paste lands */
     hx_set_param(h, "song_paste", "36 40 0 0");
-    expect_sr(I, 36, 4, 0, "the source cut short");
-    expect_sr(I, 40, 8, 0, "pasted into its own source");
-    HX_ASSERT(ent(I, 1, 40)->lnk == 1 && ent(I, 1, 40)->off == 0, "the paste is not the whole source");
+    expect_sr(h, 36, 4, 0, "the source cut short");
+    expect_sr(h, 40, 8, 0, "pasted into its own source");
+    HX_ASSERT(ent(h, 1, 40).slot == 0 && ent(h, 1, 40).off == 0, "the paste is not the whole source");
     /* a cut onto itself: nothing moves */
     {
-        const int n = s->sr_n;
+        const int n = n_regions(h);
         hx_set_param(h, "song_paste", "40 40 0 1");
-        HX_ASSERT(s->job_err == SONG_JOB_OK && s->sr_n == n, "a cut onto itself changed the song");
-        expect_sr(I, 40, 8, 0, "a cut onto itself stays");
+        HX_ASSERT(song_dg(h).err == SONG_JOB_OK && n_regions(h) == n, "a cut onto itself changed the song");
+        expect_sr(h, 40, 8, 0, "a cut onto itself stays");
     }
     /* Extend: everything from the paste point moves right; a region it lands in splits */
     hx_set_param(h, "song_clear", "");
@@ -672,44 +693,44 @@ int main(void) {
     link1(h, 32, 1, 1);                                  /* B [32,48) */
     link1(h, 64, 4, 1);                                  /* C [64,80) */
     hx_set_param(h, "song_paste", "0 36 1 0");
-    expect_sr(I, 32, 4, 0, "B before the paste");
-    expect_sr(I, 36, 8, 0, "pasted");
-    expect_sr(I, 44, 12, 0, "B's rest after it");
-    expect_sr(I, 72, 16, 0, "C moved by the paste's length");
-    HX_ASSERT(ent(I, 1, 44)->off == 4, "B's rest lost its phase");
+    expect_sr(h, 32, 4, 0, "B before the paste");
+    expect_sr(h, 36, 8, 0, "pasted");
+    expect_sr(h, 44, 12, 0, "B's rest after it");
+    expect_sr(h, 72, 16, 0, "C moved by the paste's length");
+    HX_ASSERT(ent(h, 1, 44).off == 4, "B's rest lost its phase");
     /* cut: the source goes, its gap left */
     hx_set_param(h, "song_paste", "72 100 0 1");
-    HX_ASSERT(sr_at(I, 72) < 0 && ent(I, 4, 72) == NULL, "the cut source stayed");
-    expect_sr(I, 100, 16, 0, "the cut region landed");
-    HX_ASSERT(ent(I, 4, 100) && ent(I, 4, 100)->lnk == 2, "it does not link what it linked");
+    HX_ASSERT(sr_at(h, 72) < 0 && !has_ent(h, 4, 72), "the cut source stayed");
+    expect_sr(h, 100, 16, 0, "the cut region landed");
+    HX_ASSERT(has_ent(h, 4, 100) && ent(h, 4, 100).slot == 1, "it does not link what it linked");
     /* past the end: refused, nothing changed */
     {
-        const uint32_t rev = s->rev;
+        const uint32_t rev = song_dg(h).rev;
         key(h, "song_paste", "0 %d 0 0", (int)SONG_MAX_STEPS - 4, 0, 0, 0);
-        HX_ASSERT(s->job_err == SONG_JOB_BARS && s->rev == rev, "a paste past the end");
+        HX_ASSERT(song_dg(h).err == SONG_JOB_BARS && song_dg(h).rev == rev, "a paste past the end");
         hx_set_param(h, "song_paste", "5 120 0 0");      /* not a region's start */
-        HX_ASSERT(s->job_err == SONG_JOB_MOVED && s->rev == rev, "a paste of no region");
+        HX_ASSERT(song_dg(h).err == SONG_JOB_MOVED && song_dg(h).rev == rev, "a paste of no region");
     }
     /* a unique region pastes as a new one, copies of its own */
     hx_set_param(h, "song_unique", "0");
     wait_jobs(h);
-    expect_sr(I, 0, 8, 1, "A unique");
+    expect_sr(h, 0, 8, 1, "A unique");
     {
-        const int rowA = ent(I, 1, 0)->row, u0 = n_unique(I);
-        const uint32_t seq = s->job_seq;
+        const int rowA = ent(h, 1, 0).row, u0 = n_unique(h);
+        const uint32_t seq = song_dg(h).jseq;
         hx_set_param(h, "song_paste", "0 128 0 0");
         wait_jobs(h);
-        HX_ASSERT(s->job_seq == seq + 1 && s->job_err == SONG_JOB_OK, "a unique paste did not answer once");
-        expect_sr(I, 128, 8, 1, "a unique paste");
-        HX_ASSERT(ent(I, 1, 128)->row != rowA && n_unique(I) == u0 + 1, "the paste shares the source's copy");
-        HX_ASSERT(I->tracks[1].clips[CLIP_HID0 + ent(I, 1, 128)->row].note_count == I->tracks[1].clips[CLIP_HID0 + rowA].note_count,
+        HX_ASSERT(song_dg(h).jseq == seq + 1 && song_dg(h).err == SONG_JOB_OK, "a unique paste did not answer once");
+        expect_sr(h, 128, 8, 1, "a unique paste");
+        HX_ASSERT(ent(h, 1, 128).row != rowA && n_unique(h) == u0 + 1, "the paste shares the source's copy");
+        HX_ASSERT(I->tracks[1].clips[CLIP_HID0 + ent(h, 1, 128).row].note_count == I->tracks[1].clips[CLIP_HID0 + rowA].note_count,
                   "the paste's copy is not the source's");
         /* ...and cut: its rows move with it */
-        const int rowP = ent(I, 1, 128)->row;
+        const int rowP = ent(h, 1, 128).row;
         hx_set_param(h, "song_paste", "128 144 0 1");
-        HX_ASSERT(s->job_err == SONG_JOB_OK && sr_at(I, 128) < 0, "the cut unique region stayed");
-        expect_sr(I, 144, 8, 1, "the cut unique region landed");
-        HX_ASSERT(ent(I, 1, 144)->row == rowP && !held(I), "a cut unique region did not move its row");
+        HX_ASSERT(song_dg(h).err == SONG_JOB_OK && sr_at(h, 128) < 0, "the cut unique region stayed");
+        expect_sr(h, 144, 8, 1, "the cut unique region landed");
+        HX_ASSERT(ent(h, 1, 144).row == rowP && !held(I), "a cut unique region did not move its row");   /* internal: held rows */
     }
 
     /* ================= a clip assigned into a unique region ================= */
@@ -719,15 +740,15 @@ int main(void) {
     hx_set_param(h, "song_unique", "0");
     wait_jobs(h);
     {
-        const int row = ent(I, 1, 0)->row;
-        const uint32_t seq = s->job_seq;
+        const int row = ent(h, 1, 0).row;
+        const uint32_t seq = song_dg(h).jseq;
         link1(h, 0, 4, 1);                               /* track 4, slot 1: a copy */
         wait_jobs(h);
-        HX_ASSERT(s->job_seq == seq + 1 && s->job_err == SONG_JOB_OK, "the assign did not answer once");
-        expect_sr(I, 0, 32, 1, "the region stays unique");
-        HX_ASSERT(ent(I, 4, 0) && !SONG_RG_LINKED(ent(I, 4, 0)) && ent(I, 4, 0)->row == row && ent(I, 4, 0)->len == 32,
+        HX_ASSERT(song_dg(h).jseq == seq + 1 && song_dg(h).err == SONG_JOB_OK, "the assign did not answer once");
+        expect_sr(h, 0, 32, 1, "the region stays unique");
+        HX_ASSERT(has_ent(h, 4, 0) && ent(h, 4, 0).slot < 0 && ent(h, 4, 0).row == row && ent(h, 4, 0).len == 32,
                   "track 4 did not get a copy in the region's row");
-        HX_ASSERT(s->sr[sr_at(I, 0)].tracks == 0x12, "tracks");
+        HX_ASSERT(sr_get(h, 0).tracks == 0x12, "tracks");
         /* it loops to fill: slot 1 (16 steps) twice */
         take(h, 32, g_b, &g_bn, -1, NULL, NULL);
         int n72 = 0;
@@ -737,9 +758,9 @@ int main(void) {
         link1(h, 0, 1, 1);
         wait_jobs(h);
         hx_set_param(h, "song_undo_drop", "");          /* (an undo step keeps the rows it names) */
-        HX_ASSERT(s->job_err == SONG_JOB_OK && ent(I, 1, 0)->row != row && !((song_track_rows(s, 1) >> row) & 1u),
+        HX_ASSERT(song_dg(h).err == SONG_JOB_OK && ent(h, 1, 0).row != row && !((song_track_rows(s, 1) >> row) & 1u),   /* internal: a track's rows (song_track_rows: undo-kept and composite rows too) have no read-back */
                   "track 1's copy was not replaced, or its old row kept");
-        HX_ASSERT(I->tracks[1].clips[CLIP_HID0 + row].note_count == 0 && !((s->hold[1] >> row) & 1u),
+        HX_ASSERT(I->tracks[1].clips[CLIP_HID0 + row].note_count == 0 && !((s->hold[1] >> row) & 1u),   /* internal: rows held for a build have no read-back */
                   "the replaced copy's row was not let go");
         take(h, 32, g_b, &g_bn, -1, NULL, NULL);
         int n70 = 0, n60 = 0;
@@ -748,7 +769,7 @@ int main(void) {
         /* a scene into it: every track with a clip there */
         hx_set_param(h, "song_link_row", "0 1"); hx_set_param(h, "song_link_done", "");
         wait_jobs(h);
-        HX_ASSERT(s->job_err == SONG_JOB_OK && (s->sr[sr_at(I, 0)].flags & SONG_SR_UNIQUE), "a scene into a unique region");
+        HX_ASSERT(song_dg(h).err == SONG_JOB_OK && (sr_get(h, 0).flags & SONG_SR_UNIQUE), "a scene into a unique region");
     }
 
     /* ================= an Audio track: a looping copy of the clip ================= */
@@ -760,11 +781,11 @@ int main(void) {
     hx_set_param(h, "song_len", "0 64");
     hx_set_param(h, "song_unique", "0");
     wait_jobs(h);
-    HX_ASSERT(s->job_err == SONG_JOB_OK, "an Audio track's Make unique");
+    HX_ASSERT(song_dg(h).err == SONG_JOB_OK, "an Audio track's Make unique");
     {
-        const song_rg_t *r = ent(I, 6, 0);
-        HX_ASSERT(r && !SONG_RG_LINKED(r) && r->loop == 1 && r->off == 0, "the Audio copy does not loop");
-        HX_ASSERT(!strcmp(I->au_store[6][CLIP_HID0 + r->row].name, "beat.wav"), "the Audio copy has not the clip's sample");
+        const song_rb_entry_t r = ent(h, 6, 0);
+        HX_ASSERT(has_ent(h, 6, 0) && r.slot < 0 && r.loop == 1 && r.off == 0, "the Audio copy does not loop");
+        HX_ASSERT(!strcmp(I->au_store[6][CLIP_HID0 + r.row].name, "beat.wav"), "the Audio copy has not the clip's sample");
     }
 
     /* ================= SONG_UQ_MAX (62) unique regions, then SONG FULL ================= */
@@ -773,25 +794,25 @@ int main(void) {
         link1(h, k * 16, k & 1 ? 4 : 1, k & 1 ? 1 : 0);   /* (two tracks: a track's store holds 64 regions) */
         key(h, "song_unique", "%d", k * 16, 0, 0, 0);
         wait_jobs(h);
-        if (s->job_err) { char m[64]; snprintf(m, sizeof m, "unique region %d refused (%d)", k, s->job_err); HX_ASSERT(0, m); }
+        if (song_dg(h).err) { char m[64]; snprintf(m, sizeof m, "unique region %d refused (%d)", k, song_dg(h).err); HX_ASSERT(0, m); }
     }
-    HX_ASSERT(n_unique(I) == SONG_UQ_MAX, "setup: SONG_UQ_MAX unique regions");
+    HX_ASSERT(n_unique(h) == SONG_UQ_MAX, "setup: SONG_UQ_MAX unique regions");
     link1(h, 64 * 16, 3, 0);
     {
-        const uint32_t rev = s->rev;
+        const uint32_t rev = song_dg(h).rev;
         key(h, "song_unique", "%d", 64 * 16, 0, 0, 0);
-        { char m[128]; snprintf(m, sizeof m, "the 65th was not refused whole: err %d rev %d op %d held %llx", s->job_err,
-                                s->rev != rev, s->uq.op, (unsigned long long)held(I));
-          HX_ASSERT(s->job_err == SONG_JOB_UFULL && s->rev == rev && !s->uq.op && !held(I), m); }
-        expect_sr(I, 64 * 16, 6, 0, "it stays linked");
+        { char m[128]; snprintf(m, sizeof m, "the 65th was not refused whole: err %d rev %d op %d held %llx", song_dg(h).err,
+                                song_dg(h).rev != rev, song_jobs_busy(I), (unsigned long long)held(I));   /* internal: held rows */
+          HX_ASSERT(song_dg(h).err == SONG_JOB_UFULL && song_dg(h).rev == rev && !song_jobs_busy(I) && !held(I), m); }   /* internal: held rows */
+        expect_sr(h, 64 * 16, 6, 0, "it stays linked");
         hx_set_param(h, "song_split", "4");
-        HX_ASSERT(s->job_err == SONG_JOB_UFULL && s->rev == rev, "a split past 64");
+        HX_ASSERT(song_dg(h).err == SONG_JOB_UFULL && song_dg(h).rev == rev, "a split past 64");
         hx_set_param(h, "song_paste", "0 1100 0 0");
-        HX_ASSERT(s->job_err == SONG_JOB_UFULL && s->rev == rev, "a unique paste past 64");
+        HX_ASSERT(song_dg(h).err == SONG_JOB_UFULL && song_dg(h).rev == rev, "a unique paste past 64");
         hx_set_param(h, "song_ins", "-1 4 4");
-        HX_ASSERT(s->job_err == SONG_JOB_UFULL && s->rev == rev, "an insert splitting a unique region past 64");
+        HX_ASSERT(song_dg(h).err == SONG_JOB_UFULL && song_dg(h).rev == rev, "an insert splitting a unique region past 64");
         hx_set_param(h, "song_paste", "1024 1100 0 0");   /* a linked one still pastes */
-        HX_ASSERT(s->job_err == SONG_JOB_OK, "a linked paste refused at 64 unique");
+        HX_ASSERT(song_dg(h).err == SONG_JOB_OK, "a linked paste refused at 64 unique");
     }
 
     /* ================= a coarse clip on a span its step does not divide ================= */
@@ -819,9 +840,9 @@ int main(void) {
     take(h, 32, g_a, &g_an, -1, NULL, NULL);
     hx_set_param(h, "song_unique", "0");
     wait_jobs(h);
-    HX_ASSERT(s->job_err == SONG_JOB_OK, "the coarse Make unique");
+    HX_ASSERT(song_dg(h).err == SONG_JOB_OK, "the coarse Make unique");
     {
-        const clip_t *c = &I->tracks[4].clips[CLIP_HID0 + ent(I, 4, 0)->row];
+        const clip_t *c = &I->tracks[4].clips[CLIP_HID0 + ent(h, 4, 0).row];
         HX_ASSERT((uint32_t)c->length * c->ticks_per_step == ST(14) && c->pfx_params.quantize == 0,
                   "the coarse copy is not exactly its span (a finer step, quantize in the positions)");
     }
@@ -897,12 +918,12 @@ int main(void) {
     take(h, 32, g_a, &g_an, -1, NULL, NULL);
     hx_set_param(h, "song_split", "4");                  /* a beat: half a step of the clip (two linked halves) */
     wait_jobs(h);
-    HX_ASSERT(s->job_err == SONG_JOB_OK, "the coarse split");
+    HX_ASSERT(song_dg(h).err == SONG_JOB_OK, "the coarse split");
     hx_set_param(h, "song_unique", "4");                 /* the second half a copy, entered there */
     wait_jobs(h);
-    HX_ASSERT(s->job_err == SONG_JOB_OK, "the coarse second half made unique");
-    expect_sr(I, 4, 28, 1, "the coarse second half");
-    HX_ASSERT(ent(I, 4, 4)->off == 0 && ent(I, 2, 4)->off == 0, "a coarse half does not start at its copy's top");
+    HX_ASSERT(song_dg(h).err == SONG_JOB_OK, "the coarse second half made unique");
+    expect_sr(h, 4, 28, 1, "the coarse second half");
+    HX_ASSERT(ent(h, 4, 4).off == 0 && ent(h, 2, 4).off == 0, "a coarse half does not start at its copy's top");
     take(h, 32, g_b, &g_bn, -1, NULL, NULL);
     same("a split off a coarse step");
 
@@ -912,14 +933,14 @@ int main(void) {
         link1(h, k * 16, 1, 0);
         key(h, "song_unique", "%d", k * 16, 0, 0, 0);
         wait_jobs(h);
-        HX_ASSERT(!s->job_err, "setup: SONG_UQ_MAX unique regions on one track");
+        HX_ASSERT(!song_dg(h).err, "setup: SONG_UQ_MAX unique regions on one track");
     }
     {
-        const uint32_t rev = s->rev;
+        const uint32_t rev = song_dg(h).rev;
         link1(h, 0, 1, 1);                               /* a replace, every row of track 1 in use */
         /* (a replace takes another row index: past SONG_UQ_MAX it would take one
          * of the two a Combine needs) */
-        HX_ASSERT(s->job_err == SONG_JOB_UFULL && s->rev == rev && !held(I), "a replace with no row to spare: not UFULL, or not refused whole");
+        HX_ASSERT(song_dg(h).err == SONG_JOB_UFULL && song_dg(h).rev == rev && !held(I), "a replace with no row to spare: not UFULL, or not refused whole");   /* internal: held rows */
     }
 
     hx_destroy(h);

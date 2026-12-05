@@ -15,15 +15,14 @@ static void link1(hx_t *h, int start, int t, int c) {
     hx_set_param(h, "song_link", v);
     hx_set_param(h, "song_link_done", "");
 }
-static void wait_jobs(hx_t *h) {
-    seq8_instance_t *inst = (seq8_instance_t *)h->inst;
-    for (int k = 0; k < 8000 && (inst->song.ur.busy || inst->song.uq.op || inst->song.job_head != inst->song.job_tail); k++) hx_render(h, 1);
-    HX_ASSERT(!inst->song.ur.busy && !inst->song.uq.op && inst->song.job_head == inst->song.job_tail, "the jobs never finished");
-}
 static void run_to_pos(hx_t *h, uint32_t p) {
     seq8_instance_t *I = (seq8_instance_t *)h->inst;
     int g = 0;
-    while (!(I->song.run == SONG_RUNNING && song_pos(I) == p && I->master_tick_in_step == 0) && g++ < 200000) hx_render(h, 1);
+    for (;;) {
+        const song_rb_pos_t q = song_rb_pos(h);
+        if ((q.run == 1 && q.pos == p && I->master_tick_in_step == 0) || g++ >= 200000) break;
+        hx_render(h, 1);
+    }
     HX_ASSERT(g < 200000, "the song never reached the position");
 }
 static int has_pitch(seq8_instance_t *I, int t, int c, int pitch) {
@@ -52,15 +51,18 @@ static void commit(hx_t *h, int t, int c) {
 int main(void) {
     hx_t *h = hx_create(NULL);
     seq8_instance_t *I = (seq8_instance_t *)h->inst;
-    song_t *s = &I->song;
     HX_NO_LEAD(h);
     song_note(h, 1, 0, 0, 72);
     link1(h, 0, 1, 0);
     link1(h, 16, 1, 0);
     hx_set_param(h, "song_unique", "0");
-    wait_jobs(h);
+    HX_ASSERT(song_jobs_wait_n(h, 8000, 0) >= 0, "the jobs never finished");
     int r1 = -1;
-    for (int i = 0; i < s->rg_n[1]; i++) if (s->rg[1][i].start == 0 && !SONG_RG_LINKED(&s->rg[1][i])) r1 = s->rg[1][i].row;
+    {
+        static song_rb_entry_t l[SONG_RB_MAX];
+        const int n = song_entries(h, 1, l);
+        for (int i = 0; i < n; i++) if (l[i].start == 0 && l[i].slot < 0) r1 = l[i].row;
+    }
     HX_ASSERT(r1 >= 0, "setup: R1 unique");
     const int c1 = CLIP_HID0 + r1;
 
@@ -70,9 +72,9 @@ int main(void) {
     HX_ASSERT(I->tracks[1].active_clip == c1, "setup: the song plays R1's copy");
     play_live(h, 1, 66);
     HX_ASSERT(capture_pending_for_track(I, 1) > 0, "setup: nothing captured");
-    { const uint32_t rs = s->rec_seq;
+    { const uint32_t rs = song_rb_ms(h).rec_seq;
       commit(h, 1, c1);
-      HX_ASSERT(s->rec_seq == rs, "capture into the playing copy was refused"); }
+      HX_ASSERT(song_rb_ms(h).rec_seq == rs, "capture into the playing copy was refused"); }
     HX_ASSERT(has_pitch(I, 1, c1, 66), "capture did not land in the region's copy");
     HX_ASSERT(!has_pitch(I, 1, 15, 66) && !has_pitch(I, 1, 0, 66), "capture landed in a Session clip");
 
@@ -80,24 +82,24 @@ int main(void) {
     run_to_pos(h, 17);
     HX_ASSERT(I->tracks[1].active_clip == 0, "setup: the song plays the linked clip");
     play_live(h, 1, 67);
-    { const uint32_t rs = s->rec_seq;
+    { const uint32_t rs = song_rb_ms(h).rec_seq;
       commit(h, 1, 0);
-      HX_ASSERT(s->rec_seq == rs + 1 && s->rec_err == SONG_JOB_LINKED, "capture into a linked region's clip was not refused"); }
+      HX_ASSERT(song_rb_ms(h).rec_seq == rs + 1 && song_rb_ms(h).rec_err == SONG_JOB_LINKED, "capture into a linked region's clip was not refused"); }
     HX_ASSERT(!has_pitch(I, 1, 0, 67), "capture wrote through the link");
     /* ---- capture into a copy the song is not on: refused ---- */
     play_live(h, 1, 68);
-    { const uint32_t rs = s->rec_seq;
+    { const uint32_t rs = song_rb_ms(h).rec_seq;
       commit(h, 1, c1);
-      HX_ASSERT(s->rec_seq == rs + 1 && s->rec_err == SONG_JOB_COPY_IDLE, "capture into a copy not playing was not refused"); }
+      HX_ASSERT(song_rb_ms(h).rec_seq == rs + 1 && song_rb_ms(h).rec_err == SONG_JOB_COPY_IDLE, "capture into a copy not playing was not refused"); }
     HX_ASSERT(!has_pitch(I, 1, c1, 68) && !has_pitch(I, 1, 15, 68), "capture into a copy not playing wrote");
     hx_set_param(h, "transport", "stop");
     song_flush(h);
 
     /* ---- stopped: a copy is refused ---- */
     live_note_on(I, &I->tracks[1], 69, 100); hx_render(h, 8); live_note_off(I, &I->tracks[1], 69); hx_render(h, 8);
-    { const uint32_t rs = s->rec_seq;
+    { const uint32_t rs = song_rb_ms(h).rec_seq;
       commit(h, 1, c1);
-      HX_ASSERT(s->rec_seq == rs + 1 && s->rec_err == SONG_JOB_COPY_IDLE && !I->playing, "a stopped capture into a copy was not refused"); }
+      HX_ASSERT(song_rb_ms(h).rec_seq == rs + 1 && song_rb_ms(h).rec_err == SONG_JOB_COPY_IDLE && !I->playing, "a stopped capture into a copy was not refused"); }
     HX_ASSERT(!has_pitch(I, 1, c1, 69) && !has_pitch(I, 1, 15, 69), "a stopped capture into a copy wrote");
 
     /* ---- launch_keep / play_focus with a hidden index ---- */

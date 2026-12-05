@@ -15,18 +15,20 @@
 
 #define ST(n) ((uint32_t)(n) * TICKS_PER_STEP)
 
-static int sr_at(seq8_instance_t *I, uint32_t start) {
-    for (int k = 0; k < I->song.sr_n; k++) if (I->song.sr[k].start == start) return k;
-    return -1;
+/* the flags of the song-wide region starting at step start (song_sr), 0 none */
+static int sr_flags_at(hx_t *h, uint32_t start) {
+    static song_rb_region_t w[SONG_RB_MAX];
+    const int n = song_regions(h, w);
+    for (int k = 0; k < n; k++) if (w[k].start == start) return w[k].flags;
+    return 0;
 }
-static const song_rg_t *ent(seq8_instance_t *I, int t, uint32_t start) {
-    for (int i = 0; i < I->song.rg_n[t]; i++) if (I->song.rg[t][i].start == start) return &I->song.rg[t][i];
-    return NULL;
+/* the row of track t's entry starting at step start (song_rg_<t>), -1 none */
+static int ent_row(hx_t *h, int t, uint32_t start) {
+    song_rb_entry_t e;
+    return song_entry_at(h, t, start, &e) >= 0 ? e.row : -1;
 }
 static void wait_jobs(hx_t *h) {
-    seq8_instance_t *inst = (seq8_instance_t *)h->inst;
-    for (int k = 0; k < 8000 && (inst->song.ur.busy || inst->song.job_head != inst->song.job_tail); k++) hx_render(h, 1);
-    HX_ASSERT(!inst->song.ur.busy && inst->song.job_head == inst->song.job_tail, "the jobs never finished");
+    HX_ASSERT(song_jobs_wait_n(h, 8000, 0) >= 0, "the jobs never finished");
 }
 /* every conversion waiting runs (its memory made a block or two later) */
 static void settle(hx_t *h) {
@@ -106,7 +108,6 @@ static void play_counts(hx_t *h, int *per) {
 int main(void) {
     hx_t *h = hx_create(NULL);
     seq8_instance_t *I = (seq8_instance_t *)h->inst;
-    song_t *s = &I->song;
     HX_NO_LEAD(h);
 
     /* track 1: a 32-bar Session clip, notes in bar 1, 19 and 32 */
@@ -127,8 +128,8 @@ int main(void) {
     hx_set_param(h, "song_unique", "0");
     wait_jobs(h);
     hx_set_param(h, "song_link", "512 7 2"); hx_set_param(h, "song_link_done", "");
-    HX_ASSERT(s->job_err == SONG_JOB_OK && (s->sr[sr_at(I, 0)].flags & SONG_SR_UNIQUE), "setup: the unique region");
-    const int r1 = CLIP_HID0 + ent(I, 1, 0)->row, r2 = CLIP_HID0 + ent(I, 2, 0)->row;
+    HX_ASSERT(song_dg(h).err == SONG_JOB_OK && (sr_flags_at(h, 0) & SONG_SR_UNIQUE), "setup: the unique region");
+    const int r1 = CLIP_HID0 + ent_row(h, 1, 0), r2 = CLIP_HID0 + ent_row(h, 2, 0);
     HX_ASSERT(I->tracks[1].clips[r1].ext && notes_in(&I->tracks[1].clips[r1], PAST) == 2, "setup: track 1's long copy");
     HX_ASSERT(I->tracks[2].clips[r2].ext && notes_in(&I->tracks[2].clips[r2], 0) == 64 && notes_in(&I->tracks[2].clips[r2], PAST) == 32,
               "setup: track 2's copy written out");
@@ -149,7 +150,7 @@ int main(void) {
     HX_ASSERT(hits(I, 1, 0, 0) == 3 && hits(I, 1, 0, PAST) == 2, "the long Session clip's hits past bar 16");
     HX_ASSERT(hits(I, 1, r1, PAST) == 2 && hits(I, 2, r2, 0) == 64 && hits(I, 2, r2, PAST) == 32, "the long copies' hits past bar 16");
     HX_ASSERT(!I->tracks[1].clips[0].ext && !I->tracks[1].clips[r1].ext, "the melodic clips kept their blocks");
-    HX_ASSERT((s->sr[sr_at(I, 0)].flags & SONG_SR_UNIQUE) && ent(I, 1, 0) && CLIP_HID0 + ent(I, 1, 0)->row == r1, "the region changed");
+    HX_ASSERT((sr_flags_at(h, 0) & SONG_SR_UNIQUE) && ent_row(h, 1, 0) >= 0 && CLIP_HID0 + ent_row(h, 1, 0) == r1, "the region changed");
     bytes_ok(I, "melodic -> drum");
     free_stack_ok(I, "melodic -> drum");
     play_counts(h, per);
@@ -162,7 +163,6 @@ int main(void) {
         hx_destroy(h);
         h = hx_create(NULL);
         I = (seq8_instance_t *)h->inst;
-        s = &I->song;
         HX_NO_LEAD(h);
         song_load_blob(I, blob);
         HX_ASSERT(I->tracks[1].pad_mode == PAD_MODE_DRUM && hits(I, 1, 0, PAST) == 2 && hits(I, 1, r1, PAST) == 2

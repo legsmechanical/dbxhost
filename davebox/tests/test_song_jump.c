@@ -34,7 +34,10 @@ int main(void) {
     link1(h, 32, 1, 1);
     hx_set_param(h, "song_len", "0 32");
     hx_set_param(h, "song_len", "32 32");
-    HX_ASSERT(I->song.sr_n == 2 && I->song.sr[1].start == 32 && I->song.sr[1].len == 32, "setup: two 2-bar regions");
+    {
+        static song_rb_region_t l[SONG_RB_MAX];
+        HX_ASSERT(song_regions(h, l) == 2 && l[1].start == 32 && l[1].len == 32, "setup: two 2-bar regions");
+    }
 
     /* ---- Launch 1-bar: the jump waits for the bar ---- */
     hx_set_param(h, "launch_quant", "5");
@@ -44,11 +47,11 @@ int main(void) {
         const uint32_t t0 = song_now(h);
         song_run_to(h, t0 + ST(4));
         hx_set_param(h, "song_jump", "32");
-        HX_ASSERT(I->song.jump_on && I->song.jump_to == 32, "the jump was not queued");
+        HX_ASSERT(I->song.jump_on && I->song.jump_to == 32, "the jump was not queued");   /* internal: a queued jump has no read-back */
         song_run_to(h, t0 + ST(48) - 1);
         const song_on_t w[] = {{t0, 60}, {t0 + ST(16), 72}, {t0 + ST(32), 72}};
         song_expect(w, 3, "1-bar: R1 to the bar, then R2 from its start on the bar");
-        HX_ASSERT(!I->song.jump_on && I->playing && I->song.run == SONG_RUNNING, "the jump is done, the song plays on");
+        HX_ASSERT(!I->song.jump_on && I->playing && song_rb_pos(h).run == 1, "the jump is done, the song plays on");   /* internal: a queued jump has no read-back */
     }
     stop(h);
 
@@ -61,7 +64,7 @@ int main(void) {
         song_run_to(h, t0 + ST(5));
         hx_set_param(h, "song_jump", "44");          /* R2's clip, 12 steps in */
         song_run_to(h, t0 + ST(8) - 1);
-        HX_ASSERT(I->song.jump_on, "jumped before the beat");
+        HX_ASSERT(I->song.jump_on, "jumped before the beat");   /* internal: a queued jump has no read-back */
         song_run_to(h, t0 + ST(16) - 1);
         /* the song at 44 on step 8: R2's clip comes round at song step 48 = clock step 12 */
         const song_on_t w[] = {{t0, 60}, {t0 + ST(12), 72}};
@@ -77,7 +80,7 @@ int main(void) {
         uint32_t t0 = song_now(h);
         song_run_to(h, t0 + ST(4));
         hx_set_param(h, "song_jump", "32");
-        HX_ASSERT(!I->song.jump_on, "Now queued the jump");
+        HX_ASSERT(!I->song.jump_on, "Now queued the jump");   /* internal: a queued jump has no read-back */
         t0 = song_now(h);
         song_run_to(h, t0 + ST(2));
         HX_ASSERT(song_on_n == 2 && song_ons[1].note == 72, "Now: R2 at once");
@@ -88,16 +91,16 @@ int main(void) {
     hx_set_param(h, "launch_quant", "5");
     song_cap_reset(h);
     hx_set_param(h, "song_jump", "32");
-    HX_ASSERT(I->playing && !I->song.jump_on, "stopped: song_jump did not start the song");
+    HX_ASSERT(I->playing && !I->song.jump_on, "stopped: song_jump did not start the song");   /* internal: a queued jump has no read-back */
     {
         const uint32_t t0 = song_now(h);
         song_run_to(h, t0 + ST(2));
         HX_ASSERT(song_on_n == 1 && song_ons[0].note == 72, "stopped: from R2");
         hx_set_param(h, "song_jump", "0");
-        HX_ASSERT(I->song.jump_on, "setup: a jump waits");
+        HX_ASSERT(I->song.jump_on, "setup: a jump waits");   /* internal: a queued jump has no read-back */
     }
     stop(h);
-    HX_ASSERT(!I->song.jump_on, "the stop left the jump waiting");
+    HX_ASSERT(!I->song.jump_on, "the stop left the jump waiting");   /* internal: a queued jump has no read-back */
 
     hx_destroy(h);
     printf("PASS: a held step's Play waits for the launch grid\n");

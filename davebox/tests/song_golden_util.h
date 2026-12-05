@@ -101,7 +101,7 @@ static void wait_jobs(hx_t *h) {
         for (int t = 0; t < NUM_TRACKS; t++)
             if (I->tracks[t].pad_mode == PAD_MODE_AUDIO || I->tracks[t].pad_mode == PAD_MODE_SLICER)
                 for (int c = 0; c <= AU_SLC; c++) loading |= au_slot(I, t, c)->state == 1;
-        if (!I->song.fl.busy && !I->song.ur.busy && I->song.job_head == I->song.job_tail && !loading) break;
+        if (!song_jobs_busy(I) && !loading) break;
         blk(h);
         if (k > 200) usleep(100);                     /* (a copy's sample loads on its own thread) */
     }
@@ -120,11 +120,9 @@ static void rlink(hx_t *h, int start, int t, int c) {
     key(h, "song_link_done", "");
 }
 static int hid_row(hx_t *h, int t, int start) {
-    seq8_instance_t *I = (seq8_instance_t *)h->inst;
-    for (int i = 0; i < I->song.rg_n[t]; i++)
-        if (I->song.rg[t][i].start == (uint32_t)start) return CLIP_HID0 + I->song.rg[t][i].row;
-    HX_ASSERT(0, "no copy at that step");
-    return -1;
+    song_rb_entry_t e;
+    HX_ASSERT(song_entry_at(h, t, (uint32_t)start, &e) >= 0 && e.slot < 0, "no copy at that step");
+    return CLIP_HID0 + e.row;
 }
 
 /* the scratch project: a ramp sample and a one-bar chop sample */

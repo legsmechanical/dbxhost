@@ -31,12 +31,7 @@ static void write_bar(const char *path) {
     fclose(f);
 }
 static void wait_jobs(hx_t *h) {
-    seq8_instance_t *I = (seq8_instance_t *)h->inst;
-    for (int k = 0; k < 40000 && (I->song.fl.busy || I->song.ur.busy || I->song.job_head != I->song.job_tail); k++) {
-        hx_render(h, 1);
-        if (k > 400) usleep(100);
-    }
-    HX_ASSERT(!I->song.fl.busy && I->song.job_head == I->song.job_tail, "the jobs never finished");
+    HX_ASSERT(song_jobs_wait_n(h, 40000, 100) >= 0, "the jobs never finished");
 }
 static void keyf(hx_t *h, const char *k, const char *fmt, int a, int b, int c) {
     char v[64];
@@ -60,7 +55,7 @@ static void take_at(hx_t *h, int16_t *out, int at) {
     song_play_from(h, 0);
     for (int b = 0; b < NB; b++) {
         if (b == at) hx_set_param(h, "song_combine", g_comb);
-        if (at >= 0 && b >= at && (I->song.fl.busy || I->song.job_head != I->song.job_tail)) usleep(100);
+        if (at >= 0 && b >= at && song_jobs_busy(I)) usleep(100);
         hx_render(h, 1);
         const int16_t *x = hx_stub_feed(slot, NULL, NULL) > 0 ? hx_stub_feed_last(slot) : NULL;
         for (int f = 0; f < 128; f++) out[b * 128 + f] = x ? x[f * 2] : 0;
@@ -135,13 +130,13 @@ int main(void) {
     for (int x = 0; x < NB * 128; x++) loud += F[x] != 0;
     HX_ASSERT(loud > NB * 128 / 4, "setup: the Slicer is heard");
 
-    const uint32_t seq = I->song.job_seq;
+    const uint32_t seq = song_dg(h).jseq;
     hx_set_param(h, "song_combine", "0 16");
     wait_jobs(h);
-    HX_ASSERT(I->song.job_seq == seq + 1 && I->song.job_err == SONG_JOB_OK, "REMIX on: combined (not refused)");
-    const song_rg_t *r = NULL;
-    for (int i = 0; i < I->song.rg_n[5]; i++) if (I->song.rg[5][i].start == 0) r = &I->song.rg[5][i];
-    HX_ASSERT(r && !SONG_RG_LINKED(r) && r->len == 32, "one region over both");
+    HX_ASSERT(song_dg(h).jseq == seq + 1 && song_dg(h).err == SONG_JOB_OK, "REMIX on: combined (not refused)");
+    song_rb_entry_t e;
+    const song_rb_entry_t *r = song_entry_at(h, 5, 0, &e) >= 0 ? &e : NULL;
+    HX_ASSERT(r && r->slot < 0 && r->len == 32, "one region over both");
     const clip_t *cp = &I->tracks[5].clips[CLIP_HID0 + r->row];
     HX_ASSERT(!cp->pfx_params.rmx_on, "the copy plays its notes: REMIX written in, off");
     HX_ASSERT(cl->pfx_params.rmx_on && cl->note_count == own_n && !memcmp(cl->notes, own, sizeof own),

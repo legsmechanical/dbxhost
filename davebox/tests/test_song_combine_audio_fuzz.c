@@ -14,6 +14,7 @@
  * on the launch tick's frame as a copy does — and a region of the same clip
  * launched again did not start its sample again at all. */
 #include "song_test_util.h"
+#include "fuzz_golden.h"
 #include <sys/stat.h>
 #include <unistd.h>
 
@@ -35,15 +36,15 @@ static void write_ramp(const char *path, double secs, int div) {
     for (i = 0; i < n; i++) put_le16(f, div == 1 ? (int)(i % 30000) : (int)(i / 8));
     fclose(f);
 }
+static song_rb_region_t g_sr[SONG_RB_MAX];     /* the song-wide regions, as last read */
 static void blk(hx_t *h) { au_warp_service((seq8_instance_t *)h->inst); hx_render(h, 1); }
 static void wait_jobs(hx_t *h) {
     seq8_instance_t *I = (seq8_instance_t *)h->inst;
-    for (int k = 0; k < 8000 && (I->song.ur.busy || I->song.fl.busy || I->song.job_head != I->song.job_tail
-                                 || au_slot(I, 4, I->tracks[4].active_clip)->state == 1); k++) {
+    for (int k = 0; k < 8000 && (song_jobs_busy(I) || au_slot(I, 4, I->tracks[4].active_clip)->state == 1); k++) {
         blk(h);
         usleep(200);                                    /* (a copy's sample loads on its own thread) */
     }
-    HX_ASSERT(!I->song.ur.busy && I->song.job_head == I->song.job_tail, "the jobs never finished");
+    HX_ASSERT(!song_jobs_busy(I), "the jobs never finished");
 }
 static void key3(hx_t *h, const char *k, int a, int b, int c, int n) {
     char v[64];
@@ -65,16 +66,20 @@ static void take(hx_t *h, int16_t *out, int nb, int at, const char *k, const cha
     for (int b = 0; b < nb; b++) {
         if (k && b == at) hx_set_param(h, k, v);
         blk(h);
-        if (k && b >= at && (I->song.uq.op || I->song.job_head != I->song.job_tail)) usleep(300);
+        if (k && b >= at && song_jobs_busy(I)) usleep(300);
         const int16_t *x = hx_stub_feed_last(4);
         for (int f = 0; f < 128; f++) out[b * 128 + f] = x ? x[f * 2] : 0;
     }
     hx_set_param(h, "transport", "stop");
     for (int i = 0; i < 64; i++) blk(h);
+    if (!k) fzg_add(out, (size_t)nb * 128 * sizeof *out);   /* (a take with a swap in it waits in wall time: not pinned) */
 }
 
 int main(int argc, char **argv) {
-    const int s0 = argc > 1 ? atoi(argv[1]) : 1, s1 = argc > 2 ? atoi(argv[2]) : 300;
+    const int s0 = argc > 1 ? atoi(argv[1]) : 1;
+    int s1 = argc > 2 ? atoi(argv[2]) : 300;
+    /* DBX_FUZZ_FAST=1 (the quick check of each refactor step): a tenth of the seeds */
+    if (getenv("DBX_FUZZ_FAST") && argc <= 2) s1 = s0 + (s1 - s0) / 10;
     char pth[400];
     snprintf(g_root, sizeof g_root, "/tmp/hx_aucombfz_%d", (int)getpid());
     mkdir(g_root, 0775);
@@ -86,6 +91,7 @@ int main(int argc, char **argv) {
     int fails = 0, refused = 0, tried = 0;
     au_warp_manual = 1;                                 /* Warp by hand, one service a block: repeatable */
     for (int seed = s0; seed <= s1; seed++) {
+        fzg_seed(seed);
         rs = (uint32_t)seed * 2654435761u;
         const int mode = (int)rnd(M_N);
         hx_t *h = hx_create(NULL);
@@ -125,46 +131,49 @@ int main(int argc, char **argv) {
         }
         const int end = at;
         key3(h, "song_link", end, 7, 2, 3); hx_set_param(h, "song_link_done", "");
-        const int nsr = I->song.sr_n - 1;
+        const int nsr = song_regions(h, g_sr) - 1;
         if (nsr < 2) { hx_destroy(h); continue; }
         const int nb = (int)((double)(end + 2) * 5512.5 / 128.0);
         HX_ASSERT(nb < MAXB, "a song too long for the capture");
         int i = (int)rnd((uint32_t)nsr), j = (int)rnd((uint32_t)nsr);
         if (i == j) j = (i + 1) % nsr;
         char v[32];
-        snprintf(v, sizeof v, "%u %u", I->song.sr[i].start, I->song.sr[j].start);
+        snprintf(v, sizeof v, "%u %u", g_sr[i].start, g_sr[j].start);
         dn += snprintf(desc + dn, sizeof desc - dn, " | combine %s", v);
         take(h, F, nb, -1, NULL, NULL);
         long heard = 0;
         for (int x = 0; x < nb * 128; x++) heard += F[x] != 0;
         HX_ASSERT(heard > nb * 128 / 8, "control: the Audio track is heard");
         g_heard += heard;
-        const uint32_t seq = I->song.job_seq;
+        const uint32_t seq = song_dg(h).jseq;
 #ifdef AUFZ_UQ
         /* every linked region made unique, one at a time, each answered OK */
         int uerr = SONG_JOB_OK, nu = 0;
-        for (int k = 0; k < I->song.sr_n && uerr == SONG_JOB_OK; k++) {
-            if (I->song.sr[k].flags & SONG_SR_UNIQUE) continue;
+        for (int k = 0; k < song_regions(h, g_sr) && uerr == SONG_JOB_OK; k++) {
+            if (g_sr[k].flags & SONG_SR_UNIQUE) continue;
             char u[16];
-            snprintf(u, sizeof u, "%u", I->song.sr[k].start);
-            const uint32_t q = I->song.job_seq;
+            snprintf(u, sizeof u, "%u", g_sr[k].start);
+            const uint32_t q = song_dg(h).jseq;
             hx_set_param(h, "song_unique", u);
             wait_jobs(h);
-            uerr = I->song.job_seq == q + 1 ? I->song.job_err : -1;
+            const song_dg_t d = song_dg(h);
+            uerr = d.jseq == q + 1 ? d.err : -1;
             nu++;
         }
         dn += snprintf(desc + dn, sizeof desc - dn, " (made unique instead: %d)", nu);
         const int err = uerr;
-        if (uerr == SONG_JOB_OK) I->song.job_seq = seq + 1;    /* (as one answer, below) */
+        const uint32_t answers = uerr == SONG_JOB_OK ? 1 : song_dg(h).jseq - seq;    /* (as one answer, below) */
 #else
         hx_set_param(h, "song_combine", v);
         wait_jobs(h);
-        const int err = I->song.job_err;
+        const song_dg_t dg = song_dg(h);
+        const int err = dg.err;
+        const uint32_t answers = dg.jseq - seq;
 #endif
         tried++;
-        if (I->song.job_seq != seq + 1 || err != SONG_JOB_OK) {
+        if (answers != 1 || err != SONG_JOB_OK) {
             if (err == SONG_JOB_PARTS || err == SONG_JOB_UFULL) { refused++; hx_destroy(h); continue; }
-            fails++; printf("  seed %d: answered %d (%u answers) —%s\n", seed, err, I->song.job_seq - seq, desc); hx_destroy(h); continue;
+            fails++; printf("  seed %d: answered %d (%u answers) —%s\n", seed, err, answers, desc); hx_destroy(h); continue;
         }
         take(h, G, nb, -1, NULL, NULL);
         int d = -1;

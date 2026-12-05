@@ -13,6 +13,7 @@
  * region did (a Slicer's REMIX written into the copy, as Combine writes it).
  * Seeds: argv[1]..argv[2], default 1..300. */
 #include "song_test_util.h"
+#include "fuzz_golden.h"
 #include <sys/stat.h>
 #include <unistd.h>
 
@@ -34,13 +35,9 @@ static void write_ramp(const char *path) {
     fclose(f);
 }
 static void wait_jobs(hx_t *h) {
-    seq8_instance_t *I = (seq8_instance_t *)h->inst;
-    for (int k = 0; k < 40000 && (I->song.ur.busy || I->song.fl.busy || I->song.job_head != I->song.job_tail); k++) {
-        hx_render(h, 1);
-        if (k > 400) usleep(100);
-    }
-    HX_ASSERT(!I->song.ur.busy && !I->song.fl.busy && I->song.job_head == I->song.job_tail, "the jobs never finished");
+    HX_ASSERT(song_jobs_wait_n(h, 40000, 100) >= 0, "the jobs never finished");
 }
+static song_rb_region_t g_sr[SONG_RB_MAX];     /* the song-wide regions, as last read */
 static void key3(hx_t *h, const char *k, int a, int b, int c, int n) {
     char v[64];
     if (n == 1) snprintf(v, sizeof v, "%d", a);
@@ -74,6 +71,7 @@ static void take(hx_t *h, int16_t *out, int nb) {
         for (int f = 0; f < 128; f++) out[b * 128 + f] = x ? x[f * 2] : 0;
         hx_stub_feed_reset();
     }
+    fzg_add(out, (size_t)nb * 128 * sizeof *out);
     hx_set_param(h, "transport", "stop");
     /* a chop plays on to its end after the stop: let it, so the next take
      * starts from silence */
@@ -89,10 +87,14 @@ static void take(hx_t *h, int16_t *out, int nb) {
 
 int main(int argc, char **argv) {
 #ifdef SLFZ_SEEDS
-    const int s0 = argc > 1 ? atoi(argv[1]) : 1, s1 = argc > 2 ? atoi(argv[2]) : 1200;
+    const int s0 = argc > 1 ? atoi(argv[1]) : 1;
+    int s1 = argc > 2 ? atoi(argv[2]) : 1200;
 #else
-    const int s0 = argc > 1 ? atoi(argv[1]) : 1, s1 = argc > 2 ? atoi(argv[2]) : 300;
+    const int s0 = argc > 1 ? atoi(argv[1]) : 1;
+    int s1 = argc > 2 ? atoi(argv[2]) : 300;
 #endif
+    /* DBX_FUZZ_FAST=1 (the quick check of each refactor step): a tenth of the seeds */
+    if (getenv("DBX_FUZZ_FAST") && argc <= 2) s1 = s0 + (s1 - s0) / 10;
     char pth[400];
     snprintf(g_root, sizeof g_root, "/tmp/hx_slcombfz_%d", (int)getpid());
     mkdir(g_root, 0775);
@@ -123,6 +125,7 @@ int main(int argc, char **argv) {
             if (!in) continue;
         }
 #endif
+        fzg_seed(seed);
         rs = (uint32_t)seed * 2654435761u;
         for (int w = 0; w < 3; w++) (void)rnd(2);
         hx_t *h = hx_create(NULL);
@@ -222,29 +225,30 @@ int main(int argc, char **argv) {
         }
         const int end = at;
         key3(h, "song_link", end, 7, 2, 3); hx_set_param(h, "song_link_done", "");
-        const int nsr = I->song.sr_n - 1;
+        const int nsr = song_regions(h, g_sr) - 1;
         if (nsr < 2) { hx_destroy(h); continue; }
         const int nb = (int)((double)(end + 2) * 5512.5 / 128.0);
         HX_ASSERT(nb < MAXB, "a song too long for the capture");
         int i = (int)rnd((uint32_t)nsr), j = (int)rnd((uint32_t)nsr);
         if (i == j) j = (i + 1) % nsr;
         char v[32];
-        snprintf(v, sizeof v, "%u %u", I->song.sr[i].start, I->song.sr[j].start);
+        snprintf(v, sizeof v, "%u %u", g_sr[i].start, g_sr[j].start);
         take(h, F, nb);
         long heard = 0;
         for (int x = 0; x < nb * 128; x++) heard += F[x] != 0;
         g_heard += heard;
-        const uint32_t seq = I->song.job_seq;
+        const uint32_t seq = song_dg(h).jseq;
 #ifdef SLFZ_UQ
         int err = SONG_JOB_OK, nu = 0;
-        for (int k = 0; k < I->song.sr_n && err == SONG_JOB_OK; k++) {
-            if (I->song.sr[k].flags & SONG_SR_UNIQUE) continue;
+        for (int k = 0; k < song_regions(h, g_sr) && err == SONG_JOB_OK; k++) {
+            if (g_sr[k].flags & SONG_SR_UNIQUE) continue;
             char u[16];
-            snprintf(u, sizeof u, "%u", I->song.sr[k].start);
-            const uint32_t q = I->song.job_seq;
+            snprintf(u, sizeof u, "%u", g_sr[k].start);
+            const uint32_t q = song_dg(h).jseq;
             hx_set_param(h, "song_unique", u);
             wait_jobs(h);
-            err = I->song.job_seq == q + 1 ? I->song.job_err : -1;
+            const song_dg_t d = song_dg(h);
+            err = d.jseq == q + 1 ? d.err : -1;
             nu++;
         }
         dn += snprintf(desc + dn, sizeof desc - dn, " | made unique instead: %d", nu);
@@ -254,8 +258,9 @@ int main(int argc, char **argv) {
         dn += snprintf(desc + dn, sizeof desc - dn, " | combine %s", v);
         hx_set_param(h, "song_combine", v);
         wait_jobs(h);
-        const int err = I->song.job_err;
-        const int answers = (int)(I->song.job_seq - seq);
+        const song_dg_t dg = song_dg(h);
+        const int err = dg.err;
+        const int answers = (int)(dg.jseq - seq);
 #endif
         tried++;
         if (answers != 1 || err != SONG_JOB_OK) {
@@ -282,7 +287,7 @@ int main(int argc, char **argv) {
             song_save_blob(I, song_blob);
             song_load_blob(I, song_blob);
             for (int r = 0; r < SONG_ROWS; r++) {
-                if (!((song_hid_mask(&I->song) >> r) & 1u)) continue;
+                if (!((song_hid_mask(&I->song) >> r) & 1u)) continue;   /* internal: the hidden rows the song keeps (song_hid_mask) have no read-back */
                 const clip_t *cl = &I->tracks[5].clips[CLIP_HID0 + r];
                 int bad = cl->xs_n != kxn[r] || memcmp(cl->xs, kx[r], (size_t)kxn[r] * 5);
                 for (int q = 0, m = 0; q < kc[r] && !bad; q++) {

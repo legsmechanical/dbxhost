@@ -48,21 +48,29 @@ static void write_ramp8(const char *path, double secs) {
 }
 static void wait_jobs(hx_t *h) {
     seq8_instance_t *I = (seq8_instance_t *)h->inst;
-    for (int k = 0; k < 8000 && (I->song.ur.busy || I->song.job_head != I->song.job_tail
-                                 || au_slot(I, 4, I->tracks[4].active_clip)->state == 1); k++) {
+    for (int k = 0; k < 8000 && (song_jobs_busy(I) || au_slot(I, 4, I->tracks[4].active_clip)->state == 1); k++) {
         hx_render(h, 1);
         usleep(200);                                   /* (a copy's sample loads on its own thread) */
     }
-    HX_ASSERT(!I->song.ur.busy && I->song.job_head == I->song.job_tail, "the jobs never finished");
+    HX_ASSERT(!song_jobs_busy(I), "the jobs never finished");
 }
 static void key(hx_t *h, const char *k, const char *fmt, int a, int b, int c) {
     char v[64];
     snprintf(v, sizeof v, fmt, a, b, c);
     hx_set_param(h, k, v);
 }
-static const song_rg_t *rg_at(seq8_instance_t *I, uint32_t start) {
-    for (int i = 0; i < I->song.rg_n[4]; i++) if (I->song.rg[4][i].start == start) return &I->song.rg[4][i];
-    return NULL;
+/* track 4's entry at step start as the UI reads it (song_rg_4), into *e; NULL: none */
+static const song_rb_entry_t *rg_at(hx_t *h, uint32_t start, song_rb_entry_t *e) {
+    return song_entry_at(h, 4, start, e) >= 0 ? e : NULL;
+}
+/* the song-wide regions (song_sr), and how many of them are unique */
+static song_rb_region_t g_sr[SONG_RB_MAX];
+static int sr_n(hx_t *h) { return song_regions(h, g_sr); }
+static int sr_unique(hx_t *h) {
+    int n = 0;
+    const int k_n = song_regions(h, g_sr);
+    for (int k = 0; k < k_n; k++) n += (g_sr[k].flags & SONG_SR_UNIQUE) != 0;
+    return n;
 }
 
 static char g_root[256];
@@ -109,7 +117,7 @@ static void take(hx_t *h, int16_t *out, int nb, int at, const char *k, const cha
         if (b == g_bpm_at) hx_set_param(h, "bpm", "97");
         if (b == g_bpm_back) hx_set_param(h, "bpm", "120");
         blk(h);
-        if (k && swapped && b >= at && *swapped < 0 && !I->song.uq.op) *swapped = b;
+        if (k && swapped && b >= at && *swapped < 0 && !song_jobs_busy(I)) *swapped = b;
         if (k && b >= at && swapped && *swapped < 0) usleep(300);
         const int16_t *x = hx_stub_feed_last(4);
         for (int f = 0; f < 128; f++) out[b * 128 + f] = x ? x[f * 2] : 0;
@@ -124,10 +132,9 @@ static int diff_at(const int16_t *A, const int16_t *B, int from, int to) {
     return -1;
 }
 static int combine(hx_t *h, int a, int b) {
-    seq8_instance_t *I = (seq8_instance_t *)h->inst;
     key(h, "song_combine", "%d %d", a, b, 0);
     wait_jobs(h);
-    return I->song.job_err;
+    return song_dg(h).err;
 }
 /* the song: slot 0 (ramp.wav) linked at 0 for 16 steps, made unique; a gap;
  * slot 1 (ramp8.wav) linked at 24 for 16; another track's region at 48 */
@@ -150,7 +157,7 @@ static hx_t *song(void) {
     key(h, "song_link", "%d %d %d", 24, 4, 1); key(h, "song_link", "%d %d %d", 24, 1, 0); hx_set_param(h, "song_link_done", "");
     hx_set_param(h, "song_len", "24 16");
     key(h, "song_link", "%d %d %d", 48, 7, 2); hx_set_param(h, "song_link_done", "");
-    HX_ASSERT(I->song.sr_n == 3 && (I->song.sr[0].flags & SONG_SR_UNIQUE) && !(I->song.sr[1].flags & SONG_SR_UNIQUE),
+    HX_ASSERT(sr_n(h) == 3 && (g_sr[0].flags & SONG_SR_UNIQUE) && !(g_sr[1].flags & SONG_SR_UNIQUE),
               "setup: a unique region, a gap, a linked one");
     return h;
 }
@@ -173,22 +180,23 @@ int main(void) {
             hx_t *h = song();
             seq8_instance_t *I = (seq8_instance_t *)h->inst;
             take(h, F, NB, -1, NULL, NULL, NULL);
-            const uint64_t before = song_track_rows(&I->song, 4);
+            const uint64_t before = song_track_rows(&I->song, 4);   /* internal: the track's rows in use (song_track_rows) — no read-back */
             HX_ASSERT(combine(h, 0, 24) == SONG_JOB_OK, "combined");
-            const song_rg_t *r = rg_at(I, 0);
-            HX_ASSERT(I->song.sr_n == 2 && r && r->len == 40 && I->song.sr[0].flags == SONG_SR_UNIQUE
-                      && I->song.sr[0].tracks == 0x12, "one region, unique, 0..40, both tracks");
+            song_rb_entry_t rb;
+            const song_rb_entry_t *r = rg_at(h, 0, &rb);
+            HX_ASSERT(sr_n(h) == 2 && r && r->len == 40 && g_sr[0].flags == SONG_SR_UNIQUE
+                      && g_sr[0].tracks == 0x12, "one region, unique, 0..40, both tracks");
             const au_clip_t *cl = au_slot(I, 4, CLIP_HID0 + r->row);
             snprintf(m, sizeof m, "%s: a composite of two parts (%d), span 40 (%u)", MNAME[g_mode], cl->npart, cl->pspan);
             HX_ASSERT(cl->npart == 2 && cl->pspan == 40 && !cl->name[0], m);
             HX_ASSERT(cl->pst[0] == 0 && cl->pln[0] == 16 && cl->pst[1] == 24 && cl->pln[1] == 16, "the parts where the regions were");
             HX_ASSERT((before >> cl->prow[0]) & 1u, "the unique region's row is its part, as it was");
-            HX_ASSERT(I->song.prows[4] == ((1ull << cl->prow[0]) | (1ull << cl->prow[1])), "the parts' rows are the song's");
-            HX_ASSERT(!I->song.hold[4] && !I->song.uq.op, "rows held");
+            HX_ASSERT(I->song.prows[4] == ((1ull << cl->prow[0]) | (1ull << cl->prow[1])), "the parts' rows are the song's");   /* internal: the rows composites name as parts (song.prows) — no read-back */
+            HX_ASSERT(!I->song.hold[4] && !song_jobs_busy(I), "rows held");   /* internal: the rows an edit holds (song.hold) — no read-back */
             /* opened for editing (stopped), it shows what plays: its first part's clip */
             {
                 char fv[16];
-                snprintf(fv, sizeof fv, "4 %d", (int)(r - I->song.rg[4]));
+                snprintf(fv, sizeof fv, "4 %d", song_entry_at(h, 4, 0, NULL));   /* (r's index) */
                 hx_set_param(h, "song_focus", fv);
                 HX_ASSERT(I->tracks[4].active_clip == CLIP_HID0 + cl->prow[0], "Track View opens the composite empty, not its part");
             }
@@ -202,8 +210,9 @@ int main(void) {
             if (g_mode == M_PITCH) {
                 song_save_blob(I, song_blob);         /* (back to this after) */
                 const int p0 = cl->prow[0], p1 = cl->prow[1];
-                HX_ASSERT(combine(h, 0, 48) == SONG_JOB_OK && I->song.sr_n == 1, "combined with the region after");
-                const song_rg_t *r2 = rg_at(I, 0);
+                HX_ASSERT(combine(h, 0, 48) == SONG_JOB_OK && sr_n(h) == 1, "combined with the region after");
+                song_rb_entry_t rb2;
+                const song_rb_entry_t *r2 = rg_at(h, 0, &rb2);
                 const au_clip_t *c2 = au_slot(I, 4, CLIP_HID0 + r2->row);
                 HX_ASSERT(c2->npart == 2 && c2->pst[1] == 24 && c2->prow[0] == p0 && c2->prow[1] == p1,
                           "nested: the same parts, where they were");
@@ -222,7 +231,7 @@ int main(void) {
                         if (!loading) break;
                         hx_render(h, 1); usleep(500);
                     }
-                    r = rg_at(I, 0);
+                    r = rg_at(h, 0, &rb);
                     cl = au_slot(I, 4, CLIP_HID0 + r->row);
                 }
             }
@@ -243,8 +252,9 @@ int main(void) {
 
             /* ---- save and load ---- */
             song_save_blob(I, song_blob);
+            r = rg_at(h, 0, &rb);                       /* (as it is now: made longer and back) */
             const int row = r->row;
-            const uint64_t pr = I->song.prows[4];
+            const uint64_t pr = I->song.prows[4];       /* internal: the rows composites name as parts (song.prows) — no read-back */
             hx_destroy(h);
             h = rig();
             I = (seq8_instance_t *)h->inst;
@@ -260,8 +270,8 @@ int main(void) {
                 if (!loading) break;
                 hx_render(h, 1); usleep(500);
             }
-            HX_ASSERT(I->song.prows[4] == pr && au_slot(I, 4, CLIP_HID0 + row)->npart == 2, "loaded: the composite and its parts' rows");
-            r = rg_at(I, 0);
+            HX_ASSERT(I->song.prows[4] == pr && au_slot(I, 4, CLIP_HID0 + row)->npart == 2, "loaded: the composite and its parts' rows");   /* internal: the rows composites name as parts (song.prows) — no read-back */
+            r = rg_at(h, 0, &rb);
             cl = au_slot(I, 4, CLIP_HID0 + r->row);
             HX_ASSERT(r && r->row == row, "loaded: its row");
             take(h, G, NB, -1, NULL, NULL, NULL);
@@ -274,8 +284,10 @@ int main(void) {
             if (g_mode == M_PITCH) {
                 hx_set_param(h, "song_paste", "0 56 0 0");
                 wait_jobs(h);
-                const song_rg_t *pr2 = rg_at(I, 56);
-                HX_ASSERT(I->song.job_err == SONG_JOB_OK && pr2 && pr2->row != r->row, "pasted, a row of its own");
+                song_rb_entry_t rb2;
+                const song_rb_entry_t *pr2 = rg_at(h, 56, &rb2);
+                r = rg_at(h, 0, &rb);
+                HX_ASSERT(song_dg(h).err == SONG_JOB_OK && pr2 && pr2->row != r->row, "pasted, a row of its own");
                 const au_clip_t *pc = au_slot(I, 4, CLIP_HID0 + pr2->row);
                 HX_ASSERT(pc->npart == 2 && pc->prow[0] == cl->prow[0] && pc->prow[1] == cl->prow[1], "the paste names the same parts");
                 const int NB4 = (int)(100 * STEP_F / 128);
@@ -291,7 +303,8 @@ int main(void) {
                 HX_ASSERT(bad < 0, m);
                 hx_set_param(h, "song_clr", "-1 56 96");
                 for (int i = 0; i < 8; i++) hx_render(h, 1);
-                HX_ASSERT(au_slot(I, 4, CLIP_HID0 + r->row)->npart == 2 && I->song.prows[4], "deleting the paste kept the original's parts");
+                r = rg_at(h, 0, &rb);
+                HX_ASSERT(au_slot(I, 4, CLIP_HID0 + r->row)->npart == 2 && I->song.prows[4], "deleting the paste kept the original's parts");   /* internal: the rows composites name as parts (song.prows) — no read-back */
             }
 
             /* ---- split in the gap and in a part: each piece plays as before ---- */
@@ -299,21 +312,22 @@ int main(void) {
             wait_jobs(h);
             hx_set_param(h, "song_split", "8");
             wait_jobs(h);
-            HX_ASSERT(I->song.sr_n == 4, "split twice");
+            HX_ASSERT(sr_n(h) == 4, "split twice");
             take(h, G, NB, -1, NULL, NULL, NULL);
             d = diff_at(F, G, 0, NB * 128);
             snprintf(m, sizeof m, "%s split: frame %d is %d, %d before", MNAME[g_mode], d, d >= 0 ? G[d] : 0, d >= 0 ? F[d] : 0);
             HX_ASSERT(d < 0, m);
             /* each piece holds only its own part and silence */
             {
-                const song_rg_t *p8 = rg_at(I, 8);
+                song_rb_entry_t rb8;
+                const song_rb_entry_t *p8 = rg_at(h, 8, &rb8);
                 const au_clip_t *pc = au_slot(I, 4, CLIP_HID0 + p8->row);
                 HX_ASSERT(pc->npart == 1 && pc->pspan == 12 && pc->pln[0] == 8 && pc->poff[0] == 8, "the piece [8, 20)");
             }
             /* the piece [20, 40) made longer repeats only itself: 4 steps of
              * silence, then its part's first 4 steps, at 44 */
             hx_set_param(h, "song_len", "20 28");
-            HX_ASSERT(rg_at(I, 20) && rg_at(I, 20)->len == 28, "setup: lengthened");
+            { song_rb_entry_t e; HX_ASSERT(rg_at(h, 20, &e) && rg_at(h, 20, &e)->len == 28, "setup: lengthened"); }
             {
                 const int NB3 = (int)(52 * STEP_F / 128);
                 take(h, G, NB3, -1, NULL, NULL, NULL);
@@ -335,15 +349,17 @@ int main(void) {
                 conv_wait(h, 4);
                 for (int i = 0; i < 16; i++) hx_render(h, 1);
                 HX_ASSERT(I->tracks[4].pad_mode != PAD_MODE_AUDIO, "setup: converted");
-                HX_ASSERT(!I->song.prows[4], "the parts' rows outlived the track's conversion");
-                for (int i = 0; i < I->song.rg_n[4]; i++)
-                    HX_ASSERT(!au_slot(I, 4, CLIP_HID0 + I->song.rg[4][i].row)->npart, "a composite outlived its track's conversion");
+                HX_ASSERT(!I->song.prows[4], "the parts' rows outlived the track's conversion");   /* internal: the rows composites name as parts (song.prows) — no read-back */
+                song_rb_entry_t l[SONG_RB_MAX];
+                const int ln = song_entries(h, 4, l);
+                for (int i = 0; i < ln; i++)
+                    HX_ASSERT(!au_slot(I, 4, CLIP_HID0 + l[i].row)->npart, "a composite outlived its track's conversion");
             }
 
             /* ---- deleted: its parts' rows go ---- */
             hx_set_param(h, "song_clear", "");
             for (int i = 0; i < 8; i++) hx_render(h, 1);
-            HX_ASSERT(!I->song.prows[4], "the parts' rows outlived the song");
+            HX_ASSERT(!I->song.prows[4], "the parts' rows outlived the song");   /* internal: the rows composites name as parts (song.prows) — no read-back */
             hx_destroy(h);
         }
         /* ---- the combined region deleted: its parts' rows go (no composite names them) ---- */
@@ -353,25 +369,26 @@ int main(void) {
             /* the combined region deleted: its parts' rows go (no composite names them) */
             {
                 seq8_instance_t *I = (seq8_instance_t *)h->inst;
-                const int pr0 = au_slot(I, 4, CLIP_HID0 + rg_at(I, 0)->row)->prow[0];
+                song_rb_entry_t e;
+                const int pr0 = au_slot(I, 4, CLIP_HID0 + rg_at(h, 0, &e)->row)->prow[0];
                 hx_set_param(h, "song_clr", "-1 0 40");
                 for (int i = 0; i < 8; i++) hx_render(h, 1);
                 /* Undo brings the composite back with its parts: the step kept their rows */
                 HX_ASSERT(au_slot(I, 4, CLIP_HID0 + pr0)->name[0], "deleted: an undo step keeps its parts' rows");
                 hx_set_param(h, "song_undo", "");
                 for (int i = 0; i < 8; i++) hx_render(h, 1);
-                HX_ASSERT(rg_at(I, 0) && ((I->song.prows[4] >> pr0) & 1u) && au_slot(I, 4, CLIP_HID0 + pr0)->name[0],
+                HX_ASSERT(rg_at(h, 0, &e) && ((I->song.prows[4] >> pr0) & 1u) && au_slot(I, 4, CLIP_HID0 + pr0)->name[0],   /* internal: the rows composites name as parts (song.prows) — no read-back */
                           "Undo: the composite back, its parts with it");
                 hx_set_param(h, "song_redo", "");
                 for (int i = 0; i < 8; i++) hx_render(h, 1);
                 hx_set_param(h, "song_undo", "");                /* and back again: Redo kept them too */
                 for (int i = 0; i < 8; i++) hx_render(h, 1);
-                HX_ASSERT(rg_at(I, 0) && ((I->song.prows[4] >> pr0) & 1u) && au_slot(I, 4, CLIP_HID0 + pr0)->name[0],
+                HX_ASSERT(rg_at(h, 0, &e) && ((I->song.prows[4] >> pr0) & 1u) && au_slot(I, 4, CLIP_HID0 + pr0)->name[0],   /* internal: the rows composites name as parts (song.prows) — no read-back */
                           "Redo, Undo again: the composite back, its parts with it");
                 hx_set_param(h, "song_redo", "");
                 for (int i = 0; i < 8; i++) hx_render(h, 1);
                 hx_set_param(h, "song_undo_drop", "");  /* (an undo step keeps the rows it names) */
-                HX_ASSERT(!I->song.prows[4] && !au_slot(I, 4, CLIP_HID0 + pr0)->name[0], "deleted: its parts' rows outlived it");
+                HX_ASSERT(!I->song.prows[4] && !au_slot(I, 4, CLIP_HID0 + pr0)->name[0], "deleted: its parts' rows outlived it");   /* internal: the rows composites name as parts (song.prows) — no read-back */
             }
             hx_destroy(h);
         }
@@ -401,20 +418,21 @@ int main(void) {
             key(h, "song_link", "%d %d %d", r * 16, 4, 0); hx_set_param(h, "song_link_done", "");
             key(h, "song_len", "%d %d", r * 16, 16, 0);
         }
-        int n = 0;
-        for (int k = 0; k < I->song.sr_n; k++) n += (I->song.sr[k].flags & SONG_SR_UNIQUE) != 0;
+        const int n = sr_unique(h);
+        int rows = song_uq_rows(&I->song);              /* internal: row indices in use song-wide, held ones too (song_uq_rows) — no read-back */
         snprintf(m, sizeof m, "setup: %d unique regions on track %d (%d), two linked Audio ones after", nu, ut, n);
-        HX_ASSERT(n == nu && I->song.sr_n == nu + 2 && song_uq_rows(&I->song) == nu, m);
-        const int n0 = I->song.sr_n;
+        HX_ASSERT(n == nu && sr_n(h) == nu + 2 && rows == nu, m);
+        const int n0 = sr_n(h);
         const int e = combine(h, nu * 16, (nu + 1) * 16);
         const int refused = own && nu == 60;
+        rows = song_uq_rows(&I->song);                  /* internal: row indices in use song-wide (song_uq_rows) — no read-back */
         snprintf(m, sizeof m, "%d unique regions on track %d: the Audio Combine %s (answered %d, %d rows in use)", nu, ut,
-                 refused ? "refused, SONG FULL" : "combines", e, song_uq_rows(&I->song));
-        HX_ASSERT(refused ? (e == SONG_JOB_UFULL && I->song.sr_n == n0) : (e == SONG_JOB_OK && I->song.sr_n == n0 - 1), m);
-        HX_ASSERT(song_uq_rows(&I->song) == (refused ? nu : own ? nu + 3 : nu), m);
+                 refused ? "refused, SONG FULL" : "combines", e, rows);
+        HX_ASSERT(refused ? (e == SONG_JOB_UFULL && sr_n(h) == n0) : (e == SONG_JOB_OK && sr_n(h) == n0 - 1), m);
+        HX_ASSERT(rows == (refused ? nu : own ? nu + 3 : nu), m);
         uint64_t held = 0;
-        for (int t = 0; t < SONG_TRACKS; t++) held |= I->song.hold[t];
-        HX_ASSERT(!held && !I->song.uq.op, "rows held");
+        for (int t = 0; t < SONG_TRACKS; t++) held |= I->song.hold[t];   /* internal: the rows an edit holds (song.hold) — no read-back */
+        HX_ASSERT(!held && !song_jobs_busy(I), "rows held");
         hx_destroy(h);
     }
     /* ---- three Audio tracks, 11 linked regions each in the span (33 parts
@@ -437,18 +455,21 @@ int main(void) {
             hx_set_param(h, "song_link_done", "");
             key(h, "song_len", "%d %d", r * 16, 16, 0);
         }
-        HX_ASSERT(I->song.sr_n == 11, "setup: 11 linked regions on three Audio tracks");
+        HX_ASSERT(sr_n(h) == 11, "setup: 11 linked regions on three Audio tracks");
         const int e = combine(h, 0, 160);
-        snprintf(m, sizeof m, "33 linked Audio parts over three tracks: answered %d, %d regions", e, I->song.sr_n);
-        HX_ASSERT(e == SONG_JOB_OK && I->song.sr_n == 1, m);
+        const int nr = sr_n(h);
+        snprintf(m, sizeof m, "33 linked Audio parts over three tracks: answered %d, %d regions", e, nr);
+        HX_ASSERT(e == SONG_JOB_OK && nr == 1, m);
         for (int t = 4; t <= 6; t++) {
-            const au_clip_t *cl = au_slot(I, t, CLIP_HID0 + I->song.rg[t][0].row);
+            song_rb_entry_t l[SONG_RB_MAX];
+            const int ln = song_entries(h, t, l);
+            const au_clip_t *cl = au_slot(I, t, CLIP_HID0 + l[0].row);
             snprintf(m, sizeof m, "track %d: a composite of 11 parts (%d)", t, cl->npart);
-            HX_ASSERT(I->song.rg_n[t] == 1 && cl->npart == 11, m);
+            HX_ASSERT(ln == 1 && cl->npart == 11, m);
         }
         uint64_t held = 0;
-        for (int t = 0; t < SONG_TRACKS; t++) held |= I->song.hold[t];
-        HX_ASSERT(!held && !I->song.uq.op, "rows held");
+        for (int t = 0; t < SONG_TRACKS; t++) held |= I->song.hold[t];   /* internal: the rows an edit holds (song.hold) — no read-back */
+        HX_ASSERT(!held && !song_jobs_busy(I), "rows held");
         hx_destroy(h);
     }
     /* ---- at the cap on the Audio track itself: a plain unique region's row
@@ -466,25 +487,27 @@ int main(void) {
             key(h, "song_unique", "%d", r * 16, 0, 0);
             wait_jobs(h);
         }
-        int n = 0;
-        for (int k = 0; k < I->song.sr_n; k++) n += (I->song.sr[k].flags & SONG_SR_UNIQUE) != 0;
-        snprintf(m, sizeof m, "setup: %d unique Audio regions (%d), %d rows (%d)", nu, n, nu, song_uq_rows(&I->song));
-        HX_ASSERT(n == nu && song_uq_rows(&I->song) == nu, m);
-        const int n0 = I->song.sr_n;
+        const int n = sr_unique(h);
+        int rows = song_uq_rows(&I->song);              /* internal: row indices in use song-wide, held ones too (song_uq_rows) — no read-back */
+        snprintf(m, sizeof m, "setup: %d unique Audio regions (%d), %d rows (%d)", nu, n, nu, rows);
+        HX_ASSERT(n == nu && rows == nu, m);
+        const int n0 = sr_n(h);
         const int e = combine(h, 0, 16);
+        rows = song_uq_rows(&I->song);                  /* internal: row indices in use song-wide (song_uq_rows) — no read-back */
         snprintf(m, sizeof m, "%d unique Audio regions: Combine of two %s (answered %d, %d rows in use)", nu,
-                 nu == 62 ? "refused, SONG FULL" : "combines", e, song_uq_rows(&I->song));
-        HX_ASSERT(nu == 62 ? (e == SONG_JOB_UFULL && I->song.sr_n == n0) : (e == SONG_JOB_OK && I->song.sr_n == n0 - 1), m);
-        HX_ASSERT(song_uq_rows(&I->song) <= SONG_UQ_MAX, m);
+                 nu == 62 ? "refused, SONG FULL" : "combines", e, rows);
+        HX_ASSERT(nu == 62 ? (e == SONG_JOB_UFULL && sr_n(h) == n0) : (e == SONG_JOB_OK && sr_n(h) == n0 - 1), m);
+        HX_ASSERT(rows <= SONG_UQ_MAX, m);
         if (nu == 61) {
-            HX_ASSERT(song_uq_rows(&I->song) == 62, "61: the composite's row beside its two parts' (62)");
+            HX_ASSERT(rows == 62, "61: the composite's row beside its two parts' (62)");
             const int e2 = combine(h, 0, 32);              /* the composite + the region after it */
-            snprintf(m, sizeof m, "a composite combined again at 62 rows: answered %d, %d rows in use", e2, song_uq_rows(&I->song));
-            HX_ASSERT(e2 == SONG_JOB_OK && song_uq_rows(&I->song) == 62, m);
+            rows = song_uq_rows(&I->song);              /* internal: row indices in use song-wide (song_uq_rows) — no read-back */
+            snprintf(m, sizeof m, "a composite combined again at 62 rows: answered %d, %d rows in use", e2, rows);
+            HX_ASSERT(e2 == SONG_JOB_OK && rows == 62, m);
         }
         uint64_t held = 0;
-        for (int t = 0; t < SONG_TRACKS; t++) held |= I->song.hold[t];
-        HX_ASSERT(!held && !I->song.uq.op, "rows held");
+        for (int t = 0; t < SONG_TRACKS; t++) held |= I->song.hold[t];   /* internal: the rows an edit holds (song.hold) — no read-back */
+        HX_ASSERT(!held && !song_jobs_busy(I), "rows held");
         hx_destroy(h);
     }
     printf("PASS: song combine on an Audio track: a composite of its regions, frame for frame in every play mode "

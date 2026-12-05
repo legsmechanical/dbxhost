@@ -37,11 +37,24 @@ static void put_front(char *s, const char *ins) {
     snprintf(tmp, sizeof tmp, "{%s,%s", ins, s + 1);
     strcpy(s, tmp);
 }
+/* track t's region count, as song_rg_<t> reads it */
+static int rg_count(hx_t *h, int t) {
+    static song_rb_entry_t e[SONG_RB_MAX];
+    return song_entries(h, t, e);
+}
+/* the song lanes as song_pa reads them: how many; *list gets "target,count;…" */
+static int pa_lanes(hx_t *h, const char **list) {
+    static char b[1024];
+    b[0] = 0;
+    hx_get_param(h, "song_pa", b, sizeof b);
+    const char *p = strchr(b, '|');
+    *list = p ? p + 1 : "";
+    return atoi(b);
+}
 
 int main(void) {
     hx_t *h = hx_create(NULL);
     seq8_instance_t *I = (seq8_instance_t *)h->inst;
-    song_t *s = &I->song;
     HX_NO_LEAD(h);
     const char *TG = "0:master_fx:fx1:cutoff";
     song_note(h, 1, 0, 0, 60);
@@ -63,16 +76,16 @@ int main(void) {
         HX_ASSERT(song_nums("-12 5 4", a, 3) == 0 && a[0] == -2 && a[1] == -2 && a[2] == -2, "\"-12 5 4\" read as numbers");
         HX_ASSERT(song_nums("4294967312 1 0", a, 3) == 0 && a[0] == -2, "a number too long read (wrapped)");
         HX_ASSERT(song_nums("999999999 1", a, 2) == 2 && a[0] == 999999999, "nine digits");
-        const int n0 = s->rg_n[1];
+        const int n0 = rg_count(h, 1);
         hx_set_param(h, "song_link", "-16 1 0");
-        HX_ASSERT(s->rg_n[1] == n0, "a negative position linked");
+        HX_ASSERT(rg_count(h, 1) == n0, "a negative position linked");
     }
 
     /* ---- song_src_ ---- */
     {
         char b[16];
         hx_set_param(h, "song_unique", "0");
-        for (int k = 0; k < 4000 && (s->uq.op || s->ur.busy || s->job_head != s->job_tail); k++) hx_render(h, 1);
+        song_jobs_wait_n(h, 4000, 0);
         I->tracks[1].active_clip = 3;
         hx_set_param(h, "song_play", "0");
         hx_render(h, 4);
@@ -90,15 +103,19 @@ int main(void) {
     /* ---- a row only an undo step keeps is not saved ---- */
     {
         int row = -1;
-        for (int i = 0; i < s->rg_n[1]; i++) if (!SONG_RG_LINKED(&s->rg[1][i])) row = s->rg[1][i].row;
+        {
+            song_rb_entry_t e[SONG_RB_MAX];
+            const int n = song_entries(h, 1, e);
+            for (int i = 0; i < n; i++) if (e[i].slot < 0) row = e[i].row;   /* (slot -1: a copy) */
+        }
         HX_ASSERT(row >= 0, "setup: a copy");
         char key[32];
         snprintf(key, sizeof key, "\"t1c%d_len\"", CLIP_HID0 + row);
         song_save_blob(I, song_blob);
         HX_ASSERT(strstr(song_blob, key), "setup: the copy saved");
         hx_set_param(h, "song_rm", "-1 0 16");
-        for (int k = 0; k < 4000 && (s->uq.op || s->ur.busy || s->job_head != s->job_tail); k++) hx_render(h, 1);
-        HX_ASSERT(s->rg_n[1] == 0 && ((s->ukeep[1] >> row) & 1u), "setup: removed, its row kept for Undo");
+        song_jobs_wait_n(h, 4000, 0);
+        HX_ASSERT(rg_count(h, 1) == 0 && ((I->song.ukeep[1] >> row) & 1u), "setup: removed, its row kept for Undo");   /* internal: no read-back says which rows an undo step keeps */
         song_save_blob(I, song_blob);
         HX_ASSERT(!strstr(song_blob, key), "a row only Undo keeps was saved");
     }
@@ -123,9 +140,15 @@ int main(void) {
         const int want_lanes = form != 2, want_parts = form != 3;
         char m[96];
         snprintf(m, sizeof m, "an older file (form %d): the lanes", form);
-        HX_ASSERT(want_lanes ? (id >= 0 && song_pa_holds(J, id) && J->song.pa[0].count == 2) : !J->song.pa[0].used, m);
-        snprintf(m, sizeof m, "an older file (form %d): the parts' rows (%llu)", form, (unsigned long long)J->song.prows[1]);
-        HX_ASSERT(J->song.prows[0] == 0 && J->song.prows[1] == (want_parts ? 5u : 0u), m);
+        {
+            const char *pl;
+            const int nl = pa_lanes(h2, &pl);
+            char want[64];
+            snprintf(want, sizeof want, "%s,2;", TG);
+            HX_ASSERT(want_lanes ? (id >= 0 && song_pa_holds(J, id) && nl == 1 && !strcmp(pl, want)) : nl == 0, m);
+        }
+        snprintf(m, sizeof m, "an older file (form %d): the parts' rows (%llu)", form, (unsigned long long)J->song.prows[1]);   /* internal: no read-back of the parts' rows */
+        HX_ASSERT(J->song.prows[0] == 0 && J->song.prows[1] == (want_parts ? 5u : 0u), m);   /* internal: no read-back of the parts' rows */
         hx_destroy(h2);
     }
 
@@ -138,7 +161,8 @@ int main(void) {
         hx_t *h2 = hx_create(NULL);
         seq8_instance_t *J = (seq8_instance_t *)h2->inst;
         song_load_blob(J, doc);
-        HX_ASSERT(J->state_version_mismatch == 2 && J->song.sr_n == 0, "a newer song format was read (as an empty song)");
+        song_rb_region_t w[SONG_RB_MAX];
+        HX_ASSERT(J->state_version_mismatch == 2 && song_regions(h2, w) == 0, "a newer song format was read (as an empty song)");
         hx_destroy(h2);
     }
 
@@ -152,14 +176,20 @@ int main(void) {
         hx_t *h2 = hx_create(NULL);
         seq8_instance_t *J = (seq8_instance_t *)h2->inst;
         song_load_blob(J, doc);
-        HX_ASSERT(!J->song.loop_set && !J->song.loop_on, "a loop past the song's limit loaded");
+        {
+            const song_dg_t d = song_dg(h2);
+            HX_ASSERT(!d.loop_set && !d.loop_on, "a loop past the song's limit loaded");
+        }
         snprintf(ins, sizeof ins, "\"sgl\":\"1:0:%u\"", (unsigned)SONG_MAX_STEPS);
         strcpy(doc, song_blob); cut_key(doc, "sgl"); put_front(doc, ins);
         hx_destroy(h2);
         h2 = hx_create(NULL);
         J = (seq8_instance_t *)h2->inst;
         song_load_blob(J, doc);
-        HX_ASSERT(J->song.loop_set && J->song.loop_b == SONG_MAX_STEPS, "a loop to the song's limit did not load");
+        {
+            const song_dg_t d = song_dg(h2);
+            HX_ASSERT(d.loop_set && d.loop_b == SONG_MAX_STEPS, "a loop to the song's limit did not load");
+        }
         hx_destroy(h2);
     }
 

@@ -13,12 +13,13 @@
 #include "song_test_util.h"
 
 static void wait_jobs(hx_t *h) {
-    seq8_instance_t *inst = (seq8_instance_t *)h->inst;
-    for (int k = 0; k < 8000 && (inst->song.ur.busy || inst->song.job_head != inst->song.job_tail); k++) hx_render(h, 1);
-    HX_ASSERT(!inst->song.ur.busy && inst->song.job_head == inst->song.job_tail, "the jobs never finished");
+    HX_ASSERT(song_jobs_wait_n(h, 8000, 0) >= 0, "the jobs never finished");
 }
-static int rg_at(seq8_instance_t *I, int t, uint32_t start) {
-    for (int i = 0; i < I->song.rg_n[t]; i++) if (I->song.rg[t][i].start == start) return i;
+/* the region starting at step start (its index in song_sr, *w a copy), or -1 */
+static int sr_at(hx_t *h, uint32_t start, song_rb_region_t *w) {
+    static song_rb_region_t l[SONG_RB_MAX];
+    const int n = song_regions(h, l);
+    for (int k = 0; k < n && k < SONG_RB_MAX; k++) if (l[k].start == start) { if (w) *w = l[k]; return k; }
     return -1;
 }
 /* the length of every lane of track t's drum clip c, or -1 if they differ */
@@ -33,7 +34,6 @@ static int lanes_len(seq8_instance_t *I, int t, int c) {
 int main(void) {
     hx_t *h = hx_create(NULL);
     seq8_instance_t *I = (seq8_instance_t *)h->inst;
-    song_t *s = &I->song;
     HX_NO_LEAD(h);
 
     /* track 1: clip 0 one bar of content, clip 1 empty; track 2 a drum track,
@@ -47,22 +47,30 @@ int main(void) {
     /* a 3-bar linked region at 0 (tracks 1 and 2), a 3-bar one at 64 for Make unique */
     hx_set_param(h, "song_link", "0 1 0"); hx_set_param(h, "song_link", "0 2 0"); hx_set_param(h, "song_link_done", "");
     hx_set_param(h, "song_len", "0 48");
-    HX_ASSERT(s->sr_n == 1 && s->sr[0].len == 48, "setup: the linked region");
+    {
+        static song_rb_region_t l[SONG_RB_MAX];
+        const int n = song_regions(h, l);
+        HX_ASSERT(n == 1 && l[0].len == 48, "setup: the linked region");
+    }
 
     /* ---- the plain link of an empty clip: refused, nothing changed ---- */
     hx_set_param(h, "song_link", "0 1 1");
-    HX_ASSERT(s->job_err == SONG_JOB_EMPTY && I->tracks[1].clips[1].length == 16, "the 3-field link took an empty clip");
+    HX_ASSERT(song_dg(h).err == SONG_JOB_EMPTY && I->tracks[1].clips[1].length == 16, "the 3-field link took an empty clip");
 
     /* ---- linked: the Session clip itself takes the region's length ---- */
     hx_set_param(h, "song_link", "0 1 1 1");
-    HX_ASSERT(s->job_err == SONG_JOB_OK && SONG_RG_SLOT(&s->rg[1][rg_at(I, 1, 0)]) == 1, "setup: linked to the empty clip");
+    {
+        song_rb_entry_t e;
+        const int i = song_entry_at(h, 1, 0, &e);
+        HX_ASSERT(song_dg(h).err == SONG_JOB_OK && i >= 0 && e.slot == 1, "setup: linked to the empty clip");
+    }
     HX_ASSERT(I->tracks[1].clips[1].length == 48, "a linked empty clip did not take the region's length");
     hx_set_param(h, "t1_c1_length", "20");                 /* from there, any clip's length */
     HX_ASSERT(I->tracks[1].clips[1].length == 20, "its length could not be changed");
 
     /* ---- linked, a drum track: every lane ---- */
     hx_set_param(h, "song_link", "0 2 1 1");
-    HX_ASSERT(s->job_err == SONG_JOB_OK, "setup: the drum track linked");
+    HX_ASSERT(song_dg(h).err == SONG_JOB_OK, "setup: the drum track linked");
     HX_ASSERT(lanes_len(I, 2, 1) == 48, "a drum clip's lanes did not take the region's length");
 
     /* ---- the playing clip's playheads: another clip's fit leaves them ---- */
@@ -89,12 +97,12 @@ int main(void) {
     /* ---- a linked clip not new to the song keeps its length ---- */
     hx_set_param(h, "t1_c4_length", "20");                /* sized by the user, still empty */
     hx_set_param(h, "song_link", "0 1 4 1");
-    HX_ASSERT(s->job_err == SONG_JOB_OK && I->tracks[1].clips[4].length == 20, "a clip the user sized was refit");
+    HX_ASSERT(song_dg(h).err == SONG_JOB_OK && I->tracks[1].clips[4].length == 20, "a clip the user sized was refit");
     hx_set_param(h, "song_link", "64 1 3"); hx_set_param(h, "song_link_done", "");   /* (refused: empty — a region at 64 first) */
     hx_set_param(h, "song_link", "64 1 0"); hx_set_param(h, "song_link_done", "");
     hx_set_param(h, "song_len", "64 32");
     hx_set_param(h, "song_link", "64 1 3 1");             /* clip 3, already linked at 0 (48) */
-    HX_ASSERT(s->job_err == SONG_JOB_OK && I->tracks[1].clips[3].length == 48, "a clip another region links was refit");
+    HX_ASSERT(song_dg(h).err == SONG_JOB_OK && I->tracks[1].clips[3].length == 48, "a clip another region links was refit");
     hx_set_param(h, "song_link", "64 1 0 1");
     /* ...nor one at its default length that another region links (a clip
      * emptied after it went in) */
@@ -103,22 +111,25 @@ int main(void) {
     song_note(h, 4, 0, 0, 67);                            /* (toggled off: empty again) */
     HX_ASSERT(!song_slot_has_content(I, 4, 0) && I->tracks[4].clips[0].length == 16, "setup: track 5 clip 1 empty, linked at 0");
     hx_set_param(h, "song_link", "64 4 0 1");
-    HX_ASSERT(s->job_err == SONG_JOB_OK && I->tracks[4].clips[0].length == 16, "a clip another region links was refit");
+    HX_ASSERT(song_dg(h).err == SONG_JOB_OK && I->tracks[4].clips[0].length == 16, "a clip another region links was refit");
 
     /* ---- a drum clip short of lanes: refused whole, nothing changed ---- */
     {
         lane_blk_t *keep_free = I->lane_free;
         const uint32_t keep_tail = I->lane_ring_tail;
         I->lane_free = NULL; I->lane_ring_tail = I->lane_ring_head;
-        const uint8_t had = s->sr[0].lnk[2];
+        static song_rb_region_t l[SONG_RB_MAX];
+        song_regions(h, l);
+        const int had = l[0].slot[2];
         hx_set_param(h, "song_link", "0 2 5 1");
-        HX_ASSERT(s->job_err == SONG_JOB_FULL && s->sr[0].lnk[2] == had && lanes_len(I, 2, 5) != 48, "a drum clip short of lanes was linked or half fitted");
+        song_regions(h, l);
+        HX_ASSERT(song_dg(h).err == SONG_JOB_FULL && l[0].slot[2] == had && lanes_len(I, 2, 5) != 48, "a drum clip short of lanes was linked or half fitted");
         I->lane_free = keep_free; I->lane_ring_tail = keep_tail;
     }
 
     /* ---- a clip with content keeps its own length ---- */
     hx_set_param(h, "song_link", "0 1 0 1");
-    HX_ASSERT(s->job_err == SONG_JOB_OK && I->tracks[1].clips[0].length == 16, "a clip with content was refit");
+    HX_ASSERT(song_dg(h).err == SONG_JOB_OK && I->tracks[1].clips[0].length == 16, "a clip with content was refit");
 
     /* ---- unique: the copy takes it; the Session clip stays as it was ---- */
     hx_set_param(h, "song_link", "128 3 0"); hx_set_param(h, "song_link_done", "");
@@ -126,16 +137,17 @@ int main(void) {
     hx_set_param(h, "song_unique", "128");
     wait_jobs(h);
     {
-        int k = -1;
-        for (int q = 0; q < s->sr_n; q++) if (s->sr[q].start == 128) k = q;
-        HX_ASSERT(k >= 0 && (s->sr[k].flags & SONG_SR_UNIQUE) && s->sr[k].len == 48, "setup: a unique region");
+        song_rb_region_t w;
+        const int k = sr_at(h, 128, &w);
+        HX_ASSERT(k >= 0 && (w.flags & SONG_SR_UNIQUE) && w.len == 48, "setup: a unique region");
     }
     hx_set_param(h, "song_link", "128 3 1 1");
     wait_jobs(h);
     {
-        const int i = rg_at(I, 3, 128);
-        HX_ASSERT(s->job_err == SONG_JOB_OK && i >= 0 && !SONG_RG_LINKED(&s->rg[3][i]), "setup: the copy in");
-        const clip_t *cp = &I->tracks[3].clips[CLIP_HID0 + s->rg[3][i].row];
+        song_rb_entry_t e;
+        const int i = song_entry_at(h, 3, 128, &e);
+        HX_ASSERT(song_dg(h).err == SONG_JOB_OK && i >= 0 && e.slot < 0, "setup: the copy in");   /* (slot -1: a copy) */
+        const clip_t *cp = &I->tracks[3].clips[CLIP_HID0 + e.row];
         char m[96];
         snprintf(m, sizeof m, "the copy's length %u (want 48)", cp->length);
         HX_ASSERT(cp->length == 48, m);
@@ -146,14 +158,15 @@ int main(void) {
      * plan copies it as it is; written into before the job runs */
     HX_ASSERT(!song_slot_has_content(I, 3, 2), "setup: track 3 clip 2 empty");
     hx_set_param(h, "song_link", "128 3 2 1");
-    HX_ASSERT(s->job_head != s->job_tail, "setup: the copy is still to be built");
+    HX_ASSERT(song_dg(h).jobs != 0, "setup: the copy is still to be built");
     song_note(h, 3, 2, 0, 65);
     HX_ASSERT(song_slot_has_content(I, 3, 2) && I->tracks[3].clips[2].length == 16, "setup: notes in, its own length");
     wait_jobs(h);
     {
-        const int i = rg_at(I, 3, 128);
-        HX_ASSERT(s->job_err == SONG_JOB_OK && i >= 0, "setup: the second copy in");
-        const clip_t *cp = &I->tracks[3].clips[CLIP_HID0 + s->rg[3][i].row];
+        song_rb_entry_t e;
+        const int i = song_entry_at(h, 3, 128, &e);
+        HX_ASSERT(song_dg(h).err == SONG_JOB_OK && i >= 0, "setup: the second copy in");
+        const clip_t *cp = &I->tracks[3].clips[CLIP_HID0 + e.row];
         char m[96];
         snprintf(m, sizeof m, "a copy with content was refit: length %u notes %u", cp->length, cp->note_count);
         HX_ASSERT(cp->note_count && cp->length == 16, m);
@@ -164,9 +177,10 @@ int main(void) {
     hx_set_param(h, "song_link", "128 2 6 1");
     wait_jobs(h);
     {
-        const int i = rg_at(I, 2, 128);
-        HX_ASSERT(s->job_err == SONG_JOB_OK && i >= 0 && !SONG_RG_LINKED(&s->rg[2][i]), "setup: the drum copy in");
-        HX_ASSERT(lanes_len(I, 2, CLIP_HID0 + s->rg[2][i].row) == 48, "a drum copy's lanes did not take the region's length");
+        song_rb_entry_t e;
+        const int i = song_entry_at(h, 2, 128, &e);
+        HX_ASSERT(song_dg(h).err == SONG_JOB_OK && i >= 0 && e.slot < 0, "setup: the drum copy in");
+        HX_ASSERT(lanes_len(I, 2, CLIP_HID0 + e.row) == 48, "a drum copy's lanes did not take the region's length");
         HX_ASSERT(I->tracks[2].clips[6].length == 16 && (lanes_len(I, 2, 6) == 16 || lanes_len(I, 2, 6) == -2), "the drum Session clip was refit");
     }
     /* ...a clip at another resolution: in its own steps, so it spans the region
@@ -176,11 +190,12 @@ int main(void) {
     hx_set_param(h, "song_link", "128 3 3 1");
     wait_jobs(h);
     {
-        const int i = rg_at(I, 3, 128);
-        const clip_t *cp = &I->tracks[3].clips[CLIP_HID0 + s->rg[3][i].row];
+        song_rb_entry_t e = { 0 };
+        const int i = song_entry_at(h, 3, 128, &e);
+        const clip_t *cp = &I->tracks[3].clips[CLIP_HID0 + e.row];
         char m[96];
         snprintf(m, sizeof m, "a 12-tick copy: length %u (want 96)", cp->length);
-        HX_ASSERT(cp->length == 96, m);
+        HX_ASSERT(i >= 0 && cp->length == 96, m);
     }
     /* ...a copy short of lanes waits for them, then takes the length */
     {
@@ -192,24 +207,25 @@ int main(void) {
         I->lane_pump_inline = 0;                        /* (the harness tops the pool up each block) */
         I->lane_free = NULL; I->lane_ring_tail = I->lane_ring_head;
         for (int k = 0; k < 200; k++) hx_render(h, 1);
-        HX_ASSERT(s->job_head != s->job_tail, "a copy short of lanes did not wait");
+        HX_ASSERT(song_dg(h).jobs != 0, "a copy short of lanes did not wait");
         I->lane_free = keep_free; I->lane_ring_tail = keep_tail;
         I->lane_pump_inline = keep_pump;
         wait_jobs(h);
-        const int i = rg_at(I, 2, 128);
-        HX_ASSERT(s->job_err == SONG_JOB_OK && lanes_len(I, 2, CLIP_HID0 + s->rg[2][i].row) == 48, "the waiting copy was not fitted");
+        song_rb_entry_t e = { 0 };
+        const int i = song_entry_at(h, 2, 128, &e);
+        HX_ASSERT(song_dg(h).err == SONG_JOB_OK && i >= 0 && lanes_len(I, 2, CLIP_HID0 + e.row) == 48, "the waiting copy was not fitted");
     }
 
     /* ---- clamped to what a clip holds ---- */
     hx_set_param(h, "song_link", "200 1 0"); hx_set_param(h, "song_link_done", "");
     hx_set_param(h, "song_len", "200 400");
     {
-        int k = -1;
-        for (int q = 0; q < s->sr_n; q++) if (s->sr[q].start == 200) k = q;
-        HX_ASSERT(k >= 0 && s->sr[k].len == 400, "setup: a 25-bar region");
+        song_rb_region_t w;
+        const int k = sr_at(h, 200, &w);
+        HX_ASSERT(k >= 0 && w.len == 400, "setup: a 25-bar region");
     }
     hx_set_param(h, "song_link", "200 1 2 1");
-    HX_ASSERT(s->job_err == SONG_JOB_OK, "setup: linked into the long region");
+    HX_ASSERT(song_dg(h).err == SONG_JOB_OK, "setup: linked into the long region");
     {
         const clip_t *cl = &I->tracks[1].clips[2];
         char m[96];

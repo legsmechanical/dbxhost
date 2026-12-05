@@ -79,14 +79,14 @@ static void one_edit(hx_t *h) {
         hx_set_param(h, "bpm", v);
         break;
     case 7:   /* the song grows and empties */
-        if (inst->song.rg_n[0] < 8) {
-            const int n = inst->song.rg_n[0];
-            song_rg_t *r = &inst->song.rg[0][n];
+        if (inst->song.rg_n[0] < 8) {   /* internal: the race under test — the song grows under the save worker */
+            const int n = inst->song.rg_n[0];   /* internal: the race under test — the song grows under the save worker */
+            song_rg_t *r = &inst->song.rg[0][n];   /* internal: the race under test — the song grows under the save worker */
             memset(r, 0, sizeof *r);
             r->start = (uint32_t)n * 128u; r->len = (uint32_t)(16 * (1 + rnd(8))); r->row = (uint8_t)n;
             r->loop = (uint8_t)rnd(2);
             hid_row_ensure(inst, n);             /* as a placement does */
-            __atomic_store_n(&inst->song.rg_n[0], (uint8_t)(n + 1), __ATOMIC_RELEASE);
+            __atomic_store_n(&inst->song.rg_n[0], (uint8_t)(n + 1), __ATOMIC_RELEASE);   /* internal: the race under test — the song grows under the save worker */
         } else {
             song_reset(inst);
         }

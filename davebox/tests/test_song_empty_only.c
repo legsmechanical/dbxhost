@@ -6,19 +6,22 @@
 #include "song_test_util.h"
 
 static void wait_jobs(hx_t *h) {
-    seq8_instance_t *inst = (seq8_instance_t *)h->inst;
-    for (int k = 0; k < 8000 && (inst->song.ur.busy || inst->song.job_head != inst->song.job_tail); k++) hx_render(h, 1);
-    HX_ASSERT(!inst->song.ur.busy && inst->song.job_head == inst->song.job_tail, "the jobs never finished");
+    HX_ASSERT(song_jobs_wait_n(h, 8000, 0) >= 0, "the jobs never finished");
 }
-static int sr_at(seq8_instance_t *I, uint32_t start) {
-    for (int k = 0; k < I->song.sr_n; k++) if (I->song.sr[k].start == start) return k;
+/* the song-wide regions, as song_sr reads them (sr_n: how many) */
+static song_rb_region_t sr[SONG_RB_MAX];
+static int sr_n;
+static int sr_read(hx_t *h) { return sr_n = song_regions(h, sr); }
+/* the region starting at step start (its index in sr), -1 none; reads sr afresh */
+static int sr_at(hx_t *h, uint32_t start) {
+    sr_read(h);
+    for (int k = 0; k < sr_n; k++) if (sr[k].start == start) return k;
     return -1;
 }
 
 int main(void) {
     hx_t *h = hx_create(NULL);
     seq8_instance_t *I = (seq8_instance_t *)h->inst;
-    song_t *s = &I->song;
     HX_NO_LEAD(h);
     song_note(h, 1, 0, 0, 60);
 
@@ -33,38 +36,39 @@ int main(void) {
         I->hid_locked = lk;
         wait_jobs(h);
         char m[200];
-        snprintf(m, sizeof m, "a refused clear left the empty regions alone (err %d, sr_n %d)", s->job_err, s->sr_n);
-        HX_ASSERT(s->job_err != 0 && s->sr_n == 2 && sr_at(I, 16) >= 0 && sr_at(I, 32) >= 0, m);
+        const int err = song_dg(h).err;
+        sr_read(h);
+        snprintf(m, sizeof m, "a refused clear left the empty regions alone (err %d, sr_n %d)", err, sr_n);
+        HX_ASSERT(err != 0 && sr_n == 2 && sr_at(h, 16) >= 0 && sr_at(h, 32) >= 0, m);
     }
     /* across both regions' edges (the unique-edit path): each keeps its outside part */
     hx_set_param(h, "song_clr", "-1 20 44");
     wait_jobs(h);
     {
-        const int k0 = sr_at(I, 16), k1 = sr_at(I, 44);
+        const int k0 = sr_at(h, 16), k1 = sr_at(h, 44);
         char m[200];
         snprintf(m, sizeof m, "a clear across two empty regions' edges: err %d sr_n %d, at 16 %d (len %u), at 44 %d (len %u)",
-                 s->job_err, s->sr_n, k0, k0 >= 0 ? s->sr[k0].len : 0, k1, k1 >= 0 ? s->sr[k1].len : 0);
-        HX_ASSERT(s->sr_n == 2 && k0 >= 0 && s->sr[k0].len == 4 && k1 >= 0 && s->sr[k1].len == 4
-                  && (s->sr[k0].flags & SONG_SR_KEEP) && (s->sr[k1].flags & SONG_SR_KEEP), m);
+                 song_dg(h).err, sr_n, k0, k0 >= 0 ? sr[k0].len : 0, k1, k1 >= 0 ? sr[k1].len : 0);
+        HX_ASSERT(sr_n == 2 && k0 >= 0 && sr[k0].len == 4 && k1 >= 0 && sr[k1].len == 4
+                  && (sr[k0].flags & SONG_SR_KEEP) && (sr[k1].flags & SONG_SR_KEEP), m);
     }
     hx_set_param(h, "song_clr", "-1 0 16384");
     wait_jobs(h);
-    HX_ASSERT(s->sr_n == 0, "cleared");
+    HX_ASSERT(sr_read(h) == 0, "cleared");
 
     /* ---- a song of nothing but an empty region: saved and loaded ---- */
     hx_set_param(h, "song_new", "0 32");
-    HX_ASSERT(s->sr_n == 1 && s->sr[0].tracks == 0, "made: one empty region");
-    HX_ASSERT(song_length(s) == 32, "an empty-only song is as long as its region");
+    HX_ASSERT(sr_read(h) == 1 && sr[0].tracks == 0, "made: one empty region");
+    HX_ASSERT(song_dg(h).len == 32, "an empty-only song is as long as its region");
     {
         song_save_blob(I, song_blob);
         HX_ASSERT(strstr(song_blob, "sgw") != NULL, "an empty-only song writes its regions");
         hx_destroy(h);
         h = hx_create(NULL);
         I = (seq8_instance_t *)h->inst;
-        s = &I->song;
         HX_NO_LEAD(h);
         song_load_blob(I, song_blob);
-        HX_ASSERT(s->sr_n == 1 && s->sr[0].start == 0 && s->sr[0].len == 32 && (s->sr[0].flags & SONG_SR_KEEP),
+        HX_ASSERT(sr_read(h) == 1 && sr[0].start == 0 && sr[0].len == 32 && (sr[0].flags & SONG_SR_KEEP),
                   "an empty-only song comes back");
         HX_ASSERT(song_slot_has_content(I, 1, 0), "the clips came back with it");
     }
@@ -75,21 +79,23 @@ int main(void) {
     hx_set_param(h, "song_new", "64 32");
     {
         char m[96];
-        snprintf(m, sizeof m, "length with a trailing empty region: %u", (unsigned)song_length(s));
-        HX_ASSERT(song_length(s) == 96, m);
+        const unsigned len = song_dg(h).len;
+        snprintf(m, sizeof m, "length with a trailing empty region: %u", len);
+        HX_ASSERT(len == 96, m);
     }
     /* the insert cap counts it: an empty region near the end cannot be pushed past it */
     hx_set_param(h, "song_clr", "-1 0 16384");
     hx_set_param(h, "song_new", "15900 64");
-    HX_ASSERT(sr_at(I, 15900) >= 0, "made near the end");
+    HX_ASSERT(sr_at(h, 15900) >= 0, "made near the end");
     hx_set_param(h, "song_ins", "-1 0 256");
     wait_jobs(h);
-    for (int k = 0; k < s->sr_n; k++) {
+    sr_read(h);
+    for (int k = 0; k < sr_n; k++) {
         char m[96];
-        snprintf(m, sizeof m, "a region pushed past the end: %u+%u", (unsigned)s->sr[k].start, (unsigned)s->sr[k].len);
-        HX_ASSERT(s->sr[k].start + s->sr[k].len <= SONG_MAX_STEPS, m);
+        snprintf(m, sizeof m, "a region pushed past the end: %u+%u", (unsigned)sr[k].start, (unsigned)sr[k].len);
+        HX_ASSERT(sr[k].start + sr[k].len <= SONG_MAX_STEPS, m);
     }
-    HX_ASSERT(sr_at(I, 15900) >= 0, "a refused insert moved nothing");
+    HX_ASSERT(sr_at(h, 15900) >= 0, "a refused insert moved nothing");
 
     /* ---- a song-wide clear through a unique region's edit: kept regions cut too ---- */
     hx_set_param(h, "song_clr", "-1 0 16384");
@@ -98,14 +104,14 @@ int main(void) {
     hx_set_param(h, "song_link", "16 1 0 0");        /* (track 1's clip copied into the region at 16) */
     wait_jobs(h);
     {
-        const int k = sr_at(I, 16);
+        const int k = sr_at(h, 16);
         char m[160];
-        snprintf(m, sizeof m, "set up: track 1 in the region at 16 (k %d sr_n %d tracks %02x err %d)", k, s->sr_n, k >= 0 ? s->sr[k].tracks : 0, s->job_err);
-        HX_ASSERT(k >= 0 && s->sr[k].tracks == (1u << 1), m);
+        snprintf(m, sizeof m, "set up: track 1 in the region at 16 (k %d sr_n %d tracks %02x err %d)", k, sr_n, k >= 0 ? sr[k].tracks : 0, song_dg(h).err);
+        HX_ASSERT(k >= 0 && sr[k].tracks == (1 << 1), m);
     }
     hx_set_param(h, "song_clr", "-1 0 32");          /* (head-cuts the region at 16: the unique-edit path) */
     wait_jobs(h);
-    HX_ASSERT(sr_at(I, 0) < 0, "a song-wide clear through the unique edit: the empty region inside is gone");
+    HX_ASSERT(sr_at(h, 0) < 0, "a song-wide clear through the unique edit: the empty region inside is gone");
 
     hx_destroy(h);
     printf("PASS: empty-only songs saved, counted in the length, cut by every song-wide clear\n");

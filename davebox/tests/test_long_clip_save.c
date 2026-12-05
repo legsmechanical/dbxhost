@@ -11,6 +11,12 @@
 #include "harness.h"
 #include "song_test_util.h"
 
+/* track t's region count, as song_rg_<t> reads it */
+static int rg_count(hx_t *h, int t) {
+    static song_rb_entry_t e[SONG_RB_MAX];
+    return song_entries(h, t, e);
+}
+
 int main(void) {
     hx_t *h = hx_create(NULL);
     HX_ASSERT(h, "create failed");
@@ -37,8 +43,8 @@ int main(void) {
     HX_ASSERT(n > MAX_NOTES_PER_CLIP, "control: more than 512 notes");
     /* a song row's clip, grown too */
     hid_row_ensure(inst, 1);
-    inst->song.rg[2][0] = (song_rg_t){ .start = 0, .len = 16 * 64, .row = 1, .loop = 0 };
-    inst->song.rg_n[2] = 1;
+    inst->song.rg[2][0] = (song_rg_t){ .start = 0, .len = 16 * 64, .row = 1, .loop = 0 };   /* internal: fixture — a region poked in to own the row, the clip's save is what is tested */
+    inst->song.rg_n[2] = 1;   /* internal: fixture — a region poked in to own the row, the clip's save is what is tested */
     clip_t *rc = &inst->tracks[2].clips[CLIP_HID0 + 1];
     HX_ASSERT(clip_grow(rc, 1024), "the song row's clip grew");
     hx_set_param(h, "t2_c18_length", "1024");
@@ -118,9 +124,9 @@ int main(void) {
         const int rows = 50;                       /* ~1.1 MB each: ~57 MB of the 96 */
         for (int r = 0; r < rows; r++) hid_row_ensure(inst, r);
         for (int r = 0; r < rows; r++)
-            inst->song.rg[r % NUM_TRACKS][r / NUM_TRACKS] = (song_rg_t){ .start = (uint32_t)(r / NUM_TRACKS) * 1024u,
+            inst->song.rg[r % NUM_TRACKS][r / NUM_TRACKS] = (song_rg_t){ .start = (uint32_t)(r / NUM_TRACKS) * 1024u,   /* internal: fixture — 50 grown regions poked in, the reload's budget is what is tested */
                                                                           .len = 1024, .row = (uint8_t)r, .loop = 0 };
-        for (int t = 0; t < NUM_TRACKS; t++) inst->song.rg_n[t] = (uint8_t)((rows - t + NUM_TRACKS - 1) / NUM_TRACKS);
+        for (int t = 0; t < NUM_TRACKS; t++) inst->song.rg_n[t] = (uint8_t)((rows - t + NUM_TRACKS - 1) / NUM_TRACKS);   /* internal: fixture — 50 grown regions poked in, the reload's budget is what is tested */
         int grown = 0;
         for (int r = 0; r < rows; r++) {
             clip_t *x = &inst->tracks[r % NUM_TRACKS].clips[CLIP_HID0 + r];
@@ -135,7 +141,7 @@ int main(void) {
             const clip_t *x = &inst->tracks[r % NUM_TRACKS].clips[CLIP_HID0 + r];
             if (x->ext && x->cap == CLIP_CAP_MAX && x->note_count == 1) back++;
         }
-        if (getenv("LS_DUMP")) printf("back=%d await=%d full=%d bytes=%zu rgn0=%d\n", back, inst->load_short, inst->cb_full, g_cb_bytes, inst->song.rg_n[0]);
+        if (getenv("LS_DUMP")) printf("back=%d await=%d full=%d bytes=%zu rgn0=%d\n", back, inst->load_short, inst->cb_full, g_cb_bytes, rg_count(h, 0));
         HX_ASSERT(back == rows && !inst->load_short, "reloaded: every region grown again, saving still on");
         hx_destroy(h);
     }
@@ -163,8 +169,8 @@ int main(void) {
         h = hx_create(NULL);
         inst = (seq8_instance_t *)h->inst;
         hid_row_ensure(inst, 1);
-        inst->song.rg[2][0] = (song_rg_t){ .start = 0, .len = 64, .row = 1, .loop = 0 };
-        inst->song.rg_n[2] = 1;
+        inst->song.rg[2][0] = (song_rg_t){ .start = 0, .len = 64, .row = 1, .loop = 0 };   /* internal: fixture — a region poked in to own the row, the clip's save is what is tested */
+        inst->song.rg_n[2] = 1;   /* internal: fixture — a region poked in to own the row, the clip's save is what is tested */
         hx_set_param(h, "t2_c18_step_3_toggle", "60 100");   /* a region on an empty clip is dropped */
         song_save_blob(inst, blob3);
         if (getenv("LS_DUMP")) { const char *g = strstr(blob3, "\"sgr\""); printf("sgr=%.80s\n", g ? g : "(none)"); }
@@ -178,7 +184,7 @@ int main(void) {
         h = hx_create(NULL);
         inst = (seq8_instance_t *)h->inst;
         song_load_blob(inst, blob3);
-        if (getenv("LS_DUMP")) printf("inited=%d ext=%p rg_n2=%d found=%d\n", hid_row_inited(inst, CLIP_HID0 + 1), inst->tracks[0].clips[CLIP_HID0 + 1].ext, inst->song.rg_n[2], strstr(blob3, "t0c18_cap") != NULL);
+        if (getenv("LS_DUMP")) printf("inited=%d ext=%p rg_n2=%d found=%d\n", hid_row_inited(inst, CLIP_HID0 + 1), inst->tracks[0].clips[CLIP_HID0 + 1].ext, rg_count(h, 2), strstr(blob3, "t0c18_cap") != NULL);
         HX_ASSERT(hid_row_inited(inst, CLIP_HID0 + 1) && !inst->tracks[0].clips[CLIP_HID0 + 1].ext,
                   "track 1 owns no region on row 2: its size key there is ignored");
         hx_destroy(h);

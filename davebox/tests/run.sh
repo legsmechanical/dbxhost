@@ -73,12 +73,14 @@ c_names=(); sh_names=(); js_names=(); units=(); failed=()
 # 2026-11-15 test_slicer_warp failed "the retired copy was never freed (a leak)"
 # in one of ~12 full-width runs, and passed alone every time. Run alone they
 # cost ~7 s. Picked out by what their source calls (usleep / nanosleep /
-# pthread_create — every thread-waiting unit does), so a new one is caught
+# pthread_create — every thread-waiting unit does — or the song tests' shared
+# wait with a sleep, song_jobs_wait_n(h, n, us)), so a new one is caught
 # without a list to maintain.
 solo_names=()
 for t in tests/test_*.c; do
     n="$(basename "$t" .c)"; c_names+=("$n")
-    if grep -qE 'usleep|nanosleep|pthread_create' "$t"; then
+    # (song_jobs_wait_n with a sleep: song_test_util.h's wait, sleeping on a thread)
+    if grep -qE 'usleep|nanosleep|pthread_create|song_jobs_wait_n\([^;]*, *[1-9][0-9]*\)' "$t"; then
         solo_names+=("$n"); units+=("cb:$n")
     else
         units+=("c:$n")
@@ -102,6 +104,24 @@ if [ "$have_node" = 1 ]; then
     fi
 fi
 
+# DBX_TEST_FILTER=<extended regex>: only the units whose name matches (the
+# quick check of a refactor step — tests/run-song-fast.sh). What it leaves out
+# is counted as a skip and named in the report, so a filtered run can never
+# read as the whole suite.
+if [ -n "${DBX_TEST_FILTER:-}" ]; then
+    keep() { local out=() n; for n in "$@"; do [[ "$n" =~ $DBX_TEST_FILTER ]] && out+=("$n"); done; printf '%s\n' ${out[@]+"${out[@]}"}; }
+    n_all=$(( ${#c_names[@]} + ${#js_names[@]} + ${#sh_names[@]} ))
+    c_f=(); while IFS= read -r l; do [ -n "$l" ] && c_f+=("$l"); done < <(keep ${c_names[@]+"${c_names[@]}"})
+    j_f=(); while IFS= read -r l; do [ -n "$l" ] && j_f+=("$l"); done < <(keep ${js_names[@]+"${js_names[@]}"})
+    s_f=(); while IFS= read -r l; do [ -n "$l" ] && s_f+=("$l"); done < <(keep ${sh_names[@]+"${sh_names[@]}"})
+    so_f=(); while IFS= read -r l; do [ -n "$l" ] && so_f+=("$l"); done < <(keep ${solo_names[@]+"${solo_names[@]}"})
+    c_names=(${c_f[@]+"${c_f[@]}"}); js_names=(${j_f[@]+"${j_f[@]}"}); sh_names=(${s_f[@]+"${s_f[@]}"}); solo_names=(${so_f[@]+"${so_f[@]}"})
+    u_f=(); for u in ${units[@]+"${units[@]}"}; do [[ "${u#*:}" =~ $DBX_TEST_FILTER ]] && u_f+=("$u"); done
+    units=(${u_f[@]+"${u_f[@]}"})
+    n_left=$(( n_all - ${#c_names[@]} - ${#js_names[@]} - ${#sh_names[@]} ))
+    echo "  skip — DBX_TEST_FILTER='$DBX_TEST_FILTER': $n_left of $n_all units not run" >> "$POOL_SKIPS"
+    [ -n "${DBX_FUZZ_FAST:-}" ] && echo "  skip — DBX_FUZZ_FAST=1: the song fuzzers ran a tenth of their seeds" >> "$POOL_SKIPS"
+fi
 echo "units: ${#c_names[@]} C, ${#js_names[@]} JS, ${#sh_names[@]} shell - $(pool_jobs) at a time;" \
      "${#solo_names[@]} C units that wait on a thread run alone after"
 pool_run "$OUT/timings-$TREE_ID" ${units[@]+"${units[@]}"}
@@ -137,7 +157,7 @@ echo "$pass passed, $fail failed"
 # ⚠ An empty suite is not a green suite. If the glob collected nothing the loop
 # never ran, both counters are 0, and every check below still reports PASS - a
 # result indistinguishable from a clean run. Say so instead.
-if [ "$pass" -eq 0 ] && [ "$fail" -eq 0 ]; then
+if [ "$pass" -eq 0 ] && [ "$fail" -eq 0 ] && [ -z "${DBX_TEST_FILTER:-}" ]; then
     echo "FAIL: collected NO tests/test_*.c - the suite did not run" >&2
     fail=1
 fi
@@ -148,7 +168,7 @@ if [ "$have_node" = 1 ]; then
     if [ "$js_built" = 1 ]; then
         pool_report_js ${js_names[@]+"${js_names[@]}"}
         echo "JS: $js_npass passed, $js_nfail failed"
-        if [ "${#js_names[@]}" -eq 0 ]; then
+        if [ "${#js_names[@]}" -eq 0 ] && [ -z "${DBX_TEST_FILTER:-}" ]; then
             echo "FAIL: collected NO tests/js/test_*.mjs - the JS units did not run" >&2
             js_nfail=1
         fi
@@ -204,7 +224,7 @@ for name in ${sh_names[@]+"${sh_names[@]}"}; do
         echo "FAIL: $name.sh"; sh_fail=1; failed+=("$name.sh")
     fi
 done
-if [ "${#sh_names[@]}" -eq 0 ]; then
+if [ "${#sh_names[@]}" -eq 0 ] && [ -z "${DBX_TEST_FILTER:-}" ]; then
     echo "FAIL: collected NO tests/test_*.sh - the invariants did not run" >&2
     sh_fail=1
 fi

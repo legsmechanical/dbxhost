@@ -145,4 +145,150 @@ static void song_play_from(hx_t *h, int pos) {
     hx_set_param(h, "song_play", v);
 }
 #define SONG_BAR (16u * TICKS_PER_STEP)
+
+/* ---- the song as the UI sees it (the refactor's contract) -----------------
+ * Tests read the song through these, never through song_t's fields: the
+ * Song mode refactor changes the store, the job queue and undo, and a test
+ * pinned to a field breaks on a change that keeps every behavior. Each parses
+ * the read-back the UI itself reads (song_sr, song_rg_<t> + song_rgx_<t>,
+ * song_digest, song_pos, song_ms). */
+
+/* ⭑ THE one definition of "the song's background work is done": a copy, a
+ * print, a Make unique / Combine under way, an Unroll or a Flatten. The only
+ * place a test looks at the job machinery — when the refactor changes it,
+ * this changes, and every test with it. */
+static int song_jobs_busy(const seq8_instance_t *inst) {
+    const song_t *s = &inst->song;
+    return s->ur.busy || s->fl.busy || s->uq.op || s->job_head != s->job_tail;
+}
+/* Render a block at a time until that work is done (max blocks; returns the
+ * blocks it took, or -1 when it never finished). sleep_us > 0: also sleep
+ * that long a block once past 200 blocks, for work waiting on a thread (a
+ * sample loading). */
+static int song_jobs_wait_n(hx_t *h, int max, int sleep_us) {
+    seq8_instance_t *inst = (seq8_instance_t *)h->inst;
+    for (int k = 0; k < max; k++) {
+        if (!song_jobs_busy(inst)) return k;
+        hx_render(h, 1);
+        if (sleep_us > 0 && k > 200) usleep((useconds_t)sleep_us);
+    }
+    return song_jobs_busy(inst) ? -1 : max;
+}
+static void song_jobs_wait(hx_t *h) {
+    HX_ASSERT(song_jobs_wait_n(h, 40000, 0) >= 0, "the song's jobs never finished");
+}
+
+/* song_digest: what an edit's answer is read from */
+typedef struct {
+    unsigned rev, len, loop_a, loop_b, jseq, udseq;
+    int loop_set, loop_on, jobs, err;
+} song_dg_t;
+static song_dg_t song_dg(hx_t *h) {
+    char b[256];
+    song_dg_t d;
+    memset(&d, 0, sizeof d);
+    b[0] = 0;
+    hx_get_param(h, "song_digest", b, sizeof b);
+    HX_ASSERT(sscanf(b, "%u %u %d %d %u %u %d %d %u %u", &d.rev, &d.len, &d.loop_set, &d.loop_on, &d.loop_a,
+                     &d.loop_b, &d.jobs, &d.err, &d.jseq, &d.udseq) == 10, "song_digest did not parse");
+    return d;
+}
+
+/* song_sr: the song-wide regions, in song order */
+/* as many as the engine holds: the regions table, a track's entries */
+#define SONG_RB_MAX (SONG_SR_MAX > SONG_ROWS ? SONG_SR_MAX : SONG_ROWS)
+typedef struct {
+    int id, flags, tracks, color;
+    uint32_t start, len;
+    int slot[8];          /* each track's linked Session slot, -1: none (or a copy) */
+} song_rb_region_t;
+static int song_regions(hx_t *h, song_rb_region_t *out) {
+    static char b[16384];
+    b[0] = 0;
+    hx_get_param(h, "song_sr", b, sizeof b);
+    const char *p = b;
+    const int n = atoi(p);
+    p = strchr(p, '|');
+    HX_ASSERT(p, "song_sr did not parse");
+    p++;
+    HX_ASSERT(n >= 0 && n <= SONG_RB_MAX, "song_sr: more regions than a list holds");
+    for (int k = 0; k < n; k++) {
+        song_rb_region_t *w = &out[k];
+        int used = 0;
+        HX_ASSERT(sscanf(p, "%d:%u:%u:%d:%d:%n", &w->id, &w->start, &w->len, &w->flags, &w->tracks, &used) == 5,
+                  "song_sr region did not parse");
+        p += used;
+        for (int t = 0; t < 8; t++) { w->slot[t] = (int)strtol(p, (char **)&p, 10); p++; }
+        w->color = (int)strtol(p, (char **)&p, 10);
+        HX_ASSERT(*p == ';', "song_sr region did not end");
+        p++;
+    }
+    return n;
+}
+/* the region over step pos (its index in the song_regions list), or -1 */
+static int song_region_at(hx_t *h, uint32_t pos, song_rb_region_t *w) {
+    static song_rb_region_t l[SONG_RB_MAX];
+    const int n = song_regions(h, l);
+    for (int k = 0; k < n; k++)
+        if (pos >= l[k].start && pos < l[k].start + l[k].len) { if (w) *w = l[k]; return k; }
+    return -1;
+}
+
+/* song_rg_<t> + song_rgx_<t>: one track's entries, in song order */
+typedef struct {
+    uint32_t start, len, off;
+    int loop, row;        /* row: the hidden row a copy plays (CLIP_HID0 + row) */
+    int slot;             /* the Session slot a link plays, -1: a copy */
+    int id;               /* its song-wide region, 0: none */
+} song_rb_entry_t;
+static int song_entries(hx_t *h, int t, song_rb_entry_t *out) {
+    static char a[16384], x[8192];
+    char k[32];
+    snprintf(k, sizeof k, "song_rg_%d", t);  a[0] = 0; hx_get_param(h, k, a, sizeof a);
+    snprintf(k, sizeof k, "song_rgx_%d", t); x[0] = 0; hx_get_param(h, k, x, sizeof x);
+    const int n = atoi(a);
+    HX_ASSERT(atoi(x) == n, "song_rg and song_rgx disagree");
+    const char *p = strchr(a, '|'), *q = strchr(x, '|');
+    HX_ASSERT(p && q, "song_rg did not parse");
+    p++; q++;
+    HX_ASSERT(n >= 0 && n <= SONG_RB_MAX, "song_rg: more entries than a list holds");
+    for (int i = 0; i < n; i++) {
+        song_rb_entry_t *e = &out[i];
+        int u1 = 0, u2 = 0;
+        HX_ASSERT(sscanf(p, "%u:%u:%u:%d:%d;%n", &e->start, &e->len, &e->off, &e->loop, &e->row, &u1) == 5 && u1,
+                  "song_rg entry did not parse");
+        HX_ASSERT(sscanf(q, "%d:%d;%n", &e->slot, &e->id, &u2) == 2 && u2, "song_rgx entry did not parse");
+        p += u1; q += u2;
+    }
+    return n;
+}
+/* track t's entry starting at step start (its index), or -1 */
+static int song_entry_at(hx_t *h, int t, uint32_t start, song_rb_entry_t *e) {
+    static song_rb_entry_t l[SONG_RB_MAX];
+    const int n = song_entries(h, t, l);
+    for (int i = 0; i < n; i++) if (l[i].start == start) { if (e) *e = l[i]; return i; }
+    return -1;
+}
+
+/* song_pos: run (0 off, 1 playing), the song position, off (tracks off the song) */
+typedef struct { int run, off; uint32_t pos; } song_rb_pos_t;
+static song_rb_pos_t song_rb_pos(hx_t *h) {
+    char b[64];
+    song_rb_pos_t p = { 0, 0, 0 };
+    b[0] = 0;
+    hx_get_param(h, "song_pos", b, sizeof b);
+    HX_ASSERT(sscanf(b, "%d %u %d", &p.run, &p.pos, &p.off) == 3, "song_pos did not parse");
+    return p;
+}
+/* song_ms: recorded mute/solo events, full, armed, rev, rec_seq, rec_err */
+typedef struct { int n, full, rec, rec_err; unsigned rev, rec_seq; } song_rb_ms_t;
+static song_rb_ms_t song_rb_ms(hx_t *h) {
+    char b[96];
+    song_rb_ms_t m;
+    memset(&m, 0, sizeof m);
+    b[0] = 0;
+    hx_get_param(h, "song_ms", b, sizeof b);
+    HX_ASSERT(sscanf(b, "%d %d %d %u %u %d", &m.n, &m.full, &m.rec, &m.rev, &m.rec_seq, &m.rec_err) == 6, "song_ms did not parse");
+    return m;
+}
 #endif

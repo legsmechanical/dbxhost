@@ -29,7 +29,6 @@ static void rd(hx_t *h, const char *k, char *buf, int n) {
     if (r < 0) snprintf(buf, (size_t)n, "<%d>", r);
 }
 static void dump(hx_t *h, const char *what) {
-    seq8_instance_t *I = (seq8_instance_t *)h->inst;
     static char b[65536];
     char k[48], line[128];
     out("## %s%s\n", what, "");
@@ -50,9 +49,11 @@ static void dump(hx_t *h, const char *what) {
         if (strcmp(b, "0|")) { snprintf(line, sizeof line, "rg%d ", t); out("%s%s\n", line, b); }
         snprintf(k, sizeof k, "song_rgx_%d", t); rd(h, k, b, sizeof b);
         if (strcmp(b, "0|")) { snprintf(line, sizeof line, "rgx%d ", t); out("%s%s\n", line, b); }
-        for (int i = 0; i < I->song.rg_n[t]; i++) {
-            const int c = CLIP_HID0 + I->song.rg[t][i].row;
-            if (SONG_RG_SLOT(&I->song.rg[t][i]) >= 0) continue;
+        static song_rb_entry_t e[SONG_RB_MAX];
+        const int ne = song_entries(h, t, e);
+        for (int i = 0; i < ne; i++) {
+            const int c = CLIP_HID0 + e[i].row;
+            if (e[i].slot >= 0) continue;
             snprintf(k, sizeof k, "song_src_%d_%d", t, c); rd(h, k, b, sizeof b);
             snprintf(line, sizeof line, "src %d %d ", t, c); out("%s%s\n", line, b);
         }
@@ -150,8 +151,9 @@ int main(void) {
     /* the region clip editor */
     step(h, "song_aud", "0 16");
     {
-        seq8_instance_t *I = (seq8_instance_t *)h->inst;
-        stepf(h, "song_edit", "%d %d", 1, I->song.sr[0].id, 0, 0);
+        song_rb_region_t w;
+        HX_ASSERT(song_region_at(h, 0, &w) >= 0, "a region at step 0");
+        stepf(h, "song_edit", "%d %d", 1, w.id, 0, 0);
     }
     step(h, "song_edit", "1 0");
     step(h, "song_aud", "-1");

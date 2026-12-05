@@ -21,8 +21,7 @@ static void write_ramp(const char *path, double secs) {
 }
 static void wait_load(hx_t *h) {
     seq8_instance_t *I = (seq8_instance_t *)h->inst;
-    for (int k = 0; k < 8000 && (I->song.ur.busy || I->song.job_head != I->song.job_tail
-                                 || au_slot(I, 4, I->tracks[4].active_clip)->state == 1); k++) {
+    for (int k = 0; k < 8000 && (song_jobs_busy(I) || au_slot(I, 4, I->tracks[4].active_clip)->state == 1); k++) {
         hx_render(h, 1);
         usleep(200);
     }
@@ -52,7 +51,8 @@ int main(void) {
     hx_t *h = hx_create(NULL);
     HX_NO_LEAD(h);
     seq8_instance_t *I = (seq8_instance_t *)h->inst;
-    song_t *s = &I->song;
+    song_rb_region_t sr[SONG_RB_MAX];
+    song_rb_entry_t rg[SONG_RB_MAX];
     snprintf(I->state_path, sizeof I->state_path, "%s/proj/dAVEBOx/seq8sa-state.json", root);
     hx_set_param(h, "t4_convert_to_audio", "");
     snprintf(pth, sizeof pth, "0|%s/src/ramp.wav", root);
@@ -67,7 +67,7 @@ int main(void) {
         hx_set_param(h, "song_link", "0 4 0"); hx_set_param(h, "song_len", "0 64"); hx_set_param(h, "song_link_done", "");
         wait_load(h);
         if (uq) { hx_set_param(h, "song_unique", "0"); wait_load(h); }
-        HX_ASSERT(s->sr_n == 1 && s->sr[0].tracks == (1u << 4) && (!uq || (s->sr[0].flags & SONG_SR_UNIQUE)), "set up: track 4 in the region");
+        HX_ASSERT(song_regions(h, sr) == 1 && sr[0].tracks == (1u << 4) && (!uq || (sr[0].flags & SONG_SR_UNIQUE)), "set up: track 4 in the region");
         hx_stub_feed_reset();
         song_play_from(h, 0);
         const int before = peak(h, 200);
@@ -77,9 +77,11 @@ int main(void) {
         hx_set_param(h, "transport", "stop");
         (void)peak(h, 64);
         hx_set_param(h, "song_undo_drop", "");          /* (an undo step keeps the rows it names) */
+        const int nsr = song_regions(h, sr), nrg = song_entries(h, 4, rg);
+        const uint64_t rows = song_hid_mask(&I->song);   /* internal: the hidden rows in use, undo steps' included — no read-back */
         snprintf(m, sizeof m, "%s: playing %d before, %d after the take-out (want 0), regions %d, rows %llx", uq ? "unique" : "linked",
-                 before, after, s->sr_n, (unsigned long long)song_hid_mask(s));
-        HX_ASSERT(before > 1000 && after == 0 && s->sr_n == 0 && s->rg_n[4] == 0 && song_hid_mask(s) == 0, m);
+                 before, after, nsr, (unsigned long long)rows);
+        HX_ASSERT(before > 1000 && after == 0 && nsr == 0 && nrg == 0 && rows == 0, m);
     }
     hx_destroy(h);
     printf("PASS: an Audio track taken out of a linked or unique region while playing: silent, region and row gone\n");
