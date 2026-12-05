@@ -104,8 +104,8 @@ static clip_t *fl_udst(seq8_instance_t *inst, int row) {
 static uint32_t fl_sig(const seq8_instance_t *inst, int t) {
     const song_t *s = &inst->song;
     const seq8_track_t *tr = &inst->tracks[t];
-    uint32_t h = 2166136261u;
-#define FLH(v) do { h ^= (uint32_t)(v); h *= 16777619u; } while (0)
+    uint32_t h = SONG_FNV_SEED;
+#define FLH(v) (h = song_fnv1a(h, (uint32_t)(v)))
     FLH(s->rg_n[t]);
     /* the regions walked: the Combine's range (any edit to the track moves
      * rg_n or what these indices hold, and starts it again) */

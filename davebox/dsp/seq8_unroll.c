@@ -710,13 +710,13 @@ static int ur_at_tail(song_unroll_t *u, at_auto_t *da, int al) {
  * lane already written changes it (as ur_src_same notices one to the lane
  * being written). */
 static uint32_t ur_drum_sig(const drum_clip_t *dc) {
-    uint32_t h = 2166136261u;
+    uint32_t h = SONG_FNV_SEED;
     for (int l = 0; l < DRUM_LANES; l++) {
         if (!dc || !dl_owned(dc, l)) continue;
         const clip_t *c = &dc->lane_p[l]->clip;
         const uint32_t v[6] = { (uint32_t)l, c->note_count, c->length, c->loop_start, c->ticks_per_step,
                                 (uint32_t)c->playback_dir << 8 | c->playback_audio_reverse };
-        for (int i = 0; i < 6; i++) { h ^= v[i]; h *= 16777619u; }
+        for (int i = 0; i < 6; i++) h = song_fnv1a(h, v[i]);
     }
     return h;
 }

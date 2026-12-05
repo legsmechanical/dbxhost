@@ -454,6 +454,12 @@ static inline uint64_t song_rg_rows(const song_t *s, int t) {
     return m;
 }
 
+/* THE word-wise hash of the song's signatures (a Combine's, a Flatten's, a
+ * drum clip's lanes): FNV-1a taking a whole 32-bit word at a time, from
+ * SONG_FNV_SEED. (Not the undo table's hash: that one goes byte by byte.) */
+#define SONG_FNV_SEED 2166136261u
+static inline uint32_t song_fnv1a(uint32_t h, uint32_t v) { return (h ^ v) * 16777619u; }
+
 /* The hidden rows any track's regions use, one bit per row. */
 static inline uint64_t song_hid_mask(const song_t *s) {
     uint64_t m = 0;

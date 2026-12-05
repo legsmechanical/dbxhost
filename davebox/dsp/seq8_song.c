@@ -3685,7 +3685,7 @@ static void song_uq_assign(seq8_instance_t *inst, int k, uint8_t mask, const int
 /* A clip as the bake reads it, folded into h: its notes, steps, play
  * effects, Program, its drum lanes, its cc lanes' and pressure's points (an
  * Audio clip: its settings). Never what playback moves (its pass counters). */
-#define CBH(v) do { h ^= (uint32_t)(v); h *= 16777619u; } while (0)
+#define CBH(v) (h = song_fnv1a(h, (uint32_t)(v)))
 static uint32_t song_clip_sig1(const clip_t *c, uint32_t h) {
     CBH(c->length); CBH(c->loop_start); CBH(c->ticks_per_step);
     CBH((uint32_t)c->playback_dir << 8 | c->playback_audio_reverse); CBH(c->note_count);
@@ -3833,7 +3833,7 @@ static uint32_t song_clip_sig(const seq8_instance_t *inst, int t, int sc, uint32
  * them. 0 when anything crosses an edge (the range is not regions). */
 static uint32_t song_comb_sig(const seq8_instance_t *inst, uint32_t a, uint32_t b) {
     const song_t *s = &inst->song;
-    uint32_t h = 2166136261u;
+    uint32_t h = SONG_FNV_SEED;
     int any = 0;
     for (int k = 0; k < s->sr_n; k++) {
         const song_sr_t *w = &s->sr[k];
