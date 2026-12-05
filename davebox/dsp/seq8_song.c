@@ -144,6 +144,29 @@ static int song_parse_num(const char **pp) {
     return n && n <= 9 ? v : -1;
 }
 
+/* THE parse loop of a saved song's fields: n numbers joined by ':' into v.
+ * 1 when all n were read (the pointer past the last); 0 at the first
+ * missing number or separator (the pointer somewhere in the field: the
+ * caller stops reading). */
+static int song_parse_fields(const char **pp, int *v, int n) {
+    const char *p = *pp;
+    int k;
+    for (k = 0; k < n; k++) {
+        v[k] = song_parse_num(&p);
+        if (v[k] < 0) break;
+        if (k < n - 1 && *p++ != ':') { k = -1; break; }
+    }
+    *pp = p;
+    return k == n;
+}
+/* One more number after `sep`: -1 when the separator is not there (nothing
+ * read), or the number is not (song_parse_num). */
+static int song_parse_next(const char **pp, char sep) {
+    if (**pp != sep) return -1;
+    (*pp)++;
+    return song_parse_num(pp);
+}
+
 /* "a b c …" → up to n numbers; -1 for each missing one. Returns how many.
  * "-1" alone is -1 (every track); any other minus ("-12"), or a number too
  * long to read, makes the whole value malformed: every field -2, which no
@@ -2481,8 +2504,8 @@ static void song_pa_parse(seq8_instance_t *inst, const char *buf) {
         p++;
         target = pa_target_id(inst, name);
         while (*p && *p != '~' && *p != '"') {
-            int tick = song_parse_num(&p), val = -1;
-            if (*p == ':') { p++; val = song_parse_num(&p); }
+            int tick = song_parse_num(&p);
+            const int val = song_parse_next(&p, ':');
             if (*p == ';') p++;
             if (target >= 0 && tick >= 0 && val >= 0) song_pa_put(inst, target, (uint32_t)tick, (uint16_t)val);
             else if (tick < 0) break;
@@ -5050,13 +5073,8 @@ static void song_parse(seq8_instance_t *inst, const char *buf) {
         while (*p && *p != '"' && s->sr_n < SONG_SR_MAX) {
             /* id:start:len:flags, then :color (a song saved before colors
              * has none: the default) */
-            int v[5] = {0, 0, 0, 0, 0}, k;
-            for (k = 0; k < 4; k++) {
-                v[k] = song_parse_num(&p);
-                if (v[k] < 0) break;
-                if (k < 3 && *p++ != ':') { k = -1; break; }
-            }
-            if (k != 4) break;
+            int v[5] = {0, 0, 0, 0, 0};
+            if (!song_parse_fields(&p, v, 4)) break;
             if (*p == ':') {
                 p++;
                 v[4] = song_parse_num(&p);
@@ -5080,23 +5098,12 @@ static void song_parse(seq8_instance_t *inst, const char *buf) {
     if (json_str_value(buf, "sgr", &p)) {
         uint64_t seen[SONG_TRACKS] = {0};
         while (*p && *p != '"') {
-            int v[8], k = 0;
-            for (k = 0; k < 8; k++) {
-                v[k] = song_parse_num(&p);
-                if (v[k] < 0) break;
-                if (k < 7 && *p++ != ':') { k = -1; break; }
-            }
-            if (k != 8) break;
+            int v[8];
+            if (!song_parse_fields(&p, v, 8)) break;
             int ce[8] = { 0, 0, 0, 0, 0, 0, 0, 0 };  /* a combined copy's edges, when written */
             if (*p == ':') {
-                int q;
                 p++;
-                for (q = 0; q < 8; q++) {
-                    ce[q] = song_parse_num(&p);
-                    if (ce[q] < 0) break;
-                    if (q < 7 && *p++ != ':') { q = -1; break; }
-                }
-                if (q != 8) break;
+                if (!song_parse_fields(&p, ce, 8)) break;
             }
             const int bk = (ce[7] & 0x80) != 0;      /* a combined copy baked: cat's top bit (a build before it keeps the region, not its edges) */
             ce[7] &= 0x7F;
@@ -5166,9 +5173,9 @@ static void song_parse(seq8_instance_t *inst, const char *buf) {
         song_sr_reconcile(inst, 1);
     }
     if (json_str_value(buf, "sgl", &p)) {
-        int on = song_parse_num(&p), a = -1, b = -1;
-        if (*p == ':') { p++; a = song_parse_num(&p); }
-        if (*p == ':') { p++; b = song_parse_num(&p); }
+        const int on = song_parse_num(&p);
+        const int a = song_parse_next(&p, ':');
+        const int b = song_parse_next(&p, ':');
         if (on >= 0 && a >= 0 && b > a && (uint32_t)b <= SONG_MAX_STEPS) {   /* (bounded as the song_loop verb) */
             s->loop_set = 1;
             s->loop_on = on ? 1 : 0;
@@ -5177,16 +5184,16 @@ static void song_parse(seq8_instance_t *inst, const char *buf) {
         }
     }
     if (json_str_value(buf, "sgm", &p)) {
-        int bm = song_parse_num(&p), bs = -1;
+        const int bm = song_parse_num(&p);
+        const int bs = song_parse_next(&p, '.');
         uint32_t prev = 0;
-        if (*p == '.') { p++; bs = song_parse_num(&p); }
         if (bm >= 0 && bm <= 255 && bs >= 0 && bs <= 255 && *p == '|') {
             p++;
             s->ms_base_mute = (uint8_t)bm;
             s->ms_base_solo = (uint8_t)bs;
             while (*p && *p != '"' && s->ms_n < SONG_MS_MAX) {
-                int step = song_parse_num(&p), bits = -1;
-                if (*p == ':') { p++; bits = song_parse_num(&p); }
+                const int step = song_parse_num(&p);
+                const int bits = song_parse_next(&p, ':');
                 if (step < 0 || bits < 0 || bits >= NUM_TRACKS << 2) break;
                 if ((uint32_t)step < prev) break;      /* the store relies on the order */
                 prev = (uint32_t)step;
