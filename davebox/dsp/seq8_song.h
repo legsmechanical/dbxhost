@@ -334,8 +334,10 @@ typedef struct {
                                                    * seq8_song.c): unmoved, the tables are unchanged */
     /* derived, kept by the store (never written anywhere else): each region
      * id's index in sr + 1 (0: no region), what an entry reads its span
-     * through */
+     * through; and each track's first entry with each id, its index + 1
+     * (0: none), what the region playing is found by */
     uint8_t        sri[256];
+    uint8_t        rgx[SONG_TRACKS][256];
     /* the store's, inside one edit only: entries whose span is held apart
      * from their region's (bit i of dt_m[t], the span in dt[t][i]) while an
      * edit has moved one and not yet the other. Every reconcile (song_changed)
@@ -369,7 +371,8 @@ typedef struct {
                                                    * later step) */
     uint32_t       last_gt;                       /* global_tick at the last song_tick: the clock
                                                    * going back re-places every track */
-    uint8_t        cur[SONG_TRACKS];              /* region index playing, SONG_RG_NONE */
+    uint8_t        cur_id[SONG_TRACKS];           /* the region playing, by its id (0 none): its entry's
+                                                   * index looked up when needed (song_cur) */
     uint8_t        cur_row[SONG_TRACKS];          /* ...its row (a copy) or slot + 1 (cur_lnk, a link) */
     uint8_t        cur_lnk[SONG_TRACKS];          /*    and start: an edit elsewhere keeps it */
     uint32_t       cur_start[SONG_TRACKS];        /*    playing without a relaunch (song_recur) */

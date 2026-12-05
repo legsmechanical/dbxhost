@@ -192,7 +192,7 @@ int main(void) {
     hx_set_param(h, "song_aud", "16 32");
     hx_set_param(h, "record_count_in", "1");
     { int g = 0; while (I->count_in_ticks > 0 && g++ < 40000) hx_render(h, 1); }
-    HX_ASSERT(song_rb_pos(h).run == 1 && !I->song.enter && I->song.cur[1] != SONG_RG_NONE,   /* internal: no read-back says the entry is done and track 1 placed */
+    HX_ASSERT(song_rb_pos(h).run == 1 && !I->song.enter && song_cur(&I->song, 1) != SONG_RG_NONE,   /* internal: no read-back says the entry is done and track 1 placed */
               "the region was not placed at the count-in's end");
     hx_set_param(h, "t1_recording", "0");
     hx_set_param(h, "transport", "stop");

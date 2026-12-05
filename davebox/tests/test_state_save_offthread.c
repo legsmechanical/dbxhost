@@ -150,7 +150,7 @@ static void own_all_rows(seq8_instance_t *inst) {
         inst->song.sr[i] = (song_sr_t){ .start = (uint32_t)i * 16u, .len = 16, .id = (uint8_t)(i + 1), .flags = SONG_SR_UNIQUE,
                                         .tracks = (uint8_t)((1u << NUM_TRACKS) - 1u) };
     inst->song.sr_n = SONG_ROWS;   /* internal: fixture — their song-wide regions */
-    song_sri_build(&inst->song);   /* internal: fixture — the store's region index, as the store keeps it */
+    song_store_index(&inst->song);   /* internal: fixture — the store's region index, as the store keeps it */
     for (int i = 0; i < SONG_ROWS; i++) hid_row_ensure(inst, i);   /* as a placement does */
 }
 
@@ -208,7 +208,7 @@ int main(void) {
         inst->song.sr[0] = (song_sr_t){ .start = 0, .len = 32, .id = 1, .flags = SONG_SR_UNIQUE, .tracks = 1u << 1 };   /* internal: fixture — their song-wide regions */
         inst->song.sr[1] = (song_sr_t){ .start = 32, .len = 64, .id = 2, .flags = SONG_SR_UNIQUE, .tracks = 1u << 1 };   /* internal: fixture — their song-wide regions */
         inst->song.sr_n = 2;   /* internal: fixture — their song-wide regions */
-        song_sri_build(&inst->song);   /* internal: fixture — the store's region index, as the store keeps it */
+        song_store_index(&inst->song);   /* internal: fixture — the store's region index, as the store keeps it */
         inst->state_dirty = 1;
         n = fetch(h);
         r = ref_serialize(inst);

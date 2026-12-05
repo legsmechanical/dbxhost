@@ -24,7 +24,7 @@ static void s8_own_rows(hx_t *h, int n) {
             inst->song.rg_n[t] = (uint8_t)(i + 1);
             hid_row_ensure(inst, i);
         }
-    song_sri_build(&inst->song);                 /* (the store's region index, as the store keeps it) */
+    song_store_index(&inst->song);                 /* (the store's region index, as the store keeps it) */
 }
 static void s8_note(hx_t *h, int t, int c, int step, int pitch) {
     char k[48], v[16];

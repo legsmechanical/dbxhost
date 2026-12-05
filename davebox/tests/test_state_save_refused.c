@@ -68,7 +68,7 @@ static void fill_notes(hx_t *h, int nclips, uint32_t tick_base) {
             inst->song.sr[i] = (song_sr_t){ .start = (uint32_t)i * 16u, .len = 16, .id = (uint8_t)(i + 1), .flags = SONG_SR_UNIQUE,
                                             .tracks = (uint8_t)((1u << NUM_TRACKS) - 1u) };
         inst->song.sr_n = SONG_ROWS;   /* internal: fixture — their song-wide regions */
-        song_sri_build(&inst->song);   /* internal: fixture — the store's region index, as the store keeps it */
+        song_store_index(&inst->song);   /* internal: fixture — the store's region index, as the store keeps it */
         for (int i = 0; i < SONG_ROWS; i++) hid_row_ensure(inst, i);   /* as a placement does */
     }
     for (int t = 0; t < NUM_TRACKS && k < nclips; t++)

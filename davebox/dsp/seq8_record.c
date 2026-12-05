@@ -338,7 +338,7 @@ static void rec_begin(seq8_instance_t *inst) {
 
     rec.placed = 0; rec.past = 0;
     /* the song's own state for the track, as a play has it (kept, put back) */
-    rec.sg_cur = SONG_RG_NONE; rec.sg_row = SONG_RG_NONE; rec.sg_lnk = 0; rec.sg_start = 0;
+    rec.sg_cur = 0; rec.sg_row = SONG_RG_NONE; rec.sg_lnk = 0; rec.sg_start = 0;
     rec.sg_bits = 0;
     /* the clock as a play from the song's top has it there: the blocks
      * before the one the span's first tick falls in, the accumulator left
@@ -394,7 +394,7 @@ static int rec_idle(const seq8_track_t *tr) {
                           | ((((s)->off >> (t)) & 1u) << 2)))
 static void rec_sg_put(song_t *s, int t, uint8_t cur, uint8_t row, uint8_t lnk, uint32_t start, uint8_t bits) {
     const uint8_t m = (uint8_t)(1u << t);
-    s->cur[t] = cur; s->cur_row[t] = row; s->cur_lnk[t] = lnk; s->cur_start[t] = start;
+    s->cur_id[t] = cur; s->cur_row[t] = row; s->cur_lnk[t] = lnk; s->cur_start[t] = start;
     s->lnk_on = (uint8_t)((s->lnk_on & ~m) | ((bits & 1u) ? m : 0));
     s->replace = (uint8_t)((s->replace & ~m) | ((bits & 2u) ? m : 0));
     s->off = (uint8_t)((s->off & ~m) | ((bits & 4u) ? m : 0));
@@ -471,7 +471,7 @@ static int rec_run(seq8_instance_t *inst, int budget) {
     rec_keep.printing = inst->printing; rec_keep.xpose = inst->xpose_preview_active;
     rec_keep.in_tick = inst->in_tick;
     rec_keep.origin = s->origin;
-    rec_keep.sg_cur = s->cur[t]; rec_keep.sg_row = s->cur_row[t]; rec_keep.sg_lnk = s->cur_lnk[t];
+    rec_keep.sg_cur = s->cur_id[t]; rec_keep.sg_row = s->cur_row[t]; rec_keep.sg_lnk = s->cur_lnk[t];
     rec_keep.sg_start = s->cur_start[t]; rec_keep.sg_bits = REC_SG_BITS(s, t);
     rec_sg_put(s, t, rec.sg_cur, rec.sg_row, rec.sg_lnk, rec.sg_start, rec.sg_bits);
     s->origin = 0;
@@ -566,7 +566,7 @@ static int rec_run(seq8_instance_t *inst, int budget) {
     }
 
     inst->rec_on = 0; inst->rec_tag = 0; inst->rec_pre = 0; inst->rec_off = 0;
-    rec.sg_cur = s->cur[t]; rec.sg_row = s->cur_row[t]; rec.sg_lnk = s->cur_lnk[t];
+    rec.sg_cur = s->cur_id[t]; rec.sg_row = s->cur_row[t]; rec.sg_lnk = s->cur_lnk[t];
     rec.sg_start = s->cur_start[t]; rec.sg_bits = REC_SG_BITS(s, t);
     rec_sg_put(s, t, rec_keep.sg_cur, rec_keep.sg_row, rec_keep.sg_lnk, rec_keep.sg_start, rec_keep.sg_bits);
     s->origin = rec_keep.origin;

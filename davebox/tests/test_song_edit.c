@@ -116,9 +116,9 @@ int main(void) {
     {
         song_play_from(h, 0);
         song_run_to(h, song_now(h) + 10 * TICKS_PER_STEP);
-        HX_ASSERT(s->cur[1] != SONG_RG_NONE, "control: track 1 plays A");   /* internal: which entry a track plays now, no read-back carries it */
+        HX_ASSERT(song_cur(s, 1) != SONG_RG_NONE, "control: track 1 plays A");   /* internal: which entry a track plays now, no read-back carries it */
         len_key(h, 0, 8);
-        HX_ASSERT(s->cur[1] == SONG_RG_NONE && s->cur[2] == SONG_RG_NONE, "a region cut before the playhead kept playing");   /* internal: which entry a track plays now, no read-back carries it */
+        HX_ASSERT(song_cur(s, 1) == SONG_RG_NONE && song_cur(s, 2) == SONG_RG_NONE, "a region cut before the playhead kept playing");   /* internal: which entry a track plays now, no read-back carries it */
         hx_set_param(h, "song_play", "0");
         hx_set_param(h, "transport", "stop");
         song_flush(h);

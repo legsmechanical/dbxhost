@@ -100,7 +100,7 @@ int main(void) {
         song_run_to(h, ST(31));
         HX_ASSERT(pcs_since(from) == 1, "the same slot carrying on was relaunched (program resent)");
         HX_ASSERT(I->tracks[1].song_origin == origin, "the same slot carrying on was re-anchored");
-        HX_ASSERT(I->song.cur[1] == 1, "the playing region is the second");   /* internal: no read-back of the entry a track plays */
+        HX_ASSERT(song_cur(&I->song, 1) == 1, "the playing region is the second");   /* internal: no read-back of the entry a track plays */
         song_run_to(h, ST(40));
         HX_ASSERT(pcs_since(from) == 2, "another slot was not launched");
         const song_on_t w[] = {{0, 60}, {ST(8), 62}, {ST(16), 60}, {ST(24), 62}, {ST(32), 64}};

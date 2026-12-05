@@ -47,7 +47,7 @@ int main(void) {
     inst->song.rg_n[2] = 1;   /* internal: fixture — a region poked in to own the row, the clip's save is what is tested */
     inst->song.sr[0] = (song_sr_t){ .start = 0, .len = 16 * 64, .id = 1, .flags = SONG_SR_UNIQUE, .tracks = 1u << 2 };   /* internal: fixture — its song-wide region */
     inst->song.sr_n = 1;   /* internal: fixture — its song-wide region */
-    song_sri_build(&inst->song);   /* internal: fixture — the store's region index, as the store keeps it */
+    song_store_index(&inst->song);   /* internal: fixture — the store's region index, as the store keeps it */
     clip_t *rc = &inst->tracks[2].clips[CLIP_HID0 + 1];
     HX_ASSERT(clip_grow(rc, 1024), "the song row's clip grew");
     hx_set_param(h, "t2_c18_length", "1024");
@@ -133,7 +133,7 @@ int main(void) {
             inst->song.sr[k] = (song_sr_t){ .start = (uint32_t)k * 1024u, .len = 1024, .id = (uint8_t)(k + 1), .flags = SONG_SR_UNIQUE };
             inst->song.sr_n = (uint8_t)(k + 1);
         }
-        song_sri_build(&inst->song);   /* internal: fixture — the store's region index, as the store keeps it */
+        song_store_index(&inst->song);   /* internal: fixture — the store's region index, as the store keeps it */
         for (int t = 0; t < NUM_TRACKS; t++) inst->song.rg_n[t] = (uint8_t)((rows - t + NUM_TRACKS - 1) / NUM_TRACKS);   /* internal: fixture — 50 grown regions poked in, the reload's budget is what is tested */
         int grown = 0;
         for (int r = 0; r < rows; r++) {
@@ -181,7 +181,7 @@ int main(void) {
         inst->song.rg_n[2] = 1;   /* internal: fixture — a region poked in to own the row, the clip's save is what is tested */
         inst->song.sr[0] = (song_sr_t){ .start = 0, .len = 64, .id = 1, .flags = SONG_SR_UNIQUE, .tracks = 1u << 2 };   /* internal: fixture — its song-wide region (the entry's span) */
         inst->song.sr_n = 1;   /* internal: fixture — its song-wide region */
-        song_sri_build(&inst->song);   /* internal: fixture — the store's region index, as the store keeps it */
+        song_store_index(&inst->song);   /* internal: fixture — the store's region index, as the store keeps it */
         hx_set_param(h, "t2_c18_step_3_toggle", "60 100");   /* a region on an empty clip is dropped */
         song_save_blob(inst, blob3);
         if (getenv("LS_DUMP")) { const char *g = strstr(blob3, "\"sgr\""); printf("sgr=%.80s\n", g ? g : "(none)"); }
