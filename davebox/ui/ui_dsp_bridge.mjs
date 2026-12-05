@@ -51,7 +51,7 @@ import { Red } from '/data/UserData/schwung/shared/constants.mjs';
 
 import { S, conductorTrackIdx } from './ui_state.mjs';
 import { slotIndex, syncLinkAudioRoutingFromRoutes,
-         invalidateLinkAudioRoutingCache, linkAudioRoutingJustEnabled,
+         invalidateLinkAudioRoutingCache, linkAudioRoutingJustEnabled, setSchwungLinkPublish,
          engineLoadedModule, engineLoadModule, engineSetChainParam, engineSet, engineSaveState } from './ui_engine.mjs';
 import { clipHasContent, _clipIsEmpty, bankIsDoor } from './ui_pure.mjs';
 import { showActionPopup, showActionPopupFor, writeSidecar, uuidToStatePath, uuidToUiStatePath,
@@ -1808,6 +1808,11 @@ export function restoreUiSidecar(applyDefaultsNow) {
         for (let _t = 0; _t < NUM_TRACKS; _t++)
             host_module_set_param('t' + _t + '_drum_lane_page', String(S.drumLanePage[_t]));
         if (typeof us.bm === 'number') S.beatMarkersEnabled = us.bm !== 0;
+        /* Schwung->Link: per project, Off unless THIS sidecar says 1 — a new
+         * project, an older sidecar without the key and a damaged one all land
+         * Off, never on the previous project's value. Pushed to the host now. */
+        S.schwungLink = us.sl === 1;
+        setSchwungLinkPublish(S.schwungLink);
         S.grooveFile = (typeof us.grf === 'string') ? us.grf : '';
         if (us.v >= 2) {
             if (typeof us.pm === 'number') S.perfModsToggled = us.pm & 0xFFFFFF;

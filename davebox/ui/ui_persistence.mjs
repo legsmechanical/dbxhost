@@ -6,7 +6,7 @@ import { S } from './ui_state.mjs';
 import { nowMs } from './ui_clock.mjs';
 import { isSoundBank, NUM_TRACKS, NUM_CLIPS, DRUM_LANES, BANKS, ACTION_POPUP_MS,
          VOL_CARD_MS, DEFAULT_TRACK_OCTAVE } from './ui_constants.mjs';
-import { DAVEBOX_HOST_DIR } from './ui_engine.mjs';
+import { DAVEBOX_HOST_DIR, setSchwungLinkPublish } from './ui_engine.mjs';
 
 /* Basename prefix for every file this module owns. Mirrors the C-side
  * SEQ8_STATE_PREFIX (dsp/seq8.c) and MUST agree with it — the DSP writes the
@@ -413,6 +413,7 @@ export function sidecarObject() {
         pm: S.perfModsToggled, lm: S.perfLatchMode ? 1 : 0,
         rs: S.perfRecalledSlot, us: S.perfSnapshots.slice(8),
         bm: S.beatMarkersEnabled ? 1 : 0,
+        sl: S.schwungLink ? 1 : 0,
         dva: S.drumVelZoneArmed.slice(),
         dleu: S.drumLaneEuclidN.map(function(lane) { return lane.slice(); }),
         to: S.trackOctave.slice(),
@@ -481,6 +482,7 @@ export function sidecarDefaults() {
     return {
         at: 0, ac: z8(), sv: 0, dl: z8(),
         pm: 0, lm: 1, rs: -1,
+        sl: 0,                             /* Schwung->Link: Off in new projects and templates (Josh, 2026-12-05) */
         us: new Array(8).fill(0),          /* user perf slots 8-15 empty (ui_state perfSnapshots) */
         dva: new Array(NUM_TRACKS).fill(false),
         dleu: Array.from({ length: NUM_TRACKS }, () => new Array(DRUM_LANES).fill(0)),
@@ -740,6 +742,8 @@ export function doClearSession() {
     }
     S.sessionView          = false;
     S.beatMarkersEnabled   = true;
+    S.schwungLink          = false;
+    setSchwungLinkPublish(false);
     S.perfModsToggled      = 0;
     S.perfLatchMode        = true;
     S.perfRecalledSlot     = -1;

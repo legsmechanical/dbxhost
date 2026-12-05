@@ -272,6 +272,11 @@ export const S = {
     inpQuant: false,
     midiInChannel: 0,
     beatMarkersEnabled: true,
+    /* Schwung->Link (Project Settings): publish this project's audio to Live
+     * as Schwung-N / Schwung-Master Link Audio channels. Per project, Off by
+     * default; pushed to the host's master_fx:link_audio_publish on every
+     * restore and every change (setSchwungLinkPublish). */
+    schwungLink: false,
     launchQuant: 0,
     scaleAware: 1,
     ledInitQueue: [],

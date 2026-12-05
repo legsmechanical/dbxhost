@@ -22,6 +22,7 @@ import {
 import { SCALE_NAMES } from './ui_constants.mjs';
 
 import { S } from './ui_state.mjs';
+import { setSchwungLinkPublish } from './ui_engine.mjs';
 import { keyRootName } from './ui_chord.mjs';
 import { openDaveBox, daveWindowOn, setDaveWindowOn } from './ui_daves.mjs';
 import { bluetoothPresent, bluetoothOn, setBluetoothOn } from './ui_bluetooth.mjs';
@@ -251,6 +252,26 @@ function buildGlobalMenuItems() {
             },
             options: [0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16],
             format: function(v) { return v === 0 ? 'All' : String(v); }
+        }),
+        /* Schwung->Link (Josh, 2026-12-05): send this project's audio to Live
+         * as Link Audio channels (Schwung-1..8, Schwung-Master). PER PROJECT,
+         * Off by default; it used to be a device-wide Host Settings row. Off
+         * costs nothing: no publisher copies, and no sidecar unless a track is
+         * routed to Move. Needs Link enabled in Move's own settings. */
+        createToggle('Schwung->Link', {
+            get: function() { return S.schwungLink; },
+            set: function(v) {
+                S.schwungLink = !!v;
+                setSchwungLinkPublish(S.schwungLink);
+                if (S.schwungLink) {
+                    let sysLinkOn = false;
+                    try { sysLinkOn = shadow_get_param(0, 'master_fx:system_link_enabled') === '1'; } catch (e) { /* keep default */ }
+                    if (!sysLinkOn)
+                        showActionPopup('SCHWUNG->LINK', 'requires Link', 'enabled in Move', 'System Settings');
+                }
+                forceRedraw();
+            },
+            onLabel: 'On', offLabel: 'Off'
         }),
         createDivider(),
         /* THE INPUT (Josh, 2026-11-12): one set for the device, here so it can
