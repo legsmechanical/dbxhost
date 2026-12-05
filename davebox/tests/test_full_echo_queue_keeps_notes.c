@@ -49,7 +49,7 @@ static int run(int drum, int reps, int dtime, int swing, int *filled) {
         hx_set_param(h, "groove_kind", "1");
         snprintf(v, sizeof v, "%d", swing); hx_set_param(h, "groove_amt", v);
     }
-    song_put_live(h, drum ? 2 : 1, 0, 0, 128, 1);
+    HX_ASSERT(sv_link_len(h, 0, drum ? 2 : 1, 0, 128) == 0, "the clip linked at 0");
 
     /* play to just before the loop comes round, watching the queue */
     hx_clear_capture(h);

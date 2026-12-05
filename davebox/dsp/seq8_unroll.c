@@ -1,25 +1,16 @@
-/* seq8_unroll.c — Unroll, and print on assignment: a song region's clip
- * written out as it plays. Part of the seq8.c single translation unit
- * (included after seq8_song.c); never compiled on its own. Runs on the SPI
- * thread as a song job, a bounded amount per audio block: no allocation, no
- * file I/O, no logging.
+/* seq8_unroll.c — a unique edit's copy written out as it plays. Part of the
+ * seq8.c single translation unit (included after seq8_song.c); never
+ * compiled on its own. Runs on the SPI thread as a song job, a bounded amount
+ * per audio block: no allocation, no file I/O, no logging.
  *
- * Two jobs share this engine (song_t.ur holds the one at the head of the
- * queue, set up from its job when it gets there):
- *   - Unroll (asked of a looping region): the region written out start to
- *     end, loop off.
- *   - Print (a clip placed in the song, when it needs it — song_needs_print):
- *     a region need not loop, so what a timeline breaks — Iter conditions and
- *     a direction other than Forward, Audio style included — is written out:
- *     one whole pattern (every pass until each Iter cycle and each following
- *     automation lane's period come round together; at most UR_PASSES_MAX
- *     passes, beyond that cut and said), played forward; the region keeps its
- *     loop. A play-once region gets what it plays: its offset to the
- *     content's end. A print follows its region through an edit (it starts
- *     again) and ends when the region is deleted.
- * Both fold the region's offset into what they write (the region keeps only
- * what is not a whole source step), so the written clip's passes count from
- * where the region launched, as playback's do.
+ * Make unique gives each track of a linked region a copy of its own: a
+ * looping clip's copy (SONG_JOB_UQB, song_uq_unrolls) is the span written out
+ * start to end — passes, Iter, direction, the offset, automation lanes — into
+ * the row the edit holds for it (song_t.ur, set up from its job when it gets
+ * to the head of the queue). Combine (seq8_flatten.c) walks each of its
+ * regions with the same engine. The copy starts at the region's offset, so
+ * the written clip's passes count from where the region launched, as
+ * playback's do.
  *
  * What plays (song_place_track → track_launch_at): a region launches its
  * row's clip `off` steps into its content; the playhead is placed by
@@ -57,24 +48,18 @@
  * it is written out the same way, walked from the region's old offset, so its
  * wraps (and a Reset lane's hold) land where they played.
  *
- * Built into a FRESH row while the region keeps playing its old one; the swap
- * (row, offset, loop) is one change on this thread, then the old row is let
- * go. A region changed meanwhile (moved, cut, deleted, loop turned off)
- * abandons an Unroll. */
+ * Built into the row the edit holds, which no region plays yet: the edit's
+ * own swap puts it in (song_uq_swap). A source clip changed meanwhile
+ * abandons the copy, and with it the edit (SONG_JOB_MOVED). */
 
 #define UR_NOTE_BUDGET   8192u   /* note evaluations per block */
 #define UR_SEG_BUDGET    2048u   /* lane steps per block */
-#define UR_PASSES_MAX    64u     /* a print's pattern: at most this many playback cycles (beyond: cut, and said) */
-
-static uint32_t ur_gcd(uint32_t a, uint32_t b) { while (b) { const uint32_t r = a % b; a = b; b = r; } return a; }
-static uint32_t ur_lcm(uint32_t a, uint32_t b) { return a / ur_gcd(a, b) * b; }
 
 /* A unique edit's copy is written to exactly the span asked (from the source
  * offset off, len steps), so that the copy, looping, repeats just that: its
  * step is the largest that divides the source's step, the offset and the
  * span — the source's own whenever it can be (then step settings mean what
- * they did), else a finer one with quantize written into the positions (as
- * a play-once print's lane). */
+ * they did), else a finer one with quantize written into the positions. */
 static uint32_t ur_uq_tps(const song_unroll_t *u, uint32_t tps) {
     const uint32_t E = u->off * (uint32_t)TICKS_PER_STEP, R0 = u->len * (uint32_t)TICKS_PER_STEP;
     for (int i = 5; i >= 0; i--)
@@ -152,65 +137,21 @@ static int ur_iter_pass(const clip_t *cl, uint16_t sidx, int64_t p) {
     return ((p % len) + len) % len == idx - 1;   /* (a pass before the launch counts back: negative) */
 }
 
-enum { UR_UNROLL = 0, UR_PRINT = 1 };
-
-/* The region this job was asked for, still as it was: its index, or -1. */
-static int ur_region(const song_t *s, const song_unroll_t *u) {
-    for (int i = 0; i < s->rg_n[u->t]; i++) {
-        const song_rg_t *r = &s->rg[u->t][i];
-        if (!SONG_RG_LINKED(r) && r->start == u->start && r->row == u->src_row && r->len == u->len && r->off == u->off && r->loop == u->rloop) return i;
-    }
-    return -1;
-}
-
-/* The region playing the row, however it has changed since: its index, or -1
- * (a print follows its region: each region has a row of its own). */
-static int ur_region_row(const song_t *s, const song_unroll_t *u) {
-    for (int i = 0; i < s->rg_n[u->t]; i++)
-        if (!SONG_RG_LINKED(&s->rg[u->t][i]) && s->rg[u->t][i].row == u->src_row) return i;   /* (a link has no row) */
-    return -1;
-}
-
 /* The source clip still as it was measured (a change mid-Unroll abandons it). */
 static int ur_src_same(const song_unroll_t *u, const clip_t *src) {
     return src->length == u->src_len && src->loop_start == u->src_ls && src->ticks_per_step == u->src_tps
         && src->playback_dir == u->dir && src->playback_audio_reverse == u->aud && src->note_count == u->src_nc;
 }
 
-/* A print lets go of the hold on its region's row (kept if a copy out of the
- * row still needs it: song_rel_after). */
-static void ur_unhold_src(song_t *s, const song_unroll_t *u) {
-    if (u->mode == UR_PRINT && !((s->rel_after[u->t] >> u->src_row) & 1u)) s->hold[u->t] &= ~(1ull << u->src_row);
-}
-
 static int song_au_origin(seq8_instance_t *inst, int t, int src, int c, uint32_t off, uint32_t len, uint32_t foff);
 static void ur_abandon(seq8_instance_t *inst, int err) {
     song_t *s = &inst->song;
     song_unroll_t *u = &s->ur;
-    ur_unhold_src(s, u);
-    if (u->dst_set) {
-        /* (a unique edit's row stays held: its swap lets every row go) */
-        if (!u->uq) s->hold[u->t] &= ~(1ull << u->dst_row);
-        song_row_release(inst, u->t, u->dst_row);
-    }
-    if (u->uq && !s->uq.err)                     /* the edit fails whole; a source that changed under it: MOVED */
+    if (u->dst_set) song_row_release(inst, u->t, u->dst_row);   /* (the edit's row stays held: its swap lets every row go) */
+    if (!s->uq.err)                     /* the edit fails whole; a source that changed under it: MOVED */
         s->uq.err = (uint8_t)(err == SONG_JOB_EMPTY ? SONG_JOB_MOVED : err);
     s->job_err = (uint8_t)err;
     memset(u, 0, sizeof *u);
-}
-
-/* A print whose region or row changed under it (an edit, a move, a new
- * offset): begun again from the region as it is now. */
-static void ur_restart(seq8_instance_t *inst) {
-    song_t *s = &inst->song;
-    song_unroll_t *u = &s->ur;
-    const uint8_t t = u->t, row = u->src_row;
-    if (u->dst_set) {
-        s->hold[t] &= ~(1ull << u->dst_row);
-        song_row_release(inst, t, u->dst_row);
-    }
-    memset(u, 0, sizeof *u);
-    u->busy = 1; u->mode = UR_PRINT; u->t = t; u->src_row = row; u->sc = (uint8_t)(CLIP_HID0 + row); u->phase = UR_SETUP;
 }
 
 /* ---- notes -------------------------------------------------------------- */
@@ -306,7 +247,7 @@ static void ur_rx_plan(uint32_t T, uint32_t t, uint32_t r, uint32_t *m, uint32_t
  * own length so). */
 static void ur_len(song_unroll_t *u, uint8_t mode) {
     u->lenm = mode; u->lenb = 0;
-    if (!u->uq || !mode || mode > 8 || u->tps_out == u->tps) return;   /* (a print keeps its own way) */
+    if (!u->uq || !mode || mode > 8 || u->tps_out == u->tps) return;
     u->lenm = 0;
     u->lenb = (uint16_t)(((uint32_t)LEN_TICK_NUM[mode] * u->tps + LEN_TICK_DEN[mode] / 2u) / LEN_TICK_DEN[mode]);
 }
@@ -393,9 +334,6 @@ static int ur_notes(song_unroll_t *u, const clip_t *src, clip_t *dst) {
                     }
                     if (!dst) {
                         u->notes += u->wi ? (uint32_t)fl_wi_note(u, src, NULL, (uint32_t)((int64_t)u->xo + out), n, sidx) : 1u;
-                        /* Flatten, the ratchet live: a hit past the region's end, where playback stopped */
-                        if (u->flc && src->step_ratchet[sidx] >= 2
-                            && out + (int64_t)(src->step_ratchet[sidx] - 1) * (u->tps / src->step_ratchet[sidx]) >= (int64_t)u->R) u->rcross = 1;
                         continue;
                     }
                     /* written where the clip's own quantize fires it on `out`
@@ -789,8 +727,7 @@ static int ur_next_dlane(const drum_clip_t *dc, int from) {
     return DRUM_LANES;
 }
 
-/* Lane setup: the current lane's own playback (u->R from the region, or its
- * pattern for a looping print). */
+/* Lane setup: the current lane's own playback (u->R from the region). */
 static void ur_lane_setup(song_unroll_t *u, const drum_lane_t *ln) {
     const clip_t *src = &ln->clip;
     u->tps = src->ticks_per_step ? src->ticks_per_step : TICKS_PER_STEP;
@@ -801,27 +738,15 @@ static void ur_lane_setup(song_unroll_t *u, const drum_lane_t *ln) {
     u->src_len = src->length; u->src_ls = src->loop_start; u->src_tps = src->ticks_per_step;
     u->src_nc = src->note_count;
     ur_map_cycle(u, src);
-    u->R = (u->mode == UR_PRINT && u->rloop) ? u->lP[u->lane] : u->Rr;
+    u->R = u->Rr;
     u->k0 = u->el0 / u->cyc; u->kp = (u->el0 + u->pre) / u->cyc;   /* passes count from the launch's cycle (a drum lane's cycle can be shorter than the offset's step) */
     u->kN = (u->pos0 + u->R - 1) / u->cyc + 1;
     u->k = u->k0;
     u->tps_out = u->tps;
     u->q = (uint8_t)clamp_i(ln->pfx_params.quantize, 0, 100);
     u->qo = (u->aud && u->dir) ? 0 : u->q;
-    if (u->mode == UR_PRINT && !u->rloop && u->R % u->tps) {
-        /* a play-once print ends where the content ended, and a lane whose
-         * step does not divide that end cannot end there: it is written on
-         * the largest step that divides both (12 always does), its quantize
-         * in the positions (on a finer grid a live quantize would snap
-         * differently) */
-        for (int i = 5; i >= 0; i--)
-            if (u->tps % TPS_VALUES[i] == 0 && u->R % TPS_VALUES[i] == 0) { u->tps_out = TPS_VALUES[i]; break; }
-        u->qo = 0;
-    }
-    if (u->uq) {                                 /* exactly its span (ur_uq_tps) */
-        u->tps_out = (uint16_t)ur_uq_tps(u, u->tps);
-        if (u->tps_out != u->tps) u->qo = 0;
-    }
+    u->tps_out = (uint16_t)ur_uq_tps(u, u->tps);  /* exactly its span */
+    if (u->tps_out != u->tps) u->qo = 0;
     ur_len(u, ln->pfx_params.note_length_mode);
     u->len_out = (u->R + u->tps_out - 1u) / u->tps_out;
     if (u->len_out < 1) u->len_out = 1;
@@ -834,69 +759,15 @@ static int ur_drum_setup(seq8_instance_t *inst, song_unroll_t *u) {
     const int sc = u->sc;
     const drum_clip_t *sdc = tr->drum_clips[sc];
     const int first = ur_next_dlane(sdc, 0);
-    if (first >= DRUM_LANES) { ur_abandon(inst, u->mode == UR_PRINT ? SONG_JOB_OK : SONG_JOB_EMPTY); return 1; }
-    /* the offset on the largest lane step: every lane's steps divide it
-     * (12 .. 384 each divide the next), so all start on whole steps */
-    u->tpsx = TICKS_PER_STEP;
-    for (int l = first; l < DRUM_LANES; l = ur_next_dlane(sdc, l + 1)) {
-        const uint32_t t = dl_r(sdc, l)->clip.ticks_per_step;
-        if (t > u->tpsx) u->tpsx = t;
-    }
-    u->el0 = u->off * (uint32_t)TICKS_PER_STEP;
-    u->pre = u->el0 % u->tpsx;
-    u->el0 -= u->pre;
-    u->pos0 = u->el0;
-    u->offn = u->pre / (uint32_t)TICKS_PER_STEP;
-    if (u->uq) { u->el0 = u->pos0 = u->off * (uint32_t)TICKS_PER_STEP; u->pre = 0; u->offn = 0; }   /* from the offset itself */
+    if (first >= DRUM_LANES) { ur_abandon(inst, SONG_JOB_EMPTY); return 1; }
+    /* a unique edit's copy starts at the offset itself */
+    u->el0 = u->pos0 = u->off * (uint32_t)TICKS_PER_STEP; u->pre = 0; u->offn = 0;
     {
         uint32_t tps;
         pa_drum_window(tr, sc, &u->dws, &u->dwl, &tps);
         if (!u->dwl) u->dwl = (uint32_t)SEQ_STEPS_DEFAULT * TICKS_PER_STEP;
     }
-    if (u->mode == UR_UNROLL) {
-        u->Rr = u->len * (uint32_t)TICKS_PER_STEP + u->pre;
-    } else if (!u->rloop) {
-        /* plays once, to the content's end — which the longest lane sets,
-         * lanes with no notes of their own (16 steps) included: so the
-         * region keeps its offset and each lane is written from the
-         * content's start (its passes still counted from the offset), and
-         * the end, the drum window and what reads it stay as they were */
-        const uint32_t content = song_content_ticks(tr, sc);
-        u->el0 = u->off * (uint32_t)TICKS_PER_STEP;
-        if (u->el0 >= content) { ur_abandon(inst, SONG_JOB_OK); return 1; }
-        u->pre = 0; u->pos0 = 0; u->offn = u->off;
-        u->Rr = content;
-    } else {
-        /* each lane: every pass until its Iter cycles come round (its own
-         * polymeter kept: lanes repeat on their own) */
-        uint32_t most = 0; int ml = first;
-        for (int l = first; l < DRUM_LANES; l = ur_next_dlane(sdc, l + 1)) {
-            const clip_t *c = &dl_r(sdc, l)->clip;
-            const uint32_t tps = c->ticks_per_step ? c->ticks_per_step : TICKS_PER_STEP;
-            const uint32_t cyc = (uint32_t)playback_cycle_steps(c->playback_dir, c->playback_audio_reverse, c->length ? c->length : 1) * tps;
-            uint32_t per = 1;
-            for (uint16_t ni = 0; ni < c->note_count && per <= UR_PASSES_MAX; ni++) {
-                if (!c->notes[ni].active) continue;
-                const uint8_t it = c->step_iter[note_step(c->notes[ni].tick, c->cap, (uint16_t)tps)];
-                const uint32_t ln = (it >> 4) & 0xF;
-                if (it && ln >= 2 && (it & 0xF) >= 1) per = ur_lcm(per, ln);
-            }
-            if (per > UR_PASSES_MAX) { per = UR_PASSES_MAX; u->cut = 1; }
-            while (per > 1 && (uint64_t)per * cyc > (uint64_t)CLIP_CAP_MAX * tps) { per--; u->cut = 1; }
-            u->lP[l] = per * cyc;
-            if (u->lP[l] > most) { most = u->lP[l]; ml = l; }
-        }
-        /* recorded pressure reads the drum window, which is the longest lane:
-         * that lane's pattern is made a whole number of the old window, so
-         * the pressure written over the old window comes round with it */
-        if (at_auto_has_data(at_r(tr, sc)) && most % u->dwl) {
-            const uint32_t k = u->dwl / ur_gcd(most, u->dwl);
-            const clip_t *c = &dl_r(sdc, ml)->clip;
-            const uint32_t tps = c->ticks_per_step ? c->ticks_per_step : TICKS_PER_STEP;
-            if ((uint64_t)most * k <= (uint64_t)CLIP_CAP_MAX * tps) u->lP[ml] = most * k;
-            else u->cut = 1;
-        }
-    }
+    u->Rr = u->len * (uint32_t)TICKS_PER_STEP + u->pre;
     u->lane = (uint8_t)first;
     u->dsig = ur_drum_sig(sdc);
     return 0;
@@ -904,49 +775,34 @@ static int ur_drum_setup(seq8_instance_t *inst, song_unroll_t *u) {
 
 /* ---- the job ------------------------------------------------------------ */
 
-/* The job at the head of the queue, an Unroll or a print. 1 = finished (done
- * or abandoned), 0 = more next block. */
+/* The job at the head of the queue: a unique edit's copy written out
+ * (SONG_JOB_UQB). 1 = finished (done or abandoned), 0 = more next block. */
 static int song_unroll_run(seq8_instance_t *inst, const song_job_t *j) {
     song_t *s = &inst->song;
     song_unroll_t *u = &s->ur;
     if (!u->busy) {                               /* its turn: set up from the job */
         memset(u, 0, sizeof *u);
         u->busy = 1;
-        u->mode = j->kind == SONG_JOB_PRINT ? UR_PRINT : UR_UNROLL;
         u->t = j->t; u->sc = j->src;
         u->src_row = j->src >= CLIP_HID0 ? (uint8_t)(j->src - CLIP_HID0) : SONG_RG_NONE;
         u->start = j->start; u->len = j->len; u->off = j->off; u->rloop = 1;
-        /* a unique edit's copy: any source (a Session slot too), into the row
-         * the edit holds for it; it asks nothing of the regions */
-        if (j->kind == SONG_JOB_UQB) { u->uq = 1; u->urow = j->row; u->urole = j->role; u->foff = j->foff; }
-        /* a print follows its region by row: the row is held while it works,
-         * so a row let go (its region deleted) is not given to another region
-         * under it */
-        if (u->mode == UR_PRINT) s->hold[u->t] |= 1ull << u->src_row;
+        /* any source (a Session slot too), into the row the edit holds for
+         * it; it asks nothing of the regions */
+        u->uq = 1; u->urow = j->row; u->urole = j->role; u->foff = j->foff;
     }
     seq8_track_t *tr = &inst->tracks[u->t];
     const int sc = u->sc;
     ur_inst = inst;
     if (u->drum && !tr->drum_clips[sc]) { ur_abandon(inst, SONG_JOB_EMPTY); return 1; }
     const clip_t *src = u->drum ? &dl_r(tr->drum_clips[sc], u->lane)->clip : &tr->clips[sc];
-    if (u->phase != UR_SETUP && ((u->phase != UR_LSETUP && ((!u->uq && ur_region(s, u) < 0) || !ur_src_same(u, src)))
+    if (u->phase != UR_SETUP && ((u->phase != UR_LSETUP && !ur_src_same(u, src))
                                  || (u->drum && ur_drum_sig(tr->drum_clips[sc]) != u->dsig))) {
-        /* a print follows its region and its row through an edit; an Unroll
-         * was asked of the region as it was */
-        if (u->mode == UR_PRINT && ur_region_row(s, u) >= 0) { ur_restart(inst); return 0; }
-        ur_abandon(inst, u->mode == UR_PRINT ? SONG_JOB_OK : SONG_JOB_EMPTY);
+        ur_abandon(inst, SONG_JOB_EMPTY);       /* its source changed under it */
         return 1;
     }
 
     switch (u->phase) {
     case UR_SETUP: {
-        if (u->mode == UR_PRINT) {
-            /* the region as it is now (a print restarted after an edit) */
-            const int i = ur_region_row(s, u);
-            if (i < 0) { ur_abandon(inst, SONG_JOB_OK); return 1; }   /* its region is gone: nothing to print */
-            const song_rg_t *r = &s->rg[u->t][i];
-            u->start = r->start; u->len = r->len; u->off = r->off; u->rloop = r->loop;
-        } else if (!u->uq && ur_region(s, u) < 0) { ur_abandon(inst, SONG_JOB_EMPTY); return 1; }
         if (tr->pad_mode == PAD_MODE_DRUM) {
             u->drum = 1;
             if (!tr->drum_clips[sc]) { ur_abandon(inst, SONG_JOB_EMPTY); return 1; }
@@ -960,17 +816,8 @@ static int song_unroll_run(seq8_instance_t *inst, const song_job_t *j) {
         u->dir = src->playback_dir; u->aud = src->playback_audio_reverse;
         u->cyc = (uint32_t)playback_cycle_steps(u->dir, u->aud, u->L) * u->tps;
         if (!u->cyc) { ur_abandon(inst, SONG_JOB_EMPTY); return 1; }
-        /* an offset that is not a whole clip step: the written clip starts on
-         * the source step before it, and the region keeps the rest as its
-         * offset — so written steps lie on source steps, and two notes of
-         * neighbouring steps never share one (nor its settings) */
-        u->el0 = u->off * (uint32_t)TICKS_PER_STEP;
-        u->pre = u->el0 % u->tps;
-        u->el0 -= u->pre;
-        u->pos0 = u->el0;
-        u->offn = u->pre / (uint32_t)TICKS_PER_STEP;
-        /* a unique edit's copy starts at the offset itself, on its own step (ur_uq_tps) */
-        if (u->uq) { u->el0 = u->pos0 = u->off * (uint32_t)TICKS_PER_STEP; u->pre = 0; u->offn = 0; }
+        /* the copy starts at the offset itself, on its own step (ur_uq_tps) */
+        u->el0 = u->pos0 = u->off * (uint32_t)TICKS_PER_STEP; u->pre = 0; u->offn = 0;
         u->src_len = src->length; u->src_ls = src->loop_start; u->src_tps = src->ticks_per_step;
         u->src_nc = src->note_count;
         ur_map_cycle(u, src);
@@ -988,40 +835,13 @@ static int song_unroll_run(seq8_instance_t *inst, const song_job_t *j) {
             }
             u->cyc_decr = d;
         }
-        if (u->mode == UR_UNROLL) {
-            u->R = u->len * (uint32_t)TICKS_PER_STEP + u->pre;
-        } else if (!u->rloop) {
-            /* plays once: from its offset to the content's end, as it played */
-            const uint32_t content = (uint32_t)u->L * u->tps;
-            if (u->el0 >= content) { ur_abandon(inst, SONG_JOB_OK); return 1; }   /* nothing of it plays */
-            u->R = content - u->el0;
-        } else {
-            /* loops: one whole pattern — every pass until each Iter cycle and
-             * each automation lane's own period come round together */
-            uint32_t per = 1;
-            for (uint16_t ni = 0; ni < src->note_count; ni++) {
-                if (!src->notes[ni].active) continue;
-                const uint8_t it = src->step_iter[note_step(src->notes[ni].tick, src->cap, u->tps)];
-                const uint32_t ln = (it >> 4) & 0xF;
-                if (it && ln >= 2 && (it & 0xF) >= 1) per = ur_lcm(per, ln);
-                if (per > UR_PASSES_MAX) break;
-            }
-            for (int li = 0; li < PA_MAX_ENTRIES && per <= UR_PASSES_MAX; li++) {
-                const pa_entry_t *e = &inst->pa_entries[li];
-                if (e->used && e->track == u->t && e->clip == sc && e->count && !pa_lane_cycled(tr, e))
-                    per = ur_lcm(per, ur_lane_period(u, e));
-            }
-            if (per > UR_PASSES_MAX) { per = UR_PASSES_MAX; u->cut = 1; }
-            while (per > 1 && (uint64_t)per * u->cyc > (uint64_t)CLIP_CAP_MAX * u->tps) { per--; u->cut = 1; }
-            u->passes = per;
-            u->R = per * u->cyc;
-        }
+        u->R = u->len * (uint32_t)TICKS_PER_STEP + u->pre;
         u->k0 = u->el0 / u->cyc; u->kp = (u->el0 + u->pre) / u->cyc;   /* passes count from the launch's cycle (a drum lane's cycle can be shorter than the offset's step) */
         u->kN = (u->pos0 + u->R - 1) / u->cyc + 1;
         u->k = u->k0;
         /* the clip's own step size: a step's settings (ratchet spacing, Len,
          * the grid) mean what they did; the last step may run past the region */
-        u->tps_out = u->uq ? (uint16_t)ur_uq_tps(u, u->tps) : u->tps;
+        u->tps_out = (uint16_t)ur_uq_tps(u, u->tps);
         u->len_out = (u->R + u->tps_out - 1u) / u->tps_out;
         if (u->len_out > CLIP_CAP_MAX) { ur_abandon(inst, SONG_JOB_NOTES); return 1; }
         {   /* the clip's quantize, as its track plays it */
@@ -1039,7 +859,7 @@ static int song_unroll_run(seq8_instance_t *inst, const song_job_t *j) {
         /* a unique copy of a Slicer clip with REMIX on: the remix written into
          * its notes, REMIX off in the copy (as Combine and Bake write it) — a
          * live remix is built over its clip's length, which the copy's is not */
-        u->rmx = u->uq && tr->pad_mode == PAD_MODE_SLICER && src->pfx_params.rmx_on;
+        u->rmx = tr->pad_mode == PAD_MODE_SLICER && src->pfx_params.rmx_on;
         if (u->rmx) fl_rmx_build(inst, u->t, sc);
         u->phase = UR_COUNT;
         return 0;
@@ -1063,24 +883,12 @@ static int song_unroll_run(seq8_instance_t *inst, const song_job_t *j) {
             if (u->cap < SEQ_STEPS) u->cap = SEQ_STEPS;
             if (u->cap > CLIP_CAP_MAX) { ur_abandon(inst, SONG_JOB_NOTES); return 1; }
         }
-        /* a row of its own, held while it is built (a drum region: once) */
-        if (!u->dst_set && u->uq) {
-            /* a unique edit's copy: the row it holds (locked by the feeder) */
+        /* the row the edit holds for it (locked by the feeder; a drum region: once) */
+        if (!u->dst_set) {
             if (!((__atomic_load_n(&inst->hid_locked, __ATOMIC_ACQUIRE) >> u->urow) & 1u)) return 0;
             hid_row_ensure(inst, u->urow);
             song_row_release(inst, u->t, u->urow);
             u->dst_row = u->urow; u->dst_set = 1;
-        }
-        if (!u->dst_set) {
-            /* every row of the track in use (regions + rows jobs hold): none
-             * will come, so it ends rather than block the queue */
-            if (s->rg_n[u->t] + __builtin_popcountll(s->hold[u->t]) >= SONG_ROWS) { ur_abandon(inst, SONG_JOB_ROWS); return 1; }
-            const int h = song_free_row(inst, u->t, 0);
-            if (h < 0) return 0;                      /* the feeder has not locked one yet */
-            hid_row_ensure(inst, h);
-            song_row_release(inst, u->t, h);
-            u->dst_row = (uint8_t)h; u->dst_set = 1;
-            s->hold[u->t] |= 1ull << h;
         }
         u->phase = UR_GROW;
         /* fall through */
@@ -1206,10 +1014,7 @@ static int song_unroll_run(seq8_instance_t *inst, const song_job_t *j) {
                     } else {
                         w = (uint64_t)ur_lane_period(u, e) * u->cyc;
                     }
-                    /* a lane on the song clock repeats on its own, past a
-                     * looping print's pattern too: its whole window */
-                    const int own = (pa_lane_cycled(tr, e) || u->drum) && u->mode == UR_PRINT && u->rloop;
-                    u->W = w && (w < u->R || own) ? (uint32_t)w : u->R;
+                    u->W = w && w < u->R ? (uint32_t)w : u->R;
                 }
                 if (!ur_lane_walk(inst, u, src, e, NULL)) return 0;
                 if (u->lpts > PA_POINTS_MAX) { ur_abandon(inst, SONG_JOB_NOTES); return 1; }
@@ -1287,58 +1092,18 @@ static int song_unroll_run(seq8_instance_t *inst, const song_job_t *j) {
     }
     /* fall through */
     case UR_SWAP: {
-        if (u->uq) {
-            /* built: left in its held row for the edit's swap. It is the
-             * span exactly, from its top: it loops (a region made longer
-             * repeats what it held). An Audio clip's copy: its origin
-             * (song_au_origin), and its sample in */
-            if (tr->pad_mode == PAD_MODE_AUDIO) {
-                const int dcl = CLIP_HID0 + u->dst_row;
-                const int r = song_au_origin(inst, u->t, sc, dcl, u->off, u->len, u->foff);
-                if (r == 0) return 0;
-                if (r < 0) { ur_abandon(inst, SONG_JOB_FULL); return 1; }
-                if (au_slot(inst, u->t, dcl)->name[0] && au_slot(inst, u->t, dcl)->state == 1) return 0;
-            }
-            song_uq_got(s, u->t, u->urole, 0, 1);
-            memset(u, 0, sizeof *u);
-            return 1;
+        /* built: left in its held row for the edit's swap. It is the span
+         * exactly, from its top: it loops (a region made longer repeats what
+         * it held). An Audio clip's copy: its origin (song_au_origin), and
+         * its sample in */
+        if (tr->pad_mode == PAD_MODE_AUDIO) {
+            const int dcl = CLIP_HID0 + u->dst_row;
+            const int r = song_au_origin(inst, u->t, sc, dcl, u->off, u->len, u->foff);
+            if (r == 0) return 0;
+            if (r < 0) { ur_abandon(inst, SONG_JOB_FULL); return 1; }
+            if (au_slot(inst, u->t, dcl)->name[0] && au_slot(inst, u->t, dcl)->state == 1) return 0;
         }
-        const int i = ur_region(s, u);
-        if (i < 0) { ur_abandon(inst, SONG_JOB_EMPTY); return 1; }
-        const int old = u->src_row;
-        const int playing = s->run == SONG_RUNNING && s->cur[u->t] == (uint8_t)i && tr->active_clip == sc
-                            && !((s->done >> u->t) & 1u);   /* (a play-once region already over stays over) */
-        const int focused = !inst->playing && tr->active_clip == sc;
-        s->rg[u->t][i].row = u->dst_row;
-        s->rg[u->t][i].loop = u->mode == UR_PRINT ? u->rloop : 0;   /* a print loops its pattern as the region looped */
-        s->rg[u->t][i].off = u->offn;             /* 0 unless written from the step before (a play-once drum region: kept) */
-        s->hold[u->t] &= ~(1ull << u->dst_row);
-        /* an Unroll asked of this region while it was being printed reads the print */
-        for (uint8_t q = s->job_tail; q != s->job_head; q++) {
-            song_job_t *w = &s->job[q % SONG_JOBS];
-            if (w->kind == SONG_JOB_UNROLL && w->t == u->t && w->src == sc && w->start == u->start
-                && w->len == u->len && w->off == u->off) {
-                w->src = (uint8_t)(CLIP_HID0 + u->dst_row);
-                w->off = s->rg[u->t][i].off;
-            }
-        }
-        if (playing) {
-            /* the playing region goes on from its new row on this very tick */
-            const uint32_t el = (song_pos(inst) - s->rg[u->t][i].start + u->offn) * (uint32_t)TICKS_PER_STEP + inst->master_tick_in_step;
-            song_carry_hand_off(inst, tr);
-            track_launch_at(inst, u->t, CLIP_HID0 + u->dst_row, el);
-            s->cur_row[u->t] = u->dst_row;
-            if (!s->rg[u->t][i].loop) {
-                const uint32_t ct = song_content_ticks(tr, CLIP_HID0 + u->dst_row);
-                s->stop_at[u->t] = inst->global_tick * (uint32_t)TICKS_PER_STEP + inst->master_tick_in_step + (ct > el ? ct - el : 0);
-                s->stop_mask |= (uint8_t)(1u << u->t);
-            }
-        }
-        if (focused) song_focus(inst, u->t, i);       /* the region open for editing: its new row */
-        ur_unhold_src(s, u);
-        song_row_release(inst, u->t, old);
-        if (!playing) s->done &= (uint8_t)~(1u << u->t);
-        s->job_err = u->cut ? SONG_JOB_LONG : SONG_JOB_OK;
+        song_uq_got(s, u->t, u->urole, 0, 1);
         memset(u, 0, sizeof *u);
         return 1;
     }

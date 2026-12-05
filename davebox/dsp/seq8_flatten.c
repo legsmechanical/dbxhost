@@ -1,17 +1,18 @@
-/* seq8_flatten.c — Flatten: every region of a track written into ONE region,
- * from the first region's start to the last one's end, loop off. Part of the
+/* seq8_flatten.c — a Combine's copy: each track's regions inside the
+ * Combine's range written into ONE clip over the whole span. Part of the
  * seq8.c single translation unit (included after seq8_unroll.c); never
- * compiled on its own. Runs on the SPI thread as a song job, a bounded amount
- * per audio block: no allocation, no file I/O, no logging.
+ * compiled on its own. Runs on the SPI thread as a song job (SONG_JOB_FLATTEN,
+ * one per track), a bounded amount per audio block: no allocation, no file
+ * I/O, no logging.
  *
- * Each region is walked with the Unroll engine (song_t.ur): its notes as they
+ * Each region is walked with the unroll engine (song_t.ur): its notes as they
  * play — passes, Iter, direction, offset, a play-once region's end — written
- * at the region's place in the one clip (ur.xo), built in a fresh row; the
- * swap (the regions go, the one region comes, their rows are let go) is one
- * change on this thread. An edit to the track's regions or their clips
- * meanwhile starts it again. Only with the transport stopped (Josh,
- * 2026-11-30, as Combine): asked for while it runs, or the transport started
- * before the swap, it is refused (SONG_JOB_PLAYING) and nothing changes.
+ * at the region's place in the one clip (ur.xo), built in the rows the
+ * Combine holds and left there for its swap (song_comb_apply). An edit to the
+ * track's regions or their clips meanwhile starts it again. Only with the
+ * transport stopped (Josh, 2026-11-30): asked for while it runs, or the
+ * transport started before the swap, it is refused (SONG_JOB_PLAYING) and
+ * nothing changes.
  *
  * SAME settings (every region's clip: play effects, quantize, step size, and
  * its steps on the one clip's grid): the notes keep their micro-timing and the
@@ -36,22 +37,18 @@ enum { FLL_COUNT = 0, FLL_GROW, FLL_WRITE };
 static void fl_pick_tps(seq8_instance_t *inst);
 static int fl_comb_qo(const seq8_instance_t *inst, int i, const clip_pfx_params_t *p);
 
-/* Region i of the walk: the track's region i0 + i (i0 0 for a whole-track
- * Flatten; a Combine's range starts at its first region inside it). Every
- * index here is the walk's. */
+/* Region i of the walk: the track's region i0 + i (the Combine's range starts
+ * at its first region inside it). Every index here is the walk's. */
 
 static const song_rg_t *fl_rg(const song_t *s, int i) {
     return &s->rg[s->fl.t][s->fl.i0 + i];
 }
 
-/* The slot a region's content is read from: its row, or — a split's right
- * half still waiting for its copy — the row that copy reads; a link (only a
- * Combine walks one: Flatten refuses it) its Session clip, read, never
- * written. */
+/* The slot a region's content is read from: its row; a link its Session
+ * clip, read, never written. */
 static int fl_src_slot(const song_t *s, int t, int i) {
     const song_rg_t *r = &s->rg[t][s->fl.i0 + i];
-    if (SONG_RG_LINKED(r)) return SONG_RG_SLOT(r);
-    return song_job_root(s, t, CLIP_HID0 + r->row);
+    return SONG_RG_LINKED(r) ? SONG_RG_SLOT(r) : CLIP_HID0 + r->row;
 }
 
 /* The play effects of two clips the same (the struct up to its last field:
@@ -103,16 +100,16 @@ static clip_t *fl_udst(seq8_instance_t *inst, int row) {
 }
 
 /* The track's regions and everything about their clips the one clip is built
- * from, folded into one number: a change meanwhile starts Flatten again. */
+ * from, folded into one number: a change meanwhile starts the walk again. */
 static uint32_t fl_sig(const seq8_instance_t *inst, int t) {
     const song_t *s = &inst->song;
     const seq8_track_t *tr = &inst->tracks[t];
     uint32_t h = 2166136261u;
 #define FLH(v) do { h ^= (uint32_t)(v); h *= 16777619u; } while (0)
     FLH(s->rg_n[t]);
-    /* the regions walked: all of them, or a Combine's range (any edit to the
-     * track moves rg_n or what these indices hold, and starts it again) */
-    const int n = s->fl.comb ? (s->fl.i0 + s->fl.rn <= s->rg_n[t] ? s->fl.rn : 0) : s->rg_n[t];
+    /* the regions walked: the Combine's range (any edit to the track moves
+     * rg_n or what these indices hold, and starts it again) */
+    const int n = s->fl.i0 + s->fl.rn <= s->rg_n[t] ? s->fl.rn : 0;
     FLH(s->fl.i0); FLH(n);
     for (int i = 0; i < n; i++) {
         const song_rg_t *r = fl_rg(s, i);
@@ -150,7 +147,7 @@ static uint32_t fl_sig(const seq8_instance_t *inst, int t) {
 
 /* The region being walked, when its effects are written in: its play effects
  * as its track plays them, and the instance (the engine's note writer has
- * neither). SPI thread, one Flatten at a time. */
+ * neither). SPI thread, one walk at a time. */
 static play_fx_t fl_fx;
 static clip_pfx_params_t fl_up;                   /* ...and its settings (a drum lane's, as a clip's) */
 static seq8_instance_t *fl_inst;
@@ -547,7 +544,7 @@ static void fl_echoes(seq8_instance_t *inst, song_flat_t *f, clip_t *d, const cl
         const uint32_t et = n->tick + (uint32_t)(cumul + 0.5);
         /* past the one clip's end: gone — but a baked drum lane's in a
          * Combine ring on past it, as they did live (its TAIL: fl_out) */
-        if (et >= limit && !(f->drum && f->comb)) break;
+        if (et >= limit && !f->drum) break;
         if (fx->fb_note_random > 0) {
             const int rng = fx->fb_note_random;
             int lim = rng;
@@ -637,7 +634,7 @@ static int fl_walk_begin(seq8_instance_t *inst, const clip_t *T) {
  * echo struck and cut by a Retrig on one tick is a note of no length (a
  * written note is a tick at least). This walk takes one order for every
  * such tie (echoes due on a tick before its notes, offs before ons) and is
- * exact everywhere else; Bake and whole-track Flatten take the same. A test
+ * exact everywhere else; Bake takes the same. A test
  * comparing a bake with live playback keeps its echoes off its notes' ticks. */
 /* Every region, in order, from f->ri: its notes, echoes and arpeggio into d
  * (NULL: counted). 1 = done. */
@@ -776,30 +773,19 @@ static void fl_release_dst(seq8_instance_t *inst) {
     song_flat_t *f = &s->fl;
     /* a Combine's rows stay held (its swap lets every one go): emptied only */
     if (f->fx_set) {
-        if (!f->comb) s->hold[f->t] &= ~(1ull << f->fx_row);
         song_row_release(inst, f->t, f->fx_row);
         f->fx_set = 0;
     }
     if (!f->dst_set) return;
-    if (!f->comb) s->hold[f->t] &= ~(1ull << f->dst_row);
     song_row_release(inst, f->t, f->dst_row);
     f->dst_set = 0;
-}
-
-/* A Flatten's answer: over Flatten Song, a track refused is not hidden by
- * the next one's OK (song_t.fl_err keeps the worst since the verb). */
-static void fl_answer(song_t *s, int err) {
-    if (err == SONG_JOB_OK && s->fl_err != SONG_JOB_OK) err = s->fl_err;
-    s->fl_err = (uint8_t)err;
-    s->job_err = (uint8_t)err;
 }
 
 static void fl_abandon(seq8_instance_t *inst, int err) {
     song_t *s = &inst->song;
     fl_release_dst(inst);
-    if (s->fl.comb) {                             /* a Combine fails whole: its swap answers, changing nothing */
-        if (!s->uq.err) s->uq.err = (uint8_t)(err == SONG_JOB_OK ? SONG_JOB_MOVED : err);
-    } else fl_answer(s, err);
+    /* a Combine fails whole: its swap answers, changing nothing */
+    if (!s->uq.err) s->uq.err = (uint8_t)(err == SONG_JOB_OK ? SONG_JOB_MOVED : err);
     memset(&s->fl, 0, sizeof s->fl);
     memset(&s->ur, 0, sizeof s->ur);
 }
@@ -843,7 +829,7 @@ static int fl_region_setup(seq8_instance_t *inst, int i, int notes) {
         if (u->R > r->len * (uint32_t)TICKS_PER_STEP) u->R = r->len * (uint32_t)TICKS_PER_STEP;
     }
     u->k0 = u->kp = u->el0 / u->cyc;
-    if (f->comb && SONG_RG_LINKED(r)) {
+    if (SONG_RG_LINKED(r)) {
         /* a link its clip carries straight on into — from the link before
          * it, or from a combined copy's edge (song_chain_pos; only a Combine
          * walks links, and a chain may begin before its range) — is not
@@ -861,14 +847,14 @@ static int fl_region_setup(seq8_instance_t *inst, int i, int notes) {
      * straight on into the next link inside the span (no launch drops them;
      * a combined copy carried on into holds them already) */
     u->Rx = 0;
-    if (f->comb && notes && f->i0 + i + 1 < s->rg_n[f->t] && i + 1 < f->rn && song_link_cont(inst, f->t, f->i0 + i + 1))
+    if (notes && f->i0 + i + 1 < s->rg_n[f->t] && i + 1 < f->rn && song_link_cont(inst, f->t, f->i0 + i + 1))
         u->Rx = f->span - (r->start - f->a0) * (uint32_t)TICKS_PER_STEP;
     u->kN = (u->pos0 + u->R - 1) / u->cyc + 1;
     u->k = u->k0;
     /* the first region, carried on into from before the span, or a link
      * carried on into from a combined copy (whose end cut them): the ratchet
      * hits the chain still had to play here, from its pass before too */
-    u->rneg = f->comb && notes && f->wi
+    u->rneg = notes && f->wi
               && ((i == 0 && song_link_cont(inst, f->t, f->i0))
                   || (SONG_RG_LINKED(r) && song_edge_cont(inst, f->t, f->i0 + i, NULL, NULL)));
     if (u->rneg && u->k0 > u->kp) u->k = u->k0 - 1;
@@ -881,7 +867,7 @@ static int fl_region_setup(seq8_instance_t *inst, int i, int notes) {
         u->q = (uint8_t)clamp_i(fx.quantize, 0, 100);
     }
     u->qo = f->wi ? 0 : u->q;                     /* written in: quantize in the positions */
-    if (f->comb && notes && !f->wi) {
+    if (notes && !f->wi) {
         /* a Combine's region: quantize live where its steps are the copy's;
          * its ratchets and Len carried through a finer step (Len written
          * into each note: the copy's is off) */
@@ -893,7 +879,6 @@ static int fl_region_setup(seq8_instance_t *inst, int i, int notes) {
     }
     u->xo = (r->start - f->a0) * (uint32_t)TICKS_PER_STEP;
     u->wi = f->wi && notes;
-    u->flc = !f->wi && notes && !f->comb;          /* (a Combine's copy plays its ratchets on, as one clip) */
     if (u->wi) {
         /* its effects, as its track plays them; its rolls from the same seed
          * each time it is walked (counted, then written: the same notes) */
@@ -908,7 +893,7 @@ static int fl_region_setup(seq8_instance_t *inst, int i, int notes) {
     u->W = u->R;
     if (notes) ur_map_cycle(u, src);
     /* a Combine over a Slicer clip with REMIX on: what it plays is the remix */
-    u->rmx = f->comb && notes && tr->pad_mode == PAD_MODE_SLICER && src->pfx_params.rmx_on;
+    u->rmx = notes && tr->pad_mode == PAD_MODE_SLICER && src->pfx_params.rmx_on;
     if (u->rmx) { ur_inst = inst; fl_rmx_build(inst, f->t, sc); }   /* (its slices read through the instance, as Make unique reads them) */
     return 1;
 }
@@ -990,7 +975,7 @@ static int fl_set_heard(const clip_pfx_params_t *p, int k) {
  * automation cannot carry: their effects written into the notes)? */
 static int fl_comb_baked(const seq8_instance_t *inst) {
     const song_flat_t *f = &inst->song.fl;
-    return f->comb && ((inst->song.uq.cbk >> f->t) & 1u);
+    return (inst->song.uq.cbk >> f->t) & 1u;
 }
 
 /* Can the regions be combined with their effects live? Every setting
@@ -1056,32 +1041,6 @@ static int fl_comb_refuse_drum(const seq8_instance_t *inst) {
         if (!seen) { p0 = p; seen = 1; } else if (!fl_pfx_same(&p, &p0)) return 1;
     }
     return 0;
-}
-
-/* Can the regions be copied with their settings kept live? Every clip the
- * same play effects and step size, its steps on the one clip's grid, and
- * nothing a forward clip cannot play live (Audio style moving backwards under
- * quantize, a REMIX, which plays the clip's own loop). */
-static int fl_same(const seq8_instance_t *inst) {
-    const song_t *s = &inst->song;
-    const song_flat_t *f = &s->fl;
-    clip_pfx_params_t p0, p;
-    uint32_t T = 0;
-    for (int i = 0; i < f->rn; i++) {
-        const song_rg_t *r = fl_rg(s, i);
-        const clip_t *c = fl_usrc(inst, i);
-        if (!c) continue;
-        const uint32_t tc = c->ticks_per_step ? c->ticks_per_step : TICKS_PER_STEP;
-        fl_upfx(inst, i, &p);
-        if (!T) { T = tc; p0 = p; }
-        if (tc != T || !fl_pfx_same(&p, &p0)) return 0;
-        if (p.rmx_on) return 0;
-        if (c->playback_audio_reverse && c->playback_dir && p.quantize) return 0;
-        /* the region's content steps fall on the one clip's steps */
-        const uint32_t xo = (r->start - f->a0) * (uint32_t)TICKS_PER_STEP;
-        if ((xo + T * 64u - (r->off * (uint32_t)TICKS_PER_STEP) % (T * 64u)) % T) return 0;
-    }
-    return 1;
 }
 
 /* What can never be written into notes: a clip's Program / Bank (sent at its
@@ -1245,7 +1204,7 @@ static int fl_lane_pass(seq8_instance_t *inst, pa_entry_t *d) {
     song_flat_t *f = &s->fl;
     song_unroll_t *u = &s->ur;
     const uint16_t tgt = f->tgt[f->ti];
-    if (f->comb && !f->ri && !f->rin && !fl_lane_hist(inst, d)) return 0;
+    if (!f->ri && !f->rin && !fl_lane_hist(inst, d)) return 0;
     while (f->ri < f->rn) {
         const pa_entry_t *e = fl_entry(inst, f->ri, tgt);
         const seq8_track_t *tr = &inst->tracks[f->t];
@@ -1385,7 +1344,7 @@ static int fl_at_pass(seq8_instance_t *inst, at_auto_t *da) {
     song_unroll_t *u = &s->ur;
     const uint8_t pitch = f->apitch[f->al];
     seq8_track_t *tr = &inst->tracks[f->t];
-    if (f->comb && !f->ri && !f->rin && !fl_at_hist(inst, da)) return 0;
+    if (!f->ri && !f->rin && !fl_at_hist(inst, da)) return 0;
     while (f->ri < f->rn) {
         const int l = fl_at_lane(inst, f->ri, pitch);
         const at_auto_t *sa = at_r(tr, fl_src_slot(s, f->t, f->ri));
@@ -1441,7 +1400,7 @@ static void fl_lanes_begin(seq8_instance_t *inst) {
      * lane of the track's last region before the span held its value over
      * that stretch, so the joined lane holds it too (fl_lane_hist), and gives
      * it back where the first region launches without it */
-    if (f->comb && fl_rg(s, 0)->start > f->a0) {
+    if (fl_rg(s, 0)->start > f->a0) {
         int p = 0;
         for (int i = -1; f->i0 + i >= 0 && !p; i--) if (fl_launches(inst, i)) p = i;
         const int sc = p ? fl_src_slot(s, f->t, p) : -1;
@@ -1456,7 +1415,7 @@ static void fl_lanes_begin(seq8_instance_t *inst) {
     /* a Combine's SETTING lanes: each play-effects setting its regions
      * play differently (where it sounds) */
     f->sset = 0;
-    if (f->comb && !f->drum && !fl_comb_baked(inst)) {
+    if (!f->drum && !fl_comb_baked(inst)) {
         /* the track's first region starting after the span does: up to it,
          * live, the clip that played before the span still set the effects
          * (what it left ringing went through them) — that region's too */
@@ -1507,11 +1466,6 @@ static int fl_wi_setup(seq8_instance_t *inst) {
     const seq8_track_t *tr = &inst->tracks[f->t];
     f->wi = 1;
     (void)tr; (void)fl_needs_order;
-    for (int i = 0; i < f->rn; i++) {
-        const clip_t *c = fl_usrc(inst, i);
-        /* REMIX on a Slicer: a Combine writes the remix in (fl_rmx_build); Flatten does not yet */
-        if (c && !f->drum && !f->comb && c->pfx_params.rmx_on) { fl_abandon(inst, SONG_JOB_DIFFERS); return 0; }
-    }
     f->ord = 1;                                   /* written in: always walked in time order (what sounds, as playback sends it) */
     fl_pick_tps(inst);
     return 1;
@@ -1526,7 +1480,7 @@ static void fl_pick_tps(seq8_instance_t *inst) {
     f->tps_out = TPS_VALUES[0];
     for (int k = 5; k >= 0; k--) {
         const uint32_t T = TPS_VALUES[k];
-        int ok = !f->comb || f->span % T == 0;   /* a Combine's copy loops its span: whole steps of it */
+        int ok = f->span % T == 0;              /* the copy loops its span: whole steps of it */
         for (int i = 0; i < f->rn && ok; i++) {
             const song_rg_t *r = fl_rg(s, i);
             const clip_t *c = fl_usrc(inst, i);
@@ -1538,7 +1492,7 @@ static void fl_pick_tps(seq8_instance_t *inst) {
         if (ok) { f->tps_out = (uint16_t)T; break; }
     }
     for (int k = 0; k < 6 && (f->span + f->tps_out - 1u) / f->tps_out > CLIP_CAP_MAX; k++)
-        if (TPS_VALUES[k] > f->tps_out && (!f->comb || f->span % TPS_VALUES[k] == 0)) f->tps_out = TPS_VALUES[k];
+        if (TPS_VALUES[k] > f->tps_out && f->span % TPS_VALUES[k] == 0) f->tps_out = TPS_VALUES[k];
     f->len_out = (f->span + f->tps_out - 1u) / f->tps_out;
 }
 
@@ -1551,18 +1505,10 @@ static int fl_take_row(seq8_instance_t *inst, int k) {
     seq8_track_t *tr = &inst->tracks[f->t];
     uint8_t *row = k ? &f->fx_row : &f->dst_row, *set = k ? &f->fx_set : &f->dst_set;
     if (!*set) {
-        int h;
-        if (f->comb) {
-            /* a Combine's: held for it already, one index across its tracks
-             * (the copy's row is the second: the walk ends there) */
-            h = k ? f->crow : f->cscr;
-            if (!((__atomic_load_n(&inst->hid_locked, __ATOMIC_ACQUIRE) >> h) & 1u)) return 0;
-        } else {
-        /* every row of the track in use (regions + rows jobs hold): none will come */
-        if (s->rg_n[f->t] + __builtin_popcountll(s->hold[f->t]) >= SONG_ROWS) { fl_abandon(inst, SONG_JOB_ROWS); return -1; }
-        h = song_free_row(inst, f->t, 0);
-        if (h < 0) return 0;                      /* the feeder has not locked one yet */
-        }
+        /* held for the Combine already, one index across its tracks (the
+         * copy's row is the second: the walk ends there) */
+        const int h = k ? f->crow : f->cscr;
+        if (!((__atomic_load_n(&inst->hid_locked, __ATOMIC_ACQUIRE) >> h) & 1u)) return 0;
         hid_row_ensure(inst, h);
         song_row_release(inst, f->t, h);
         *row = (uint8_t)h; *set = 1;
@@ -1633,7 +1579,7 @@ static void fl_unit_settings(seq8_instance_t *inst, int k, int walked) {
             drum_pfx_params_init(&dl->pfx_params);
             if (walked && f->ugt) dl->pfx_params.gate_time = f->ugt;
         } else dl->pfx_params = sl->pfx_params;
-        if (f->comb && !f->wi && sl) {            /* a Combine's: quantize and Len are in the notes where they differ */
+        if (!f->wi && sl) {                       /* a Combine's: quantize and Len are in the notes where they differ */
             clip_pfx_params_t p0;
             fl_upfx(inst, i0, &p0);
             dl->pfx_params.quantize = fl_comb_qo(inst, i0, &p0);
@@ -1652,14 +1598,14 @@ static void fl_unit_settings(seq8_instance_t *inst, int k, int walked) {
              * Combine's its SEQ ARP, which takes what still comes from the
              * region before as that region's did (arp_absorbs) */
             dst->pfx_params.delay_retrig = c0->pfx_params.delay_retrig;
-            if (f->comb && walked && !f->drum) {
+            if (walked && !f->drum) {
                 clip_pfx_params_t p0;
                 fl_upfx(inst, i0, &p0);
                 dst->pfx_params.seq_arp_style = p0.seq_arp_style;
             }
         }
         else dst->pfx_params = c0->pfx_params;    /* the same on every region: live, as it was */
-        if (f->comb && !f->wi) {
+        if (!f->wi) {
             /* a Combine's: its first region's, live; Len written into the
              * notes; the rest of the regions' by its SETTING lanes */
             fl_upfx(inst, i0, &dst->pfx_params);
@@ -1708,7 +1654,7 @@ static int fl_unit_begin(seq8_instance_t *inst) {
     for (int i = 0; i < f->rn && !c0; i++) c0 = fl_usrc(inst, i);
     f->tps_out = c0 && c0->ticks_per_step ? c0->ticks_per_step : TICKS_PER_STEP;
     f->len_out = (f->span + f->tps_out - 1u) / f->tps_out;
-    if (f->comb && !(f->drum ? fl_comb_refuse_drum(inst) : fl_comb_refuse(inst))) {
+    if (!(f->drum ? fl_comb_refuse_drum(inst) : fl_comb_refuse(inst))) {
         /* a Combine keeps the regions' effects LIVE, as any unique region
          * does: its copy ends like any region, the engine carrying on as it
          * was. (Regions that differ in a setting automation cannot carry —
@@ -1733,10 +1679,10 @@ static int fl_unit_begin(seq8_instance_t *inst) {
         f->phase = FL_COUNT;
         return 1;
     }
-    if (f->comb) inst->song.uq.cbk |= (uint8_t)(1u << f->t);   /* baked: its effects written into the notes */
-    f->wi = f->comb || !fl_same(inst) || f->len_out > CLIP_CAP_MAX;
-    if (f->wi && !fl_wi_setup(inst)) return 0;
-    if (f->drum && f->wi) fl_drum_ugt(inst);     /* the lowest Gate of the regions' lanes of the unit */
+    inst->song.uq.cbk |= (uint8_t)(1u << f->t);   /* baked: its effects written into the notes */
+    f->wi = 1;
+    if (!fl_wi_setup(inst)) return 0;
+    if (f->drum) fl_drum_ugt(inst);     /* the lowest Gate of the regions' lanes of the unit */
     f->phase = FL_COUNT;
     /* echoes or arpeggios: the span as the song plays it, recorded (seq8_record.c) */
     if (f->wi && !f->drum && inst->tracks[f->t].pad_mode != PAD_MODE_SLICER && rec_needed(inst)) {
@@ -1749,24 +1695,22 @@ static int fl_unit_begin(seq8_instance_t *inst) {
 
 /* ---- the job ------------------------------------------------------------ */
 
-/* Flatten at the head of the queue. 1 = finished (done or abandoned), 0 =
- * more next block. */
+/* A Combine's track at the head of the queue (SONG_JOB_FLATTEN, fcomb). 1 =
+ * finished (done or abandoned), 0 = more next block. */
 static int song_flatten_run(seq8_instance_t *inst, const song_job_t *j) {
     song_t *s = &inst->song;
     song_flat_t *f = &s->fl;
     song_unroll_t *u = &s->ur;
     if (!f->busy) {
         /* a Combine another track's copy already failed: nothing to build */
-        if (j->fcomb && s->uq.err) return 1;
+        if (s->uq.err) return 1;
         memset(f, 0, sizeof *f);
         f->busy = 1;
         f->t = j->t;
         f->phase = FL_SETUP;
-        if (j->fcomb) {
-            s->uq.cbk &= (uint8_t)~(1u << j->t);   /* (set again if its unit is baked) */
-            f->comb = 1; f->crow = j->row; f->cscr = j->fscr;
-            f->ca = j->start; f->cb = j->start + j->len;
-        }
+        s->uq.cbk &= (uint8_t)~(1u << j->t);       /* (set again if its unit is baked) */
+        f->crow = j->row; f->cscr = j->fscr;
+        f->ca = j->start; f->cb = j->start + j->len;
     }
     seq8_track_t *tr = &inst->tracks[f->t];
     if (f->phase != FL_SETUP && fl_sig(inst, f->t) != f->sig) {
@@ -1776,15 +1720,14 @@ static int song_flatten_run(seq8_instance_t *inst, const song_job_t *j) {
         memset(f, 0, sizeof *f);
         memset(u, 0, sizeof *u);
         f->busy = 1; f->t = keep.t; f->phase = FL_SETUP;
-        f->comb = keep.comb; f->crow = keep.crow; f->cscr = keep.cscr; f->ca = keep.ca; f->cb = keep.cb;
-        if (f->comb) s->uq.cbk &= (uint8_t)~(1u << f->t);   /* (baked again only if it still must be) */
+        f->crow = keep.crow; f->cscr = keep.cscr; f->ca = keep.ca; f->cb = keep.cb;
+        s->uq.cbk &= (uint8_t)~(1u << f->t);   /* (baked again only if it still must be) */
     }
 
     switch (f->phase) {
     case FL_SETUP: {
         if (tr->pad_mode == PAD_MODE_AUDIO) { fl_abandon(inst, SONG_JOB_EMPTY); return 1; }
-        if (f->comb) {
-            /* the regions inside [ca, cb); one across either edge: the range
+        {   /* the regions inside [ca, cb); one across either edge: the range
              * is not what the Combine was asked for */
             int i0 = -1, n = 0;
             for (int i = 0; i < s->rg_n[f->t]; i++) {
@@ -1800,22 +1743,11 @@ static int song_flatten_run(seq8_instance_t *inst, const song_job_t *j) {
             f->rn = (uint8_t)n;
             f->a0 = f->ca;
             f->span = (f->cb - f->ca) * (uint32_t)TICKS_PER_STEP;   /* gaps in it: silence */
-        } else {
-        if (!s->rg_n[f->t]) { fl_abandon(inst, SONG_JOB_OK); return 1; }   /* nothing on it */
-        for (int i = 0; i < s->rg_n[f->t]; i++)     /* a link came in after it was asked: it has no copy to walk */
-            if (SONG_RG_LINKED(&s->rg[f->t][i])) { fl_abandon(inst, SONG_JOB_LINKED); return 1; }
-        f->i0 = 0;
-        f->rn = s->rg_n[f->t];
-        f->a0 = s->rg[f->t][0].start;
-        {
-            const song_rg_t *last = &s->rg[f->t][f->rn - 1];
-            f->span = (last->start + last->len - f->a0) * (uint32_t)TICKS_PER_STEP;
-        }
         }
         {
             int16_t pb[3];
             const int g = fl_agree(inst, f->t, pb);
-            if (g) { fl_abandon(inst, !f->comb ? SONG_JOB_DIFFERS : g == 1 ? SONG_JOB_PROGRAM : SONG_JOB_COND); return 1; }
+            if (g) { fl_abandon(inst, g == 1 ? SONG_JOB_PROGRAM : SONG_JOB_COND); return 1; }
         }
         f->drum = tr->pad_mode == PAD_MODE_DRUM;
         f->un = 1;
@@ -1834,7 +1766,7 @@ static int song_flatten_run(seq8_instance_t *inst, const song_job_t *j) {
                     int seen = 0;
                     for (int k = 0; k < f->un; k++) seen |= f->unote[k] == note && f->uocc[k] == oc;
                     if (seen) continue;
-                    if (f->un >= DRUM_LANES) { fl_abandon(inst, f->comb ? SONG_JOB_LANES : SONG_JOB_NOTES); return 1; }   /* more notes than a drum clip has lanes */
+                    if (f->un >= DRUM_LANES) { fl_abandon(inst, SONG_JOB_LANES); return 1; }   /* more notes than a drum clip has lanes */
                     int ln = l;
                     if ((used >> ln) & 1u) for (ln = 0; ln < DRUM_LANES && ((used >> ln) & 1u); ln++) {}
                     used |= 1u << ln;
@@ -1842,9 +1774,8 @@ static int song_flatten_run(seq8_instance_t *inst, const song_job_t *j) {
                 }
             }
         }
-        /* no lane plays anything: Flatten has nothing to make; a Combine's
-         * copy is that silence, an empty drum clip (its lanes still join) */
-        if (f->drum && !f->un && !f->comb) { fl_abandon(inst, SONG_JOB_EMPTY); return 1; }
+        /* no lane plays anything: the copy is that silence, an empty drum
+         * clip (its lanes still join) */
         f->sig = fl_sig(inst, f->t);
         f->ui = 0;
         if (!fl_unit_begin(inst)) return 1;
@@ -1859,12 +1790,6 @@ static int song_flatten_run(seq8_instance_t *inst, const song_job_t *j) {
             }
             if (!ur_notes(u, fl_usrc(inst, f->ri), NULL)) return 0;
             f->notes += u->notes;
-            if (u->rcross) {                      /* a ratchet live would play past where its region stopped: written in */
-                if (!fl_wi_setup(inst)) return 1;
-                if (f->drum) fl_drum_ugt(inst);
-                f->ri = 0; f->rin = 0; f->notes = 0;
-                return 0;
-            }
             f->rin = 0;
             f->ri++;
             return 0;
@@ -1883,7 +1808,7 @@ static int song_flatten_run(seq8_instance_t *inst, const song_job_t *j) {
     case FL_GROW: {
         /* where the notes go first: the one clip's row, or (written in, or a
          * drum lane written in) the first row, walked into the second */
-        const int k = (f->drum || f->comb) && !f->wi ? 1 : 0;   /* (a Combine's: its copy's row) */
+        const int k = f->wi ? 0 : 1;                 /* (live: the copy's row) */
         int r = fl_take_row(inst, k);
         if (r <= 0) return r < 0;
         r = fl_unit_grow(inst, k, f->cap);
@@ -1895,7 +1820,7 @@ static int song_flatten_run(seq8_instance_t *inst, const song_job_t *j) {
         return 0;
     }
     case FL_WRITE: {
-        clip_t *dst = fl_udst(inst, (f->drum || f->comb) && !f->wi ? f->fx_row : f->dst_row);
+        clip_t *dst = fl_udst(inst, f->wi ? f->dst_row : f->fx_row);
         if (f->ri < f->rn) {
             if (!f->rin) {
                 if (!fl_region_setup(inst, f->ri, 1)) { f->ri++; return 0; }
@@ -1978,7 +1903,7 @@ static int song_flatten_run(seq8_instance_t *inst, const song_job_t *j) {
         return 0;
     }
     case FL_UDONE: {
-        if (f->drum || (f->comb && !fl_comb_baked(inst))) {   /* (a baked Combine's copy is in its row already: FL_FXW) */
+        if (f->drum || !fl_comb_baked(inst)) {   /* (a baked Combine's copy is in its row already: FL_FXW) */
             /* every lane is in the second row; the first (lanes written in
              * went through it) goes */
             const int r = fl_take_row(inst, 1);
@@ -2030,14 +1955,14 @@ static int song_flatten_run(seq8_instance_t *inst, const song_job_t *j) {
                 d->scale_off = f->ksc ? f->sco : 0;    /* the regions' one Scale, kept; else each in the values */
                 d->scale_ctr1 = f->ksc ? f->sctr : 0;
                 d->rest1 = 0;
-                if (f->comb && ((f->sset >> f->ti) & 1u)) {
+                if ((f->sset >> f->ti) & 1u) {
                     /* a SETTING lane: given back as the copy's own setting */
                     const int k = f->sidx[f->ti];
                     const pa_seq_def_t *sd = &pa_seq_defs[k];
                     const clip_t *cc = &tr->clips[dc];
                     const int v = fl_set_val(&cc->pfx_params, k);
                     d->rest1 = (uint16_t)(((int64_t)(v - sd->min) * PA_VAL_MAX * 2 + (sd->max - sd->min)) / (2 * (sd->max - sd->min)) + 1);
-                } else if (f->comb) {
+                } else {
                     /* a Combine's: given back past its span (no resting value
                      * recorded) as the region that ended it gave back — or,
                      * that region without the lane, its last value: nothing */
@@ -2069,7 +1994,7 @@ static int song_flatten_run(seq8_instance_t *inst, const song_job_t *j) {
                 if (!dup && f->an < AT_MAX_LANES) f->apitch[f->an++] = a->pitch[l];
             }
         }
-        if (f->comb && fl_rg(s, 0)->start > f->a0) {   /* (as the cc lanes: the region before's, held) */
+        if (fl_rg(s, 0)->start > f->a0) {   /* (as the cc lanes: the region before's, held) */
             const int p = fl_prev_launch(inst);
             const at_auto_t *a = p ? at_r(tr, fl_src_slot(s, f->t, p)) : NULL;
             for (int l = 0; a && l < AT_MAX_LANES; l++) {
@@ -2113,40 +2038,12 @@ static int song_flatten_run(seq8_instance_t *inst, const song_job_t *j) {
     }
     /* fall through */
     case FL_SWAP: {
+        /* the copy is built and stays held: the Combine's swap puts it in */
         const uint8_t t = f->t;
-        if (f->comb) {
-            /* the copy is built and stays held: the Combine's swap puts it in */
-            song_uq_got(s, t, SONG_UQR_MAIN, 0, 1);
-            inst->note_epoch_t[t]++;
-            memset(f, 0, sizeof *f);
-            memset(u, 0, sizeof *u);
-            return 1;
-        }
-        /* the transport started while the clip was built (a clock or a start
-         * from outside): nothing changes under it — the Flatten is refused
-         * (only with the transport stopped, Josh, 2026-11-30, as Combine) */
-        if (inst->playing || s->run == SONG_RUNNING) { fl_abandon(inst, SONG_JOB_PLAYING); return 1; }
-        uint64_t old = 0;
-        int focused = 0;                          /* (the track has one of the old rows on: the one region takes its place) */
-        for (int i = 0; i < s->rg_n[t]; i++) {
-            if (SONG_RG_LINKED(&s->rg[t][i])) continue;   /* (never here: FL_SETUP refused it, a change restarts) */
-            old |= 1ull << s->rg[t][i].row;
-            if (tr->active_clip == CLIP_HID0 + s->rg[t][i].row) focused = 1;
-        }
-        song_rg_t r;
-        memset(&r, 0, sizeof r);
-        r.start = f->a0;
-        r.len = f->span / (uint32_t)TICKS_PER_STEP;
-        r.off = 0; r.row = f->dst_row; r.loop = 0;
-        s->rg[t][0] = r;
-        s->rg_n[t] = 1;
-        s->hold[t] &= ~(1ull << f->dst_row);
-        if (focused) song_focus(inst, t, 0);
-        for (int h = 0; h < SONG_ROWS; h++) if ((old >> h) & 1u) song_row_release(inst, t, h);
-        fl_answer(s, SONG_JOB_OK);
+        song_uq_got(s, t, SONG_UQR_MAIN, 0, 1);
+        inst->note_epoch_t[t]++;
         memset(f, 0, sizeof *f);
         memset(u, 0, sizeof *u);
-        song_changed(inst);
         return 1;
     }
     }

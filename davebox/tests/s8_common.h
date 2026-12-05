@@ -3,15 +3,24 @@
 #define S8_COMMON_H
 #include "song_test_util.h"
 
-/* n sections, each owning hidden row i (clip CLIP_HID0 + i). */
-/* The song owns hidden rows 0..n-1 on every track: one region each. */
+/* The song owns hidden rows 0..n-1 on every track: n unique song-wide
+ * regions of 16 steps, every track's entry i on row i (clip CLIP_HID0 + i).
+ * internal: fixture — poked in, every entry in its region as every edit
+ * leaves it. */
 static void s8_own_rows(hx_t *h, int n) {
     seq8_instance_t *inst = (seq8_instance_t *)h->inst;
+    for (int i = 0; i < n; i++) {
+        song_sr_t *w = &inst->song.sr[i];
+        memset(w, 0, sizeof *w);
+        w->start = (uint32_t)i * 16u; w->len = 16; w->id = (uint8_t)(i + 1); w->flags = SONG_SR_UNIQUE;
+        w->tracks = (uint8_t)((1u << NUM_TRACKS) - 1u);
+        inst->song.sr_n = (uint8_t)(i + 1);
+    }
     for (int t = 0; t < NUM_TRACKS; t++)
         for (int i = 0; i < n; i++) {
             song_rg_t *r = &inst->song.rg[t][i];
             memset(r, 0, sizeof *r);
-            r->start = (uint32_t)i * 16u; r->len = 16; r->row = (uint8_t)i; r->loop = 1;
+            r->start = (uint32_t)i * 16u; r->len = 16; r->row = (uint8_t)i; r->loop = 1; r->id = (uint8_t)(i + 1);
             inst->song.rg_n[t] = (uint8_t)(i + 1);
             hid_row_ensure(inst, i);
         }

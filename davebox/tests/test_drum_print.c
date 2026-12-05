@@ -1,22 +1,46 @@
-/* tests/test_drum_print.c — drum regions are printed on placement and
- * unrolled like melodic ones, each lane on its own length, step size,
- * direction, Iter and quantize (their polymeter kept), all from the one
- * region offset; the drum clip's automation and pad pressure (which run on
- * the master clock, not the lanes' playheads) are written out to match.
- *   - fuzz: random 1–4-lane drum clips placed live (the reference) and
- *     placed printed, looping or not, under offsets — note-ons exact; then
- *     Unrolled — note-ons exact
+/* tests/test_drum_print.c — drum regions written out by Make unique (what
+ * print on placement wrote, the unroll engine now writes for every looping
+ * copy): each lane on its own length, step size, direction, Iter and quantize
+ * (their polymeter kept), all from the one region offset; the drum clip's
+ * automation and pad pressure (which run on the master clock, not the lanes'
+ * playheads) are written out to match.
+ *   - fuzz: random 1–4-lane drum clips linked (the reference: a link plays
+ *     the Session clip itself), under offsets (a longer link with its head
+ *     cleared), then made unique — note-ons exact
  *   - a drum automation lane (with and without a cycle of its own) and pad
- *     pressure over a printed Backward lane: the same values */
+ *     pressure over a Backward lane: the same values
+ *   - a Forward drum clip's copy keeps a lane's own note */
 #include "unroll_fuzz.h"
 #ifndef FZ0
 #define FZ0 1
 #define FZ1 160
 #endif
 
-static void wait_jobs(hx_t *h) {
+/* track t's clip 0 linked at `off` for `len` steps, launching `off` steps
+ * into its content (a longer link, its head cleared); the song plays on to
+ * an end marker at off + len */
+static void region_off(hx_t *h, int t, int off, int len) {
+    region(h, t, off + len);
+    if (off) HX_ASSERT(sv_clr(h, 0, off) == 0, "control: the head cleared");
+}
+/* Make unique on the region at `at`: track 2's copy, else NULL */
+static const drum_clip_t *uniq_drum(hx_t *h, int at, int *err) {
     seq8_instance_t *inst = (seq8_instance_t *)h->inst;
-    for (int k = 0; k < 4000 && (inst->song.ur.busy || inst->song.job_head != inst->song.job_tail); k++) hx_render(h, 1);
+    song_rb_entry_t e;
+    *err = sv_unique(h, at);
+    if (*err || song_entry_at(h, 2, (uint32_t)at, &e) < 0 || e.slot >= 0 || !e.loop || e.off) return NULL;
+    return inst->tracks[2].drum_clips[CLIP_HID0 + e.row];
+}
+/* every owned lane of a copy forward, no Iter left */
+static int drum_written(const drum_clip_t *d) {
+    if (!d) return 0;
+    for (int l = 0; l < DRUM_LANES; l++) {
+        if (!dl_owned(d, l)) continue;
+        const clip_t *c = &d->lane_p[l]->clip;
+        if (c->playback_dir) return 0;
+        for (int i = 0; i < c->cap; i++) if (c->step_iter[i]) return 0;
+    }
+    return 1;
 }
 
 /* the drum clip of fuzz seed `seed` on track 2's Session clip 0 */
@@ -69,52 +93,28 @@ static void drum_clip(hx_t *h, int seed, char *desc, int *len, int *off, int *lo
     snprintf(desc + dn, 900 - dn, " len %d off %d loop %d", *len, *off, *loop);
 }
 
-static int fuzz(int s0, int s1) {
+static int fuzz(int s0, int s1, int *ran) {
     int fails = 0;
     for (int seed = s0; seed <= s1; seed++) {
         char desc[900]; int len, off, loop;
         hx_t *h = hx_create(NULL);
-        seq8_instance_t *inst = (seq8_instance_t *)h->inst;
         HX_NO_LEAD(h);
         drum_clip(h, seed, desc, &len, &off, &loop);
-        hx_set_param(h, "t7_c1_step_0_toggle", "40 1");
-        song_put_live(h, 2, 0, 0, len, loop);
-        if (off) inst->song.rg[2][0].off = (uint32_t)off;
-        song_put(h, 7, 1, len, 1, 1);
-        play(h, (uint32_t)len, g_a, &g_an);
-        hx_destroy(h);
-
-        h = hx_create(NULL);
-        inst = (seq8_instance_t *)h->inst;
-        HX_NO_LEAD(h);
-        drum_clip(h, seed, desc, &len, &off, &loop);
-        hx_set_param(h, "t7_c1_step_0_toggle", "40 1");
-        song_job_push(inst, 2, 0, 0, (uint32_t)len, (uint32_t)off, loop);
-        wait_jobs(h);
-        const int err = inst->song.job_err;
-        song_put(h, 7, 1, len, 1, 1);
-        const int row = inst->song.rg[2][0].row;
-        /* (a play-once region whose offset is past its content plays nothing: nothing printed) */
-        const int silent = !loop && (uint32_t)off * TICKS_PER_STEP >= song_content_ticks(&inst->tracks[2], CLIP_HID0 + row);
-        const int printed = silent || !song_needs_print(inst, 2, CLIP_HID0 + row);
-        play(h, (uint32_t)len, g_b, &g_bn);
-        int bad = (err != SONG_JOB_OK && err != SONG_JOB_LONG) || !printed ? -1 : cmp_notes(0);
+        /* a play-once seed: only a print placed one (a link loops, and so
+         * does every copy Make unique writes) */
+        if (!loop) { hx_destroy(h); continue; }
+        (*ran)++;
+        region_off(h, 2, off, len);
+        play(h, (uint32_t)(off + len), g_a, &g_an);
+        int err;
+        const drum_clip_t *pd = uniq_drum(h, off, &err);
+        const int written = drum_written(pd);
+        play(h, (uint32_t)(off + len), g_b, &g_bn);
+        const int bad = !written ? -1 : cmp_notes(0);
         if (bad) {
             fails++;
-            printf("FAIL print seed %d:%s err %d printed %d\n", seed, desc, err, printed);
+            printf("FAIL seed %d:%s err %d written %d\n", seed, desc, err, written);
             if (bad > 0) cmp_notes(1);
-        } else if (loop) {
-            /* ...and the printed region unrolled */
-            hx_set_param(h, "song_unroll", "2 0");
-            wait_jobs(h);
-            const int e2 = inst->song.job_err;
-            play(h, (uint32_t)len, g_b, &g_bn);
-            bad = e2 ? -1 : cmp_notes(0);
-            if (bad) {
-                fails++;
-                printf("FAIL unroll seed %d:%s err %d\n", seed, desc, e2);
-                if (bad > 0) cmp_notes(1);
-            }
         }
         hx_destroy(h);
     }
@@ -184,36 +184,27 @@ static void master_clock_clip(hx_t *h, int cyc) {
 int main(void) {
     /* ---- automation and pressure on the master clock ---- */
     for (int cyc = 0; cyc <= 1; cyc++) {
-        for (int pass = 0; pass < 2; pass++) {
-            hx_t *h = hx_create(NULL);
-            seq8_instance_t *inst = (seq8_instance_t *)h->inst;
-            HX_NO_LEAD(h);
-            master_clock_clip(h, cyc);
-            hx_set_param(h, "t7_c1_step_0_toggle", "40 1");
-            if (pass == 0) song_put_live(h, 2, 0, 0, 72, 1);
-            else { song_put(h, 2, 0, 0, 72, 1); wait_jobs(h); }
-            song_put(h, 7, 1, 72, 1, 1);
-            if (pass == 1) {
-                const drum_clip_t *pd = inst->tracks[2].drum_clips[CLIP_HID0 + inst->song.rg[2][0].row];
-                HX_ASSERT(pd && pd->lane_p[1]->clip.playback_dir == 0 && pd->lane_p[1]->clip.length == 48
-                          && pd->lane_p[3]->clip.length == 5,
-                          "printed: lane 1 forward, two passes made a whole number of the drum window (16 steps, the "
-                          "unowned lanes'), so the pressure comes round with it; lane 3 as it was");
-                HX_ASSERT(pd->lane_p[3]->midi_note == 77, "...lane 3 still on its own note");
-            }
-            play(h, 72, pass ? g_b : g_a, pass ? &g_bn : &g_an);
-            play_pressure(h, 72, pass);
-            if (pass == 1) {
-                HX_ASSERT(cmp_notes(1) == 0, cyc ? "notes (automation with its own cycle)" : "notes");
-                HX_ASSERT(cmp_cc(20, ST(72) - 1, 1) == 0, cyc ? "a drum automation lane with its own cycle: the same values"
-                                                          : "a drum automation lane on the drum window: the same values");
-                HX_ASSERT(pressure_same(72), "pad pressure: the same values");
-            }
-            hx_destroy(h);
-        }
+        hx_t *h = hx_create(NULL);
+        HX_NO_LEAD(h);
+        master_clock_clip(h, cyc);
+        region(h, 2, 72);
+        play(h, 72, g_a, &g_an);
+        play_pressure(h, 72, 0);
+        int err;
+        const drum_clip_t *pd = uniq_drum(h, 0, &err);
+        HX_ASSERT(pd && drum_written(pd) && pd->lane_p[1]->clip.length == 72 && pd->lane_p[3]->clip.length == 72,
+                  "written out: lane 1 forward, every lane over the region's span");
+        HX_ASSERT(pd->lane_p[3]->midi_note == 77, "...lane 3 still on its own note");
+        play(h, 72, g_b, &g_bn);
+        play_pressure(h, 72, 1);
+        HX_ASSERT(cmp_notes(1) == 0, cyc ? "notes (automation with its own cycle)" : "notes");
+        HX_ASSERT(cmp_cc(20, ST(72) - 1, 1) == 0, cyc ? "a drum automation lane with its own cycle: the same values"
+                                                  : "a drum automation lane on the drum window: the same values");
+        HX_ASSERT(pressure_same(72), "pad pressure: the same values");
+        hx_destroy(h);
     }
 
-    {   /* a Forward drum clip (nothing to print): its song copy plays each lane on the clip's note */
+    {   /* a Forward drum clip: its copy plays each lane on the clip's note */
         hx_t *h = hx_create(NULL);
         seq8_instance_t *inst = (seq8_instance_t *)h->inst;
         hx_set_param(h, "t2_l3_note_add", "0 100 6");
@@ -221,44 +212,17 @@ int main(void) {
         ln->midi_note = 77;
         for (int i = 0; i < ln->clip.note_count; i++) ln->clip.notes[i].pitch = 77;
         clip_build_steps_from_notes(&ln->clip);
-        song_put(h, 2, 0, 0, 16, 1);
-        wait_jobs(h);
-        const drum_clip_t *rd = inst->tracks[2].drum_clips[CLIP_HID0 + inst->song.rg[2][0].row];
-        HX_ASSERT(rd && dl_owned(rd, 3) && rd->lane_p[3]->midi_note == 77, "a song copy keeps the lane's own note");
+        HX_ASSERT(sv_link_len(h, 0, 2, 0, 16) == 0, "control: linked");
+        int err;
+        const drum_clip_t *rd = uniq_drum(h, 0, &err);
+        HX_ASSERT(rd && dl_owned(rd, 3) && rd->lane_p[3]->midi_note == 77, "a copy keeps the lane's own note");
         hx_destroy(h);
     }
-    /* ---- an edit to a lane the print has already written: begun again, the edit kept ---- */
-    for (int which = 0; which < 2; which++) {
-        hx_t *h = hx_create(NULL);
-        seq8_instance_t *inst = (seq8_instance_t *)h->inst;
-        HX_NO_LEAD(h);
-        hx_set_param(h, "t2_l1_note_add", "0 100 6");
-        hx_set_param(h, "t2_l3_note_add", "24 100 6");
-        drum_clip_t *dc = inst->tracks[2].drum_clips[0];
-        dc->lane_p[1]->clip.playback_dir = 1; dc->lane_p[3]->clip.playback_dir = 1;
-        hx_set_param(h, "song_put", "2 0 0 32 1");
-        song_t *s = &inst->song;
-        int edited = 0;
-        for (int k = 0; k < 4000; k++) {
-            hx_render(h, 1);
-            if (!edited && s->ur.busy && s->ur.drum && s->ur.lane == 3 && s->ur.phase >= UR_COUNT) {
-                drum_lane_t *ln = inst->tracks[2].drum_clips[CLIP_HID0 + s->ur.src_row]->lane_p[which ? 3 : 1];
-                clip_insert_note(&ln->clip, 5 * 24, 6, ln->midi_note, 100);
-                clip_build_steps_from_notes(&ln->clip);
-                edited = 1;
-            }
-            if (k > 2 && edited && !s->ur.busy && s->job_head == s->job_tail) break;
-        }
-        const drum_clip_t *pd = inst->tracks[2].drum_clips[CLIP_HID0 + s->rg[2][0].row];
-        HX_ASSERT(edited && s->job_err == SONG_JOB_OK && pd->lane_p[which ? 3 : 1]->clip.note_count == 2,
-                  which ? "an edit to the lane being written: kept" : "an edit to a lane already written: kept");
-        hx_destroy(h);
-    }
-    HX_ASSERT(fuzz(3030, 3030) == 0 && fuzz(5779, 5779) == 0, "play-once lanes whose step does not divide the content end");
-    HX_ASSERT(fuzz(342, 342) == 0, "a play-once lane whose step does not divide the content: its tail written on its start");
-    const int f = fuzz(FZ0, FZ1);
-    HX_ASSERT(f == 0, "fuzz: every printed (and unrolled) drum region plays its lanes' notes exactly");
-    printf("PASS: drum print (lanes on their own length, step, direction, Iter, quantize; automation on the drum "
-           "window and with its own cycle; pad pressure; fuzz: 160 drum clips printed and unrolled)\n");
+    int n = 0;
+    const int f = fuzz(FZ0, FZ1, &n);
+    HX_ASSERT(f == 0, "fuzz: every drum region made unique plays its lanes' notes exactly");
+    HX_ASSERT(n > (FZ1 - FZ0) / 2, "control: the looping seeds ran");
+    printf("PASS: drum write-out via Make unique (lanes on their own length, step, direction, Iter, quantize; automation on "
+           "the drum window and with its own cycle; pad pressure; a lane's own note; fuzz: %d drum clips)\n", n);
     return 0;
 }

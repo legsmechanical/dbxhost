@@ -155,8 +155,8 @@ int main(void) {
         static const char *const bad[][2] = {
             { "song_link_row", "15984 1" }, { "song_link_row", "0 99" }, { "song_link_row", "x" },
             { "song_link", "" }, { "song_len", "" }, { "song_len", "9999 16" }, { "song_out", "" },
-            { "song_blank", "" }, { "song_new", "" }, { "song_rm", "" }, { "song_rm", "9999" },
-            { "song_clr", "" }, { "song_ins", "" }, { "song_split", "" }, { "song_split", "9999" },
+            { "song_blank", "" }, { "song_new", "" }, { "song_rm", "-1" }, { "song_rm", "-1 9999" },
+            { "song_clr", "-1" }, { "song_ins", "-1" }, { "song_split", "" }, { "song_split", "9999" },
             { "song_color", "" }, { "song_paste", "" }, { "song_unique", "9999" }, { "song_combine", "" },
             { "song_link", "-12 5 4" },
         };

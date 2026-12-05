@@ -66,7 +66,7 @@ export async function bootSong() {
     const stepUp = (i) => { note(16 + i, 0); tick(); };
     const padFor = (t, row) => 92 - row * 8 + t;      /* row 0 = the top row */
     const sideFor = (row) => 43 - row;                /* row 0 = the top button */
-    const take = () => { const w = rig.writes.filter(([k]) => /^(song_|scene_bars_)/.test(k)); rig.writes.length = 0; return w; };
+    const take = () => { const w = rig.writes.filter(([k]) => /^song_/.test(k)); rig.writes.length = 0; return w; };
     /* the held region's menu: jog to a row by its id (no frame drawn, so the
      * polls keep their phase) */
     const menuTo = (id) => {

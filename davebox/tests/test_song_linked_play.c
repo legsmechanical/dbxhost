@@ -47,7 +47,8 @@ int main(void) {
     hx_set_param(h, "song_link", "0 1 0");
     hx_set_param(h, "song_link", "0 2 0");
     hx_set_param(h, "song_link_done", "");
-    HX_ASSERT(I->song.sr_n == 1 && I->song.sr[0].len == 32, "setup: one 2-bar region");
+    { song_rb_region_t l[SONG_RB_MAX];
+      HX_ASSERT(song_regions(h, l) == 1 && l[0].len == 32, "setup: one 2-bar region"); }
     song_cap_reset(h);
     song_play_from(h, 0);
     song_run_to(h, 2 * SONG_BAR - 1);
@@ -86,7 +87,8 @@ int main(void) {
     link1(h, 0, 1, 0);                                 /* [0, 16) */
     link1(h, 16, 1, 0);                                /* [16, 32): the same slot */
     link1(h, 32, 1, 2);                                /* [32, 48): another */
-    HX_ASSERT(I->song.sr_n == 3 && I->song.rg_n[1] == 3, "setup: three regions");
+    { static song_rb_region_t l[SONG_RB_MAX]; static song_rb_entry_t e[SONG_RB_MAX];
+      HX_ASSERT(song_regions(h, l) == 3 && song_entries(h, 1, e) == 3, "setup: three regions"); }
     song_cap_reset(h);
     {
         const int from = hx_stub_event_count();
@@ -98,7 +100,7 @@ int main(void) {
         song_run_to(h, ST(31));
         HX_ASSERT(pcs_since(from) == 1, "the same slot carrying on was relaunched (program resent)");
         HX_ASSERT(I->tracks[1].song_origin == origin, "the same slot carrying on was re-anchored");
-        HX_ASSERT(I->song.cur[1] == 1, "the playing region is the second");
+        HX_ASSERT(I->song.cur[1] == 1, "the playing region is the second");   /* internal: no read-back of the entry a track plays */
         song_run_to(h, ST(40));
         HX_ASSERT(pcs_since(from) == 2, "another slot was not launched");
         const song_on_t w[] = {{0, 60}, {ST(8), 62}, {ST(16), 60}, {ST(24), 62}, {ST(32), 64}};
@@ -133,15 +135,16 @@ int main(void) {
     /* ---- an edit elsewhere does not relaunch; a Session edit is heard at once ---- */
     hx_set_param(h, "song_clear", "");
     link1(h, 0, 1, 0);
-    hx_set_param(h, "song_rglen", "1 0 64");          /* a free (per-track) link, 4 bars */
-    HX_ASSERT(I->song.rg[1][0].len == 64 && I->song.rg[1][0].id == 0, "setup: a 4-bar link off the table");
+    HX_ASSERT(sv_len(h, 0, 64) == 0, "setup: the region made 4 bars");   /* the link loops to fill it */
+    { song_rb_entry_t e;
+      HX_ASSERT(song_entry_at(h, 1, 0, &e) >= 0 && e.len == 64 && e.slot == 0, "setup: a 4-bar link"); }
     song_note(h, 3, 0, 0, 80);
     song_cap_reset(h);
     {
         const int from = hx_stub_event_count();
         song_play_from(h, 0);
         song_run_to(h, ST(6));
-        link1(h, 32, 3, 0);                            /* another track, ahead */
+        link1(h, 64, 3, 0);                            /* another track, a region ahead */
         song_note(h, 1, 0, 12, 65);                    /* the Session clip itself */
         song_run_to(h, ST(30));
         HX_ASSERT(pcs_since(from) == 1, "an edit elsewhere relaunched the linked track");
@@ -157,7 +160,7 @@ int main(void) {
     song_note(h, 1, 4, 0, 72);
     hx_set_param(h, "t1_c4_step_0_gate", "200");      /* a long note, sounding when the slot empties */
     link1(h, 0, 1, 4);
-    hx_set_param(h, "song_rglen", "1 0 64");
+    HX_ASSERT(sv_len(h, 0, 64) == 0, "setup: the region made 4 bars");
     song_cap_reset(h);
     song_play_from(h, 0);
     song_run_to(h, ST(2));
@@ -171,7 +174,7 @@ int main(void) {
     { const int n = song_on_n;
       song_run_to(h, ST(60));
       HX_ASSERT(song_on_n == n, "an emptied slot played");
-      HX_ASSERT(I->playing && I->song.run == SONG_RUNNING, "the song stopped on an emptied slot"); }
+      HX_ASSERT(I->playing && song_rb_pos(h).run == 1, "the song stopped on an emptied slot"); }
     stop(h);
     /* ...and a song started on it is silent too */
     song_cap_reset(h);
@@ -184,7 +187,7 @@ int main(void) {
     hx_set_param(h, "song_clear", "");
     I->tracks[1].active_clip = 3;
     link1(h, 0, 1, 2);
-    hx_set_param(h, "song_rglen", "1 0 64");
+    HX_ASSERT(sv_len(h, 0, 64) == 0, "setup: the region made 4 bars");
     song_play_from(h, 0);
     song_run_to(h, song_now(h) + ST(4));
     HX_ASSERT(I->tracks[1].active_clip == 2 && I->tracks[1].clip_playing, "setup: the track plays the linked slot");
@@ -211,21 +214,25 @@ int main(void) {
     hx_set_param(h, "song_clear", "");
     I->tracks[1].active_clip = 3;
     link1(h, 0, 1, 2);
-    hx_set_param(h, "song_rglen", "1 0 64");
+    HX_ASSERT(sv_len(h, 0, 64) == 0, "setup: the region made 4 bars");
     song_play_from(h, 0);
     song_run_to(h, song_now(h) + ST(4));
     hx_set_param(h, "t1_launch_clip", "0");
     song_run_to(h, song_now(h) + SONG_BAR + ST(4));
-    HX_ASSERT(I->song.off == (1u << 1) && I->tracks[1].active_clip == 0, "setup: the hand launch took track 1");
+    HX_ASSERT(song_rb_pos(h).off == (1 << 1) && I->tracks[1].active_clip == 0, "setup: the hand launch took track 1");
     stop(h);
     HX_ASSERT(I->tracks[1].active_clip == 0, "a hand-launched track was sent back to the clip before the song");
 
-    /* ---- the same slot next door, but elsewhere in the clip (a copied piece):
-     * relaunched at its own phase, as starting there would play it ---- */
+    /* ---- the same slot next door, but elsewhere in the clip (a region whose
+     * first 8 steps were removed): relaunched at its own phase, as starting
+     * there would play it ---- */
     hx_set_param(h, "song_clear", "");
     link1(h, 0, 1, 0);                                 /* [0,16) */
-    hx_set_param(h, "song_copy", "1 8 16 16 0");       /* [16,24): the clip from its step 8 */
-    HX_ASSERT(I->song.rg_n[1] == 2 && I->song.rg[1][1].off == 8, "setup: a piece 8 steps into the clip");
+    link1(h, 16, 1, 0);                                /* [16,32) */
+    HX_ASSERT(sv_split(h, 24) == 0 && sv_rm(h, 16, 8) == 0, "setup: [16,24) the clip from its step 8");
+    { song_rb_entry_t e[SONG_RB_MAX];
+      HX_ASSERT(song_entries(h, 1, e) == 2 && e[1].start == 16 && e[1].len == 8 && e[1].off == 8 && e[1].slot == 0,
+                "setup: a piece 8 steps into the clip"); }
     song_cap_reset(h);
     {
         const int from = hx_stub_event_count();
@@ -237,42 +244,40 @@ int main(void) {
     }
     stop(h);
 
-    /* ---- a link next to a play-once copy: the track stays the song's ---- */
+    /* ---- a link next to a stretch where nothing launches (a gap): the track
+     * stays the song's ---- */
     hx_set_param(h, "song_clear", "");
-    hx_set_param(h, "t1_c0_length", "4");
     I->tracks[1].active_clip = 3;
-    song_put(h, 1, 0, 0, 16, 0);                       /* play-once, 4 steps of content */
-    link1(h, 16, 1, 2);                                /* [16,32) */
+    link1(h, 16, 1, 2);                                /* [16,32); [0,16) empty */
     song_play_from(h, 16);
     song_run_to(h, song_now(h) + ST(4));
     HX_ASSERT(I->tracks[1].active_clip == 2, "setup: on the link");
-    song_play_from(h, 8);                              /* the copy, past its content: nothing launches */
+    song_play_from(h, 8);                              /* the gap: nothing launches */
     song_run_to(h, song_now(h) + ST(3));
     stop(h);
-    HX_ASSERT(I->tracks[1].active_clip == 3, "a track left on the linked slot after a play-once region");
+    HX_ASSERT(I->tracks[1].active_clip == 3, "a track left on the linked slot after a stretch with nothing");
     /* ...and a loop wrapping from the link into it */
     I->tracks[1].active_clip = 3;
     hx_set_param(h, "song_loop", "8 32");
     hx_set_param(h, "song_loop_on", "1");
     song_play_from(h, 16);
     song_run_to(h, song_now(h) + ST(20));              /* past 32: back to 8 */
-    HX_ASSERT(I->song.run == SONG_RUNNING && song_pos(I) < 16, "setup: wrapped into the copy");
+    HX_ASSERT(song_rb_pos(h).run == 1 && song_rb_pos(h).pos < 16, "setup: wrapped into the gap");
     stop(h);
     HX_ASSERT(I->tracks[1].active_clip == 3, "a loop wrap from a link left the track on its slot");
     hx_set_param(h, "song_loop_clear", "");
-    hx_set_param(h, "t1_c0_length", "16");
 
     /* ---- the song turned off without a stop (Loop + Play's restart_at, a
      * Clear) hands a linked track back too ---- */
     hx_set_param(h, "song_clear", "");
     I->tracks[1].active_clip = 3;
     link1(h, 0, 1, 2);
-    hx_set_param(h, "song_rglen", "1 0 64");
+    HX_ASSERT(sv_len(h, 0, 64) == 0, "setup: the region made 4 bars");
     song_play_from(h, 0);
     song_run_to(h, song_now(h) + ST(4));
     hx_set_param(h, "transport", "restart_at:1:0:-1");
     song_run_to(h, song_now(h) + ST(4));
-    HX_ASSERT(I->song.run == SONG_OFF && I->tracks[1].active_clip == 3 && !I->song.lnk_on,
+    HX_ASSERT(song_rb_pos(h).run == 0 && I->tracks[1].active_clip == 3 && !I->song.lnk_on,   /* internal: no read-back of the tracks on a link */
               "restart_at left the track on the linked slot");
     stop(h);
     /* Stop with no transport running (a song waiting for Move's start) and a
@@ -284,7 +289,7 @@ int main(void) {
     I->song.run = SONG_RUNNING;
     HX_ASSERT(!I->playing, "setup: stopped");
     hx_set_param(h, "transport", "stop");
-    HX_ASSERT(I->song.run == SONG_OFF && I->tracks[1].active_clip == 3 && !I->song.lnk_on,
+    HX_ASSERT(song_rb_pos(h).run == 0 && I->tracks[1].active_clip == 3 && !I->song.lnk_on,   /* internal: no read-back of the tracks on a link */
               "Stop before the start left the track on the linked slot");
     I->tracks[1].active_clip = 3;
     song_play_from(h, 0);
@@ -294,18 +299,22 @@ int main(void) {
     HX_ASSERT(I->tracks[1].active_clip == 3 && !I->tracks[1].clip_playing, "a Clear left the track on the linked slot");
     stop(h);
 
-    /* ---- a copy (hidden row) region still plays as before beside a link ---- */
+    /* ---- a copy (hidden row) region still plays as before next to a link ---- */
     hx_set_param(h, "song_clear", "");
-    link1(h, 0, 1, 0);
-    song_put(h, 2, 0, 0, 16, 1);
-    HX_ASSERT(I->song.rg_n[2] == 1 && !SONG_RG_LINKED(&I->song.rg[2][0]), "setup: a copy on track 2");
+    link1(h, 0, 1, 0);                                 /* [0,16) linked */
+    link1(h, 16, 2, 0);                                /* [16,48) track 2's 2-bar clip, */
+    HX_ASSERT(sv_unique(h, 16) == 0, "setup: made unique");   /* its own copy */
+    { song_rb_entry_t e;
+      HX_ASSERT(song_entry_at(h, 2, 16, &e) >= 0 && e.slot < 0, "setup: a copy on track 2"); }
     song_cap_reset(h);
     song_play_from(h, 0);
     song_run_to(h, SONG_BAR - 1);
-    HX_ASSERT(I->tracks[2].active_clip >= CLIP_HID0 && I->tracks[1].active_clip == 0, "each plays its own kind");
+    HX_ASSERT(I->tracks[1].active_clip == 0, "the link plays its Session slot");
+    song_run_to(h, 2 * SONG_BAR - 1);
+    HX_ASSERT(I->tracks[2].active_clip >= CLIP_HID0, "the copy plays its own row");
     { int n60 = 0, n70 = 0;
       for (int i = 0; i < song_on_n; i++) { n60 += song_ons[i].note == 60; n70 += song_ons[i].note == 70; }
-      HX_ASSERT(n60 == 1 && n70 == 1, "a link and a copy side by side"); }
+      HX_ASSERT(n60 == 1 && n70 == 1, "a link and a copy one after the other"); }
     stop(h);
 
     hx_destroy(h);

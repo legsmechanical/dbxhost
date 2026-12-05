@@ -16,7 +16,7 @@ static int sp_globals_misc(sp_ctx_t *cx) {
     const char *val = cx->val;
 
     /* Song mode's store (seq8_song.c). Consumes the whole prefix. */
-    if (!strncmp(key, "song_", 5) || !strncmp(key, "scene_bars_", 11))
+    if (!strncmp(key, "song_", 5))
         return song_set_param(inst, key, val);
 
     /* pa_resolve "<target> <slot> <chain key> <kind> <min> <max> <step>" — JS

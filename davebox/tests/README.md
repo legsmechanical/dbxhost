@@ -120,9 +120,10 @@ committed. Regenerate only for an intended behavior change, with
 `song_jobs_wait` / `song_jobs_busy`, the ONE definition of "the song's jobs are
 done". A read no read-back carries (undo internals, combined-edge fields, a
 white-box poke) stays, marked `/* internal: why */` — the labeled set the
-refactor may have to update. Tests that build songs with the old per-track
-verbs (`song_put`, `song_rg*`, `song_unroll`, …) are ported in the refactor's
-Phase 1.
+refactor may have to update. **Build a song only with the keys the UI sends**,
+through the `sv_*` builders there (`sv_link`, `sv_link_len`, `sv_split`,
+`sv_unique`, `sv_paste`, `sv_combine`, `sv_clr`, …): the engine answers nothing
+else, so a song no gesture can make is not a song a test may pin.
 
 **Quick check of a refactor step:** `tests/run-song-fast.sh` (≈40 s): every unit
 named `*song*` (C and JS) with the fuzzers on a tenth of their seeds

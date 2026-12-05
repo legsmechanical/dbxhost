@@ -245,7 +245,7 @@ static hx_t *setup(int seed, int bake, char *desc, size_t dn) {
     } else if (bake) hx_set_param(h, "bake", "2 0 1 1 1 1");
     g_span = (uint32_t)span;
     if (getenv("BEL_DESC")) { clip_t *c2 = g_drum ? &dl_w(inst, inst->tracks[2].drum_clips[0], 1)->clip : &inst->tracks[1].clips[0]; printf("  setup seed %d bake %d:%s | notes %d len %u\n", seed, bake, desc, c2->note_count, c2->length); }
-    song_put_live(h, g_drum ? 2 : 1, 0, 0, span * 6 / TICKS_PER_STEP, 1);
+    HX_ASSERT(sv_link_len(h, 0, g_drum ? 2 : 1, 0, span * 6 / TICKS_PER_STEP) == 0, "the clip linked at 0");
     return h;
 }
 

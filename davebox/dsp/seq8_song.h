@@ -14,7 +14,6 @@
 #include <stdint.h>
 
 #define SONG_TRACKS         8
-#define SONG_SCENES         16
 #define SONG_ROWS           64     /* hidden rows: regions per track */
 #define SONG_MAX_BARS       999
 #define SONG_MAX_STEPS      (SONG_MAX_BARS * 16u)
@@ -27,14 +26,15 @@
 #define AU_PARTS            16     /* (= seq8_audio.h's: song_t holds a Combine's parts before the audio header) */
 #define SONG_RG_GAP         0xFE   /* song_t.cur_row: between a composite's parts (silence) */
 
-/* A track's region. Two kinds, told apart by `lnk`:
- *   a COPY (lnk 0): plays its own hidden row, CLIP_HID0 + row, which the job
- *     queue fills; the v2 region.
+/* A track's region: its part of a song-wide region (song_sr_t), always. Two
+ * kinds, told apart by `lnk`:
+ *   a COPY (lnk 0): plays its own hidden row, CLIP_HID0 + row (a unique
+ *     region's; Make unique, Combine and the unique edits write it).
  *   a LINK (lnk = Session slot + 1): plays that Session clip itself, looping
  *     to fill the region, its phase counted from start - off. No row (row is
  *     SONG_RG_NONE), no copy, no job; never play-once.
- * Both encodings keep 0 meaning "none", so a zeroed region is a copy that
- * belongs to no song-wide region. */
+ * Both encodings keep 0 meaning "none", so a zeroed one is a copy of no
+ * song-wide region (never one in the store). */
 typedef struct {
     uint32_t start;                /* step the region starts on */
     uint32_t len;                  /* steps it lasts, >= 1 */
@@ -42,7 +42,7 @@ typedef struct {
     uint8_t  row;                  /* a copy's hidden row, 0..SONG_ROWS-1; SONG_RG_NONE for a link */
     uint8_t  loop;                 /* 1: content repeats to the end; 0: plays once */
     uint8_t  lnk;                  /* a link: Session slot + 1; 0: a copy (hidden row) */
-    uint8_t  id;                   /* the song-wide region it belongs to (song_sr_t.id); 0: none */
+    uint8_t  id;                   /* the song-wide region it belongs to (song_sr_t.id), never 0 */
     /* A COMBINED copy's edges (song_comb_apply), where a linked region's
      * Session clip carried straight on across the span's edge before it was
      * combined (song_edge_cont): the copy goes on from that clip, and that
@@ -66,10 +66,9 @@ typedef struct {
  * covers every track, holding at most one region per track. The song-wide
  * table sits above the per-track store: each track's part of a song-wide
  * region is an entry of rg[t] carrying its id, and that entry is what plays.
- * song_sr_reconcile keeps the two true: an entry that no longer matches its
- * song-wide region (a per-track edit moved, trimmed or split it) leaves it
- * (id 0) and plays on as a free per-track region; a song-wide region left
- * with no entry goes. Song-wide regions never overlap; gaps are silent. */
+ * Every edit keeps the two true (song_sr_reconcile asserts it, and lets a
+ * song-wide region left with no entry go). Song-wide regions never overlap;
+ * gaps are silent. */
 #define SONG_SR_MAX         128    /* song-wide regions (ids 1..255 never run out) */
 #define SONG_SR_UNIQUE      1u     /* its entries are copies (hidden rows), not links */
 #define SONG_SR_BAKED       2u     /* a unique region with its play effects written in */
@@ -111,61 +110,50 @@ typedef struct {
 } song_pa_lane_t;
 
 /* Work the audio thread does one per block, so no single parameter call copies
- * more than one clip:
- *   SONG_JOB_PLACE  a clip of track t (slot src) into a new region at start
- *                   for len steps, from off, looping or not
- *   SONG_JOB_FILL   the content of slot src into row `start` of track t: the
- *                   right half of a split, already in the store, gets its copy
- *   SONG_JOB_DONE   nothing left to do (a fill whose rows were let go) */
-enum { SONG_JOB_PLACE = 0, SONG_JOB_FILL = 1, SONG_JOB_DONE = 2,
-       SONG_JOB_UNROLL = 3,               /* a looping region written out (seq8_unroll.c; its state is song_t.ur) */
-       SONG_JOB_PRINT = 4,                /* a placed region's Iter and direction printed (seq8_unroll.c) */
-       SONG_JOB_FLATTEN = 5,              /* a track's regions made one (seq8_flatten.c; its state is song_t.fl) */
+ * more than one clip (the numbers are the ones they always had): */
+enum { SONG_JOB_FLATTEN = 5,              /* a Combine's track written into one copy (seq8_flatten.c; its state is song_t.fl) */
        SONG_JOB_UQB = 6,                  /* a unique copy built into a held row: no region changes (song_t.uq) */
        SONG_JOB_UQS = 7 };                /* the unique edit those copies were for, applied at once (song_t.uq) */
 typedef struct {
     uint8_t  t, src, loop, kind;   /* src: the clip slot copied */
     uint32_t start, len, off;
-    uint8_t  row, row_set;         /* PLACE: the row it took, kept while a copy waits for memory */
+    uint8_t  row, row_set;         /* UQB / FLATTEN: the row the edit holds for it; UQB: taken */
     uint32_t cost;                 /* bytes of the song's budget promised to its copy (song_t.promised) */
-    uint8_t  orig;                 /* src was a row still waiting for its own copy (a split's right half):
-                                    * src reads what that copy reads until it is made, then this again */
     uint8_t  quiet;                /* part of a unique edit: its end is not an answer (the edit answers once) */
     uint8_t  eloop;                /* UQB copying (loop 1): the loop the copy's entry plays with */
     uint8_t  role;                 /* UQB: the copy's part in the edit (SONG_UQR_*) */
     uint8_t  copied;               /* UQB copying: made, its sample (an Audio clip) still loading */
     uint32_t foff;                 /* UQB from a Session slot: the steps into it its region was entered
                                     * at (an Audio copy's Free time counts from there: song_au_origin) */
-    uint8_t  fcomb;                /* FLATTEN for a Combine: the span start..start+len written, with every
-                                    * effect, into row `row` (built through row `fscr`), and held for the
-                                    * Combine's swap: no region changes */
-    uint8_t  fscr;
+    uint8_t  fscr;                 /* FLATTEN: the span start..start+len written, with every effect, into
+                                    * row `row` (built through row `fscr`), and held for the Combine's
+                                    * swap: no region changes */
     uint8_t  fit;                  /* UQB copying an empty clip for the region clip editor: the copy
                                     * takes the region's length (song_fit_empty) */
     uint8_t  blank;                /* UQB: no copy, a fresh empty clip in the row (song_blank) */
 } song_job_t;
 
-/* The Unroll or print at the head of the queue (seq8_unroll.c): the region it
- * was asked for, the row it builds into, and where each phase has got to.
- * Set up from its job when that job reaches the head. Runtime only. */
+/* A unique edit's copy being written out (seq8_unroll.c; Combine walks its
+ * regions with the same engine): the span asked for, the row it builds into,
+ * and where each phase has got to. Set up from its job when that job reaches
+ * the head. Runtime only. */
 typedef struct {
     uint8_t  busy, phase, t, src_row, dst_row, dst_set, dir, aud, lphase, lprev, q, al, at_def, at_v;
-    uint8_t  mode, rloop, cut;           /* 0 Unroll, 1 print; the region's loop as set up; print: pattern cut short */
+    uint8_t  rloop;                      /* the region's loop as set up */
     uint8_t  qo;                         /* the written clip's quantize: the clip's, or 0 when it is written into the positions */
     uint8_t  lpend;                      /* a fast lane's value due on the next slice's first tick (it read there) */
     /* a drum region: every owned lane in turn, each on its own length,
      * direction, step size and Iter, all from the one offset */
     uint8_t  drum, lane, dinit;
-    uint32_t tpsx, Rr;                   /* the largest lane step (the offset's grid); the region's R (Unroll, play once) */
+    uint32_t Rr;                         /* the region's R */
     uint32_t dws, dwl;                   /* the drum window the clip's master-clock automation and pressure read */
-    uint32_t lP[32];                     /* a looping print: each lane's pattern, in ticks */
     uint32_t pos0, offn, kp;
     uint32_t Rx;                         /* Combine, written in: where a ratchet's hits stop (0: the region's end) */
     uint8_t  rneg;                       /* ...and a note before the region plays its hits inside it (carried on into) */
     uint8_t  rmx;                        /* ...a Slicer clip with REMIX on: its remixed notes (ur_rmx_n) */
     uint8_t  fin;                        /* a Combine's region on a finer step than its own: its ratchets carried as Make unique carries them (ur_rx) */
     uint32_t dsig;                       /* a drum clip's lanes as measured (owned, counts, windows): a change mid-job is noticed */                 /* content time the written clip starts at; the region's offset after (steps) */
-    uint32_t passes, approx;             /* print: playback cycles in the pattern; notes placed nearest, not exact */
+    uint32_t approx;                     /* notes placed nearest, not exact */
     int8_t   lpp;
     uint16_t tps, L, ls, tps_out, li, lstep, ltis;
     uint16_t src_len, src_ls, src_tps, src_nc;      /* the source as measured: a change abandons */
@@ -185,7 +173,6 @@ typedef struct {
     uint32_t lrx;
     uint8_t  lstp, lrok;
     uint8_t  wi;                          /* Flatten writing the region's effects in: each note through fl_wi_note */
-    uint8_t  flc, rcross;                 /* Flatten counting with effects live: a ratchet's hits past the region's end */
     /* the source clip (a hidden row, or a linked region's Session slot), and
      * a unique edit's copy: built into row urow, held, and left there for the
      * edit's own swap (no region is read or changed) */
@@ -231,8 +218,8 @@ typedef struct {
      * steps [ca, cb) — regions i0 .. i0 + rn - 1 — written over that whole
      * span (a0 = ca, gaps silent), every effect written in, into the rows
      * the Combine holds (crow the copy's, cscr the one walked through);
-     * left there for the Combine's swap. Whole-track Flatten: comb 0, i0 0 */
-    uint8_t  comb, i0, crow, cscr;
+     * left there for the Combine's swap */
+    uint8_t  i0, crow, cscr;
     uint32_t ca, cb;
     /* a Combine's joined lane, as its span starts: what the target holds,
      * played up to there (the track's last region before the span, walked
@@ -318,7 +305,6 @@ typedef struct {
     /* saved */
     song_rg_t      rg[SONG_TRACKS][SONG_ROWS];   /* per track, sorted by start, never overlapping */
     uint8_t        rg_n[SONG_TRACKS];
-    uint16_t       scene_bars[SONG_SCENES];       /* a scene's length when placed; 0 = its longest clip */
     song_sr_t      sr[SONG_SR_MAX];               /* song-wide regions, sorted by start, never overlapping */
     uint8_t        sr_n;
     uint8_t        sr_fresh;                      /* runtime: id of the region song_link just made; it grows
@@ -392,11 +378,11 @@ typedef struct {
     uint8_t        ms_full;                       /* an event did not fit */
     uint16_t       ms_cur;                        /* the next event to play */
     uint32_t       ms_rev;                        /* bumped when playback changes a mute or solo */
-    /* rows a placement or a move is about to give a region that is not in the
-     * store yet: a split made meanwhile must not take them (bit row, per track) */
+    /* rows an edit under way has taken for copies not in the store yet (a
+     * unique edit's, a cut paste's): nothing else may take them (bit row, per track) */
     uint64_t       hold[SONG_TRACKS];
-    /* rows let go of while a copy OUT of them still waits for memory: kept
-     * (and held) until that copy is made, then released (song_rel_after) */
+    /* rows let go of while their track converted: kept (and held) until a
+     * job ends after it, then released (song_rel_after) */
     uint64_t       rel_after[SONG_TRACKS];
     /* bytes queued jobs will take when their copies are made: an edit checks
      * the budget against them too, so two edits cannot both pass and the
@@ -404,12 +390,7 @@ typedef struct {
     size_t         promised;
     song_unroll_t  ur;
     song_flat_t    fl;
-    uint8_t        fl_err;                        /* Flatten Song: the worst of its tracks' answers so far */
     song_uq_t      uq;                            /* the unique edit under way (op 0: none) */
-    uint8_t        wide;                          /* a song-wide edit is under way: the copies its splits queue
-                                                   * are not answers (it answers itself, once) */
-    uint8_t        split_row;                     /* a song-wide split of a unique region: the row index + 1
-                                                   * every track's second half takes (0: each its own) */
     /* region copies */
     song_job_t     job[SONG_JOBS];
     uint8_t        job_head, job_tail;
@@ -443,23 +424,21 @@ typedef struct {
 } song_t;
 
 enum { SONG_JOB_OK = 0, SONG_JOB_FULL, SONG_JOB_ROWS, SONG_JOB_QUEUE, SONG_JOB_EMPTY,
-       SONG_JOB_NOTES,                     /* Unroll: more notes or points than a region holds */
-       SONG_JOB_LONG,                      /* printed, but its pattern was longer than a print holds: cut */
-       SONG_JOB_DIFFERS,                   /* Flatten: the regions differ in what cannot be written in (Program, Conductor);
-                                            * (a Combine bakes a track whose regions differ in a setting automation cannot carry) */
+       SONG_JOB_NOTES,                     /* a copy written out: more notes or points than a clip holds */
+       SONG_JOB_LONG,                      /* (retired: a print's pattern cut short; kept so the codes after keep their numbers) */
+       SONG_JOB_DIFFERS,                   /* (retired: whole-track Flatten's regions differed) */
        SONG_JOB_LINKED,                    /* an edit that would copy or write a linked region (not yet supported) */
        SONG_JOB_MOVED,                     /* a unique edit's region changed while its copies were built */
        SONG_JOB_UFULL,                     /* SONG_UQ_MAX unique regions already */
        SONG_JOB_NOROW,                     /* no hidden row free on the tracks for a copy */
-       /* a Combine's refusals, each its own reason on the screen (Flatten
-        * answers the first two as SONG_JOB_DIFFERS, LANES as NOTES) */
+       /* a Combine's refusals, each its own reason on the screen */
        SONG_JOB_PROGRAM,                   /* the regions' clips send different Programs / Banks */
        SONG_JOB_COND,                      /* the Conductor's regions respond differently */
        SONG_JOB_REMIX,                     /* (retired: a Slicer clip's REMIX is written in; kept so the codes after keep their numbers) */
        SONG_JOB_LANES,                     /* more drum notes than a drum clip has lanes */
        SONG_JOB_AUDIO,                     /* (retired: an Audio track combines into a composite) */
        SONG_JOB_PARTS,                     /* an Audio track's combined region: more than AU_PARTS parts */
-       SONG_JOB_PLAYING,                   /* a Combine, Make unique or Flatten asked for, or due to swap, while the transport runs */
+       SONG_JOB_PLAYING,                   /* a Combine or Make unique asked for, or due to swap, while the transport runs */
        SONG_JOB_BUSY,                      /* Undo / Redo while an edit is still being built */
        SONG_JOB_NOUNDO,                    /* Undo / Redo with no step kept */
        SONG_JOB_UCHANGED,                  /* Undo / Redo after something else changed the regions (the step goes) */

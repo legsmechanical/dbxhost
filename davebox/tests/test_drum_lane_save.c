@@ -108,10 +108,9 @@ int main(void) {
         h = hx_create(NULL);
         inst = (seq8_instance_t *)h->inst;
         hx_set_param(h, "t2_l5_note_add", "72 100 12");
-        hx_set_param(h, "song_put", "2 0 0 64 1");
-        for (int i = 0; i < 20; i++) hx_render(h, 1);
+        HX_ASSERT(sv_link_len(h, 0, 2, 0, 64) == 0 && sv_unique(h, 0) == 0, "setup: a unique region");
         song_rb_entry_t e[SONG_RB_MAX];
-        HX_ASSERT(song_entries(h, 2, e) == 1, "control: a region");
+        HX_ASSERT(song_entries(h, 2, e) == 1 && e[0].slot < 0, "control: a region with its own copy");
         const int rc = CLIP_HID0 + e[0].row;
         HX_ASSERT(lane_grow_request(inst, 2, rc, 5, 1024), "asked");
         hx_render(h, 3);

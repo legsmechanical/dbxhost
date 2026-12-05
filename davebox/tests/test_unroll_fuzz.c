@@ -1,5 +1,8 @@
-/* tests/test_unroll_fuzz.c — Unroll, random clips (fixed seeds): each plays as
- * a looping region, is unrolled, plays again, and must sound the same.
+/* tests/test_unroll_fuzz.c — Make unique's written-out copy, random clips
+ * (fixed seeds): each is linked (the clip playing live, looping), played,
+ * made unique (its copy written out by the unroll engine), played again, and
+ * must sound the same. An offset: a longer link with its head cleared, so the
+ * rest launches that far into the clip.
  *   notes: every direction and style, clip resolutions 1/32..1/1, loop start
  *          not 0, region offsets up to three passes, micro-timing early and
  *          late, Iter conditions of mixed cycle lengths — note-ons exact
@@ -9,6 +12,25 @@
  * (Lanes at other rates are checked by test_unroll's cases; their last few
  * ticks after a pingpong turn are a known small difference.) */
 #include "unroll_fuzz.h"
+
+/* track 1's clip 0 linked at `off` for `len` steps, launching `off` steps
+ * into its content (the song plays on to off + len) */
+static void region_off(hx_t *h, int off, int len) {
+    region(h, 1, off + len);
+    if (off) HX_ASSERT(sv_clr(h, 0, off) == 0, "control: the head cleared");
+}
+/* Make unique on the region at `off`: its error, else -1 when track 1 did
+ * not get a written-out copy (forward, from its top, looping) */
+static int uniq_at(hx_t *h, int off, int *row) {
+    seq8_instance_t *inst = (seq8_instance_t *)h->inst;
+    const int err = sv_unique(h, off);
+    song_rb_entry_t e;
+    *row = -1;
+    if (err) return err;
+    if (song_entry_at(h, 1, (uint32_t)off, &e) < 0 || e.slot >= 0 || !e.loop || e.off) return -1;
+    *row = e.row;
+    return inst->tracks[1].clips[CLIP_HID0 + e.row].playback_dir ? -1 : 0;
+}
 
 static int fuzz_notes(int s0, int s1) {
     const int micro = 1, fdir = -1, faud = -1, tpsmode = 1, offmode = 1, lsmode = 1;
@@ -52,16 +74,15 @@ static int fuzz_notes(int s0, int s1) {
         int len = 8 + rnd(90);
         int content = (L * tps + 23) / 24;
         int off = offmode ? (rnd(3) ? rnd(content * 3 + 2) : 0) : 0;
-        region(h, 1, len);
-        if (off) { char v[32]; snprintf(v, sizeof v, "1 0 %d", off); hx_set_param(h, "song_rgoff", v); }
-        play(h, len, g_a, &g_an);
-        unroll(h, 1, 0);
-        int err = inst->song.job_err, lp = inst->song.rg[1][0].loop;
-        play(h, len, g_b, &g_bn);
-        int bad = (err || lp) ? -1 : cmp_notes(0);
+        region_off(h, off, len);
+        play(h, off + len, g_a, &g_an);
+        int row;
+        const int err = uniq_at(h, off, &row);
+        play(h, off + len, g_b, &g_bn);
+        int bad = err ? -1 : cmp_notes(0);
         if (bad) {
             fails++;
-            printf("FAIL seed %d: tps %d L %d ls %d dir %d aud %d len %d off %d err %d loop %d:%s\n", seed, tps, L, ls, dir, aud, len, off, err, lp, desc);
+            printf("FAIL seed %d: tps %d L %d ls %d dir %d aud %d len %d off %d err %d:%s\n", seed, tps, L, ls, dir, aud, len, off, err, desc);
             if (bad > 0) cmp_notes(1);
         }
         hx_destroy(h);
@@ -111,18 +132,17 @@ static int fuzz_lanes(int s0, int s1, int ownmode, int resetmode) {
         int len = 8 + rnd(90);
         int content = (L * tps + 23) / 24;
         int off = offmode ? (rnd(3) ? rnd(content * 3 + 2) : 0) : 0;
-        region(h, 1, len);
-        if (off) { char v[32]; snprintf(v, sizeof v, "1 0 %d", off); hx_set_param(h, "song_rgoff", v); }
-        play(h, len, g_a, &g_an);
-        unroll(h, 1, 0);
-        int err = inst->song.job_err, lp = inst->song.rg[1][0].loop;
-        pa_entry_t *d = lane(inst, 1, CLIP_HID0 + inst->song.rg[1][0].row, "cc:20");
-        play(h, len, g_b, &g_bn);
-        int bad = (err || lp) ? -1 : cmp_cc(20, ST(len) - 1, 0);
+        region_off(h, off, len);
+        play(h, off + len, g_a, &g_an);
+        int row;
+        const int err = uniq_at(h, off, &row);
+        pa_entry_t *d = row >= 0 ? lane(inst, 1, CLIP_HID0 + row, "cc:20") : NULL;
+        play(h, off + len, g_b, &g_bn);
+        int bad = err ? -1 : cmp_cc(20, ST(off + len) - 1, 0);
         if (bad) {
             fails++;
-            printf("%sFAIL seed %d: tps %d L %d ls %d dir %d aud %d len %d off %d rate %d own %u+%u err %d loop %d W %u cnt %d:%s\n", (d && d->loop_len == ST(len)) ? "WEQR " : "", seed, tps, L, ls, dir, aud, len, off, rate, lo, ll, err, lp, d ? d->loop_len : 0, d ? d->count : -1, desc);
-            if (bad > 0 && verbose) cmp_cc(20, ST(len) - 1, 1);
+            printf("%sFAIL seed %d: tps %d L %d ls %d dir %d aud %d len %d off %d rate %d own %u+%u err %d W %u cnt %d:%s\n", (d && d->loop_len == ST(len)) ? "WEQR " : "", seed, tps, L, ls, dir, aud, len, off, rate, lo, ll, err, d ? d->loop_len : 0, d ? d->count : -1, desc);
+            if (bad > 0 && verbose) cmp_cc(20, ST(off + len) - 1, 1);
         }
         hx_destroy(h);
     }
@@ -131,11 +151,11 @@ static int fuzz_lanes(int s0, int s1, int ownmode, int resetmode) {
 
 int main(void) {
     int f = fuzz_notes(1, 120);
-    HX_ASSERT(f == 0, "notes: every unrolled region plays its looping notes exactly");
+    HX_ASSERT(f == 0, "notes: every region made unique plays its linked notes exactly");
     f = fuzz_lanes(1, 60, 0, 1);
     HX_ASSERT(f == 0, "lanes following the clip: the same values");
     f = fuzz_lanes(61, 120, 1, 1);
     HX_ASSERT(f == 0, "lanes with their own window: the same values");
-    printf("PASS: unroll fuzz (120 note clips, 120 lanes: looping and unrolled sound the same)\n");
+    printf("PASS: unroll fuzz (120 note clips, 120 lanes: linked and made unique sound the same)\n");
     return 0;
 }

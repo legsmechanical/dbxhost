@@ -1,9 +1,8 @@
 /* tests/test_song_edit.c — editing song-wide regions as the song screen does:
  * song_len resizes the region covering a step (every entry takes the new
  * length, a link loops to fill it; lengthening stops at the next region and
- * the song's end and clears what a track held in the new part; shortening
- * under the playhead lets the track go); a region deleted with the gap left
- * (song_clr over its span) or closed (song_rm: everything after moves left,
+ * the song's end; shortening under the playhead lets the track go); a region
+ * deleted with the gap left (song_clr over its span) or closed (song_rm: everything after moves left,
  * the loop with it); and an insert inside a region (song_ins) splitting it
  * into two linked halves with the gap between. */
 #include "song_test_util.h"
@@ -107,17 +106,11 @@ int main(void) {
     len_key(h, 32, (int)SONG_MAX_STEPS);
     expect_sr(h, 32, SONG_MAX_STEPS - 32, 0x02, "clamped to the song's end");
     len_key(h, 32, 16);
-    /* ---- what a track holds in the new part makes way ---- */
-    {
-        song_put(h, 2, 0, 8, 4, 1);                         /* a copy of track 2's own, in [8,12) */
-        song_jobs_wait_n(h, 400, 0);
-        song_rb_entry_t e;
-        HX_ASSERT(song_entry_at(h, 2, 8, &e) >= 0 && e.id == 0, "setup: a free copy after A on track 2");
-        len_key(h, 0, 16);
-        expect_sr(h, 0, 16, 0x06, "lengthened over the copy");
-        HX_ASSERT(rg_n(h, 2) == 1 && song_entry_at(h, 2, 8, NULL) < 0, "the copy in the new part stayed: overlap");
-        expect_link(h, 2, 0, 16, 0, 0, "track 2 over the copy");
-    }
+    /* back to a bar: lengthening runs only into empty steps (regions never
+     * overlap), so nothing is in the new part to make way */
+    len_key(h, 0, 16);
+    expect_sr(h, 0, 16, 0x06, "lengthened back");
+    expect_link(h, 2, 0, 16, 0, 0, "track 2 lengthened back");
 
     /* ---- shortening under the playhead lets the track go ---- */
     {

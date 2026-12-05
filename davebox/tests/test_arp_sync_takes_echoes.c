@@ -32,7 +32,7 @@ static hx_t *rig(const char *bpm, uint32_t at, uint16_t gate, int delay, int rep
         hx_set_param(h, "t1_c0_pfx_set", "seq_arp_steps_mode 1");
         for (int k = 0; k < 8; k++) { char v[24]; snprintf(v, sizeof v, "seq_arp_step_vel %d %d", k, 20 + 10 * k); hx_set_param(h, "t1_c0_pfx_set", v); }
     }
-    song_put_live(h, 1, 0, 0, 16, 1);
+    HX_ASSERT(sv_link_len(h, 0, 1, 0, 16) == 0, "the clip linked at 0");
     return h;
 }
 

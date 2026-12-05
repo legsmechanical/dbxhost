@@ -355,7 +355,7 @@ static void rec_begin(seq8_instance_t *inst) {
     rec.tend = 0;
     {   /* another region of the track right at the span's end (it brings its own effects) */
         const int nx = f->i0 + f->rn;
-        rec.nx = f->comb && nx < s->rg_n[t] && s->rg[t][nx].start == f->cb ? nx : -1;
+        rec.nx = nx < s->rg_n[t] && s->rg[t][nx].start == f->cb ? nx : -1;
         rec.tail_arp = rec.nx < 0;
     }
     rec.on = 0; rec.oi = 0;

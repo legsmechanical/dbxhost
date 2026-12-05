@@ -64,11 +64,16 @@ int main(void) {
     }
 
     /* two regions of one track claiming one row: the first keeps it */
-    { const char *bad = "{\"v\":38,\"sgv\":3,\"sgr\":\"0:0:16:0:1:3:0:0;0:16:16:0:1:3:0:0\"}";
+    { const char *bad = "{\"v\":38,\"sgv\":3,\"sgw\":\"1:0:16:1;2:16:16:1\",\"sgr\":\"0:0:16:0:1:3:0:1;0:16:16:0:1:3:0:2\"}";
       static char keep[SONG_BLOB_MAX];
       strcpy(keep, song_blob);
       song_load_blob(in2, bad);
       HX_ASSERT(in2->song.rg_n[0] == 1 && in2->song.rg[0][0].row == 3, "a doubled row");
+      /* an entry that joins no region (saved with id 0, or naming one with
+       * another span) is dropped: every entry belongs to a region */
+      const char *loose = "{\"v\":38,\"sgv\":3,\"sgw\":\"1:0:16:1\",\"sgr\":\"0:0:16:0:1:3:0:1;1:0:16:0:1:4:0:0;2:0:8:0:1:5:0:1\"}";
+      song_load_blob(in2, loose);
+      HX_ASSERT(in2->song.rg_n[0] == 1 && in2->song.rg_n[1] == 0 && in2->song.rg_n[2] == 0, "an entry in no region dropped on load");
       song_load_blob(in2, keep);
       HX_ASSERT(s8_has(in2, 2, C, 5, 64), "control: the row is back before the next check"); }
 

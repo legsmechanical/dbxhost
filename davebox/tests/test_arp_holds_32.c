@@ -20,7 +20,7 @@ static hx_t *rig(int octaves) {
     hx_set_param(h, "t1_c0_pfx_set", "harm_interval2 2");
     hx_set_param(h, "t1_c0_pfx_set", "seq_arp_style 1");
     char v[32]; snprintf(v, sizeof v, "seq_arp_octaves %d", octaves); hx_set_param(h, "t1_c0_pfx_set", v);
-    song_put_live(h, 1, 0, 0, 64, 1);
+    HX_ASSERT(sv_link_len(h, 0, 1, 0, 64) == 0, "the clip linked at 0");
     return h;
 }
 

@@ -2,7 +2,7 @@
  * nothing else holds the song up: a song of only empty regions is saved and
  * loaded; a trailing empty region counts toward the song's length (playback,
  * the insert cap); and a song-wide clear cuts kept regions whichever path it
- * takes, and never when it is refused. */
+ * takes. */
 #include "song_test_util.h"
 
 static void wait_jobs(hx_t *h) {
@@ -25,22 +25,10 @@ int main(void) {
     HX_NO_LEAD(h);
     song_note(h, 1, 0, 0, 60);
 
-    /* ---- a refused song-wide clear cuts nothing (both regions inside it: the plain path) ---- */
-    song_put(h, 1, 0, 0, 64, 1); wait_jobs(h);       /* a free copy entry [0,64) on track 1 */
+    /* ---- a song-wide clear across two empty regions' edges ---- */
     hx_set_param(h, "song_new", "16 16");
     hx_set_param(h, "song_new", "32 16");
-    {
-        const uint64_t lk = I->hid_locked;
-        I->hid_locked &= 1ull;                       /* no spare row: the split is refused */
-        hx_set_param(h, "song_clr", "-1 16 48");
-        I->hid_locked = lk;
-        wait_jobs(h);
-        char m[200];
-        const int err = song_dg(h).err;
-        sr_read(h);
-        snprintf(m, sizeof m, "a refused clear left the empty regions alone (err %d, sr_n %d)", err, sr_n);
-        HX_ASSERT(err != 0 && sr_n == 2 && sr_at(h, 16) >= 0 && sr_at(h, 32) >= 0, m);
-    }
+    HX_ASSERT(sr_read(h) == 2, "setup: two empty regions");
     /* across both regions' edges (the unique-edit path): each keeps its outside part */
     hx_set_param(h, "song_clr", "-1 20 44");
     wait_jobs(h);

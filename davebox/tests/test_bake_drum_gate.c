@@ -26,7 +26,7 @@ static hx_t *rig(int gate_pct, int len, int echoes) {
 /* the lengths of the notes playback sounds, in order */
 static int played(hx_t *h, int *lens) {
     seq8_instance_t *inst = (seq8_instance_t *)h->inst;
-    song_put_live(h, 2, 0, 0, 16, 1);
+    HX_ASSERT(sv_link_len(h, 0, 2, 0, 16) == 0, "the clip linked at 0");
     hx_clear_capture(h); g_seen = 0; g_an = 0;
     song_play_from(h, 0);
     int guard = 400000;

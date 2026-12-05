@@ -295,21 +295,20 @@ int main(void) {
     {
         clip_t *cl; hx_t *h = grown(256, &cl);
         seq8_instance_t *inst = (seq8_instance_t *)h->inst;
-        hid_row_ensure(inst, 0);
-        clip_t *rc = &inst->tracks[2].clips[CLIP_HID0];
-        HX_ASSERT(clip_grow(rc, 1024), "control: a grown region clip");
-        hx_set_param(h, "t2_c17_length", "1024");
-        hx_set_param(h, "t2_c17_step_40_toggle", "60 100");
-        inst->song.rg[2][0] = (song_rg_t){ .start = 0, .len = 64, .row = 0, .loop = 0 };   /* internal: fixture — a region poked in over the grown row, the split is what is tested */
-        inst->song.rg_n[2] = 1;   /* internal: fixture — a region poked in over the grown row, the split is what is tested */
-        hx_set_param(h, "t2_c0_step_0_toggle", "60 100");
-        hx_set_param(h, "song_put", "2 0 16 16 1");      /* splits the region at 16 and 32 */
-        for (int i = 0; i < 20; i++) hx_render(h, 1);
+        clip_t *sc = &inst->tracks[2].clips[0];
+        HX_ASSERT(clip_grow(sc, 1024), "control: a grown Session clip");
+        hx_set_param(h, "t2_c0_length", "1024");
+        hx_set_param(h, "t2_c0_step_40_toggle", "60 100");
+        hx_set_param(h, "t2_c0_step_900_toggle", "60 100");
+        HX_ASSERT(sv_link(h, 0, 2, 0) == 0 && sv_unique(h, 0) == 0, "setup: the long clip linked, made unique");
+        HX_ASSERT(sv_split(h, 16) == 0 && sv_split(h, 32) == 0, "split at 16 and 32");
         int right = -1;
         song_rb_entry_t e[SONG_RB_MAX];
         const int ne = song_entries(h, 2, e);
         for (int i = 0; i < ne; i++) if (e[i].start == 32) right = e[i].row;
-        HX_ASSERT(ne == 3 && right >= 0 && inst->tracks[2].clips[CLIP_HID0 + right].steps[40],
+        /* each half written out from its own start: steps 40 and 900 at 8 and 868 */
+        const clip_t *rr = right >= 0 ? &inst->tracks[2].clips[CLIP_HID0 + right] : NULL;
+        HX_ASSERT(ne == 3 && rr && rr->length == 992 && rr->steps[8] && rr->steps[868],
                   "the long region splits, its right half whole (test_long_region_split has the rest)");
         hx_destroy(h);
     }

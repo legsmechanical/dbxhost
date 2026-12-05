@@ -43,8 +43,10 @@ int main(void) {
     HX_ASSERT(n > MAX_NOTES_PER_CLIP, "control: more than 512 notes");
     /* a song row's clip, grown too */
     hid_row_ensure(inst, 1);
-    inst->song.rg[2][0] = (song_rg_t){ .start = 0, .len = 16 * 64, .row = 1, .loop = 0 };   /* internal: fixture — a region poked in to own the row, the clip's save is what is tested */
+    inst->song.rg[2][0] = (song_rg_t){ .start = 0, .len = 16 * 64, .row = 1, .loop = 1, .id = 1 };   /* internal: fixture — a region poked in to own the row, the clip's save is what is tested */
     inst->song.rg_n[2] = 1;   /* internal: fixture — a region poked in to own the row, the clip's save is what is tested */
+    inst->song.sr[0] = (song_sr_t){ .start = 0, .len = 16 * 64, .id = 1, .flags = SONG_SR_UNIQUE, .tracks = 1u << 2 };   /* internal: fixture — its song-wide region */
+    inst->song.sr_n = 1;   /* internal: fixture — its song-wide region */
     clip_t *rc = &inst->tracks[2].clips[CLIP_HID0 + 1];
     HX_ASSERT(clip_grow(rc, 1024), "the song row's clip grew");
     hx_set_param(h, "t2_c18_length", "1024");
@@ -125,7 +127,12 @@ int main(void) {
         for (int r = 0; r < rows; r++) hid_row_ensure(inst, r);
         for (int r = 0; r < rows; r++)
             inst->song.rg[r % NUM_TRACKS][r / NUM_TRACKS] = (song_rg_t){ .start = (uint32_t)(r / NUM_TRACKS) * 1024u,   /* internal: fixture — 50 grown regions poked in, the reload's budget is what is tested */
-                                                                          .len = 1024, .row = (uint8_t)r, .loop = 0 };
+                                                                          .len = 1024, .row = (uint8_t)r, .loop = 1,
+                                                                          .id = (uint8_t)(r / NUM_TRACKS + 1) };
+        for (int k = 0; k * NUM_TRACKS < rows; k++) {   /* internal: fixture — their song-wide regions */
+            inst->song.sr[k] = (song_sr_t){ .start = (uint32_t)k * 1024u, .len = 1024, .id = (uint8_t)(k + 1), .flags = SONG_SR_UNIQUE };
+            inst->song.sr_n = (uint8_t)(k + 1);
+        }
         for (int t = 0; t < NUM_TRACKS; t++) inst->song.rg_n[t] = (uint8_t)((rows - t + NUM_TRACKS - 1) / NUM_TRACKS);   /* internal: fixture — 50 grown regions poked in, the reload's budget is what is tested */
         int grown = 0;
         for (int r = 0; r < rows; r++) {

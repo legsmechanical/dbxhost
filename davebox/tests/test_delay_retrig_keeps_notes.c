@@ -47,7 +47,7 @@ static void want(int ok, const char *what) {
 static int run(const nt_t *n, int nn, const char *const *set, int retrig, uint8_t p, uint32_t t) {
     hx_t *h = rig(n, nn, set);
     hx_set_param(h, "t1_c0_pfx_set", retrig ? "delay_retrig 1" : "delay_retrig 0");
-    song_put_live(h, 1, 0, 0, 32, 1);
+    HX_ASSERT(sv_link_len(h, 0, 1, 0, 32) == 0, "the clip linked at 0");
     play(h, 32, g_a, &g_an);
     const int r = sounding(p, t);
     hx_destroy(h);
@@ -68,7 +68,7 @@ int main(void) {
     { nt_t n[] = { { 24, 36, 60 }, { 48, 12, 64 } };
       hx_t *h = rig(n, 2, q);
       hx_set_param(h, "groove_kind", "1"); hx_set_param(h, "groove_amt", "60");
-      song_put_live(h, 1, 0, 0, 32, 1);
+      HX_ASSERT(sv_link_len(h, 0, 1, 0, 32) == 0, "the clip linked at 0");
       play(h, 32, g_a, &g_an);
       want(sounding(60, 58), "a swung note sounds on past the next note's start");
       hx_destroy(h); }
@@ -136,7 +136,7 @@ int main(void) {
         hx_set_param(h, "t3_c0_step_0_add",  "84 0 100 88 0 100 91 0 100");
         hx_set_param(h, "t3_c0_step_0_gate", "384");
         hx_set_param(h, "t3_c0_pfx_set",     "seq_arp_style 1");
-        song_put_live(h, 3, 0, 0, 48, 1);
+        HX_ASSERT(sv_link_len(h, 0, 3, 0, 48) == 0, "the clip linked at 0");
         play(h, 48, g_a, &g_an);
         int late = 0;
         for (int i = 0; i < g_an; i++) late += g_a[i].kind == 0 && g_a[i].tick >= 384 + 96;

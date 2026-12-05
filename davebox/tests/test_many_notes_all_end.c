@@ -16,7 +16,7 @@ static int run(int count) {
     cl->note_count = 0; cl->ticks_per_step = 24; cl->length = 16; cl->loop_start = 0;
     for (int i = 0; i < count; i++) clip_insert_note(cl, (uint32_t)i, 96, (uint8_t)(30 + i), 100);   /* all overlapping */
     clip_build_steps_from_notes(cl);
-    song_put_live(h, 1, 0, 0, 16, 1);
+    HX_ASSERT(sv_link_len(h, 0, 1, 0, 16) == 0, "the clip linked at 0");
     hx_clear_capture(h);
     g_seen = 0; g_an = 0;
     song_play_from(h, 0);

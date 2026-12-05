@@ -33,7 +33,7 @@ static hx_t *rig(int drum, const char *route) {
     hx_set_param(h, k, "delay_retrig 0");
     if (!drum) hx_set_param(h, k, "delay_pitch_fb 3");   /* 63 66 69: three echoes, not one merged pitch */
     snprintf(k, sizeof k, "t%d_route", t); hx_set_param(h, k, route);
-    song_put_live(h, t, 0, 0, 16, 1);
+    HX_ASSERT(sv_link_len(h, 0, t, 0, 16) == 0, "the clip linked at 0");
     return h;
 }
 

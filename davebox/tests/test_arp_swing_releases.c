@@ -23,7 +23,7 @@ static int one(const char *bpm, int amt, int retrig, uint32_t at, uint16_t gate,
     char v[16];
     hx_set_param(h, "groove_kind", "1");
     snprintf(v, sizeof v, "%d", amt); hx_set_param(h, "groove_amt", v);
-    song_put_live(h, 1, 0, 0, 16, 1);
+    HX_ASSERT(sv_link_len(h, 0, 1, 0, 16) == 0, "the clip linked at 0");
     /* to just before the loop comes round */
     hx_clear_capture(h);
     g_seen = 0; g_an = 0;

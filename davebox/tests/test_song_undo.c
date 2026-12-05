@@ -3,7 +3,7 @@
  * tapped in, is one step with all its links); Undo puts the regions back as
  * they were, Redo puts the edit back. A deleted unique region comes back with
  * its notes: the rows a kept step names are not freed until the step goes.
- * A no-op leaves the step alone; a change no step covers (Clear Song, a put)
+ * A no-op leaves the step alone; a change no step covers (Clear Song, a load)
  * leaves nothing to undo (the step goes at once, its rows freed). The UI's cue (ud_seq, the digest's last field)
  * moves once per step made, never on Undo or Redo. */
 #include "song_test_util.h"
@@ -135,9 +135,6 @@ int main(void) {
 
     /* ---- a change no step covers: nothing to undo ---- */
     HX_ASSERT(edit("song_redo", "") == SONG_JOB_OK && S->sr_n == 1, "Redo");
-    song_put(H, 1, 0, 64, 16, 1);
-    wait_jobs();
-    HX_ASSERT(edit("song_undo", "") == SONG_JOB_NOUNDO && S->rg_n[1] == 2, "a put since: the step went with it, nothing undone");
     HX_ASSERT(edit("song_len", "0 32") == SONG_JOB_OK, "a resize");
     hx_set_param(H, "song_clear", "");
     wait_jobs();
@@ -187,11 +184,7 @@ int main(void) {
         HX_ASSERT(edit("song_rm", "-1 0 16") == SONG_JOB_OK && S->sr_n == 0, "deleted");
         /* a kept row is not handed out as free */
         HX_ASSERT(song_free_row(I, 1, 0) != ru, "a row an undo step keeps is not a free row");
-        HX_ASSERT(edit("song_undo", "") == SONG_JOB_OK && S->sr_n == 1, "Undo");
-        /* a change no step covers, with no job behind it, drops the step at once */
-        hx_set_param(H, "song_rgdel", "1 0");
-        HX_ASSERT(!S->ud[SONG_UD_UNDO].ok && !S->ud[SONG_UD_REDO].ok, "song_rgdel: the steps went at once");
-        HX_ASSERT(!((song_hid_mask(S) >> ru) & 1u) || row_of(2, 0) == ru, "...and the rows only they kept");
+        HX_ASSERT(edit("song_undo", "") == SONG_JOB_OK && S->sr_n == 1 && row_of(1, 0) == ru, "Undo");
     }
     /* a new step clears Redo */
     hx_set_param(H, "song_clear", "");

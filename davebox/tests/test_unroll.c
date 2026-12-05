@@ -1,13 +1,16 @@
-/* tests/test_unroll.c — Unroll writes a looping region out as it plays.
+/* tests/test_unroll.c — Make unique writes a looping clip out as it plays.
  *
- * Each case plays a looping song region and records every note-on (and, for
- * automation, every CC) with the master tick it went out on; then unrolls it,
- * plays the same span again and compares: the two must be identical. Covered:
- * Iter conditions, Backward, Pingpong (Step and Audio styles), a region
- * starting partway into its content, a slower clip resolution, a long result
- * (the clip grows), a long source loop past 256 steps, ratchet and random
- * kept as step settings, automation following the clip (Forward and Backward),
- * a lane with its own window; and what Unroll refuses or abandons. */
+ * Each case links a clip into the song (a link plays the Session clip itself,
+ * live, looping) and records every note-on (and, for automation, every CC)
+ * with the master tick it went out on; then makes the region unique (its
+ * copy written out by the unroll engine), plays the same span again and
+ * compares: the two must be identical. Covered: Iter conditions, Backward,
+ * Pingpong (Step and Audio styles), a region starting partway into its
+ * content (the head of a longer link cleared: it launches there), a slower
+ * clip resolution, a long result (the copy grows), a long source loop past
+ * 256 steps, ratchet and random kept as step settings, automation following
+ * the clip (Forward and Backward), a lane with its own window, quantize kept
+ * live; and a source changed while its copy is written. */
 #include "song_test_util.h"
 
 #define ST(n) ((uint32_t)(n) * TICKS_PER_STEP)
@@ -42,13 +45,8 @@ static void play(hx_t *h, uint32_t end, ev_t *out, int *n) {
     hx_set_param(h, "transport", "stop");
     for (int i = 0; i < 64; i++) hx_render(h, 1);
 }
-static void unroll(hx_t *h, int t, int i) {
-    seq8_instance_t *inst = (seq8_instance_t *)h->inst;
-    char v[16];
-    snprintf(v, sizeof v, "%d %d", t, i);
-    hx_set_param(h, "song_unroll", v);
-    for (int k = 0; k < 4000 && (inst->song.ur.busy || inst->song.job_head != inst->song.job_tail); k++) hx_render(h, 1);
-}
+/* Make unique on the region over step pos: 0 = done */
+static int uniq(hx_t *h, int pos) { return sv_unique(h, pos); }
 static int n_ons(const ev_t *e, int n) { int c = 0; for (int i = 0; i < n; i++) c += !e[i].kind; return c; }
 /* Notes: every note-on, exactly. Automation: the value each CC holds on every
  * tick matches, within one 7-bit step, what the unrolled lane holds within one
@@ -108,31 +106,50 @@ static pa_entry_t *lane(seq8_instance_t *inst, int t, int c, const char *tgt) {
 static void iter(seq8_instance_t *inst, int t, int c, int step, int len, int idx) {
     inst->tracks[t].clips[c].step_iter[step] = (uint8_t)(len << 4 | idx);
 }
-/* A region of track t's Session clip 0 at step 0 for `len` steps, looping, and
- * a one-step region on track 7 at `len` so the song runs past it. */
+/* Track t's Session clip 0 linked at step 0 for `len` steps (the clip as it
+ * plays live), and track 7's clip 1 linked at `len` for one step, a region
+ * of its own, so the song runs past it. */
 static void region(hx_t *h, int t, int len) {
-    char k[48];
-    snprintf(k, sizeof k, "t7_c1_step_0_toggle"); hx_set_param(h, k, "40 1");
-    song_put_live(h, t, 0, 0, len, 1);   /* the clip as it plays live: Unroll from a directional row */
-    song_put(h, 7, 1, len, 1, 1);
+    hx_set_param(h, "t7_c1_step_0_toggle", "40 1");
+    HX_ASSERT(sv_link_len(h, 0, t, 0, len) == 0, "control: the clip linked");
+    HX_ASSERT(sv_link_len(h, len, 7, 1, 1) == 0, "control: the end marker linked");
 }
-/* the whole check: play, unroll, play, compare */
-static void check(hx_t *h, int t, int len, const char *what, int notes_only) {
+/* ...the region starting `off` steps into its content: a link `off + len`
+ * long with its first `off` steps cleared, so the rest launches `off` in */
+static void region_off(hx_t *h, int t, int off, int len) {
+    region(h, t, off + len);
+    if (!off) return;
+    HX_ASSERT(sv_clr(h, 0, off) == 0, "control: the head cleared");
+    song_rb_entry_t e;
+    HX_ASSERT(song_entry_at(h, t, (uint32_t)off, &e) >= 0 && e.slot == 0 && e.off == (uint32_t)off
+              && e.len == (uint32_t)len, "control: a link launching `off` steps in");
+}
+/* track t's copy (its hidden row's clip) in the region starting at `at` */
+static const clip_t *copy_of(hx_t *h, int t, int at) {
     seq8_instance_t *inst = (seq8_instance_t *)h->inst;
-    play(h, (uint32_t)len, g_a, &g_an);
+    song_rb_entry_t e;
+    HX_ASSERT(song_entry_at(h, t, (uint32_t)at, &e) >= 0 && e.slot < 0, "control: a copy");
+    return &inst->tracks[t].clips[CLIP_HID0 + e.row];
+}
+/* the whole check: play, make unique, play, compare (the region at `at`,
+ * `len` steps; the song plays to its end marker at at + len) */
+static void check_at(hx_t *h, int t, int at, int len, const char *what, int notes_only) {
+    play(h, (uint32_t)(at + len), g_a, &g_an);
     HX_ASSERT(n_ons(g_a, g_an) > 0, "control: the looping region plays notes");
-    const int row = inst->song.rg[t][0].row;
-    unroll(h, t, 0);
+    const int err = uniq(h, at);
+    song_rb_entry_t e;
     char m[160];
-    snprintf(m, sizeof m, "%s: unrolled (job_err %d)", what, inst->song.job_err);
-    HX_ASSERT(inst->song.job_err == SONG_JOB_OK && !inst->song.rg[t][0].loop && inst->song.rg[t][0].off == 0
-              && inst->song.rg[t][0].row != row && inst->song.rg[t][0].len == (uint32_t)len, m);
-    const clip_t *cl = &inst->tracks[t].clips[CLIP_HID0 + inst->song.rg[t][0].row];
+    snprintf(m, sizeof m, "%s: made unique (err %d)", what, err);
+    /* a written-out copy loops, being exactly its span, from its top */
+    HX_ASSERT(err == 0 && song_entry_at(h, t, (uint32_t)at, &e) >= 0 && e.slot < 0 && e.loop && e.off == 0
+              && e.len == (uint32_t)len, m);
+    const clip_t *cl = copy_of(h, t, at);
     HX_ASSERT(cl->playback_dir == 0 && cl->loop_start == 0 && (uint32_t)cl->length * cl->ticks_per_step == ST(len),
               "one forward pass the length of the region");
-    play(h, (uint32_t)len, g_b, &g_bn);
+    play(h, (uint32_t)(at + len), g_b, &g_bn);
     same(what, notes_only);
 }
+static void check(hx_t *h, int t, int len, const char *what, int notes_only) { check_at(h, t, 0, len, what, notes_only); }
 
 int main(void) {
     /* ---- 1. Forward with Iter conditions ---- */
@@ -146,7 +163,7 @@ int main(void) {
         region(h, 1, 96);
         check(h, 1, 96, "forward, Iter 1:2 and 2:3", 1);
         HX_ASSERT(n_ons(g_b, g_bn) == 3 + 6 + 2, "6 passes: 3 + 6 + 2 notes");
-        const clip_t *cl = &inst->tracks[1].clips[CLIP_HID0 + inst->song.rg[1][0].row];
+        const clip_t *cl = copy_of(h, 1, 0);
         int iters = 0;
         for (int s = 0; s < cl->cap; s++) iters += cl->step_iter[s] != 0;
         HX_ASSERT(!iters, "no Iter conditions left: they are written out");
@@ -200,9 +217,8 @@ int main(void) {
         HX_NO_LEAD(h);
         song_note(h, 1, 0, 0, 60); song_note(h, 1, 0, 4, 62); song_note(h, 1, 0, 12, 64);
         iter(inst, 1, 0, 12, 2, 1);
-        region(h, 1, 40);
-        hx_set_param(h, "song_rgoff", "1 0 21");      /* more than one pass in: the Iter count still starts at the region */
-        check(h, 1, 40, "offset 21", 1);
+        region_off(h, 1, 21, 40);                     /* more than one pass in: the Iter count still starts at the region */
+        check_at(h, 1, 21, 40, "offset 21", 1);
         hx_destroy(h);
     }
 
@@ -230,7 +246,7 @@ int main(void) {
         iter(inst, 1, 0, 8, 4, 3);
         region(h, 1, 1024);
         check(h, 1, 1024, "64 bars", 1);
-        const clip_t *cl = &inst->tracks[1].clips[CLIP_HID0 + inst->song.rg[1][0].row];
+        const clip_t *cl = copy_of(h, 1, 0);
         HX_ASSERT(cl->ext && cl->cap >= 1024 && cl->steps[1000 - 1000 % 16] , "grown, a note in the last bars");
         hx_destroy(h);
     }
@@ -241,18 +257,14 @@ int main(void) {
         seq8_instance_t *inst = (seq8_instance_t *)h->inst;
         HX_NO_LEAD(h);
         hx_set_param(h, "t1_c0_step_0_toggle", "59 100");
-        song_put(h, 1, 0, 0, 16, 1);                  /* a region row to grow */
-        const int row = inst->song.rg[1][0].row;
-        clip_t *rc = &inst->tracks[1].clips[CLIP_HID0 + row];
-        HX_ASSERT(clip_grow(rc, 512), "control: a grown region clip");
-        char k[48];
-        snprintf(k, sizeof k, "t1_c%d_length", CLIP_HID0 + row); hx_set_param(h, k, "320");
-        snprintf(k, sizeof k, "t1_c%d_step_300_toggle", CLIP_HID0 + row); hx_set_param(h, k, "61 100");
-        snprintf(k, sizeof k, "t1_c%d_step_10_toggle", CLIP_HID0 + row); hx_set_param(h, k, "62 100");
+        clip_t *rc = &inst->tracks[1].clips[0];       /* the Session clip, grown */
+        HX_ASSERT(clip_grow(rc, 512), "control: a grown clip");
+        hx_set_param(h, "t1_c0_length", "320");
+        hx_set_param(h, "t1_c0_step_300_toggle", "61 100");
+        hx_set_param(h, "t1_c0_step_10_toggle", "62 100");
+        HX_ASSERT(rc->length == 320 && rc->steps[300] && rc->steps[10], "control: a 320-step clip");
         rc->playback_dir = 1;
-        hx_set_param(h, "song_rglen", "1 0 640");
-        hx_set_param(h, "t7_c1_step_0_toggle", "40 1");
-        song_put(h, 7, 1, 640, 1, 1);
+        region(h, 1, 640);
         check(h, 1, 640, "a 320-step source loop, backward", 1);
         hx_destroy(h);
     }
@@ -266,8 +278,8 @@ int main(void) {
         inst->tracks[1].clips[0].step_ratchet[4] = 3;
         inst->tracks[1].clips[0].step_random[4] = 40;
         region(h, 1, 32);
-        unroll(h, 1, 0);
-        const clip_t *cl = &inst->tracks[1].clips[CLIP_HID0 + inst->song.rg[1][0].row];
+        HX_ASSERT(uniq(h, 0) == 0, "control: made unique");
+        const clip_t *cl = copy_of(h, 1, 0);
         HX_ASSERT(cl->steps[4] && cl->steps[20] && cl->step_ratchet[4] == 3 && cl->step_ratchet[20] == 3
                   && cl->step_random[4] == 40 && cl->step_random[20] == 40, "both passes' steps keep ratchet 3 and random 40");
         hx_destroy(h);
@@ -276,15 +288,13 @@ int main(void) {
     /* ---- 10. Automation following the clip, Forward ---- */
     {
         hx_t *h = hx_create(NULL);
-        seq8_instance_t *inst = (seq8_instance_t *)h->inst;
         HX_NO_LEAD(h);
         song_note(h, 1, 0, 0, 60); song_note(h, 1, 0, 8, 62);
         hx_set_param(h, "t1_pa_set", "0 cc:20 0 1000");
         hx_set_param(h, "t1_pa_set", "0 cc:20 120 9000");
         hx_set_param(h, "t1_pa_set", "0 cc:20 300 16000");
-        region(h, 1, 48);
-        hx_set_param(h, "song_rgoff", "1 0 3");
-        check(h, 1, 48, "a lane following the clip, forward, offset 3", 0);
+        region_off(h, 1, 3, 48);
+        check_at(h, 1, 3, 48, "a lane following the clip, forward, offset 3", 0);
         HX_ASSERT(n_ccs(g_a, g_an) > 20, "control: the lane sends its values");
         hx_destroy(h);
     }
@@ -335,9 +345,8 @@ int main(void) {
         hx_set_param(h, "t1_pa_set", "0 cc:23 100 14000");
         pa_entry_t *e = lane(inst, 1, 0, "cc:23");
         e->loop_off = 0; e->loop_len = 6 * TICKS_PER_STEP;      /* its own 6-step window */
-        region(h, 1, 40);
-        if (off) hx_set_param(h, "song_rgoff", "1 0 5");
-        check(h, 1, 40, off ? "a lane with its own window, offset 5" : "a lane with its own window", 0);
+        region_off(h, 1, off, 40);
+        check_at(h, 1, off, 40, off ? "a lane with its own window, offset 5" : "a lane with its own window", 0);
         HX_ASSERT(n_ccs(g_a, g_an) > 20, "control: the lane sends its values");
         hx_destroy(h);
     }
@@ -358,7 +367,7 @@ int main(void) {
         cl->playback_dir = 1;
         region(h, 1, 48);
         check(h, 1, 48, "quantize 60, backward", 1);
-        const clip_t *dc = &inst->tracks[1].clips[CLIP_HID0 + inst->song.rg[1][0].row];
+        const clip_t *dc = copy_of(h, 1, 0);
         HX_ASSERT(dc->pfx_params.quantize == 60, "the written clip keeps its quantize: live");
         {   /* the early note keeps its 9 ticks of micro-timing in the written clip */
             int early = 0;
@@ -369,28 +378,30 @@ int main(void) {
         hx_destroy(h);
     }
 
-    /* ---- 12. What Unroll refuses, and a region changed while it works ---- */
+    /* ---- 12. The source changed while its copy is written: the edit is
+     * abandoned (MOVED), the region still linked, the row let go ---- */
     {
         hx_t *h = hx_create(NULL);
         seq8_instance_t *inst = (seq8_instance_t *)h->inst;
         song_note(h, 1, 0, 0, 60);
-        region(h, 1, 32);
-        hx_set_param(h, "song_rgloop", "1 0 0");
-        hx_set_param(h, "song_unroll", "1 0");
-        HX_ASSERT(inst->song.job_err == SONG_JOB_EMPTY && !inst->song.ur.busy, "a region that does not loop: refused");
-        hx_set_param(h, "song_rgloop", "1 0 1");
-        const int row = inst->song.rg[1][0].row;
-        hx_set_param(h, "song_unroll", "1 0");
+        inst->tracks[1].clips[0].step_iter[0] = 2 << 4 | 1;
+        region(h, 1, 1024);
+        hx_set_param(h, "song_unique", "0");
         hx_render(h, 1);
-        hx_set_param(h, "song_rglen", "1 0 16");      /* the region changes under it */
-        for (int k = 0; k < 400 && inst->song.ur.busy; k++) hx_render(h, 1);
-        HX_ASSERT(inst->song.rg[1][0].row == row && inst->song.rg[1][0].loop && inst->song.job_err == SONG_JOB_EMPTY,
-                  "a changed region: the Unroll is abandoned, the region as it now is");
-        HX_ASSERT(!inst->song.hold[1] && !inst->song.ur.busy, "...and the row it was building in is let go");
+        HX_ASSERT(song_jobs_busy(inst), "control: the copy still being written");
+        hx_set_param(h, "t1_c0_length", "8");         /* the source changes under it */
+        song_jobs_wait(h);
+        song_rb_entry_t e;
+        HX_ASSERT(song_dg(h).err == SONG_JOB_MOVED && song_entry_at(h, 1, 0, &e) >= 0 && e.slot == 0 && e.len == 1024,
+                  "a source changed: the copy is abandoned, the region still linked");
+        uint64_t held = 0;
+        for (int t = 0; t < SONG_TRACKS; t++) held |= inst->song.hold[t];   /* internal: rows held for a build have no read-back */
+        HX_ASSERT(!held, "...and the row it was building in is let go");
         hx_destroy(h);
     }
 
-    printf("PASS: unroll (forward + Iter, backward, pingpong step / audio, offset, 1/8 steps, 64 bars grown, "
-           "a 320-step source, ratchet / random kept, lanes forward + backward, /2 pingpong, x2 backward, own window, refusals)\n");
+    printf("PASS: unroll via Make unique (forward + Iter, backward, pingpong step / audio, offset, 1/8 steps, 64 bars grown, "
+           "a 320-step source, ratchet / random kept, lanes forward + backward, /2 pingpong, x2 backward, own window, "
+           "quantize live, a source changed mid-write)\n");
     return 0;
 }

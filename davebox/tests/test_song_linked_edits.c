@@ -1,10 +1,9 @@
 /* tests/test_song_linked_edits.c — song-wide edits around linked regions:
  * bars inserted or removed on every track move the song-wide regions with
  * their entries (a region across the edit becomes two, the second its own
- * region, its entries keeping their phase); a link onto several tracks'
- * copies checks the splits of all of them together (queue room is shared),
- * all or nothing; and Record refuses on a track playing a link (its take
- * would write through into the Session clip). */
+ * region, its entries keeping their phase); and Record refuses on a track
+ * playing a link (its take would write through into the Session clip), not
+ * on one playing its own copy. */
 #include "song_test_util.h"
 
 static void link1(hx_t *h, int start, int t, int c) {
@@ -22,9 +21,6 @@ static int sr_at(hx_t *h, uint32_t start, song_rb_region_t *w) {
     for (int k = 0; k < n && k < SONG_RB_MAX; k++) if (sr_l[k].start == start) { if (w) *w = sr_l[k]; return k; }
     return -1;
 }
-/* track t's entries, read back */
-static song_rb_entry_t rg_l[SONG_RB_MAX];
-static int rg_read(hx_t *h, int t) { return song_entries(h, t, rg_l); }
 /* region k is [start, start+len) and holds exactly `tracks` */
 static void expect_sr(hx_t *h, uint32_t start, uint32_t len, uint8_t tracks, const char *what) {
     char m[160];
@@ -39,7 +35,6 @@ int main(void) {
     hx_t *h = hx_create(NULL);
     seq8_instance_t *I = (seq8_instance_t *)h->inst;
     HX_NO_LEAD(h);
-    song_t *s = &I->song;                                   /* internal: only for the job-queue setup poke below */
 
     song_note(h, 1, 0, 0, 60); song_note(h, 1, 0, 8, 62);
     song_note(h, 1, 2, 0, 64);
@@ -103,47 +98,13 @@ int main(void) {
         HX_ASSERT(sr_read(h) == SONG_SR_MAX && sr_l[1].start == 20, "an insert between regions was refused");
     }
 
-    /* ---- a link onto several tracks' copies: their splits checked together ---- */
-    {
-        hx_set_param(h, "song_clear", "");
-        hx_set_param(h, "t2_c0_length", "16");
-        song_put(h, 1, 0, 1000, 64, 1);
-        song_put(h, 2, 0, 1000, 64, 1);
-        song_jobs_wait_n(h, 400, 0);
-        HX_ASSERT(rg_read(h, 1) == 1 && rg_read(h, 2) == 1, "setup: a long copy on tracks 1 and 2");
-        /* the queue with one slot left: each split alone fits, the two do not */
-        while (song_dg(h).jobs < SONG_JOBS - 1) {
-            song_job_t *j = &s->job[s->job_head % SONG_JOBS];   /* internal: setup poke, a queue one slot short of full (no verb fills it) */
-            memset(j, 0, sizeof *j);
-            j->kind = SONG_JOB_DONE; j->t = 7;
-            s->job_head++;                                      /* internal: the same setup poke */
-        }
-        const uint32_t seq = song_dg(h).jseq;
-        hx_set_param(h, "song_link_row", "1016 0");
-        const song_dg_t d = song_dg(h);
-        HX_ASSERT(d.err == SONG_JOB_QUEUE && d.jseq != seq, "two splits into one queue slot were not refused");
-        HX_ASSERT(sr_read(h) == 0 && rg_read(h, 1) == 1 && rg_read(h, 2) == 1, "a refused link changed something");
-        rg_read(h, 1);
-        const uint32_t len1 = rg_l[0].len;
-        rg_read(h, 2);
-        HX_ASSERT(len1 == 64 && rg_l[0].len == 64, "a refused link cut a copy");
-        song_jobs_wait_n(h, 400, 0);
-        hx_set_param(h, "song_link_row", "1016 0");            /* control: with room, it lands */
-        HX_ASSERT(sr_read(h) == 1 && rg_read(h, 1) == 3 && rg_read(h, 2) == 3, "control: the link with room");
-        for (int t = 1; t <= 2; t++) {
-            const int n = rg_read(h, t);
-            for (int i = 1; i < n; i++)
-                HX_ASSERT(rg_l[i - 1].start + rg_l[i - 1].len <= rg_l[i].start, "regions overlap");
-        }
-        song_jobs_wait_n(h, 400, 0);
-    }
-
-    /* ---- Record refuses on a track playing a link ---- */
+    /* ---- Record refuses on a track playing a link, not on one playing a copy ---- */
     {
         hx_set_param(h, "song_clear", "");
         link1(h, 0, 1, 0);
-        hx_set_param(h, "song_rglen", "1 0 64");
-        song_put(h, 2, 0, 0, 64, 1);                          /* a copy: Record works there */
+        HX_ASSERT(sv_len(h, 0, 64) == 0, "setup: [0,64) track 1 linked");
+        link1(h, 64, 2, 0);
+        HX_ASSERT(sv_len(h, 64, 64) == 0 && sv_unique(h, 64) == 0, "setup: [64,128) track 2, its own copy");
         song_play_from(h, 0);
         song_run_to(h, song_now(h) + 4 * TICKS_PER_STEP);
         const uint32_t rs = song_rb_ms(h).rec_seq;
@@ -158,6 +119,9 @@ int main(void) {
             HX_ASSERT(sscanf(out, "%d %d %d %d %d %d", &ev, &full, &rec, &rev, &rseq, &rerr) == 6 && rerr == SONG_JOB_LINKED,
                       "the refusal is not in the readback");
         }
+        song_play_from(h, 64);                                /* track 2 on its copy */
+        song_run_to(h, song_now(h) + 4 * TICKS_PER_STEP);
+        HX_ASSERT(I->tracks[2].active_clip >= CLIP_HID0, "setup: track 2 plays its copy");
         hx_set_param(h, "t2_recording", "1");
         HX_ASSERT(I->tracks[2].recording, "Record refused on a copy");
         hx_set_param(h, "t2_recording", "0");
@@ -169,6 +133,6 @@ int main(void) {
     }
 
     hx_destroy(h);
-    printf("PASS: song-wide edits around links: shift, shared split check, Record refused\n");
+    printf("PASS: song-wide edits around links: shift, split, Record refused\n");
     return 0;
 }

@@ -41,7 +41,7 @@ static hx_t *rig(int drum, int fixed) {
         snprintf(v, sizeof v, "delay_gate_fb %d", fixed);
         hx_set_param(h, "t1_c0_pfx_set", v);
     }
-    song_put_live(h, drum ? 2 : 1, 0, 0, 16, 1);
+    HX_ASSERT(sv_link_len(h, 0, drum ? 2 : 1, 0, 16) == 0, "the clip linked at 0");
     return h;
 }
 
@@ -77,7 +77,7 @@ static hx_t *one(uint32_t at, uint16_t gate, const char *const *set) {
         if ((*set)[0] == '!') { hx_set_param(h, *set + 1, set[1]); set++; }
         else hx_set_param(h, "t1_c0_pfx_set", *set);
     }
-    song_put_live(h, 1, 0, 0, 16, 1);
+    HX_ASSERT(sv_link_len(h, 0, 1, 0, 16) == 0, "the clip linked at 0");
     return h;
 }
 /* no pitch left sounding, no off before its on */
@@ -180,7 +180,7 @@ int main(void) {
         ln->pfx_params.gate_time = 50;
         hx_set_param(h, "groove_kind", "1");
         hx_set_param(h, "groove_amt", "100");
-        song_put_live(h, 2, 0, 0, 16, 1);
+        /* (linked already: the region plays the Session clip as edited) */
         const uint8_t p = ln->midi_note;
         play(h, 16, g_a, &g_an);
         int open = 0, bad = 0, ons = 0;
@@ -230,7 +230,7 @@ int main(void) {
         clip_t *cl = &inst->tracks[1].clips[0];
         clip_insert_note(cl, 0, 192, 45, 100);
         clip_build_steps_from_notes(cl);
-        song_put_live(h, 1, 0, 0, 16, 1);
+        /* (linked already: the region plays the Session clip as edited) */
         play(h, 16, g_a, &g_an);
         int late45 = 0;
         for (int i = 0; i < g_an; i++) late45 += !g_a[i].kind && g_a[i].a == 45 && g_a[i].tick > 100 && g_a[i].tick < 192;
@@ -284,7 +284,7 @@ int main(void) {
         clip_t *cl = &inst->tracks[1].clips[0];
         clip_insert_note(cl, 36, 96, 45, 100);
         clip_build_steps_from_notes(cl);
-        song_put_live(h, 1, 0, 0, 16, 1);
+        /* (linked already: the region plays the Session clip as edited) */
         play(h, 16, g_a, &g_an);
         uint32_t on = 0;
         const int n = len_of(45, 30, &on);
@@ -321,7 +321,7 @@ int main(void) {
         snprintf(v, sizeof v, "delay_pitch_fb %d", pf); hx_set_param(h, "t1_c0_pfx_set", v);
         snprintf(v, sizeof v, "delay_gate_fb %d", fixed); hx_set_param(h, "t1_c0_pfx_set", v);
         if (arp) { hx_set_param(h, "t1_c0_pfx_set", "seq_arp_style 1"); hx_set_param(h, "t1_c0_pfx_set", "seq_arp_rate 1"); }
-        song_put_live(h, 1, 0, 0, 64, 1);
+        HX_ASSERT(sv_link_len(h, 0, 1, 0, 64) == 0, "the clip linked at 0");
         hx_clear_capture(h); g_seen = 0; g_an = 0;
         song_play_from(h, 0);
         for (int g = 0; inst->playing && song_now(h) < 1500 && g < 4000000; g++) {

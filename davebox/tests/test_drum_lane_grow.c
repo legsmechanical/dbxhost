@@ -3,12 +3,12 @@
  * thread adopts it. Checked:
  *   - a lane grows, keeps what it held, and is counted against the budget
  *   - every path that resets or recycles a lane lets its block go: a drum
- *     clip reset, a lane reset key, a song row released (the lane block
- *     recycled), a new project (a CLEAR keeps the block, as a melodic clear)
+ *     clip reset, a lane reset key, a song row released by Clear Song (the
+ *     lane block recycled), a new project (a CLEAR keeps the block, as a melodic clear)
  *   - a lane block re-owned by the same container and lane before the answer
  *     lands does not adopt it (only the lane's generation can tell)
  *   - Session copies refuse a grown lane rather than write one past its storage
- *     (a song placement and a split copy it whole, into a lane grown as far):
+ *     (Make unique and a split copy it whole, into a lane grown as far):
  *     row copy, clip copy, lane copy; and a several-lane
  *     phrase preview leaves it as it was
  *   - an answer for a lane let go before it arrived is not adopted (nor by
@@ -17,7 +17,7 @@
  *   - the Undo blocks are not committed for a grown lane (drum Undo does not
  *     use them yet), and a lane's pending flag clears with its answer
  *   - a track with a grown lane counts as grown (conversion refuses it) */
-#include "harness.h"
+#include "song_test_util.h"
 
 static size_t bytes(void) { return __atomic_load_n(&g_cb_bytes, __ATOMIC_RELAXED); }
 /* drum track 2, clip 0, lane 5 owned, a note at step 3 */
@@ -27,6 +27,14 @@ static drum_lane_t *setup(hx_t *h) {
     drum_clip_t *dc = inst->tracks[2].drum_clips[0];
     HX_ASSERT(dc && dl_owned(dc, 5), "control: lane 5 owned");
     return dc->lane_p[5];
+}
+/* track 2's Session clip 0 linked at 0 (len steps; 0: the clip's length) and
+ * made unique: the hidden clip its copy is in */
+static int unique_row(hx_t *h, int len) {
+    HX_ASSERT(sv_link_len(h, 0, 2, 0, len) == 0 && sv_unique(h, 0) == 0, "control: linked, made unique");
+    song_rb_entry_t e;
+    HX_ASSERT(song_entry_at(h, 2, 0, &e) >= 0 && e.slot < 0, "control: a copy of its own");
+    return CLIP_HID0 + e.row;
 }
 static void grow(hx_t *h, int t, int c, int l, uint32_t cap) {
     seq8_instance_t *inst = (seq8_instance_t *)h->inst;
@@ -113,17 +121,14 @@ int main(void) {
         hx_t *h = hx_create(NULL);
         seq8_instance_t *inst = (seq8_instance_t *)h->inst;
         setup(h);
-        hx_set_param(h, "song_put", "2 0 0 16 1");
-        for (int i = 0; i < 20; i++) hx_render(h, 1);
-        HX_ASSERT(inst->song.rg_n[2] == 1, "control: placed");
-        const int c = CLIP_HID0 + inst->song.rg[2][0].row;
+        const int c = unique_row(h, 16);
         drum_clip_t *dc = inst->tracks[2].drum_clips[c];
         HX_ASSERT(dc && dl_owned(dc, 5), "control: the region's lane 5 owned");
         drum_lane_t *rl = dc->lane_p[5];
         grow(h, 2, c, 5, 2048);
         HX_ASSERT(rl->clip.ext && rl->clip.cap == 2048, "the region's lane grew");
         HX_ASSERT(lane_grow_request(inst, 2, c, 5, 4096), "a further growth asked for");
-        hx_set_param(h, "song_rgdel", "2 0");        /* the row goes: its lane block back on the free stack */
+        hx_set_param(h, "song_clear", "");           /* the row goes: its lane block back on the free stack */
         HX_ASSERT(!rl->clip.ext, "released: the lane is on its grid");
         hx_set_param(h, "t2_l9_note_add", "0 100 12");   /* a new owner may take the recycled block */
         for (int i = 0; i < 40; i++) hx_render(h, 1);
@@ -137,9 +142,7 @@ int main(void) {
         hx_t *h = hx_create(NULL);
         seq8_instance_t *inst = (seq8_instance_t *)h->inst;
         setup(h);
-        hx_set_param(h, "song_put", "2 0 0 16 1");
-        for (int i = 0; i < 20; i++) hx_render(h, 1);
-        const int c = CLIP_HID0 + inst->song.rg[2][0].row;
+        const int c = unique_row(h, 16);
         drum_clip_t *dc = inst->tracks[2].drum_clips[c];
         drum_lane_t *rl = dc->lane_p[5];
         HX_ASSERT(lane_grow_request(inst, 2, c, 5, 1024), "asked");
@@ -186,22 +189,23 @@ int main(void) {
         HX_ASSERT(!dc2 || !dl_owned(dc2, 5) || dc2->lane_p[5]->clip.length <= dc2->lane_p[5]->clip.cap, "clip copy: refused");
         clip_insert_note(&dl->clip, 900u * dl->clip.ticks_per_step, 12, dl->midi_note, 100);
         clip_build_steps_from_notes(&dl->clip);
-        hx_set_param(h, "song_put", "2 0 0 0 1");
-        for (int i = 0; i < 40; i++) hx_render(h, 1);
-        {   /* a song placement copies it whole, into a lane grown as far */
-            HX_ASSERT(inst->song.rg_n[2] == 1 && inst->song.job_err == SONG_JOB_OK, "a song placement of it: placed");
-            const clip_t *rl = &inst->tracks[2].drum_clips[CLIP_HID0 + inst->song.rg[2][0].row]->lane_p[5]->clip;
-            HX_ASSERT(rl->ext && rl->cap == 1024 && rl->length == 1024 && rl->steps[900] && rl->note_count == dl->clip.note_count,
-                      "...its lane grown as far, step 900 and every note copied");
+        {   /* Make unique copies it whole, into a lane grown as far */
+            const int c = unique_row(h, 1024);
+            const clip_t *rl = &inst->tracks[2].drum_clips[c]->lane_p[5]->clip;
+            /* (a written-out copy's block is as the unroll engine sizes it: at least the lane's) */
+            HX_ASSERT(rl->ext && rl->cap >= 1024 && rl->length == 1024 && rl->steps[900] && rl->note_count == dl->clip.note_count,
+                      "Make unique: its lane grown as far, step 900 and every note copied");
         }
         {   /* ...and refused whole, before anything changes, when the song's
              * memory cannot hold its lane */
+            HX_ASSERT(sv_link_len(h, 1024, 2, 0, 1024) == 0, "control: linked again at 1,024");
             const size_t saved = g_cb_budget;
             g_cb_budget = __atomic_load_n(&g_cb_bytes, __ATOMIC_RELAXED) + 4096;
-            hx_set_param(h, "song_put", "2 0 64 0 1");
-            for (int i = 0; i < 40; i++) hx_render(h, 1);
+            const int err = sv_unique(h, 1024);
             g_cb_budget = saved;
-            HX_ASSERT(inst->song.rg_n[2] == 1 && inst->song.job_err == SONG_JOB_FULL, "a second placement the memory cannot hold: refused");
+            song_rb_entry_t e;
+            HX_ASSERT(err == SONG_JOB_FULL && song_entry_at(h, 2, 1024, &e) >= 0 && e.slot == 0,
+                      "a second Make unique the memory cannot hold: refused, still linked");
         }
 
         HX_ASSERT(dl->clip.ext && dl->clip.cap == 1024 && dl->clip.length == 1024, "the grown lane itself untouched");
@@ -212,30 +216,24 @@ int main(void) {
         hx_destroy(h);
     }
 
-    /* ---- a song region whose row lane is grown: a split copies it into both halves ---- */
+    /* ---- a unique region whose lane is grown: a split copies it into the half that plays it ---- */
     {
         hx_t *h = hx_create(NULL);
         seq8_instance_t *inst = (seq8_instance_t *)h->inst;
-        setup(h);
-        hx_set_param(h, "song_put", "2 0 0 64 1");
-        for (int i = 0; i < 20; i++) hx_render(h, 1);
-        HX_ASSERT(inst->song.rg_n[2] == 1, "control: placed");
-        const int c = CLIP_HID0 + inst->song.rg[2][0].row;
-        grow(h, 2, c, 5, 512);
+        drum_lane_t *dl = setup(h);
+        grow(h, 2, 0, 5, 512);
+        HX_ASSERT(dl->clip.ext, "control: the Session lane grown");
+        dl->clip.length = 512;
+        clip_insert_note(&dl->clip, 400u * dl->clip.ticks_per_step, 12, dl->midi_note, 100);
+        clip_build_steps_from_notes(&dl->clip);
+        const int c = unique_row(h, 512);
         HX_ASSERT(inst->tracks[2].drum_clips[c]->lane_p[5]->clip.ext, "control: the region's lane grown");
-        {
-            clip_t *gl = &inst->tracks[2].drum_clips[c]->lane_p[5]->clip;
-            gl->length = 512;
-            clip_insert_note(gl, 400u * gl->ticks_per_step, 12, inst->tracks[2].drum_clips[c]->lane_p[5]->midi_note, 100);
-            clip_build_steps_from_notes(gl);
-        }
-        hx_set_param(h, "song_clr", "2 16 32");
-        for (int i = 0; i < 40; i++) hx_render(h, 1);
-        HX_ASSERT(inst->song.job_err == SONG_JOB_OK && inst->song.rg_n[2] == 2, "the split is made");
-        for (int i = 0; i < 2; i++) {
-            const clip_t *hl = &inst->tracks[2].drum_clips[CLIP_HID0 + inst->song.rg[2][i].row]->lane_p[5]->clip;
-            HX_ASSERT(hl->ext && hl->cap == 512 && hl->steps[400] && hl->length == 512, "...each half's lane grown, step 400 in both");
-        }
+        HX_ASSERT(sv_clr(h, 16, 32) == SONG_JOB_OK, "the split is made");
+        /* each half written out from its own start: step 400 at 368 in [32,512) */
+        song_rb_entry_t l[SONG_RB_MAX], right;
+        HX_ASSERT(song_entries(h, 2, l) == 2 && song_entry_at(h, 2, 32, &right) >= 0 && right.slot < 0, "two halves");
+        const clip_t *hl = &inst->tracks[2].drum_clips[CLIP_HID0 + right.row]->lane_p[5]->clip;
+        HX_ASSERT(hl->ext && hl->cap == 512 && hl->steps[368] && hl->length == 480, "...the right half's lane grown, step 400 in it");
         hx_destroy(h);
     }
 
@@ -248,22 +246,29 @@ int main(void) {
         hx_set_param(h, "t2_l6_note_add", "0 100 12");
         grow(h, 2, 0, 5, 1024);
         grow(h, 2, 0, 6, 1024);
+        inst->tracks[2].drum_clips[0]->lane_p[5]->clip.length = 1024;
+        inst->tracks[2].drum_clips[0]->lane_p[6]->clip.length = 1024;
         hx_set_param(h, "t2_l7_note_add", "72 100 12");
-        hx_set_param(h, "song_put", "2 0 0 1024 1");
-        hx_render(h, 60);
-        HX_ASSERT(inst->song.rg_n[2] == 1, "control: placed");
+        const int c = unique_row(h, 1024);
         const size_t saved = g_cb_budget;
-        g_cb_budget = bytes() + song_slot_cost(inst, 2, 0) + 8192;   /* exactly what the split needs */
-        hx_set_param(h, "song_clr", "2 256 512");
-        HX_ASSERT(inst->song.rg_n[2] == 2, "control: the split accepted");
+        g_cb_budget = bytes() + 1720320 + 8192;      /* exactly what the split needs (measured: its two halves written out) */
+        hx_set_param(h, "song_clr", "-1 256 512");
+        HX_ASSERT(song_jobs_busy(inst), "control: the split accepted, its copies under way");
         HX_ASSERT(lane_grow_request(inst, 2, 0, 7, 1024), "control: a Session lane grows in the same block");
-        hx_render(h, 100);
+        song_jobs_wait(h);
         g_cb_budget = saved;
-        HX_ASSERT(inst->song.job_err == SONG_JOB_FULL, "control: the half's copy refused");
-        const drum_clip_t *rd = inst->tracks[2].drum_clips[CLIP_HID0 + inst->song.rg[2][1].row];
+        { char m[64]; snprintf(m, sizeof m, "control: the split's copies refused (err %d)", song_dg(h).err);
+          HX_ASSERT(song_dg(h).err == SONG_JOB_FULL, m); }
+        song_rb_entry_t l[SONG_RB_MAX], e;
+        HX_ASSERT(song_entries(h, 2, l) == 1 && song_entry_at(h, 2, 0, &e) >= 0 && CLIP_HID0 + e.row == c && e.len == 1024,
+                  "refused whole: the region as it was");
         int grown = 0;
-        for (int l = 0; l < DRUM_LANES; l++) grown += rd && dl_owned(rd, l) && rd->lane_p[l]->clip.ext;
-        HX_ASSERT(!grown, "the refused half holds no grown lane");
+        for (int r = 0; r < SONG_ROWS; r++) {
+            const drum_clip_t *rd = inst->tracks[2].drum_clips[CLIP_HID0 + r];
+            if (CLIP_HID0 + r == c || !rd) continue;
+            for (int k = 0; k < DRUM_LANES; k++) grown += dl_owned(rd, k) && rd->lane_p[k]->clip.ext;
+        }
+        HX_ASSERT(!grown && !inst->song.hold[2], "the refused halves hold no grown lane, no row held");   /* internal: the rows a job holds have no read-back */
         hx_destroy(h);
     }
 
@@ -277,9 +282,7 @@ int main(void) {
         hx_set_param(h, "t2_l3_note_add", "24 100 6");
         grow(h, 2, 0, 1, 512);
         grow(h, 2, 0, 3, 512);
-        hx_set_param(h, "song_put", "2 0 0 32 1");
-        hx_render(h, 60);
-        const int hrow = inst->song.rg[2][0].row, c = CLIP_HID0 + hrow;
+        const int c = unique_row(h, 32), hrow = c - CLIP_HID0;
         lane_release(inst, tr->drum_clips[c]->lane_p[1]);       /* the half as a split leaves it, to copy into again */
         lane_release(inst, tr->drum_clips[c]->lane_p[3]);
         hx_render(h, 20);

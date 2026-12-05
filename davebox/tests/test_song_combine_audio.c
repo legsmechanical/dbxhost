@@ -193,12 +193,13 @@ int main(void) {
             HX_ASSERT((before >> cl->prow[0]) & 1u, "the unique region's row is its part, as it was");
             HX_ASSERT(I->song.prows[4] == ((1ull << cl->prow[0]) | (1ull << cl->prow[1])), "the parts' rows are the song's");   /* internal: the rows composites name as parts (song.prows) — no read-back */
             HX_ASSERT(!I->song.hold[4] && !song_jobs_busy(I), "rows held");   /* internal: the rows an edit holds (song.hold) — no read-back */
-            /* opened for editing (stopped), it shows what plays: its first part's clip */
+            /* opened in the region clip editor (stopped), it shows what plays: its first part's clip */
             {
                 char fv[16];
-                snprintf(fv, sizeof fv, "4 %d", song_entry_at(h, 4, 0, NULL));   /* (r's index) */
-                hx_set_param(h, "song_focus", fv);
+                snprintf(fv, sizeof fv, "4 %d", r->id);
+                hx_set_param(h, "song_edit", fv);
                 HX_ASSERT(I->tracks[4].active_clip == CLIP_HID0 + cl->prow[0], "Track View opens the composite empty, not its part");
+                hx_set_param(h, "song_edit", "4 0");      /* (closed again) */
             }
             take(h, G, NB, -1, NULL, NULL, NULL);
             int d = diff_at(F, G, 0, NB * 128);

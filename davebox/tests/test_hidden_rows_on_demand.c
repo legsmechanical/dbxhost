@@ -1,7 +1,7 @@
 /* tests/test_hidden_rows_on_demand.c — a hidden row takes no memory until a
  * song needs it. The feeder keeps two free rows locked for a claim, and a row
  * first used holds an empty clip's defaults. */
-#include "harness.h"
+#include "song_test_util.h"
 
 static int popc(uint64_t v) { int n = 0; for (; v; v &= v - 1) n++; return n; }
 
@@ -18,10 +18,12 @@ int main(void) {
     hx_set_param(h, "transport", "stop");
     HX_ASSERT(I->hid_inited == 0, "a Session edit touched a hidden row");
 
-    /* a region placed: a row is readied, claimed, and two spares kept behind it */
-    hx_set_param(h, "song_put", "1 3 0 0 1");
+    /* a region made unique: a row is readied, claimed, and two spares kept behind it */
+    HX_ASSERT(sv_link(h, 0, 1, 3) == 0, "the clip was not linked");
+    HX_ASSERT(sv_unique(h, 0) == 0, "the region was not made unique");
     hx_render(h, 8);
-    HX_ASSERT(I->song.rg_n[1] == 1, "the region was not placed");
+    { song_rb_entry_t e;
+      HX_ASSERT(song_entry_at(h, 1, 0, &e) >= 0 && e.slot < 0, "the region's copy was not made"); }
     HX_ASSERT(popc(I->hid_locked & ~song_hid_mask(&I->song)) == HID_SPARE_ROWS, "a song keeps two rows ready");
     HX_ASSERT(popc(I->hid_inited) == 1, "getting a row ready must not write to it");
 

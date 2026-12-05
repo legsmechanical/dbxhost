@@ -1,6 +1,7 @@
-/* tests/unroll_fuzz.h — play a song region, unroll it, play it again, and
- * compare (from Fable's review fuzzers, 2026-11-24): note-ons exactly, a CC
- * within one 7-bit step of what looping played within one tick. */
+/* tests/unroll_fuzz.h — play a song region, rewrite it (Make unique, Combine),
+ * play it again, and compare (from Fable's review fuzzers, 2026-11-24):
+ * note-ons exactly, a CC within one 7-bit step of what looping played within
+ * one tick. */
 #ifndef UNROLL_FUZZ_H
 #define UNROLL_FUZZ_H
 #include "song_test_util.h"
@@ -127,15 +128,6 @@ static int sn_held(const uint8_t ref[16][128], const char *who) {
             }
     return n;
 }
-static int unroll(hx_t *h, int t, int i) {
-    seq8_instance_t *inst = (seq8_instance_t *)h->inst;
-    char v[16];
-    snprintf(v, sizeof v, "%d %d", t, i);
-    hx_set_param(h, "song_unroll", v);
-    int k;
-    for (k = 0; k < 20000 && (inst->song.ur.busy || inst->song.job_head != inst->song.job_tail); k++) hx_render(h, 1);
-    return k;
-}
 static int evcmp(const void *x, const void *y) {
     const ev_t *a = x, *b = y;
     if (a->tick != b->tick) return a->tick < b->tick ? -1 : 1;
@@ -211,8 +203,8 @@ static pa_entry_t *lane(seq8_instance_t *inst, int t, int c, const char *tgt) {
 }
 static void region(hx_t *h, int t, int len) {
     hx_set_param(h, "t7_c1_step_0_toggle", "40 1");
-    song_put_live(h, t, 0, 0, len, 1);    /* the clip as it plays live */
-    song_put(h, 7, 1, len, 1, 1);
+    HX_ASSERT(sv_link_len(h, 0, t, 0, len) == 0, "region: the clip linked at 0");   /* a link IS the clip as it plays live */
+    HX_ASSERT(sv_link_len(h, len, 7, 1, 1) == 0, "region: the terminator linked at len");   /* its own region, one step */
 }
 
 #endif

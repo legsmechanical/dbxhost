@@ -33,7 +33,7 @@ static void one(int drum, const char *bpm, int kind, int amt, uint32_t at, uint1
     char v[16];
     snprintf(v, sizeof v, "%d", kind); hx_set_param(h, "groove_kind", v);
     snprintf(v, sizeof v, "%d", amt);  hx_set_param(h, "groove_amt", v);
-    song_put_live(h, drum ? 2 : 1, 0, 0, 32, 1);   /* two passes */
+    HX_ASSERT(sv_link_len(h, 0, drum ? 2 : 1, 0, 32) == 0, "the clip linked at 0");   /* two passes */
     play(h, 32, g_a, &g_an);
     int open = 0, bad = 0, ons = 0;
     uint32_t on_at = 0;
@@ -76,7 +76,7 @@ static int merged_closed(int drum, int amt, uint32_t at, uint16_t gate) {
     char v[16];
     hx_set_param(h, "groove_kind", "1");
     snprintf(v, sizeof v, "%d", amt); hx_set_param(h, "groove_amt", v);
-    song_put_live(h, t, 0, 0, 32, 1);
+    HX_ASSERT(sv_link_len(h, 0, t, 0, 32) == 0, "the clip linked at 0");
     song_play_from(h, 0);
     hx_render(h, 1);
     inst->merge_state = MERGE_STATE_CAPTURING; inst->merge_solo_track = 0xFF; inst->merge_tps = 24;
@@ -125,7 +125,7 @@ int main(void) {
             char v[16];
             hx_set_param(h, "groove_kind", "1");
             snprintf(v, sizeof v, "%d", amts[a]); hx_set_param(h, "groove_amt", v);
-            song_put_live(h, drum ? 2 : 1, 0, 0, 32, 1);
+            HX_ASSERT(sv_link_len(h, 0, drum ? 2 : 1, 0, 32) == 0, "the clip linked at 0");
             play(h, 32, g_a, &g_an);
             /* the note at 48 (and 432): its length */
             for (int i = 0; i < g_an; i++) {

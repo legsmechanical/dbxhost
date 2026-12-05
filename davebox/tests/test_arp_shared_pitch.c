@@ -21,7 +21,7 @@ static hx_t *rig(void) {
     clip_build_steps_from_notes(cl);
     hx_set_param(h, "t1_c0_pfx_set", "harm_interval1 4");
     hx_set_param(h, "t1_c0_pfx_set", "seq_arp_style 1");
-    song_put_live(h, 1, 0, 0, 16, 1);
+    HX_ASSERT(sv_link_len(h, 0, 1, 0, 16) == 0, "the clip linked at 0");
     return h;
 }
 
