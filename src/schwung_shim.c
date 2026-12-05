@@ -2469,7 +2469,10 @@ static void shadow_render_slot_task(void *vctx, int s, int lane) {
             const int16_t *sx = shadow_strip_run(&shadow_chain_slots[s].strip, render_buffer, strip_buf);
             if (sx != render_buffer) memcpy(render_buffer, sx, sizeof(strip_buf));
         }
-        if (link_audio.enabled && s < LINK_AUDIO_SHADOW_CHANNELS) {
+        /* Publish copies run only while Schwung->Link is on: with it off no
+         * sink exists to read them, and this is the audio thread. */
+        if (link_audio.enabled && link_audio_publish_enabled &&
+            s < LINK_AUDIO_SHADOW_CHANNELS) {
             float cap_vol = shadow_effective_volume(s) * shadow_chain_slots[s].fade.gain;
             for (int i = 0; i < FRAMES_PER_BLOCK * 2; i++)
                 shadow_slot_capture[s][i] = (int16_t)lroundf((float)render_buffer[i] * cap_vol);
@@ -3256,7 +3259,8 @@ static void shadow_inprocess_mix_from_buffer(void) {
                  * post-strip-volume, matching what a synth slot publishes
                  * (fx_buf × effective volume) rather than the raw track the old
                  * branch wrote. */
-                int publish_bus = (!slot_active && s < LINK_AUDIO_SHADOW_CHANNELS &&
+                int publish_bus = (link_audio_publish_enabled &&
+                                   !slot_active && s < LINK_AUDIO_SHADOW_CHANNELS &&
                                    shadow_pub_audio_shm);
                 link_audio_pub_slot_t *bus_ps = publish_bus
                     ? &shadow_pub_audio_shm->slots[s] : NULL;
@@ -3483,8 +3487,9 @@ static void shadow_inprocess_mix_from_buffer(void) {
                 int16_t strip_buf[FRAMES_PER_BLOCK * 2];
                 const int16_t *sx = shadow_strip_run(&shadow_chain_slots[s].strip, fx_buf, strip_buf);
 
-                /* Capture for Link Audio publisher */
-                if (s < LINK_AUDIO_SHADOW_CHANNELS) {
+                /* Capture for Link Audio publisher (only while Schwung->Link is on) */
+                if (link_audio.enabled && link_audio_publish_enabled &&
+                    s < LINK_AUDIO_SHADOW_CHANNELS) {
                     float cap_vol = shadow_effective_volume(s) * shadow_chain_slots[s].fade.gain;
                     for (int i = 0; i < FRAMES_PER_BLOCK * 2; i++)
                         shadow_slot_capture[s][i] = (int16_t)lroundf((float)sx[i] * cap_vol);
@@ -3558,7 +3563,8 @@ skip_la_rebuild:
                 const int16_t *sx = shadow_strip_run(&shadow_chain_slots[s].strip, fx_buf, strip_buf);
 
                 /* Write to publisher shared memory for link_subscriber */
-                if (link_audio.enabled && s < LINK_AUDIO_SHADOW_CHANNELS && shadow_pub_audio_shm) {
+                if (link_audio.enabled && link_audio_publish_enabled &&
+                    s < LINK_AUDIO_SHADOW_CHANNELS && shadow_pub_audio_shm) {
                     float cap_vol = shadow_effective_volume(s) * shadow_chain_slots[s].fade.gain;
                     link_audio_pub_slot_t *ps = &shadow_pub_audio_shm->slots[s];
                     uint32_t wp = ps->write_pos;
@@ -3623,7 +3629,8 @@ skip_la_rebuild:
                 int16_t strip_buf[FRAMES_PER_BLOCK * 2];
                 const int16_t *sx = shadow_strip_run(&shadow_chain_slots[s].strip, fx_buf, strip_buf);
 
-                if (link_audio.enabled && s < LINK_AUDIO_SHADOW_CHANNELS && shadow_pub_audio_shm) {
+                if (link_audio.enabled && link_audio_publish_enabled &&
+                    s < LINK_AUDIO_SHADOW_CHANNELS && shadow_pub_audio_shm) {
                     float cap_vol = shadow_effective_volume(s) * shadow_chain_slots[s].fade.gain;
                     link_audio_pub_slot_t *ps = &shadow_pub_audio_shm->slots[s];
                     uint32_t wp = ps->write_pos;
@@ -3738,8 +3745,9 @@ skip_la_rebuild:
     native_bridge_capture_mv = mv;
     native_bridge_split_valid = 1;
 
-    /* Write master mix to publisher shm (slot index LINK_AUDIO_PUB_MASTER_IDX) */
-    if (link_audio.enabled && shadow_pub_audio_shm) {
+    /* Write master mix to publisher shm (slot index LINK_AUDIO_PUB_MASTER_IDX),
+     * only while Schwung->Link is on */
+    if (link_audio.enabled && link_audio_publish_enabled && shadow_pub_audio_shm) {
         link_audio_pub_slot_t *ps = &shadow_pub_audio_shm->slots[LINK_AUDIO_PUB_MASTER_IDX];
         uint32_t wp = ps->write_pos;
         for (int i = 0; i < FRAMES_PER_BLOCK * 2; i++) {
@@ -7290,6 +7298,9 @@ static void shim_pre_transfer(void *ctx, uint8_t *shadow, int size)
      * If link_audio_publish_enabled is off, deactivate all slots so the
      * subscriber won't create sinks and no shadow audio flows to Live. */
     if (shadow_pub_audio_shm && link_audio.enabled) {
+        /* The subscriber subscribes to Move's tracks only while the rebuild
+         * wants them (see move_in_wanted in link_audio.h). */
+        shadow_pub_audio_shm->move_in_wanted = link_audio_routing_enabled;
         if (!link_audio_publish_enabled) {
             for (int i = 0; i < LINK_AUDIO_SHADOW_CHANNELS; i++)
                 shadow_pub_audio_shm->slots[i].active = 0;
@@ -7304,8 +7315,12 @@ static void shim_pre_transfer(void *ctx, uint8_t *shadow, int size)
                                  shadow_chain_slots[i].instance != NULL);
                 shadow_pub_audio_shm->slots[i].active = is_active;
             }
-            /* Master slot is always active when Link Audio is flowing */
-            shadow_pub_audio_shm->slots[LINK_AUDIO_PUB_MASTER_IDX].active = la_flowing;
+            /* Master: active when Move's audio is flowing in (routing on), or
+             * whenever routing is off. In that case the subscriber never takes
+             * Move's tracks, so la_flowing stays 0 by design, and Schwung's own
+             * mix is still worth publishing. */
+            shadow_pub_audio_shm->slots[LINK_AUDIO_PUB_MASTER_IDX].active =
+                la_flowing || !link_audio_routing_enabled;
             shadow_pub_audio_shm->num_slots = la_flowing ? LINK_AUDIO_PUB_SLOT_COUNT : 0;
         }
     }

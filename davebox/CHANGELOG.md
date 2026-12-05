@@ -26,6 +26,9 @@ the section into a versioned heading at release time.
   clips?" as the Move does, and a Move instrument another track already plays is refused.
 
 ### Fixed
+- **Schwung->Link publishes in every set**: Host Settings → Audio → Schwung->Link now sends the
+  Schwung channels to Live even when no track is routed to a Move instrument (it used to send
+  nothing then). With Schwung->Link off it no longer costs any audio processing.
 - **SEQ ARP keeps a pitch two notes share**: when two notes gave the arp the same pitch (a
   harmony landing on another note, say), the first to end took the pitch away from the other, live
   and baked. The pitch now stays until the last note holding it ends.

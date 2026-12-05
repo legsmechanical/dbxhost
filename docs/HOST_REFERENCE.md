@@ -269,6 +269,27 @@ Move firmware → link-subscriber sidecar (C++, libs/link)
 
 Sidecar: `src/host/link_subscriber.cpp`. SHM layout: `link_audio_in_shm_t` in `src/host/link_audio.h`. Sidecar also writes shadow-slot output back as `ME-N` Link Audio channels via `/schwung-pub-audio` → `LinkAudioSink`s.
 
+**The sidecar has two independent jobs, and each has its own switch:**
+
+| `link_audio_routing` (the rebuild) | `link_audio_publish` (Schwung->Link) | sidecar | Move track subscriptions | shim publish copies |
+|---|---|---|---|---|
+| off | off | killed | none | none |
+| on | off | running | yes | none |
+| off | on | running | **none** | yes |
+| on | on | running | yes | yes |
+
+- The monitor in `shadow_process.c` keeps the sidecar alive while **either** switch is on. With
+  routing as the only gate, Schwung->Link published nothing in a set with no track routed to Move
+  (dbxhost#9).
+- The shim writes `link_audio_pub_shm_t.move_in_wanted` from `link_audio_routing` every block. The
+  sidecar re-runs its subscription pass when it changes and takes Move's `1-…4-` tracks only while
+  it is 1. A subscription makes Move encode and send that track every frame, so publish-only must
+  not hold one.
+- Every write into `/schwung-pub-audio` (per-slot, Move-bus and master) is gated on
+  `link_audio_publish`, so Schwung->Link off costs the audio thread nothing.
+- With routing off, `Schwung-Master` is active whenever publishing is on. With routing on it waits
+  for Move's tracks to arrive, as before.
+
 The old `sendto()`-hook reception path was deleted when the public `abl_link` audio API landed (2026-03-30). Sidecar is now the only reception path; `src/host/shadow_link_audio.c` is just the SHM reader + capture buffer. See `docs/plans/2026-04-17-link-audio-official-api-migration.md`.
 
 ### Latency Comp

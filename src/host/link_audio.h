@@ -79,10 +79,17 @@ typedef struct {
     volatile uint32_t version;     /* structure version, currently 1 */
     volatile int      num_slots;   /* number of active slots */
     link_audio_pub_slot_t slots[LINK_AUDIO_PUB_SLOT_COUNT]; /* 0-3: per-track, 4: master */
+    /* Written by the shim every block from link_audio_routing: 1 = the
+     * subscriber should subscribe to Move's per-track channels (the rebuild
+     * reads them), 0 = it should not. A subscription makes Move encode and
+     * send that track every frame, so with routing off and only Schwung->Link
+     * on, subscribing would cost Move CPU for audio nobody reads. Appended
+     * after slots[] so the slot offsets do not move. */
+    volatile int      move_in_wanted;
 } link_audio_pub_shm_t;
 
 #define LINK_AUDIO_PUB_SHM_MAGIC   0x4C415042
-#define LINK_AUDIO_PUB_SHM_VERSION 1
+#define LINK_AUDIO_PUB_SHM_VERSION 2   /* 2: move_in_wanted appended */
 
 /* Timing */
 #define LINK_AUDIO_SESSION_INTERVAL_MS     1000

@@ -470,21 +470,34 @@ static void *link_sub_monitor_main(void *arg) {
     while (link_sub_monitor_running) {
         uint64_t now_ms = link_sub_now_ms();
 
-        if (!host.link_audio->enabled || !link_audio_routing_enabled) {
-            /* When routing is disabled, kill the subscriber so we stop
-             * the fork()-heavy restart cycle that causes audio clicks. */
+        /* The subscriber has two jobs: it carries Move's per-track audio back
+         * in (the rebuild, link_audio_routing) AND it owns the Schwung-N /
+         * Schwung-Master sinks that publish to Live (link_audio_publish). It is
+         * needed while EITHER is on. Gating on routing alone killed it in any
+         * set with no track routed to Move, so Schwung->Link silently published
+         * nothing (dbxhost#9). With both off it is killed, so an unused
+         * subscriber costs nothing and cannot fall into the fork()-heavy
+         * restart cycle that causes audio clicks. */
+        if (!host.link_audio->enabled ||
+            !(link_audio_routing_enabled || link_audio_publish_enabled)) {
             if (link_sub_started && link_sub_pid > 0) {
                 unified_log("shim", LOG_LEVEL_INFO,
-                            "Link Audio routing disabled — killing subscriber pid=%d (la_en=%d rt_en=%d)",
+                            "Link Audio routing and publish both off — killing subscriber pid=%d (la_en=%d rt_en=%d pub_en=%d)",
                             (int)link_sub_pid,
                             host.link_audio->enabled,
-                            link_audio_routing_enabled);
+                            link_audio_routing_enabled,
+                            link_audio_publish_enabled);
                 link_sub_kill();
                 usleep(100000);  /* 100ms for clean exit */
                 link_sub_reap();
                 if (link_sub_pid > 0) {
+                    /* Blocking wait: SIGKILL cannot be ignored, so the child
+                     * exits promptly, and this is the monitor thread, not the
+                     * audio path. A WNOHANG wait here usually ran before the
+                     * child had died, and with link_sub_pid then reset to -1
+                     * nothing ever reaped it: a <defunct> per kill. */
                     kill(link_sub_pid, SIGKILL);
-                    waitpid(link_sub_pid, NULL, WNOHANG);
+                    waitpid(link_sub_pid, NULL, 0);
                 }
                 link_sub_pid = -1;
                 link_sub_started = 0;
@@ -496,7 +509,7 @@ static void *link_sub_monitor_main(void *arg) {
             continue;
         }
 
-        /* If subscriber not running but routing just got re-enabled, launch it */
+        /* If subscriber not running but routing or publish just got enabled, launch it */
         if (!link_sub_started || link_sub_pid <= 0) {
             unified_log("shim", LOG_LEVEL_DEBUG,
                         "Link sub check: started=%d pid=%d, calling reap",
@@ -504,8 +517,9 @@ static void *link_sub_monitor_main(void *arg) {
             link_sub_reap();
             if (!link_sub_started || link_sub_pid <= 0) {
                 unified_log("shim", LOG_LEVEL_INFO,
-                            "Link Audio routing enabled — launching subscriber (started=%d pid=%d)",
-                            link_sub_started, (int)link_sub_pid);
+                            "Link Audio routing or publish on — launching subscriber (started=%d pid=%d rt_en=%d pub_en=%d)",
+                            link_sub_started, (int)link_sub_pid,
+                            link_audio_routing_enabled, link_audio_publish_enabled);
                 launch_link_subscriber();
                 cooldown_until_ms = link_sub_now_ms() + LINK_SUB_COOLDOWN_MS;
                 last_packets = host.link_audio->packets_intercepted;

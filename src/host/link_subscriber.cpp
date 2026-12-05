@@ -325,6 +325,11 @@ int main()
     link_audio_pub_shm_t *pub_shm = nullptr;
     int pub_shm_retries = 0;
 
+    /* Whether the last subscription pass took Move's per-track channels
+     * (-1 = no pass yet). Compared every tick with the shim's move_in_wanted
+     * so a routing change re-runs the pass over the channels already known. */
+    int move_in_subscribed = -1;
+
     uint64_t last_rx_count = 0;
     uint64_t last_tx_count = 0;
     int tick = 0;
@@ -381,8 +386,24 @@ int main()
             }
         }
 
+        /* Move's per-track channels are taken only while the shim's rebuild
+         * wants them (link_audio_routing). Until the pub segment is open,
+         * assume it does: that is the old behaviour, and it never loses the
+         * rebuild's input. */
+        const int move_in_wanted = pub_shm ? (pub_shm->move_in_wanted != 0) : 1;
+        if (move_in_subscribed != -1 && move_in_wanted != move_in_subscribed) {
+            LOG_INFO(LINK_SUB_LOG_SOURCE,
+                     "Move track input %s — re-subscribing",
+                     move_in_wanted ? "wanted" : "not wanted");
+            g_channels_changed = true;
+        }
+
         /* Create sources when channels change (every ~500ms worth of ticks) */
         if (g_channels_changed.exchange(false)) {
+            /* Recorded before the empty-list early-out below, so a routing
+             * change that finds no Move channels is consumed once instead of
+             * re-triggering this block every tick. */
+            move_in_subscribed = move_in_wanted;
             std::vector<PendingChannel> pending;
             {
                 std::lock_guard<std::mutex> lock(g_pending_mu);
@@ -456,6 +477,17 @@ int main()
                     if (d >= '1' && d <= '4' && pc.name[1] == '-') {
                         slot_idx = d - '1';
                     }
+                }
+
+                /* A Move track nobody will read: with routing off the rebuild
+                 * is off and the shim never reads /schwung-link-in, so the
+                 * subscription would only make Move encode and send the track
+                 * every frame. Publishing (the sinks below) does not need it. */
+                if (slot_idx >= 0 && !move_in_wanted) {
+                    LOG_INFO(LINK_SUB_LOG_SOURCE,
+                             "skipping %s/%s (Move track input not wanted)",
+                             pc.peerName.c_str(), pc.name.c_str());
+                    continue;
                 }
 
                 if (slot_idx >= 0 && slot_idx < LINK_AUDIO_IN_SLOT_COUNT && in_shm) {
