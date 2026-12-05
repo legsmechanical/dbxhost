@@ -34,6 +34,7 @@ static void song_ud_check(seq8_instance_t *inst);
 static void song_fit_empty(seq8_instance_t *inst, int t, int c, uint32_t len);
 static int  song_fit_wants(const seq8_instance_t *inst, int t, int c, int session);
 static int  song_fit_ready(const seq8_instance_t *inst, int t, int c);
+static int  song_rg_of(const song_t *s, int t, uint8_t id);
 /* Is the transport running (the song, or the clips)? */
 static int song_playing(const seq8_instance_t *inst) {
     return inst->playing || inst->song.run == SONG_RUNNING;
@@ -598,6 +599,14 @@ static void song_run_clear(song_t *s) {
     memset(s->cur, SONG_RG_NONE, sizeof s->cur);
 }
 
+/* The copy of track t whose row is clip slot c (the first; a link has no
+ * row), or -1. */
+static int song_rg_on_clip(const song_t *s, int t, int c) {
+    for (int i = 0; i < s->rg_n[t]; i++)
+        if (!SONG_RG_LINKED(&s->rg[t][i]) && CLIP_HID0 + s->rg[t][i].row == c) return i;
+    return -1;
+}
+
 /* A region of track t into the sorted store (the caller has made room). */
 static int song_rg_insert(song_t *s, int t, const song_rg_t *r) {
     int i = 0;
@@ -928,6 +937,26 @@ static int song_job_run(seq8_instance_t *inst, song_job_t *j) {
     return 1;
 }
 
+/* The job at the queue's head has ended (made, or never to be): its promise
+ * paid, it leaves the queue, a row its track let go of meanwhile may go, and
+ * it answers (unless quiet) and changes the song (unless it only built a copy). */
+static void song_job_end(seq8_instance_t *inst) {
+    song_t *s = &inst->song;
+    song_job_t *j = &s->job[s->job_tail % SONG_JOBS];
+    const int t = j->t;
+    const int quiet = j->quiet;
+    const int build = j->kind == SONG_JOB_UQB || j->kind == SONG_JOB_FLATTEN;
+    song_job_paid(s, j);
+    s->job_tail++;
+    if (s->rel_after[t]) song_rel_after(inst, t);   /* a copy cancelled or made: a kept row may go */
+    if (!quiet) s->job_seq++;                       /* (a unique edit answers once, from its swap) */
+    /* a unique edit's copy changes nothing the song shows (its row is
+     * held, in no region): no new revision, so a screen keeps what it
+     * showed ahead of the answer instead of reading the song back as it
+     * was. Its swap is the change. */
+    if (!build) song_changed(inst);
+}
+
 /* Once per audio block, on the SPI thread. */
 static void song_job_step(seq8_instance_t *inst) {
     song_t *s = &inst->song;
@@ -939,19 +968,7 @@ static void song_job_step(seq8_instance_t *inst) {
      * a half-converted clip nor a row added it would miss */
     for (int t = 0; t < NUM_TRACKS; t++) if (inst->cv[t].run) return;
     if (song_job_run(inst, &s->job[s->job_tail % SONG_JOBS])) {
-        const int t = s->job[s->job_tail % SONG_JOBS].t;
-        const int quiet = s->job[s->job_tail % SONG_JOBS].quiet;
-        const int build = s->job[s->job_tail % SONG_JOBS].kind == SONG_JOB_UQB
-                          || s->job[s->job_tail % SONG_JOBS].kind == SONG_JOB_FLATTEN;
-        song_job_paid(s, &s->job[s->job_tail % SONG_JOBS]);
-        s->job_tail++;
-        if (s->rel_after[t]) song_rel_after(inst, t);   /* a copy cancelled or made: a kept row may go */
-        if (!quiet) s->job_seq++;                       /* (a unique edit answers once, from its swap) */
-        /* a unique edit's copy changes nothing the song shows (its row is
-         * held, in no region): no new revision, so a screen keeps what it
-         * showed ahead of the answer instead of reading the song back as it
-         * was. Its swap is the change. */
-        if (!build) song_changed(inst);
+        song_job_end(inst);
         song_ud_settle(inst);                        /* (its answer, if it was the edit's last) */
         song_ud_check(inst);                         /* (a job that changed the regions: the step goes) */
     }
@@ -962,15 +979,7 @@ static int song_job_run_all(seq8_instance_t *inst) {
     song_t *s = &inst->song;
     while (s->job_tail != s->job_head) {
         if (!song_job_run(inst, &s->job[s->job_tail % SONG_JOBS])) return 0;
-        const int t = s->job[s->job_tail % SONG_JOBS].t;
-        const int quiet = s->job[s->job_tail % SONG_JOBS].quiet;
-        const int build = s->job[s->job_tail % SONG_JOBS].kind == SONG_JOB_UQB
-                          || s->job[s->job_tail % SONG_JOBS].kind == SONG_JOB_FLATTEN;
-        song_job_paid(s, &s->job[s->job_tail % SONG_JOBS]);
-        s->job_tail++;
-        if (s->rel_after[t]) song_rel_after(inst, t);
-        if (!quiet) s->job_seq++;
-        if (!build) song_changed(inst);
+        song_job_end(inst);
     }
     return 1;
 }
@@ -1884,6 +1893,26 @@ static int song_runs_on(const seq8_instance_t *inst) {
     return 0;
 }
 
+/* Does track t, playing on by itself, leave what it plays at step pos (region
+ * i there, -1 none)? Another region (or none), an edit took it off its own,
+ * or a composite's part changes under it. */
+static int song_trk_moves(const seq8_instance_t *inst, int t, int i, uint32_t pos) {
+    const song_t *s = &inst->song;
+    return (i < 0 ? SONG_RG_NONE : (uint8_t)i) != s->cur[t] || ((s->replace >> t) & 1u) || song_part_moved(inst, t, i, pos);
+}
+/* ...it does: the same clip carrying straight on (no relaunch), a combined
+ * copy's edge gone on through unlaunched, or else placed there. */
+static void song_trk_cross(seq8_instance_t *inst, int t, int i, uint32_t pos) {
+    song_t *s = &inst->song;
+    if (song_continues(inst, t, i)) {            /* the same clip plays on: no relaunch */
+        s->cur[t] = (uint8_t)i;
+        s->cur_start[t] = s->rg[t][i].start;
+    } else if (song_edge_cont_now(inst, t, i))   /* a combined copy's edge: on, unlaunched */
+        song_edge_go_on(inst, t, i);
+    else
+        song_place_track(inst, t, pos, 1);
+}
+
 /* Once per master step while the song runs, before the tracks play it. */
 static void song_tick(seq8_instance_t *inst) {
     song_t *s = &inst->song;
@@ -1926,15 +1955,9 @@ static void song_tick(seq8_instance_t *inst) {
             for (int t = 0; t < NUM_TRACKS; t++) {
                 const int i = song_rg_at(s, t, pos);
                 if ((s->off >> t) & 1u) continue;
-                if ((i < 0 ? SONG_RG_NONE : (uint8_t)i) != s->cur[t] || ((s->replace >> t) & 1u) || song_part_moved(inst, t, i, pos)) {
+                if (song_trk_moves(inst, t, i, pos)) {
                     song_rec_hold(inst, t, i);          /* (a take ends at its region's edge, however it is crossed) */
-                    if (song_continues(inst, t, i)) {     /* the same clip plays on: no relaunch */
-                        s->cur[t] = (uint8_t)i;
-                        s->cur_start[t] = s->rg[t][i].start;
-                    } else if (song_edge_cont_now(inst, t, i))   /* a combined copy's edge: on, unlaunched */
-                        song_edge_go_on(inst, t, i);
-                    else
-                        song_place_track(inst, t, pos, 1);
+                    song_trk_cross(inst, t, i, pos);
                 }
             }
         }
@@ -2014,10 +2037,8 @@ static int song_count_in_ok(seq8_instance_t *inst, int t) {
     const song_t *s = &inst->song;
     if (!s->ed_id || !s->aud) return 1;
     if (t != s->ed_t) return 0;
-    for (int i = 0; i < s->rg_n[t]; i++)
-        if (s->rg[t][i].id == s->ed_id)
-            return !(inst->tracks[t].pad_mode == PAD_MODE_AUDIO && !SONG_RG_LINKED(&s->rg[t][i]));
-    return 0;
+    const int i = song_rg_of(s, t, s->ed_id);
+    return i >= 0 && !(inst->tracks[t].pad_mode == PAD_MODE_AUDIO && !SONG_RG_LINKED(&s->rg[t][i]));
 }
 
 /* Record armed while the song plays: the take goes into whatever the track
@@ -2083,18 +2104,16 @@ static void song_ed_focus(seq8_instance_t *inst) {
     song_t *s = &inst->song;
     const int t = s->ed_t;
     if (!s->ed_id || t >= NUM_TRACKS) return;
-    for (int i = 0; i < s->rg_n[t]; i++)
-        if (s->rg[t][i].id == s->ed_id) {
-            /* the first time the editor moves this track: the Session clip it
-             * was on, to go back to when the editor closes */
-            if (!((s->ed_mask >> t) & 1u)) {
-                if (inst->tracks[t].active_clip < NUM_CLIPS && !((s->lnk_on >> t) & 1u))
-                    s->prev_clip[t] = inst->tracks[t].active_clip;
-                s->ed_mask |= (uint8_t)(1u << t);
-            }
-            song_focus_now(inst, t, i);
-            return;
-        }
+    const int i = song_rg_of(s, t, s->ed_id);
+    if (i < 0) return;
+    /* the first time the editor moves this track: the Session clip it
+     * was on, to go back to when the editor closes */
+    if (!((s->ed_mask >> t) & 1u)) {
+        if (inst->tracks[t].active_clip < NUM_CLIPS && !((s->lnk_on >> t) & 1u))
+            s->prev_clip[t] = inst->tracks[t].active_clip;
+        s->ed_mask |= (uint8_t)(1u << t);
+    }
+    song_focus_now(inst, t, i);
 }
 /* The editor closed, the song off: every track it moved goes back to the
  * Session clip it was on, stopped (as song_release_tracks hands back). */
@@ -2849,12 +2868,10 @@ static void song_at_hold(seq8_instance_t *inst, int t, int c) {
     const song_t *s = &inst->song;
     seq8_track_t *tr = &inst->tracks[t];
     if (t >= SONG_TRACKS || tr->at_last_clip < CLIP_HID0 || tr->at_last_clip >= CLIP_SLOTS || c >= NUM_CLIPS) return;
-    for (int i = 0; i < s->rg_n[t]; i++) {
-        const song_rg_t *r = &s->rg[t][i];
-        if (SONG_RG_LINKED(r) || CLIP_HID0 + r->row != tr->at_last_clip) continue;
-        if (r->cat == c + 1 && r->off + r->len == r->cb) song_at_onto(tr, c);
-        return;
-    }
+    const int i = song_rg_on_clip(s, t, tr->at_last_clip);
+    if (i < 0) return;
+    const song_rg_t *r = &s->rg[t][i];
+    if (r->cat == c + 1 && r->off + r->len == r->cb) song_at_onto(tr, c);
 }
 
 /* The ratchet hits clip cl (a drum lane's: lane l, else 0xFF) still had to
@@ -3899,14 +3916,12 @@ static int song_track_baked(const seq8_instance_t *inst, int t) {
     const song_t *s = &inst->song;
     const int c = inst->tracks[t].active_clip;
     if (c < CLIP_HID0 || t < 0 || t >= SONG_TRACKS) return 0;
-    for (int i = 0; i < s->rg_n[t]; i++) {
-        const song_rg_t *r = &s->rg[t][i];
-        if (SONG_RG_LINKED(r) || CLIP_HID0 + r->row != c) continue;
-        if (r->bk) return inst->tracks[t].pad_mode != PAD_MODE_DRUM;
-        const int k = song_sr_id(s, r->id);
-        return k >= 0 && (s->sr[k].flags & SONG_SR_BAKED);   /* (a Combine saved before the mark was per track) */
-    }
-    return 0;
+    const int i = song_rg_on_clip(s, t, c);
+    if (i < 0) return 0;
+    const song_rg_t *r = &s->rg[t][i];
+    if (r->bk) return inst->tracks[t].pad_mode != PAD_MODE_DRUM;
+    const int k = song_sr_id(s, r->id);
+    return k >= 0 && (s->sr[k].flags & SONG_SR_BAKED);   /* (a Combine saved before the mark was per track) */
 }
 
 /* Combine the regions over steps pa and pb (two different regions, either

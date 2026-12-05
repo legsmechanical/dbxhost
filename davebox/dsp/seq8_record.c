@@ -406,15 +406,7 @@ static void rec_song_step(seq8_instance_t *inst, int t, uint32_t pos) {
     song_t *s = &inst->song;
     if (!rec.placed) { rec.placed = 1; song_place_track(inst, t, pos, 0); return; }
     const int i = song_rg_at(s, t, pos);
-    if ((i < 0 ? SONG_RG_NONE : (uint8_t)i) != s->cur[t] || ((s->replace >> t) & 1u) || song_part_moved(inst, t, i, pos)) {
-        if (song_continues(inst, t, i)) {
-            s->cur[t] = (uint8_t)i;
-            s->cur_start[t] = s->rg[t][i].start;
-        } else if (song_edge_cont_now(inst, t, i))
-            song_edge_go_on(inst, t, i);
-        else
-            song_place_track(inst, t, pos, 1);
-    }
+    if (song_trk_moves(inst, t, i, pos)) song_trk_cross(inst, t, i, pos);
 }
 /* The span's end: the song goes on into what follows (a region carrying the
  * clip straight on there hands nothing off); the copy plays nothing more. */
