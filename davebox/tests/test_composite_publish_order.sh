@@ -6,16 +6,16 @@
 # of the slot's last contents, or zeros) as the project's. So every writer
 # publishes the count LAST, with a release store, and the reader acquires it.
 # This pins the SOURCE (a race the single-threaded harness cannot produce):
-#   - song_comb_apply and song_au_origin (seq8_song.c) store npart only
-#     through __atomic_store_n(..., __ATOMIC_RELEASE), after their last part
-#     write;
+#   - song_comb_apply and song_au_origin (the song's files, dsp/seq8_song*.c)
+#     store npart only through __atomic_store_n(..., __ATOMIC_RELEASE), after
+#     their last part write;
 #   - au_save_state (seq8_audio.c) loads it with __ATOMIC_ACQUIRE.
 set -uo pipefail
 cd "$(dirname "$0")/.." || exit 2
 fail=0
 for fn in song_comb_apply song_au_origin; do
-    body=$(awk "/^static [a-z_ ]+\\*?${fn}\\(/,/^}/" dsp/seq8_song.c)
-    [ -n "$body" ] || { echo "FAIL: $fn not found in seq8_song.c - the pin pins nothing" >&2; exit 1; }
+    body=$(awk "/^static [a-z_ ]+\\*?${fn}\\(/,/^}/" dsp/seq8_song*.c)
+    [ -n "$body" ] || { echo "FAIL: $fn not found in dsp/seq8_song*.c - the pin pins nothing" >&2; exit 1; }
     if echo "$body" | grep -nE -- '->npart[[:space:]]*=[^=]'; then
         echo "FAIL: $fn stores npart plainly (the save worker may read the count before the parts)" >&2
         fail=1
