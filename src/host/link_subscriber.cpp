@@ -630,10 +630,28 @@ int main()
                     continue;
                 }
 
+                /* Each block is stamped with the time of its FIRST frame, on
+                 * LINK'S clock. The newest sample in the ring was written about
+                 * now (the shim writes every block, and we poll every 10 ms), so
+                 * a block that starts N frames behind it began N/44100 s ago.
+                 *
+                 * ⚠ Two bugs lived here. The stamp came from steady_clock
+                 * (CLOCK_MONOTONIC), but Link's clock on Linux is
+                 * CLOCK_MONOTONIC_RAW: they drift apart with uptime as NTP slews
+                 * one and not the other, measured at -372 ms after 27 h on a
+                 * Move, and Live dropped every Schwung buffer as stale while
+                 * Move's own channels played. And every block drained in one
+                 * poll got the SAME stamp, so 3-4 buffers claimed one beat. */
+                const auto newest_us = link.clock().micros();
+
                 /* Drain in 128-frame (256-sample) blocks */
                 while (avail >= LINK_AUDIO_PUB_BLOCK_SAMPLES) {
                     auto buffer = ableton::LinkAudioSink::BufferHandle(*slots[i].sink);
                     if (buffer) {
+                        const int64_t frames_behind = (int64_t)(avail / 2);
+                        const auto hostTime = newest_us - std::chrono::microseconds(
+                            frames_behind * 1000000 / 44100);
+
                         /* Copy 128 stereo frames from ring to sink buffer */
                         for (int s = 0; s < LINK_AUDIO_PUB_BLOCK_SAMPLES; s++) {
                             buffer.samples[s] = ps->ring[rp & LINK_AUDIO_PUB_SHM_RING_MASK];
@@ -641,11 +659,6 @@ int main()
                         }
 
                         auto sessionState = link.captureAudioSessionState();
-                        auto hostTime = std::chrono::microseconds(
-                            std::chrono::duration_cast<std::chrono::microseconds>(
-                                std::chrono::steady_clock::now().time_since_epoch()
-                            ).count()
-                        );
                         double beats = sessionState.beatAtTime(hostTime, 4.0);
 
                         buffer.commit(sessionState,

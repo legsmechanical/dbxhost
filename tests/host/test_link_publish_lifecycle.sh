@@ -86,6 +86,19 @@ fi
 if ! awk '/try_open_pub_shm\(\);/{seen=1} /while \(g_running\)/{exit !seen}' "$sub"; then
   die "$sub no longer opens the pub segment before its main loop."
 fi
+# Published buffers are stamped on LINK'S clock (CLOCK_MONOTONIC_RAW on Linux),
+# never steady_clock (CLOCK_MONOTONIC): the two drift apart with uptime, and at
+# -372 ms Live dropped every Schwung buffer while Move's own channels played.
+if grep -q 'steady_clock::now' "$sub"; then
+  die "$sub uses steady_clock again: Link's clock is CLOCK_MONOTONIC_RAW, and"
+  echo "      the drift between them makes Live drop every published buffer." >&2
+fi
+if ! grep -q 'link.clock().micros()' "$sub"; then
+  die "$sub no longer stamps published buffers from link.clock()."
+fi
+if ! grep -q 'frames_behind' "$sub"; then
+  die "$sub stamps every block of one drain with the same time again."
+fi
 # move_in_wanted is the LAST member, so the slot offsets never move; a member
 # added after it must bump LINK_AUDIO_PUB_SHM_VERSION too.
 if ! awk '/move_in_wanted;/{getline; exit !/link_audio_pub_shm_t/}' "$hdr"; then
