@@ -4387,26 +4387,32 @@ static int song_lane_target(const char **pp, char *tg) {
     return n;
 }
 
-/* Keys that are not edits of the regions: they leave a new region growing. */
-static int song_key_keeps_growth(const char *key) {
-    return !strcmp(key, "song_play") || !strcmp(key, "song_jump") || !strcmp(key, "song_back") || !strcmp(key, "song_loop")
-        || !strcmp(key, "song_loop_on") || !strcmp(key, "song_loop_clear")
-        || !strcmp(key, "song_aud") || !strcmp(key, "song_edit")
-        || !strcmp(key, "song_out");             /* (taking a mis-tapped clip back out is part of the gesture) */
-}
+/* ---- the song_ verbs ------------------------------------------------------
+ * One row per key (song_verbs, after the handlers): its handler and what the
+ * dispatch (song_set_param) does around it. */
+enum {
+    SONG_V_UNDO     = 1u << 0,  /* an edit of the song screen: one undo step (song_ud_*) */
+    SONG_V_BUILD    = 1u << 1,  /* that step rebuilds a region's content (Combine, Make unique):
+                                 * the step's `build` */
+    SONG_V_KEEP     = 1u << 2,  /* not an edit of the regions: a new region keeps growing
+                                 * (sr_fresh survives it) */
+    SONG_V_GROW     = 1u << 3,  /* a link: part of the step of the region its gesture is
+                                 * making, when it lands in that region (song_ud_grows) */
+    SONG_V_GROW_END = 1u << 4,  /* the end of that gesture: part of that step */
+    SONG_V_HISTORY  = 1u << 5,  /* Undo, Redo, dropping the step: run on their own, before
+                                 * any step is taken or growth ended */
+};
+typedef int (*song_verb_fn)(seq8_instance_t *inst, const char *key, const char *val);
+typedef struct {
+    const char  *key;           /* matched exactly */
+    uint8_t      flags;         /* SONG_V_* */
+    song_verb_fn fn;
+} song_verb_t;
 
-/* The song screen's edits: each is one undo step (song_ud_*). */
-static int song_ud_key(const char *key) {
-    static const char *const k[] = { "song_link", "song_link_row", "song_out", "song_blank", "song_unique",
-                                     "song_combine", "song_len", "song_new", "song_rm", "song_clr", "song_ins",
-                                     "song_split", "song_color", "song_paste" };
-    for (size_t i = 0; i < sizeof k / sizeof k[0]; i++) if (!strcmp(key, k[i])) return 1;
-    return 0;
-}
 /* A link into the region its gesture is still making: part of that step. */
-static int song_ud_grows(const song_t *s, const char *key, const char *val) {
-    if (!strcmp(key, "song_link_done")) return s->sr_fresh && s->ud[SONG_UD_UNDO].ok;
-    if ((strcmp(key, "song_link") && strcmp(key, "song_link_row")) || !s->sr_fresh || !s->ud[SONG_UD_UNDO].ok) return 0;
+static int song_ud_grows(const song_t *s, const song_verb_t *v, const char *val) {
+    if (v->flags & SONG_V_GROW_END) return s->sr_fresh && s->ud[SONG_UD_UNDO].ok;
+    if (!(v->flags & SONG_V_GROW) || !s->sr_fresh || !s->ud[SONG_UD_UNDO].ok) return 0;
     const int k = song_sr_at(s, (uint32_t)(my_atoi(val) < 0 ? 0 : my_atoi(val)));
     return k >= 0 && s->sr[k].id == s->sr_fresh;
 }
@@ -4867,6 +4873,76 @@ static int songv_loop(seq8_instance_t *inst, const char *key, const char *val) {
     }
     return 1;
 }
+static int songv_none(seq8_instance_t *inst, const char *key, const char *val) {
+    return 1;                   /* an unknown song_ key: a no-op */
+}
+
+/* Every song_ key the engine takes. A key is matched exactly (none is matched
+ * by prefix; the caller claims the whole song_ prefix), and no key appears
+ * twice, so the order does not matter. A key not listed is song_verb_none: no
+ * flags, so it still ends a new region's growth. Comments mark memberships
+ * kept as they were that might look odd. */
+static const song_verb_t song_verbs[] = {
+    { "song_undo_drop",  SONG_V_HISTORY,                        songv_undo_drop },
+    { "song_undo",       SONG_V_HISTORY,                        songv_undo },
+    { "song_redo",       SONG_V_HISTORY,                        songv_undo },
+    { "song_clear",      0,                                     songv_clear },     /* (leaves no step) */
+    { "song_link",       SONG_V_UNDO | SONG_V_KEEP | SONG_V_GROW, songv_link },
+    { "song_link_row",   SONG_V_UNDO | SONG_V_KEEP | SONG_V_GROW, songv_link_row },
+    { "song_link_done",  SONG_V_GROW_END,                       songv_link_done }, /* (no step of its own; ends growth) */
+    { "song_unique",     SONG_V_UNDO | SONG_V_BUILD,            songv_unique },
+    { "song_color",      SONG_V_UNDO,                           songv_color },
+    { "song_split",      SONG_V_UNDO,                           songv_split },
+    { "song_paste",      SONG_V_UNDO,                           songv_paste },
+    { "song_combine",    SONG_V_UNDO | SONG_V_BUILD,            songv_combine },
+    { "song_play",       SONG_V_KEEP,                           songv_play },
+    { "song_jump",       SONG_V_KEEP,                           songv_jump },
+    { "song_back",       SONG_V_KEEP,                           songv_back },
+    { "song_blank",      SONG_V_UNDO,                           songv_blank },
+    { "song_new",        SONG_V_UNDO,                           songv_new },
+    /* (taking a mis-tapped clip back out is part of the gesture) */
+    { "song_out",        SONG_V_UNDO | SONG_V_KEEP,             songv_out },
+    { "song_clr",        SONG_V_UNDO,                           songv_clr },
+    { "song_len",        SONG_V_UNDO,                           songv_len },
+    { "song_ins",        SONG_V_UNDO,                           songv_ins },
+    { "song_rm",         SONG_V_UNDO,                           songv_ins },
+    { "song_take",       0,                                     songv_take },      /* (ends growth) */
+    { "song_au_bake",    0,                                     songv_au_bake },   /* (ends growth) */
+    { "song_aud",        SONG_V_KEEP,                           songv_aud },
+    { "song_edit",       SONG_V_KEEP,                           songv_edit },
+    { "song_rec",        0,                                     songv_rec },       /* (ends growth) */
+    /* the lane, mute / solo and loop edits leave no undo step; the lane and
+     * mute / solo ones end growth, the loop ones do not */
+    { "song_pa_rec",     0,                                     songv_pa_rec },
+    { "song_pa_set",     0,                                     songv_pa_set },
+    { "song_pa_rest",    0,                                     songv_pa_rest },
+    { "song_pa_del",     0,                                     songv_pa_del },
+    { "song_pa_clear",   0,                                     songv_pa_clear },
+    { "song_ms_clear",   0,                                     songv_ms_clear },
+    { "song_loop_clear", SONG_V_KEEP,                           songv_loop_clear },
+    { "song_loop_on",    SONG_V_KEEP,                           songv_loop_on },
+    { "song_loop",       SONG_V_KEEP,                           songv_loop },
+};
+static const song_verb_t song_verb_none = { "", 0, songv_none };
+
+/* The key's row: one linear scan, no allocation (set_param is on the SPI thread). */
+static const song_verb_t *song_verb_find(const char *key) {
+    for (size_t i = 0; i < sizeof song_verbs / sizeof song_verbs[0]; i++)
+        if (!strcmp(key, song_verbs[i].key)) return &song_verbs[i];
+    return &song_verb_none;
+}
+
+/* Runs the verb's handler, ending a new region's growth first unless the
+ * verb keeps it. */
+static int song_verb_run(seq8_instance_t *inst, const song_verb_t *v, const char *key, const char *val) {
+    /* a region made by song_link grows only while its gesture lasts: any
+     * EDIT of the song ends it. Transport and loop keys are not edits — Play
+     * with a step held is part of the same gesture (and its song_play is sent
+     * at once, so it may land between the links that make the region). */
+    if (!(v->flags & SONG_V_KEEP)) inst->song.sr_fresh = 0;
+    return v->fn(inst, key, val);
+}
+
 /* While the transport runs, only what rebuilds a region's content under the
  * playhead is refused (Josh, 2026-12-04): Combine and Make unique,
  * each answered SONG_JOB_PLAYING with nothing changed, and Undo or Redo of a
@@ -4874,31 +4950,30 @@ static int songv_loop(seq8_instance_t *inst, const char *key, const char *val) {
  * timeline edit and its Undo and Redo run while playing. */
 /* Consumes the whole song_ prefix: an unknown key is a no-op. Positions and
  * lengths are master steps. */
-static int song_set_param_in(seq8_instance_t *inst, const char *key, const char *val);
 static int song_set_param(seq8_instance_t *inst, const char *key, const char *val) {
     song_t *s = &inst->song;
+    const song_verb_t *v = song_verb_find(key);
     song_ud_settle(inst);
-    if (!strcmp(key, "song_undo_drop")) return songv_undo_drop(inst, key, val);
-    if (!strcmp(key, "song_undo") || !strcmp(key, "song_redo")) return songv_undo(inst, key, val);
+    if (v->flags & SONG_V_HISTORY) return v->fn(inst, key, val);
     /* the song screen's edits are each one undo step; a region still being
      * made (its step held, its tracks tapped in) is one step with all its
      * links. Anything else that changes the regions (Clear Song, a load)
      * leaves no step: the table no longer hashes to it */
     int staged = 0;
-    const int grows = song_ud_grows(s, key, val);
-    if (song_ud_key(key) && !s->ud_pend && !grows) {
+    const int grows = song_ud_grows(s, v, val);
+    if ((v->flags & SONG_V_UNDO) && !s->ud_pend && !grows) {
         /* a step is taken only with the engine idle: a copy still
          * under way would leave a row half-built in it. Otherwise the edit
          * is not undoable, and no older step survives it */
         if (song_ud_idle(inst)) {
             song_ud_stage(inst);
-            s->ud[SONG_UD_STAGE].build = !strcmp(key, "song_combine") || !strcmp(key, "song_unique");
+            s->ud[SONG_UD_STAGE].build = (v->flags & SONG_V_BUILD) != 0;
             staged = 1;
         }
         else song_ud_drop(inst);
     }
     const uint32_t jseq0 = s->job_seq;
-    int r = song_set_param_in(inst, key, val);
+    int r = song_verb_run(inst, v, key, val);
     if (staged && s->job_seq != jseq0 && song_ud_room(s->job_err)
         && (s->ud[SONG_UD_UNDO].ok || s->ud[SONG_UD_REDO].ok) && song_ud_holds_room(inst)
         && song_ud_hash_song(s) == s->ud[SONG_UD_STAGE].check) {
@@ -4907,7 +4982,7 @@ static int song_set_param(seq8_instance_t *inst, const char *key, const char *va
         song_ud_drop(inst);
         s->job_seq = jseq0;
         s->job_err = SONG_JOB_OK;
-        r = song_set_param_in(inst, key, val);
+        r = song_verb_run(inst, v, key, val);
     }
     if (staged && s->job_seq == jseq0 && s->ud_pend && song_ud_idle(inst)) {
         /* staged, then neither answered nor anything left building: an edit
@@ -4919,49 +4994,6 @@ static int song_set_param(seq8_instance_t *inst, const char *key, const char *va
     song_ud_settle(inst);
     song_ud_check(inst);
     return r;
-}
-static int song_set_param_in(seq8_instance_t *inst, const char *key, const char *val) {
-    song_t *s = &inst->song;
-
-    /* a region made by song_link grows only while its gesture lasts: any
-     * EDIT of the song ends it. Transport and loop keys are not edits — Play
-     * with a step held is part of the same gesture (and its song_play is sent
-     * at once, so it may land between the links that make the region). */
-    if (strcmp(key, "song_link") && strcmp(key, "song_link_row") && !song_key_keeps_growth(key)) s->sr_fresh = 0;
-
-    if (!strcmp(key, "song_clear")) return songv_clear(inst, key, val);
-    if (!strcmp(key, "song_link")) return songv_link(inst, key, val);
-    if (!strcmp(key, "song_link_row")) return songv_link_row(inst, key, val);
-    if (!strcmp(key, "song_link_done")) return songv_link_done(inst, key, val);
-    if (!strcmp(key, "song_unique")) return songv_unique(inst, key, val);
-    if (!strcmp(key, "song_color")) return songv_color(inst, key, val);
-    if (!strcmp(key, "song_split")) return songv_split(inst, key, val);
-    if (!strcmp(key, "song_paste")) return songv_paste(inst, key, val);
-    if (!strcmp(key, "song_combine")) return songv_combine(inst, key, val);
-    if (!strcmp(key, "song_play")) return songv_play(inst, key, val);
-    if (!strcmp(key, "song_jump")) return songv_jump(inst, key, val);
-    if (!strcmp(key, "song_back")) return songv_back(inst, key, val);
-    if (!strcmp(key, "song_blank")) return songv_blank(inst, key, val);
-    if (!strcmp(key, "song_new")) return songv_new(inst, key, val);
-    if (!strcmp(key, "song_out")) return songv_out(inst, key, val);
-    if (!strcmp(key, "song_clr")) return songv_clr(inst, key, val);
-    if (!strcmp(key, "song_len")) return songv_len(inst, key, val);
-    if (!strcmp(key, "song_ins") || !strcmp(key, "song_rm")) return songv_ins(inst, key, val);
-    if (!strcmp(key, "song_take")) return songv_take(inst, key, val);
-    if (!strcmp(key, "song_au_bake")) return songv_au_bake(inst, key, val);
-    if (!strcmp(key, "song_aud")) return songv_aud(inst, key, val);
-    if (!strcmp(key, "song_edit")) return songv_edit(inst, key, val);
-    if (!strcmp(key, "song_rec")) return songv_rec(inst, key, val);
-    if (!strcmp(key, "song_pa_rec")) return songv_pa_rec(inst, key, val);
-    if (!strcmp(key, "song_pa_set")) return songv_pa_set(inst, key, val);
-    if (!strcmp(key, "song_pa_rest")) return songv_pa_rest(inst, key, val);
-    if (!strcmp(key, "song_pa_del")) return songv_pa_del(inst, key, val);
-    if (!strcmp(key, "song_pa_clear")) return songv_pa_clear(inst, key, val);
-    if (!strcmp(key, "song_ms_clear")) return songv_ms_clear(inst, key, val);
-    if (!strcmp(key, "song_loop_clear")) return songv_loop_clear(inst, key, val);
-    if (!strcmp(key, "song_loop_on")) return songv_loop_on(inst, key, val);
-    if (!strcmp(key, "song_loop")) return songv_loop(inst, key, val);
-    return 1;
 }
 
 /* ---- readback ---------------------------------------------------------- */
