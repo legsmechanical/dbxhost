@@ -80,6 +80,12 @@ fi
 if ! grep -qE 'move_in_wanted != move_in_subscribed' "$sub"; then
   die "$sub no longer re-runs its subscription pass when move_in_wanted changes."
 fi
+# The pub segment must be opened BEFORE the main loop, so the first
+# subscription pass already reads move_in_wanted (a ~1 s retry let it run
+# without, and publish-only launches flickered every Schwung-N in Live).
+if ! awk '/try_open_pub_shm\(\);/{seen=1} /while \(g_running\)/{exit !seen}' "$sub"; then
+  die "$sub no longer opens the pub segment before its main loop."
+fi
 # move_in_wanted is the LAST member, so the slot offsets never move; a member
 # added after it must bump LINK_AUDIO_PUB_SHM_VERSION too.
 if ! awk '/move_in_wanted;/{getline; exit !/link_audio_pub_shm_t/}' "$hdr"; then

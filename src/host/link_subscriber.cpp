@@ -347,6 +347,24 @@ int main()
         if (stat(DESIRED_TEMPO_PATH, &st) == 0) last_desired_mtime = st.st_mtime;
     }
 
+    auto try_open_pub_shm = [&]() {
+        pub_shm = open_pub_shm();
+        pub_shm_retries++;
+        if (pub_shm) {
+            LOG_INFO(LINK_SUB_LOG_SOURCE, "publisher shm opened");
+            /* Sync read positions to current write positions */
+            for (int i = 0; i < LINK_AUDIO_PUB_SLOT_COUNT; i++) {
+                slots[i].last_read_pos = pub_shm->slots[i].write_pos;
+            }
+        }
+    };
+    /* Once now, before the first subscription pass: the shim creates the
+     * segment long before it launches us, and the pass reads move_in_wanted
+     * from it. Left to the ~1 s retry, the first pass ran without it, took
+     * Move's tracks by default, and in publish-only mode Live saw every
+     * Schwung-N appear and the idle ones vanish a second later. */
+    try_open_pub_shm();
+
     while (g_running) {
         /* Use a shorter sleep to poll the publisher shm more frequently.
          * The shim writes at ~344 Hz (every ~2.9ms). We poll at ~100 Hz
@@ -556,17 +574,7 @@ int main()
         /* Try to open publisher shm if not yet available */
         if (!pub_shm && pub_shm_retries < 600) {
             /* Retry every ~1 second (100 ticks * 10ms) */
-            if (tick % 100 == 0) {
-                pub_shm = open_pub_shm();
-                pub_shm_retries++;
-                if (pub_shm) {
-                    LOG_INFO(LINK_SUB_LOG_SOURCE, "publisher shm opened");
-                    /* Sync read positions to current write positions */
-                    for (int i = 0; i < LINK_AUDIO_PUB_SLOT_COUNT; i++) {
-                        slots[i].last_read_pos = pub_shm->slots[i].write_pos;
-                    }
-                }
-            }
+            if (tick % 100 == 0) try_open_pub_shm();
         }
 
         /* --- Publisher: read from shm, write to sinks --- */
