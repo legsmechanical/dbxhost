@@ -79,9 +79,9 @@ static int n_sr(hx_t *h) {
 static int ent(hx_t *h, int t, uint32_t start, song_rb_entry_t *e) {
     return song_entry_at(h, t, start, e) >= 0;
 }
-/* a combined copy's baked mark (song_rg_t.bk), -1 no entry */
+/* a combined copy's baked mark (song_edge_t.bk), -1 no entry */
 static int ent_bk(seq8_instance_t *I, int t, uint32_t start) {
-    for (int i = 0; i < I->song.rg_n[t]; i++) if (song_st(&I->song, t, i) == start) return I->song.rg[t][i].bk;   /* internal: bk (a combined copy baked) has no read-back */
+    for (int i = 0; i < I->song.rg_n[t]; i++) if (song_st(&I->song, t, i) == start) return I->song.rg[t][i].e.bk;   /* internal: bk (a combined copy baked) has no read-back */
     return -1;
 }
 static uint64_t held(seq8_instance_t *I) {

@@ -26,6 +26,25 @@
 #define AU_PARTS            16     /* (= seq8_audio.h's: song_t holds a Combine's parts before the audio header) */
 #define SONG_RG_GAP         0xFE   /* song_t.cur_row: between a composite's parts (silence) */
 
+/* A COMBINED copy's edges (song_comb_apply), where a linked region's
+ * Session clip carried straight on across the span's edge before it was
+ * combined (song_edge_cont): the copy goes on from that clip, and that clip
+ * from the copy, with no launch between them, as they did. All zero on any
+ * other entry. Their logic is one section of seq8_song.c ("combined
+ * copies' edges"). */
+typedef struct {
+    uint8_t  cin;                  /* the Session slot + 1 played into its start; 0 none */
+    uint8_t  cout;                 /* the Session slot + 1 played on from its end; 0 none */
+    uint32_t cq;                   /* cin: where in that clip the span began (steps) */
+    uint32_t ca, cb;               /* where in the copy the span began and ended (steps; `off` counts the same way) */
+    uint32_t ce, c0;               /* cout: the chain's steps into that clip at the span's end, and at its launch */
+    uint8_t  cat;                  /* the Session slot + 1 the span's last launch put on: its pad pressure
+                                    * is held into that clip launched again after (at_auto_release); 0 none */
+    uint8_t  bk;                   /* a combined copy BAKED: its regions differed in a setting automation cannot
+                                    * carry, so their play effects are written into its notes (song_edge_go_on
+                                    * hands its edges over, as at any written-in copy's) */
+} song_edge_t;
+
 /* A track's region: its part of a song-wide region (song_sr_t), always. Two
  * kinds, told apart by `lnk`:
  *   a COPY (lnk 0): plays its own hidden row, CLIP_HID0 + row (a unique
@@ -42,20 +61,7 @@ typedef struct {
     uint8_t  row;                  /* a copy's hidden row, 0..SONG_ROWS-1; SONG_RG_NONE for a link */
     uint8_t  lnk;                  /* a link: Session slot + 1; 0: a copy (hidden row) */
     uint8_t  id;                   /* the song-wide region it belongs to (song_sr_t.id), never 0 */
-    /* A COMBINED copy's edges (song_comb_apply), where a linked region's
-     * Session clip carried straight on across the span's edge before it was
-     * combined (song_edge_cont): the copy goes on from that clip, and that
-     * clip from the copy, with no launch between them, as they did. */
-    uint8_t  cin;                  /* the Session slot + 1 played into its start; 0 none */
-    uint8_t  cout;                 /* the Session slot + 1 played on from its end; 0 none */
-    uint32_t cq;                   /* cin: where in that clip the span began (steps) */
-    uint32_t ca, cb;               /* where in the copy the span began and ended (steps; `off` counts the same way) */
-    uint32_t ce, c0;               /* cout: the chain's steps into that clip at the span's end, and at its launch */
-    uint8_t  cat;                  /* the Session slot + 1 the span's last launch put on: its pad pressure
-                                    * is held into that clip launched again after (at_auto_release); 0 none */
-    uint8_t  bk;                   /* a combined copy BAKED: its regions differed in a setting automation cannot
-                                    * carry, so their play effects are written into its notes (song_edge_go_on
-                                    * hands its edges over, as at any written-in copy's) */
+    song_edge_t e;                 /* a combined copy's edges (song_edge_t) */
 } song_rg_t;
 
 #define SONG_RG_LINKED(r)   ((r)->lnk != 0)
@@ -292,7 +298,7 @@ typedef struct {
      * and the color the one region takes (the held anchor's) */
     uint32_t csig;
     uint8_t  ccolor;
-    uint8_t  cbk;                      /* ...the tracks whose copy was baked (song_rg_t.bk) */
+    uint8_t  cbk;                      /* ...the tracks whose copy was baked (song_edge_t.bk) */
 } song_uq_t;
 
 /* UNDO: one step, as everywhere in dAVEBOx. A song screen edit keeps the

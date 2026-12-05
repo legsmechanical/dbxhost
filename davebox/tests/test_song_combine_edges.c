@@ -1,7 +1,7 @@
 /* tests/test_song_combine_edges.c — Combine where a linked region's clip
  * carried straight on across the span's edge (the same Session slot, end to
  * start, at the same place): live it is never launched there, so the combined
- * region goes on across those edges unlaunched too (song_rg_t.cin / cout):
+ * region goes on across those edges unlaunched too (song_edge_t.cin / cout):
  *   1. a chain into the span's start and on from its end: Iter counted from
  *      the chain's launch on both sides, a ratchet's hits carried over the
  *      start, the Program sent once, pressure held — note-ons, note-offs and
@@ -10,7 +10,7 @@
  *   2. no chain (the clip launched again at the edge): nothing kept, and it
  *      still sounds as before.
  *   3. pressure the span's last launch put on, held into the same clip
- *      launched again after a gap (song_rg_t.cat).
+ *      launched again after a gap (song_edge_t.cat).
  *   4. a lane copied by Make unique gives back what its source gives back
  *      (its source's first point, with no resting value recorded), so a
  *      Combine over it sounds as before.
@@ -162,8 +162,8 @@ int main(void) {
         song_rb_entry_t e;
         HX_ASSERT(ent(h, 1, 20, &e) && e.slot < 0 && e.len == 20, "one region over the span");
         const song_rg_t *r = cent(I, 1, 20);
-        HX_ASSERT(r->cin == 1 && r->cq == 0 && r->ca == 0 && r->cb == 20, "the chain into its start, kept");   /* internal: cin cq ca cb */
-        HX_ASSERT(r->cout == 1 && r->ce == 40 && r->c0 == 0, "the chain on from its end: 40 steps from its launch at 0");   /* internal: cout ce c0 */
+        HX_ASSERT(r->e.cin == 1 && r->e.cq == 0 && r->e.ca == 0 && r->e.cb == 20, "the chain into its start, kept");   /* internal: cin cq ca cb */
+        HX_ASSERT(r->e.cout == 1 && r->e.ce == 40 && r->e.c0 == 0, "the chain on from its end: 40 steps from its launch at 0");   /* internal: cout ce c0 */
         play_pc(h, 64, g_b, &g_bn);
         HX_ASSERT(!cmp_onoff(1), "it sounds as before: Iter from the chain's launch on both sides, the ratchet's hits across the start");
         HX_ASSERT(g_pc == pc_live, "the Program not sent again at either edge");
@@ -174,7 +174,7 @@ int main(void) {
         I = (seq8_instance_t *)h->inst;
         song_load_blob(I, blob);
         r = cent(I, 1, 20);
-        HX_ASSERT(r && r->cin == 1 && r->cb == 20 && r->cout == 1 && r->ce == 40 && r->c0 == 0, "loaded: the edges");   /* internal: cin cb cout ce c0 */
+        HX_ASSERT(r && r->e.cin == 1 && r->e.cb == 20 && r->e.cout == 1 && r->e.ce == 40 && r->e.c0 == 0, "loaded: the edges");   /* internal: cin cb cout ce c0 */
         play_pc(h, 64, g_b, &g_bn);
         HX_ASSERT(!cmp_onoff(1), "loaded, it sounds as before");
         hx_destroy(h);
@@ -194,7 +194,7 @@ int main(void) {
         play_pc(h, 64, g_a, &g_an);
         HX_ASSERT(combine(h, 20, 32) == SONG_JOB_OK, "combined");
         const song_rg_t *r = cent(I, 1, 20);
-        HX_ASSERT(r && !r->cin && !r->cout, "nothing kept: each edge launches");   /* internal: cin cout */
+        HX_ASSERT(r && !r->e.cin && !r->e.cout, "nothing kept: each edge launches");   /* internal: cin cout */
         play_pc(h, 64, g_b, &g_bn);
         HX_ASSERT(!cmp_onoff(1), "it sounds as before");
         HX_ASSERT(!cmp_cc(255, ST(64), 1), "pressure as before");
@@ -214,7 +214,7 @@ int main(void) {
         region_at(h, 30, 4, 7, 2);
         play_pc(h, 34, g_a, &g_an);
         HX_ASSERT(combine(h, 0, 8) == SONG_JOB_OK, "combined");
-        HX_ASSERT(cent(I, 1, 0) && cent(I, 1, 0)->cat == 1, "the clip its last launch put on, kept");   /* internal: cat */
+        HX_ASSERT(cent(I, 1, 0) && cent(I, 1, 0)->e.cat == 1, "the clip its last launch put on, kept");   /* internal: cat */
         play_pc(h, 34, g_b, &g_bn);
         HX_ASSERT(!cmp_onoff(1), "notes as before");
         HX_ASSERT(!cmp_cc(255, ST(34), 1), "pressure held into the same clip launched again, as before");
@@ -321,14 +321,14 @@ int main(void) {
         region_at(h, 60, 4, 7, 2);
         if (sec >= 8) {
             HX_ASSERT(combine(h, 20, 32) == SONG_JOB_OK, "combined once");
-            HX_ASSERT(cent(I, 1, 20) && cent(I, 1, 20)->cin == 1, "its edge into it kept");   /* internal: cin */
+            HX_ASSERT(cent(I, 1, 20) && cent(I, 1, 20)->e.cin == 1, "its edge into it kept");   /* internal: cin */
         }
         play_pc(h, 64, g_a, &g_an);
         HX_ASSERT(combine(h, sec == 7 ? 20 : sec == 8 ? 0 : 20, sec == 7 ? 32 : sec == 8 ? 20 : 40) == SONG_JOB_OK,
                   sec == 7 ? "combined" : "combined again");
         if (sec == 9) {
             song_rb_entry_t e;
-            HX_ASSERT(ent(h, 1, 20, &e) && cent(I, 1, 20)->cin == 1 && e.len == 40, "the edge in kept by the new region");   /* internal: cin */
+            HX_ASSERT(ent(h, 1, 20, &e) && cent(I, 1, 20)->e.cin == 1 && e.len == 40, "the edge in kept by the new region");   /* internal: cin */
         }
         play_pc(h, 64, g_b, &g_bn);
         HX_ASSERT(!cmp_onoff(1), sec == 7 ? "early across the edges, as before" : "combined again, it sounds as before");

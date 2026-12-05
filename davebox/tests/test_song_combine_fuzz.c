@@ -16,7 +16,7 @@
  * counted).
  * A linked region carrying its clip straight on across the combined span's
  * edge (the same Session slot, end to start) is never launched again there
- * live: the combined region goes on across it unlaunched too (song_rg_t.cin /
+ * live: the combined region goes on across it unlaunched too (song_edge_t.cin /
  * cout) and must sound the same — those songs are counted, and fail like any.
  * FUZZAT=1 adds pad pressure, FUZZNOREST=1 cc targets with no resting value.
  * FUZZDRUM=1: track 2 a drum track (lanes of their own geometry, Iter,
@@ -470,7 +470,7 @@ static int fuzz(int s0, int s1, int verbose) {
         bad |= err != SONG_JOB_OK || song_regions(h, g_sr) != nsr - abs(i - j) + 1;
         for (int t = 0; t < SONG_TRACKS; t++) bad |= I->song.hold[t] != 0;   /* internal: rows held for a job under way have no read-back */
         for (int t = 0; t < SONG_TRACKS; t++)    /* a track's copy baked (a setting automation cannot carry differed) */
-            for (int x = 0; x < I->song.rg_n[t]; x++) g_baked += I->song.rg[t][x].bk;   /* internal: bk (a combined copy baked) has no read-back */
+            for (int x = 0; x < I->song.rg_n[t]; x++) g_baked += I->song.rg[t][x].e.bk;   /* internal: bk (a combined copy baked) has no read-back */
         if (getenv("FUZZDUMP")) {
             for (int t = 1; t <= 2; t++) {
                 for (int c = 0; c < 2; c++) {
@@ -481,7 +481,7 @@ static int fuzz(int s0, int s1, int verbose) {
                 }
                 for (int x = 0; x < I->song.rg_n[t]; x++) {   /* internal: FUZZDUMP, a debug dump of the entries' every field */
                     const song_rg_t *r = &I->song.rg[t][x];   /* internal: (FUZZDUMP) */
-                    printf("   t%d rg %u+%u lnk%d row%d off%u cin%d cout%d bk%d", t, song_st(&I->song, t, x), song_ln(&I->song, t, x), r->lnk, r->row, r->off, r->cin, r->cout, r->bk);
+                    printf("   t%d rg %u+%u lnk%d row%d off%u cin%d cout%d bk%d", t, song_st(&I->song, t, x), song_ln(&I->song, t, x), r->lnk, r->row, r->off, r->e.cin, r->e.cout, r->e.bk);
                     if (!SONG_RG_LINKED(r)) {
                         const clip_t *cl = &I->tracks[t].clips[CLIP_HID0 + r->row];
                         printf(" tps%u L%u q%d len%d g%d:", cl->ticks_per_step, cl->length, cl->pfx_params.quantize, cl->pfx_params.note_length_mode, cl->pfx_params.gate_time);
@@ -634,7 +634,7 @@ static int fuzz(int s0, int s1, int verbose) {
                 }
                 for (int x = 0; x < I->song.rg_n[t]; x++) {   /* internal: FUZZDBG, a debug dump of the entries' every field */
                     const song_rg_t *r = &I->song.rg[t][x];   /* internal: (FUZZDBG) */
-                    printf("   t%d rg %u+%u off%u row%d lnk%d cin%d cout%d cat%d\n", t, song_st(&I->song, t, x), song_ln(&I->song, t, x), r->off, r->row, r->lnk, r->cin, r->cout, r->cat);
+                    printf("   t%d rg %u+%u off%u row%d lnk%d cin%d cout%d cat%d\n", t, song_st(&I->song, t, x), song_ln(&I->song, t, x), r->off, r->row, r->lnk, r->e.cin, r->e.cout, r->e.cat);
                     if (!SONG_RG_LINKED(r)) {
                         const clip_t *cl = &I->tracks[t].clips[CLIP_HID0 + r->row];
                         printf("     copy L%u tps%u:", cl->length, cl->ticks_per_step);
