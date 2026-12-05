@@ -124,7 +124,7 @@ static void song_parts_sync(seq8_instance_t *inst) {
         const uint64_t gone = s->prows[t] & ~m;
         __atomic_store_n(&s->prows[t], m, __ATOMIC_RELAXED);
         for (int h = 0; gone && h < SONG_ROWS; h++)
-            if (((gone >> h) & 1u) && !((song_track_rows(s, t) >> h) & 1u) && !((s->hold[t] >> h) & 1u))
+            if (((gone >> h) & 1u) && !((song_track_busy(s, t) >> h) & 1u))
                 song_row_release(inst, t, h);
     }
 }
@@ -382,9 +382,17 @@ static void song_row_release(seq8_instance_t *inst, int t, int h) {
 static int song_free_row(const seq8_instance_t *inst, int t, uint64_t also) {
     const song_t *s = &inst->song;
     const uint64_t free_rows = __atomic_load_n(&inst->hid_locked, __ATOMIC_ACQUIRE)
-                               & ~song_track_rows(s, t) & ~also & ~s->hold[t];
+                               & ~song_track_busy(s, t) & ~also;
     for (int h = 0; h < SONG_ROWS; h++) if ((free_rows >> h) & 1u) return h;
     return -1;
+}
+
+/* Row h of track t, held for an edit, held no more: let go unless a region
+ * (or a composite, or an undo step) of the track uses it. */
+static void song_unhold(seq8_instance_t *inst, int t, int h) {
+    song_t *s = &inst->song;
+    s->hold[t] &= ~(1ull << h);
+    if (!((song_track_rows(s, t) >> h) & 1u)) song_row_release(inst, t, h);
 }
 
 /* Copy clip slot src of track t into row h of the same track. 0 = not yet (a
@@ -1003,7 +1011,7 @@ static void song_ud_keep(seq8_instance_t *inst) {
         const uint64_t gone = s->ukeep[t] & ~m;
         __atomic_store_n(&s->ukeep[t], m, __ATOMIC_RELAXED);
         for (int h = 0; gone && h < SONG_ROWS; h++)
-            if (((gone >> h) & 1u) && !((song_track_rows(s, t) >> h) & 1u) && !((s->hold[t] >> h) & 1u)
+            if (((gone >> h) & 1u) && !((song_track_busy(s, t) >> h) & 1u)
                 && hid_row_inited(inst, CLIP_HID0 + h))
                 song_row_release(inst, t, h);
     }
@@ -2583,10 +2591,13 @@ static int song_uq_count(const song_t *s) {
 }
 /* Hidden row indices in use on any track: regions', a composite's parts',
  * and rows an edit holds. */
-static int song_uq_rows(const song_t *s) {
+static uint64_t song_rows_in_use(const song_t *s) {
     uint64_t m = song_hid_mask(s);
     for (int t = 0; t < SONG_TRACKS; t++) m |= s->hold[t];
-    return __builtin_popcountll(m);
+    return m;
+}
+static int song_uq_rows(const song_t *s) {
+    return __builtin_popcountll(song_rows_in_use(s));
 }
 /* Would `regions` more unique regions, taking `rows` more row indices, pass
  * SONG_UQ_MAX? Kept under it, two indices are always free on every track:
@@ -2602,7 +2613,7 @@ static int song_shared_row(const seq8_instance_t *inst, uint8_t mask, int locked
     const uint64_t lk = __atomic_load_n(&inst->hid_locked, __ATOMIC_ACQUIRE);
     uint64_t busy = also;
     for (int t = 0; t < SONG_TRACKS; t++)
-        if ((mask >> t) & 1u) busy |= song_track_rows(s, t) | s->hold[t];
+        if ((mask >> t) & 1u) busy |= song_track_busy(s, t);
     for (int h = 0; h < SONG_ROWS; h++) if (!((busy >> h) & 1u) && ((lk >> h) & 1u)) return h;
     if (!locked_only)
         for (int h = 0; h < SONG_ROWS; h++) if (!((busy >> h) & 1u)) return h;
@@ -3414,9 +3425,7 @@ static void song_uq_swap(seq8_instance_t *inst) {
             for (int k = 0; k < s->cnp[t]; k++) {
                 const int h = s->cprow[t][k];
                 if (!s->cbuilt[t][k] || !((s->hold[t] >> h) & 1u)) continue;
-                /* (applied, a composite names it: song_track_rows has it, it stays) */
-                s->hold[t] &= ~(1ull << h);
-                if (!((song_track_rows(s, t) >> h) & 1u)) song_row_release(inst, t, h);
+                song_unhold(inst, t, h);         /* (applied, a composite names it: song_track_rows has it, it stays) */
             }
             s->cnp[t] = 0;
         }
@@ -3426,8 +3435,7 @@ static void song_uq_swap(seq8_instance_t *inst) {
         for (int x = 0; x < 4; x++) {
             const int h = rows[x];
             if (h == SONG_RG_NONE) continue;
-            s->hold[t] &= ~(1ull << h);
-            if (!((song_track_rows(s, t) >> h) & 1u)) song_row_release(inst, t, h);
+            song_unhold(inst, t, h);
         }
     }
     memset(q, 0, sizeof *q);
@@ -3606,7 +3614,7 @@ static void song_uq_assign(seq8_instance_t *inst, int k, uint8_t mask, const int
     for (int t = 0; t < SONG_TRACKS; t++) {
         if (!((mask >> t) & 1u)) continue;
         if (song_rg_of(s, t, w.id) < 0) fresh |= (uint8_t)(1u << t);
-        if (hreg < 0 || (((song_track_rows(s, t) | s->hold[t]) >> hreg) & 1u)) clash |= (uint8_t)(1u << t);
+        if (hreg < 0 || ((song_track_busy(s, t) >> hreg) & 1u)) clash |= (uint8_t)(1u << t);
     }
     if (clash && song_uq_full(s, 0, 1)) { song_refuse(s, SONG_JOB_UFULL); return; }   /* (another row index) */
     if (clash && (alt = song_shared_row(inst, clash, 0, 0)) < 0) { song_refuse(s, SONG_JOB_NOROW); return; }
@@ -3978,8 +3986,7 @@ static void song_combine(seq8_instance_t *inst, uint32_t pa, uint32_t pb) {
          * the copy's row and each linked Audio part's copy row (an index
          * another track already uses costs nothing). The walk's row (h2) is
          * held only while the copies are built. */
-        uint64_t use = song_hid_mask(s);
-        for (int t = 0; t < SONG_TRACKS; t++) use |= s->hold[t];
+        uint64_t use = song_rows_in_use(s);
         use = (use & ~gone) | (1ull << h);
         for (int x = 0; x < npp; x++) use |= 1ull << pp[x].row;
         if (__builtin_popcountll(use) > SONG_UQ_MAX) { song_refuse(s, SONG_JOB_UFULL); return; }
@@ -4383,9 +4390,7 @@ static int song_ud_room(int err) {
 static int song_ud_holds_room(const seq8_instance_t *inst) {
     const song_t *s = &inst->song;
     for (int t = 0; t < SONG_TRACKS; t++) {
-        uint64_t used = s->prows[t] | s->hold[t];
-        for (int i = 0; i < s->rg_n[t] && i < SONG_ROWS; i++)
-            if (!SONG_RG_LINKED(&s->rg[t][i])) used |= 1ull << (s->rg[t][i].row & (SONG_ROWS - 1));
+        const uint64_t used = s->prows[t] | s->hold[t] | song_rg_rows(s, t);
         if (s->ukeep[t] & ~used) return 1;
     }
     return 0;

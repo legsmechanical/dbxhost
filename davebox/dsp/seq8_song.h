@@ -443,6 +443,17 @@ enum { SONG_JOB_OK = 0, SONG_JOB_FULL, SONG_JOB_ROWS, SONG_JOB_QUEUE, SONG_JOB_E
        SONG_JOB_TAKE_END,                  /* a take reached the edge of its region and ended there */
        SONG_JOB_COPY_IDLE };               /* a Capture named a region's copy the song is not playing now */
 
+/* THE row mask: the hidden rows track t's regions play (a copy's row; a
+ * link uses none), one bit per row. Read once and bounded: the save worker
+ * calls this against a live song. */
+static inline uint64_t song_rg_rows(const song_t *s, int t) {
+    uint64_t m = 0;
+    const int n = __atomic_load_n(&s->rg_n[t], __ATOMIC_RELAXED);
+    for (int i = 0; i < n && i < SONG_ROWS; i++)
+        if (!SONG_RG_LINKED(&s->rg[t][i])) m |= 1ull << (s->rg[t][i].row & (SONG_ROWS - 1));
+    return m;
+}
+
 /* The hidden rows any track's regions use, one bit per row. */
 static inline uint64_t song_hid_mask(const song_t *s) {
     uint64_t m = 0;
@@ -450,9 +461,7 @@ static inline uint64_t song_hid_mask(const song_t *s) {
     for (int t = 0; t < SONG_TRACKS; t++) {
         m |= __atomic_load_n(&s->prows[t], __ATOMIC_RELAXED);   /* (a composite's parts) */
         m |= __atomic_load_n(&s->ukeep[t], __ATOMIC_RELAXED);   /* (rows an undo step keeps) */
-        const int n = __atomic_load_n(&s->rg_n[t], __ATOMIC_RELAXED);
-        for (int i = 0; i < n && i < SONG_ROWS; i++)
-            if (!SONG_RG_LINKED(&s->rg[t][i])) m |= 1ull << (s->rg[t][i].row & (SONG_ROWS - 1));
+        m |= song_rg_rows(s, t);
     }
     return m;
 }
@@ -464,19 +473,20 @@ static inline uint64_t song_save_mask(const song_t *s) {
     uint64_t m = 0;
     for (int t = 0; t < SONG_TRACKS; t++) {
         m |= __atomic_load_n(&s->prows[t], __ATOMIC_RELAXED);
-        const int n = __atomic_load_n(&s->rg_n[t], __ATOMIC_RELAXED);
-        for (int i = 0; i < n && i < SONG_ROWS; i++)
-            if (!SONG_RG_LINKED(&s->rg[t][i])) m |= 1ull << (s->rg[t][i].row & (SONG_ROWS - 1));
+        m |= song_rg_rows(s, t);
     }
     return m;
 }
 
 /* The rows track t's regions use (a link uses none). */
 static inline uint64_t song_track_rows(const song_t *s, int t) {
-    uint64_t m = s->prows[t] | s->ukeep[t];        /* (a composite's parts; rows an undo step keeps) */
-    for (int i = 0; i < s->rg_n[t] && i < SONG_ROWS; i++)
-        if (!SONG_RG_LINKED(&s->rg[t][i])) m |= 1ull << (s->rg[t][i].row & (SONG_ROWS - 1));
-    return m;
+    return s->prows[t] | s->ukeep[t] | song_rg_rows(s, t);   /* (a composite's parts; rows an undo step keeps) */
+}
+
+/* ...and the rows no one else may take on track t: those, and the rows an
+ * edit under way holds (song_t.hold). */
+static inline uint64_t song_track_busy(const song_t *s, int t) {
+    return song_track_rows(s, t) | s->hold[t];
 }
 
 static inline int song_has_regions(const song_t *s) {
