@@ -416,8 +416,8 @@ typedef struct {
     uint32_t       cpst[SONG_TRACKS][AU_PARTS], cpln[SONG_TRACKS][AU_PARTS], cpoff[SONG_TRACKS][AU_PARTS];
     /* undo (song_ud_*), runtime: never saved */
     song_ud_t      ud[3];                         /* SONG_UD_UNDO, SONG_UD_REDO, SONG_UD_STAGE */
-    uint8_t        ud_pend;                       /* an edit staged, its answer not seen yet */
-    uint32_t       ud_jseq;                       /* job_seq when it was staged */
+    uint8_t        ud_pend;                       /* an edit begun (song_ud_begin), its answer not seen yet */
+    uint32_t       ud_jseq;                       /* job_seq when it was begun */
     uint32_t       ud_seq;                        /* bumped when an edit becomes the undo step: the UI's
                                                    * cue to put the song on the Undo button */
     uint64_t       ukeep[SONG_TRACKS];            /* rows the kept tables name (bit row): in use, not freed */

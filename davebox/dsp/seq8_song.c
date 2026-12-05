@@ -28,7 +28,7 @@ static int  song_uq_rows(const song_t *s);
 static int  song_uq_full(const song_t *s, int regions, int rows);
 static void song_parts_sync(seq8_instance_t *inst);
 static void song_row_release(seq8_instance_t *inst, int t, int h);
-static void song_ud_settle(seq8_instance_t *inst);
+static void song_ud_commit(seq8_instance_t *inst);
 static int  song_ud_idle(const seq8_instance_t *inst);
 static void song_ud_check(seq8_instance_t *inst);
 static void song_fit_empty(seq8_instance_t *inst, int t, int c, uint32_t len);
@@ -870,10 +870,17 @@ static void song_refuse(song_t *s, int err) {
     s->job_err = (uint8_t)err;
     s->job_seq++;
 }
-/* The song screen's edits (song_len, song_clr, song_ins, song_rm) are
- * answered at once, done or not, as a link is: the screen sends the next one
- * only after this one's answer, so each answer (and each refusal) is its own. */
-static void song_answer(song_t *s) { song_refuse(s, SONG_JOB_OK); }
+/* What an edit hands back to the verb layer (song_set_param, the one place
+ * that answers one): a SONG_JOB_* code — SONG_JOB_OK done, any other refused —
+ * answered at once, or SONG_ANS_NONE: no answer now (a job was queued, and
+ * answers when it ends: song_job_end, song_uq_swap), or none at all (a key
+ * that is not an edit). Either may carry SONG_ANS_CHANGED: the song changed
+ * (song_changed, run before the answer). SONG_ANS_PASS: a helper did not take
+ * the edit, and its caller does it as ever (song_uq_edit, song_link_split).
+ * The song screen sends its next edit only after this one's answer, so each
+ * answer (and each refusal) is its own. */
+enum { SONG_ANS_PASS = -1, SONG_ANS_NONE = 0xFF, SONG_ANS_CHANGED = 0x100 };
+#define SONG_ANS_CODE(r) ((r) & 0xFF)
 
 /* Region i of track t, a link, split at `cut` (start < cut < end): the right
  * half links the same slot, its phase carried on. A unique copy never gets
@@ -1073,7 +1080,7 @@ static void song_job_step(seq8_instance_t *inst) {
     song_t *s = &inst->song;
     SONG_GEN_VERIFY(s, "a block");
     song_pa_rest_check(inst);
-    song_ud_settle(inst);                            /* (a unique edit's answer comes from its jobs) */
+    song_ud_commit(inst);                            /* (a unique edit's answer comes from its jobs) */
     if (s->job_tail == s->job_head) return;
     /* a track converting (a slice a block, its clips half one type and half
      * the other until the flip): the song's jobs wait, so no copy is made of
@@ -1081,7 +1088,7 @@ static void song_job_step(seq8_instance_t *inst) {
     for (int t = 0; t < NUM_TRACKS; t++) if (inst->cv[t].run) return;
     if (song_job_run(inst, &s->job[s->job_tail % SONG_JOBS])) {
         song_job_end(inst);
-        song_ud_settle(inst);                        /* (its answer, if it was the edit's last) */
+        song_ud_commit(inst);                        /* (its answer, if it was the edit's last) */
         song_ud_check(inst);                         /* (a job that changed the regions: the step goes) */
     }
     SONG_GEN_VERIFY(s, "a job's block");
@@ -1211,18 +1218,36 @@ static void song_ud_drop(seq8_instance_t *inst) {
     inst->song.ud[SONG_UD_REDO].ok = 0;
     song_ud_keep(inst);
 }
-/* Before an edit: the table as it is, kept until the edit answers. */
-static void song_ud_stage(seq8_instance_t *inst) {
+/* An undo step's life: song_ud_begin before the edit (song_set_param, the
+ * only place that begins one); song_ud_commit once it has answered — at once
+ * for an edit answered at once, or when its job ends (song_job_end's caller,
+ * song_job_step) for one that queued a job — and the step is taken if the
+ * regions changed; song_ud_extend for a link into the region a gesture is
+ * still making, which joins the step already taken. */
+
+/* Before an edit: the table as it is, kept until the edit answers. Only with
+ * the engine idle: a copy still under way would leave a row half-built in it.
+ * Otherwise (0) the edit is not undoable, and no older step survives it. */
+static int song_ud_begin(seq8_instance_t *inst, int build) {
     song_t *s = &inst->song;
+    if (!song_ud_idle(inst)) { song_ud_drop(inst); return 0; }
     song_ud_take(&s->ud[SONG_UD_STAGE], s);
     song_ud_mark(s, &s->ud[SONG_UD_STAGE]);
     s->ud_pend = 1;
     s->ud_jseq = s->job_seq;
     song_ud_keep(inst);
+    s->ud[SONG_UD_STAGE].build = (uint8_t)build;
+    return 1;
 }
-/* The staged edit answered (job_seq moved, no unique edit still building):
+/* A link into the region its gesture is still making (song_ud_grows): part of
+ * the step that region's first link took, which now ends here. */
+static void song_ud_extend(seq8_instance_t *inst) {
+    song_ud_mark(&inst->song, &inst->song.ud[SONG_UD_UNDO]);
+    song_ud_keep(inst);
+}
+/* The begun edit answered (job_seq moved, no unique edit still building):
  * if it changed the regions, the table before it is the undo step. */
-static void song_ud_settle(seq8_instance_t *inst) {
+static void song_ud_commit(seq8_instance_t *inst) {
     song_t *s = &inst->song;
     if (!s->ud_pend || s->job_seq == s->ud_jseq || s->uq.op) return;
     s->ud_pend = 0;
@@ -1316,12 +1341,6 @@ static void song_reset(seq8_instance_t *inst) {
     s->gen = gen + 1;
     s->job_seq = jseq;
     s->ud_seq = udseq;
-}
-
-static void song_clear_all(seq8_instance_t *inst) {
-    for (int i = 0; i < SONG_PA_LANES; i++) song_pa_rest(inst, &inst->song.pa[i]);
-    song_reset(inst);
-    song_changed(inst);
 }
 
 static int song_has_data(const seq8_instance_t *inst) {
@@ -3455,23 +3474,24 @@ static void song_uq_xafter(seq8_instance_t *inst, uint8_t was, const uint8_t *ol
 
 /* An insert (INS: n at a), a remove (RM: [a, b)) or a clear (CLR: [a, b))
  * that cuts into a unique region: taken as a unique edit (its parts written
- * first). 0: it cuts into none — the caller does it as ever. */
+ * first) — refused, or queued (SONG_ANS_NONE). SONG_ANS_PASS: it cuts into
+ * none — the caller does it as ever. */
 static int song_uq_edit(seq8_instance_t *inst, int kind, uint32_t a, uint32_t b, uint32_t n) {
     song_t *s = &inst->song;
     song_uq_plan_t p[SONG_UQ_PLAN];
     int np = 0;
     const int k = song_uq_cutting(s, a, kind == SONG_UQE_INS ? a : b, -1);
-    if (k < 0) return 0;
-    if (s->uq.op) { song_refuse(s, SONG_JOB_QUEUE); return 1; }
+    if (k < 0) return SONG_ANS_PASS;
+    if (s->uq.op) return SONG_JOB_QUEUE;
     const song_sr_t X = s->sr[k];
-    if (X.start < a && song_uq_full(s, 1, 1)) { song_refuse(s, SONG_JOB_UFULL); return 1; }
-    if (s->sr_n >= SONG_SR_MAX) { song_refuse(s, SONG_JOB_REGIONS); return 1; }
+    if (X.start < a && song_uq_full(s, 1, 1)) return SONG_JOB_UFULL;
+    if (s->sr_n >= SONG_SR_MAX) return SONG_JOB_REGIONS;
     for (int t = 0; t < SONG_TRACKS; t++)
-        if (((X.tracks >> t) & 1u) && s->rg_n[t] >= SONG_ROWS) { song_refuse(s, SONG_JOB_ROWS); return 1; }
+        if (((X.tracks >> t) & 1u) && s->rg_n[t] >= SONG_ROWS) return SONG_JOB_ROWS;
     {
         int e = song_uq_xplan(inst, k, a, kind == SONG_UQE_INS ? a : b, 0, p, &np);
         if (!e) e = song_uq_room(inst, p, np);
-        if (e) { song_refuse(s, e); return 1; }
+        if (e) return e;
     }
     song_uq_open(s, SONG_UQ_EDIT, &X);
     s->uq.ekind = (uint8_t)kind;
@@ -3479,7 +3499,7 @@ static int song_uq_edit(seq8_instance_t *inst, int kind, uint32_t a, uint32_t b,
     song_uq_xnote(s, k, a, kind == SONG_UQE_INS ? a : b);
     memcpy(s->uq.srow, s->uq.xsrow, sizeof s->uq.srow);
     song_uq_queue(inst, p, np);
-    return 1;
+    return SONG_ANS_NONE;
 }
 
 static int song_comb_apply(seq8_instance_t *inst);
@@ -3649,20 +3669,20 @@ static void song_uq_swap(seq8_instance_t *inst) {
 }
 
 /* Make unique: every track of the linked region at `pos` gets its own copy. */
-static void song_uq_make(seq8_instance_t *inst, uint32_t pos) {
+static int song_uq_make(seq8_instance_t *inst, uint32_t pos) {
     song_t *s = &inst->song;
     const int k = song_sr_at(s, pos);
     song_uq_plan_t p[SONG_UQ_PLAN];
     int n = 0;
-    if (k < 0 || (s->sr[k].flags & SONG_SR_UNIQUE)) { song_answer(s); return; }
-    if (s->uq.op) { song_refuse(s, SONG_JOB_QUEUE); return; }
+    if (k < 0 || (s->sr[k].flags & SONG_SR_UNIQUE)) return SONG_JOB_OK;
+    if (s->uq.op) return SONG_JOB_QUEUE;
     /* only with the transport stopped (Josh, 2026-11-30), as Combine: the UI
      * offers it so; a request that arrives while it runs is refused */
-    if (inst->playing || s->run == SONG_RUNNING) { song_refuse(s, SONG_JOB_PLAYING); return; }
+    if (inst->playing || s->run == SONG_RUNNING) return SONG_JOB_PLAYING;
     const song_sr_t w = s->sr[k];
-    if (song_uq_full(s, 1, 1)) { song_refuse(s, SONG_JOB_UFULL); return; }
+    if (song_uq_full(s, 1, 1)) return SONG_JOB_UFULL;
     const int h = song_shared_row(inst, w.tracks, 0, 0);
-    if (h < 0) { song_refuse(s, SONG_JOB_NOROW); return; }
+    if (h < 0) return SONG_JOB_NOROW;
     for (int t = 0; t < SONG_TRACKS; t++) {
         if (!((w.tracks >> t) & 1u)) continue;
         const int i = song_rg_of(s, t, w.id);
@@ -3678,30 +3698,31 @@ static void song_uq_make(seq8_instance_t *inst, uint32_t pos) {
     }
     {
         const int e = song_uq_room(inst, p, n);
-        if (e) { song_refuse(s, e); return; }
+        if (e) return e;
     }
     song_uq_open(s, SONG_UQ_MAKE, &w);
     for (int t = 0; t < SONG_TRACKS; t++)
         if ((w.tracks >> t) & 1u) s->uq.lnk[t] = s->rg[t][song_rg_of(s, t, w.id)].lnk;
     song_uq_queue(inst, p, n);
+    return SONG_ANS_NONE;
 }
 
 /* A linked region split at `cut` (Josh, 2026-12-03: Split here keeps links,
  * as Insert does): both halves link the same slots, the second carrying on
  * with the phase it had (each entry's offset), a region of its own with the
- * first's color. 0: not every track of it is a link (the caller's split
- * makes copies instead); otherwise answered, done or refused. */
+ * first's color. SONG_ANS_PASS: not every track of it is a link (the
+ * caller's split makes copies instead); otherwise its answer, done or refused. */
 static int song_link_split(seq8_instance_t *inst, int k, uint32_t cut) {
     song_t *s = &inst->song;
     const song_sr_t w = s->sr[k];
     for (int t = 0; t < SONG_TRACKS; t++) {
         if (!((w.tracks >> t) & 1u)) continue;
         const int i = song_rg_of(s, t, w.id);
-        if (i < 0 || !SONG_RG_LINKED(&s->rg[t][i])) return 0;
+        if (i < 0 || !SONG_RG_LINKED(&s->rg[t][i])) return SONG_ANS_PASS;
     }
-    if (s->sr_n >= SONG_SR_MAX) { song_refuse(s, SONG_JOB_REGIONS); return 1; }
+    if (s->sr_n >= SONG_SR_MAX) return SONG_JOB_REGIONS;
     for (int t = 0; t < SONG_TRACKS; t++)
-        if (((w.tracks >> t) & 1u) && s->rg_n[t] >= SONG_ROWS) { song_refuse(s, SONG_JOB_ROWS); return 1; }
+        if (((w.tracks >> t) & 1u) && s->rg_n[t] >= SONG_ROWS) return SONG_JOB_ROWS;
     song_sr_t first = s->sr[k];
     song_sr_t add = song_sr_split(&first, cut, cut);
     song_sr_set(s, k, &first);
@@ -3729,9 +3750,7 @@ static int song_link_split(seq8_instance_t *inst, int k, uint32_t cut) {
     }
     song_sr_put(s, &add);
     song_recur(inst);
-    song_changed(inst);
-    song_answer(s);
-    return 1;
+    return SONG_JOB_OK | SONG_ANS_CHANGED;
 }
 
 /* Split the region at `pos` there (on the beat: rounded down to one): the
@@ -3740,21 +3759,24 @@ static int song_link_split(seq8_instance_t *inst, int k, uint32_t cut) {
  * there — a linked track's whole region first (its Iter counts from the
  * region's start), then its second half from that — so either half made
  * longer later repeats only what it held. */
-static void song_uq_split(seq8_instance_t *inst, uint32_t pos) {
+static int song_uq_split(seq8_instance_t *inst, uint32_t pos) {
     song_t *s = &inst->song;
     const int k = song_sr_at(s, pos);
     song_uq_plan_t p[SONG_UQ_PLAN];
     int n = 0;
-    if (k < 0) { song_answer(s); return; }
+    if (k < 0) return SONG_JOB_OK;
     const song_sr_t w = s->sr[k];
     const uint32_t cut = pos - pos % 4u, end = w.start + w.len, d = cut - w.start;
-    if (cut <= w.start || cut >= end) { song_answer(s); return; }
-    if (s->uq.op) { song_refuse(s, SONG_JOB_QUEUE); return; }
-    if (!(w.flags & SONG_SR_UNIQUE) && song_link_split(inst, k, cut)) return;
-    if (song_uq_full(s, 1, 1)) { song_refuse(s, SONG_JOB_UFULL); return; }
-    if (s->sr_n >= SONG_SR_MAX) { song_refuse(s, SONG_JOB_REGIONS); return; }
+    if (cut <= w.start || cut >= end) return SONG_JOB_OK;
+    if (s->uq.op) return SONG_JOB_QUEUE;
+    if (!(w.flags & SONG_SR_UNIQUE)) {
+        const int r = song_link_split(inst, k, cut);
+        if (r != SONG_ANS_PASS) return r;
+    }
+    if (song_uq_full(s, 1, 1)) return SONG_JOB_UFULL;
+    if (s->sr_n >= SONG_SR_MAX) return SONG_JOB_REGIONS;
     for (int t = 0; t < SONG_TRACKS; t++)
-        if (((w.tracks >> t) & 1u) && s->rg_n[t] >= SONG_ROWS) { song_refuse(s, SONG_JOB_ROWS); return; }
+        if (((w.tracks >> t) & 1u) && s->rg_n[t] >= SONG_ROWS) return SONG_JOB_ROWS;
     /* the rows: the second half's, a rewritten first half's, a stage's —
      * each one index across the tracks that need it */
     uint8_t m1 = 0, mst = 0;
@@ -3767,7 +3789,7 @@ static void song_uq_split(seq8_instance_t *inst, uint32_t pos) {
     const int h2 = song_shared_row(inst, w.tracks, 0, 0);
     const int h1 = m1 ? song_shared_row(inst, m1, 0, h2 >= 0 ? 1ull << h2 : 0) : SONG_RG_NONE;
     const int hs = mst ? song_shared_row(inst, mst, 0, (h2 >= 0 ? 1ull << h2 : 0) | (m1 && h1 >= 0 ? 1ull << h1 : 0)) : SONG_RG_NONE;
-    if (h2 < 0 || h1 < 0 || hs < 0) { song_refuse(s, SONG_JOB_NOROW); return; }
+    if (h2 < 0 || h1 < 0 || hs < 0) return SONG_JOB_NOROW;
     for (int t = 0; t < SONG_TRACKS; t++) {
         if (!((w.tracks >> t) & 1u)) continue;
         const song_rg_t *r = &s->rg[t][song_rg_of(s, t, w.id)];
@@ -3790,7 +3812,7 @@ static void song_uq_split(seq8_instance_t *inst, uint32_t pos) {
     }
     {
         const int e = song_uq_room(inst, p, n);
-        if (e) { song_refuse(s, e); return; }
+        if (e) return e;
     }
     song_uq_open(s, SONG_UQ_SPLIT, &w);
     s->uq.at = cut;
@@ -3801,6 +3823,7 @@ static void song_uq_split(seq8_instance_t *inst, uint32_t pos) {
         s->uq.srow[t] = r->row;
     }
     song_uq_queue(inst, p, n);
+    return SONG_ANS_NONE;
 }
 
 /* Session slots slot[t] of the tracks in `mask` into the unique region k:
@@ -3811,13 +3834,13 @@ static void song_uq_split(seq8_instance_t *inst, uint32_t pos) {
  * (with none free: refused, NOROW — its own row cannot be rewritten while
  * it may be playing). */
 /* blank: tracks that get a fresh empty clip, no source (song_blank) */
-static void song_uq_assign(seq8_instance_t *inst, int k, uint8_t mask, const int *slot, uint8_t fit, uint8_t blank) {
+static int song_uq_assign(seq8_instance_t *inst, int k, uint8_t mask, const int *slot, uint8_t fit, uint8_t blank) {
     song_t *s = &inst->song;
     const song_sr_t w = s->sr[k];
     song_uq_plan_t p[SONG_UQ_PLAN];
     int n = 0, hreg = -1, alt = -1;
     uint8_t clash = 0, fresh = 0;
-    if (s->uq.op) { song_refuse(s, SONG_JOB_QUEUE); return; }
+    if (s->uq.op) return SONG_JOB_QUEUE;
     for (int t = 0; t < SONG_TRACKS && hreg < 0; t++) {
         const int i = ((w.tracks >> t) & 1u) ? song_rg_of(s, t, w.id) : -1;
         if (i >= 0 && !SONG_RG_LINKED(&s->rg[t][i])) hreg = s->rg[t][i].row;
@@ -3827,13 +3850,13 @@ static void song_uq_assign(seq8_instance_t *inst, int k, uint8_t mask, const int
         if (song_rg_of(s, t, w.id) < 0) fresh |= (uint8_t)(1u << t);
         if (hreg < 0 || ((song_track_busy(s, t) >> hreg) & 1u)) clash |= (uint8_t)(1u << t);
     }
-    if (clash && song_uq_full(s, 0, 1)) { song_refuse(s, SONG_JOB_UFULL); return; }   /* (another row index) */
-    if (clash && (alt = song_shared_row(inst, clash, 0, 0)) < 0) { song_refuse(s, SONG_JOB_NOROW); return; }
+    if (clash && song_uq_full(s, 0, 1)) return SONG_JOB_UFULL;   /* (another row index) */
+    if (clash && (alt = song_shared_row(inst, clash, 0, 0)) < 0) return SONG_JOB_NOROW;
     for (int t = 0; t < SONG_TRACKS; t++)
-        if (((fresh >> t) & 1u) && (s->rg_n[t] >= SONG_ROWS || !song_track_fits(s, t, w.start, w.start + w.len))) { song_refuse(s, SONG_JOB_ROWS); return; }
+        if (((fresh >> t) & 1u) && (s->rg_n[t] >= SONG_ROWS || !song_track_fits(s, t, w.start, w.start + w.len))) return SONG_JOB_ROWS;
     if (fresh) {
         const int e = song_split_err_m(inst, fresh, w.start, w.start + w.len);
-        if (e) { song_refuse(s, e); return; }
+        if (e) return e;
     }
     for (int t = 0; t < SONG_TRACKS; t++)
         if ((mask >> t) & 1u) {
@@ -3845,7 +3868,7 @@ static void song_uq_assign(seq8_instance_t *inst, int k, uint8_t mask, const int
         }
     {
         const int e = song_uq_room(inst, p, n);
-        if (e) { song_refuse(s, e); return; }
+        if (e) return e;
     }
     song_uq_open(s, SONG_UQ_ASSIGN, &w);
     for (int t = 0; t < SONG_TRACKS; t++) {
@@ -3854,6 +3877,7 @@ static void song_uq_assign(seq8_instance_t *inst, int k, uint8_t mask, const int
         if (i >= 0) s->uq.srow[t] = s->rg[t][i].row;
     }
     song_uq_queue(inst, p, n);
+    return SONG_ANS_NONE;
 }
 
 /* ---- Combine ---------------------------------------------------------------
@@ -4097,14 +4121,14 @@ static int song_track_baked(const seq8_instance_t *inst, int t) {
 
 /* Combine the regions over steps pa and pb (two different regions, either
  * order) and all between: queued, answered once by its swap. */
-static void song_combine(seq8_instance_t *inst, uint32_t pa, uint32_t pb) {
+static int song_combine(seq8_instance_t *inst, uint32_t pa, uint32_t pb) {
     song_t *s = &inst->song;
     const int ka = song_sr_at(s, pa), kb = song_sr_at(s, pb);
-    if (ka < 0 || kb < 0 || ka == kb) { song_refuse(s, SONG_JOB_MOVED); return; }
-    if (s->uq.op) { song_refuse(s, SONG_JOB_QUEUE); return; }
+    if (ka < 0 || kb < 0 || ka == kb) return SONG_JOB_MOVED;
+    if (s->uq.op) return SONG_JOB_QUEUE;
     /* only with the transport stopped (Josh, 2026-11-30): the UI offers it so;
      * a request that arrives while it runs is refused */
-    if (inst->playing || s->run == SONG_RUNNING) { song_refuse(s, SONG_JOB_PLAYING); return; }
+    if (inst->playing || s->run == SONG_RUNNING) return SONG_JOB_PLAYING;
     const int k0 = ka < kb ? ka : kb, k1 = ka < kb ? kb : ka;
     const uint32_t a = s->sr[k0].start, b = s->sr[k1].start + s->sr[k1].len;
     uint8_t mask = 0;
@@ -4114,8 +4138,8 @@ static void song_combine(seq8_instance_t *inst, uint32_t pa, uint32_t pb) {
         nu += (s->sr[k].flags & SONG_SR_UNIQUE) != 0;
     }
     const uint32_t sig = song_comb_sig(inst, a, b);
-    if (!sig || !mask) { song_refuse(s, SONG_JOB_MOVED); return; }
-    if (song_uq_count(s) - nu + 1 > SONG_UQ_MAX) { song_refuse(s, SONG_JOB_UFULL); return; }
+    if (!sig || !mask) return SONG_JOB_MOVED;
+    if (song_uq_count(s) - nu + 1 > SONG_UQ_MAX) return SONG_JOB_UFULL;
     /* the row indices it frees: the unique rows only its range used (an
      * Audio track keeps a plain unique region's row, a part of its
      * composite, as it was: only a composite's own row goes there). What it
@@ -4139,7 +4163,7 @@ static void song_combine(seq8_instance_t *inst, uint32_t pa, uint32_t pb) {
     /* the copy's row and the row it is walked through: one index each across the tracks */
     const int h = song_shared_row(inst, mask, 0, 0);
     const int h2 = h >= 0 ? song_shared_row(inst, mask, 0, 1ull << h) : -1;
-    if (h < 0 || h2 < 0) { song_refuse(s, SONG_JOB_NOROW); return; }
+    if (h < 0 || h2 < 0) return SONG_JOB_NOROW;
     int n = 0;
     size_t cost = 0;
     /* an Audio track: a COMPOSITE, its parts the regions in the range as they
@@ -4164,21 +4188,18 @@ static void song_combine(seq8_instance_t *inst, uint32_t pa, uint32_t pb) {
             const au_clip_t *ca = song_comp(inst, t, r);
             if (ca) {
                 int got = np;
-                if (song_comp_window(ca, r->off, r->len, r->start - a, cprow[t], cpst[t], cpln[t], cpoff[t], &got, AU_PARTS) < 0) {
-                    song_refuse(s, SONG_JOB_PARTS); return;
-                }
+                if (song_comp_window(ca, r->off, r->len, r->start - a, cprow[t], cpst[t], cpln[t], cpoff[t], &got, AU_PARTS) < 0)
+                    return SONG_JOB_PARTS;
                 for (int k = np; k < got; k++) cbuilt[t][k] = 0;
                 np = got;
                 continue;
             }
-            if (np >= AU_PARTS || npp >= SONG_TRACKS * AU_PARTS) { song_refuse(s, SONG_JOB_PARTS); return; }
+            if (np >= AU_PARTS || npp >= SONG_TRACKS * AU_PARTS) return SONG_JOB_PARTS;
             cpst[t][np] = r->start - a; cpln[t][np] = r->len; cbuilt[t][np] = 0;
             if (SONG_RG_LINKED(r)) {
                 const int rr = song_shared_row(inst, (uint8_t)(1u << t), 0, taken);
-                if (rr < 0) {                    /* every index busy on this track: past the cap, SONG FULL */
-                    song_refuse(s, song_uq_rows(s) - __builtin_popcountll(gone) + 2 > SONG_UQ_MAX ? SONG_JOB_UFULL : SONG_JOB_NOROW);
-                    return;
-                }
+                if (rr < 0)                      /* every index busy on this track: past the cap, SONG FULL */
+                    return song_uq_rows(s) - __builtin_popcountll(gone) + 2 > SONG_UQ_MAX ? SONG_JOB_UFULL : SONG_JOB_NOROW;
                 taken |= 1ull << rr;
                 pp[npp] = song_uq_p(t, SONG_RG_SLOT(r), r->start, r->len, r->off, rr, 0, 0xFF);
                 pp[npp++].foff = r->off;
@@ -4198,11 +4219,11 @@ static void song_combine(seq8_instance_t *inst, uint32_t pa, uint32_t pb) {
         uint64_t use = song_rows_in_use(s);
         use = (use & ~gone) | (1ull << h);
         for (int x = 0; x < npp; x++) use |= 1ull << pp[x].row;
-        if (__builtin_popcountll(use) > SONG_UQ_MAX) { song_refuse(s, SONG_JOB_UFULL); return; }
+        if (__builtin_popcountll(use) > SONG_UQ_MAX) return SONG_JOB_UFULL;
     }
-    if (n + npp + 1 > song_queue_room(s)) { song_refuse(s, SONG_JOB_QUEUE); return; }
+    if (n + npp + 1 > song_queue_room(s)) return SONG_JOB_QUEUE;
     for (int x = 0; x < npp; x++) cost += song_uq_cost(inst, pp[x].t, pp[x].src, pp[x].len, song_uq_plan_unrolls(inst, &pp[x]));
-    if (!song_affords(inst, cost)) { song_refuse(s, SONG_JOB_FULL); return; }
+    if (!song_affords(inst, cost)) return SONG_JOB_FULL;
     {
         song_sr_t w;
         memset(&w, 0, sizeof w);
@@ -4258,6 +4279,7 @@ static void song_combine(seq8_instance_t *inst, uint32_t pa, uint32_t pb) {
         s->job_head++;
     }
     song_uq_close(inst);
+    return SONG_ANS_NONE;
 }
 
 /* The Combine's swap (its copies all built): the regions in the range out,
@@ -4365,15 +4387,15 @@ static int song_comb_apply(seq8_instance_t *inst) {
 /* Paste the region starting at `src` at `at` (on the beat: rounded down to
  * one): a linked region, or any cut, at once; a unique region's copies are
  * built first. */
-static void song_paste_do(seq8_instance_t *inst, uint32_t src, uint32_t at, int mode, int cut) {
+static int song_paste_do(seq8_instance_t *inst, uint32_t src, uint32_t at, int mode, int cut) {
     song_t *s = &inst->song;
     const int k = song_sr_at(s, src);
     at -= at % 4u;
-    if (k < 0 || s->sr[k].start != src) { song_refuse(s, SONG_JOB_MOVED); return; }
-    if (s->uq.op) { song_refuse(s, SONG_JOB_QUEUE); return; }
+    if (k < 0 || s->sr[k].start != src) return SONG_JOB_MOVED;
+    if (s->uq.op) return SONG_JOB_QUEUE;
     {
         const int e = song_paste_err(inst, k, at, mode, cut);
-        if (e) { song_refuse(s, e); return; }
+        if (e) return e;
     }
     const song_sr_t w = s->sr[k];
     const int copies = (w.flags & SONG_SR_UNIQUE) && !cut;
@@ -4382,16 +4404,14 @@ static void song_paste_do(seq8_instance_t *inst, uint32_t src, uint32_t at, int 
     if (!copies && kx < 0) {
         const int e = song_paste_apply(inst, w.id, w.start, w.len, at, mode, cut, NULL);
         song_recur(inst);
-        song_changed(inst);
-        song_refuse(s, e);
-        return;
+        return e | SONG_ANS_CHANGED;     /* (changed whether it was done or refused, as it always was) */
     }
     {
         song_uq_plan_t p[SONG_UQ_PLAN * 2];
         int n = 0, h = -1;
         if (copies) {
             h = song_shared_row(inst, w.tracks, 0, 0);
-            if (h < 0) { song_refuse(s, SONG_JOB_NOROW); return; }
+            if (h < 0) return SONG_JOB_NOROW;
             for (int t = 0; t < SONG_TRACKS; t++) {
                 if (!((w.tracks >> t) & 1u)) continue;
                 const song_rg_t *r = &s->rg[t][song_rg_of(s, t, w.id)];
@@ -4403,10 +4423,10 @@ static void song_paste_do(seq8_instance_t *inst, uint32_t src, uint32_t at, int 
             for (int t = 0; t < SONG_TRACKS; t++)
                 if (((s->sr[kx].tracks >> t) & 1u) && s->rg_n[t] + 2 > SONG_ROWS) e = SONG_JOB_ROWS;
             if (!e) e = song_uq_xplan(inst, kx, at, mode == 1 ? at : at + w.len, h >= 0 ? 1ull << h : 0, p, &n);
-            if (e) { song_refuse(s, e); return; }
+            if (e) return e;
         }
         const int e = song_uq_room(inst, p, n);
-        if (e) { song_refuse(s, e); return; }
+        if (e) return e;
         song_uq_open(s, SONG_UQ_PASTE, &w);
         s->uq.at = at;
         s->uq.mode = (uint8_t)mode;
@@ -4420,19 +4440,20 @@ static void song_paste_do(seq8_instance_t *inst, uint32_t src, uint32_t at, int 
         if (kx >= 0) song_uq_xnote(s, kx, at, mode == 1 ? at : at + w.len);
         song_uq_queue(inst, p, n);
     }
+    return SONG_ANS_NONE;
 }
 
 /* Link Session slot slot[t] of each track in `mask` into the song-wide region
  * covering `start` (a new one there if none). All or nothing. */
 /* fit: tracks the region clip editor switched — an empty clip they get takes
  * the region's length (song_fit_empty; one with content keeps its own) */
-static void song_link_apply(seq8_instance_t *inst, uint32_t start, uint8_t mask, const int *slot, uint8_t fit) {
+static int song_link_apply(seq8_instance_t *inst, uint32_t start, uint8_t mask, const int *slot, uint8_t fit) {
     song_t *s = &inst->song;
     song_sr_t w;
     uint32_t longest = 0, len, room;
     int k = song_sr_at(s, start), fresh, nk;
     uint8_t write = mask;
-    if (start >= SONG_MAX_STEPS) { song_refuse(s, SONG_JOB_BARS); return; }
+    if (start >= SONG_MAX_STEPS) return SONG_JOB_BARS;
     for (int t = 0; t < SONG_TRACKS; t++)
         if ((mask >> t) & 1u) {
             const uint32_t n = song_content_steps(&inst->tracks[t], slot[t]);
@@ -4440,11 +4461,11 @@ static void song_link_apply(seq8_instance_t *inst, uint32_t start, uint8_t mask,
         }
     if (k >= 0) {
         w = s->sr[k];
-        if (w.flags & SONG_SR_UNIQUE) { song_uq_assign(inst, k, mask, slot, fit, 0); return; }   /* a copy, the region stays unique */
+        if (w.flags & SONG_SR_UNIQUE) return song_uq_assign(inst, k, mask, slot, fit, 0);   /* a copy, the region stays unique */
         fresh = s->sr_fresh && w.id == s->sr_fresh;
         nk = k + 1;
     } else {
-        if (s->sr_n >= SONG_SR_MAX) { song_refuse(s, SONG_JOB_REGIONS); return; }
+        if (s->sr_n >= SONG_SR_MAX) return SONG_JOB_REGIONS;
         memset(&w, 0, sizeof w);
         w.start = start;
         w.len = 0;
@@ -4460,15 +4481,15 @@ static void song_link_apply(seq8_instance_t *inst, uint32_t start, uint8_t mask,
     if (len > w.len) write |= w.tracks;               /* a longer region: every track it holds again */
     /* everything checked before anything changes */
     for (int t = 0; t < SONG_TRACKS; t++)
-        if (((write >> t) & 1u) && !song_track_fits(s, t, w.start, w.start + len)) { song_refuse(s, SONG_JOB_ROWS); return; }
+        if (((write >> t) & 1u) && !song_track_fits(s, t, w.start, w.start + len)) return SONG_JOB_ROWS;
     for (int t = 0; t < SONG_TRACKS; t++) {        /* the editor's empty clip: fitted, or not, decided now */
         if (!((fit >> t) & 1u)) continue;
         if (!song_fit_wants(inst, t, slot[t], 1)) fit &= (uint8_t)~(1u << t);
-        else if (!song_fit_ready(inst, t, slot[t])) { song_refuse(s, SONG_JOB_FULL); return; }
+        else if (!song_fit_ready(inst, t, slot[t])) return SONG_JOB_FULL;
     }
     {   /* every track's split together: queue room and memory are shared */
         const int e = song_split_err_m(inst, write, w.start, w.start + len);
-        if (e) { song_refuse(s, e); return; }
+        if (e) return e;
     }
     w.len = len;
     if (k < 0) {
@@ -4499,10 +4520,10 @@ static void song_link_apply(seq8_instance_t *inst, uint32_t start, uint8_t mask,
         if ((fit >> t) & 1u) song_fit_empty(inst, t, c, len);
     }
     s->sr_fresh = fresh ? w.id : 0;
-    s->job_err = SONG_JOB_OK;
-    s->job_seq++;
+    /* (answered here before song_recur and song_changed ran; neither reads
+     * job_seq or job_err, so the verb layer's answer after them is the same) */
     song_recur(inst);                                 /* a region under the playhead re-places, nothing else */
-    song_changed(inst);
+    return SONG_JOB_OK | SONG_ANS_CHANGED;
 }
 
 /* A Session cut to another slot of its own track (clip_cut, drum_clip_cut,
@@ -4618,40 +4639,40 @@ static int song_ud_holds_room(const seq8_instance_t *inst) {
     return 0;
 }
 /* ---- the verbs' handlers: one per song_ key (Insert and Remove share one,
- * as do Undo and Redo). Each answers as its branch of the dispatch always did. */
+ * as do Undo and Redo). Each returns its answer (SONG_ANS_*: the code its
+ * branch of the dispatch always answered, or none) and song_set_param
+ * answers it. */
 static int songv_undo_drop(seq8_instance_t *inst, const char *key, const char *val) {
     /* the Undo button went to something else: the step and its rows go */
     song_ud_drop(inst);
-    return 1;
+    return SONG_ANS_NONE;
 }
 static int songv_undo(seq8_instance_t *inst, const char *key, const char *val) {
-    /* answered at once, as an edit is */
-    song_refuse(&inst->song, song_ud_apply(inst, key[5] == 'r'));
-    return 1;
+    /* answered at once, as an edit is. (song_ud_apply runs song_changed
+     * itself: the rows the step stops keeping go only after it — song_ud_keep
+     * — so it cannot hand that back as SONG_ANS_CHANGED) */
+    return song_ud_apply(inst, key[5] == 'r');
 }
 static int songv_clear(seq8_instance_t *inst, const char *key, const char *val) {
-    song_clear_all(inst);
-    return 1;
+    for (int i = 0; i < SONG_PA_LANES; i++) song_pa_rest(inst, &inst->song.pa[i]);
+    song_reset(inst);       /* (moves rev itself: song_reset's own bump, kept) */
+    return SONG_ANS_NONE | SONG_ANS_CHANGED;   /* (not answered: it never was) */
 }
 static int songv_link(seq8_instance_t *inst, const char *key, const char *val) {
     song_t *s = &inst->song;
     int a[6];
     int slot[SONG_TRACKS] = {0};
     song_nums(val, a, 4);
-    if (a[0] < 0 || a[1] < 0 || a[1] >= NUM_TRACKS || a[2] < 0 || a[2] >= NUM_CLIPS) { song_refuse(s, SONG_JOB_EMPTY); return 1; }
-    if ((uint32_t)a[0] >= SONG_MAX_STEPS) { song_refuse(s, SONG_JOB_BARS); return 1; }
+    if (a[0] < 0 || a[1] < 0 || a[1] >= NUM_TRACKS || a[2] < 0 || a[2] >= NUM_CLIPS) return SONG_JOB_EMPTY;
+    if ((uint32_t)a[0] >= SONG_MAX_STEPS) return SONG_JOB_BARS;
     const int empty = !song_slot_has_content(inst, a[1], a[2]);
-    if (empty && !(a[3] == 1 && song_sr_at(s, (uint32_t)a[0]) >= 0)) {
-        song_refuse(s, SONG_JOB_EMPTY);
-        return 1;
-    }
+    if (empty && !(a[3] == 1 && song_sr_at(s, (uint32_t)a[0]) >= 0)) return SONG_JOB_EMPTY;
     {   /* another region than the one being made: that gesture is over */
         const int k = song_sr_at(s, (uint32_t)a[0]);
         if (k < 0 || s->sr[k].id != s->sr_fresh) s->sr_fresh = 0;
     }
     slot[a[1]] = a[2];
-    song_link_apply(inst, (uint32_t)a[0], (uint8_t)(1u << a[1]), slot, a[3] == 1 ? (uint8_t)(1u << a[1]) : 0);
-    return 1;
+    return song_link_apply(inst, (uint32_t)a[0], (uint8_t)(1u << a[1]), slot, a[3] == 1 ? (uint8_t)(1u << a[1]) : 0);
 }
 static int songv_link_row(seq8_instance_t *inst, const char *key, const char *val) {
     song_t *s = &inst->song;
@@ -4659,32 +4680,29 @@ static int songv_link_row(seq8_instance_t *inst, const char *key, const char *va
     int slot[SONG_TRACKS];
     uint8_t mask = 0;
     song_nums(val, a, 2);
-    if (a[0] < 0 || a[1] < 0 || a[1] >= NUM_CLIPS) { song_refuse(s, SONG_JOB_EMPTY); return 1; }
-    if ((uint32_t)a[0] >= SONG_MAX_STEPS) { song_refuse(s, SONG_JOB_BARS); return 1; }
+    if (a[0] < 0 || a[1] < 0 || a[1] >= NUM_CLIPS) return SONG_JOB_EMPTY;
+    if ((uint32_t)a[0] >= SONG_MAX_STEPS) return SONG_JOB_BARS;
     for (int t = 0; t < SONG_TRACKS; t++) {
         slot[t] = a[1];
         if (song_slot_has_content(inst, t, a[1])) mask |= (uint8_t)(1u << t);
     }
-    if (!mask) { song_refuse(s, SONG_JOB_EMPTY); return 1; }
+    if (!mask) return SONG_JOB_EMPTY;
     {
         const int k = song_sr_at(s, (uint32_t)a[0]);
         if (k < 0 || s->sr[k].id != s->sr_fresh) s->sr_fresh = 0;
     }
-    song_link_apply(inst, (uint32_t)a[0], mask, slot, 0);
-    return 1;
+    return song_link_apply(inst, (uint32_t)a[0], mask, slot, 0);
 }
 static int songv_link_done(seq8_instance_t *inst, const char *key, const char *val) {
-    return 1;     /* (sr_fresh cleared by the caller) */
+    return SONG_ANS_NONE;     /* (sr_fresh cleared by the caller) */
 }
 static int songv_unique(seq8_instance_t *inst, const char *key, const char *val) {
-    song_t *s = &inst->song;
     int a[6];
     /* "pos": Make unique — the linked region over step pos, every track a
      * copy of its own; answered once, when the copies are in */
     song_nums(val, a, 1);
-    if (a[0] < 0) { song_answer(s); return 1; }
-    song_uq_make(inst, (uint32_t)a[0]);
-    return 1;
+    if (a[0] < 0) return SONG_JOB_OK;
+    return song_uq_make(inst, (uint32_t)a[0]);
 }
 static int songv_color(seq8_instance_t *inst, const char *key, const char *val) {
     song_t *s = &inst->song;
@@ -4698,47 +4716,40 @@ static int songv_color(seq8_instance_t *inst, const char *key, const char *val) 
             song_sr_t x = s->sr[k];
             x.color = (uint8_t)a[1];
             song_sr_set(s, k, &x);
-            song_changed(inst);
+            return SONG_JOB_OK | SONG_ANS_CHANGED;
         }
     }
-    song_answer(s);
-    return 1;
+    return SONG_JOB_OK;
 }
 static int songv_split(seq8_instance_t *inst, const char *key, const char *val) {
-    song_t *s = &inst->song;
     int a[6];
     /* "pos": the region over step pos split there (on the beat); a
      * linked region's second half linked, a unique one's unique. At its
      * start or end: nothing (answered) */
     song_nums(val, a, 1);
-    if (a[0] < 0) { song_answer(s); return 1; }
-    song_uq_split(inst, (uint32_t)a[0]);
-    return 1;
+    if (a[0] < 0) return SONG_JOB_OK;
+    return song_uq_split(inst, (uint32_t)a[0]);
 }
 static int songv_paste(seq8_instance_t *inst, const char *key, const char *val) {
-    song_t *s = &inst->song;
     int a[6];
     /* "src at mode cut": the region starting at step src pasted at step
      * at; mode 0 overwrites what is there, 1 extends (ripple); cut 1:
      * the source goes, its gap left */
     song_nums(val, a, 4);
-    if (a[0] < 0 || a[1] < 0 || a[2] < 0 || a[2] > 1 || a[3] < 0 || a[3] > 1) { song_answer(s); return 1; }
-    song_paste_do(inst, (uint32_t)a[0], (uint32_t)a[1], a[2], a[3]);
-    return 1;
+    if (a[0] < 0 || a[1] < 0 || a[2] < 0 || a[2] > 1 || a[3] < 0 || a[3] > 1) return SONG_JOB_OK;
+    return song_paste_do(inst, (uint32_t)a[0], (uint32_t)a[1], a[2], a[3]);
 }
 static int songv_combine(seq8_instance_t *inst, const char *key, const char *val) {
-    song_t *s = &inst->song;
     int a[6];
     /* "a b": the regions over steps a and b, and everything between,
      * made one unique region, baked; answered once, when it is in */
     song_nums(val, a, 2);
-    if (a[0] < 0 || a[1] < 0) { song_refuse(s, SONG_JOB_MOVED); return 1; }
-    song_combine(inst, (uint32_t)a[0], (uint32_t)a[1]);
-    return 1;
+    if (a[0] < 0 || a[1] < 0) return SONG_JOB_MOVED;
+    return song_combine(inst, (uint32_t)a[0], (uint32_t)a[1]);
 }
 static int songv_play(seq8_instance_t *inst, const char *key, const char *val) {
     song_play(inst, (uint32_t)(my_atoi(val) < 0 ? 0 : my_atoi(val)));
-    return 1;
+    return SONG_ANS_NONE;
 }
 static int songv_jump(seq8_instance_t *inst, const char *key, const char *val) {
     song_t *s = &inst->song;
@@ -4747,13 +4758,13 @@ static int songv_jump(seq8_instance_t *inst, const char *key, const char *val) {
     const uint32_t to = (uint32_t)(my_atoi(val) < 0 ? 0 : my_atoi(val));
     if (inst->playing && s->run == SONG_RUNNING && !s->enter && inst->launch_quant > 0) { s->jump_on = 1; s->jump_to = to; }
     else song_play(inst, to);
-    return 1;
+    return SONG_ANS_NONE;
 }
 static int songv_back(seq8_instance_t *inst, const char *key, const char *val) {
     song_t *s = &inst->song;
     /* hold Note/Session + Play: every track back on the song, next step */
     if (s->run == SONG_RUNNING && s->off) s->back = 1;
-    return 1;
+    return SONG_ANS_NONE;
 }
 static int songv_blank(seq8_instance_t *inst, const char *key, const char *val) {
     song_t *s = &inst->song;
@@ -4766,17 +4777,16 @@ static int songv_blank(seq8_instance_t *inst, const char *key, const char *val) 
      * into): SONG_JOB_EMPTY. No region, a linked one, or a track already in
      * it: nothing (answered). */
     song_nums(val, a, 2);
-    if (a[0] < 0 || a[1] < 0 || a[1] >= NUM_TRACKS) { song_answer(s); return 1; }
+    if (a[0] < 0 || a[1] < 0 || a[1] >= NUM_TRACKS) return SONG_JOB_OK;
     {
         const int k = song_sr_at(s, (uint32_t)a[0]);
         const int pm = inst->tracks[a[1]].pad_mode;
-        if (k < 0 || !(s->sr[k].flags & SONG_SR_UNIQUE) || ((s->sr[k].tracks >> a[1]) & 1u)) { song_answer(s); return 1; }
-        if (pm == PAD_MODE_AUDIO || pm == PAD_MODE_SLICER) { song_refuse(s, SONG_JOB_EMPTY); return 1; }
+        if (k < 0 || !(s->sr[k].flags & SONG_SR_UNIQUE) || ((s->sr[k].tracks >> a[1]) & 1u)) return SONG_JOB_OK;
+        if (pm == PAD_MODE_AUDIO || pm == PAD_MODE_SLICER) return SONG_JOB_EMPTY;
         int slot[SONG_TRACKS] = {0};
         const uint8_t m = (uint8_t)(1u << a[1]);
-        song_uq_assign(inst, k, m, slot, m, m);
+        return song_uq_assign(inst, k, m, slot, m, m);
     }
-    return 1;
 }
 static int songv_new(seq8_instance_t *inst, const char *key, const char *val) {
     song_t *s = &inst->song;
@@ -4788,9 +4798,9 @@ static int songv_new(seq8_instance_t *inst, const char *key, const char *val) {
      * song's end. On a region, or no length: nothing (answered). A full
      * table (SONG_JOB_REGIONS), or no unique region left (SONG_JOB_UFULL). */
     song_nums(val, a, 2);
-    if (a[0] < 0 || a[1] < 1 || (uint32_t)a[0] >= SONG_MAX_STEPS || song_sr_at(s, (uint32_t)a[0]) >= 0) { song_answer(s); return 1; }
-    if (s->sr_n >= SONG_SR_MAX) { song_refuse(s, SONG_JOB_REGIONS); return 1; }
-    if (song_uq_full(s, 1, 0)) { song_refuse(s, SONG_JOB_UFULL); return 1; }
+    if (a[0] < 0 || a[1] < 1 || (uint32_t)a[0] >= SONG_MAX_STEPS || song_sr_at(s, (uint32_t)a[0]) >= 0) return SONG_JOB_OK;
+    if (s->sr_n >= SONG_SR_MAX) return SONG_JOB_REGIONS;
+    if (song_uq_full(s, 1, 0)) return SONG_JOB_UFULL;
     {
         song_sr_t w;
         const int nk = song_sr_after(s, (uint32_t)a[0]);
@@ -4802,9 +4812,7 @@ static int songv_new(seq8_instance_t *inst, const char *key, const char *val) {
         w.flags = SONG_SR_UNIQUE | SONG_SR_KEEP;
         song_sr_put(s, &w);
     }
-    song_changed(inst);
-    song_answer(s);
-    return 1;
+    return SONG_JOB_OK | SONG_ANS_CHANGED;
 }
 static int songv_out(seq8_instance_t *inst, const char *key, const char *val) {
     song_t *s = &inst->song;
@@ -4817,12 +4825,12 @@ static int songv_out(seq8_instance_t *inst, const char *key, const char *val) {
      * shrinks back to its longest clip left. Answered always. */
     song_nums(val, a, 2);
     const int k = a[0] < 0 || a[1] < 0 || a[1] >= SONG_TRACKS ? -1 : song_sr_at(s, (uint32_t)a[0]);
-    if (k < 0 || !((s->sr[k].tracks >> a[1]) & 1u)) { song_answer(s); return 1; }
+    if (k < 0 || !((s->sr[k].tracks >> a[1]) & 1u)) return SONG_JOB_OK;
     const int t = a[1];
     const uint32_t st = s->sr[k].start, en = st + s->sr[k].len;
     {
         const int e = song_split_err(inst, t, t + 1, st, en);
-        if (e) { song_refuse(s, e); return 1; }
+        if (e) return e;
     }
     (void)song_clear_range_track(inst, t, st, en);
     {
@@ -4847,30 +4855,28 @@ static int songv_out(seq8_instance_t *inst, const char *key, const char *val) {
         }
     }
     song_recur(inst);
-    song_changed(inst);
-    song_answer(s);
-    return 1;
+    return SONG_JOB_OK | SONG_ANS_CHANGED;
 }
 static int songv_clr(seq8_instance_t *inst, const char *key, const char *val) {
-    song_t *s = &inst->song;
     int a[6];
     /* "-1 a b": clear steps [a, b) on every track, the regions cut as
      * their entries are, as a paste clears (a region across the range
      * splits, its second part a region of its own). Anything but -1 for
      * the track: nothing (answered). */
     song_nums(val, a, 3);
-    if (a[0] != -1 || a[1] < 0 || a[2] <= a[1]) { song_answer(s); return 1; }
+    if (a[0] != -1 || a[1] < 0 || a[2] <= a[1]) return SONG_JOB_OK;
     /* into a unique region: its parts written first */
-    if (song_uq_edit(inst, SONG_UQE_CLR, (uint32_t)a[1], (uint32_t)a[2], 0)) return 1;
+    {
+        const int u = song_uq_edit(inst, SONG_UQE_CLR, (uint32_t)a[1], (uint32_t)a[2], 0);
+        if (u != SONG_ANS_PASS) return u;
+    }
     {
         const int e = song_split_err(inst, 0, NUM_TRACKS, (uint32_t)a[1], (uint32_t)a[2]);
-        if (e) { song_refuse(s, e); return 1; }
+        if (e) return e;
     }
     song_sr_clear(inst, (uint32_t)a[1], (uint32_t)a[2]);
     song_recur(inst);
-    song_changed(inst);
-    song_answer(s);
-    return 1;
+    return SONG_JOB_OK | SONG_ANS_CHANGED;
 }
 static int songv_len(seq8_instance_t *inst, const char *key, const char *val) {
     song_t *s = &inst->song;
@@ -4881,17 +4887,17 @@ static int songv_len(seq8_instance_t *inst, const char *key, const char *val) {
      * holds in the new part makes way. Every entry of the region takes the
      * new length: a link loops to fill it, a copy plays as it loops. */
     song_nums(val, a, 2);
-    if (a[0] < 0 || a[1] < 1) { song_answer(s); return 1; }
+    if (a[0] < 0 || a[1] < 1) return SONG_JOB_OK;
     const int k = song_sr_at(s, (uint32_t)a[0]);
-    if (k < 0) { song_answer(s); return 1; }
+    if (k < 0) return SONG_JOB_OK;
     const song_sr_t *w = &s->sr[k];
     const uint32_t lim = (k + 1 < s->sr_n ? s->sr[k + 1].start : SONG_MAX_STEPS) - w->start;
     const uint32_t len = (uint32_t)a[1] < lim ? (uint32_t)a[1] : lim;
     const uint32_t end = w->start + w->len;
-    if (len == w->len) { song_answer(s); return 1; }
+    if (len == w->len) return SONG_JOB_OK;
     if (len > w->len) {
         const int e = song_split_err_m(inst, w->tracks, end, w->start + len);
-        if (e) { song_refuse(s, e); return 1; }
+        if (e) return e;
         for (int t = 0; t < SONG_TRACKS; t++)
             if ((w->tracks >> t) & 1u) (void)song_clear_range_track(inst, t, end, w->start + len);
     }
@@ -4908,9 +4914,7 @@ static int songv_len(seq8_instance_t *inst, const char *key, const char *val) {
         song_sr_set(s, k, &x);
     }
     song_recur(inst);
-    song_changed(inst);
-    song_answer(s);
-    return 1;
+    return SONG_JOB_OK | SONG_ANS_CHANGED;
 }
 static int songv_ins(seq8_instance_t *inst, const char *key, const char *val) {
     song_t *s = &inst->song;
@@ -4918,30 +4922,31 @@ static int songv_ins(seq8_instance_t *inst, const char *key, const char *val) {
     /* "-1 at n": insert / remove n steps at `at` on every track and the
      * song's own data. Anything but -1 for the track: nothing (answered). */
     song_nums(val, a, 3);
-    if (a[0] != -1 || a[1] < 0 || a[2] < 1) { song_answer(s); return 1; }
-    if (key[5] == 'i' && song_length(s) + (uint32_t)a[2] > SONG_MAX_STEPS) { song_refuse(s, SONG_JOB_BARS); return 1; }
+    if (a[0] != -1 || a[1] < 0 || a[2] < 1) return SONG_JOB_OK;
+    if (key[5] == 'i' && song_length(s) + (uint32_t)a[2] > SONG_MAX_STEPS) return SONG_JOB_BARS;
     /* into a unique region: its parts written first */
-    if (song_uq_edit(inst, key[5] == 'i' ? SONG_UQE_INS : SONG_UQE_RM, (uint32_t)a[1],
-                                 key[5] == 'i' ? (uint32_t)a[1] : (uint32_t)(a[1] + a[2]), (uint32_t)a[2])) return 1;
+    {
+        const int u = song_uq_edit(inst, key[5] == 'i' ? SONG_UQE_INS : SONG_UQE_RM, (uint32_t)a[1],
+                                   key[5] == 'i' ? (uint32_t)a[1] : (uint32_t)(a[1] + a[2]), (uint32_t)a[2]);
+        if (u != SONG_ANS_PASS) return u;
+    }
     {
         const int64_t by = key[5] == 'i' ? (int64_t)a[2] : -(int64_t)a[2];
         const int e = song_shift_err(inst, -1, (uint32_t)a[1], by);
-        if (e || !song_shift(inst, -1, (uint32_t)a[1], by)) { song_refuse(s, e ? e : SONG_JOB_ROWS); return 1; }
+        if (e || !song_shift(inst, -1, (uint32_t)a[1], by)) return e ? e : SONG_JOB_ROWS;
     }
     song_recur(inst);
-    song_changed(inst);
-    song_answer(s);
-    return 1;
+    return SONG_JOB_OK | SONG_ANS_CHANGED;
 }
 static int songv_take(seq8_instance_t *inst, const char *key, const char *val) {
     song_take_launch(inst, val, 1);
-    return 1;
+    return SONG_ANS_NONE;
 }
 static int songv_au_bake(seq8_instance_t *inst, const char *key, const char *val) {
     song_t *s = &inst->song;
     s->bake_ok = (uint8_t)song_au_bake(inst, val);   /* 1: loading (song_bake_land answers) */
     s->bake_seq++;
-    return 1;
+    return SONG_ANS_NONE;
 }
 static int songv_aud(seq8_instance_t *inst, const char *key, const char *val) {
     song_t *s = &inst->song;
@@ -4952,7 +4957,7 @@ static int songv_aud(seq8_instance_t *inst, const char *key, const char *val) {
     song_nums(val, a, 2);
     if (a[0] >= 0 && a[1] > a[0]) { s->aud = 1; s->aud_a = (uint32_t)a[0]; s->aud_b = (uint32_t)a[1]; }
     else { s->aud = 0; s->aud_a = s->aud_b = 0; }
-    return 1;
+    return SONG_ANS_NONE;
 }
 static int songv_edit(seq8_instance_t *inst, const char *key, const char *val) {
     song_t *s = &inst->song;
@@ -4968,12 +4973,12 @@ static int songv_edit(seq8_instance_t *inst, const char *key, const char *val) {
         if (s->run == SONG_OFF && !inst->playing) song_ed_focus(inst);
     }
     else song_ed_close(inst);
-    return 1;
+    return SONG_ANS_NONE;
 }
 static int songv_rec(seq8_instance_t *inst, const char *key, const char *val) {
     song_t *s = &inst->song;
     s->rec = val[0] == '1';
-    return 1;
+    return SONG_ANS_NONE;
 }
 static int songv_pa_rec(seq8_instance_t *inst, const char *key, const char *val) {
     song_t *s = &inst->song;
@@ -4983,7 +4988,7 @@ static int songv_pa_rec(seq8_instance_t *inst, const char *key, const char *val)
     song_lane_target(&p, tg);
     if (s->run == SONG_RUNNING && !s->enter && inst->playing)
         song_pa_put(inst, pa_target_id(inst, tg), song_pa_tick_now(inst), (uint16_t)clamp_i(my_atoi(p), 0, PA_VAL_MAX));
-    return 1;
+    return SONG_ANS_NONE;
 }
 static int songv_pa_set(seq8_instance_t *inst, const char *key, const char *val) {
     int a[6];
@@ -4994,7 +4999,7 @@ static int songv_pa_set(seq8_instance_t *inst, const char *key, const char *val)
     song_nums(p, a, 2);
     if (a[0] >= 0 && a[1] >= 0)
         song_pa_put(inst, pa_target_id(inst, tg), (uint32_t)a[0], (uint16_t)clamp_i(a[1], 0, PA_VAL_MAX));
-    return 1;
+    return SONG_ANS_NONE;
 }
 static int songv_pa_rest(seq8_instance_t *inst, const char *key, const char *val) {
     /* "<target> <val> [1]": where a bus parameter rests (what the song
@@ -5007,52 +5012,52 @@ static int songv_pa_rest(seq8_instance_t *inst, const char *key, const char *val
     while (*p == ' ') p++;
     move = *p == '1';
     id = pa_target_id(inst, tg);
-    if (id < 0 || v < 0) return 1;
-    if (!move && ((inst->pa_knob_valid >> id) & 1u)) return 1;
-    if (((inst->pa_knob_valid >> id) & 1u) && inst->pa_knob[id] == (uint16_t)v) return 1;
+    if (id < 0 || v < 0) return SONG_ANS_NONE;
+    if (!move && ((inst->pa_knob_valid >> id) & 1u)) return SONG_ANS_NONE;
+    if (((inst->pa_knob_valid >> id) & 1u) && inst->pa_knob[id] == (uint16_t)v) return SONG_ANS_NONE;
     inst->pa_knob[id] = (uint16_t)v;
     inst->pa_knob_valid |= 1ull << id;
     pa_mark_dirty(inst);
-    return 1;
+    return SONG_ANS_NONE;
 }
 static int songv_pa_del(seq8_instance_t *inst, const char *key, const char *val) {
     song_t *s = &inst->song;
     song_pa_lane_t *l = song_pa_find(s, pa_target_lookup(inst, val));
-    if (l) { song_pa_free(inst, l); song_changed(inst); }
-    return 1;
+    if (l) { song_pa_free(inst, l); return SONG_ANS_NONE | SONG_ANS_CHANGED; }
+    return SONG_ANS_NONE;
 }
 static int songv_pa_clear(seq8_instance_t *inst, const char *key, const char *val) {
     song_t *s = &inst->song;
     int any = 0;
     for (int li = 0; li < SONG_PA_LANES; li++)
         if (s->pa[li].used) { song_pa_free(inst, &s->pa[li]); any = 1; }
-    if (any) song_changed(inst);
-    return 1;
+    return any ? SONG_ANS_NONE | SONG_ANS_CHANGED : SONG_ANS_NONE;
 }
 static int songv_ms_clear(seq8_instance_t *inst, const char *key, const char *val) {
     song_t *s = &inst->song;
+    int r = SONG_ANS_NONE;
     if (s->ms_n) {
         s->ms_n = s->ms_cur = 0;
         s->ms_base_mute = s->ms_base_solo = 0;
-        song_changed(inst);
+        r |= SONG_ANS_CHANGED;  /* (song_changed now runs after ms_full is cleared: it never reads it) */
     }
     s->ms_full = 0;
-    return 1;
+    return r;
 }
 static int songv_loop_clear(seq8_instance_t *inst, const char *key, const char *val) {
     song_t *s = &inst->song;
     if (s->loop_set) {
         s->loop_set = s->loop_on = 0;
         s->loop_a = s->loop_b = 0;
-        song_changed(inst);
+        return SONG_ANS_NONE | SONG_ANS_CHANGED;
     }
-    return 1;
+    return SONG_ANS_NONE;
 }
 static int songv_loop_on(seq8_instance_t *inst, const char *key, const char *val) {
     song_t *s = &inst->song;
     const int v = val[0] == '1' && s->loop_set;
-    if (s->loop_on != v) { s->loop_on = (uint8_t)v; song_changed(inst); }
-    return 1;
+    if (s->loop_on != v) { s->loop_on = (uint8_t)v; return SONG_ANS_NONE | SONG_ANS_CHANGED; }
+    return SONG_ANS_NONE;
 }
 static int songv_loop(seq8_instance_t *inst, const char *key, const char *val) {
     song_t *s = &inst->song;
@@ -5063,12 +5068,12 @@ static int songv_loop(seq8_instance_t *inst, const char *key, const char *val) {
         s->loop_set = 1;
         s->loop_a = (uint32_t)a[0];
         s->loop_b = (uint32_t)a[1];
-        song_changed(inst);
+        return SONG_ANS_NONE | SONG_ANS_CHANGED;
     }
-    return 1;
+    return SONG_ANS_NONE;
 }
 static int songv_none(seq8_instance_t *inst, const char *key, const char *val) {
-    return 1;                   /* an unknown song_ key: a no-op */
+    return SONG_ANS_NONE;       /* an unknown song_ key: a no-op */
 }
 
 /* Every song_ key the engine takes. A key is matched exactly (none is matched
@@ -5137,6 +5142,15 @@ static int song_verb_run(seq8_instance_t *inst, const song_verb_t *v, const char
     return v->fn(inst, key, val);
 }
 
+/* A handler's answer (SONG_ANS_*), given: the song changed first (rev moves,
+ * song_changed), then the answer recorded (job_err, job_seq), unless there is
+ * none to give now. The one place an edit's answer is recorded; the job layer
+ * answers the edits that queued jobs, when they end. */
+static void song_ans(seq8_instance_t *inst, int r) {
+    if (r & SONG_ANS_CHANGED) song_changed(inst);
+    if (SONG_ANS_CODE(r) != SONG_ANS_NONE) song_refuse(&inst->song, SONG_ANS_CODE(r));
+}
+
 /* While the transport runs, only what rebuilds a region's content under the
  * playhead is refused (Josh, 2026-12-04): Combine and Make unique,
  * each answered SONG_JOB_PLAYING with nothing changed, and Undo or Redo of a
@@ -5148,48 +5162,44 @@ static int song_set_param(seq8_instance_t *inst, const char *key, const char *va
     song_t *s = &inst->song;
     const song_verb_t *v = song_verb_find(key);
     SONG_GEN_VERIFY(s, key);
-    song_ud_settle(inst);
-    if (v->flags & SONG_V_HISTORY) return v->fn(inst, key, val);
+    song_ud_commit(inst);           /* (an edit before this one whose job has since answered) */
+    if (v->flags & SONG_V_HISTORY) {
+        song_ans(inst, v->fn(inst, key, val));
+        return 1;
+    }
     /* the song screen's edits are each one undo step; a region still being
      * made (its step held, its tracks tapped in) is one step with all its
      * links. Anything else that changes the regions (Clear Song, a load)
      * leaves no step: the table no longer hashes to it */
-    int staged = 0;
     const int grows = song_ud_grows(s, v, val);
-    if ((v->flags & SONG_V_UNDO) && !s->ud_pend && !grows) {
-        /* a step is taken only with the engine idle: a copy still
-         * under way would leave a row half-built in it. Otherwise the edit
-         * is not undoable, and no older step survives it */
-        if (song_ud_idle(inst)) {
-            song_ud_stage(inst);
-            s->ud[SONG_UD_STAGE].build = (v->flags & SONG_V_BUILD) != 0;
-            staged = 1;
-        }
-        else song_ud_drop(inst);
-    }
+    const int begun = (v->flags & SONG_V_UNDO) && !s->ud_pend && !grows
+                    ? song_ud_begin(inst, (v->flags & SONG_V_BUILD) != 0) : 0;
     const uint32_t jseq0 = s->job_seq;
-    int r = song_verb_run(inst, v, key, val);
-    if (staged && s->job_seq != jseq0 && song_ud_room(s->job_err)
+    song_ans(inst, song_verb_run(inst, v, key, val));
+    if (begun && s->job_seq != jseq0 && song_ud_room(s->job_err)
         && (s->ud[SONG_UD_UNDO].ok || s->ud[SONG_UD_REDO].ok) && song_ud_holds_room(inst)
         && song_ud_same(s, &s->ud[SONG_UD_STAGE])) {
         /* refused for room while an undo step keeps rows the song does not
-         * use: the step goes, and the edit is tried once more */
+         * use: the step goes, and the edit is tried once more — its refusal
+         * taken back (job_seq as it was before it; job_err cleared to OK,
+         * which an edit that then queues a job leaves showing until that
+         * job answers — kept as it always was) */
         song_ud_drop(inst);
         s->job_seq = jseq0;
         s->job_err = SONG_JOB_OK;
-        r = song_verb_run(inst, v, key, val);
+        song_ans(inst, song_verb_run(inst, v, key, val));
     }
-    if (staged && s->job_seq == jseq0 && s->ud_pend && song_ud_idle(inst)) {
-        /* staged, then neither answered nor anything left building: an edit
-         * that did nothing. It answers, so the staged step settles away and
+    if (begun && s->job_seq == jseq0 && s->ud_pend && song_ud_idle(inst)) {
+        /* begun, then neither answered nor anything left building: an edit
+         * that did nothing. It answers, so the begun step commits away and
          * Undo is not left BUSY behind it */
-        song_refuse(s, SONG_JOB_EMPTY);
+        song_ans(inst, SONG_JOB_EMPTY);
     }
-    if (grows) { song_ud_mark(s, &s->ud[SONG_UD_UNDO]); song_ud_keep(inst); }   /* (the step now ends here) */
-    song_ud_settle(inst);
+    if (grows) song_ud_extend(inst);
+    song_ud_commit(inst);
     song_ud_check(inst);
     SONG_GEN_VERIFY(s, key);
-    return r;
+    return 1;
 }
 
 /* ---- readback ---------------------------------------------------------- */
