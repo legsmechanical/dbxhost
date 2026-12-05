@@ -612,6 +612,23 @@ static void song_off(seq8_instance_t *inst) {
     song_run_clear(s);
 }
 
+/* The transport stopped (ext_transport_stop: Stop, Move's stop, a print or a
+ * merge ending, the song's own end) or was panicked: the song stops with it,
+ * and its record arm goes. The two were written apart and still differ, kept
+ * as they were: a Stop hands the tracks back only while the song runs and
+ * leaves the rest of its run state (unread while it is off: a start sets it
+ * afresh); a panic is song_off. */
+static void song_transport_stopped(seq8_instance_t *inst, int panic) {
+    song_t *s = &inst->song;
+    if (panic) song_off(inst);
+    else {
+        if (s->run != SONG_OFF) song_release_tracks(inst);
+        s->run = SONG_OFF;
+        s->off = 0;
+    }
+    s->rec = 0;
+}
+
 /* The end of the song stops the transport. Following Move's clock the stop has
  * to travel through Move, so the tracks go quiet now and the transport edge
  * arrives when Move answers. */

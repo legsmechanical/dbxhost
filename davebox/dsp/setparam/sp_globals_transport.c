@@ -349,8 +349,7 @@ static int sp_globals_transport(sp_ctx_t *cx) {
                 inst->tracks[t].queued_clip       = -1;
             }
             merge_finalize(inst);
-            song_off(inst);              /* the song stops with the clock, as at a Stop */
-            inst->song.rec       = 0;
+            song_transport_stopped(inst, 1);   /* the song stops with the clock, as at a Stop */
             inst->playing        = 0;
             inst->count_in_ticks = 0;
             send_panic_ex(inst, 1);     /* the PANIC gesture: all 16 channels */
