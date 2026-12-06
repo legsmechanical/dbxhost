@@ -515,6 +515,14 @@ int main(void) {
         song_reset(I);                                   /* (as a project load does) */
         HX_ASSERT(sq_rb(h).st == SONG_SQ_IDLE && sq_rb(h).seq == s1 + 1 && sq_rb(h).err == SONG_JOB_MOVED,
                   "O: a recording on at a reset did not end with MOVED");
+        hx_set_param(h, "transport", "stop");
+        for (int i = 0; i < 200; i++) hx_render(h, 1);
+        hx_set_param(h, "song_sq", "0");                 /* stopped: its own count-in */
+        HX_ASSERT(sq_rb(h).st == SONG_SQ_COUNT && I->count_in_ticks, "O: no count-in");
+        song_reset(I);
+        HX_ASSERT(!I->count_in_ticks && !I->count_in_song, "O: the recording's count-in outlived the reset");
+        for (int i = 0; i < 2000; i++) hx_render(h, 1);
+        for (int t = 0; t < NUM_TRACKS; t++) HX_ASSERT(!I->tracks[t].recording, "O: a track armed at a dead count-in's end");
     }
 
     hx_destroy(h);
