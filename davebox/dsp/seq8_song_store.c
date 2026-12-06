@@ -704,6 +704,14 @@ static uint32_t song_length(const song_t *s) {
     return e;
 }
 
+/* How far the song reaches for an insert at `at`: its length, or the loop's
+ * end when the insert moves it past that (a loop is state the song saves, and
+ * it holds no more than SONG_MAX_STEPS either). */
+static uint32_t song_reach(const song_t *s, uint32_t at) {
+    const uint32_t e = song_length(s);
+    return s->loop_set && at < s->loop_b && s->loop_b > e ? s->loop_b : e;
+}
+
 /* The region of track t playing at step pos, or -1. */
 static int song_rg_at(const song_t *s, int t, uint32_t pos) {
     for (int i = 0; i < s->rg_n[t]; i++) {

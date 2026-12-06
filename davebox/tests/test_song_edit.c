@@ -215,6 +215,26 @@ int main(void) {
         }
     }
 
+    /* ---- an insert never carries the loop past bar 999 -------------------
+     * (the loader takes no loop past it back, so the loop would not survive a
+     * reload): one that would is refused, the song and its loop as they were.
+     * The regions are short, far before it: only the loop is in the way. */
+    {
+        hx_set_param(h, "song_clear", "");
+        song_jobs_wait(h);
+        HX_ASSERT(sv_link_len(h, 0, 1, 0, 16) == SONG_JOB_OK, "rig: a 16-step region");
+        HX_ASSERT(sv_key(h, "song_loop", "15872 15936") == SONG_JOB_OK, "rig: the loop");
+        const int n0 = sr_n(h);
+        HX_ASSERT(sv_ins(h, 0, 64) == SONG_JOB_BARS, "an insert carrying the loop past bar 999 was not refused");
+        { const song_dg_t d = song_dg(h); HX_ASSERT(d.loop_a == 15872 && d.loop_b == 15936 && sr_n(h) == n0, "a refused insert changed the song"); }
+        HX_ASSERT(sv_ins(h, 0, 40) == SONG_JOB_OK, "control: an insert the loop has room for was refused");
+        { const song_dg_t d = song_dg(h); HX_ASSERT(d.loop_a == 15912 && d.loop_b == 15976, "the loop did not move with the insert"); }
+        expect_sr(h, 40, 16, 0x02, "rig: the 16-step region, moved");
+        HX_ASSERT(sv_paste(h, 40, 0, 1, 0) == SONG_JOB_BARS, "a paste (extend) carrying the loop past bar 999 was not refused");
+        { const song_dg_t d = song_dg(h); HX_ASSERT(d.loop_b == 15976 && sr_n(h) == n0, "a refused paste changed the song"); }
+        HX_ASSERT(sv_paste(h, 40, 0, 0, 0) == SONG_JOB_OK, "control: a paste over (no ripple) was refused");
+    }
+
     hx_destroy(h);
     printf("PASS: song edits: resize, delete with and without the gap, insert inside a region\n");
     return 0;

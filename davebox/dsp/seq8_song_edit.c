@@ -194,7 +194,7 @@ static int song_paste_err(const seq8_instance_t *inst, int k, uint32_t at, int m
     const uint32_t L = w->len;
     int newu = (w->flags & SONG_SR_UNIQUE) && !cut;
     if ((uint64_t)at + L > SONG_MAX_STEPS) return SONG_JOB_BARS;
-    if (mode == 1 && (uint64_t)song_length(s) + L > SONG_MAX_STEPS) return SONG_JOB_BARS;
+    if (mode == 1 && (uint64_t)song_reach(s, at) + L > SONG_MAX_STEPS) return SONG_JOB_BARS;
     for (int x = 0; x < s->sr_n; x++) {
         if (cut && x == k) continue;
         const uint32_t a = s->sr[x].start, e = a + s->sr[x].len;

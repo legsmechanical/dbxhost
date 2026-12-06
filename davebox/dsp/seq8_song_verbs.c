@@ -346,7 +346,7 @@ static int songv_ins(seq8_instance_t *inst, const char *key, const char *val) {
      * song's own data. Anything but -1 for the track: nothing (answered). */
     song_nums(val, a, 3);
     if (a[0] != -1 || a[1] < 0 || a[2] < 1) return SONG_JOB_OK;
-    if (key[5] == 'i' && song_length(s) + (uint32_t)a[2] > SONG_MAX_STEPS) return SONG_JOB_BARS;
+    if (key[5] == 'i' && (uint64_t)song_reach(s, (uint32_t)a[1]) + (uint32_t)a[2] > SONG_MAX_STEPS) return SONG_JOB_BARS;
     /* into a unique region: its parts written first */
     {
         const int u = song_uq_edit(inst, key[5] == 'i' ? SONG_UQE_INS : SONG_UQE_RM, (uint32_t)a[1],

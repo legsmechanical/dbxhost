@@ -561,7 +561,7 @@ static int song_uq_apply(seq8_instance_t *inst) {
         uint8_t yid = 0;
         if (s->sr_n >= SONG_SR_MAX) return SONG_JOB_REGIONS;
         for (int t = 0; t < SONG_TRACKS; t++) if (((q->want >> t) & 1u) && s->rg_n[t] >= SONG_ROWS) return SONG_JOB_ROWS;
-        if (q->ekind == SONG_UQE_INS && (uint64_t)song_length(s) + q->at > SONG_MAX_STEPS) return SONG_JOB_BARS;
+        if (q->ekind == SONG_UQE_INS && (uint64_t)song_reach(s, q->xa) + q->at > SONG_MAX_STEPS) return SONG_JOB_BARS;
         song_uq_shape(inst, old, &yid);
         if (q->ekind == SONG_UQE_CLR) {
             for (int t = 0; t < SONG_TRACKS; t++) (void)song_clear_range_track(inst, t, q->xa, q->xb);
