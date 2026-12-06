@@ -1,0 +1,94 @@
+/* ui_song_sq.mjs — recording Session into the song (Josh, 2026-12-04). In
+ * Session View [Shift]+[Record] asks RECORD CLIPS TO SONG?: the jog picks
+ * Layer or Overwrite (it starts on Layer), a click starts it, [Back] cancels.
+ * [Shift]+[Record] again, or Stop, ends it. The engine records and writes it
+ * in as one song undo step (dsp/seq8_song_sq.c); this is the prompt, the
+ * Record LED and the answer. The song_sq readback is "st mode a seq err". */
+import { S } from './ui_state.mjs';
+import { showActionPopup } from './ui_persistence.mjs';
+import { reasonLines } from './ui_song_model.mjs';
+
+/* the engine's states (SONG_SQ_*) */
+const SQ_IDLE = 0, SQ_COUNT = 1, SQ_ARM = 3, SQ_REC = 4, SQ_DUE = 5;
+
+const sq = {
+    st: SQ_IDLE,        /* the last state read */
+    seq: -1,            /* the outcome counter last read (-1: no baseline yet) */
+    sent: false,        /* started or ended here, not read back yet */
+    recorded: false,    /* this recording got as far as recording */
+    tail: 0,            /* polls still to read after the answer (the digest's undo step) */
+};
+
+/* The prompt: one of the song's dialogs, shown in any view. */
+export function songSqPrompt() {
+    S.songDlg = { kind: 'sqrec', anyView: true, sel: 0, n: 2 };
+    S.screenDirty = true;
+}
+
+/* Is a recording armed, running or being written in (or just asked for)? */
+export function songSqOn() {
+    return sq.sent || sq.st !== SQ_IDLE;
+}
+
+/* [Shift]+[Record] in Session View: the prompt, or — one on — its end. */
+export function songSqPress() {
+    if (songSqOn()) {
+        if (sq.st === SQ_DUE) return true;               /* (ended already: being written in) */
+        S.pendingDefaultSetParams.push({ key: 'song_sq_end', val: '' });
+        sq.sent = true;
+        return true;
+    }
+    if (S.recordArmed || S.recordCountingIn || S.dspMergeState !== 0 || S.mergeCountingIn || S.pendingMergeArm
+        || S.mergeNoticePending) {
+        showActionPopup('CAN NOT RECORD', 'TO SONG NOW');
+        return true;
+    }
+    songSqPrompt();
+    return true;
+}
+
+/* The prompt answered: 0 Layer, 1 Overwrite. */
+export function songSqStart(mode) {
+    S.pendingDefaultSetParams.push({ key: 'song_sq', val: mode ? '1' : '0' });
+    sq.sent = true;
+    sq.recorded = false;
+}
+
+/* The Record LED while one is on: 'wait' (counting in, waiting for the bar
+ * or the next step), 'rec' (recording), or null. */
+export function songSqRecLed() {
+    if (sq.st === SQ_REC) return 'rec';
+    if (sq.st === SQ_DUE) return null;
+    if ((sq.st >= SQ_COUNT && sq.st <= SQ_ARM) || sq.sent) return 'wait';
+    return null;
+}
+
+/* Should this poll read it (and the song's digest, for the undo step)? */
+export function songSqWatch() {
+    return songSqOn() || sq.tail > 0 || sq.seq < 0;
+}
+
+/* One poll's read of song_sq. */
+export function songSqPoll(get) {
+    const v = get('song_sq');
+    if (v === null || v === undefined || v === '') return;
+    const f = String(v).split(' ').map((x) => parseInt(x, 10));
+    if (f.length < 5 || f.some((x) => !(x >= 0))) return;
+    const [st, , , seq, err] = f;
+    if (sq.tail > 0) sq.tail--;
+    if (sq.seq < 0) { sq.seq = seq; sq.st = st; return; }   /* (a first read: a baseline) */
+    const was = sq.st;
+    sq.st = st;
+    if (st !== was || seq !== sq.seq) { sq.sent = false; S.screenDirty = true; }
+    if (st === SQ_REC || st === SQ_DUE) sq.recorded = true;
+    if (seq === sq.seq) return;
+    sq.seq = seq;
+    if (st !== SQ_IDLE) return;
+    sq.tail = 2;
+    /* its undo step is the Undo button's now (the digest, this same read),
+     * and is never one of those that wait for the transport */
+    S.song.udJob = false;
+    if (err) showActionPopup('NOT RECORDED', ...reasonLines(err));
+    else if (sq.recorded) showActionPopup('RECORDED', 'TO SONG');
+    sq.recorded = false;
+}

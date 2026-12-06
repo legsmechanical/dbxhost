@@ -26,6 +26,12 @@ static inline int song_running(const seq8_instance_t *inst) {
     return inst->song.run == SONG_RUNNING;
 }
 
+/* Does the song take this step's start (song_tick)? While it runs, and while
+ * a recording from Session waits for the bar the clips reach to start it. */
+static inline int song_ticks(const seq8_instance_t *inst) {
+    return inst->song.run == SONG_RUNNING || inst->song.sq.st == SONG_SQ_WAIT;
+}
+
 /* Does the hidden-row pool have work: a region, or a job waiting? */
 static inline int song_rows_wanted(const seq8_instance_t *inst) {
     return song_has_regions(&inst->song)
@@ -68,6 +74,7 @@ static inline void song_undo_opened(seq8_instance_t *inst) {
 
 /* ---- the transport and the clock (render: the audio thread) ---- */
 static void song_tick(seq8_instance_t *inst);                    /* a step's start, before any track plays it */
+static void song_sq_step(seq8_instance_t *inst);                 /* ...and after the tracks played its first tick */
 static int  song_count_in_done(seq8_instance_t *inst);
 static int  song_count_in_ok(seq8_instance_t *inst, int t);
 static void song_off(seq8_instance_t *inst);

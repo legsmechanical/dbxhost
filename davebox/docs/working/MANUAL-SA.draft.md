@@ -1032,7 +1032,7 @@ Note that recording needs the Forward [playback direction](#121-the-clip-bank). 
 
 Step recording places notes one step at a time, without the transport running. It works on melodic tracks only.
 
-To start, stop the transport and hold [Shift] and press [Record]. A blinking white cursor starts at the first step of the page you are viewing. Tap a pad, or several for a chord; the cursor moves on when you let go.
+To start, stop the transport and, in Track View, hold [Shift] and press [Record] (in Session View the same press [records your clips into the song](#224-song-mode)). A blinking white cursor starts at the first step of the page you are viewing. Tap a pad, or several for a chord; the cursor moves on when you let go.
 
 To tie a note longer, press [Right] while holding its pads; each press adds one step at the clip's resolution. [Left] with the pads held takes one step back off.
 
@@ -2767,6 +2767,20 @@ A region from one Session row is named after it (S1 for row 1); a region whose c
 - Hold [Note/Session] and press [Play] to bring every track back to the song, at the bar it is playing.
 - The steps follow the song as it plays while [Seq Follow](#741-seq-follow) is on, by the same rules as Track View: hold [Left] or [Right] and press [Play] to turn it on or off (the song does not start or stop), and paging with [Left] or [Right] while the transport runs pauses it until the transport stops. Paging back to where the song is playing does not end the pause. The same play-to-bar mark shows in the header, left of the position, and blinks while paused. The steps also stay put while you hold a step, [Loop], [Copy] or [Delete].
 - [Record] does not record in Song Mode, and [Shift] + [Record] does not start Step Record.
+
+**Recording your clips into the song**
+
+Play your clips in Session View as you would live, and the song is written as you go.
+
+- In Session View, hold [Shift] and press [Record]. The screen asks RECORD CLIPS TO SONG?: turn the jog to choose **Layer** or **Overwrite** and click to start; [Back] cancels. [Record] blinks until the recording starts and stays lit while it records.
+- Where it starts: while the song plays, at its next step. While your clips play and the song does not, at the next bar, with the song starting there from its start (or from the loop start while the loop is on). With the transport stopped, after a one-bar count-in, the transport and the song start together, from the same place.
+- While it records, every track is written with what it plays: a Session clip as a link to it, from where it is in the clip; a region the song plays as that region; a stopped track as silence. Each clip you launch starts a new region where it lands.
+- **Layer** keeps the song: a track you put nothing on in Session plays its part of the song and keeps it. A track whose clip you stop goes back to the song's part. **Overwrite** takes every track off the song: each plays on what it was playing, and a track you stop is silent there.
+- Hold [Shift] and press [Record] again, or stop the transport, to end it. With the song loop on, it records one pass and the transport stops at the loop's end. Without a loop it runs until you end it, and the song grows.
+- What you record replaces what was in the song there. A region it records into keeps its parts before and after, as they were.
+- A recorded region that holds a copy (a unique region the song played) is unique: the clips you played into it are copied in too. The copies are made once the transport stops.
+- The screen says RECORDED, TO SONG. One [Undo] takes back the whole recording. While it records, song edits wait (TRY AGAIN).
+- [Record] alone in Session View still records into a clip, as ever.
 
 **Looping part of the song**
 

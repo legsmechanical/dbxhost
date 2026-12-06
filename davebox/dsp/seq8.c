@@ -2191,6 +2191,9 @@ typedef struct {
     /* DSP-side count-in: counts down in DSP ticks; fires transport+recording when done */
     int32_t  count_in_ticks;        /* remaining ticks; 0 = inactive */
     uint8_t  count_in_track;        /* track to arm for recording on fire */
+    uint8_t  count_in_song;         /* 1 = this count-in starts a song recording from Session
+                                     * (song_sq): at completion the transport and the song start,
+                                     * and no track's take is armed */
     uint8_t  count_in_merge;        /* 1 = this count-in starts a LIVE MERGE (not recording): at
                                      * completion, start transport + will_relaunch'd clips and let
                                      * merge_state ARMED→CAPTURING fire, but do NOT arm recording. */

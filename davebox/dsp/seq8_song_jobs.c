@@ -212,6 +212,7 @@ static void song_job_step(seq8_instance_t *inst) {
     SONG_GEN_VERIFY(s, "a block");
     song_pa_rest_check(inst);
     song_ud_commit(inst);                            /* (a unique edit's answer comes from its jobs) */
+    song_sq_due(inst);                               /* (a recording from Session, ended: written in) */
     if (s->job_tail == s->job_head) return;
     /* a track converting (a slice a block, its clips half one type and half
      * the other until the flip): the song's jobs wait, so no copy is made of

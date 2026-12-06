@@ -16,6 +16,7 @@ import { holdTick, songLive } from './ui_song_input.mjs';
 import { repaint } from './ui_song_leds.mjs';
 import { CLIP_HID0, JOB_COPY_IDLE, JOB_LINKED, JOB_REASONS, JOB_TAKE_END, SESSION_ROWS,
          parseSongRegions } from './ui_song_model.mjs';
+import { songSqPoll, songSqWatch } from './ui_song_sq.mjs';
 import { lastAnsweredJob, linkSentTick, readJobs, songEdit, songEditsOut, songFlush,
          songJobLocked } from './ui_song_queue.mjs';
 
@@ -44,8 +45,9 @@ let digestForScreen = false;       /* this tick's prefetch carried the digest fo
 
 export function songPrefetchKeys(keys) {
     digestForScreen = S.songView;
-    if (S.songView || songJobLocked() || songEditsOut()) keys.push('song_digest');
+    if (S.songView || songJobLocked() || songEditsOut() || songSqWatch()) keys.push('song_digest');
     if (S.songView) keys.push('song_cs');
+    if (songSqWatch()) keys.push('song_sq');
 }
 
 /* The digest for this poll. Off the song screen an edit sent in this same
@@ -76,7 +78,9 @@ export function songPollAll(get, wantMs) {
     songFlush();
     /* (a Merge's or Make unique's answer: the input waits for it; an edit's
      * from another view, a song Undo there: answered there) */
-    if (S.songView || songJobLocked() || songEditsOut()) songPoll(get);
+    const watch = songSqWatch();
+    if (S.songView || songJobLocked() || songEditsOut() || watch) songPoll(get);
+    if (watch) songSqPoll(get);             /* (after the digest: its undo step is the recording's) */
     if (!S.songView && (S.tickCount % POLL_INTERVAL) === 0) songPollPos(get);
 }
 
@@ -84,7 +88,7 @@ export function songPollAll(get, wantMs) {
 export function songPoll(get) {
     /* (also once it closed mid-edit, and for an edit sent from elsewhere —
      * a song Undo pressed in another view is answered there) */
-    if (!songLive()) { if (S.songClipEd || songJobLocked() || songEditsOut()) songPollJobs(get); return; }
+    if (!songLive()) { if (S.songClipEd || songJobLocked() || songEditsOut() || songSqWatch()) songPollJobs(get); return; }
     holdTick();
     readPosition(get);
     const h = parseDigest(readDigest(get));

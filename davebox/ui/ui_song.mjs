@@ -64,6 +64,7 @@
  *   ui_song_input     steps, pads, buttons, entering and leaving
  *   ui_song_clipedit  the region clip editor
  *   ui_song_session   Session edits of clips the song plays
+ *   ui_song_sq        recording Session into the song: its prompt, LED, answer
  * (ui_song_bake and ui_song_frame stand on their own.) */
 export { SONG_BAR, SONG_MAX_BARS, SONG_ZOOMS, parseSongRegions, songStepPos, songRegionAt, songRegionName,
          songLenText, SONG_LINKED_GREEN, SONG_COLORS, songColorName, songRegionColor, songDimColor, songTitle,
@@ -73,6 +74,7 @@ export { songUndoRefused, songPrefetchKeys, songPoll, songPollMs, songSnapClips,
 export { songFullCard, songJobLocked, songJobLock, songFlush, songEditsOut,
          songDropQueue } from './ui_song_queue.mjs';
 export { songEmptyMirror } from './ui_state.mjs';
+export { songSqPress, songSqRecLed } from './ui_song_sq.mjs';
 export { songEnter, songReturn, songLeave, songCloseOpen, songOnStepPress, songOnStepRelease, songOnPlay,
          songBackChord, songOnRec, songOnPadPress, songOnPadRelease, songOnCC,
          songProjectReset } from './ui_song_input.mjs';

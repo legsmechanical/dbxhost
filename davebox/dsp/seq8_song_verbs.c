@@ -18,6 +18,9 @@ enum {
     SONG_V_GROW     = 1u << 3,  /* a link: part of the step of the region its gesture is
                                  * making, when it lands in that region (song_ud_grows) */
     SONG_V_GROW_END = 1u << 4,  /* the end of that gesture: part of that step */
+    SONG_V_SQ       = 1u << 6,  /* taken while a recording from Session runs or waits to be
+                                 * written in (every other key: an edit answers BUSY, the
+                                 * rest are ignored) */
     SONG_V_HISTORY  = 1u << 5,  /* Undo, Redo, dropping the step: run on their own, before
                                  * any step is taken or growth ended */
 };
@@ -492,6 +495,43 @@ static int songv_loop(seq8_instance_t *inst, const char *key, const char *val) {
     }
     return SONG_ANS_NONE;
 }
+/* Recording Session into the song (seq8_song_sq.c). "song_sq <mode>" arms
+ * it, 0 Layer, 1 Overwrite: the song running, from its next step; the clips
+ * playing, the song started at the next bar; stopped, after a bar's
+ * count-in. Its outcome comes later, through the song_sq readback. */
+static int songv_sq(seq8_instance_t *inst, const char *key, const char *val) {
+    song_t *s = &inst->song;
+    song_sq_t *q = &s->sq;
+    if (q->st != SONG_SQ_IDLE) return SONG_ANS_NONE;
+    if (s->aud || inst->count_in_ticks || inst->merge_state || inst->print_state) { song_sq_done(s, SONG_JOB_BUSY); return SONG_ANS_NONE; }
+    q->mode = val[0] == '1' ? SONG_SQ_OVERWRITE : SONG_SQ_LAYER;
+    q->err = SONG_JOB_OK;
+    q->n = 0;
+    q->last = 0;
+    if (s->run == SONG_RUNNING) q->st = SONG_SQ_ARM;
+    else if (inst->playing) q->st = SONG_SQ_WAIT;
+    else {
+        q->st = SONG_SQ_COUNT;
+        inst->count_in_song = 1;
+        inst->count_in_merge = 0;
+        inst->count_in_ticks = 4 * PPQN;         /* one bar, as Record's count-in */
+        inst->tick_accum = 0;
+        if (inst->metro_on >= 1) inst->metro_beat_count++;
+        if (inst->clock_follow_on) follow_request_start(inst, 2);
+    }
+    return SONG_ANS_NONE;
+}
+/* "song_sq_end": it ends here, or — not started yet — is called off. */
+static int songv_sq_end(seq8_instance_t *inst, const char *key, const char *val) {
+    song_t *s = &inst->song;
+    song_sq_finish(inst, s->sq.last + 1);
+    return SONG_ANS_NONE;
+}
+/* The log written in: the job step sends it once nothing is building. */
+static int songv_sq_apply(seq8_instance_t *inst, const char *key, const char *val) {
+    if (inst->song.sq.st != SONG_SQ_DUE) return SONG_ANS_NONE;
+    return song_sq_apply(inst);
+}
 static int songv_none(seq8_instance_t *inst, const char *key, const char *val) {
     return SONG_ANS_NONE;       /* an unknown song_ key: a no-op */
 }
@@ -502,7 +542,10 @@ static int songv_none(seq8_instance_t *inst, const char *key, const char *val) {
  * flags, so it still ends a new region's growth. Comments mark memberships
  * kept as they were that might look odd. */
 static const song_verb_t song_verbs[] = {
-    { "song_undo_drop",  SONG_V_HISTORY,                        songv_undo_drop },
+    { "song_undo_drop",  SONG_V_HISTORY | SONG_V_SQ,            songv_undo_drop },
+    { "song_sq",         SONG_V_SQ,                             songv_sq },        /* (ends growth) */
+    { "song_sq_end",     SONG_V_SQ,                             songv_sq_end },
+    { "song_sq_apply",   SONG_V_UNDO | SONG_V_SQ,               songv_sq_apply },
     { "song_undo",       SONG_V_HISTORY,                        songv_undo },
     { "song_redo",       SONG_V_HISTORY,                        songv_undo },
     { "song_clear",      0,                                     songv_clear },     /* (leaves no step) */
@@ -529,14 +572,14 @@ static const song_verb_t song_verbs[] = {
     { "song_au_bake",    0,                                     songv_au_bake },   /* (ends growth) */
     { "song_aud",        SONG_V_KEEP,                           songv_aud },
     { "song_edit",       SONG_V_KEEP,                           songv_edit },
-    { "song_rec",        0,                                     songv_rec },       /* (ends growth) */
+    { "song_rec",        SONG_V_SQ,                             songv_rec },       /* (ends growth) */
     /* the lane, mute / solo and loop edits leave no undo step; the lane and
      * mute / solo ones end growth, the loop ones do not */
-    { "song_pa_rec",     0,                                     songv_pa_rec },
-    { "song_pa_set",     0,                                     songv_pa_set },
-    { "song_pa_rest",    0,                                     songv_pa_rest },
-    { "song_pa_del",     0,                                     songv_pa_del },
-    { "song_pa_clear",   0,                                     songv_pa_clear },
+    { "song_pa_rec",     SONG_V_SQ,                             songv_pa_rec },
+    { "song_pa_set",     SONG_V_SQ,                             songv_pa_set },
+    { "song_pa_rest",    SONG_V_SQ,                             songv_pa_rest },
+    { "song_pa_del",     SONG_V_SQ,                             songv_pa_del },
+    { "song_pa_clear",   SONG_V_SQ,                             songv_pa_clear },
     { "song_ms_clear",   0,                                     songv_ms_clear },
     { "song_loop_clear", SONG_V_KEEP,                           songv_loop_clear },
     { "song_loop_on",    SONG_V_KEEP,                           songv_loop_on },
@@ -583,6 +626,12 @@ static int song_set_param(seq8_instance_t *inst, const char *key, const char *va
     const song_verb_t *v = song_verb_find(key);
     SONG_GEN_VERIFY(s, key);
     song_ud_commit(inst);           /* (an edit before this one whose job has since answered) */
+    if (s->sq.st != SONG_SQ_IDLE && !(v->flags & SONG_V_SQ)) {
+        /* a recording from Session runs, or waits to be written in: an
+         * edit, Undo or Redo answers BUSY; Play, a jump, a take... wait */
+        if (v->flags & (SONG_V_UNDO | SONG_V_HISTORY)) song_ans(inst, SONG_JOB_BUSY);
+        return 1;
+    }
     if (v->flags & SONG_V_HISTORY) {
         song_ans(inst, v->fn(inst, key, val));
         return 1;
@@ -641,6 +690,12 @@ static int song_get_param(const seq8_instance_t *inst, const char *key, char *ou
         if (c < 0 || *q) return -2;
         const int src = c < NUM_CLIPS ? c : (s->prev_clip[t] < NUM_CLIPS ? s->prev_clip[t] : 0);
         return snprintf(out, (size_t)out_len, "%d", src);
+    }
+    if (!strcmp(key, "song_sq")) {
+        /* a recording from Session: "st mode a seq err" (seq moves with each
+         * outcome, err its SONG_JOB_* code) */
+        return snprintf(out, (size_t)out_len, "%d %d %u %u %d", s->sq.st, s->sq.mode, (unsigned)s->sq.a,
+                        (unsigned)s->sq.seq, s->sq.err);
     }
     if (!strcmp(key, "song_digest")) {
         /* "rev length loopset loopon a b jobs jerr jseq udseq udowner|" — read

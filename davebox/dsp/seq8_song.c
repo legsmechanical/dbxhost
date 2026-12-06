@@ -39,6 +39,15 @@ static void song_fit_empty(seq8_instance_t *inst, int t, int c, uint32_t len);
 static int  song_fit_wants(const seq8_instance_t *inst, int t, int c, int session);
 static int  song_fit_ready(const seq8_instance_t *inst, int t, int c);
 static int  song_rg_of(const song_t *s, int t, uint8_t id);
+static void song_sq_got(song_t *s, uint32_t off);
+static int  song_sq_swap(seq8_instance_t *inst);
+static void song_sq_unhold(seq8_instance_t *inst);
+static void song_sq_done(song_t *s, int err);
+static void song_sq_finish(seq8_instance_t *inst, uint32_t e);
+static void song_sq_start(seq8_instance_t *inst);
+static void song_sq_arm(seq8_instance_t *inst, uint32_t pos);
+static void song_sq_due(seq8_instance_t *inst);
+static int  song_sq_apply(seq8_instance_t *inst);
 static int  song_parse_num(const char **pp);   /* seq8_song_io.c */
 static int  song_parse_next(const char **pp, char sep);   /* seq8_song_io.c */
 static int  song_rg_on_clip(const song_t *s, int t, int c);   /* seq8_song_edit.c */
@@ -64,5 +73,6 @@ static int song_playing(const seq8_instance_t *inst) {
 #include "seq8_song_edges.c"
 #include "seq8_song_combine.c"
 #include "seq8_song_edit.c"
+#include "seq8_song_sq.c"
 #include "seq8_song_io.c"
 #include "seq8_song_verbs.c"

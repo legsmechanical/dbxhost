@@ -9,6 +9,11 @@ the section into a versioned heading at release time.
 ## [Unreleased]
 
 ### Added
+- **Record clips to the song**: in Session View, [Shift] + [Record] asks RECORD CLIPS TO SONG?
+  (Layer or Overwrite), then writes what you play into the song: each Session clip as a link from
+  where it is, each launch a new region. It starts at the song's next step, the next bar, or after a
+  count-in; [Shift] + [Record] again or stopping the transport ends it (one pass with the song loop on). One [Undo]
+  takes it back. In Track View, [Shift] + [Record] is still Step Record.
 - **Global macros**: Session View's bank map has a MACROS pad. Its eight knobs can drive
   parameters on any track, on the Master FX and on the Send FX (and a Send's Return), live and
   unrecorded; the screen names the track or bus of the parameter you touch.

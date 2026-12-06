@@ -149,7 +149,7 @@ static void song_uq_push(seq8_instance_t *inst, const song_uq_plan_t *p) {
     if (p->role == SONG_UQR_FIRST) s->uq.row1[t] = p->row;
     else if (p->role == SONG_UQR_STAGE) s->uq.stage[t] = p->row;
     else if (p->role == SONG_UQR_SECOND) s->uq.row2[t] = p->row;
-    else s->uq.row[t] = p->row;
+    else if (p->role != SONG_UQR_REC) s->uq.row[t] = p->row;   /* (a recording's: song_t.sq keeps them) */
     s->job_head++;
 }
 /* A copy built: what its entry will play (a written-out copy: from its top,
@@ -159,6 +159,7 @@ static void song_uq_got(song_t *s, int t, int role, uint32_t off) {
     if (role == SONG_UQR_MAIN) s->uq.off[t] = off;
     else if (role == SONG_UQR_FIRST) s->uq.off1[t] = off;
     else if (role == SONG_UQR_SECOND) s->uq.off2[t] = off;
+    else if (role == SONG_UQR_REC) song_sq_got(s, off);
 }
 /* ...and the job that applies the edit once every copy is built. */
 static void song_uq_close(seq8_instance_t *inst) {
@@ -452,6 +453,7 @@ static int song_uq_apply(seq8_instance_t *inst) {
     song_t *s = &inst->song;
     song_uq_t *q = &s->uq;
     if (q->op == SONG_UQ_COMBINE) return song_comb_apply(inst);   /* (no one region to find: a range) */
+    if (q->op == SONG_UQ_REC) return song_sq_swap(inst);          /* (a recording: its segments) */
     /* Make unique: the transport started while the copies were built (a clock
      * or a start from outside) — nothing changes under it, it is refused */
     if (q->op == SONG_UQ_MAKE && (inst->playing || s->run == SONG_RUNNING)) return SONG_JOB_PLAYING;
@@ -588,6 +590,10 @@ static void song_uq_swap(seq8_instance_t *inst) {
     for (int t = 0; t < SONG_TRACKS && !err; t++)
         if (((q->want >> t) & 1u) && q->done[t] != q->need[t]) err = SONG_JOB_FULL;
     if (!err) err = song_uq_apply(inst);
+    if (q->op == SONG_UQ_REC) {                  /* a recording's rows, and its answer */
+        song_sq_unhold(inst);
+        song_sq_done(s, err);
+    }
     if (q->op == SONG_UQ_COMBINE)
         for (int t = 0; t < SONG_TRACKS; t++) {
             for (int k = 0; k < s->cnp[t]; k++) {

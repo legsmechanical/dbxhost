@@ -263,14 +263,16 @@ typedef struct {
  * lets every row go and changes nothing. One at a time. Runtime only. */
 enum { SONG_UQ_NONE = 0, SONG_UQ_MAKE, SONG_UQ_SPLIT, SONG_UQ_ASSIGN, SONG_UQ_PASTE,
        SONG_UQ_EDIT,               /* an insert, a remove, a clear or a paste cutting into a unique region */
-       SONG_UQ_COMBINE };          /* every region in [start, start + len) made one unique region, baked */
+       SONG_UQ_COMBINE,            /* every region in [start, start + len) made one unique region, baked */
+       SONG_UQ_REC };              /* a recording from Session written in (song_t.sq: its segments' copies) */
 /* the edit a SONG_UQ_EDIT (or PASTE) runs once the region it cuts is in parts */
 enum { SONG_UQE_NONE = 0, SONG_UQE_CLR, SONG_UQE_INS, SONG_UQE_RM, SONG_UQE_PASTE };
 /* What a copy is for: the edit's copy (a split's second half), a split's
  * first half rewritten to its own span, or a stage the next copy reads (a
  * linked region written out whole, before its second half is taken from it). */
 enum { SONG_UQR_MAIN = 0, SONG_UQR_FIRST = 1, SONG_UQR_STAGE = 2,
-       SONG_UQR_SECOND = 3 };      /* the part after the cut of a region an edit cuts into */
+       SONG_UQR_SECOND = 3,        /* the part after the cut of a region an edit cuts into */
+       SONG_UQR_REC = 4 };         /* a recording's copy (song_t.sq.cp*, in queue order) */
 #define SONG_UQ_MAX         62     /* unique regions, and hidden row indices in use: each unique region takes
                                     * one; two of the 64 stay free so a Combine (its copy and the row it is
                                     * walked through) can always run when the song is full (song_uq_full) */
@@ -300,6 +302,65 @@ typedef struct {
     uint8_t  ccolor;
     uint8_t  cbk;                      /* ...the tracks whose copy was baked (song_edge_t.bk) */
 } song_uq_t;
+
+/* RECORDING SESSION INTO THE SONG (seq8_song_sq.c; Josh, 2026-12-04, the
+ * design "Recording Session into the song"). Armed from Session View, it
+ * logs what every track plays, step by step, while the song's table stays as
+ * it is; when it ends, one edit writes the log into the song (song_sq_apply):
+ * a launch starts a song-wide region, between launches a region holds every
+ * track as it plays. Runtime only. */
+#define SONG_SQ_EV          512    /* logged changes */
+#define SONG_SQ_BND         (SONG_SQ_EV + 2 * SONG_SR_MAX + 4)   /* interval edges an apply cuts at */
+enum { SONG_SQ_IDLE = 0,
+       SONG_SQ_COUNT,              /* the transport stopped: a bar's count-in, then it and the song start */
+       SONG_SQ_WAIT,               /* the clips playing, the song off: it starts in place on the next bar */
+       SONG_SQ_ARM,                /* the song running: recording from its next step */
+       SONG_SQ_REC,                /* recording */
+       SONG_SQ_DUE };              /* ended: the log waits to be written into the song (song_sq_apply) */
+enum { SONG_SQ_LAYER = 0, SONG_SQ_OVERWRITE = 1 };
+/* What a track plays, as logged: SONG the song places it (Layer), CLIP a clip
+ * (a Session slot, or a song copy's hidden row) `clip` from its origin
+ * (seq8_track_t.rec_origin: master tick − origin = ticks from its top), NONE
+ * nothing. */
+enum { SONG_SQ_NONE = 0, SONG_SQ_CLIP, SONG_SQ_SONG };
+typedef struct {
+    uint32_t pos;                  /* the song step it starts on */
+    uint32_t o;                    /* CLIP: its origin, in master ticks */
+    uint8_t  t, kind, clip, pad;
+} song_sq_ev_t;
+/* One track's entry in a segment the apply writes: none, a link (src = its
+ * Session slot), or a copy built from clip src (a Session slot or a hidden
+ * row) into row `row`. off / foff: steps into its content (song_rg_t.off,
+ * song_job_t.foff). */
+enum { SONG_SQE_NONE = 0, SONG_SQE_LINK, SONG_SQE_COPY };
+typedef struct {
+    uint8_t  kind, src, row, asis, bk;
+    uint32_t off, foff;
+} song_sq_ent_t;
+typedef struct {
+    uint32_t      start, len;
+    uint8_t       unique, color, any;      /* any: a track has an entry (else a gap: nothing put) */
+    song_sq_ent_t e[SONG_TRACKS];
+} song_sq_seg_t;
+typedef struct {
+    uint8_t      st, mode;
+    uint8_t      err;              /* the last recording's outcome (SONG_JOB_*), with seq */
+    uint8_t      lch;              /* tracks launched since the last step was logged (bit t) */
+    uint8_t      full;             /* the log filled: the recording ended there */
+    uint32_t     seq;              /* bumped when a recording's outcome is in */
+    uint32_t     a, e;             /* the span recorded, steps, e exclusive */
+    uint32_t     last;             /* the last step logged */
+    uint32_t     origin;           /* the song's origin while it recorded (song_t.origin) */
+    uint16_t     n;
+    song_sq_ev_t cur[SONG_TRACKS]; /* what each track plays now (its last event) */
+    song_sq_ev_t ev[SONG_SQ_EV];
+    /* the apply: its segments, and its copies in the order they are queued */
+    uint16_t      nseg, ncp, got;
+    uint32_t      gen;             /* song_t.gen when it was planned: unmoved at its swap */
+    uint8_t       cpseg[SONG_JOBS], cpt[SONG_JOBS];
+    uint32_t      bnd[SONG_SQ_BND];
+    song_sq_seg_t seg[SONG_SR_MAX];
+} song_sq_t;
 
 /* UNDO: one step, as everywhere in dAVEBOx. A song screen edit keeps the
  * region table as it was before it; Undo puts that table back and keeps the
@@ -468,6 +529,7 @@ typedef struct {
      * the track's clip and its kind stand (all it reads from the tables
      * moves gen). Written by the thread that asks (audio or SPI: serialized). */
     struct { uint32_t gen; uint8_t clip, pm, v, ok; } bkc[SONG_TRACKS];
+    song_sq_t      sq;                            /* recording Session into the song (seq8_song_sq.c) */
 } song_t;
 
 enum { SONG_JOB_OK = 0, SONG_JOB_FULL, SONG_JOB_ROWS, SONG_JOB_QUEUE, SONG_JOB_EMPTY,

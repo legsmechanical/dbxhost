@@ -1432,6 +1432,9 @@ static void render_block_body(void *instance, int16_t *out_lr, int frames) {
                      * stays ARMED so the main sequencer's ARMED→CAPTURING check
                      * (below, at master_tick_in_step==0) begins capture at bar 1. */
                     inst->count_in_merge = 0;
+                } else if (_song_took == 2) {
+                    /* a recording from Session into the song: no track
+                     * arms; the song started with the transport */
                 } else {
                     /* an Audio track's take records sound, not notes (seq8_audio_rec.c):
                      * its clip starts, its take with it */
@@ -1517,7 +1520,7 @@ static void render_block_body(void *instance, int16_t *out_lr, int frames) {
 
         /* The song, before any track plays this step: a section change is a
          * launch on this tick. Its end stops the transport here. */
-        if (song_running(inst) && inst->master_tick_in_step == 0) {
+        if (song_ticks(inst) && inst->master_tick_in_step == 0) {
             song_tick(inst);
             if (!inst->playing) break;
         }
@@ -1570,6 +1573,8 @@ static void render_block_body(void *instance, int16_t *out_lr, int frames) {
 
         for (int _oi = 0; _oi < NUM_TRACKS; _oi++)   /* A1-order */
             track_play_tick(inst, track_play_order(inst, _oi));
+        /* a recording from Session: what each track plays this step */
+        if (inst->master_tick_in_step == 0) song_sq_step(inst);
 
         /* Conductor "Now": retrigger sounding responder notes at the new pitch
          * when the offset changed. Runs once here, AFTER the note-processing

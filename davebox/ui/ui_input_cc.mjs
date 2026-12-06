@@ -8,7 +8,7 @@
 
 import { songEnter, songReturn, songLeave, songOnCC, songOnPlay, songOnRec, songModalUp, songCloseOpen, songBackChord, songOwnsClick, songUndoRefused,
          songClipEdPlay, songClipEdExit, songClipEdUp, songClipEdAssign, songClipEdSidesOff, songCopyRefused,
-         songSessionAsk, songPasteAsk, rowSlots } from './ui_song.mjs';
+         songSessionAsk, songPasteAsk, rowSlots, songSqPress } from './ui_song.mjs';
 import { inputBankKnob, inputBankReset } from './ui_audio_input.mjs';
 import { auRecPress } from './ui_audio_rec.mjs';
 import {
@@ -3754,6 +3754,12 @@ function _onCC_transport(d1, d2) {
      * by ordering here. */
     if (d1 === MoveRec && d2 === 127 && S.stepRecActive) {
         stepRecExit();
+        return;
+    }
+    /* Shift+RECORD in Session View: record the clips into the song (Josh,
+     * 2026-12-04) — its prompt, or its end. Step record is Track View's. */
+    if (d1 === MoveRec && d2 === 127 && S.shiftHeld && S.sessionView && !soundModeCovered()) {
+        songSqPress();
         return;
     }
     /* Shift+RECORD: STEP RECORD (SH-101 style; Josh's Front-4 ruling) —

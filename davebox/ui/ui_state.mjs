@@ -597,7 +597,8 @@ export const S = {
     songBake: null,         /* a Merge's Audio regions being rendered to one file each (ui_song_bake) */
     songClipEd: null,      /* the region clip editor, open: { id, start, len, t, name, sync, was, page, ok } (ui_song.mjs) */
     songDlg: null,         /* the song's dialog (ui_song_dialog): { kind: 'menu' | 'confirm' | 'insert' | 'gap' |
-                            * 'paste' | 'editlink' | 'assign', ..., anyView } — a confirm is { what, sel, title, lines } */
+                            * 'paste' | 'editlink' | 'assign' | 'sqrec', ..., anyView } — a confirm is { what, sel, title, lines };
+                            * 'sqrec' is RECORD CLIPS TO SONG? (ui_song_sq) */
     songPadsDown: new Set(),
     songStepsDown: new Set(),   /* the steps whose press the song took: only their releases are its */
     songLoopHold: null,    /* while Loop is down in Song mode: { abtn, a, fired, used, swallow, t0 } (ui_song.mjs) */

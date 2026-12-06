@@ -17,6 +17,7 @@ import { deleteRegion, doClear, doInsert, doPaste, flattenRefused, flattenSong }
 import { repaint } from './ui_song_leds.mjs';
 import { ZOOM_UNITS, posText, songLenText, songTitle } from './ui_song_model.mjs';
 import { editPending } from './ui_song_queue.mjs';
+import { songSqStart } from './ui_song_sq.mjs';
 
 /* ---- the screens ---------------------------------------------------------- */
 
@@ -72,6 +73,12 @@ export function drawSongModal() {
 
 function drawEditDialog(g) {
     if (g.kind === 'assign') { drawAssignDialog(g); return; }
+    if (g.kind === 'sqrec') {
+        drawKitHeader('RECORD CLIPS TO SONG?', false);
+        drawKitList([{ label: 'Layer', hdr: true }, { label: 'Overwrite', hdr: true }], g.sel, {});
+        drawKitHintRow(MV_FOOTER_Y, [['CLICK', 'RECORD'], ['BACK', 'CANCEL']]);
+        return;
+    }
     if (g.kind === 'insert') {
         drawKitPrompt('INSERT AT ' + posText(g.at), [songLenText(g.n), 'JOG: ' + ZOOM_UNITS[g.z] + ' STEPS'],
                       [['CLICK', 'INSERT'], ['BACK', 'CANCEL']]);
@@ -125,6 +132,7 @@ export function dlgCC(d1, d2) {
         else if (g.kind === 'paste') doPaste(g, g.sel);
         else if (g.kind === 'editlink' && g.inEd) clipEdLinkAnswer(g, true);
         else if (g.kind === 'editlink') clipEdChoose(g);
+        else if (g.kind === 'sqrec') songSqStart(g.sel);
         else {
             /* the region as the song holds it now (an earlier edit may have
              * been refused and the song read again), never as it was when

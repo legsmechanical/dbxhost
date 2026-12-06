@@ -608,6 +608,7 @@ static void song_release_tracks(seq8_instance_t *inst) {
  * the song): every track it holds goes back, as at its end. */
 static void song_off(seq8_instance_t *inst) {
     song_t *s = &inst->song;
+    song_sq_finish(inst, s->sq.last + 1);        /* (a recording from Session ends with it) */
     if (s->run != SONG_OFF || s->lnk_on) song_release_tracks(inst);
     song_run_clear(s);
 }
@@ -620,6 +621,7 @@ static void song_off(seq8_instance_t *inst) {
  * afresh); a panic is song_off. */
 static void song_transport_stopped(seq8_instance_t *inst, int panic) {
     song_t *s = &inst->song;
+    song_sq_finish(inst, s->sq.last + 1);        /* (a recording from Session ends with it) */
     if (panic) song_off(inst);
     else {
         if (s->run != SONG_OFF) song_release_tracks(inst);
@@ -635,11 +637,14 @@ static void song_transport_stopped(seq8_instance_t *inst, int panic) {
  * any launch goes. Nothing does yet; the tests count the calls. Either
  * thread (Now is the SPI thread's, the rest render's): no I/O, no log. */
 static void song_track_launched(seq8_instance_t *inst, int t, int clip, uint32_t how) {
-#ifdef SEQ8_TESTING
     song_t *s = &inst->song;
+    /* a recording from Session: a launch starts a new region where it lands,
+     * even onto what the track played already (song_sq_step) */
+    if (t >= 0 && t < SONG_TRACKS && s->sq.st == SONG_SQ_REC) s->sq.lch |= (uint8_t)(1u << t);
+#ifdef SEQ8_TESTING
     if (t >= 0 && t < SONG_TRACKS) { s->t_launched[t]++; s->t_launch_how[t] = how; s->t_launch_clip[t] = (uint8_t)clip; }
 #else
-    (void)inst; (void)t; (void)clip; (void)how;
+    (void)clip; (void)how;
 #endif
 }
 
@@ -648,6 +653,7 @@ static void song_track_launched(seq8_instance_t *inst, int t, int clip, uint32_t
  * arrives when Move answers. */
 static void song_end(seq8_instance_t *inst) {
     song_t *s = &inst->song;
+    song_sq_finish(inst, s->sq.last + 1);        /* (a recording's loop end has finished it at the loop end) */
     song_run_clear(s);
     if (!inst->clock_follow_on) { ext_transport_stop(inst); song_release_tracks(inst); return; }
     if (inst->ext_transport_running) {
@@ -674,7 +680,7 @@ static void song_take_tracks(seq8_instance_t *inst, uint8_t mask) {
 /* Should the song run on past its end? While recording, or while a track is
  * off it (Live). */
 static int song_runs_on(const seq8_instance_t *inst) {
-    if (inst->song.off) return 1;
+    if (inst->song.off || inst->song.sq.st == SONG_SQ_REC) return 1;
     for (int t = 0; t < NUM_TRACKS; t++)
         if (inst->tracks[t].recording || inst->tracks[t].record_armed) return 1;
     return 0;
@@ -704,7 +710,13 @@ static void song_trk_cross(seq8_instance_t *inst, int t, int i, uint32_t pos) {
 static void song_tick(seq8_instance_t *inst) {
     song_t *s = &inst->song;
     uint32_t pos;
+    if (s->sq.st == SONG_SQ_WAIT && s->run == SONG_OFF) {   /* a recording waiting for the bar the clips reach */
+        if (inst->global_tick % 16u) return;
+        song_sq_start(inst);
+    }
     if (s->run != SONG_RUNNING) return;
+    if (s->sq.st == SONG_SQ_REC && !s->enter && inst->global_tick < s->last_gt)
+        song_sq_finish(inst, s->sq.last + 1);              /* (the clock went back: the recording ends) */
     song_rec_note(inst);                                     /* (before anything moves: where each take is) */
     if (s->enter || inst->global_tick < s->last_gt) {       /* a start, or the clock went back */
         s->origin = inst->global_tick - s->from;
@@ -729,6 +741,11 @@ static void song_tick(seq8_instance_t *inst) {
             song_place_all(inst, pos, 1);
             song_ms_chase(inst, pos);
         } else if (song_lp(s, &la, &lb) && pos >= lb && s->prev_pos < lb) {
+            if (s->sq.st == SONG_SQ_REC) {                  /* a recording: one pass, ending at the loop's end */
+                song_sq_finish(inst, lb);
+                song_end(inst);
+                return;
+            }
             s->origin += lb - la;
             pos = song_pos(inst);
             song_place_all(inst, pos, 1);
@@ -751,6 +768,7 @@ static void song_tick(seq8_instance_t *inst) {
     }
     s->last_gt = inst->global_tick;
     s->prev_pos = pos;
+    if (s->sq.st == SONG_SQ_ARM) song_sq_arm(inst, pos);   /* (armed while the song ran: from this step) */
     {   /* the song's end stops it — unless a loop still lies ahead of the
          * playhead (one past the end, or in the empty tail): the silence
          * plays on to its end, and it turns back there */
@@ -797,12 +815,33 @@ static void song_play(seq8_instance_t *inst, uint32_t from) {
  * (its loop set), the song starts its region now, so the take records into
  * the region's clip while the region loops — never past it (Overdub, Josh
  * 2026-12-01: only inside a region). */
-/* Returns 1 when it started the song: the region's tracks are placed already
+/* Returns 2 when a recording from Session started the song with the
+ * transport (its tracks placed; no track arms), 1 when the region clip
+ * editor did. 1: the region's tracks are placed already
  * (each sent its program), before the take arms — a note played on the first
  * tick is not struck again by a placement a step later. A Live Merge count-in
  * is not the editor's (it captures clips). */
 static int song_count_in_done(seq8_instance_t *inst) {
     song_t *s = &inst->song;
+    if (inst->count_in_song || s->sq.st == SONG_SQ_COUNT) {
+        /* a recording from Session: the song starts with the transport —
+         * unless a Record or Live Merge count-in took the count-in over
+         * (record_count_in clears count_in_song): then it is called off */
+        const int ours = inst->count_in_song && !inst->count_in_merge && s->sq.st == SONG_SQ_COUNT;
+        inst->count_in_song = 0;
+        if (ours) {
+            song_sq_start(inst);
+            s->origin = inst->global_tick - s->from;
+            s->enter = 0;
+            const uint32_t pos = song_pos(inst);
+            s->prev_pos = pos;
+            song_place_all(inst, pos, 0);
+            song_ms_chase(inst, pos);
+            s->last_gt = inst->global_tick;
+            return 2;
+        }
+        if (s->sq.st == SONG_SQ_COUNT) { s->sq.st = SONG_SQ_IDLE; song_sq_done(s, SONG_JOB_OK); }
+    }
     if (!s->ed_id || !s->aud || s->run != SONG_OFF || inst->count_in_merge) return 0;
     song_start_at(inst, s->aud_a);
     s->origin = inst->global_tick - s->from;
