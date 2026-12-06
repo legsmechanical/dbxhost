@@ -48,6 +48,7 @@ static void transport_restart(seq8_instance_t *inst) {
     inst->arp_master_tick     = 0;
     inst->count_in_ticks      = 0;
     reset_all_loop_cycles(inst);
+    for (t = 0; t < NUM_TRACKS; t++) inst->tracks[t].rec_origin = 0;
     for (t = 0; t < NUM_TRACKS; t++) {
         seq8_track_t *_tr = &inst->tracks[t];
         {

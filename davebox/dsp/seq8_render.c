@@ -237,6 +237,7 @@ static void track_launch_at(seq8_instance_t *inst, int t, int clip, uint32_t ela
     const int now  = elapsed == TRACK_LAUNCH_NOW;
     const int page = elapsed == TRACK_LAUNCH_PAGE;
     const int song = !now && !page && elapsed != TRACK_LAUNCH_HAND;
+    const uint32_t mt = inst->global_tick * (uint32_t)TICKS_PER_STEP + inst->master_tick_in_step;
     clip_t *cl;
     /* the song has settled its own notes (song_enter); a page stop's caller too */
     if (!song && !page) silence_track_notes_v2(inst, tr);
@@ -260,11 +261,14 @@ static void track_launch_at(seq8_instance_t *inst, int t, int clip, uint32_t ela
             tr->current_step = initial_clip_step(nls, newlen, ncl->playback_dir);
             ncl->pp_dir_state = initial_pp_dir(ncl->playback_dir);
             tr->tick_in_step = 0;
+            tr->rec_origin = mt;                 /* (from its top, now) */
         } else if (tr->clip_playing && ncl->playback_dir == 0 && ocl->playback_dir == 0 &&
                    otps == ntps && ocl->length == newlen)
-            tr->current_step = (uint16_t)(nls + tr->current_step % newlen);
-        else
+            tr->current_step = (uint16_t)(nls + tr->current_step % newlen);   /* (the old clip's place: its origin) */
+        else {
             melodic_anchor_playhead(inst, tr, ncl);
+            tr->rec_origin = 0;                  /* (the song position: the clock's 0) */
+        }
     }
     /* The OLD clip's automation lets go before the new clip takes over (Josh,
      * 2026-09-04: "an empty clip loads with the same automation" — the
@@ -291,6 +295,7 @@ static void track_launch_at(seq8_instance_t *inst, int t, int clip, uint32_t ela
     }
     if (song) tr->pa_origin = inst->global_tick * (uint32_t)TICKS_PER_STEP
                               + inst->master_tick_in_step - elapsed;
+    if (song) tr->rec_origin = mt - elapsed;
     if (!page) tr->song_origin = song ? tr->pa_origin : 0;   /* (a page stop leaves it as it was) */
     if (now) pfx_sync_from_clip(tr);   /* (now) before the program, on every kind of track */
     /* The incoming clip's program / bank (for Now too: ruled 2026-11-21). */
@@ -322,10 +327,12 @@ static void track_launch_at(seq8_instance_t *inst, int t, int clip, uint32_t ela
              * setting keeps each lane in step with the song. (Now is
              * launch_quant 0: in step.) */
             } else if (!now && inst->launch_quant == 5) {
+                tr->rec_origin = mt;
                 tr->drum_current_step[_dl] = initial_clip_step(_nc->loop_start, _nc->length, _nc->playback_dir);
                 if (_nc_w) _nc_w->clip.pp_dir_state = initial_pp_dir(_nc->playback_dir);   /* unowned: already +1 */
                 tr->drum_tick_in_step[_dl] = 0;
             } else {
+                tr->rec_origin = 0;
                 drum_lane_anchor_dc(inst, tr, dc, _dl);
             }
         }
@@ -340,10 +347,12 @@ static void track_launch_at(seq8_instance_t *inst, int t, int clip, uint32_t ela
         /* a one-shot clip always plays from its top */
         } else if (inst->launch_quant < 5 && !au_shot(inst, t, tr->active_clip)) {
             melodic_anchor_playhead(inst, tr, cl);
+            tr->rec_origin = 0;
         } else {
             tr->current_step = initial_clip_step(cl->loop_start, cl->length, cl->playback_dir);
             cl->pp_dir_state = initial_pp_dir(cl->playback_dir);
             tr->tick_in_step = 0;
+            tr->rec_origin = mt;
         }
     }
     if (song) {
@@ -1286,6 +1295,7 @@ static void render_block_body(void *instance, int16_t *out_lr, int frames) {
                 inst->global_tick         = 0;
                 inst->arp_master_tick     = 0;
                 reset_all_loop_cycles(inst);
+                for (t = 0; t < NUM_TRACKS; t++) inst->tracks[t].rec_origin = 0;
                 for (t = 0; t < NUM_TRACKS; t++) {
                     seq8_track_t *_tr = &inst->tracks[t];
                     /* Start each track inside its window: melodic at the active

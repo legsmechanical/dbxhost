@@ -1750,6 +1750,12 @@ typedef struct {
      * Runtime only, empty without a song. */
     struct { uint8_t pitch; uint16_t ticks_remaining; uint8_t lane_idx; uint8_t baked; } carry[SONG_CARRY_MAX];
     uint32_t song_origin;    /* SONG_ORIGIN_TICKS. Runtime only. */
+    /* Where the clip playing is, whoever launched it: it is master tick −
+     * rec_origin ticks from its top, as the song's own placement counts
+     * (track_launch_at sets it for every kind of launch; a transport start
+     * zeroes it, every clip then starting at the clock's 0). What a song
+     * recording reads a track's place off (seq8_song_sq.c). Runtime only. */
+    uint32_t rec_origin;
     uint8_t  carry_count;
     /* v=34 Ratchet: deferred note-on schedule for step_ratchet sub-hits 1..r-1.
      * Each tick, ticks_until_fire decrements; at 0 the sub-hit fires (note-on +
