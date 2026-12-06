@@ -23,7 +23,11 @@
  *   G. Layer, a track whose clip stops goes back to the song's part, and is
  *      written with it from there.
  *   H. a Record count-in started over its count-in takes it over: the
- *      recording is called off, the track arms, the song stays off. */
+ *      recording is called off, the track arms, the song stays off.
+ *   I. Layer with every track on the song: the song runs on past its end
+ *      while recording; with no clip played nothing is written (EMPTY).
+ *   J. Layer, a stopped clip beside another track's clip: the stopped track
+ *      is the song's from that step (no step of silence written). */
 #include "song_test_util.h"
 
 typedef struct { int st, mode, err; unsigned a, seq; } sq_rb_t;
@@ -306,6 +310,49 @@ int main(void) {
         hx_render(h, 4);
         HX_ASSERT(I->playing && I->tracks[1].recording, "H: the Record count-in did not arm its track");
         HX_ASSERT(!song_running(I) && sq_rb(h).st == SONG_SQ_IDLE && sq_rb(h).seq != seq0, "H: the song recording was not called off");
+    }
+
+    fresh(&h, &I);
+
+    /* ---- I. every track on the song: it runs on; nothing to write -------- */
+    HX_ASSERT(sv_link_len(h, 0, 1, 1, 8) == 0, "I: rig");
+    song_play_from(h, 0);
+    to_step(h, 2);
+    {
+        const unsigned seq0 = sq_rb(h).seq;
+        hx_set_param(h, "song_sq", "0");
+        to_step(h, 12);
+        HX_ASSERT(I->playing && song_running(I) && sq_rb(h).st == SONG_SQ_REC, "I: the song's end stopped a recording");
+        hx_set_param(h, "song_sq_end", "");
+        stop_and_write(h, seq0);
+        HX_ASSERT(sq_rb(h).err == SONG_JOB_EMPTY, "I: a Layer recording with no clip played did not answer EMPTY");
+        HX_ASSERT(song_regions(h, rg) == 1 && rg[0].start == 0 && rg[0].len == 8, "I: the song changed");
+    }
+    fresh(&h, &I);
+
+    /* ---- J. Layer: a stopped clip beside another track's clip ----------- */
+    HX_ASSERT(sv_link_len(h, 0, 1, 1, 48) == 0 && sv_link(h, 0, 2, 1) == 0, "J: rig");
+    hx_set_param(h, "launch_quant", "3");
+    song_play_from(h, 0);
+    to_step(h, 2);
+    {
+        const unsigned seq0 = sq_rb(h).seq;
+        hx_set_param(h, "song_sq", "0");
+        to_step(h, 5);
+        launch(h, 2, 0);                                 /* lands at 8 */
+        launch(h, 3, 0);                                 /* lands at 8 */
+        to_step(h, 10);
+        hx_set_param(h, "t2_stop_at_end", "");           /* stops at 16 */
+        to_step(h, 24);
+        hx_set_param(h, "song_sq_end", "");
+        stop_and_write(h, seq0);
+        HX_ASSERT(sq_rb(h).err == SONG_JOB_OK, "J: refused");
+    }
+    {
+        HX_ASSERT(song_region_at(h, 16, &rg[0]) >= 0, "J: no region at 16");
+        HX_ASSERT(rg[0].start == 16 && rg[0].len == 8 && rg[0].slot[2] == 1 && rg[0].slot[3] == 0,
+                  "J: from 16, t2 is not the song's part beside t3's clip (a step of silence?)");
+        HX_ASSERT(song_entry_at(h, 2, 16, &e) >= 0 && e.off == 16, "J: t2's song part does not carry on");
     }
 
     hx_destroy(h);

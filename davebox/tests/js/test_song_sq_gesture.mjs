@@ -101,6 +101,17 @@ step('a refusal says why', () => {
     assert(!sqm.songSqOn(), 'still on');
 });
 
+step('a Layer recording with no clip played says so', () => {
+    clean();
+    shiftRec();
+    cc(JOG, 127); cc(JOG, 0); tick(3);
+    rig.dsp.song_sq = '4 0 0 2 0';
+    polls(2);
+    rig.dsp.song_sq = '0 0 0 3 4';
+    polls(2);
+    assert((S.actionPopupLines || []).join(' ') === 'NOTHING RECORDED', 'not said: ' + JSON.stringify(S.actionPopupLines));
+});
+
 finish('test_song_sq_gesture');
 }
 main();

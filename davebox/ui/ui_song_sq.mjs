@@ -10,6 +10,7 @@ import { reasonLines } from './ui_song_model.mjs';
 
 /* the engine's states (SONG_SQ_*) */
 const SQ_IDLE = 0, SQ_COUNT = 1, SQ_ARM = 3, SQ_REC = 4, SQ_DUE = 5;
+const JOB_EMPTY = 4;                /* SONG_JOB_EMPTY */
 
 const sq = {
     st: SQ_IDLE,        /* the last state read */
@@ -88,7 +89,8 @@ export function songSqPoll(get) {
     /* its undo step is the Undo button's now (the digest, this same read),
      * and is never one of those that wait for the transport */
     S.song.udJob = false;
-    if (err) showActionPopup('NOT RECORDED', ...reasonLines(err));
+    if (err === JOB_EMPTY) showActionPopup('NOTHING', 'RECORDED');     /* (Layer, no clip played) */
+    else if (err) showActionPopup('NOT RECORDED', ...reasonLines(err));
     else if (sq.recorded) showActionPopup('RECORDED', 'TO SONG');
     sq.recorded = false;
 }

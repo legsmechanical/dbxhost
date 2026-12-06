@@ -638,9 +638,10 @@ static void song_transport_stopped(seq8_instance_t *inst, int panic) {
  * thread (Now is the SPI thread's, the rest render's): no I/O, no log. */
 static void song_track_launched(seq8_instance_t *inst, int t, int clip, uint32_t how) {
     song_t *s = &inst->song;
-    /* a recording from Session: a launch starts a new region where it lands,
-     * even onto what the track played already (song_sq_step) */
-    if (t >= 0 && t < SONG_TRACKS && s->sq.st == SONG_SQ_REC) s->sq.lch |= (uint8_t)(1u << t);
+    /* a recording from Session: a hand's launch (its track is off the song)
+     * starts a new region where it lands, even onto what the track played
+     * already (song_sq_step); the song placing its own tracks does not */
+    if (t >= 0 && t < SONG_TRACKS && s->sq.st == SONG_SQ_REC && ((s->off >> t) & 1u)) s->sq.lch |= (uint8_t)(1u << t);
 #ifdef SEQ8_TESTING
     if (t >= 0 && t < SONG_TRACKS) { s->t_launched[t]++; s->t_launch_how[t] = how; s->t_launch_clip[t] = (uint8_t)clip; }
 #else

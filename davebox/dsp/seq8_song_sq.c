@@ -354,8 +354,9 @@ static int song_sq_swap(seq8_instance_t *inst) {
 }
 
 /* The log written into the song: SONG_JOB_OK | SONG_ANS_CHANGED (no copy to
- * build: in at once), SONG_ANS_NONE (its copies queued: its swap answers), or
- * why not. One edit, one undo step (the verb is SONG_V_UNDO). */
+ * build: in at once), SONG_ANS_NONE (its copies queued: its swap answers),
+ * SONG_JOB_EMPTY (nothing to write: a Layer recording where no clip played),
+ * or why not. One edit, one undo step (the verb is SONG_V_UNDO). */
 static int song_sq_apply(seq8_instance_t *inst) {
     song_t *s = &inst->song;
     song_sq_t *q = &s->sq;
@@ -363,6 +364,7 @@ static int song_sq_apply(seq8_instance_t *inst) {
     if (q->e <= q->a || !q->n) { song_sq_done(s, SONG_JOB_OK); return SONG_JOB_OK; }
     if (s->uq.op) { song_sq_done(s, SONG_JOB_QUEUE); return SONG_JOB_QUEUE; }
     int err = song_sq_segments(inst);
+    if (!err && !q->nseg) { song_sq_done(s, SONG_JOB_EMPTY); return SONG_JOB_EMPTY; }   /* (Layer, no clip played: nothing to write) */
     /* room: regions, each track's entries, unique regions and rows */
     int touched = 0, tuq = 0, put = 0, nu = 0;
     int ent[SONG_TRACKS] = {0};
