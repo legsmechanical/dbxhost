@@ -15,6 +15,8 @@ const r = await bootSong();
 const { S, cc, tick, frame } = r;
 const sqm = await import('../../ui/ui_song_sq.mjs');
 const edit = await import('../../ui/ui_song_edit.mjs');
+const IF = await import('/data/UserData/schwung/shared/input_filter.mjs');
+const BLINK_8TH = 13;
 const shiftRec = () => { cc(SHIFT, 127); cc(REC, 127); cc(REC, 0); cc(SHIFT, 0); tick(); };
 const sent = (k) => rig.writes.filter(([w]) => w === k);
 const header = () => {
@@ -81,12 +83,18 @@ step('the jog picks Overwrite, a click sends it; the LED blinks while it waits',
     const w = sent('song_sq');
     assert(w.length === 1 && w[0][1] === '1', 'song_sq 1 not sent: ' + JSON.stringify(rig.writes));
     assert(sqm.songSqRecLed() === 'wait', 'the LED does not blink while it waits');
+    tick(2);
+    assert(IF.buttonAnimOf(REC) === BLINK_8TH && rig.btn.get(REC) > 0, 'the Record button is not written blinking: anim '
+           + IF.buttonAnimOf(REC) + ' value ' + rig.btn.get(REC));
 });
 
 step('recording: the LED is solid', () => {
     rig.dsp.song_sq = '4 1 0 0 0';
     polls(2);
     assert(sqm.songSqRecLed() === 'rec', 'not solid while recording: ' + sqm.songSqRecLed());
+    tick(2);
+    assert(IF.buttonAnimOf(REC) === 0 && rig.btn.get(REC) > 0, 'the Record button is not written solid: anim '
+           + IF.buttonAnimOf(REC) + ' value ' + rig.btn.get(REC));
 });
 
 step('[Shift]+[Record] again ends it; the answer is said and its undo step is the button\'s', () => {
