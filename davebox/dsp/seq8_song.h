@@ -347,6 +347,9 @@ typedef struct {
     uint8_t      err;              /* the last recording's outcome (SONG_JOB_*), with seq */
     uint8_t      lch;              /* tracks launched since the last step was logged (bit t) */
     uint8_t      full;             /* the log filled: the recording ended there */
+    uint8_t      refused;          /* refused for room (SONG_JOB_*): still DUE, so the dispatcher's
+                                    * retry (an undo step dropped) can write it in; final at the
+                                    * next job step (song_sq_due) */
     uint32_t     seq;              /* bumped when a recording's outcome is in */
     uint32_t     a, e;             /* the span recorded, steps, e exclusive */
     uint32_t     last;             /* the last step logged */

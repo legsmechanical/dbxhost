@@ -36,7 +36,11 @@
  *      song position puts it.
  *   M. Overwrite across a song of 100 regions, a launch every 8 steps: the
  *      regions it empties go before the new ones are put (no table overflow;
- *      the shipped build corrupted the loop fields or crashed). */
+ *      the shipped build corrupted the loop fields or crashed).
+ *   N. refused for room while an Undo step keeps a row: the step goes and the
+ *      recording is written in on the retry (not refused, the step lost too).
+ *   O. a song reset (Clear Song, a project load) keeps the outcome counter
+ *      running; one with a recording on says MOVED. */
 #include "song_test_util.h"
 
 typedef struct { int st, mode, err; unsigned a, seq; } sq_rb_t;
@@ -458,6 +462,60 @@ int main(void) {
     }
     HX_ASSERT(I->song.sr_n <= SONG_SR_MAX && song_regions(h, rg) == 51, "M: not 51 regions (one a launch, and the first)");
     HX_ASSERT(!I->song.loop_set && I->song.loop_a == 0 && I->song.loop_b == 0, "M: the loop fields were written over");
+
+    /* ---- N. a room refusal is retried once the Undo step's row goes ------ */
+    fresh(&h, &I);
+    for (int k = 0; k < 60; k++) {
+        int er = sv_link_len(h, (uint32_t)k * 16, 1, 0, 16);
+        if (!er) er = sv_unique(h, (uint32_t)k * 16);
+        HX_ASSERT(!er, "N: rig: a unique region refused");
+    }
+    HX_ASSERT(sv_clr(h, 59 * 16, 60 * 16) == 0, "N: rig: clearing the last refused");
+    {
+        const int n0 = song_regions(h, rg);
+        HX_ASSERT(n0 == 59 && I->song.ud[SONG_UD_UNDO].ok, "N: rig: 59 unique regions and an Undo step keeping a row");
+        hx_set_param(h, "launch_quant", "3");
+        song_play_from(h, 0);
+        to_step(h, 2);
+        const unsigned seq0 = sq_rb(h).seq;
+        hx_set_param(h, "song_sq", "0");
+        to_step(h, 3);
+        launch(h, 2, 0);                                 /* lands at 4 */
+        to_step(h, 12);
+        hx_set_param(h, "song_sq_end", "");
+        stop_and_write(h, seq0);
+        for (int i = 0; i < 200; i++) hx_render(h, 1);
+        HX_ASSERT(sq_rb(h).err == SONG_JOB_OK, "N: refused for room though dropping the Undo step made room");
+        HX_ASSERT(song_regions(h, rg) == n0 + 2, "N: the recording was not written in");
+    }
+
+    /* ---- O. a reset keeps the outcome counter; a recording on says MOVED -- */
+    fresh(&h, &I);
+    launch(h, 1, 0);
+    hx_set_param(h, "launch_quant", "5");
+    hx_set_param(h, "transport", "play");
+    to_step(h, 3);
+    {
+        unsigned s0 = sq_rb(h).seq;
+        hx_set_param(h, "song_sq", "1");
+        to_step(h, 20);
+        hx_set_param(h, "song_sq_end", "");
+        stop_and_write(h, s0);
+        const unsigned s1 = sq_rb(h).seq;
+        HX_ASSERT(s1 == s0 + 1 && sq_rb(h).err == SONG_JOB_OK, "O: rig: one recording");
+        hx_set_param(h, "song_clear", "");
+        song_jobs_wait(h);
+        HX_ASSERT(song_regions(h, rg) == 0, "O: Clear Song did not clear");
+        HX_ASSERT(sq_rb(h).seq == s1, "O: Clear Song reset the outcome counter");
+        launch(h, 1, 0);
+        hx_set_param(h, "transport", "play");
+        to_step(h, 3);
+        hx_set_param(h, "song_sq", "1");
+        HX_ASSERT(sq_rb(h).st == SONG_SQ_WAIT, "O: not waiting for the bar");
+        song_reset(I);                                   /* (as a project load does) */
+        HX_ASSERT(sq_rb(h).st == SONG_SQ_IDLE && sq_rb(h).seq == s1 + 1 && sq_rb(h).err == SONG_JOB_MOVED,
+                  "O: a recording on at a reset did not end with MOVED");
+    }
 
     hx_destroy(h);
     printf("PASS: song_sq (recording Session into the song)\n");

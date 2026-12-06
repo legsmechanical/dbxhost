@@ -74,6 +74,15 @@ static void song_reset(seq8_instance_t *inst) {
      * answer by it rising, and an edit sent before the clear is answered
      * after it) */
     const uint32_t jseq = s->job_seq;
+    /* (and the recording's outcome counter, for the same reason; a recording
+     * still on goes with the song, and says so: MOVED) */
+    const int sq_on = s->sq.st != SONG_SQ_IDLE;
+    const uint32_t sqseq = s->sq.seq + (sq_on ? 1u : 0u);
+    const uint8_t sqerr = sq_on ? (uint8_t)SONG_JOB_MOVED : s->sq.err;
+    if (s->sq.st == SONG_SQ_COUNT && inst->count_in_song) {   /* (its count-in goes with it) */
+        inst->count_in_ticks = 0;
+        inst->count_in_song = 0;
+    }
     for (int t = 0; t < SONG_TRACKS; t++) {        /* a composite's parts go with the song */
         const uint64_t m = s->prows[t];
         __atomic_store_n(&s->prows[t], 0, __ATOMIC_RELAXED);
@@ -92,6 +101,8 @@ static void song_reset(seq8_instance_t *inst) {
     s->gen = gen + 1;
     s->job_seq = jseq;
     s->ud_seq = udseq;
+    s->sq.seq = sqseq;
+    s->sq.err = sqerr;
 }
 
 static int song_has_data(const seq8_instance_t *inst) {

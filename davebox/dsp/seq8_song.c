@@ -16,6 +16,7 @@ static void song_pa_rest_check(seq8_instance_t *inst);
 static void song_pa_serialize(const seq8_instance_t *inst, FILE *fp);
 static void song_pa_shift(seq8_instance_t *inst, uint32_t at, int64_t by);
 static void song_recur(seq8_instance_t *inst);
+static int  song_ud_room(int err);
 static void song_release_tracks(seq8_instance_t *inst);
 static void song_ed_focus(seq8_instance_t *inst);
 static int  song_split_at(seq8_instance_t *inst, int t, int i, uint32_t cut);

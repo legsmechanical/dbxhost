@@ -365,6 +365,7 @@ static int song_sq_swap(seq8_instance_t *inst) {
 static int song_sq_apply(seq8_instance_t *inst) {
     song_t *s = &inst->song;
     song_sq_t *q = &s->sq;
+    q->refused = 0;
     if (q->e <= q->a || !q->n) { song_sq_done(s, SONG_JOB_OK); return SONG_JOB_OK; }
     if (s->uq.op) { song_sq_done(s, SONG_JOB_QUEUE); return SONG_JOB_QUEUE; }
     int err = song_sq_segments(inst);
@@ -417,6 +418,7 @@ static int song_sq_apply(seq8_instance_t *inst) {
         }
     }
     if (!err && np) err = song_uq_room(inst, p, np);
+    if (err && song_ud_room(err)) { q->refused = (uint8_t)err; return err; }   /* (the dispatcher may retry it) */
     if (err) { song_sq_done(s, err); return err; }
     q->gen = s->gen;
     if (!np) {
@@ -472,6 +474,12 @@ static int song_set_param(seq8_instance_t *inst, const char *key, const char *va
 static void song_sq_due(seq8_instance_t *inst) {
     song_t *s = &inst->song;
     song_sq_t *q = &s->sq;
+    if (q->st == SONG_SQ_DUE && q->refused) {      /* refused for room, and not retried in: final */
+        const int err = q->refused;
+        q->refused = 0;
+        song_sq_done(s, err);
+        return;
+    }
     if (q->st == SONG_SQ_COUNT && !inst->count_in_ticks && !inst->playing) {   /* (its count-in called off) */
         inst->count_in_song = 0;
         q->st = SONG_SQ_IDLE;
