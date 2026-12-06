@@ -17,6 +17,7 @@ import { songResetHolds, songReturn } from './ui_song_input.mjs';
 import { repaint } from './ui_song_leds.mjs';
 import { SESSION_ROWS, isUnique, regionLabel, sideRow, songReread, trackHas } from './ui_song_model.mjs';
 import { editPending, linkWrite, lockCard, lockOf } from './ui_song_queue.mjs';
+import { songSqWaits } from './ui_song_sq.mjs';
 
 /* ---- the region clip editor ------------------------------------------------
  * Edit region clips (Josh, 2026-12-01): the region menu's first row opens the
@@ -100,6 +101,7 @@ export function clipEdChoose(g) {
 }
 
 function clipEdEnter(w, name, t) {
+    if (songSqWaits('CAN NOT EDIT')) return;
     songResetHolds();
     S.songClipEd = { id: w.id, start: w.start, len: w.len, t, name, sync: EDIT_SYNC_POLLS, was: S.playing, page: false,
                      ok: [t] };          /* tracks whose linked clip was agreed to (the prompt) */

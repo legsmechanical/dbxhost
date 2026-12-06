@@ -20,6 +20,7 @@ import { SESSION_ROWS, SONG_ZOOMS, heldRegion, holdAssigned, isUnique, lastPage,
          songRegionAt, songReread, songStepPos, spanText, srEnd, stepSpan, stepTarget,
          trackHas } from './ui_song_model.mjs';
 import { songPoll } from './ui_song_poll.mjs';
+import { songSqWaits } from './ui_song_sq.mjs';
 import { linkWrite, songDropQueue, songWrite } from './ui_song_queue.mjs';
 
 /* ---- entering and leaving ------------------------------------------------ */
@@ -209,6 +210,7 @@ export function songOnPlay() {
         from = h.pos;
         const lq = S.launchQuant | 0;
         if (S.playing && !S.shiftHeld && lq > 0) {
+            if (songSqWaits('CAN NOT JUMP')) return true;
             host_module_set_param('song_jump', String(from));
             showActionPopup('JUMP TO ' + posText(from), 'AT ' + (JUMP_AT[lq] || 'NEXT BAR'));
             return true;
@@ -217,6 +219,7 @@ export function songOnPlay() {
         if (S.playing && !S.shiftHeld) return false;
         from = m.loopSet && m.loopOn ? m.loopA : 0;
     }
+    if (songSqWaits('CAN NOT PLAY SONG')) return true;
     host_module_set_param('song_play', String(from));
     return true;
 }
@@ -225,6 +228,7 @@ export function songOnPlay() {
  * Returns true when it took the press. */
 export function songBackChord() {
     if (!S.nsHeld || !S.song.run || !S.song.off) return false;
+    if (songSqWaits('CAN NOT GO BACK')) return true;
     host_module_set_param('song_back', '1');
     showActionPopup('BACK TO SONG');
     return true;
@@ -372,7 +376,7 @@ function loopCC(d2) {
         const h = S.songHeld;
         if (S.deleteHeld) {
             S.songLoopHold = { abtn: -1, a: null, fired: false, used: false, swallow: true };
-            if (m.loopSet) {
+            if (m.loopSet && !songSqWaits('CAN NOT CLEAR LOOP')) {
                 songWrite('song_loop_clear', '');
                 m.loopSet = m.loopOn = false; m.loopA = m.loopB = 0;
                 showActionPopup('SONG LOOP', 'CLEARED');
@@ -398,9 +402,11 @@ function loopCC(d2) {
             else if (l.used) { /* a gesture done: nothing more */ }
             else if (nowMs() - l.t0 >= STEP_HOLD_MS) { /* a hold, nothing set: nothing */ }
             else if (m.loopSet) {
-                m.loopOn = !m.loopOn;
-                songWrite('song_loop_on', m.loopOn ? '1' : '0');
-                showActionPopup('SONG LOOP', m.loopOn ? 'ON' : 'OFF');
+                if (!songSqWaits('CAN NOT LOOP')) {
+                    m.loopOn = !m.loopOn;
+                    songWrite('song_loop_on', m.loopOn ? '1' : '0');
+                    showActionPopup('SONG LOOP', m.loopOn ? 'ON' : 'OFF');
+                }
             } else {
                 showActionPopup('NO LOOP', 'HOLD LOOP, TAP 2 STEPS');
             }

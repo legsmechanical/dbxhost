@@ -11,6 +11,7 @@ import { trackClipHasContent } from './ui_scene.mjs';
 import { songBakeStart } from './ui_song_bake.mjs';
 import { openClipEd } from './ui_song_clipedit.mjs';
 import { repaint } from './ui_song_leds.mjs';
+import { songSqWaits } from './ui_song_sq.mjs';
 import { COPY_CONFIRM_MS, SONG_COLORS, SONG_MAX_STEPS, SR_KEEP, SR_UNIQUE, combineSpan, heldRegion,
          holdAssigned, holdRegion, isUnique, mirrorLen, mirrorShift, posText, regionLabel, songLenText,
          songRegionAt, songRegionName, songReread, songStepPos, spanText, srEnd, stepSpan, stepTarget,
@@ -447,6 +448,7 @@ export function takeOut(t) {
  * of it, the span said. */
 export function setLoop(lo, hi) {
     const m = S.song;
+    if (songSqWaits('CAN NOT LOOP')) return;
     songWrite('song_loop', lo + ' ' + hi);
     if (!m.loopOn) songWrite('song_loop_on', '1');
     m.loopSet = m.loopOn = true; m.loopA = lo; m.loopB = hi;
@@ -460,6 +462,7 @@ export function loopOneStep(l) {
 }
 
 export function doClear() {
+    if (songSqWaits('CAN NOT CLEAR SONG')) return;
     /* edits still queued name regions of the song being cleared: they go
      * (one already sent is answered after the clear: the engine's answer
      * counter runs on across it) */

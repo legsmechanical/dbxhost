@@ -31,6 +31,17 @@ export function songSqOn() {
     return sq.sent || sq.st !== SQ_IDLE;
 }
 
+/* While one is on, the engine takes no song write but the recording's own
+ * (seq8_song_verbs.c): an edit, Undo or Redo is answered BUSY, and the rest —
+ * Play, a jump, Back to song, the loop, Clear Song, the clip editor — are
+ * dropped unanswered. The song screen asks here before those: they wait, as
+ * the edits do (TRY AGAIN), and the mirror is left as it is. */
+export function songSqWaits(title) {
+    if (!songSqOn()) return false;
+    showActionPopup(title, 'TRY AGAIN');
+    return true;
+}
+
 /* [Shift]+[Record] in Session View: the prompt, or — one on — its end. */
 export function songSqPress() {
     if (songSqOn()) {

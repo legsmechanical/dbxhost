@@ -2779,7 +2779,7 @@ Play your clips in Session View as you would live, and the song is written as yo
 - Hold [Shift] and press [Record] again, or stop the transport, to end it. With the song loop on, it records one pass and the transport stops at the loop's end. Without a loop it runs until you end it, and the song grows.
 - What you record replaces what was in the song there. A region it records into keeps its parts before and after, as they were.
 - A recorded region that holds a copy (a unique region the song played) is unique: the clips you played into it are copied in too. The copies are made once the transport stops.
-- The screen says RECORDED TO SONG (or, under Layer with no clip played, NOTHING RECORDED). One [Undo] takes back the whole recording. While it records, song edits wait (TRY AGAIN).
+- The screen says RECORDED TO SONG (or, under Layer with no clip played, NOTHING RECORDED). One [Undo] takes back the whole recording. Until it is written in, song edits, the song loop, starting or jumping the song, Clear Song and Edit region clips wait (TRY AGAIN).
 - [Record] alone in Session View still records into a clip, as ever.
 
 **Looping part of the song**
