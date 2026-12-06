@@ -191,6 +191,7 @@ static int song_sq_add_song(seq8_instance_t *inst, int k, uint32_t x, uint32_t y
     g->start = x;
     g->len = y - x;
     g->color = inst->song.sr[k].color;
+    g->keep = (inst->song.sr[k].flags & SONG_SR_KEEP) != 0;
     for (int t = 0; t < SONG_TRACKS; t++) g->e[t] = song_sq_ent_song(inst, k, t, x);
     return SONG_JOB_OK;
 }
@@ -209,13 +210,17 @@ static int song_sq_carries(const seq8_instance_t *inst, const song_sq_seg_t *p, 
         const uint32_t S = s->sr[k].start, E = S + s->sr[k].len;
         if ((x == S || x == E) && (q->mode == SONG_SQ_LAYER || x <= q->a || x >= q->e)) return 0;
     }
+    int has = 0;
     for (int t = 0; t < SONG_TRACKS; t++) {
         const song_sq_ent_t *a = &p->e[t], *b = &c->e[t];
         if (a->kind != b->kind) return 0;
         if (a->kind == SONG_SQE_NONE) continue;
+        has = 1;
         if (a->src != b->src || a->asis != b->asis || a->bk != b->bk || b->off != a->off + p->len) return 0;
     }
-    return 1;
+    /* two empty ones: a recorded gap and a kept region's empty part stay apart
+     * (one with it, the gap would be put as a region, or the part dropped) */
+    return has || p->keep == c->keep;
 }
 
 /* The segments: the log cut at every change and (Layer) every region edge;
@@ -296,7 +301,11 @@ static int song_sq_segments(seq8_instance_t *inst) {
     {
         int u = 0;
         for (int i = 0; i < q->nseg; i++) {
-            if (u && song_sq_carries(inst, &q->seg[u - 1], &q->seg[i])) { q->seg[u - 1].len += q->seg[i].len; continue; }
+            if (u && song_sq_carries(inst, &q->seg[u - 1], &q->seg[i])) {
+                q->seg[u - 1].len += q->seg[i].len;
+                q->seg[u - 1].keep |= q->seg[i].keep;
+                continue;
+            }
             q->seg[u++] = q->seg[i];
         }
         q->nseg = (uint16_t)u;
@@ -304,6 +313,7 @@ static int song_sq_segments(seq8_instance_t *inst) {
     /* a segment with a copy is unique, its links copies too (ruling 7) */
     for (int i = 0; i < q->nseg; i++) {
         song_sq_seg_t *g = &q->seg[i];
+        g->any = g->keep;
         for (int t = 0; t < SONG_TRACKS; t++) {
             g->unique |= g->e[t].kind == SONG_SQE_COPY;
             g->any |= g->e[t].kind != SONG_SQE_NONE;
@@ -337,7 +347,7 @@ static int song_sq_swap(seq8_instance_t *inst) {
         w.start = g->start;
         w.len = g->len;
         w.id = song_sr_take_id(s);
-        w.flags = g->unique ? SONG_SR_UNIQUE : 0;
+        w.flags = (uint8_t)((g->unique ? SONG_SR_UNIQUE : 0) | (g->keep ? SONG_SR_KEEP : 0));
         w.color = g->color;
         song_sr_put(s, &w);
         for (int t = 0; t < SONG_TRACKS; t++) {

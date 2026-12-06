@@ -344,7 +344,9 @@ typedef struct {
 } song_sq_ent_t;
 typedef struct {
     uint32_t      start, len;
-    uint8_t       unique, color, any;      /* any: a track has an entry (else a gap: nothing put) */
+    uint8_t       unique, color, any;      /* any: put (a track has an entry, or keep; else a gap: nothing put) */
+    uint8_t       keep;                    /* the song's own part of a kept region (SONG_SR_KEEP, made with
+                                            * New) the recording touched: put with the flag, even empty */
     song_sq_ent_t e[SONG_TRACKS];
 } song_sq_seg_t;
 typedef struct {

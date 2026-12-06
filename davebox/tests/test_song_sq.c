@@ -42,7 +42,9 @@
  *   O. a song reset (Clear Song, a project load) keeps the outcome counter
  *      running; one with a recording on says MOVED.
  *   P. a recorded link's offset past bar 999 (a transport running over half
- *      an hour) is saved and loads back as it was, not as 0. */
+ *      an hour) is saved and loads back as it was, not as 0.
+ *   Q. Layer over part of an empty region (one made with New): its parts the
+ *      recording leaves stay, empty, as any region's do (they were dropped). */
 #include "song_test_util.h"
 
 typedef struct { int st, mode, err; unsigned a, seq; } sq_rb_t;
@@ -551,6 +553,61 @@ int main(void) {
         h = hx_create(NULL); I = h->inst;
         song_load_blob(I, song_blob);
         HX_ASSERT(song_entry_at(h, 1, 0, &e) >= 0 && e.off == off, "P: the offset did not load back as it was saved");
+    }
+
+    /* ---- Q. Layer over part of an empty region: the rest of it stays ----- */
+    fresh(&h, &I);
+    HX_ASSERT(sv_new(h, 0, 48) == SONG_JOB_OK && song_regions(h, rg) == 1, "Q: rig: an empty region");
+    hx_set_param(h, "launch_quant", "3");
+    song_play_from(h, 0);
+    to_step(h, 2);
+    {
+        const unsigned seq0 = sq_rb(h).seq;
+        hx_set_param(h, "song_sq", "0");
+        to_step(h, 5);
+        launch(h, 1, 0);                                 /* lands at 8 */
+        to_step(h, 24);
+        hx_set_param(h, "song_sq_end", "");
+        stop_and_write(h, seq0);
+        HX_ASSERT(sq_rb(h).err == SONG_JOB_OK, "Q: refused");
+    }
+    {
+        const int n = song_regions(h, rg);
+        HX_ASSERT(n == 3, "Q: the empty region's parts outside the recording were dropped");
+        HX_ASSERT(rg[0].start == 0 && rg[0].len == 8 && rg[0].slot[1] < 0, "Q: the empty part before");
+        HX_ASSERT(rg[1].start == 8 && rg[1].len == 16 && rg[1].slot[1] == 0, "Q: t1's clip");
+        HX_ASSERT(rg[2].start == 24 && rg[2].len == 24 && rg[2].slot[1] < 0, "Q: the empty part after");
+    }
+
+    /* ...and Overwrite: what it writes over in the region is overwritten (its
+     * silence a gap), the rest stays; the gap is not joined to the kept part */
+    fresh(&h, &I);
+    HX_ASSERT(sv_new(h, 0, 48) == SONG_JOB_OK, "Q: rig: an empty region");
+    hx_set_param(h, "launch_quant", "3");
+    song_play_from(h, 0);
+    to_step(h, 2);
+    {
+        const unsigned seq0 = sq_rb(h).seq;
+        hx_set_param(h, "song_sq", "1");
+        to_step(h, 5);
+        launch(h, 1, 0);                                 /* lands at 8 */
+        to_step(h, 10);
+        hx_set_param(h, "t1_stop_at_end", "");           /* stops at 16 */
+        to_step(h, 24);
+        hx_set_param(h, "song_sq_end", "");
+        stop_and_write(h, seq0);
+        HX_ASSERT(sq_rb(h).err == SONG_JOB_OK, "Q: Overwrite: refused");
+    }
+    {
+        const int n = song_regions(h, rg);
+        int got = 0;
+        for (int k = 0; k < n; k++) {
+            if (rg[k].start == 8 && rg[k].len == 8 && rg[k].slot[1] == 0) got |= 1;
+            else if (rg[k].start == 24 && rg[k].len == 24 && rg[k].slot[1] < 0) got |= 2;
+            else if (rg[k].start == 0 && rg[k].len == 2 && rg[k].slot[1] < 0) got |= 4;   /* (before it armed) */
+            else got |= 8;
+        }
+        HX_ASSERT(got == 7, "Q: Overwrite: not t1's clip and the kept part after, the silence a gap");
     }
 
     hx_destroy(h);
