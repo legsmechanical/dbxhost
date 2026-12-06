@@ -8,6 +8,7 @@ import { MoveDown, MoveLeft, MoveRight, MoveUp } from '/data/UserData/schwung/sh
 import { decodeDelta } from '/data/UserData/schwung/shared/input_filter.mjs';
 import { nowMs } from './ui_clock.mjs';
 import { showActionPopup } from './ui_persistence.mjs';
+import { bulkDecode, bulkEncode } from './ui_automation.mjs';
 import { atRestUnderSong } from './ui_input_cc.mjs';
 import { STEP_HOLD_MS } from './ui_tick.mjs';
 import { songClipEdExit } from './ui_song_clipedit.mjs';
@@ -43,7 +44,18 @@ export function songReturn() {
     songResetHolds();
     S.songEditMs = -1e9;
     songReread();                           /* whatever the DSP holds, read it */
-    songPoll((k) => host_module_get_param(k));
+    songPoll(entryRead());
+}
+
+/* Entering reads the song in ONE round trip (the host's bulk read): the keys
+ * songPoll reads, the regions among them (just marked unread). A key a short
+ * answer lacks is read on its own. */
+const ENTRY_KEYS = ['song_pos', 'song_digest', 'song_cs', 'song_sr'];
+function entryRead() {
+    const vals = bulkDecode(host_module_get_params(bulkEncode(ENTRY_KEYS)));
+    const got = new Map();
+    if (vals.length === ENTRY_KEYS.length) ENTRY_KEYS.forEach((k, i) => got.set(k, vals[i]));
+    return (k) => (got.has(k) ? got.get(k) : host_module_get_param(k));
 }
 
 /* Out of the song world. The caller puts the clip world's view back. */

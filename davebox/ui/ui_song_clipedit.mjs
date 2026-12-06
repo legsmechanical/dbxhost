@@ -9,7 +9,7 @@ import { MoveBack } from '/data/UserData/schwung/shared/constants.mjs';
 import { showActionPopup } from './ui_persistence.mjs';
 import { forceRedraw } from './ui_leds.mjs';
 import { drawKitPrompt } from './ui_movy.mjs';
-import { refreshPerClipBankParams } from './ui_dsp_bridge.mjs';
+import { dget, refreshPerClipBankParams } from './ui_dsp_bridge.mjs';
 import { disarmRecord } from './ui_record.mjs';
 import { _switchActiveTrack } from './ui_editops.mjs';
 import { doUnique } from './ui_song_edit.mjs';
@@ -221,7 +221,10 @@ export function clipEdPoll() {
     if (S.playing !== e.was) { e.was = S.playing; if (!S.playing) e.sync = EDIT_SYNC_POLLS; }
     if (S.playing || e.sync <= 0) return;
     e.sync--;
-    const t = e.t, v = host_module_get_param('t' + t + '_active_clip');
+    /* the engine's clip on t, from this poll's snapshot: it rides the same
+     * prefetch as song_ms, whose poll runs this, so it costs no read */
+    const t = e.t, snap = dget('state_snapshot'), f = snap ? String(snap).split(' ') : null;
+    const v = f && f.length >= 53 ? f[9 + t] : null;
     if (v === null || v === undefined || v === '') return;
     const c = parseInt(v, 10) | 0;
     if (c === S.trackActiveClip[t]) return;

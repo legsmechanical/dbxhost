@@ -83,17 +83,36 @@ step('⭐⭐ the region menu opens on Edit region clips; on a linked track it as
     reset();
 });
 
-step('⭐⭐ Edit linked clip: Track View on the clip, the engine told; stopped, the clip read back', () => {
+/* The engine's clip on track t as both of its answers carry it: its own key
+ * and the poll's snapshot (stopped; the region clip editor reads the
+ * snapshot, which rides the poll's one read). */
+let clipReads = 0;                                  /* single reads of a track's active clip */
+{
+    const base = globalThis.host_module_get_param;
+    globalThis.host_module_get_param = (k) => { if (/^t\d_active_clip$/.test(k)) clipReads++; return base(k); };
+}
+const engineClip = (t, c) => {
+    rig.dsp['t' + t + '_active_clip'] = String(c);
+    const v = new Array(65).fill('0');
+    for (let i = 0; i < 8; i++) v[9 + i] = String(i === t ? c : S.trackActiveClip[i] | 0);
+    rig.dsp.state_snapshot = v.join(' ');
+};
+
+step('⭐⭐ Edit linked clip: Track View on the clip, the engine told; stopped, the clip read back off the poll snapshot (no read of its own)', () => {
     rig.dsp.t0_active_clip = '0';
     S.trackActiveClip[0] = 5;
+    engineClip(0, 0);
     menu(1); click(); stepUp(1);
     click();                                        /* Edit linked clip */
     assert(S.songClipEd && !S.songView && !S.sessionView, 'not in the editor');
     const k = keys();
     assert(k.includes('song_aud=0 32') && k.includes('song_edit=0 1') && !k.some((x) => /^song_play/.test(x)), 'keys ' + JSON.stringify(k));
     assert(popup() === 'EDIT S1|T1 LINKED', popup());
+    clipReads = 0;
     tick(8);
     assert(S.trackActiveClip[0] === 0, 'the clip the engine put the track on was not read: ' + S.trackActiveClip[0]);
+    assert(clipReads === 0, clipReads + ' reads of its own (the poll\'s snapshot carries the clip)');
+    delete rig.dsp.state_snapshot;
 });
 
 step('⭐⭐ Play in the editor: the region from its start; a plain Play while it plays is the ordinary Stop', () => {
@@ -114,10 +133,10 @@ step('⭐⭐ Shift + Play or Loop + Play while it plays: the region from its sta
     assert(keys().includes('song_play=0'), 'Shift + Play did not restart the region');
     cc(LOOP_B, 127); tap(PLAY); cc(LOOP_B, 0); tick();
     assert(keys().includes('song_play=0'), 'Loop + Play did not restart the region');
-    rig.dsp.t0_active_clip = '2';                  /* where the engine put the track after the stop */
+    engineClip(0, 2);                               /* where the engine put the track after the stop */
     S.playing = false; tick(8);
     assert(S.trackActiveClip[0] === 2, 'the clip was not read again after the stop: ' + S.trackActiveClip[0]);
-    rig.dsp.t0_active_clip = '0'; S.trackActiveClip[0] = 0;
+    rig.dsp.t0_active_clip = '0'; S.trackActiveClip[0] = 0; delete rig.dsp.state_snapshot;
     take();
 });
 

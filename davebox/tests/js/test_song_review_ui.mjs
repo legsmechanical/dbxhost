@@ -415,12 +415,22 @@ st('⭐⭐ a fired Loop hold whose loop the engine dropped draws NO LOOP, no thr
     reset();
 });
 
+/* The engine's clip on track t as both of its answers carry it: its own key
+ * and the poll's snapshot (stopped; the region clip editor reads the
+ * snapshot, which rides the poll's one read). */
+const engineClip = (t, c) => {
+    rig.dsp['t' + t + '_active_clip'] = String(c);
+    const v = new Array(65).fill('0');
+    for (let i = 0; i < 8; i++) v[9 + i] = String(i === t ? c : S.trackActiveClip[i] | 0);
+    rig.dsp.state_snapshot = v.join(' ');
+};
+
 /* ---- Bake and Resample on a region's copy ------------------------------ */
 
 st('⭐⭐ the region clip editor on a unique region\'s copy: Bake clip... and Resample clip... say they can not', () => {
     reset([[1, 0, 32, 1, 1, [N, N, N, N, N, N, N, N]]]);
     S.song.sr[0].id = 1;
-    rig.dsp.t0_active_clip = '17';
+    engineClip(0, 17);
     menu(0); menuTo('edit'); click(); stepUp(0); tick(12);
     assert(S.songClipEd && S.trackActiveClip[0] === 17, 'setup: the editor on the copy ' + S.trackActiveClip[0]);
     for (const [at, verb] of [[0, 'BAKE'], [1, 'RESAMPLE']]) {
@@ -433,7 +443,7 @@ st('⭐⭐ the region clip editor on a unique region\'s copy: Bake clip... and R
     }
     tap(BACK); tick(4);
     if (!S.songView) chord();
-    delete rig.dsp.t0_active_clip;
+    delete rig.dsp.t0_active_clip; delete rig.dsp.state_snapshot;
     reset();
 });
 
