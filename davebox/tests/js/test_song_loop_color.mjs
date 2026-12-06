@@ -523,6 +523,17 @@ step('⭐⭐ Loop let go while a Shift + step shortcut holds the screen: the Loo
     reset();
 });
 
+step('⭐ Loop on the last step at 8-bar zoom: the loop ends at bar 999, not past it (the engine takes no loop past it)', () => {
+    regions(SONG); rev++; digest(15984); settle();
+    S.songZoom = 128; S.songPage = 7; tick();          /* step 13 = bars 993-1000, the last that starts in the song */
+    take();
+    cc(LOOP, 127); stepDown(12); stepUp(12); cc(LOOP, 0); tick();
+    assert(keys().includes('song_loop=15872 15984'), keys().join(' '));
+    assert(S.song.loopA === 15872 && S.song.loopB === 15984, S.song.loopA + ' ' + S.song.loopB);
+    clearLoop();
+    reset();
+});
+
 finish('test_song_loop_color');
 }
 main();

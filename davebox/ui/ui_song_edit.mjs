@@ -458,6 +458,7 @@ export function takeOut(t) {
 export function setLoop(lo, hi) {
     const m = S.song;
     if (songSqWaits('CAN NOT LOOP')) return;
+    hi = Math.min(hi, SONG_MAX_STEPS);       /* (a zoomed last step runs past bar 999: the engine takes no loop past it) */
     songWrite('song_loop', lo + ' ' + hi);
     if (!m.loopOn) songWrite('song_loop_on', '1');
     m.loopSet = m.loopOn = true; m.loopA = lo; m.loopB = hi;
