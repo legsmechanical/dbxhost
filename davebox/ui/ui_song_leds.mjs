@@ -2,11 +2,11 @@
  * held step, the loop, the playhead, a copy source), the pads under a held
  * step, the side buttons, the Loop button. (ui_song.mjs is the front.) */
 import { S } from './ui_state.mjs';
-import { LED_OFF } from './ui_constants.mjs';
+import { LED_OFF, NUM_TRACKS } from './ui_constants.mjs';
 import { DarkGrey, LightGrey, White } from '/data/UserData/schwung/shared/constants.mjs';
 import { setLED } from '/data/UserData/schwung/shared/input_filter.mjs';
 import { trackClipHasContent } from './ui_scene.mjs';
-import { forceRedraw, invalidateLEDCache } from './ui_leds.mjs';
+import { cachedSetLED, forceRedraw, invalidateLEDCache, trackColor, trackDimColor } from './ui_leds.mjs';
 import { isSongCopy } from './ui_song_edit.mjs';
 import { songAtRest } from './ui_song_input.mjs';
 import { holdRegion, isUnique, songDimColor, songRegionColor, stepRegion, stepSpan,
@@ -89,6 +89,28 @@ export function paintSongSteps() {
  * by ui_leds); otherwise they are the instrument's. */
 export function songGridUp() {
     return !!(S.songView && !S.sessionView && S.songHeld);
+}
+
+/* The pads under a held step in Song mode (songHeldGrid): a unique region's
+ * copies on the top row, the rows below grey; otherwise the Session grid with
+ * the region's clips bright, the other clips dim, an empty slot off. */
+export function paintSongPads() {
+    const g = songHeldGrid();
+    /* what is in the region blinks, its track color and its dim color
+     * (Josh, 2026-12-03), on the copy source's clock */
+    const on = Math.floor(S.clockMs / 220) % 2;
+    for (let row = 0; row < 4; row++) {
+        const sceneIdx = S.sceneRow + row;
+        for (let t = 0; t < 8; t++) {
+            const note = 92 - row * 8 + t;
+            let color;
+            if (t >= NUM_TRACKS) color = LED_OFF;
+            else if (g.uq) color = row > 0 ? DarkGrey : !g.has(t, sceneIdx) ? LED_OFF : on ? trackColor(t) : trackDimColor(t);
+            else if (g.has(t, sceneIdx)) color = on ? trackColor(t) : trackDimColor(t);
+            else color = trackClipHasContent(t, sceneIdx) ? trackDimColor(t) : LED_OFF;
+            cachedSetLED(note, color);
+        }
+    }
 }
 
 /* What the pads show under a held step (Josh, 2026-12-02): in a unique

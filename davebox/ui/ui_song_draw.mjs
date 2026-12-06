@@ -2,6 +2,7 @@
  * the page, a held step's screens (assigning, the region menu, copy in, a
  * take-out asked), the loop hold. (ui_song.mjs is the front.) */
 import { S } from './ui_state.mjs';
+import { hudScreen } from './hud/hud_frame.mjs';
 import { clipLetter } from './ui_constants.mjs';
 import { trackClipHasContent } from './ui_scene.mjs';
 import { HINT_MENU_KEY, MV_FOOTER_Y, drawKitHeader, drawKitHeaderParamPages, drawKitHintRow, drawKitList,
@@ -9,6 +10,7 @@ import { HINT_MENU_KEY, MV_FOOTER_Y, drawKitHeader, drawKitHeaderParamPages, dra
 import { fontPrint4x5, fontWidth4x5 } from './ui_fonts_pp.mjs';
 import { seqFollowOn } from './ui_prefs.mjs';
 import { FOLLOW_GLYPH_W, drawFollowGlyph } from './ui_render.mjs';
+import { drawSongModal, songDlgShown } from './ui_song_dialog.mjs';
 import { copyArmed, copyRegion, menuSel, outArmed, regionRows } from './ui_song_edit.mjs';
 import { loopSpan } from './ui_song_leds.mjs';
 import { SONG_BAR, clipSteps, headerRight, heldRegion, holdAssigned, holdRegion, isUnique, posText,
@@ -209,6 +211,16 @@ function drawRegionMenu(i, sel) {
     drawKitHintRow(MV_FOOTER_Y, edit ? [['JOG', 'COLOR'], ['CLICK', 'DONE']]
         : isUnique(w) ? [[HINT_MENU_KEY, 'COPY IN'], ['PAD', 'TAKE OUT']]
         : [['STEP', 'LENGTH']]);
+}
+
+/* What the song puts over every other screen (true: drawn): its dialog where
+ * it shows, then a held step or Loop's song screen, over a knob's bank card. */
+export function songScreenOver() {
+    if (songDlgShown()) { hudScreen('song.dialog'); drawSongModal(); return true; }
+    if (S.songView && !S.sessionView && (S.songHeld || S.songLoopHold)) {
+        hudScreen('song.held'); drawSongScreen(); return true;
+    }
+    return false;
 }
 
 export function drawSongScreen() {

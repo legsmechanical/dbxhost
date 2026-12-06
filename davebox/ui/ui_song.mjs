@@ -66,19 +66,20 @@
  *   ui_song_session   Session edits of clips the song plays
  * (ui_song_bake and ui_song_frame stand on their own.) */
 export { SONG_BAR, SONG_MAX_BARS, SONG_ZOOMS, parseSongRegions, songStepPos, songRegionAt, songRegionName,
-         songLenText, SONG_LINKED_GREEN, SONG_COLORS, songColorName, songRegionColor, songDimColor,
-         songTitle } from './ui_song_model.mjs';
-export { songUndoRefused, songPrefetchKeys, songPoll, songPollMs, songSnapClips,
-         songPollPos } from './ui_song_poll.mjs';
+         songLenText, SONG_LINKED_GREEN, SONG_COLORS, songColorName, songRegionColor, songDimColor, songTitle,
+         songRecording, songLaneRecording } from './ui_song_model.mjs';
+export { songUndoRefused, songPrefetchKeys, songPoll, songPollMs, songSnapClips, songPollPos,
+         songPollAll } from './ui_song_poll.mjs';
 export { songFullCard, songJobLocked, songJobLock, songFlush, songEditsOut,
          songDropQueue } from './ui_song_queue.mjs';
 export { songEmptyMirror } from './ui_state.mjs';
 export { songEnter, songReturn, songLeave, songCloseOpen, songOnStepPress, songOnStepRelease, songOnPlay,
-         songBackChord, songOnRec, songOnPadPress, songOnPadRelease, songOnCC } from './ui_song_input.mjs';
+         songBackChord, songOnRec, songOnPadPress, songOnPadRelease, songOnCC,
+         songProjectReset } from './ui_song_input.mjs';
 export { songStepColor, songLoopButtonColor, songStepsOwned, paintSongSteps, songGridUp, songHeldGrid,
-         songSideColor } from './ui_song_leds.mjs';
+         songSideColor, paintSongPads } from './ui_song_leds.mjs';
 export { songModalUp, songOwnsClick, drawSongModal, songDlgShown, songAnyViewInput } from './ui_song_dialog.mjs';
-export { SONG_STRIP_Y, SONG_LANE_Y, SONG_LANE_H, drawSongScreen } from './ui_song_draw.mjs';
+export { SONG_STRIP_Y, SONG_LANE_Y, SONG_LANE_H, drawSongScreen, songScreenOver } from './ui_song_draw.mjs';
 export { songRegionMenuRows } from './ui_song_edit.mjs';
 export { songClipEdUp, songCopyRefused, songClipEdLabel, songClipEdTrackMark, songClipEdSidesOff,
          songClipEdExit, songClipEdPlay, songClipEdAssign, songAssignRow } from './ui_song_clipedit.mjs';

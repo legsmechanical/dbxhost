@@ -16,6 +16,7 @@
  */
 
 import { S, noteUndoUnit, stepHoldEstablished, stepRevealAvailable } from './ui_state.mjs';
+import { songLaneRecording } from './ui_song.mjs';
 import { POLL_INTERVAL, SEQ_AUTO_TARGETS, seqAutoAutomatable, BANK_SHORT, BANKS, PAD_MODE_DRUM, midiTargetIsMidi, midiTargetName, midiTargetTo14 } from './ui_constants.mjs';
 /* The move_fx: prefix has exactly one builder, and a source invariant pins
  * that (tests/test_move_fx_prefix_owner.sh). Build it here and the suite fails
@@ -1632,7 +1633,7 @@ export function automationSongLaneEdit(slot, fullKey, wire, prevWire) {
         songLaneRested.add(target);
         queueSet('song_pa_rest', target + ' ' + normValue(slot, comp, key, prevWire));
     }
-    if (S.playing && S.song.run && S.song.rec) {
+    if (S.playing && songLaneRecording()) {
         queueSet('song_pa_rec', target + ' ' + norm, 'song_pa_rec ' + target);
         automationNoteWrite();
     } else if (!S.playing) {

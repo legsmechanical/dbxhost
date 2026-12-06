@@ -2,7 +2,7 @@
  * the steps (a hold, its menu, the loop, copy, delete), the pads and side
  * buttons under a held step, Play, Record, paging and zoom, the buttons.
  * (ui_song.mjs is the front.) */
-import { S } from './ui_state.mjs';
+import { S, songEmptyMirror } from './ui_state.mjs';
 import { MoveLoop, MoveMainButton, MoveMainKnob, MoveNoteSession } from './ui_constants.mjs';
 import { MoveDown, MoveLeft, MoveRight, MoveUp } from '/data/UserData/schwung/shared/constants.mjs';
 import { decodeDelta } from '/data/UserData/schwung/shared/input_filter.mjs';
@@ -19,7 +19,7 @@ import { SESSION_ROWS, SONG_ZOOMS, heldRegion, holdAssigned, isUnique, lastPage,
          songRegionAt, songReread, songStepPos, spanText, srEnd, stepSpan, stepTarget,
          trackHas } from './ui_song_model.mjs';
 import { songPoll } from './ui_song_poll.mjs';
-import { linkWrite, songWrite } from './ui_song_queue.mjs';
+import { linkWrite, songDropQueue, songWrite } from './ui_song_queue.mjs';
 
 /* ---- entering and leaving ------------------------------------------------ */
 
@@ -51,6 +51,19 @@ export function songLeave() {
     S.songView = false;
     songResetHolds();
     songClipEdExit(false);
+}
+
+/* A project opens (restoreUiSidecar): in Session, never in the last one's
+ * song. */
+export function songProjectReset() {
+    if (S.songView || S.songClipEd) songLeave();   /* (the editor too) */
+    /* and the engine's side of it, whatever the UI held (a UI rebuilt over a
+     * live engine): no editor, no editor loop */
+    host_module_set_param('song_edit', '0 0');
+    host_module_set_param('song_aud', '-1');
+    songDropQueue();
+    S.song = songEmptyMirror();
+    S.songPage = 0;
 }
 
 export function songResetHolds() {

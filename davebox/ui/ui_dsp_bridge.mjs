@@ -25,7 +25,7 @@
  * Extracted from ui.js (Phase 6a of the modularity refactor, increment 1).
  */
 
-import { songPoll, songPollPos, songPollMs, songLeave, songEmptyMirror, songFlush, songDropQueue, songJobLocked, songEditsOut, songSnapClips, songPrefetchKeys } from './ui_song.mjs';
+import { songPollAll, songProjectReset, songSnapClips, songPrefetchKeys } from './ui_song.mjs';
 import { auInStale } from './ui_audio_input.mjs';
 import { restoreChordSidecar, resetChordTransient, clearHeldChords } from './ui_chord_pads.mjs';
 import { chordPadsOn, restoreCustomSidecar } from './ui_custom_chords.mjs';
@@ -542,12 +542,7 @@ export function autosaveHoldFollow(playing) {
 
 export function pollDSP() {
     const pget = dget;                          /* this tick's prefetch, else a round-trip */
-    if (tickWants('song_ms')) songPollMs(pget('song_ms'));
-    songFlush();                                /* the queued song links, one a poll */
-    /* (a Merge's or Make unique's answer: the input waits for it; an edit's
-     * from another view, a song Undo there: answered there) */
-    if (S.songView || songJobLocked() || songEditsOut()) songPoll(pget);
-    if (!S.songView && (S.tickCount % POLL_INTERVAL) === 0) songPollPos(pget);
+    songPollAll(pget, tickWants('song_ms'));    /* (ui_song songPollAll) */
     /* bpm mirror — MIDI handlers can't get_param (silently null there), so
      * anything transport-side that needs tempo reads S.bpmMirror instead
      * (audit js-input-3: count-in cadence fell back to 120 BPM). */
@@ -1769,15 +1764,7 @@ export function liveSendNote(t, type, pitch, vel, rawVel, ext) {
 
 export function restoreUiSidecar(applyDefaultsNow) {
     if (!S.currentSetUuid) return;   /* no project: nothing to read, nowhere to look */
-    /* A project opens in Session, never in the last one's song. */
-    if (S.songView || S.songClipEd) songLeave();   /* (the editor too) */
-    /* and the engine's side of it, whatever the UI held (a UI rebuilt over a
-     * live engine): no editor, no editor loop */
-    host_module_set_param('song_edit', '0 0');
-    host_module_set_param('song_aud', '-1');
-    songDropQueue();
-    S.song = songEmptyMirror();
-    S.songPage = 0;
+    songProjectReset();          /* a project opens in Session, never in the last one's song */
     const uiSp = uuidToUiStatePath(S.currentSetUuid);
     let us = null;
     /* ⚠ A sidecar that EXISTS but does not parse is DAMAGED, not new. It used

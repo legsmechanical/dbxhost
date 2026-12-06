@@ -76,7 +76,7 @@ import { pollDSP,
     pendingDrumNoteOffs, _drumRecNoteOns, _drumRecNoteOffs } from './ui_dsp_bridge.mjs';
 import { disarmRecord, _recordingNoteTrack, flushHeldMoveExtNotes, stepRecExit } from './ui_record.mjs';
 import { xposeCancelPreview } from './ui_xpose.mjs';
-import { songLoopButtonColor } from './ui_song.mjs';   /* (cycled: used inside a function body only) */
+import { songLoopButtonColor, songRecording } from './ui_song.mjs';   /* (cycled: used inside a function body only) */
 import { checkBackHold, backTapWouldAct, applyShiftEdge, raiseExitConfirm, syncCoRunShift, goToSessionOverview,
     bankMapEnd, checkShiftStep11Hold, checkJogHold, refuseNotesPastEnd } from './ui_input_cc.mjs';
 import { engineGetSlotParam, engineSetSlotParam, engineSaveState,
@@ -2330,7 +2330,7 @@ export function _tickImpl() {
                  * waits for its loop, solid while it records (as a note take). */
                 if (auRecLedState() === 'wait') setButtonLEDAnim(MoveRec, LED_OFF, Red, LED_BLINK_8TH);
                 else setButtonLED(MoveRec, Red);
-            } else if (S.song.rec) {
+            } else if (songRecording()) {
                 /* Recording mutes and solos into the song. */
                 setButtonLED(MoveRec, Red);
             } else if (S.stepRecActive) {

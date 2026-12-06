@@ -104,6 +104,11 @@ export function lastPage() {
     return Math.max(0, Math.min(Math.floor((SONG_MAX_STEPS - 1) / span), Math.ceil(Math.max(1, S.song.len) / span)));
 }
 
+/* The song is recording (Record into it: mutes, solos, lanes). */
+export function songRecording() { return !!S.song.rec; }
+/* ...and playing: a lane moved now is written into it. */
+export function songLaneRecording() { return !!(S.song.run && S.song.rec); }
+
 /* The Session row a side button (CC 40-43, bottom to top) stands for. */
 export function sideRow(d1) { return S.sceneRow + (3 - (d1 - 40)); }
 

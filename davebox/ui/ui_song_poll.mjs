@@ -4,6 +4,7 @@
  * recorded mutes and a take's answers, and the hidden rows the tracks play.
  * (ui_song.mjs is the front.) */
 import { S, markJsUndo } from './ui_state.mjs';
+import { POLL_INTERVAL } from './ui_constants.mjs';
 import { nowMs } from './ui_clock.mjs';
 import { showActionPopup } from './ui_persistence.mjs';
 import { forceRedraw, invalidateLEDCache } from './ui_leds.mjs';
@@ -15,7 +16,7 @@ import { holdTick, songLive } from './ui_song_input.mjs';
 import { repaint } from './ui_song_leds.mjs';
 import { CLIP_HID0, JOB_COPY_IDLE, JOB_LINKED, JOB_REASONS, JOB_TAKE_END, SESSION_ROWS,
          parseSongRegions } from './ui_song_model.mjs';
-import { lastAnsweredJob, linkSentTick, readJobs, songEdit, songEditsOut,
+import { lastAnsweredJob, linkSentTick, readJobs, songEdit, songEditsOut, songFlush,
          songJobLocked } from './ui_song_queue.mjs';
 
 /* How long after a local edit a digest is not believed: it may have been read
@@ -64,6 +65,19 @@ function parseDigest(d) {
     const h = String(d).slice(0, bar).split(' ').map((x) => parseInt(x, 10));
     if ((h.length !== 9 && h.length !== 10) || h.some((x) => !(x >= 0))) return null;
     return h;
+}
+
+/* The song's part of a poll (pollDSP, before the rest): the move counter when
+ * this tick's prefetch has it (wantMs), the queued song links, one a poll,
+ * then the song read while it shows or an edit waits, else stopped now and
+ * then where it stands. */
+export function songPollAll(get, wantMs) {
+    if (wantMs) songPollMs(get('song_ms'));
+    songFlush();
+    /* (a Merge's or Make unique's answer: the input waits for it; an edit's
+     * from another view, a song Undo there: answered there) */
+    if (S.songView || songJobLocked() || songEditsOut()) songPoll(get);
+    if (!S.songView && (S.tickCount % POLL_INTERVAL) === 0) songPollPos(get);
 }
 
 /* One poll: `get` answers a key. A failed read keeps the mirror and retries. */

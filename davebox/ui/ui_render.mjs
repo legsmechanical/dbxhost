@@ -6,7 +6,7 @@
  * Extracted from ui.js (Phase 5 of the modularity refactor, module 5, final).
  */
 
-import { drawSongScreen, drawSongModal, songDlgShown, songClipEdLabel, songClipEdTrackMark } from './ui_song.mjs';
+import { drawSongScreen, songScreenOver, songClipEdLabel, songClipEdTrackMark } from './ui_song.mjs';
 import { songFrameBegin, songFrameEnd } from './ui_song_frame.mjs';
 import { inputBankCells, drawInputMeter } from './ui_audio_input.mjs';
 import { auRecTag, auRecDrawModal, auRecBarText } from './ui_audio_rec.mjs';
@@ -3133,12 +3133,7 @@ function drawUIBody() {
     }
 
     clear_screen();
-    if (songDlgShown()) { hudScreen('song.dialog'); drawSongModal(); return; }
-    /* A held step or Loop in Song mode: the song's screen, over a knob's
-     * bank card. */
-    if (S.songView && !S.sessionView && (S.songHeld || S.songLoopHold)) {
-        hudScreen('song.held'); drawSongScreen(); return;
-    }
+    if (songScreenOver()) return;      /* the song's dialog, or its held step or Loop's screen */
     if (S.sessionView) {
         /* Touch reveals the mix. A knob touch, a jog touch, or the timeout after
          * a turn opens the 8-track mixer page for the selected mode — the same
