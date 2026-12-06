@@ -326,6 +326,9 @@ static int song_sq_swap(seq8_instance_t *inst) {
         while (++i < q->nseg && q->seg[i].start == x1) x1 += q->seg[i].len;
         song_sr_clear(inst, x0, x1);
     }
+    /* the regions the clears emptied go now, before any is put: the room
+     * check counts them gone, and the table holds no more than SONG_SR_MAX */
+    song_sr_reconcile(inst, 0);
     for (int i = 0; i < q->nseg; i++) {
         const song_sq_seg_t *g = &q->seg[i];
         if (!g->any) continue;

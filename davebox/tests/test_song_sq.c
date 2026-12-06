@@ -33,7 +33,10 @@
  *      refuses it: MOVED, nothing written.
  *   L. an Audio one-shot clip launched while recording (quantized, and at
  *      Now) is written from its top where it landed; a looping clip launched with it, from where the
- *      song position puts it. */
+ *      song position puts it.
+ *   M. Overwrite across a song of 100 regions, a launch every 8 steps: the
+ *      regions it empties go before the new ones are put (no table overflow;
+ *      the shipped build corrupted the loop fields or crashed). */
 #include "song_test_util.h"
 
 typedef struct { int st, mode, err; unsigned a, seq; } sq_rb_t;
@@ -425,6 +428,36 @@ int main(void) {
         HX_ASSERT(song_entry_at(h, 3, at, &e) >= 0 && e.off % 16 == at,
                   now ? "L (Now): the looping clip is not where the song position puts it" : "L: the looping clip is not where the song position puts it");
     }
+
+    /* ---- M. a large song: no region-table overflow ---------------------- */
+    fresh(&h, &I);
+    song_note(h, 6, 0, 0, 50);
+    song_note(h, 6, 1, 0, 51);
+    song_note(h, 4, 0, 0, 52);
+    for (int k = 0; k < 100; k++)
+        HX_ASSERT(sv_link_len(h, (uint32_t)k * 4, 1 + (k & 3), 0, 4) == 0, "M: rig: a region refused");
+    HX_ASSERT(song_regions(h, rg) == 100, "M: rig: 100 regions");
+    hx_set_param(h, "launch_quant", "3");
+    {
+        const unsigned seq0 = sq_rb(h).seq;
+        hx_set_param(h, "song_sq", "1");
+        int g = 0;
+        while (I->count_in_ticks && g++ < 100000) hx_render(h, 1);
+        HX_ASSERT(sq_rb(h).st == SONG_SQ_REC, "M: not recording after the count-in");
+        const uint32_t g0 = I->global_tick, end = g0 + 398;
+        uint32_t next = g0 + 1;
+        int c = 0;
+        g = 0;
+        while (I->playing && I->global_tick < end && g++ < 4000000) {
+            if (I->global_tick >= next) { launch(h, 6, c); c ^= 1; next += 8; }
+            hx_render(h, 1);
+        }
+        hx_set_param(h, "song_sq_end", "");
+        stop_and_write(h, seq0);
+        HX_ASSERT(sq_rb(h).err == SONG_JOB_OK, "M: the recording was refused");
+    }
+    HX_ASSERT(I->song.sr_n <= SONG_SR_MAX && song_regions(h, rg) == 51, "M: not 51 regions (one a launch, and the first)");
+    HX_ASSERT(!I->song.loop_set && I->song.loop_a == 0 && I->song.loop_b == 0, "M: the loop fields were written over");
 
     hx_destroy(h);
     printf("PASS: song_sq (recording Session into the song)\n");
