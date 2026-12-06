@@ -87,6 +87,8 @@ the section into a versioned heading at release time.
   clips?" as the Move does, and a Move instrument another track already plays is refused.
 
 ### Fixed
+- **A clip waiting to launch when Launch is turned to Now** starts at the next step like any
+  other launch: at the song position, cutting the old clip's notes and sending its program change.
 - **A flattened or baked drum lane's echoes sound as they did live**: they no longer cut the hit
   still ringing on the lane, an echo ends no earlier than the hit that made it, and echoes still
   due at the copy's end ring on into what follows. A baked melodic copy's last arpeggio notes past

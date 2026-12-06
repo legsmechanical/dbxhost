@@ -638,37 +638,10 @@ static int sp_globals_transport(sp_ctx_t *cx) {
         return 1;
     }
     if (!strcmp(key, "launch_quant")) {
-        uint8_t old_q = inst->launch_quant;
-        uint8_t new_q = (uint8_t)clamp_i(my_atoi(val), 0, 5);
-        inst->launch_quant = new_q;
-        /* Switching to Now while transport running: fire all queued clips immediately */
-        if (new_q == 0 && old_q != 0 && inst->playing) {
-            int t;
-            for (t = 0; t < NUM_TRACKS; t++) {
-                seq8_track_t *tr2 = &inst->tracks[t];
-                if (tr2->queued_clip >= 0) {
-                    clip_t  *_qcl   = &tr2->clips[tr2->queued_clip];
-                    uint16_t newlen = _qcl->length;
-                    uint16_t _qls   = _qcl->loop_start;
-                    tr2->current_step     = tr2->clip_playing
-                                           ? (uint16_t)(_qls + tr2->current_step % newlen)
-                                           : (uint16_t)(_qls + inst->global_tick % newlen);
-                    /* Turning quant to Now FLUSHES queued launches, so this is
-                     * a clip switch like any other and owes the same release. */
-                    pa_switch_request(inst, t, (int)tr2->active_clip, (int)tr2->queued_clip);
-                    tr2->active_clip      = (uint8_t)tr2->queued_clip;
-                    pfx_sync_from_clip(tr2);
-                    if (tr2->pad_mode == PAD_MODE_DRUM && tr2->drum_clips[tr2->active_clip]) {
-                        int _dl;
-                        for (_dl = 0; _dl < DRUM_LANES; _dl++)
-                            drum_lane_anchor_dc(inst, tr2, tr2->drum_clips[tr2->active_clip], _dl);
-                    }
-                    tr2->clip_playing     = 1;
-                    tr2->queued_clip      = -1;
-                    tr2->pending_page_stop = 0;
-                }
-            }
-        }
+        inst->launch_quant = (uint8_t)clamp_i(my_atoi(val), 0, 5);
+        /* A clip already queued launches at the next boundary of the new
+         * setting, through the one launch body (Now's boundary is a step).
+         * Launch is set-and-forget, so nothing is flushed here. */
         rui_touch(inst);   /* rui_glob launch_quant */
         inst->state_dirty = 1;
         return 1;

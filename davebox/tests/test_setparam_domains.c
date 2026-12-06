@@ -139,8 +139,8 @@
  * record_count_in / record_count_in_cancel (1-bar count-in schedule/clear),
  * active_track (runtime field, NOT serialized), clock_follow_on (flag +
  * follow-bookkeeping reset + same-value no-op early return) / clock_send_on,
- * and launch_quant (clamp + "lq" token + switch-to-Now-while-playing fires
- * queued clips). transport play/stop is already the white-box pin at the top
+ * and launch_quant (clamp + "lq" token; switching to Now while playing leaves
+ * queued clips queued for the next boundary). transport play/stop is already the white-box pin at the top
  * of main(); it is not duplicated. OUT OF SCOPE: the clock-follow branches of
  * every transport op (follow_request_start/stop instead of ext_transport_*)
  * and the mid-transport flush inside clock_follow_on are RT/host-sync paths —
@@ -2419,9 +2419,9 @@ int main(void) {
         }
 
         /* launch_quant: clamped to [0,5]. Switching to Now (0) WHILE PLAYING
-         * fires every track's queued clip immediately (active_clip<-queued_clip,
-         * queued_clip=-1, clip_playing=1). Pin clamp first (stopped, no fire),
-         * then the switch-to-Now fan-out. */
+         * touches no queued clip: it launches at the next boundary through
+         * the launch body (test_launch_quant_to_now). Pin clamp first, then
+         * that the switch leaves the queue alone. */
         {
             inst->playing = 0;
             hx_set_param(h, "launch_quant", "3");
@@ -2435,12 +2435,9 @@ int main(void) {
             inst->tracks[2].clip_playing = 0;
             hx_set_param(h, "launch_quant", "0");
             HX_ASSERT(inst->launch_quant == 0, "launch_quant: switched to Now");
-            HX_ASSERT(inst->tracks[2].active_clip == 4,
-                      "launch_quant Now: queued clip promoted to active");
-            HX_ASSERT(inst->tracks[2].queued_clip == -1,
-                      "launch_quant Now: queued_clip cleared after fire");
-            HX_ASSERT(inst->tracks[2].clip_playing == 1,
-                      "launch_quant Now: fired clip is now playing");
+            HX_ASSERT(inst->tracks[2].active_clip != 4 && inst->tracks[2].queued_clip == 4 &&
+                      inst->tracks[2].clip_playing == 0,
+                      "launch_quant Now: the queued clip was switched on the spot, not left for the boundary");
         }
     }
 
@@ -2682,6 +2679,6 @@ int main(void) {
            "(play_focus arm+play-fallthrough, restart playhead reset, "
            "record_count_in schedule/cancel, active_track clamp, clock_follow_on "
            "both polarities + same-value no-op, clock_send_on, launch_quant clamp "
-           "+ switch-to-Now queued-clip fire)\n");
+           "+ switch-to-Now leaves the queue)\n");
     return 0;
 }
