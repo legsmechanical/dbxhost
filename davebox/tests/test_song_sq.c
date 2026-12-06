@@ -27,7 +27,10 @@
  *   I. Layer with every track on the song: the song runs on past its end
  *      while recording; with no clip played nothing is written (EMPTY).
  *   J. Layer, a stopped clip beside another track's clip: the stopped track
- *      is the song's from that step (no step of silence written). */
+ *      is the song's from that step (no step of silence written).
+ *   K. while its copies build it is still on (a song edit answers BUSY), and
+ *      the song changing under it meanwhile (a Session cut moving a link)
+ *      refuses it: MOVED, nothing written. */
 #include "song_test_util.h"
 
 typedef struct { int st, mode, err; unsigned a, seq; } sq_rb_t;
@@ -353,6 +356,39 @@ int main(void) {
         HX_ASSERT(rg[0].start == 16 && rg[0].len == 8 && rg[0].slot[2] == 1 && rg[0].slot[3] == 0,
                   "J: from 16, t2 is not the song's part beside t3's clip (a step of silence?)");
         HX_ASSERT(song_entry_at(h, 2, 16, &e) >= 0 && e.off == 16, "J: t2's song part does not carry on");
+    }
+
+    fresh(&h, &I);
+
+    /* ---- K. building: still on; the song changing refuses it ----------- */
+    HX_ASSERT(sv_link_len(h, 0, 1, 1, 16) == 0 && sv_unique(h, 0) == 0 && sv_link_len(h, 32, 3, 1, 16) == 0, "K: rig");
+    HX_ASSERT(song_regions(h, rg) == 2 && rg[1].slot[3] == 1, "K: rig regions");
+    hx_set_param(h, "launch_quant", "3");
+    song_play_from(h, 0);
+    to_step(h, 2);
+    {
+        const unsigned seq0 = sq_rb(h).seq;
+        hx_set_param(h, "song_sq", "0");
+        to_step(h, 3);
+        launch(h, 2, 1);                                 /* lands at 4 */
+        to_step(h, 12);
+        hx_set_param(h, "song_sq_end", "");
+        hx_set_param(h, "transport", "stop");
+        int g = 0;
+        while (!song_jobs_busy(I) && g++ < 2000) hx_render(h, 1);
+        HX_ASSERT(song_jobs_busy(I) && sq_rb(h).seq == seq0, "K: rig: its copies are not building");
+        HX_ASSERT(sq_rb(h).st == SONG_SQ_DUE, "K: it went idle while its copies build");
+        {
+            const unsigned j0 = song_dg(h).jseq;
+            hx_set_param(h, "song_split", "36");         /* (raw: sv_split would run the jobs out first) */
+            HX_ASSERT(song_dg(h).jseq != j0 && song_dg(h).err == SONG_JOB_BUSY, "K: a song edit while its copies build did not answer BUSY");
+        }
+        hx_set_param(h, "clip_cut", "3 1 3 5");          /* the song's t3 link moves with the clip */
+        song_jobs_wait(h);
+        for (int i = 0; i < 200 && sq_rb(h).seq == seq0; i++) hx_render(h, 1);
+        HX_ASSERT(sq_rb(h).seq != seq0 && sq_rb(h).err == SONG_JOB_MOVED, "K: not refused MOVED");
+        HX_ASSERT(song_regions(h, rg) == 2 && rg[0].start == 0 && rg[0].len == 16 && rg[1].slot[3] == 5,
+                  "K: something was written (or the cut's link did not move)");
     }
 
     hx_destroy(h);

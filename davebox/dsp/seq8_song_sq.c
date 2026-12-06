@@ -39,8 +39,10 @@ static void song_sq_log_reset(song_sq_t *q) {
     q->lch = 0xFF;                           /* (the first step logs every track) */
     memset(q->cur, 0, sizeof q->cur);
 }
-/* The outcome of a recording is in: SONG_JOB_OK, or why it was not written. */
+/* The outcome of a recording is in: SONG_JOB_OK, or why it was not written.
+ * Until then it is on (song edits BUSY), its copies' build included. */
 static void song_sq_done(song_t *s, int err) {
+    s->sq.st = SONG_SQ_IDLE;
     s->sq.err = (uint8_t)err;
     s->sq.seq++;
 }
@@ -360,7 +362,6 @@ static int song_sq_swap(seq8_instance_t *inst) {
 static int song_sq_apply(seq8_instance_t *inst) {
     song_t *s = &inst->song;
     song_sq_t *q = &s->sq;
-    q->st = SONG_SQ_IDLE;
     if (q->e <= q->a || !q->n) { song_sq_done(s, SONG_JOB_OK); return SONG_JOB_OK; }
     if (s->uq.op) { song_sq_done(s, SONG_JOB_QUEUE); return SONG_JOB_QUEUE; }
     int err = song_sq_segments(inst);
@@ -474,7 +475,7 @@ static void song_sq_due(seq8_instance_t *inst) {
         song_sq_done(s, SONG_JOB_OK);
         return;
     }
-    if (q->st != SONG_SQ_DUE || s->ud_pend || !song_ud_idle(inst)) return;
+    if (q->st != SONG_SQ_DUE || s->uq.op || s->ud_pend || !song_ud_idle(inst)) return;   /* (its copies building: once) */
     if (inst->playing && song_sq_copies(inst)) return;
     song_set_param(inst, "song_sq_apply", "");
 }

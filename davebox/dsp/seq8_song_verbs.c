@@ -529,7 +529,7 @@ static int songv_sq_end(seq8_instance_t *inst, const char *key, const char *val)
 }
 /* The log written in: the job step sends it once nothing is building. */
 static int songv_sq_apply(seq8_instance_t *inst, const char *key, const char *val) {
-    if (inst->song.sq.st != SONG_SQ_DUE) return SONG_ANS_NONE;
+    if (inst->song.sq.st != SONG_SQ_DUE || inst->song.uq.op) return SONG_ANS_NONE;   /* (once: not while its copies build) */
     return song_sq_apply(inst);
 }
 static int songv_none(seq8_instance_t *inst, const char *key, const char *val) {
