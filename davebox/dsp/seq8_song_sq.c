@@ -336,7 +336,7 @@ static int song_sq_swap(seq8_instance_t *inst) {
         memset(&w, 0, sizeof w);
         w.start = g->start;
         w.len = g->len;
-        w.id = song_sr_new_id(s);
+        w.id = song_sr_take_id(s);
         w.flags = g->unique ? SONG_SR_UNIQUE : 0;
         w.color = g->color;
         song_sr_put(s, &w);

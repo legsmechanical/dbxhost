@@ -231,7 +231,7 @@ static int songv_new(seq8_instance_t *inst, const char *key, const char *val) {
         memset(&w, 0, sizeof w);
         w.start = (uint32_t)a[0];
         w.len = (uint32_t)a[1] < room ? (uint32_t)a[1] : room;
-        w.id = song_sr_new_id(s);
+        w.id = song_sr_take_id(s);
         w.flags = SONG_SR_UNIQUE | SONG_SR_KEEP;
         song_sr_put(s, &w);
     }

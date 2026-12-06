@@ -463,7 +463,7 @@ static int song_comb_apply(seq8_instance_t *inst) {
     song_sr_t w;
     memset(&w, 0, sizeof w);
     w.start = a; w.len = b - a;
-    w.id = song_sr_new_id(s);
+    w.id = song_sr_take_id(s);
     w.flags = SONG_SR_UNIQUE;
     w.color = q->ccolor;
     song_sr_put(s, &w);

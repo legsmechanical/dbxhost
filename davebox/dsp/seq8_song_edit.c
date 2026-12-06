@@ -68,7 +68,7 @@ static uint32_t song_pos_after(uint32_t x, uint32_t at, int64_t by) {
     return (uint32_t)((int64_t)x + by);
 }
 
-static uint8_t song_sr_new_id(const song_t *s);
+static uint8_t song_sr_take_id(song_t *s);
 static int song_sr_after(const song_t *s, uint32_t pos);
 
 /* The song-wide regions after bars were inserted (by > 0) or removed (by < 0,
@@ -106,7 +106,7 @@ static void song_sr_shift(song_t *s, uint32_t at, int64_t by) {
         song_sr_set(s, k, &w);
     }
     if (!have || s->sr_n >= SONG_SR_MAX) return; /* (refused before: song_shift_err) */
-    add.id = song_sr_new_id(s);
+    add.id = song_sr_take_id(s);
     song_sr_put(s, &add);
     song_sr_rejoin(s, old, add.start, add.id);
 }
@@ -180,7 +180,7 @@ static void song_sr_clear(seq8_instance_t *inst, uint32_t a, uint32_t b) {
     }
     for (int t = 0; t < SONG_TRACKS; t++) (void)song_clear_range_track(inst, t, a, b);
     if (!have) return;
-    add.id = song_sr_new_id(s);
+    add.id = song_sr_take_id(s);
     song_sr_put(s, &add);
     song_sr_rejoin(s, old, b, add.id);
 }
@@ -252,7 +252,7 @@ static void song_paste_place(seq8_instance_t *inst, const song_sr_t *w, const so
     {
         song_sr_t nw = *w;
         nw.start = at;
-        nw.id = song_sr_new_id(s);
+        nw.id = song_sr_take_id(s);
         song_sr_put(s, &nw);
         for (int t = 0; t < SONG_TRACKS; t++) {
             if (!((w->tracks >> t) & 1u)) continue;
@@ -402,7 +402,7 @@ static int song_link_apply(seq8_instance_t *inst, uint32_t start, uint8_t mask, 
         memset(&w, 0, sizeof w);
         w.start = start;
         w.len = 0;
-        w.id = song_sr_new_id(s);
+        w.id = song_sr_take_id(s);
         fresh = 1;
         nk = song_sr_after(s, start);
     }

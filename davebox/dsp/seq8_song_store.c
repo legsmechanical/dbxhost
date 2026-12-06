@@ -356,6 +356,7 @@ static void song_parts_sync(seq8_instance_t *inst) {
 /* ---- song-wide regions: keeping the table and the per-track store true -- */
 
 static uint8_t song_sr_new_id(const song_t *s);
+static uint8_t song_sr_take_id(song_t *s);
 
 /* THE region split, for a song-wide region: w's part from b to its end, a
  * copy of w (id, flags, color and all: a new region's caller gives it its own
@@ -461,7 +462,7 @@ static void song_sr_cut_kept(song_t *s, uint32_t a, uint32_t b) {
             if (s->sr_n >= SONG_SR_MAX) { w.len = a - w.start; song_sr_set(s, k, &w); continue; }   /* (no room: the first part) */
             song_sr_t add = song_sr_split(&w, a, b);
             song_sr_set(s, k, &w);
-            add.id = song_sr_new_id(s);
+            add.id = song_sr_take_id(s);
             song_sr_put(s, &add);
             continue;
         }
@@ -743,6 +744,14 @@ static uint8_t song_sr_new_id(const song_t *s) {
     for (int k = 0; k < s->sr_n; k++) used[s->sr[k].id] = 1;
     for (int id = 1; id < 256; id++) if (!used[id]) return (uint8_t)id;
     return 0;                                       /* (SONG_SR_MAX < 255: never) */
+}
+/* A new region's id, taken: every region a Session cut's links were moved in
+ * (lmv_ids, for that cut's clip Undo) is a region that is in the table, so an
+ * id handed out again now is another region's, not the one moved. */
+static uint8_t song_sr_take_id(song_t *s) {
+    const uint8_t id = song_sr_new_id(s);
+    for (int t = 0; t < SONG_TRACKS; t++) s->lmv_ids[t][id >> 3] &= (uint8_t)~(1u << (id & 7));
+    return id;
 }
 
 /* Would track t hold one more region over [a, b), after what is inside goes

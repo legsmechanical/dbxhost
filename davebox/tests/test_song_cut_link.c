@@ -4,8 +4,9 @@
  * every track of row_cut): each region that linked the clip now links where
  * it went, so the song plays what it played. Links already on the
  * destination stay. Undo puts back only the links the cut moved, Redo moves
- * them again; any later undo step lets the record go. A cut to another track
- * leaves the links (the UI asks first). */
+ * them again; any later undo step lets the record go, and so does a moved
+ * region's id handed out again. A cut to another track leaves the links (the
+ * UI asks first). */
 #include "song_test_util.h"
 
 static void link1(hx_t *h, int start, int t, int c) {
@@ -93,6 +94,31 @@ int main(void) {
     HX_ASSERT(lnk_at(h, 3, 48) == 9, "row_cut: track 3's link did not follow");
     hx_set_param(h, "undo_restore", "1");
     HX_ASSERT(lnk_at(h, 3, 48) == 4, "row_cut's Undo");
+
+    /* ---- a region gone and its id handed to a new one: the cut's Undo
+     * leaves the new one (the user's own link, never moved by the cut). The
+     * UI sends this Undo only when the song edits between were not undoable
+     * (made while a copy was building): an undoable one takes the button. */
+    song_note(h, 4, 0, 0, 72);
+    song_note(h, 4, 3, 0, 74);
+    link1(h, 64, 4, 0);
+    link1(h, 80, 4, 0);
+    hx_set_param(h, "clip_cut", "4 0 4 5");
+    HX_ASSERT(lnk_at(h, 4, 64) == 5 && lnk_at(h, 4, 80) == 5, "setup: track 4's links followed the cut");
+    {
+        static song_rb_region_t l[SONG_RB_MAX];
+        int id0 = -1, n = song_regions(h, l);
+        for (int k = 0; k < n; k++) if (l[k].start == 64) id0 = l[k].id;
+        HX_ASSERT(sv_clr(h, 64, 80) == SONG_JOB_OK && lnk_at(h, 4, 64) < 0, "setup: the region at 64 cleared");
+        link1(h, 64, 4, 5);                               /* the user's own link to clip 5 there */
+        int id1 = -2;
+        n = song_regions(h, l);
+        for (int k = 0; k < n; k++) if (l[k].start == 64) id1 = l[k].id;
+        HX_ASSERT(id1 == id0 && lnk_at(h, 4, 64) == 5, "setup: the new region did not take the cleared one's id");
+    }
+    hx_set_param(h, "undo_restore", "1");
+    HX_ASSERT(lnk_at(h, 4, 80) == 0, "control: the cut's Undo left the link it moved");
+    HX_ASSERT(lnk_at(h, 4, 64) == 5, "the cut's Undo moved a link it never moved (a region id handed out again)");
 
     hx_destroy(h);
     printf("PASS: a Session cut takes the song's links with it\n");

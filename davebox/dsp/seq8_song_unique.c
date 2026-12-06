@@ -368,7 +368,7 @@ static void song_uq_shape(seq8_instance_t *inst, uint8_t *old, uint8_t *yid) {
     const song_sr_t X = s->sr[k];
     const uint32_t S = X.start, E = X.start + X.len;
     song_sr_t y = song_sr_from(&X, q->xb);
-    y.id = song_sr_new_id(s);
+    y.id = song_sr_take_id(s);
     y.tracks = 0;
     memset(y.lnk, 0, sizeof y.lnk);
     *yid = y.id;
@@ -493,7 +493,7 @@ static int song_uq_apply(seq8_instance_t *inst) {
         song_sr_t first = s->sr[k];
         song_sr_t nw = song_sr_split(&first, q->at, q->at);
         song_sr_set(s, k, &first);
-        nw.id = song_sr_new_id(s);
+        nw.id = song_sr_take_id(s);
         nw.flags = (uint8_t)(SONG_SR_UNIQUE | (s->sr[k].flags & (SONG_SR_BAKED | SONG_SR_KEEP)));
         for (int t = 0; t < SONG_TRACKS; t++) {
             if (!((q->want >> t) & 1u)) continue;
@@ -675,7 +675,7 @@ static int song_link_split(seq8_instance_t *inst, int k, uint32_t cut) {
     song_sr_t first = s->sr[k];
     song_sr_t add = song_sr_split(&first, cut, cut);
     song_sr_set(s, k, &first);
-    add.id = song_sr_new_id(s);
+    add.id = song_sr_take_id(s);
     /* playing past the cut: a track on this region's link plays on into the
      * second half (the same slot, its phase where it is) — no relaunch */
     uint8_t on = 0;
