@@ -51,7 +51,7 @@
  *
  * Imports from the input and render families are cycled: referenced inside
  * function bodies only. */
-import { S, markJsUndo } from './ui_state.mjs';
+import { S, markJsUndo, songEmptyMirror } from './ui_state.mjs';
 import { LED_OFF, MoveLoop, MoveMainButton, MoveMainKnob, MoveNoteSession, clipLetter } from './ui_constants.mjs';
 import { White, LightGrey, DarkGrey, MoveLeft, MoveRight, MoveUp, MoveDown, MoveBack, MoveShift, MoveDelete, MoveCopy, MoveMute }
     from '/data/UserData/schwung/shared/constants.mjs';
@@ -125,12 +125,7 @@ export function songFullCard() {
 
 /* ---- the mirror ---------------------------------------------------------- */
 
-export function songEmptyMirror() {
-    return { rev: -1, len: 0, loopSet: false, loopOn: false, loopA: 0, loopB: 0,
-             jobs: 0, jerr: 0, jseq: -1, run: false, pos: 0, off: 0,
-             msCount: 0, msFull: false, rec: false, msRev: -1, recSeq: -1,
-             sr: [], cs: null, udSeq: -1, udJob: false };
-}
+export { songEmptyMirror };          /* (ui_state's: the one definition) */
 
 /* song_sr: "n|id:start:len:flags:tracks:s0.s1.….s7:color;…" -> [{ id, start,
  * len, flags, tracks, slot[8], color }] or null. slot: the linked Session
@@ -153,6 +148,25 @@ export function parseSongRegions(txt) {
     return out.length === n ? out : null;
 }
 
+/* The song's keys in the poll's one bulk read (ui_dsp_bridge tickPrefetch):
+ * the digest wherever songPoll reads it — the song screen, and any view
+ * while an edit is out or a lock holds (it read on its own there, a
+ * round-trip every poll for as long as that lasted) — and the content
+ * lengths on the song screen. */
+let digestForScreen = false;       /* this tick's prefetch carried the digest for the song screen */
+export function songPrefetchKeys(keys) {
+    digestForScreen = S.songView;
+    if (S.songView || songJobLocked() || songEditsOut()) keys.push('song_digest');
+    if (S.songView) keys.push('song_cs');
+}
+/* The digest for this poll. Off the song screen an edit sent in this same
+ * tick (songFlush, before the poll) is read for at once, as it always was:
+ * the prefetch was taken before it went. */
+function readDigest(get) {
+    if (!digestForScreen && linkSentTick === S.tickCount) return host_module_get_param('song_digest');
+    return get('song_digest');
+}
+
 /* One poll: `get` answers a key. A failed read keeps the mirror and retries. */
 export function songPoll(get) {
     /* (also once it closed mid-edit, and for an edit sent from elsewhere —
@@ -160,7 +174,7 @@ export function songPoll(get) {
     if (!songLive()) { if (S.songClipEd || songJobLocked() || songEditsOut()) songPollJobs(get); return; }
     holdTick();
     readPosition(get);
-    const d = get('song_digest');
+    const d = readDigest(get);
     if (!d) return;
     const bar = String(d).indexOf('|');
     if (bar < 0) return;
@@ -188,7 +202,7 @@ export function songPoll(get) {
  * for its answer as the song screen's do; nothing else of the song is read
  * there. */
 function songPollJobs(get) {
-    const d = get('song_digest');
+    const d = readDigest(get);
     if (!d) return;
     const bar = String(d).indexOf('|');
     if (bar < 0) return;
@@ -272,9 +286,11 @@ function noAnswer(f) {
  * lane). 8 tracks x 16 slots. */
 function readContent(txt) {
     if (!txt) return;
+    const m = S.song;
+    if (txt === m.csTxt) return;           /* (the text last taken: nothing to parse) */
     const v = String(txt).trim().split(' ').map((x) => parseInt(x, 10));
     if (v.length !== 8 * SESSION_ROWS || v.some((x) => !(x >= 0))) return;
-    const m = S.song;
+    m.csTxt = txt;
     if (m.cs && m.cs.every((x, i) => x === v[i])) return;
     m.cs = v;
     S.screenDirty = true;

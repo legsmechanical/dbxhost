@@ -25,7 +25,7 @@
  * Extracted from ui.js (Phase 6a of the modularity refactor, increment 1).
  */
 
-import { songPoll, songPollPos, songPollMs, songLeave, songEmptyMirror, songFlush, songDropQueue, songJobLocked, songEditsOut, songSnapClips } from './ui_song.mjs';
+import { songPoll, songPollPos, songPollMs, songLeave, songEmptyMirror, songFlush, songDropQueue, songJobLocked, songEditsOut, songSnapClips, songPrefetchKeys } from './ui_song.mjs';
 import { auInStale } from './ui_audio_input.mjs';
 import { restoreChordSidecar, resetChordTransient, clearHeldChords } from './ui_chord_pads.mjs';
 import { chordPadsOn, restoreCustomSidecar } from './ui_custom_chords.mjs';
@@ -444,7 +444,7 @@ export function tickPrefetch() {
     if (drain) keys.push('pa_pending', 'pa_store_full', 'pa_ring_dropped', 'pa_owner_conflict');
     if ((S.tickCount % POLL_INTERVAL) === 0) {
         for (const k of POLL_KEYS) keys.push(k);
-        if (S.songView) keys.push('song_digest', 'song_cs');
+        songPrefetchKeys(keys);
         keys.push('song_pos');
         /* The automation warnings (ui_tick, this same poll) ride it too. */
         if (!drain && automationWantsFlags()) for (const k of AUTOMATION_FLAG_KEYS) keys.push(k);

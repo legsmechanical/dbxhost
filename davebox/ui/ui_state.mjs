@@ -265,6 +265,16 @@ export const PERF_FACTORY_PRESETS = [
     { name: 'Lift',     mods: (1<<2)|(1<<10)|(1<<15) },   /* Sc↑ + Cresc + RmpG */
 ];
 
+/* The song's mirror of the engine's store (ui_song.mjs: song_digest, song_sr,
+ * song_cs, song_pos, song_ms), empty: at start, and after a project load or
+ * Clear Song. */
+export function songEmptyMirror() {
+    return { rev: -1, len: 0, loopSet: false, loopOn: false, loopA: 0, loopB: 0,
+             jobs: 0, jerr: 0, jseq: -1, run: false, pos: 0, off: 0,
+             msCount: 0, msFull: false, rec: false, msRev: -1, recSeq: -1,
+             sr: [], cs: null, csTxt: '', udSeq: -1, udJob: false };
+}
+
 export const S = {
     /* The global groove (the engine's; these mirror it). Kind: 0 Off,
      * 1 Swing 1/16, 2 Swing 1/8, 3 a table. Name: a table's. */
@@ -580,17 +590,14 @@ export const S = {
     songView: false,
     clipWorldSession: true,/* the clip world's view to go back to */
     nsLeftSong: false,     /* this Note/Session press left the song world (the back-to-song chord returns) */
-    song: { rev: -1, len: 0, loopSet: false, loopOn: false, loopA: 0, loopB: 0,
-            jobs: 0, jerr: 0, jseq: -1, run: false, pos: 0, off: 0,
-            msCount: 0, msFull: false, rec: false, msRev: -1, recSeq: -1,
-            sr: [] },
+    song: songEmptyMirror(),
     songPage: 0,           /* the step page: 16 steps of songZoom song steps */
     songZoom: 16,          /* song steps (1/16) per step: 4, 8, 16, 32, 64, 128 */
     songHeld: null,        /* { btn, pos, t0, rs, used, linked, isNew, assigned[8], menu } while a step is down */
     songMenu: false,
     songBake: null,         /* a Merge's Audio regions being rendered to one file each (ui_song_bake) */
-    songClipEd: null,      /* the region clip editor, open: { id, start, len, t, name, sync, was, page } (ui_song.mjs) */
-    songDlg: null,         /* a region edit's dialog: { kind: 'insert' | 'gap', ... } */
+    songClipEd: null,      /* the region clip editor, open: { id, start, len, t, name, sync, was, page, ok } (ui_song.mjs) */
+    songDlg: null,         /* a song dialog: { kind: 'insert' | 'gap' | 'paste' | 'editlink' | 'assign', ... } */
     songConfirm: null,     /* { kind, sel, title, lines } */
     songPadsDown: new Set(),
     songStepsDown: new Set(),   /* the steps whose press the song took: only their releases are its */
