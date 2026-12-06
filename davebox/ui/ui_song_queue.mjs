@@ -9,8 +9,10 @@ import { nowMs } from './ui_clock.mjs';
 import { showActionPopup, showActionPopupFor } from './ui_persistence.mjs';
 import { songBakeCard, songBakeDrop } from './ui_song_bake.mjs';
 import { reasonLines, songReread } from './ui_song_model.mjs';
+import { songSqOn, songSqReason } from './ui_song_sq.mjs';
 
 const JOB_UFULL = 10;                    /* the engine's SONG_JOB_UFULL: 62 unique regions */
+const JOB_BUSY = 19;                     /* SONG_JOB_BUSY: a recording into the song is on (or, for Undo, an edit still builds) */
 
 const SONG_FULL_MS = 2500;
 
@@ -42,6 +44,9 @@ export function readJobs(jobs, err, seq) {
          * screen showed the write as done). An answer with no flight waiting
          * (one already given up on) says nothing: its title is not known. */
         if (f && err === JOB_UFULL) songFullCard();
+        /* BUSY while a recording into the song is on: that is why, and it
+         * says so (a bare TRY AGAIN says neither why nor until when) */
+        else if (f && err === JOB_BUSY && songSqOn()) showActionPopup(f.edit || 'CAN NOT ASSIGN', songSqReason());
         else if (f) showActionPopup(f.edit || 'CAN NOT ASSIGN', ...reasonLines(err));
         m.rev = -1;
         if (f) flightTakenBack(f, err);

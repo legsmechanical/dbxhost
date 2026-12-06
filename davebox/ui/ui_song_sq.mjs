@@ -34,12 +34,20 @@ export function songSqOn() {
 /* While one is on, the engine takes no song write but the recording's own
  * (seq8_song_verbs.c): an edit, Undo or Redo is answered BUSY, and the rest —
  * Play, a jump, Back to song, the loop, Clear Song, the clip editor — are
- * dropped unanswered. The song screen asks here before those: they wait, as
- * the edits do (TRY AGAIN), and the mirror is left as it is. */
+ * dropped unanswered. The song screen asks here before those, and the mirror
+ * is left as it is. Either way the screen says why (songSqReason), never a
+ * bare TRY AGAIN: what the user is waiting for, and so what ends it. */
 export function songSqWaits(title) {
     if (!songSqOn()) return false;
-    showActionPopup(title, 'TRY AGAIN');
+    showActionPopup(title, songSqReason());
     return true;
+}
+
+/* Why a song write waits now: the recording is on (ending it, or a stop,
+ * ends the wait), or it has ended and its copies wait for the transport to
+ * stop before it is written in. */
+export function songSqReason() {
+    return sq.st === SQ_DUE && !sq.sent ? 'UNTIL STOPPED' : 'RECORDING TO SONG';
 }
 
 /* [Shift]+[Record] in Session View: the prompt, or — one on — its end. */
