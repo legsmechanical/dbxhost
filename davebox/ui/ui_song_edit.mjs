@@ -333,7 +333,14 @@ function startPaste(src, at) {
 
 /* mode 0 Overwrite, 1 Extend. The song is read again once the engine has it. */
 export function doPaste(g, mode) {
-    songEdit('CAN NOT PASTE', 'song_paste', g.src + ' ' + g.at + ' ' + mode + ' ' + (g.cut ? 1 : 0));
+    /* a refusal takes back what the paste did to the source (below), while
+     * Copy is still held and nothing has moved it since */
+    const was = S.copySrc ? Object.assign({}, S.copySrc) : null;
+    let now = null, nowStart = -1;
+    songEdit('CAN NOT PASTE', 'song_paste', g.src + ' ' + g.at + ' ' + mode + ' ' + (g.cut ? 1 : 0), (err) => {
+        if (err === undefined || !S.copyHeld) return;
+        if (now ? S.copySrc === now && now.start === nowStart : S.copySrc === null) { S.copySrc = was; repaint(); }
+    });
     songReread();
     showActionPopup('PASTED', g.name);
     /* Copy still held: a cut's paste is the source now (as a cut step's is);
@@ -347,6 +354,8 @@ export function doPaste(g, mode) {
         else if (mode === 1 && g.src >= g.at) c.start = g.src + g.len;
         else if (mode === 1 ? g.at < srcEnd : (g.at < srcEnd && g.at + g.len > g.src)) S.copySrc = null;
     }
+    now = S.copySrc;
+    nowStart = now ? now.start : -1;
     repaint();
 }
 
