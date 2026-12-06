@@ -30,7 +30,10 @@
  *      is the song's from that step (no step of silence written).
  *   K. while its copies build it is still on (a song edit answers BUSY), and
  *      the song changing under it meanwhile (a Session cut moving a link)
- *      refuses it: MOVED, nothing written. */
+ *      refuses it: MOVED, nothing written.
+ *   L. an Audio one-shot clip launched while recording is written from its
+ *      top where it landed; a looping clip launched with it, from where the
+ *      song position puts it. */
 #include "song_test_util.h"
 
 typedef struct { int st, mode, err; unsigned a, seq; } sq_rb_t;
@@ -390,6 +393,35 @@ int main(void) {
         HX_ASSERT(song_regions(h, rg) == 2 && rg[0].start == 0 && rg[0].len == 16 && rg[1].slot[3] == 5,
                   "K: something was written (or the cut's link did not move)");
     }
+
+    fresh(&h, &I);
+
+    /* ---- L. an Audio one-shot: from its top ----------------------------- */
+    hx_set_param(h, "t4_convert_to_audio", "");
+    hx_set_param(h, "t4_au_set_shot", "0 1");
+    HX_ASSERT(I->tracks[4].pad_mode == PAD_MODE_AUDIO && au_shot(I, 4, 0), "L: rig: t4 clip 0 is not an Audio one-shot");
+    hx_set_param(h, "launch_quant", "3");                /* 1/4: a looping clip lands in step with the song */
+    launch(h, 1, 0);
+    hx_set_param(h, "transport", "play");
+    to_step(h, 5);
+    {
+        const unsigned seq0 = sq_rb(h).seq;
+        hx_set_param(h, "song_sq", "1");
+        to_step(h, 17);
+        HX_ASSERT(sq_rb(h).st == SONG_SQ_REC && sq_rb(h).a == 0, "L: not recording from the song's start at the bar");
+        to_step(h, 21);
+        launch(h, 4, 0);                                 /* both land at step 24 = song step 8 */
+        launch(h, 3, 0);
+        to_step(h, 28);
+        HX_ASSERT(I->tracks[4].clip_playing && I->tracks[3].clip_playing, "L: the launches did not land");
+        hx_set_param(h, "song_sq_end", "");
+        stop_and_write(h, seq0);
+        HX_ASSERT(sq_rb(h).err == SONG_JOB_OK, "L: the recording was refused");
+    }
+    HX_ASSERT(song_region_at(h, 8, &rg[0]) >= 0 && rg[0].start == 8 && rg[0].slot[4] == 0 && rg[0].slot[3] == 0,
+              "L: no region from 8 with t3's and t4's clips");
+    HX_ASSERT(song_entry_at(h, 4, 8, &e) >= 0 && e.off == 0, "L: the one-shot is not written from its top");
+    HX_ASSERT(song_entry_at(h, 3, 8, &e) >= 0 && e.off % 16 == 8, "L: the looping clip is not where the song position puts it");
 
     hx_destroy(h);
     printf("PASS: song_sq (recording Session into the song)\n");
