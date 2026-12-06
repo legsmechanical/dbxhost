@@ -17,6 +17,11 @@
 #define SONG_ROWS           64     /* hidden rows: regions per track */
 #define SONG_MAX_BARS       999
 #define SONG_MAX_STEPS      (SONG_MAX_BARS * 16u)
+/* An entry's offset into its content is not a song position: a recorded
+ * Session clip's runs on with the transport (steps since it started), so it
+ * is bounded only by what playback's tick arithmetic holds (x 24 in 32 bits:
+ * about 97 days at 120 BPM). A loader's sanity bound, not a song limit. */
+#define SONG_OFF_MAX        (1u << 26)
 #define SONG_MS_MAX         512    /* recorded mute / solo events */
 #define SONG_PA_LANES       16     /* song lanes: automation of targets no track owns */
 #define SONG_PA_POINTS      512    /* points per song lane */

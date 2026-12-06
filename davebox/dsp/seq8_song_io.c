@@ -240,7 +240,7 @@ static void song_parse(seq8_instance_t *inst, const char *buf) {
                 song_rg_t r;
                 const int t = v[0];
                 memset(&r, 0, sizeof r);
-                r.off = (uint32_t)v[3] < SONG_MAX_STEPS ? (uint32_t)v[3] : 0;
+                r.off = (uint32_t)v[3] < SONG_OFF_MAX ? (uint32_t)v[3] : 0;
                 /* (v[4], the retired loop field: ignored — every entry loops) */
                 r.lnk = (uint8_t)(linked ? v[6] : 0);
                 r.row = linked ? SONG_RG_NONE : (uint8_t)v[5];

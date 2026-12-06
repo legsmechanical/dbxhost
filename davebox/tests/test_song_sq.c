@@ -40,7 +40,9 @@
  *   N. refused for room while an Undo step keeps a row: the step goes and the
  *      recording is written in on the retry (not refused, the step lost too).
  *   O. a song reset (Clear Song, a project load) keeps the outcome counter
- *      running; one with a recording on says MOVED. */
+ *      running; one with a recording on says MOVED.
+ *   P. a recorded link's offset past bar 999 (a transport running over half
+ *      an hour) is saved and loads back as it was, not as 0. */
 #include "song_test_util.h"
 
 typedef struct { int st, mode, err; unsigned a, seq; } sq_rb_t;
@@ -523,6 +525,32 @@ int main(void) {
         HX_ASSERT(!I->count_in_ticks && !I->count_in_song, "O: the recording's count-in outlived the reset");
         for (int i = 0; i < 2000; i++) hx_render(h, 1);
         for (int t = 0; t < NUM_TRACKS; t++) HX_ASSERT(!I->tracks[t].recording, "O: a track armed at a dead count-in's end");
+    }
+
+    /* ---- P. a large recorded offset survives a save and load ------------- */
+    fresh(&h, &I);
+    hx_set_param(h, "t1_c0_loop_set", "64");             /* a 4-bar clip */
+    hx_set_param(h, "launch_quant", "5");
+    launch(h, 1, 0);
+    hx_set_param(h, "transport", "play");
+    to_step(h, 3);
+    I->global_tick += 16000;                             /* (stands in for 33 minutes played: whole loops of the clip) */
+    {
+        const uint32_t g = I->global_tick;
+        const unsigned seq0 = sq_rb(h).seq;
+        hx_set_param(h, "song_sq", "1");
+        to_step(h, g - 3 + 16 + 24);
+        hx_set_param(h, "song_sq_end", "");
+        stop_and_write(h, seq0);
+        HX_ASSERT(sq_rb(h).err == SONG_JOB_OK, "P: refused");
+        HX_ASSERT(song_entry_at(h, 1, 0, &e) >= 0 && e.off >= SONG_MAX_STEPS && e.off % 64 == 16,
+                  "P: rig: t1's offset is not past bar 999, a bar into its clip");
+        const uint32_t off = e.off;
+        song_save_blob(I, song_blob);
+        hx_destroy(h);                                   /* (the harness has one handle: a new instance replaces it) */
+        h = hx_create(NULL); I = h->inst;
+        song_load_blob(I, song_blob);
+        HX_ASSERT(song_entry_at(h, 1, 0, &e) >= 0 && e.off == off, "P: the offset did not load back as it was saved");
     }
 
     hx_destroy(h);
