@@ -126,6 +126,18 @@ static void song_ud_drop(seq8_instance_t *inst) {
     inst->song.ud[SONG_UD_REDO].ok = 0;
     song_ud_keep(inst);
 }
+/* A clip undo step opened (song_undo_opened): the Undo button is a clip's
+ * now. The digest says so (ud_owner), so a UI that reads the song's step
+ * late does not take the button back for it; the song's step goes with its
+ * rows, as when the UI gives the button to something else (song_undo_drop),
+ * and one an edit is still making is not taken when it answers. */
+static void song_undo_lost(seq8_instance_t *inst) {
+    song_t *s = &inst->song;
+    s->ud_owner = SONG_UD_OWNER_CLIP;
+    if (!(s->ud[SONG_UD_UNDO].ok || s->ud[SONG_UD_REDO].ok || s->ud_pend)) return;
+    s->ud_pend = 0;
+    song_ud_drop(inst);
+}
 /* An undo step's life: song_ud_begin before the edit (song_set_param, the
  * only place that begins one); song_ud_commit once it has answered — at once
  * for an edit answered at once, or when its job ends (song_job_end's caller,
@@ -165,6 +177,7 @@ static void song_ud_commit(seq8_instance_t *inst) {
         s->ud[SONG_UD_UNDO].ok = 1;
         s->ud[SONG_UD_REDO].ok = 0;
         s->ud_seq++;
+        s->ud_owner = SONG_UD_OWNER_SONG;
     }
     song_ud_keep(inst);
     /* the rows it keeps must not take the song past SONG_UQ_MAX: the two

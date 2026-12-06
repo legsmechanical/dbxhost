@@ -56,14 +56,14 @@ function readDigest(get) {
     return get('song_digest');
 }
 
-/* song_digest "rev len loopSet loopOn loopA loopB jobs jerr jseq [udSeq]|":
+/* song_digest "rev len loopSet loopOn loopA loopB jobs jerr jseq [udSeq [udOwner]]|":
  * its fields, or null (not read, or not one). */
 function parseDigest(d) {
     if (!d) return null;
     const bar = String(d).indexOf('|');
     if (bar < 0) return null;
     const h = String(d).slice(0, bar).split(' ').map((x) => parseInt(x, 10));
-    if ((h.length !== 9 && h.length !== 10) || h.some((x) => !(x >= 0))) return null;
+    if (h.length < 9 || h.length > 11 || h.some((x) => !(x >= 0))) return null;
     return h;
 }
 
@@ -91,7 +91,7 @@ export function songPoll(get) {
     if (!h) return;
     const m = S.song;
     readJobs(h[6], h[7], h[8]);            /* (first: a step the cue now names is the edit just answered) */
-    readUndo(h[9]);
+    readUndo(h[9], h[10]);
     readContent(get('song_cs'));
     if (nowMs() - S.songEditMs < SONG_ECHO_MS) return;
     if (h[0] === m.rev) return;
@@ -113,20 +113,25 @@ function songPollJobs(get) {
     const h = parseDigest(readDigest(get));
     if (!h) return;
     readJobs(h[6], h[7], h[8]);
-    readUndo(h[9]);
+    readUndo(h[9], h[10]);
 }
 
 /* UNDO: the engine keeps one step of the song's edits (the regions as they
- * were) and moves the digest's last field each time an edit becomes that
- * step. Then the song is what the Undo button undoes — a JS unit, so the
- * clip undo is not sent — until any later undoable edit, song or clip, takes
- * the button. Undo and Redo go out as edits do, in their turn. */
-function readUndo(seq) {
+ * were) and moves the digest's udSeq each time an edit becomes that step.
+ * Then the song is what the Undo button undoes — a JS unit, so the clip undo
+ * is not sent — until any later undoable edit, song or clip, takes the
+ * button. Undo and Redo go out as edits do, in their turn. The engine says
+ * whose its step is (udOwner, SONG_UD_OWNER_*): a clip step opened after the
+ * song's took the button, so a song step read only after that — the digest
+ * is read every few ticks — is not put back on it. */
+const UD_OWNER_SONG = 2;
+function readUndo(seq, owner) {
     if (seq === undefined) return;
     const m = S.song;
     if (!(m.udSeq >= 0)) { m.udSeq = seq; return; }      /* (a first read: a baseline) */
     if (seq === m.udSeq) return;
     m.udSeq = seq;
+    if (owner !== undefined && owner !== UD_OWNER_SONG) return;
     /* the engine makes the step as an edit answers (its copies built), and
      * edits go one at a time: the step is the last answered edit's. Undo
      * and Redo of it do not move the cue, so it stays that kind. */

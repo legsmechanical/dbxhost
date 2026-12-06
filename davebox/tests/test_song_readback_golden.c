@@ -35,10 +35,10 @@ static void dump(hx_t *h, const char *what) {
     rd(h, "song_digest", b, sizeof b);
     {
         unsigned rev, len, a, z, jseq, udseq;
-        int ls, lo, jobs, jerr;
-        if (sscanf(b, "%u %u %d %d %u %u %d %d %u %u", &rev, &len, &ls, &lo, &a, &z, &jobs, &jerr, &jseq, &udseq) == 10) {
-            snprintf(line, sizeof line, "rev+%u len %u loop %d %d %u %u jobs %d err %d jseq+%u udseq+%u",
-                     rev - g_rev, len, ls, lo, a, z, jobs, jerr, jseq - g_jseq, udseq - g_udseq);
+        int ls, lo, jobs, jerr, owner;
+        if (sscanf(b, "%u %u %d %d %u %u %d %d %u %u %d", &rev, &len, &ls, &lo, &a, &z, &jobs, &jerr, &jseq, &udseq, &owner) == 11) {
+            snprintf(line, sizeof line, "rev+%u len %u loop %d %d %u %u jobs %d err %d jseq+%u udseq+%u owner %d",
+                     rev - g_rev, len, ls, lo, a, z, jobs, jerr, jseq - g_jseq, udseq - g_udseq, owner);
             g_rev = rev; g_jseq = jseq; g_udseq = udseq;
             out("digest %s%s\n", line, "");
         } else out("digest ?%s%s\n", b, "");

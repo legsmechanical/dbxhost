@@ -3,7 +3,9 @@
  * becomes its undo step; from then the song owns the button: Undo sends
  * song_undo (never the clip undo_restore), Shift + Undo song_redo, each in
  * its turn behind an unanswered edit. A refusal says why. A later clip edit
- * takes the button back; Clear Song leaves nothing to undo. */
+ * takes the button back; Clear Song leaves nothing to undo. The engine says
+ * whose step it is: a song step read only after a later clip edit (the
+ * digest read late) does not take the button back from it. */
 import { rig, bootSong, step, assert, finish, SHIFT, JOG, JOG_TURN } from './_song_rig.mjs';
 
 const UNDO = 56;
@@ -16,7 +18,8 @@ const st = await import('../../ui/ui_state.mjs');
 let rev = 1, seq = 1, ud = 0;
 const digest = (o) => {
     o = o || {};
-    rig.dsp.song_digest = [rev, 96, 0, 0, 0, 0, 0, o.err || 0, seq, ud].join(' ') + '|';
+    /* o.owner: the engine's word on whose step it is (the digest's last field) */
+    rig.dsp.song_digest = [rev, 96, 0, 0, 0, 0, 0, o.err || 0, seq, ud].concat(o.owner === undefined ? [] : [o.owner]).join(' ') + '|';
 };
 rig.dsp.song_sr = '0|';
 const all = () => rig.writes.map(([k]) => k);
@@ -101,6 +104,24 @@ step('Clear Song: the song step leaves the button', () => {
     rig.writes.length = 0;
     press(false);
     assert(!all().includes('song_undo'), JSON.stringify(all()));
+});
+
+step('control: a song step the engine says is the song\'s takes the button (the owner field read)', () => {
+    rig.writes.length = 0;
+    st.noteUndoUnit();
+    ud++; digest({ owner: 2 }); tick(4);
+    assert(S.undoJs && S.undoJs.kind === 'song', 'the song\'s own step did not take the button');
+    digest(); tick(2);
+});
+
+step('a song step read late, after a clip edit the engine saw open later: the button stays the clip\'s', () => {
+    st.noteUndoUnit();                              /* the clip edit, heard at once */
+    ud++; digest({ owner: 1 }); tick(4);            /* the song step it came after, read now */
+    assert(!S.undoJs, 'the late song step took the button: ' + JSON.stringify(S.undoJs && S.undoJs.kind));
+    rig.writes.length = 0;
+    press(false);
+    assert(all().includes('undo_restore') && !all().includes('song_undo'), JSON.stringify(all()));
+    digest(); tick(2);
 });
 
 finish('song_undo');

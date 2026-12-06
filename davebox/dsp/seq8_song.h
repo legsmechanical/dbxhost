@@ -306,6 +306,7 @@ typedef struct {
  * one it replaced for Redo. Rows a kept table names are not freed while it is
  * kept (song_t.ukeep), so a deleted unique region comes back with its notes. */
 enum { SONG_UD_UNDO = 0, SONG_UD_REDO, SONG_UD_STAGE };
+enum { SONG_UD_OWNER_NONE = 0, SONG_UD_OWNER_CLIP, SONG_UD_OWNER_SONG };
 typedef struct {
     song_rg_t rg[SONG_TRACKS][SONG_ROWS];
     uint8_t   rg_n[SONG_TRACKS];
@@ -457,6 +458,9 @@ typedef struct {
     uint32_t       ud_jseq;                       /* job_seq when it was begun */
     uint32_t       ud_seq;                        /* bumped when an edit becomes the undo step: the UI's
                                                    * cue to put the song on the Undo button */
+    uint8_t        ud_owner;                      /* whose step the Undo button's engine step is: the song's
+                                                   * (its step taken) or a clip's (a clip step opened
+                                                   * since) — SONG_UD_OWNER_*, the digest's last field */
     uint64_t       ukeep[SONG_TRACKS];            /* rows the kept tables name (bit row): in use, not freed */
     uint32_t       hgen, hval;                    /* the table's undo hash (hval) as it was at gen hgen */
     uint8_t        hok;                           /*   (song_ud_hash_now: hashed again only once gen moves) */

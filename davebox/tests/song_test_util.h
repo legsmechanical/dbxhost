@@ -142,7 +142,7 @@ static void song_jobs_wait(hx_t *h) {
 /* song_digest: what an edit's answer is read from */
 typedef struct {
     unsigned rev, len, loop_a, loop_b, jseq, udseq;
-    int loop_set, loop_on, jobs, err;
+    int loop_set, loop_on, jobs, err, owner;   /* owner: SONG_UD_OWNER_* */
 } song_dg_t;
 static song_dg_t song_dg(hx_t *h) {
     char b[256];
@@ -150,8 +150,8 @@ static song_dg_t song_dg(hx_t *h) {
     memset(&d, 0, sizeof d);
     b[0] = 0;
     hx_get_param(h, "song_digest", b, sizeof b);
-    HX_ASSERT(sscanf(b, "%u %u %d %d %u %u %d %d %u %u", &d.rev, &d.len, &d.loop_set, &d.loop_on, &d.loop_a,
-                     &d.loop_b, &d.jobs, &d.err, &d.jseq, &d.udseq) == 10, "song_digest did not parse");
+    HX_ASSERT(sscanf(b, "%u %u %d %d %u %u %d %d %u %u %d", &d.rev, &d.len, &d.loop_set, &d.loop_on, &d.loop_a,
+                     &d.loop_b, &d.jobs, &d.err, &d.jseq, &d.udseq, &d.owner) == 11, "song_digest did not parse");
     return d;
 }
 

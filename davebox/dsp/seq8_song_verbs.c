@@ -643,12 +643,12 @@ static int song_get_param(const seq8_instance_t *inst, const char *key, char *ou
         return snprintf(out, (size_t)out_len, "%d", src);
     }
     if (!strcmp(key, "song_digest")) {
-        /* "rev length loopset loopon a b jobs jerr jseq udseq|" — read every few
-         * ticks in Song mode, so nothing here walks the clips */
-        int n = snprintf(out, (size_t)out_len, "%u %u %d %d %u %u %d %d %u %u|", (unsigned)s->rev,
+        /* "rev length loopset loopon a b jobs jerr jseq udseq udowner|" — read
+         * every few ticks in Song mode, so nothing here walks the clips */
+        int n = snprintf(out, (size_t)out_len, "%u %u %d %d %u %u %d %d %u %u %d|", (unsigned)s->rev,
                          (unsigned)song_length(s), s->loop_set, s->loop_on, (unsigned)s->loop_a,
                          (unsigned)s->loop_b, (int)(uint8_t)(s->job_head - s->job_tail), s->job_err,
-                         (unsigned)s->job_seq, (unsigned)s->ud_seq);
+                         (unsigned)s->job_seq, (unsigned)s->ud_seq, (int)s->ud_owner);
         return n < out_len ? n : out_len - 1;
     }
     if (!strcmp(key, "song_comps")) {
