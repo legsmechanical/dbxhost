@@ -1,7 +1,8 @@
-/* ui_song_dialog.mjs — the song's dialogs: a region edit's (insert,
- * delete gap, paste, linked clip, the editor's switch), the song menu and its
- * confirms — what they draw and the controls they take. (ui_song.mjs is the
- * front.) */
+/* ui_song_dialog.mjs — the song's one dialog, S.songDlg: the song menu and
+ * its confirms, and a region edit's (insert, delete gap, paste, linked clip,
+ * the editor's switch) — what it draws and the controls it takes. It shows in
+ * the song, over the region clip editor, and, marked `anyView`, in any view
+ * (songDlgShown). (ui_song.mjs is the front.) */
 import { S } from './ui_state.mjs';
 import { MoveLoop, MoveMainButton, MoveMainKnob, MoveNoteSession } from './ui_constants.mjs';
 import { MoveBack, MoveCopy, MoveDelete, MoveMute,
@@ -20,7 +21,26 @@ import { editPending } from './ui_song_queue.mjs';
 /* ---- the screens ---------------------------------------------------------- */
 
 export function songModalUp() {
-    return !!(S.songMenu || S.songConfirm || S.songDlg);
+    return !!S.songDlg;
+}
+
+/* The dialog is on the screen: in the song, over the region clip editor, or
+ * — one marked `anyView` — wherever the user is. */
+export function songDlgShown() {
+    const g = S.songDlg;
+    return !!g && (S.songView || S.songClipEd || !!g.anyView);
+}
+
+/* An `anyView` dialog outside the song takes the controls a song dialog
+ * takes (dlgCC); a pad or step pressed under it is swallowed, and every
+ * release goes on (nothing is left held). True: taken. */
+export function songAnyViewInput(status, d1, d2) {
+    const g = S.songDlg;
+    if (!g || !g.anyView || S.songView || S.songClipEd) return false;
+    const k = status & 0xF0;
+    if (k === 0xB0) return dlgCC(d1, d2);
+    const padOrStep = (d1 >= 68 && d1 <= 99) || (d1 >= 16 && d1 <= 31);
+    return padOrStep && ((k === 0x90 && d2 > 0) || k === 0xA0);
 }
 
 /* A jog click the song world takes (the bank map must not arm on it): a
@@ -39,19 +59,18 @@ function songMenuRows() {
 }
 
 export function drawSongModal() {
-    if (S.songDlg) { drawEditDialog(S.songDlg); return; }
-    if (S.songConfirm) {
-        const c = S.songConfirm;
-        drawSongConfirm(c.title, c.lines, c.sel);
+    const g = S.songDlg;
+    if (g.kind === 'confirm') { drawSongConfirm(g.title, g.lines, g.sel); return; }
+    clear_screen();
+    if (g.kind === 'menu') {
+        drawKitHeader(songTitle('SONG MENU'));
+        drawKitList(songMenuRows(), g.sel, {});
         return;
     }
-    clear_screen();
-    drawKitHeader(songTitle('SONG MENU'));
-    drawKitList(songMenuRows(), S.songMenu.sel, {});
+    drawEditDialog(g);
 }
 
 function drawEditDialog(g) {
-    clear_screen();
     if (g.kind === 'assign') { drawAssignDialog(g); return; }
     if (g.kind === 'insert') {
         drawKitPrompt('INSERT AT ' + posText(g.at), [songLenText(g.n), 'JOG: ' + ZOOM_UNITS[g.z] + ' STEPS'],
@@ -83,6 +102,8 @@ export function dlgCC(d1, d2) {
     if (S.songClipEd && d1 === MoveLoop && d2 === 0) return false;
     if (dialogLoop(d1, d2)) return true;
     const g = S.songDlg;
+    if (g.kind === 'menu') return menuCC(g, d1, d2);
+    if (g.kind === 'confirm') return confirmCC(g, d1, d2);
     if (g.kind === 'assign') return assignCC(g, d1, d2);
     if (d1 === MoveBack) {
         if (d2 === 0) { S.songDlg = null; repaint(); if (g.inEd) clipEdLinkAnswer(g, false); }
@@ -133,12 +154,10 @@ function dialogLoop(d1, d2) {
     return true;
 }
 
-export function menuCC(d1, d2) {
-    if (passesDialog(d1)) return false;
-    if (dialogLoop(d1, d2)) return true;
-    const m = S.songMenu;
+/* The song menu: the jog stops at either end. */
+function menuCC(m, d1, d2) {
     if (d1 === MoveBack) {
-        if (d2 === 0) { S.songMenu = false; S.screenDirty = true; }
+        if (d2 === 0) { S.songDlg = null; S.screenDirty = true; }
         return true;
     }
     if (d1 === MoveMainKnob) {
@@ -150,32 +169,30 @@ export function menuCC(d1, d2) {
         const row = MENU_MAIN[m.sel];
         /* the shared Seq Follow switch, as [<] / [>] + [Play] toggles it */
         if (row === 'follow') { setSeqFollowOn(!seqFollowOn()); S.followPaused = false; S.screenDirty = true; return true; }
-        S.songMenu = false;
+        S.songDlg = null;
         if (row === 'flatten') {
             if (flattenRefused()) { S.screenDirty = true; return true; }
-            S.songConfirm = { kind: 'flatten', sel: 1, title: 'FLATTEN SONG',
-                              lines: ['Join every region into one.', 'Scenes and clips stay.'] };
+            S.songDlg = { kind: 'confirm', what: 'flatten', sel: 1, title: 'FLATTEN SONG',
+                          lines: ['Join every region into one.', 'Scenes and clips stay.'] };
         } else
-            S.songConfirm = { kind: 'clear', sel: 1, title: 'CLEAR SONG',
-                              lines: ['Remove every region.', 'Scenes and clips stay.'] };
+            S.songDlg = { kind: 'confirm', what: 'clear', sel: 1, title: 'CLEAR SONG',
+                          lines: ['Remove every region.', 'Scenes and clips stay.'] };
         S.screenDirty = true;
     }
     return true;
 }
 
-export function confirmCC(d1, d2) {
-    if (passesDialog(d1)) return false;
-    if (dialogLoop(d1, d2)) return true;
-    const c = S.songConfirm;
+/* Yes / No: any turn of the jog flips it. */
+function confirmCC(c, d1, d2) {
     if (d1 === MoveMainKnob) {
         if (decodeDelta(d2) !== 0) { c.sel = c.sel === 0 ? 1 : 0; S.screenDirty = true; }
         return true;
     }
-    if (d1 === MoveBack) { if (d2 === 0) { S.songConfirm = null; S.screenDirty = true; } return true; }
+    if (d1 === MoveBack) { if (d2 === 0) { S.songDlg = null; S.screenDirty = true; } return true; }
     if (d1 === MoveMainButton && d2 === 127) {
-        S.songConfirm = null;
-        if (c.sel === 0 && c.kind === 'clear') doClear();
-        if (c.sel === 0 && c.kind === 'flatten') flattenSong();
+        S.songDlg = null;
+        if (c.sel === 0 && c.what === 'clear') doClear();
+        if (c.sel === 0 && c.what === 'flatten') flattenSong();
         repaint();
     }
     return true;

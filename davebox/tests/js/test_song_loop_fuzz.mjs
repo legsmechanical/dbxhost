@@ -82,7 +82,7 @@ step('⭐⭐ ' + RUNS + ' random Loop / Shift / Delete / step / page sequences l
             why.push('mirror loop ' + [m.loopSet, m.loopOn, m.loopA, m.loopB] + ', engine ' + [eng.set, eng.on, eng.a, eng.b]);
         if (why.length) bad.push('run ' + run + ': ' + why.join('; ') + '\n        ' + seq.join(' '));
         /* the rig back for the next run (what the run left is already counted) */
-        S.songLoopHold = null; S.songHeld = null; S.songStepsDown.clear(); S.songDlg = null; S.songConfirm = null; S.songMenu = false;
+        S.songLoopHold = null; S.songHeld = null; S.songStepsDown.clear(); S.songDlg = null;
         S.deleteHeld = false; S.shiftHeld = false; S.globalMenuOpen = false; rig.jsErr = '';
         r.song.songDropQueue(); take();
         if (!S.songView) break;

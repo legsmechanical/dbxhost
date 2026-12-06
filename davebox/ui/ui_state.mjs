@@ -594,11 +594,10 @@ export const S = {
     songPage: 0,           /* the step page: 16 steps of songZoom song steps */
     songZoom: 16,          /* song steps (1/16) per step: 4, 8, 16, 32, 64, 128 */
     songHeld: null,        /* { btn, pos, t0, rs, used, linked, isNew, assigned[8], menu } while a step is down */
-    songMenu: false,
     songBake: null,         /* a Merge's Audio regions being rendered to one file each (ui_song_bake) */
     songClipEd: null,      /* the region clip editor, open: { id, start, len, t, name, sync, was, page, ok } (ui_song.mjs) */
-    songDlg: null,         /* a song dialog: { kind: 'insert' | 'gap' | 'paste' | 'editlink' | 'assign', ... } */
-    songConfirm: null,     /* { kind, sel, title, lines } */
+    songDlg: null,         /* the song's dialog (ui_song_dialog): { kind: 'menu' | 'confirm' | 'insert' | 'gap' |
+                            * 'paste' | 'editlink' | 'assign', ..., anyView } — a confirm is { what, sel, title, lines } */
     songPadsDown: new Set(),
     songStepsDown: new Set(),   /* the steps whose press the song took: only their releases are its */
     songLoopHold: null,    /* while Loop is down in Song mode: { abtn, a, fired, used, swallow, t0 } (ui_song.mjs) */

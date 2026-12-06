@@ -80,7 +80,7 @@ const clean = () => {
     S.seqFollowOn = true; S.followPaused = false;
     defer = false; mute = false; refuse.length = 0; waiting.length = 0;
     S.songHeld = null; S.songStepsDown.clear(); S.songPadsDown.clear(); S.songLoopHold = null;
-    S.songDlg = null; S.songConfirm = null; S.songMenu = false;
+    S.songDlg = null;
     S.copyHeld = false; S.copySrc = null; S.deleteHeld = false; S.shiftHeld = false; S.loopHeld = false;
     S.stepIntervalMode = false; S.stepRecActive = false;
     r.song.songDropQueue();
@@ -219,7 +219,7 @@ st('⭐⭐ the Song menu\'s Follow row is the same switch, and turning it ends a
     S.seqFollowOn = true; S.followPaused = true;
     cc(SHIFT, 127); cc(JOG, 127); cc(JOG, 0); cc(SHIFT, 0); tick();
     const l = list();
-    assert(S.songMenu && l && l.rows[0].label === 'Follow' && l.rows[0].value === 'On', 'the row: ' + JSON.stringify(l && l.rows[0]));
+    assert((S.songDlg && S.songDlg.kind === 'menu') && l && l.rows[0].label === 'Follow' && l.rows[0].value === 'On', 'the row: ' + JSON.stringify(l && l.rows[0]));
     click();
     assert(S.seqFollowOn === false && !S.followPaused, 'not toggled: ' + [S.seqFollowOn, S.followPaused]);
     assert(list().rows[0].value === 'Off', 'the row: ' + JSON.stringify(list().rows[0]));

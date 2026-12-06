@@ -917,16 +917,16 @@ step('⭐⭐ Shift + Step 11 with Shift let go first: its release is the shortcu
 step('⭐⭐ Loop held: Shift + jog click opens no menu, and no loop hold outlives a dialog', () => {
     cc(LOOP, 127);
     cc(SHIFT, 127); cc(JOG, 127); cc(JOG, 0); cc(SHIFT, 0); tick();
-    assert(!S.songMenu, 'the menu opened under a Loop hold');
+    assert(!(S.songDlg && S.songDlg.kind === 'menu'), 'the menu opened under a Loop hold');
     cc(LOOP, 0); tick();
     assert(!S.songLoopHold, 'the loop hold stuck');
     cc(SHIFT, 127); cc(JOG, 127); cc(JOG, 0); cc(SHIFT, 0); tick();
-    assert(S.songMenu, 'setup: the menu');
+    assert((S.songDlg && S.songDlg.kind === 'menu'), 'setup: the menu');
     S.songLoopHold = { abtn: -1, a: null, fired: false, used: false, swallow: false, t0: 0 };   /* a hold the menu came up over */
     cc(LOOP, 0); tick();
     assert(!S.songLoopHold, 'the menu swallowed the Loop release and the hold stuck');
     cc(BACK, 127); cc(BACK, 0); tick();
-    assert(!S.songMenu, 'setup: the menu closed');
+    assert(!(S.songDlg && S.songDlg.kind === 'menu'), 'setup: the menu closed');
 });
 
 step('⭐ entering with Loop held (Session perf): Loop is the song\'s once in', () => {
@@ -956,9 +956,9 @@ step('⭐ zoom out and back in returns to the same place', () => {
 step('⭐ the Song menu: Follow, Flatten Song and Clear Song (after a confirm)', () => {
     cc(SHIFT, 127); cc(JOG, 127); cc(JOG, 0); cc(SHIFT, 0); tick();
     const l = list();
-    assert(S.songMenu && l && l.rows.map((x) => x.label).join(',') === 'Follow,Flatten Song...,Clear Song...', JSON.stringify(l && l.rows));
+    assert((S.songDlg && S.songDlg.kind === 'menu') && l && l.rows.map((x) => x.label).join(',') === 'Follow,Flatten Song...,Clear Song...', JSON.stringify(l && l.rows));
     cc(JOG_TURN, 1); cc(JOG_TURN, 1); cc(JOG, 127); cc(JOG, 0); tick();
-    assert(S.songConfirm && S.songConfirm.kind === 'clear', 'no confirm');
+    assert((S.songDlg && S.songDlg.kind === 'confirm') && S.songDlg.what === 'clear', 'no confirm');
     rig.writes.length = 0;
     cc(JOG_TURN, 127); cc(JOG, 127); cc(JOG, 0); tick();
     assert(rig.writes.some(([k]) => k === 'song_clear'), JSON.stringify(rig.writes));

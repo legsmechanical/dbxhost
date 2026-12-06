@@ -11,7 +11,7 @@ import { showActionPopup } from './ui_persistence.mjs';
 import { atRestUnderSong } from './ui_input_cc.mjs';
 import { STEP_HOLD_MS } from './ui_tick.mjs';
 import { songClipEdExit } from './ui_song_clipedit.mjs';
-import { confirmCC, dlgCC, menuCC, songModalUp } from './ui_song_dialog.mjs';
+import { dlgCC, songModalUp } from './ui_song_dialog.mjs';
 import { colorTurn, copyArmed, copyRegion, copyStep, copyTap, copyToggle, link, loopOneStep, menuSel,
          outArmed, regionDo, regionRows, resize, setLoop, startDelete, takeOut } from './ui_song_edit.mjs';
 import { repaint, songHeldGrid } from './ui_song_leds.mjs';
@@ -56,8 +56,6 @@ export function songLeave() {
 export function songResetHolds() {
     if (S.songHeld && S.songHeld.linked) linkWrite('song_link_done', '');
     S.songHeld = null;
-    S.songMenu = false;
-    S.songConfirm = null;
     S.songDlg = null;
     S.songLoopHold = null;
 }
@@ -261,8 +259,6 @@ export function songOnCC(d1, d2) {
     if (S.songClipEd && S.songDlg) return dlgCC(d1, d2);   /* the editor's linked prompt */
     if (!songLive()) return false;
     if (S.songDlg) return dlgCC(d1, d2);
-    if (S.songConfirm) return confirmCC(d1, d2);
-    if (S.songMenu) return menuCC(d1, d2);
     /* Loop let go while something else took the screen (a Shift + step
      * shortcut, say): the hold ends there, doing nothing — its release
      * would otherwise never reach loopCC and the hold would outlive Loop */
@@ -331,7 +327,7 @@ export function songOnCC(d1, d2) {
     }
     if (d1 === MoveMainButton && (S.songHeld || S.songLoopHold)) return true;
     if (d1 === MoveMainButton && d2 === 127 && S.shiftHeld) {
-        S.songMenu = { sel: 0 };
+        S.songDlg = { kind: 'menu', sel: 0 };
         S.screenDirty = true;
         return true;
     }

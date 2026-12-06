@@ -94,7 +94,7 @@ step('Clear Song: the song step leaves the button', () => {
     assert(S.undoJs && S.undoJs.kind === 'song', 'song step');
     cc(SHIFT, 127); cc(JOG, 127); cc(JOG, 0); cc(SHIFT, 0); tick();
     cc(JOG_TURN, 1); cc(JOG_TURN, 1); cc(JOG, 127); cc(JOG, 0); tick();
-    assert(S.songConfirm && S.songConfirm.kind === 'clear', 'the confirm');
+    assert((S.songDlg && S.songDlg.kind === 'confirm') && S.songDlg.what === 'clear', 'the confirm');
     cc(JOG_TURN, 127); cc(JOG, 127); cc(JOG, 0); tick();
     assert(all().includes('song_clear'), 'cleared');
     assert(!S.undoJs, 'the song step went with the song');

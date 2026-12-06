@@ -265,9 +265,9 @@ step('⭐⭐ Flatten Song: the Song menu row, a confirm (No the default), then t
     let l = list();
     assert(l && l.rows.map((x) => x.label).join(',') === 'Follow,Flatten Song...,Clear Song...', JSON.stringify(l && l.rows));
     jog(1); click();
-    assert(S.songConfirm && S.songConfirm.kind === 'flatten' && S.songConfirm.sel === 1, 'no confirm, or Yes the default');
+    assert((S.songDlg && S.songDlg.kind === 'confirm') && S.songDlg.what === 'flatten' && S.songDlg.sel === 1, 'no confirm, or Yes the default');
     click();                                        /* No */
-    assert(!S.songConfirm && !keys().length && S.song.sr.length === 3, 'No flattened');
+    assert(!(S.songDlg && S.songDlg.kind === 'confirm') && !keys().length && S.song.sr.length === 3, 'No flattened');
     songMenu(); jog(1); click(); jog(1); click();   /* Yes */
     const k = keys();
     assert(k.includes('song_combine=0 160'), 'not one Merge over the song: ' + JSON.stringify(k));
@@ -280,14 +280,14 @@ step('⭐⭐ Flatten Song: the Song menu row, a confirm (No the default), then t
 step('⭐ Flatten Song refuses while the transport runs, and on an empty or already-one-region song; one linked region is made unique', () => {
     S.playing = true; tick();
     songMenu(); jog(1); click();
-    assert(!S.songConfirm && popup() === 'CAN NOT FLATTEN|TRANSPORT RUNNING', 'playing: ' + popup());
+    assert(!(S.songDlg && S.songDlg.kind === 'confirm') && popup() === 'CAN NOT FLATTEN|TRANSPORT RUNNING', 'playing: ' + popup());
     S.playing = false; tick();
     reset([]);
     songMenu(); jog(1); click();
-    assert(!S.songConfirm && !keys().length && popup() === 'FLATTEN SONG|THE SONG IS EMPTY', 'empty (said before the confirm): ' + popup());
+    assert(!(S.songDlg && S.songDlg.kind === 'confirm') && !keys().length && popup() === 'FLATTEN SONG|THE SONG IS EMPTY', 'empty (said before the confirm): ' + popup());
     reset([[3, 0, 16, 1, 1, [N, N, N, N, N, N, N, N]]]);
     songMenu(); jog(1); click();
-    assert(!S.songConfirm && !keys().length && popup() === 'FLATTEN SONG|ALREADY ONE REGION', 'one unique (said before the confirm): ' + popup());
+    assert(!(S.songDlg && S.songDlg.kind === 'confirm') && !keys().length && popup() === 'FLATTEN SONG|ALREADY ONE REGION', 'one unique (said before the confirm): ' + popup());
     reset([[1, 0, 32, 0, 7, [0, 0, 0, N, N, N, N, N]]]);
     songMenu(); jog(1); click(); jog(1); click();
     assert(keys().includes('song_unique=0'), 'one linked region: not made unique');

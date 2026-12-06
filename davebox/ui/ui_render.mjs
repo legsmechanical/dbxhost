@@ -6,7 +6,7 @@
  * Extracted from ui.js (Phase 5 of the modularity refactor, module 5, final).
  */
 
-import { drawSongScreen, drawSongModal, songModalUp, songClipEdLabel, songClipEdTrackMark } from './ui_song.mjs';
+import { drawSongScreen, drawSongModal, songDlgShown, songClipEdLabel, songClipEdTrackMark } from './ui_song.mjs';
 import { songFrameBegin, songFrameEnd } from './ui_song_frame.mjs';
 import { inputBankCells, drawInputMeter } from './ui_audio_input.mjs';
 import { auRecTag, auRecDrawModal, auRecBarText } from './ui_audio_rec.mjs';
@@ -3133,7 +3133,7 @@ function drawUIBody() {
     }
 
     clear_screen();
-    if ((S.songView || (S.songClipEd && S.songDlg)) && songModalUp()) { hudScreen('song.dialog'); drawSongModal(); return; }
+    if (songDlgShown()) { hudScreen('song.dialog'); drawSongModal(); return; }
     /* A held step or Loop in Song mode: the song's screen, over a knob's
      * bank card. */
     if (S.songView && !S.sessionView && (S.songHeld || S.songLoopHold)) {

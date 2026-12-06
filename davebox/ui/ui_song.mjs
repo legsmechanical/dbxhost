@@ -77,7 +77,7 @@ export { songEnter, songReturn, songLeave, songCloseOpen, songOnStepPress, songO
          songBackChord, songOnRec, songOnPadPress, songOnPadRelease, songOnCC } from './ui_song_input.mjs';
 export { songStepColor, songLoopButtonColor, songStepsOwned, paintSongSteps, songGridUp, songHeldGrid,
          songSideColor } from './ui_song_leds.mjs';
-export { songModalUp, songOwnsClick, drawSongModal } from './ui_song_dialog.mjs';
+export { songModalUp, songOwnsClick, drawSongModal, songDlgShown, songAnyViewInput } from './ui_song_dialog.mjs';
 export { SONG_STRIP_Y, SONG_LANE_Y, SONG_LANE_H, drawSongScreen } from './ui_song_draw.mjs';
 export { songRegionMenuRows } from './ui_song_edit.mjs';
 export { songClipEdUp, songCopyRefused, songClipEdLabel, songClipEdTrackMark, songClipEdSidesOff,
