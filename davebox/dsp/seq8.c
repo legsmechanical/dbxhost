@@ -3009,6 +3009,10 @@ typedef struct {
     /* song_uq_claims' scratch: a track's early tokens kept across the
      * relaunch that clears them (per instance: never shared between two) */
     __typeof__(((seq8_track_t *)0)->early_tok) song_tok_keep;
+    /* song_edge_go_on's scratch: the ratchet hits of a drum copy's live lanes,
+     * kept across the hand-off (per instance: the host's offline take is a
+     * second instance, playing on another thread) */
+    __typeof__(((seq8_track_t *)0)->ratchet_pending) song_rp_keep;
 } seq8_instance_t;
 
 /* The engine's seam with the song: all it may call there (tests/test_song_seam.sh). */

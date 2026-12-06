@@ -187,7 +187,7 @@ static void song_edge_go_on(seq8_instance_t *inst, int t, int i) {
      * live, their ratchet hits still due kept (the hand-off would drop them) */
     uint64_t bkn[2] = { 0, 0 };                   /* the notes whose lanes were baked (a drum copy) */
     int nkeep = 0;
-    static __typeof__(tr->ratchet_pending[0]) keep[24];
+    __typeof__(tr->ratchet_pending[0]) *const keep = inst->song_rp_keep;
     if (baked && tr->pad_mode == PAD_MODE_DRUM) {
         const song_rg_t *cp = !SONG_RG_LINKED(r) ? r : (was != SONG_RG_NONE && was < s->rg_n[t]) ? &s->rg[t][was] : NULL;
         const drum_clip_t *cd = cp && !SONG_RG_LINKED(cp) ? tr->drum_clips[CLIP_HID0 + cp->row] : NULL;
