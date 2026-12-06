@@ -14,6 +14,7 @@ async function main() {
 const r = await bootSong();
 const { S, cc, tick, frame } = r;
 const sqm = await import('../../ui/ui_song_sq.mjs');
+const edit = await import('../../ui/ui_song_edit.mjs');
 const shiftRec = () => { cc(SHIFT, 127); cc(REC, 127); cc(REC, 0); cc(SHIFT, 0); tick(); };
 const sent = (k) => rig.writes.filter(([w]) => w === k);
 const header = () => {
@@ -21,8 +22,8 @@ const header = () => {
     return h ? JSON.stringify(h.d) : '';
 };
 const polls = (n) => tick(8 * (n || 1));                 /* (a few polls) */
-let udSeq = 0;
-const digest = (owner) => `0 0 0 0 0 0 0 0 0 ${udSeq} ${owner}|`;
+let udSeq = 0, jseq = 0;
+const digest = (owner) => `0 0 0 0 0 0 0 0 ${jseq} ${udSeq} ${owner}|`;
 const clean = () => {
     S.songDlg = null; S.songView = false; S.songClipEd = null; S.sessionView = true;
     S.actionPopupLines = [];
@@ -53,6 +54,21 @@ step('[Back] cancels, nothing sent', () => {
     cc(BACK, 127); cc(BACK, 0); tick(2);
     assert(!S.songDlg, 'still open');
     assert(!sent('song_sq').length, 'sent: ' + JSON.stringify(rig.writes));
+});
+
+step('before it, a Make unique answered: its undo step is one that waits for the transport', () => {
+    clean();
+    const ed = edit;
+    S.song.sr = [{ id: 0, start: 0, len: 16, flags: 0, tracks: 1, slot: [0, -1, -1, -1, -1, -1, -1, -1], color: 0 }];
+    ed.doUnique(0);
+    polls(2);
+    assert(sent('song_unique').length === 1, 'setup: song_unique not sent: ' + JSON.stringify(rig.writes));
+    jseq++; udSeq++;
+    rig.dsp.song_digest = digest(2);
+    polls(2);
+    assert(S.song.udJob === true, 'setup: the Make unique step is not a job\'s');
+    S.song.sr = [];
+    S.actionPopupLines = [];
 });
 
 step('the jog picks Overwrite, a click sends it; the LED blinks while it waits', () => {
