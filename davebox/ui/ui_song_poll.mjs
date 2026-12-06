@@ -11,7 +11,7 @@ import { forceRedraw, invalidateLEDCache } from './ui_leds.mjs';
 import { refreshPerClipBankParams, syncClipsTargeted } from './ui_dsp_bridge.mjs';
 import { disarmRecord } from './ui_record.mjs';
 import { followActive } from './ui_prefs.mjs';
-import { clipEdPage, clipEdPoll } from './ui_song_clipedit.mjs';
+import { clipEdPage, clipEdPoll, songClipEdExit } from './ui_song_clipedit.mjs';
 import { holdTick, songLive } from './ui_song_input.mjs';
 import { repaint } from './ui_song_leds.mjs';
 import { CLIP_HID0, JOB_COPY_IDLE, JOB_LINKED, JOB_REASONS, JOB_TAKE_END, SESSION_ROWS,
@@ -143,9 +143,24 @@ function readUndo(seq, owner) {
     markJsUndo('song', songUndo, songRedo);
 }
 
-function songUndo() { songEdit('CAN NOT UNDO', 'song_undo', '', (err) => songStepRefused(false, err)); }
+function songUndo() {
+    songLeaveEditor();
+    songEdit('CAN NOT UNDO', 'song_undo', '', (err) => songStepRefused(false, err));
+}
 
-function songRedo() { songEdit('CAN NOT REDO', 'song_redo', '', (err) => songStepRefused(true, err)); }
+function songRedo() {
+    songLeaveEditor();
+    songEdit('CAN NOT REDO', 'song_redo', '', (err) => songStepRefused(true, err));
+}
+
+/* Undo or Redo of a song step pressed in the region clip editor: the step
+ * is a song edit (any edit in the editor takes the button), most often the
+ * Make unique, New clip or Merge that opened it, so it changes the region
+ * the editor is open on. The editor closes first: the song screen, with the
+ * region as the step leaves it, never an editor on a region that is gone. */
+function songLeaveEditor() {
+    if (S.songClipEd) songClipEdExit(true);
+}
 
 /* A refused Undo (redo false) or Redo: the button turned at the press
  * (ui_input_cc), before the answer, so it turns back — the engine kept the
