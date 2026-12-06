@@ -18,7 +18,7 @@ let rev = 1, seq = 1;
 const digest = () => { dsp.song_digest = [rev, 96, 0, 0, 0, 0, 0, 0, seq, 0].join(' ') + '|'; };
 dsp.song_sr = '2|1:0:32:0:7:0.0.0.-1.-1.-1.-1.-1:0;2:64:32:0:3:1.1.-1.-1.-1.-1.-1.-1:0;';
 dsp.song_cs = new Array(128).fill(16).join(' ');
-dsp.song_ms = '0 0 0 0 0 0'; dsp.song_pa = '0|'; dsp.song_comps = '0 0|'; dsp.song_pos = '0 0 0';
+dsp.song_ms = '0 0 0 0 0 0'; dsp.song_pa = '0|'; dsp.song_sq = '0 0 0 0 0'; dsp.song_comps = '0 0|'; dsp.song_pos = '0 0 0';
 digest();
 let calls = 0;
 const keys = new Map();
