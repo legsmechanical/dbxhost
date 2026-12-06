@@ -8,7 +8,7 @@ import { MoveBack, MoveShift } from '/data/UserData/schwung/shared/constants.mjs
 import { nowMs } from './ui_clock.mjs';
 import { showActionPopup, showActionPopupFor } from './ui_persistence.mjs';
 import { songBakeCard, songBakeDrop } from './ui_song_bake.mjs';
-import { reasonLines } from './ui_song_model.mjs';
+import { reasonLines, songReread } from './ui_song_model.mjs';
 
 const JOB_UFULL = 10;                    /* the engine's SONG_JOB_UFULL: 62 unique regions */
 
@@ -66,16 +66,19 @@ function flightTakenBack(f) {
  * mirror showed it as done). */
 function noAnswer(f) {
     showActionPopup(f.lock ? f.lock.fail : f.edit || 'CAN NOT ASSIGN', 'NO ANSWER');
-    S.song.rev = -1;
+    songReread();
     S.songEditMs = -1e9;
     flightTakenBack(f);
 }
 
 let writeSeq = 0;                  /* every song write that leaves, in order */
-
-export function songWrite(key, val) {
+/* A write leaves: its echo is not believed for SONG_ECHO_MS (songPoll). */
+function stamp() {
     S.songEditMs = nowMs();
     writeSeq++;
+}
+export function songWrite(key, val) {
+    stamp();
     host_module_set_param(key, String(val));
 }
 
@@ -150,6 +153,14 @@ export function editPending(but) {
     return counts(linkInFlight) || linkQ.some((e) => counts(e.flight));
 }
 
+/* An edit not answered yet stands in the way of one that names a region:
+ * refused, and said under `title` (tap again once it is in). true: refused. */
+export function editBusy(title) {
+    if (!editPending()) return false;
+    showActionPopup(title, 'TAP AGAIN');
+    return true;
+}
+
 /* The link keys go out through a queue, one per poll, and a link waits for
  * the DSP's answer to the one before (readJobs): two writes to the SAME key
  * before the param lane drains keep only the last, and an answer must be
@@ -207,8 +218,7 @@ export function songFlush() {
     }
     const e = linkQ.shift();
     linkSentTick = S.tickCount;
-    S.songEditMs = nowMs();
-    writeSeq++;
+    stamp();
     if (e.flight) { linkInFlight = e.flight; linkInFlight.ms = nowMs(); linkInFlight.wseq = writeSeq; }
     host_module_set_param(e.key, e.val);
 }

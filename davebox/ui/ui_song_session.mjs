@@ -5,7 +5,7 @@ import { S } from './ui_state.mjs';
 import { nowMs } from './ui_clock.mjs';
 import { dspGetStr } from './ui_dsp_get.mjs';
 import { showActionPopup } from './ui_persistence.mjs';
-import { COPY_CONFIRM_MS, SR_BAKED, SR_UNIQUE, parseSongRegions } from './ui_song_model.mjs';
+import { COPY_CONFIRM_MS, isUnique, parseSongRegions } from './ui_song_model.mjs';
 
 /* ---- Session edits of clips the song plays --------------------------------
  * (Josh, 2026-12-03) A clip a linked region plays is the region's music: a
@@ -22,7 +22,7 @@ function songLinkCount(slots) {
     const sr = (txt && parseSongRegions(txt)) || S.song.sr || [];
     let n = 0;
     for (const w of sr) {
-        if (w.flags & (SR_UNIQUE | SR_BAKED)) continue;
+        if (isUnique(w)) continue;
         if (slots.some(([t, c]) => ((w.tracks >> t) & 1) && w.slot[t] === c)) n++;
     }
     return n;
@@ -47,4 +47,8 @@ export function rowSlots(r) { const o = []; for (let t = 0; t < 8; t++) o.push([
  * cut leaves its track (on its own track the links follow it). */
 export function pasteSlots(srcT, srcC, dstT, dstC, cut) {
     return cut && srcT !== dstT ? [[dstT, dstC], [srcT, srcC]] : [[dstT, dstC]];
+}
+/* The ask for pasting the held clip copy (S.copySrc) onto track t's clip c. */
+export function songPasteAsk(t, c, cut) {
+    return songSessionAsk('PASTE', pasteSlots(S.copySrc.track, S.copySrc.clip, t, c, cut));
 }

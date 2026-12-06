@@ -7,14 +7,15 @@ import { S } from './ui_state.mjs';
 import { clipLetter } from './ui_constants.mjs';
 import { MoveBack } from '/data/UserData/schwung/shared/constants.mjs';
 import { showActionPopup } from './ui_persistence.mjs';
-import { forceRedraw, invalidateLEDCache } from './ui_leds.mjs';
+import { forceRedraw } from './ui_leds.mjs';
 import { drawKitPrompt } from './ui_movy.mjs';
 import { refreshPerClipBankParams } from './ui_dsp_bridge.mjs';
 import { disarmRecord } from './ui_record.mjs';
 import { _switchActiveTrack } from './ui_editops.mjs';
 import { doUnique } from './ui_song_edit.mjs';
 import { songResetHolds, songReturn } from './ui_song_input.mjs';
-import { SESSION_ROWS, isUnique, regionLabel, trackHas } from './ui_song_model.mjs';
+import { repaint } from './ui_song_leds.mjs';
+import { SESSION_ROWS, isUnique, regionLabel, sideRow, songReread, trackHas } from './ui_song_model.mjs';
 import { editPending, linkWrite, lockCard, lockOf } from './ui_song_queue.mjs';
 
 /* ---- the region clip editor ------------------------------------------------
@@ -42,7 +43,7 @@ export function openClipEd(i) {
          * long as the region, and the editor opens on it (Josh, 2026-12-02:
          * an empty region filled from here) — not an Audio track's, which
          * Record never fills */
-        if (isUnique(w) && S.trackPadMode[t] !== 3 && S.trackPadMode[t] !== 4) { blankClip(w, name, t); return; }
+        if (blankable(w, t)) { blankClip(w, name, t); return; }
         showActionPopup('NO CLIP IN REGION');
         return;
     }
@@ -54,6 +55,11 @@ export function openClipEd(i) {
     clipEdEnter(w, name, t);
 }
 
+/* A track with no clip in unique region w gets an empty one of its own
+ * there — not an Audio track or a Slicer, whose clips Record never fills. */
+function blankable(w, t) {
+    return isUnique(w) && S.trackPadMode[t] !== 3 && S.trackPadMode[t] !== 4;
+}
 /* Track t's empty clip in unique region w (song_blank), then the editor on it. */
 function blankClip(w, name, t) {
     const id = w.id;
@@ -61,7 +67,7 @@ function blankClip(w, name, t) {
         const v = S.song.sr.find((x) => x.id === id);
         if (!v) return;
         v.tracks |= 1 << t; v.slot[t] = -1;
-        S.song.rev = -1;                         /* (read the song again) */
+        songReread();                            /* (read the song again) */
         const e = S.songClipEd;
         if (e) {
             /* made from inside the editor (a track change): the editor goes
@@ -103,8 +109,7 @@ function clipEdEnter(w, name, t) {
     host_module_set_param('song_edit', t + ' ' + w.id);
     if (S.playing) host_module_set_param('song_play', String(w.start));   /* it always jumps */
     showActionPopup('EDIT ' + name, 'T' + (t + 1) + (isUnique(w) ? '' : ' LINKED'));
-    invalidateLEDCache();
-    forceRedraw();
+    repaint();
 }
 
 export function songClipEdUp() { return !!S.songClipEd; }
@@ -170,8 +175,7 @@ export function songClipEdExit(toSong) {
     host_module_set_param('song_edit', e.t + ' 0');
     host_module_set_param('song_aud', '-1');
     if (toSong) songReturn();
-    invalidateLEDCache();
-    forceRedraw();
+    repaint();
 }
 
 /* Play in the editor: the region from its start, looping (Shift or Loop +
@@ -201,7 +205,7 @@ export function clipEdPoll() {
         if (!trackHas(w, t)) {
             /* a unique region: an empty clip of its own, as on opening the
              * editor (Josh, 2026-12-03: "empty clip to match"); not Audio */
-            if (isUnique(w) && S.trackPadMode[t] !== 3 && S.trackPadMode[t] !== 4) blankClip(w, e.name, t);
+            if (blankable(w, t)) blankClip(w, e.name, t);
             else showActionPopup('NO CLIP IN REGION');
         } else if (!isUnique(w) && w.slot[t] >= 0 && e.ok.indexOf(t) < 0) {
             /* a linked clip is the Session clip everywhere it is linked: asked,
@@ -245,8 +249,7 @@ export function clipEdLinkAnswer(g, yes) {
     /* not agreed: back to the track before */
     e.t = g.prev;
     if (S.activeTrack !== g.prev) _switchActiveTrack(g.prev);
-    invalidateLEDCache();
-    forceRedraw();
+    repaint();
 }
 
 export function clipEdPage() {
@@ -280,8 +283,7 @@ export function songClipEdAssign(row) {
     if (trackHas(w, t) && w.slot[t] === row) return true;   /* (the clip it has: nothing to do) */
     /* an empty clip too: the region's length is fixed, so it is one to fill here */
     S.songDlg = { kind: 'assign', inEd: true, t, row, id: e.id };
-    invalidateLEDCache();
-    forceRedraw();
+    repaint();
     return true;
 }
 
@@ -289,13 +291,12 @@ export function songClipEdAssign(row) {
  * about its own clip, Back cancels; the rest waits under it. */
 export function assignCC(g, d1, d2) {
     if (d1 === MoveBack) {
-        if (d2 === 0) { S.songDlg = null; invalidateLEDCache(); forceRedraw(); }
+        if (d2 === 0) { S.songDlg = null; repaint(); }
         return true;
     }
     if (d1 >= 40 && d1 <= 43 && d2 > 0) {
         S.songDlg = null;
-        invalidateLEDCache();
-        forceRedraw();
+        repaint();
         if (S.sessionView) return true;          /* (Session View: these are scene buttons there) */
         /* a press with a modifier held is not an answer: it cancels */
         if (S.deleteHeld || S.copyHeld || S.captureHeld || S.muteHeld || S.loopHeld) return true;
@@ -304,7 +305,7 @@ export function assignCC(g, d1, d2) {
             if (nr >= 0 && nr <= SESSION_ROWS - 4) S.sceneRow = nr;
             return true;
         }
-        const row = S.sceneRow + (3 - (d1 - 40));
+        const row = sideRow(d1);
         if (row === g.row) assignDo(g);
         else songClipEdAssign(row);
     }
@@ -319,14 +320,13 @@ function assignDo(g) {
     const then = () => {
         const v = S.song.sr.find((x) => x.id === id);
         if (v) { v.tracks |= 1 << t; v.slot[t] = row; }
-        S.song.rev = -1;                         /* (read the song again) */
+        songReread();                            /* (read the song again) */
         const d = S.songClipEd;
         if (!d || d.id !== id || d.t !== t) return;   /* (left it, or another track, meanwhile) */
         if (d.ok.indexOf(t) < 0) d.ok.push(t);
         clipEdOpenTrack(d, t);
         d.sync = EDIT_SYNC_POLLS;
-        invalidateLEDCache();
-        forceRedraw();
+        repaint();
     };
     /* the editor does not read the song while nothing is asked: the answer
      * count it last saw may be old, and a move it missed would pass for this

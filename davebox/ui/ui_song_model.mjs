@@ -68,6 +68,9 @@ export function parseSongRegions(txt) {
 
 /* ---- the timeline -------------------------------------------------------- */
 
+/* The mirror is not believed: the next digest reads the regions again. */
+export function songReread() { S.song.rev = -1; }
+
 /* The first song step a step button shows. */
 export function songStepPos(k) { return (S.songPage * 16 + k) * S.songZoom; }
 
@@ -101,11 +104,14 @@ export function lastPage() {
     return Math.max(0, Math.min(Math.floor((SONG_MAX_STEPS - 1) / span), Math.ceil(Math.max(1, S.song.len) / span)));
 }
 
+/* The Session row a side button (CC 40-43, bottom to top) stands for. */
+export function sideRow(d1) { return S.sceneRow + (3 - (d1 - 40)); }
+
 /* A region's name: S<row> when its links all come from one Session row, MIX
  * when they do not; U<n> unique (a merged region too, and one saved
  * while a Merge still baked: one kind of region now), n its place in the song. */
 export function songRegionName(w, i) {
-    if (w.flags & (SR_UNIQUE | SR_BAKED)) return 'U' + (i + 1);
+    if (isUnique(w)) return 'U' + (i + 1);
     let row = -1;
     for (let t = 0; t < 8; t++) {
         if (!((w.tracks >> t) & 1) || w.slot[t] < 0) continue;

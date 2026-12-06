@@ -6,16 +6,17 @@
 import { S, songEmptyMirror } from './ui_state.mjs';
 import { nowMs } from './ui_clock.mjs';
 import { showActionPopup } from './ui_persistence.mjs';
-import { forceRedraw, invalidateLEDCache } from './ui_leds.mjs';
+import { invalidateLEDCache } from './ui_leds.mjs';
 import { trackClipHasContent } from './ui_scene.mjs';
 import { songBakeStart } from './ui_song_bake.mjs';
 import { openClipEd } from './ui_song_clipedit.mjs';
+import { repaint } from './ui_song_leds.mjs';
 import { COPY_CONFIRM_MS, SONG_COLORS, SONG_MAX_STEPS, SR_KEEP, SR_UNIQUE, combineSpan, heldRegion,
          holdAssigned, holdRegion, isUnique, mirrorLen, mirrorShift, posText, regionLabel, songLenText,
-         songRegionAt, songRegionName, songStepPos, spanText, srEnd, stepSpan, stepTarget,
+         songRegionAt, songRegionName, songReread, songStepPos, spanText, srEnd, stepSpan, stepTarget,
          trackHas } from './ui_song_model.mjs';
-import { colorWrite, editPending, linkInFlight, linkQ, linkWrite, lockCard, lockOf, songDropQueue, songEdit,
-         songWrite } from './ui_song_queue.mjs';
+import { colorWrite, editBusy, editPending, linkInFlight, linkQ, linkWrite, lockCard, lockOf, songDropQueue,
+         songEdit, songWrite } from './ui_song_queue.mjs';
 
 /* ---- region edits: the menu, the dialogs, the mirror kept ahead --------- */
 
@@ -57,12 +58,6 @@ export function songRegionMenuRows() {
     return { ids: rows.map((r) => r.id), sel: menuSel(h, rows) };
 }
 
-export function edited() {
-    S.screenDirty = true;
-    invalidateLEDCache();
-    forceRedraw();
-}
-
 /* Hold a region's step + tap step k: the region ends where k ends — but a
  * region two steps long, its second step tapped, ends after its first. A step
  * before its start does nothing; the next region's start (or the song's end)
@@ -73,7 +68,7 @@ export function resize(k) {
     if (i < 0) { makeEmpty(h, k); return; }
     const w = m.sr[i], [a, b] = stepSpan(k);
     if (b <= w.start) return;
-    if (editPending()) { showActionPopup('CAN NOT RESIZE', 'TAP AGAIN'); return; }
+    if (editBusy('CAN NOT RESIZE')) return;
     /* a region two steps long, its second step tapped: down to its first
      * step alone (Josh, 2026-12-03) — else no tap could make it one step */
     const two = b === w.start + w.len && a > w.start && a - S.songZoom <= w.start;
@@ -91,7 +86,7 @@ export function resize(k) {
      * Insert would land in the gap */
     if (h.menu && h.pos >= w.start + len) h.menu = null;
     showActionPopup(cut ? 'LENGTH TO NEXT' : 'LENGTH', songLenText(len));
-    edited();
+    repaint();
 }
 
 /* Hold an empty step + tap a later step (Josh, 2026-12-02: "a way to create
@@ -109,7 +104,7 @@ function makeEmpty(h, k) {
      * length is set once it is (hold its step again) */
     if (holdAssigned(h) || h.linked) { showActionPopup('CAN NOT RESIZE', 'HOLD THE STEP AGAIN'); return; }
     if (songRegionAt(start) >= 0) return;
-    if (editPending()) { showActionPopup('CAN NOT MAKE', 'TAP AGAIN'); return; }
+    if (editBusy('CAN NOT MAKE')) return;
     let len = Math.max(4, b - start);
     const next = m.sr.find((x) => x.start > start);
     const room = Math.min(next ? next.start - start : Infinity, SONG_MAX_STEPS - start);
@@ -123,7 +118,7 @@ function makeEmpty(h, k) {
     mirrorLen();
     h.rs = start; h.isNew = false;
     showActionPopup(cut ? 'EMPTY TO NEXT' : 'EMPTY REGION', songLenText(len));
-    edited();
+    repaint();
 }
 
 /* Delete region i: at once when nothing follows it, else ask about the gap. */
@@ -131,11 +126,11 @@ export function startDelete(i) {
     /* whether a region follows is the DSP's answer while an edit is on its
      * way (that edit may yet be refused): a Delete meanwhile — two steps of
      * one chord — is not taken */
-    if (editPending()) { showActionPopup('CAN NOT DELETE', 'TAP AGAIN'); return; }
+    if (editBusy('CAN NOT DELETE')) return;
     const m = S.song, w = m.sr[i], name = regionLabel(w, i);
     if (i + 1 < m.sr.length) {
         S.songDlg = { kind: 'gap', sel: 0, start: w.start, name };
-        edited();
+        repaint();
         return;
     }
     deleteRegion(w.start, w.len, false);
@@ -154,17 +149,17 @@ export function deleteRegion(start, len, ripple) {
         S.song.sr = S.song.sr.filter((w) => w.start !== start);
         mirrorLen();
     }
-    edited();
+    repaint();
 }
 
 /* Insert...: a length on the jog in steps of the zoom, from one step, up to
  * what the song has room for. */
 function openInsert(at) {
-    if (editPending()) { showActionPopup('CAN NOT INSERT', 'TAP AGAIN'); return; }
+    if (editBusy('CAN NOT INSERT')) return;
     const z = S.songZoom, cap = Math.floor((SONG_MAX_STEPS - S.song.len) / z) * z;
     if (cap < z) { showActionPopup('CAN NOT INSERT', 'SONG FULL', '999 BARS'); return; }
     S.songDlg = { kind: 'insert', at, z, n: z, cap };
-    edited();
+    repaint();
 }
 
 /* Empty steps in at `at`; a region across it splits there and the gap opens
@@ -173,7 +168,7 @@ export function doInsert(g) {
     songEdit('CAN NOT INSERT', 'song_ins', '-1 ' + g.at + ' ' + g.n);
     mirrorShift(g.at, g.n);
     showActionPopup('INSERTED', songLenText(g.n));
-    edited();
+    repaint();
 }
 
 /* Split here: the region in two at the held step (on the beat — a step is a
@@ -184,7 +179,7 @@ export function doInsert(g) {
 function doSplit(i, pos) {
     const m = S.song, w = m.sr[i], cut = pos - pos % 4;
     if (cut <= w.start || cut >= srEnd(w)) { showActionPopup('CAN NOT SPLIT', 'AT THE START'); return; }
-    if (editPending()) { showActionPopup('CAN NOT SPLIT', 'TAP AGAIN'); return; }
+    if (editBusy('CAN NOT SPLIT')) return;
     songEdit('CAN NOT SPLIT', 'song_split', String(cut));
     const end = srEnd(w);
     w.len = cut - w.start;
@@ -213,7 +208,7 @@ export function doUnique(i, then) {
  * Only stopped (the menu has no Merge while it plays). The hold ends here. */
 function doMerge(i, j) {
     if (i < 0 || j < 0 || i === j || S.playing) return;
-    if (editPending()) { showActionPopup('CAN NOT MERGE', 'TAP AGAIN'); return; }
+    if (editBusy('CAN NOT MERGE')) return;
     combineRange(i, j, lockOf('MERGING', 'MERGED', 'CAN NOT MERGE'));
 }
 
@@ -239,16 +234,22 @@ function combineRange(i, j, w0) {
 /* Flatten Song (Josh, 2026-12-02): the whole song, first region to last, one
  * unique region — a Merge over all of it, so its rules are Merge's (effects
  * live, a track baked only where its regions' settings differ; stopped only).
- * One linked region alone: made unique. Asked first (no undo). */
+ * One linked region alone: made unique. Asked first (no undo).
+ * Its refusals (said; true: refused): the menu asks them before its confirm too. */
+export function flattenRefused() {
+    const sr = S.song.sr;
+    if (S.playing) { showActionPopup('CAN NOT FLATTEN', 'TRANSPORT RUNNING'); return true; }
+    if (!sr.length) { showActionPopup('FLATTEN SONG', 'THE SONG IS EMPTY'); return true; }
+    if (sr.length === 1 && isUnique(sr[0])) { showActionPopup('FLATTEN SONG', 'ALREADY ONE REGION'); return true; }
+    return false;
+}
 export function flattenSong() {
     const m = S.song, n = m.sr.length;
-    if (S.playing) { showActionPopup('CAN NOT FLATTEN', 'TRANSPORT RUNNING'); return; }
-    if (!n) { showActionPopup('FLATTEN SONG', 'THE SONG IS EMPTY'); return; }
-    if (n === 1 && isUnique(m.sr[0])) { showActionPopup('FLATTEN SONG', 'ALREADY ONE REGION'); return; }
-    if (editPending()) { showActionPopup('CAN NOT FLATTEN', 'TAP AGAIN'); return; }
+    if (flattenRefused()) return;
+    if (editBusy('CAN NOT FLATTEN')) return;
     if (n === 1) { doUnique(0); return; }
     combineRange(0, n - 1, lockOf('FLATTENING', 'FLATTENED', 'CAN NOT FLATTEN'));
-    edited();
+    repaint();
 }
 
 export function colorTurn(i, d) {
@@ -261,7 +262,7 @@ export function colorTurn(i, d) {
     if (nx === at) return;
     w.color = SONG_COLORS[nx].c;
     colorWrite(w.start, w.color);
-    edited();
+    repaint();
 }
 
 /* The menu's choice. The hold ends here: what it opens outlives the step —
@@ -287,7 +288,7 @@ export function regionDo() {
     else if (row === 'mergenext') doMerge(i, i + 1);
     else if (row === 'edit') openClipEd(i);
     else startDelete(i);
-    edited();
+    repaint();
 }
 
 /* ---- copy / cut / paste ---------------------------------------------------
@@ -314,7 +315,7 @@ export function copyStep(k) {
 function startPaste(src, at) {
     /* where the source is, is the DSP's answer while an edit is on its way:
      * not taken blind, and said so (tap again once it is in) */
-    if (editPending()) { showActionPopup('NOT PASTED', 'TAP AGAIN'); return; }
+    if (editBusy('NOT PASTED')) return;
     const m = S.song, i = m.sr.findIndex((x) => x.start === src.start);
     if (i < 0) { S.copySrc = null; showActionPopup('NOT PASTED', 'REGION MOVED'); return; }
     const w = m.sr[i], cut = src.kind === 'cut_song_region';
@@ -323,7 +324,7 @@ function startPaste(src, at) {
     const g = { kind: 'paste', sel: 1, src: w.start, at, len: w.len, cut, name: regionLabel(w, i) };
     if (m.sr.some((x) => !(cut && x === w) && x.start < at + w.len && srEnd(x) > at)) {
         S.songDlg = g;                                   /* Extend is the default (the mockup's) */
-        edited();
+        repaint();
         return;
     }
     doPaste(g, 0);
@@ -332,7 +333,7 @@ function startPaste(src, at) {
 /* mode 0 Overwrite, 1 Extend. The song is read again once the engine has it. */
 export function doPaste(g, mode) {
     songEdit('CAN NOT PASTE', 'song_paste', g.src + ' ' + g.at + ' ' + mode + ' ' + (g.cut ? 1 : 0));
-    S.song.rev = -1;
+    songReread();
     showActionPopup('PASTED', g.name);
     /* Copy still held: a cut's paste is the source now (as a cut step's is);
      * a copy's source moves with an Extend before it; one the paste cut into
@@ -345,7 +346,7 @@ export function doPaste(g, mode) {
         else if (mode === 1 && g.src >= g.at) c.start = g.src + g.len;
         else if (mode === 1 ? g.at < srcEnd : (g.at < srcEnd && g.at + g.len > g.src)) S.copySrc = null;
     }
-    edited();
+    repaint();
 }
 
 export function copyRegion(h) {
@@ -359,8 +360,7 @@ export function copyToggle(h) {
     h.arm = null;
     h.used = true;                       /* (no region menu after it) */
     h.menu = null;
-    invalidateLEDCache();
-    forceRedraw();
+    repaint();
 }
 
 /* t < 0: the whole row */

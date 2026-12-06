@@ -7,7 +7,7 @@
  * Extracted from ui.js (Phase 5b, increment 6 of the modularity refactor).
  */
 
-import { songOnPadPress, songOnPadRelease, songOnStepPress, songOnStepRelease, songSessionAsk, pasteSlots } from './ui_song.mjs';
+import { songOnPadPress, songOnPadRelease, songOnStepPress, songOnStepRelease, songSessionAsk, songPasteAsk } from './ui_song.mjs';
 import { askClearAudioClip } from './ui_audio_chooser.mjs';
 import {
     NUM_TRACKS, TRACK_PAD_BASE, DRUM_LANES, STEP_SAVE_FLASH_MS,
@@ -1127,14 +1127,14 @@ export function _onPadPress(status, d1, d2) {
                             invalidateLEDCache();
                             showActionPopup(S.shiftHeld ? 'CUT' : 'COPIED');
                         } else if (S.copySrc.kind === 'clip') {
-                            if (!songSessionAsk('PASTE', pasteSlots(S.copySrc.track, S.copySrc.clip, t, clipIdx, false))) { /* asked */ }
+                            if (!songPasteAsk(t, clipIdx, false)) { /* asked */ }
                             else if (copyClip(S.copySrc.track, S.copySrc.clip, t, clipIdx) !== false) {
                                 invalidateLEDCache();
                                 forceRedraw();
                                 showActionPopup('PASTED');
                             }
                         } else if (S.copySrc.kind === 'cut_clip') {
-                            if (!songSessionAsk('PASTE', pasteSlots(S.copySrc.track, S.copySrc.clip, t, clipIdx, true))) { /* asked */ }
+                            if (!songPasteAsk(t, clipIdx, true)) { /* asked */ }
                             else if (cutClip(S.copySrc.track, S.copySrc.clip, t, clipIdx) !== false) {
                                 S.copySrc = { kind: 'clip', track: t, clip: clipIdx };
                                 invalidateLEDCache();
@@ -1142,13 +1142,13 @@ export function _onPadPress(status, d1, d2) {
                                 showActionPopup('PASTED');
                             }
                         } else if (S.copySrc.kind === 'drum_clip' && isDrumT
-                                   && songSessionAsk('PASTE', pasteSlots(S.copySrc.track, S.copySrc.clip, t, clipIdx, false))) {
+                                   && songPasteAsk(t, clipIdx, false)) {
                             copyDrumClip(S.copySrc.track, S.copySrc.clip, t, clipIdx);
                             invalidateLEDCache();
                             forceRedraw();
                             showActionPopup('PASTED');
                         } else if (S.copySrc.kind === 'cut_drum_clip' && isDrumT
-                                   && songSessionAsk('PASTE', pasteSlots(S.copySrc.track, S.copySrc.clip, t, clipIdx, true))) {
+                                   && songPasteAsk(t, clipIdx, true)) {
                             cutDrumClip(S.copySrc.track, S.copySrc.clip, t, clipIdx);
                             S.copySrc = { kind: 'drum_clip', track: t, clip: clipIdx };
                             invalidateLEDCache();

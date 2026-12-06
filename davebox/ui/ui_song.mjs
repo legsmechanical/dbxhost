@@ -82,4 +82,4 @@ export { SONG_STRIP_Y, SONG_LANE_Y, SONG_LANE_H, drawSongScreen } from './ui_son
 export { songRegionMenuRows } from './ui_song_edit.mjs';
 export { songClipEdUp, songCopyRefused, songClipEdLabel, songClipEdTrackMark, songClipEdSidesOff,
          songClipEdExit, songClipEdPlay, songClipEdAssign, songAssignRow } from './ui_song_clipedit.mjs';
-export { songSessionAsk, rowSlots, pasteSlots } from './ui_song_session.mjs';
+export { songSessionAsk, rowSlots, pasteSlots, songPasteAsk } from './ui_song_session.mjs';

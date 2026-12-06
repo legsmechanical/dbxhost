@@ -6,10 +6,18 @@ import { LED_OFF } from './ui_constants.mjs';
 import { DarkGrey, LightGrey, White } from '/data/UserData/schwung/shared/constants.mjs';
 import { setLED } from '/data/UserData/schwung/shared/input_filter.mjs';
 import { trackClipHasContent } from './ui_scene.mjs';
+import { forceRedraw, invalidateLEDCache } from './ui_leds.mjs';
 import { isSongCopy } from './ui_song_edit.mjs';
 import { songAtRest } from './ui_song_input.mjs';
 import { holdRegion, isUnique, songDimColor, songRegionColor, stepRegion, stepSpan,
          trackHas } from './ui_song_model.mjs';
+
+/* After a change the song shows: the screen, and every LED sent again. */
+export function repaint() {
+    S.screenDirty = true;
+    invalidateLEDCache();
+    forceRedraw();
+}
 
 /* What the Loop view shows: while a first step is held and nothing tapped
  * yet, what its release would set; otherwise the song's loop (on or off). */

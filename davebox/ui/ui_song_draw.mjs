@@ -11,9 +11,9 @@ import { seqFollowOn } from './ui_prefs.mjs';
 import { FOLLOW_GLYPH_W, drawFollowGlyph } from './ui_render.mjs';
 import { copyArmed, copyRegion, menuSel, outArmed, regionRows } from './ui_song_edit.mjs';
 import { loopSpan } from './ui_song_leds.mjs';
-import { SONG_BAR, SR_BAKED, SR_UNIQUE, clipSteps, headerRight, heldRegion, holdAssigned, holdRegion,
-         isUnique, posText, regionLabel, songColorName, songLenText, songRegionAt, songRegionName,
-         songStepPos, songTitle, spanText, srEnd } from './ui_song_model.mjs';
+import { SONG_BAR, clipSteps, headerRight, heldRegion, holdAssigned, holdRegion, isUnique, posText,
+         regionLabel, songColorName, songLenText, songRegionAt, songRegionName, songStepPos, songTitle,
+         spanText, srEnd } from './ui_song_model.mjs';
 
 /* The overview draws into a shadow of the screen too, so the playhead can
  * invert what is under it (the display has no read-back). */
@@ -88,7 +88,7 @@ function drawOverview(held) {
         const named = wd > textW4(name) + 3;
         if (named) print4(x + 2, SONG_STRIP_Y + 2, name, on ? 0 : 1);
         hud.regions.push({ name, start: w.start, len: w.len, x, w: wd, held: on, named, openL, openR });
-        const unique = !!(w.flags & (SR_UNIQUE | SR_BAKED));
+        const unique = isUnique(w);
         for (let t = 0; t < 8; t++) {
             if (!((w.tracks >> t) & 1)) continue;
             const y = top + t * rowH;
@@ -151,7 +151,7 @@ function drawOverview(held) {
 /* What of a held region is linked to empty clips: EMPTY when all of it,
  * else how many of its tracks. A unique region's clips are its own. */
 function emptyTag(w) {
-    if (w.flags & (SR_UNIQUE | SR_BAKED)) return '';
+    if (isUnique(w)) return '';
     let n = 0, k = 0;
     for (let t = 0; t < 8; t++) {
         if (!((w.tracks >> t) & 1) || w.slot[t] < 0) continue;

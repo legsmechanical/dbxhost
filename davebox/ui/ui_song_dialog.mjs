@@ -8,13 +8,13 @@ import { MoveBack, MoveCopy, MoveDelete, MoveMute,
          MoveShift } from '/data/UserData/schwung/shared/constants.mjs';
 import { decodeDelta } from '/data/UserData/schwung/shared/input_filter.mjs';
 import { showActionPopup } from './ui_persistence.mjs';
-import { forceRedraw, invalidateLEDCache } from './ui_leds.mjs';
 import { MV_FOOTER_Y, drawKitHeader, drawKitHintRow, drawKitList, drawKitPrompt } from './ui_movy.mjs';
 import { drawSongConfirm } from './ui_dialogs.mjs';
 import { seqFollowOn, setSeqFollowOn } from './ui_prefs.mjs';
 import { assignCC, clipEdChoose, clipEdLinkAnswer, drawAssignDialog } from './ui_song_clipedit.mjs';
-import { deleteRegion, doClear, doInsert, doPaste, edited, flattenSong } from './ui_song_edit.mjs';
-import { ZOOM_UNITS, isUnique, posText, songLenText, songTitle } from './ui_song_model.mjs';
+import { deleteRegion, doClear, doInsert, doPaste, flattenRefused, flattenSong } from './ui_song_edit.mjs';
+import { repaint } from './ui_song_leds.mjs';
+import { ZOOM_UNITS, posText, songLenText, songTitle } from './ui_song_model.mjs';
 import { editPending } from './ui_song_queue.mjs';
 
 /* ---- the screens ---------------------------------------------------------- */
@@ -85,7 +85,7 @@ export function dlgCC(d1, d2) {
     const g = S.songDlg;
     if (g.kind === 'assign') return assignCC(g, d1, d2);
     if (d1 === MoveBack) {
-        if (d2 === 0) { S.songDlg = null; edited(); if (g.inEd) clipEdLinkAnswer(g, false); }
+        if (d2 === 0) { S.songDlg = null; repaint(); if (g.inEd) clipEdLinkAnswer(g, false); }
         return true;
     }
     if (d1 === MoveMainKnob) {
@@ -115,7 +115,7 @@ export function dlgCC(d1, d2) {
                 showActionPopup('DELETED', g.sel === 0 ? 'GAP CLOSED' : g.name);
             }
         }
-        edited();
+        repaint();
     }
     return true;
 }
@@ -152,10 +152,7 @@ export function menuCC(d1, d2) {
         if (row === 'follow') { setSeqFollowOn(!seqFollowOn()); S.followPaused = false; S.screenDirty = true; return true; }
         S.songMenu = false;
         if (row === 'flatten') {
-            const sr = S.song.sr;
-            if (S.playing) { showActionPopup('CAN NOT FLATTEN', 'TRANSPORT RUNNING'); S.screenDirty = true; return true; }
-            if (!sr.length) { showActionPopup('FLATTEN SONG', 'THE SONG IS EMPTY'); S.screenDirty = true; return true; }
-            if (sr.length === 1 && isUnique(sr[0])) { showActionPopup('FLATTEN SONG', 'ALREADY ONE REGION'); S.screenDirty = true; return true; }
+            if (flattenRefused()) { S.screenDirty = true; return true; }
             S.songConfirm = { kind: 'flatten', sel: 1, title: 'FLATTEN SONG',
                               lines: ['Join every region into one.', 'Scenes and clips stay.'] };
         } else
@@ -179,8 +176,7 @@ export function confirmCC(d1, d2) {
         S.songConfirm = null;
         if (c.sel === 0 && c.kind === 'clear') doClear();
         if (c.sel === 0 && c.kind === 'flatten') flattenSong();
-        invalidateLEDCache();
-        forceRedraw();
+        repaint();
     }
     return true;
 }

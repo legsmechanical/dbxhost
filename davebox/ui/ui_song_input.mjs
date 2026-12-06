@@ -8,16 +8,16 @@ import { MoveDown, MoveLeft, MoveRight, MoveUp } from '/data/UserData/schwung/sh
 import { decodeDelta } from '/data/UserData/schwung/shared/input_filter.mjs';
 import { nowMs } from './ui_clock.mjs';
 import { showActionPopup } from './ui_persistence.mjs';
-import { forceRedraw, invalidateLEDCache } from './ui_leds.mjs';
 import { atRestUnderSong } from './ui_input_cc.mjs';
 import { STEP_HOLD_MS } from './ui_tick.mjs';
 import { songClipEdExit } from './ui_song_clipedit.mjs';
 import { confirmCC, dlgCC, menuCC, songModalUp } from './ui_song_dialog.mjs';
 import { colorTurn, copyArmed, copyRegion, copyStep, copyTap, copyToggle, link, loopOneStep, menuSel,
          outArmed, regionDo, regionRows, resize, setLoop, startDelete, takeOut } from './ui_song_edit.mjs';
-import { songHeldGrid } from './ui_song_leds.mjs';
-import { SESSION_ROWS, SONG_ZOOMS, heldRegion, holdAssigned, isUnique, lastPage, posText, songRegionAt,
-         songStepPos, spanText, srEnd, stepSpan, stepTarget, trackHas } from './ui_song_model.mjs';
+import { repaint, songHeldGrid } from './ui_song_leds.mjs';
+import { SESSION_ROWS, SONG_ZOOMS, heldRegion, holdAssigned, isUnique, lastPage, posText, sideRow,
+         songRegionAt, songReread, songStepPos, spanText, srEnd, stepSpan, stepTarget,
+         trackHas } from './ui_song_model.mjs';
 import { songPoll } from './ui_song_poll.mjs';
 import { linkWrite, songWrite } from './ui_song_queue.mjs';
 
@@ -42,7 +42,7 @@ export function songReturn() {
     S.loopJogActive = false;
     songResetHolds();
     S.songEditMs = -1e9;
-    S.song.rev = -1;                        /* whatever the DSP holds, read it */
+    songReread();                           /* whatever the DSP holds, read it */
     songPoll((k) => host_module_get_param(k));
 }
 
@@ -153,8 +153,7 @@ export function songOnStepPress(k) {
         S.songHeld = { btn: k, pos, t0: nowMs(), rs: i >= 0 ? S.song.sr[i].start : -1, used: false,
                        linked: false, isNew: i < 0, assigned: new Array(8).fill(-1), menu: null };
     }
-    invalidateLEDCache();
-    forceRedraw();
+    repaint();
     return true;
 }
 
@@ -165,8 +164,7 @@ export function songOnStepRelease(k) {
     if (h && h.btn === k) {
         S.songHeld = null;
         if (h.linked) linkWrite('song_link_done', '');
-        invalidateLEDCache();
-        forceRedraw();
+        repaint();
     }
     return true;
 }
@@ -250,8 +248,7 @@ export function songOnPadPress(d1) {
     else if (g.uq) { if (row === S.sceneRow && g.has(t, row)) takeOut(t); }
     else if (g.has(t, row)) takeOut(t);
     else link(t, row);
-    invalidateLEDCache();
-    forceRedraw();
+    repaint();
     return true;
 }
 
@@ -271,8 +268,7 @@ export function songOnCC(d1, d2) {
      * would otherwise never reach loopCC and the hold would outlive Loop */
     if (d1 === MoveLoop && d2 === 0 && S.songLoopHold && !songAtRest()) {
         S.songLoopHold = null;
-        invalidateLEDCache();
-        forceRedraw();
+        repaint();
         return true;
     }
     if (!songAtRest()) return false;
@@ -291,11 +287,10 @@ export function songOnCC(d1, d2) {
         if (h && h.copy && (d1 === MoveMainKnob || d1 === MoveMainButton)) return true;
     }
     if (d1 >= 40 && d1 <= 43) {
-        if (d2 === 127 && S.songHeld && S.songHeld.copy) copyTap(-1, S.sceneRow + (3 - (d1 - 40)));
+        if (d2 === 127 && S.songHeld && S.songHeld.copy) copyTap(-1, sideRow(d1));
         else if (d2 === 127 && S.songHeld && !songHeldGrid().uq) {   /* (a unique region takes no scene) */
-            link(-1, S.sceneRow + (3 - (d1 - 40)));
-            invalidateLEDCache();
-            forceRedraw();
+            link(-1, sideRow(d1));
+            repaint();
         }
         /* a side button alone is nothing here: launching is the clip world's */
         return true;
@@ -304,8 +299,7 @@ export function songOnCC(d1, d2) {
         /* the Session rows under a held step, as in Session View */
         if (d2 === 127) {
             S.sceneRow = Math.max(0, Math.min(SESSION_ROWS - 4, S.sceneRow + (d1 === MoveDown ? 1 : -1)));
-            invalidateLEDCache();
-            forceRedraw();
+            repaint();
         }
         return true;
     }
@@ -315,8 +309,7 @@ export function songOnCC(d1, d2) {
         if (d2 === 127 && !S.songHeld) {
             if (S.shiftHeld) zoom(d1 === MoveRight ? -1 : 1);
             else page(d1 === MoveRight ? 1 : -1);
-            invalidateLEDCache();
-            forceRedraw();
+            repaint();
         }
         return true;
     }
@@ -392,6 +385,5 @@ function loopCC(d2) {
             }
         }
     }
-    invalidateLEDCache();
-    forceRedraw();
+    repaint();
 }

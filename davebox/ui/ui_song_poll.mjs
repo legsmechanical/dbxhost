@@ -12,6 +12,7 @@ import { disarmRecord } from './ui_record.mjs';
 import { followActive } from './ui_prefs.mjs';
 import { clipEdPage, clipEdPoll } from './ui_song_clipedit.mjs';
 import { holdTick, songLive } from './ui_song_input.mjs';
+import { repaint } from './ui_song_leds.mjs';
 import { CLIP_HID0, JOB_COPY_IDLE, JOB_LINKED, JOB_REASONS, JOB_TAKE_END, SESSION_ROWS,
          parseSongRegions } from './ui_song_model.mjs';
 import { lastAnsweredJob, linkSentTick, readJobs, songEdit, songEditsOut,
@@ -54,6 +55,17 @@ function readDigest(get) {
     return get('song_digest');
 }
 
+/* song_digest "rev len loopSet loopOn loopA loopB jobs jerr jseq [udSeq]|":
+ * its fields, or null (not read, or not one). */
+function parseDigest(d) {
+    if (!d) return null;
+    const bar = String(d).indexOf('|');
+    if (bar < 0) return null;
+    const h = String(d).slice(0, bar).split(' ').map((x) => parseInt(x, 10));
+    if ((h.length !== 9 && h.length !== 10) || h.some((x) => !(x >= 0))) return null;
+    return h;
+}
+
 /* One poll: `get` answers a key. A failed read keeps the mirror and retries. */
 export function songPoll(get) {
     /* (also once it closed mid-edit, and for an edit sent from elsewhere —
@@ -61,12 +73,8 @@ export function songPoll(get) {
     if (!songLive()) { if (S.songClipEd || songJobLocked() || songEditsOut()) songPollJobs(get); return; }
     holdTick();
     readPosition(get);
-    const d = readDigest(get);
-    if (!d) return;
-    const bar = String(d).indexOf('|');
-    if (bar < 0) return;
-    const h = String(d).slice(0, bar).split(' ').map((x) => parseInt(x, 10));
-    if ((h.length !== 9 && h.length !== 10) || h.some((x) => !(x >= 0))) return;
+    const h = parseDigest(readDigest(get));
+    if (!h) return;
     const m = S.song;
     readJobs(h[6], h[7], h[8]);            /* (first: a step the cue now names is the edit just answered) */
     readUndo(h[9]);
@@ -81,20 +89,15 @@ export function songPoll(get) {
     m.loopSet = !!h[2]; m.loopOn = !!h[3]; m.loopA = h[4]; m.loopB = h[5];
     m.sr = sr;
     S.screenDirty = true;
-    invalidateLEDCache();
-    forceRedraw();
+    repaint();
 }
 
 /* The region clip editor's own edit (a side button: songClipEdAssign) waits
  * for its answer as the song screen's do; nothing else of the song is read
  * there. */
 function songPollJobs(get) {
-    const d = readDigest(get);
-    if (!d) return;
-    const bar = String(d).indexOf('|');
-    if (bar < 0) return;
-    const h = String(d).slice(0, bar).split(' ').map((x) => parseInt(x, 10));
-    if ((h.length !== 9 && h.length !== 10) || h.some((x) => !(x >= 0))) return;
+    const h = parseDigest(readDigest(get));
+    if (!h) return;
     readJobs(h[6], h[7], h[8]);
     readUndo(h[9]);
 }
@@ -162,8 +165,7 @@ export function songPollMs(txt) {
         if (mu) S.trackMuted[t] = mu[t] === '1';
         if (so) S.trackSoloed[t] = so[t] === '1';
     }
-    invalidateLEDCache();
-    forceRedraw();
+    repaint();
 }
 
 /* The engine's word on a take or a Capture (song_ms: rec_seq moved, rec_err
@@ -181,8 +183,7 @@ function recAnswer(err) {
         if (rec) disarmRecord();
         showActionPopup(rec ? 'CAN NOT RECORD' : 'CAN NOT CAPTURE', JOB_REASONS[JOB_LINKED]);
     } else return;
-    invalidateLEDCache();
-    forceRedraw();
+    repaint();
 }
 
 /* The Session sync never reads a hidden row (a unique region's copy), so the

@@ -8,7 +8,7 @@
 
 import { songEnter, songReturn, songLeave, songOnCC, songOnPlay, songOnRec, songModalUp, songCloseOpen, songBackChord, songOwnsClick, songUndoRefused,
          songClipEdPlay, songClipEdExit, songClipEdUp, songClipEdAssign, songClipEdSidesOff, songCopyRefused,
-         songSessionAsk, pasteSlots, rowSlots } from './ui_song.mjs';
+         songSessionAsk, songPasteAsk, rowSlots } from './ui_song.mjs';
 import { inputBankKnob, inputBankReset } from './ui_audio_input.mjs';
 import { auRecPress } from './ui_audio_rec.mjs';
 import {
@@ -4207,13 +4207,13 @@ function _onCC_side(d1, d2) {
                     invalidateLEDCache();
                     showActionPopup(S.shiftHeld ? 'CUT' : 'COPIED');
                 } else if (S.copySrc.kind === 'drum_clip') {
-                    if (!songSessionAsk('PASTE', pasteSlots(S.copySrc.track, S.copySrc.clip, S.activeTrack, clipIdx, false))) return;
+                    if (!songPasteAsk(S.activeTrack, clipIdx, false)) return;
                     copyDrumClip(S.copySrc.track, S.copySrc.clip, S.activeTrack, clipIdx);
                     invalidateLEDCache();
                     forceRedraw();
                     showActionPopup('PASTED');
                 } else if (S.copySrc.kind === 'cut_drum_clip') {
-                    if (!songSessionAsk('PASTE', pasteSlots(S.copySrc.track, S.copySrc.clip, S.activeTrack, clipIdx, true))) return;
+                    if (!songPasteAsk(S.activeTrack, clipIdx, true)) return;
                     cutDrumClip(S.copySrc.track, S.copySrc.clip, S.activeTrack, clipIdx);
                     S.copySrc = { kind: 'drum_clip', track: S.activeTrack, clip: clipIdx };
                     invalidateLEDCache();
@@ -4230,14 +4230,14 @@ function _onCC_side(d1, d2) {
                     invalidateLEDCache();
                     showActionPopup(S.shiftHeld ? 'CUT' : 'COPIED');
                 } else if (S.copySrc.kind === 'clip') {
-                    if (!songSessionAsk('PASTE', pasteSlots(S.copySrc.track, S.copySrc.clip, S.activeTrack, clipIdx, false))) return;
+                    if (!songPasteAsk(S.activeTrack, clipIdx, false)) return;
                     if (copyClip(S.copySrc.track, S.copySrc.clip, S.activeTrack, clipIdx) !== false) {
                         invalidateLEDCache();
                         forceRedraw();
                         showActionPopup('PASTED');
                     }
                 } else if (S.copySrc.kind === 'cut_clip') {
-                    if (!songSessionAsk('PASTE', pasteSlots(S.copySrc.track, S.copySrc.clip, S.activeTrack, clipIdx, true))) return;
+                    if (!songPasteAsk(S.activeTrack, clipIdx, true)) return;
                     if (cutClip(S.copySrc.track, S.copySrc.clip, S.activeTrack, clipIdx) !== false) {
                         S.copySrc = { kind: 'clip', track: S.activeTrack, clip: clipIdx };
                         invalidateLEDCache();

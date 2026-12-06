@@ -2812,6 +2812,7 @@ export function heldStepCells() {
     const noteLabel = noteSub ? noteName + noteSub : noteName;
     const tps = S.clipTPS[t][ac] || 24;
     const _gateSteps = S.stepEditGate / tps;
+    const _past = songPastEnd(t, ac, S.heldStep, _gateSteps);
     return [
         /* ⚠ `blank` is about the DRAWING — the value is big text, not an arc —
          * and says nothing about whether the knob works. These two DO: K1 nudges
@@ -2840,9 +2841,8 @@ export function heldStepCells() {
             ? (knobAltOn(2)
                 ? { kind: 'arc', label: 'Start', name: 'Start', text: S.stepEditXstart + '%', norm: S.stepEditXstart / 100, opens: true }
                 : { kind: 'arc', label: 'Leng', name: 'Length', text: S.stepEditXlen + '%', norm: S.stepEditXlen / 100, opens: true })
-            : songPastEnd(t, ac, S.heldStep, _gateSteps) > 0
-                ? { kind: 'valsq', label: 'Leng', name: 'Length ' + songPastText(songPastEnd(t, ac, S.heldStep, _gateSteps)),
-                    text: songPastShort(songPastEnd(t, ac, S.heldStep, _gateSteps)) }
+            : _past > 0
+                ? { kind: 'valsq', label: 'Leng', name: 'Length ' + songPastText(_past), text: songPastShort(_past) }
                 : { kind: 'valsq', label: 'Leng', name: 'Length',
                     text: fmtStepLen(_gateSteps) },
         /* a Slicer plays every slice at one level (Josh, 2026-11-02: "no
