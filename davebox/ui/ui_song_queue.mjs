@@ -44,7 +44,7 @@ export function readJobs(jobs, err, seq) {
         if (f && err === JOB_UFULL) songFullCard();
         else if (f) showActionPopup(f.edit || 'CAN NOT ASSIGN', ...reasonLines(err));
         m.rev = -1;
-        if (f) flightTakenBack(f);
+        if (f) flightTakenBack(f, err);
     }
     /* the engine has done this write: believe the next digest — unless
      * something was written after it, whose echo is still on its way */
@@ -52,10 +52,10 @@ export function readJobs(jobs, err, seq) {
     songFlush();
 }
 
-/* A flight refused or never answered: what it put on its hold's screen goes
- * (never another hold's). */
-function flightTakenBack(f) {
-    if (f.refused) f.refused();
+/* A flight refused (err, the engine's answer) or never answered (err
+ * undefined): what it put on its hold's screen goes (never another hold's). */
+function flightTakenBack(f, err) {
+    if (f.refused) f.refused(err);
     if (f.hold && f.hold === S.songHeld) {
         for (const [t, row, prev] of f.undo) if (f.hold.assigned[t] === row) f.hold.assigned[t] = prev;
         S.screenDirty = true;
@@ -86,8 +86,8 @@ export function songWrite(key, val) {
  * the links, one a poll, each waiting for the answer to the one before (the
  * engine answers every edit at once), so two edits in one tick never
  * coalesce and a refusal is known to be its own — said under `title`. */
-export function songEdit(title, key, val) {
-    linkWrite(key, val, { edit: title, key });
+export function songEdit(title, key, val, refused) {
+    linkWrite(key, val, refused ? { edit: title, key, refused } : { edit: title, key });
 }
 
 /* The jobs that run only with the transport stopped and take every input

@@ -143,9 +143,27 @@ function readUndo(seq, owner) {
     markJsUndo('song', songUndo, songRedo);
 }
 
-function songUndo() { songEdit('CAN NOT UNDO', 'song_undo', ''); }
+function songUndo() { songEdit('CAN NOT UNDO', 'song_undo', '', (err) => songStepRefused(false, err)); }
 
-function songRedo() { songEdit('CAN NOT REDO', 'song_redo', ''); }
+function songRedo() { songEdit('CAN NOT REDO', 'song_redo', '', (err) => songStepRefused(true, err)); }
+
+/* A refused Undo (redo false) or Redo: the button turned at the press
+ * (ui_input_cc), before the answer, so it turns back — the engine kept the
+ * step (TRY AGAIN, TRANSPORT RUNNING) — or, when the engine holds no step
+ * any more (NOTHING LEFT, SONG CHANGED), the song's unit leaves the button
+ * rather than alternate Undo and Redo, each refused. Never answered: the
+ * engine may have done it, so the button stays as the press left it. */
+const JOB_NOUNDO = 20, JOB_UCHANGED = 21;
+function songStepRefused(redo, err) {
+    if (err === undefined) return;
+    const u = redo ? S.undoJs : S.redoJs;               /* where the press put the song's unit */
+    if (!u || u.kind !== 'song') return;                /* (something else has the button since) */
+    if (redo) S.undoJs = null; else S.redoJs = null;
+    S.undoAvailable = S.redoAvailable = false;
+    if (err === JOB_NOUNDO || err === JOB_UCHANGED) return;
+    if (redo) { S.redoJs = u; S.redoAvailable = true; }
+    else { S.undoJs = u; S.undoAvailable = true; }
+}
 
 /* song_cs: each Session slot's content length in song steps, as the DSP
  * makes a region from it (the clip's resolution, a drum clip's longest
