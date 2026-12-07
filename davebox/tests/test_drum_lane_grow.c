@@ -56,7 +56,7 @@ int main(void) {
         HX_ASSERT(track_has_grown(inst, 2), "the track counts as grown");
         /* (converting a track with a grown lane: tests/test_convert_grown.c) */
         for (int i = 0; i < 40; i++) hx_render(h, 1);
-        HX_ASSERT(!inst->ub_blk[0] && !inst->ub_blk[1], "no Undo blocks committed for a grown lane");
+        HX_ASSERT(!inst->ub_blk[0][0] && !inst->ub_blk[1][0], "no Undo blocks committed for a grown lane");
         HX_ASSERT(!dl->cb_pending, "the lane's pending flag cleared with its answer");
         /* a step past 256 */
         dl->clip.length = 1024;

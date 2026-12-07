@@ -149,7 +149,7 @@ int main(void) {
         clip_t *sm = &inst->tracks[2].clips[0];
         HX_ASSERT(clip_grow(sm, 1024), "control: a smaller grown clip");
         hx_render(h, 1);
-        HX_ASSERT(inst->ub_cap[0] >= 4096, "control: the Undo block is sized to the largest");
+        HX_ASSERT(inst->ub_cap[0][0] >= 4096, "control: the Undo block is sized to the largest");
         hx_set_param(h, "t2_c0_step_700_toggle", "60 100");
         hx_set_param(h, "t2_c0_clear", "1");
         hx_set_param(h, "undo_restore", "1");
@@ -243,10 +243,10 @@ int main(void) {
         clip_t *cl; hx_t *h = grown(2048, &cl);
         seq8_instance_t *inst = (seq8_instance_t *)h->inst;
         hx_render(h, 1);
-        HX_ASSERT(inst->ub_blk[0] && inst->ub_blk[1], "control: Undo blocks made");
+        HX_ASSERT(inst->ub_blk[0][0] && inst->ub_blk[1][0], "control: Undo blocks made");
         clip_release_request(inst, 1, 0);
         hx_render(h, 2);                              /* checked once a block, then freed by the feeder */
-        HX_ASSERT(!inst->ub_blk[0] && !inst->ub_blk[1], "no grown clip left: the Undo blocks are freed");
+        HX_ASSERT(!inst->ub_blk[0][0] && !inst->ub_blk[1][0], "no grown clip left: the Undo blocks are freed");
         hx_destroy(h);
     }
 
@@ -268,7 +268,7 @@ int main(void) {
         int n = 0, cap = 0;
         for (int i = 0; i < PA_MAX_ENTRIES; i++)
             if (inst->pa_entries[i].used && inst->pa_entries[i].track == 1) { n = inst->pa_entries[i].count; cap = (int)inst->pa_entries[i].pcap; }
-        HX_ASSERT(!inst->ub_blk[0] && n == 700 && cap > 512, "the Undo block did not fit, the lane grew anyway: all 700 points");
+        HX_ASSERT(!inst->ub_blk[0][0] && n == 700 && cap > 512, "the Undo block did not fit, the lane grew anyway: all 700 points");
         hx_destroy(h);
     }
 

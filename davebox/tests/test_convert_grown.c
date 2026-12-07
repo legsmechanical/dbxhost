@@ -54,7 +54,7 @@ static void bytes_ok(seq8_instance_t *I, const char *what) {
             if (dc) for (int l = 0; l < DRUM_LANES; l++) if (dl_owned(dc, l)) n += blk(dc->lane_p[l]->clip.ext);
         }
     for (int k = 0; k < PA_MAX_ENTRIES; k++) n += blk(I->pa_entries[k].pblk);
-    for (int i = 0; i < 2; i++) { n += blk(I->ub_blk[i]); for (int l = 0; l < DRUM_LANES; l++) n += blk(I->dub_blk[i][l]); }
+    for (int i = 0; i < 2; i++) { for (int k = 0; k < UNDO_MAX_CLIPS; k++) n += blk(I->ub_blk[i][k]); for (int l = 0; l < DRUM_LANES; l++) n += blk(I->dub_blk[i][l]); }
     snprintf(m, sizeof m, "%s: %zu bytes committed, %zu bound", what, g_cb_bytes, n);
     HX_ASSERT(g_cb_bytes == n, m);
 }

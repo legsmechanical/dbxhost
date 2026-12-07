@@ -11,10 +11,247 @@
  * segment (transport) / the tN_ block. undo_restore/redo_restore build
  * inst->last_restore_info (char[64], read by JS); that string-build -- incl.
  * the deliberate `_off < _cap` snprintf-underflow clamp -- moves verbatim. */
+/* ---- Session copies of grown clips: room made first (copy_prep) ----
+ *
+ * A clip grown past 256 steps copies only into a clip grown as far, and an
+ * Undo step holds a grown clip only in a block made for its slot. The SPI
+ * thread never allocates, so a copy / cut (a clip or a row) that involves a
+ * grown clip is asked ahead: copy_prep "<seq> <op> <cut> <a> <b> [<c> <d>]"
+ * names it, each block the feeder is asked for what it needs (cp_room), and
+ * copy_ready answers "<seq> <state>" (1 ready, 0 waiting, -1 refused: the
+ * song's memory). The UI then sends the edit as ever; one sent without the
+ * room it needs is refused, nothing changed. copy_need_<op>_<cut>_<a>_<b>_<c>_<d>
+ * says whether an edit needs asking ahead at all (1), so an edit of 256-step
+ * clips goes straight through. copy_cancel gives back what a prep took. */
+enum { CP_CLIP = 1, CP_ROW = 2 };
+typedef struct { uint8_t op, cut, a, b, c, d; } cp_req_t;
+typedef struct { uint8_t st, sc, dt, dc; } cp_pair_t;
+
+/* The (source, destination) clips of an edit. */
+static int cp_pairs(const cp_req_t *r, cp_pair_t *p) {
+    if (r->op == CP_CLIP) {
+        if (r->a >= NUM_TRACKS || r->c >= NUM_TRACKS || r->b >= NUM_CLIPS || r->d >= NUM_CLIPS) return 0;
+        if (r->a == r->c && r->b == r->d) return 0;
+        p[0].st = r->a; p[0].sc = r->b; p[0].dt = r->c; p[0].dc = r->d;
+        return 1;
+    }
+    if (r->op == CP_ROW) {
+        if (r->a >= NUM_CLIPS || r->b >= NUM_CLIPS || r->a == r->b) return 0;
+        for (int t = 0; t < NUM_TRACKS; t++) { p[t].st = p[t].dt = (uint8_t)t; p[t].sc = r->a; p[t].dc = r->b; }
+        return NUM_TRACKS;
+    }
+    return 0;
+}
+
+/* How far a destination is grown once the copy is in: its own size, or the
+ * source's (0: on its grid). */
+static uint32_t cp_dst_cap(const clip_t *s, const clip_t *d) {
+    uint32_t n = d->ext ? d->cap : 0;
+    if (s->ext && s->cap > n) n = s->cap;
+    return n;
+}
+
+/* The steps each slot of the edit's Undo step holds a grown clip of
+ * (0: none), in the slots the edit's undo_begin_* takes them in: a copy, its
+ * destination(s); a cut, its source(s) then its destination(s). */
+static int cp_slots(const seq8_instance_t *inst, const cp_req_t *r, const cp_pair_t *p, int n,
+                    uint32_t *need) {
+    int k = 0;
+    if (r->cut)
+        for (int i = 0; i < n; i++) {
+            const clip_t *s = &inst->tracks[p[i].st].clips[p[i].sc];
+            need[k++] = s->ext ? s->cap : 0;
+        }
+    for (int i = 0; i < n; i++)
+        need[k++] = cp_dst_cap(&inst->tracks[p[i].st].clips[p[i].sc], &inst->tracks[p[i].dt].clips[p[i].dc]);
+    return k;
+}
+
+/* Does the edit involve a grown clip, a grown drum lane or a lane past 512
+ * points, on either side? (0: it needs nothing made) */
+static int cp_need(const seq8_instance_t *inst, const cp_req_t *r) {
+    cp_pair_t p[NUM_TRACKS];
+    const int n = cp_pairs(r, p);
+    for (int i = 0; i < n; i++)
+        if (slot_grown(inst, p[i].st, p[i].sc) || slot_grown(inst, p[i].dt, p[i].dc)
+            || !pa_clip_fits(inst, p[i].st, p[i].sc) || !pa_clip_fits(inst, p[i].dt, p[i].dc)) return 1;
+    return 0;
+}
+
+/* Is the room the edit needs made? 1 yes, 0 not yet (asked of the feeder
+ * when `ask`), -1 refused (the song's memory). SPI thread. */
+static int cp_room(seq8_instance_t *inst, const cp_req_t *r, int ask) {
+    cp_pair_t p[NUM_TRACKS];
+    uint32_t need[UNDO_MAX_CLIPS];
+    const int n = cp_pairs(r, p);
+    const int fresh = ask && inst->cp.fresh;
+    int res = 1;
+    for (int i = 0; i < n; i++) {
+        /* not yet: a grown drum lane, a lane past 512 points */
+        if (drum_clip_grown(inst->tracks[p[i].st].drum_clips[p[i].sc])
+            || drum_clip_grown(inst->tracks[p[i].dt].drum_clips[p[i].dc])
+            || !pa_clip_fits(inst, p[i].st, p[i].sc) || !pa_clip_fits(inst, p[i].dt, p[i].dc)) return -1;
+        const clip_t *s = &inst->tracks[p[i].st].clips[p[i].sc];
+        const clip_t *d = &inst->tracks[p[i].dt].clips[p[i].dc];
+        if (!s->ext || (d->ext && d->cap >= s->cap)) continue;
+        if (inst->cb_refused[p[i].dt][p[i].dc] && !fresh) return -1;
+        res = 0;
+        if (ask && (!inst->cb_pending[p[i].dt][p[i].dc] || inst->cb_refused[p[i].dt][p[i].dc])) {
+            if (!d->ext) inst->cp.grew[i] = 1;
+            (void)clip_grow_request(inst, p[i].dt, p[i].dc, s->cap);
+        }
+    }
+    const int ns = cp_slots(inst, r, p, n, need);
+    const int drop = __atomic_load_n(&inst->ub_drop, __ATOMIC_ACQUIRE);
+    for (int k = 0; k < ns; k++) {
+        if (need[k] <= SEQ_STEPS) continue;
+        if (k && ask && inst->ub_want[k] < need[k]) inst->ub_want[k] = need[k];
+        if (drop || __atomic_load_n(&inst->ub_cap[0][k], __ATOMIC_ACQUIRE) < need[k]
+                 || __atomic_load_n(&inst->ub_cap[1][k], __ATOMIC_ACQUIRE) < need[k]) {
+            if (!cb_retry_ok(&g_memo_ub)) return -1;
+            res = 0;
+        }
+    }
+    if (ask) inst->cp.fresh = 0;
+    return res;
+}
+
+/* The request a prep is for. */
+static cp_req_t cp_cur(const seq8_instance_t *inst) {
+    cp_req_t r = { inst->cp.op, inst->cp.cut, inst->cp.a, inst->cp.b, inst->cp.c, inst->cp.d };
+    return r;
+}
+static int cp_same(const cp_req_t *x, const cp_req_t *y) {
+    return x->op == y->op && x->cut == y->cut && x->a == y->a && x->b == y->b && x->c == y->c && x->d == y->d;
+}
+
+/* A prep whose edit is not made: the destinations it grew go back to their
+ * grids (they held 256-step clips: nothing is lost). */
+static void cp_giveback(seq8_instance_t *inst) {
+    if (!inst->cp.busy) return;
+    const cp_req_t r = cp_cur(inst);
+    cp_pair_t p[NUM_TRACKS];
+    const int n = cp_pairs(&r, p);
+    for (int i = 0; i < n; i++)
+        if (inst->cp.grew[i]) clip_release_request(inst, p[i].dt, p[i].dc);
+    memset(inst->cp.grew, 0, sizeof inst->cp.grew);
+    inst->cp.busy = 0;
+}
+
+/* May this edit run now? Yes when it needs nothing made, or its room is
+ * made; else it is refused, nothing changed. The prep it was asked by is
+ * done either way. */
+static int cp_ok(seq8_instance_t *inst, const cp_req_t *r) {
+    const int ok = !cp_need(inst, r) || cp_room(inst, r, 0) == 1;
+    if (inst->cp.busy) {
+        const cp_req_t c = cp_cur(inst);
+        if (cp_same(&c, r)) {
+            if (ok) { memset(inst->cp.grew, 0, sizeof inst->cp.grew); inst->cp.busy = 0; }
+            else cp_giveback(inst);
+        }
+    }
+    return ok;
+}
+
+/* "<op>_<cut>_<a>_<b>_<c>_<d>" or the same with spaces: the request. */
+static int cp_parse(const char *v, cp_req_t *r) {
+    int x[6] = {0}, i;
+    for (i = 0; i < 6 && *v; i++) {
+        while (*v == ' ' || *v == '_') v++;
+        if (*v < '0' || *v > '9') break;
+        while (*v >= '0' && *v <= '9') x[i] = x[i] * 10 + (*v++ - '0');
+        if (x[i] > 255) return 0;
+    }
+    if (i < 4) return 0;
+    r->op = (uint8_t)x[0]; r->cut = (uint8_t)(x[1] != 0);
+    r->a = (uint8_t)x[2]; r->b = (uint8_t)x[3]; r->c = (uint8_t)x[4]; r->d = (uint8_t)x[5];
+    cp_pair_t p[NUM_TRACKS];
+    return cp_pairs(r, p) > 0;
+}
+static int cp_need_key(const seq8_instance_t *inst, const char *v) {
+    cp_req_t r;
+    return cp_parse(v, &r) ? cp_need(inst, &r) : 0;
+}
+
+/* SPI thread, each block: a prep goes on asking (and is answered by
+ * copy_ready); with none, Undo slot blocks no step holds are let go. */
+static void cp_step(seq8_instance_t *inst) {
+    if (inst->cp.busy) {
+        if (inst->cp.state >= 0) {
+            const cp_req_t r = cp_cur(inst);
+            inst->cp.state = (int8_t)cp_room(inst, &r, 1);
+            if (inst->cp.state < 0) { cp_giveback(inst); inst->cp.busy = 1; inst->cp.state = -1; }
+        }
+        return;
+    }
+    for (int k = 1; k < UNDO_MAX_CLIPS; k++)
+        if (inst->ub_want[k] && !ub_slot_held(inst, k)) { inst->ub_want[k] = 0; inst->ub_check = 1; }
+}
+
+/* A clip's steps and notes onto dst: as the Session copy has always written
+ * them for 256-step clips (the steps, the notes rebuilt from them); a grown
+ * clip, or one copied into a grown clip, whole — every step it holds, and its
+ * notes as they are (the room for them made first: cp_ok). */
+static void cp_clip_steps(clip_t *dst, const clip_t *src) {
+    if (!src->ext && !dst->ext) {
+        memcpy(dst->steps,            src->steps,            SEQ_STEPS);
+        memcpy(dst->step_notes,       src->step_notes,       SEQ_STEPS * 8);
+        memcpy(dst->step_note_count,  src->step_note_count,  SEQ_STEPS);
+        memcpy(dst->step_vel,         src->step_vel,         SEQ_STEPS);
+        memcpy(dst->step_gate,        src->step_gate,        SEQ_STEPS * sizeof(uint16_t));
+        memcpy(dst->note_tick_offset, src->note_tick_offset, SEQ_STEPS * 8 * sizeof(int16_t));
+        memcpy(dst->step_iter,    src->step_iter,    SEQ_STEPS);
+        memcpy(dst->step_random,  src->step_random,  SEQ_STEPS);
+        memcpy(dst->step_ratchet, src->step_ratchet, SEQ_STEPS);
+        memcpy(dst->step_xrev, src->step_xrev, SEQ_STEPS);
+        memcpy(dst->step_xsemi, src->step_xsemi, SEQ_STEPS);
+        memcpy(dst->step_xstart, src->step_xstart, SEQ_STEPS);
+        memcpy(dst->step_xlen, src->step_xlen, SEQ_STEPS);
+        clip_migrate_to_notes(dst);
+        return;
+    }
+    const size_t n = src->cap < dst->cap ? src->cap : dst->cap;   /* (cp_ok: dst holds src) */
+    clip_steps_copy(dst, src, n);
+    clip_steps_reset(dst, n, dst->cap);
+    const uint32_t nc = src->note_count < dst->note_cap ? src->note_count : dst->note_cap;
+    memcpy(dst->notes, src->notes, (size_t)nc * sizeof(note_t));
+    if (dst->note_cap > nc) memset(dst->notes + nc, 0, (size_t)(dst->note_cap - nc) * sizeof(note_t));
+    dst->note_count = (uint16_t)nc;
+    dst->xs_n = src->xs_n;
+    memcpy(dst->xs, src->xs, sizeof dst->xs);
+    dst->occ_dirty = 1;
+}
+
 static int sp_globals_edit(sp_ctx_t *cx) {
     seq8_instance_t *inst = cx->inst;
     const char *key = cx->key;
     const char *val = cx->val;
+
+    if (!strcmp(key, "copy_prep")) {     /* "<seq> <op> <cut> <a> <b> [<c> <d>]" */
+        const char *p = val;
+        uint32_t seq = 0;
+        cp_req_t r;
+        while (*p == ' ') p++;
+        while (*p >= '0' && *p <= '9') seq = seq * 10 + (uint32_t)(*p++ - '0');
+        if (inst->cp.busy) {                 /* another prep's: given back */
+            const cp_req_t c = cp_cur(inst);
+            if (!cp_parse(p, &r) || !cp_same(&c, &r)) cp_giveback(inst);
+        }
+        inst->cp.seq = seq;
+        if (!cp_parse(p, &r)) { inst->cp.busy = 0; return 1; }
+        if (!inst->cp.busy) { memset(inst->cp.grew, 0, sizeof inst->cp.grew); inst->cp.fresh = 1; }
+        inst->cp.op = r.op; inst->cp.cut = r.cut;
+        inst->cp.a = r.a; inst->cp.b = r.b; inst->cp.c = r.c; inst->cp.d = r.d;
+        inst->cp.busy = 1;
+        inst->cp.state = (int8_t)cp_room(inst, &r, 1);
+        if (inst->cp.state < 0) { cp_giveback(inst); inst->cp.busy = 1; inst->cp.state = -1; }
+        return 1;
+    }
+    if (!strcmp(key, "copy_cancel")) {
+        cp_giveback(inst);
+        inst->cp.busy = 0;
+        return 1;
+    }
 
     if (!strcmp(key, "clip_copy")) {
         const char *p = val;
@@ -45,7 +282,10 @@ static int sp_globals_edit(sp_ctx_t *cx) {
                     return 1;
                 }
             }
-            if (src->ext || dst->ext || !pa_clip_fits(inst, srcT, srcC) || !pa_clip_fits(inst, dstT, dstC)) return 1;   /* a grown clip or lane, either side: refused */
+            {   /* a grown clip: only with its room made (copy_prep), else refused */
+                const cp_req_t r = { CP_CLIP, 0, (uint8_t)srcT, (uint8_t)srcC, (uint8_t)dstT, (uint8_t)dstC };
+                if (!cp_ok(inst, &r)) return 1;
+            }
             undo_begin_single(inst, dstT, dstC);
             dst->length        = src->length;
             dst->loop_start    = src->loop_start;
@@ -54,21 +294,8 @@ static int sp_globals_edit(sp_ctx_t *cx) {
             dst->playback_audio_reverse = src->playback_audio_reverse;
             dst->pp_dir_state   = initial_pp_dir(dst->playback_dir);
             dst->pfx_params    = src->pfx_params;
-            memcpy(dst->steps,           src->steps,           SEQ_STEPS);
-            memcpy(dst->step_notes,      src->step_notes,      SEQ_STEPS * 8);
-            memcpy(dst->step_note_count, src->step_note_count, SEQ_STEPS);
-            memcpy(dst->step_vel,        src->step_vel,        SEQ_STEPS);
-            memcpy(dst->step_gate,       src->step_gate,       SEQ_STEPS * sizeof(uint16_t));
-            memcpy(dst->note_tick_offset, src->note_tick_offset, SEQ_STEPS * 8 * sizeof(int16_t));
-            memcpy(dst->step_iter,    src->step_iter,    SEQ_STEPS);
-            memcpy(dst->step_random,  src->step_random,  SEQ_STEPS);
-            memcpy(dst->step_ratchet, src->step_ratchet, SEQ_STEPS);
-            memcpy(dst->step_xrev, src->step_xrev, SEQ_STEPS);
-            memcpy(dst->step_xsemi, src->step_xsemi, SEQ_STEPS);
-            memcpy(dst->step_xstart, src->step_xstart, SEQ_STEPS);
-            memcpy(dst->step_xlen, src->step_xlen, SEQ_STEPS);
             dst->active = src->active;
-            clip_migrate_to_notes(dst);
+            cp_clip_steps(dst, src);
             clip_copy_cond_fields(dst, src);
             clip_copy_program(dst, src);
             at_put(inst, &inst->tracks[dstT], dstC, at_r(&inst->tracks[srcT], srcC));
@@ -95,9 +322,10 @@ static int sp_globals_edit(sp_ctx_t *cx) {
         srcRow = clamp_i(srcRow, 0, NUM_CLIPS-1);
         dstRow = clamp_i(dstRow, 0, NUM_CLIPS-1);
         if (srcRow == dstRow) return 1;
-        for (t = 0; t < NUM_TRACKS; t++)              /* a grown clip in either row: refused */
-            if (slot_grown(inst, t, srcRow) || slot_grown(inst, t, dstRow)
-                || !pa_clip_fits(inst, t, srcRow) || !pa_clip_fits(inst, t, dstRow)) return 1;
+        {   /* a grown clip in either row: only with its room made (copy_prep), else refused */
+            const cp_req_t r = { CP_ROW, 0, (uint8_t)srcRow, (uint8_t)dstRow, 0, 0 };
+            if (!cp_ok(inst, &r)) return 1;
+        }
         undo_begin_row(inst, dstRow);
         for (t = 0; t < NUM_TRACKS; t++) {
             clip_t *src = &inst->tracks[t].clips[srcRow];
@@ -109,21 +337,8 @@ static int sp_globals_edit(sp_ctx_t *cx) {
             dst->playback_audio_reverse = src->playback_audio_reverse;
             dst->pp_dir_state   = initial_pp_dir(dst->playback_dir);
             dst->pfx_params     = src->pfx_params;
-            memcpy(dst->steps,           src->steps,           SEQ_STEPS);
-            memcpy(dst->step_notes,      src->step_notes,      SEQ_STEPS * 8);
-            memcpy(dst->step_note_count, src->step_note_count, SEQ_STEPS);
-            memcpy(dst->step_vel,        src->step_vel,        SEQ_STEPS);
-            memcpy(dst->step_gate,       src->step_gate,       SEQ_STEPS * sizeof(uint16_t));
-            memcpy(dst->note_tick_offset, src->note_tick_offset, SEQ_STEPS * 8 * sizeof(int16_t));
-            memcpy(dst->step_iter,    src->step_iter,    SEQ_STEPS);
-            memcpy(dst->step_random,  src->step_random,  SEQ_STEPS);
-            memcpy(dst->step_ratchet, src->step_ratchet, SEQ_STEPS);
-            memcpy(dst->step_xrev, src->step_xrev, SEQ_STEPS);
-            memcpy(dst->step_xsemi, src->step_xsemi, SEQ_STEPS);
-            memcpy(dst->step_xstart, src->step_xstart, SEQ_STEPS);
-            memcpy(dst->step_xlen, src->step_xlen, SEQ_STEPS);
             dst->active = src->active;
-            clip_migrate_to_notes(dst);
+            cp_clip_steps(dst, src);
             clip_copy_cond_fields(dst, src);
             clip_copy_program(dst, src);
             pa_copy_clip(inst, t, srcRow, t, dstRow);
@@ -181,7 +396,10 @@ static int sp_globals_edit(sp_ctx_t *cx) {
             clip_t *src = &srcTr->clips[srcC];
             clip_t *dst = &dstTr->clips[dstC];
             if (au_kind(srcTr->pad_mode) != au_kind(dstTr->pad_mode)) return 1;   /* a cut stays in its kind */
-            if (src->ext || dst->ext || !pa_clip_fits(inst, srcT, srcC) || !pa_clip_fits(inst, dstT, dstC)) return 1;   /* a grown clip or lane, either side: refused */
+            {   /* a grown clip: only with its room made (copy_prep), else refused */
+                const cp_req_t r = { CP_CLIP, 1, (uint8_t)srcT, (uint8_t)srcC, (uint8_t)dstT, (uint8_t)dstC };
+                if (!cp_ok(inst, &r)) return 1;
+            }
             undo_begin_clip_pair(inst, srcT, srcC, dstT, dstC);
             dst->length         = src->length;
             dst->loop_start     = src->loop_start;
@@ -190,21 +408,8 @@ static int sp_globals_edit(sp_ctx_t *cx) {
             dst->playback_audio_reverse = src->playback_audio_reverse;
             dst->pp_dir_state   = initial_pp_dir(dst->playback_dir);
             dst->pfx_params     = src->pfx_params;
-            memcpy(dst->steps,            src->steps,            SEQ_STEPS);
-            memcpy(dst->step_notes,       src->step_notes,       SEQ_STEPS * 8);
-            memcpy(dst->step_note_count,  src->step_note_count,  SEQ_STEPS);
-            memcpy(dst->step_vel,         src->step_vel,         SEQ_STEPS);
-            memcpy(dst->step_gate,        src->step_gate,        SEQ_STEPS * sizeof(uint16_t));
-            memcpy(dst->note_tick_offset, src->note_tick_offset, SEQ_STEPS * 8 * sizeof(int16_t));
-            memcpy(dst->step_iter,    src->step_iter,    SEQ_STEPS);
-            memcpy(dst->step_random,  src->step_random,  SEQ_STEPS);
-            memcpy(dst->step_ratchet, src->step_ratchet, SEQ_STEPS);
-            memcpy(dst->step_xrev, src->step_xrev, SEQ_STEPS);
-            memcpy(dst->step_xsemi, src->step_xsemi, SEQ_STEPS);
-            memcpy(dst->step_xstart, src->step_xstart, SEQ_STEPS);
-            memcpy(dst->step_xlen, src->step_xlen, SEQ_STEPS);
             dst->active = src->active;
-            clip_migrate_to_notes(dst);
+            cp_clip_steps(dst, src);
             clip_copy_cond_fields(dst, src);
             clip_copy_program(dst, src);
             pa_move_clip(inst, srcT, srcC, dstT, dstC);
@@ -237,9 +442,10 @@ static int sp_globals_edit(sp_ctx_t *cx) {
         srcRow = clamp_i(srcRow, 0, NUM_CLIPS-1);
         dstRow = clamp_i(dstRow, 0, NUM_CLIPS-1);
         if (srcRow == dstRow) return 1;
-        for (t = 0; t < NUM_TRACKS; t++)              /* a grown clip in either row: refused */
-            if (slot_grown(inst, t, srcRow) || slot_grown(inst, t, dstRow)
-                || !pa_clip_fits(inst, t, srcRow) || !pa_clip_fits(inst, t, dstRow)) return 1;
+        {   /* a grown clip in either row: only with its room made (copy_prep), else refused */
+            const cp_req_t r = { CP_ROW, 1, (uint8_t)srcRow, (uint8_t)dstRow, 0, 0 };
+            if (!cp_ok(inst, &r)) return 1;
+        }
         undo_begin_row_pair(inst, srcRow, dstRow);
         for (t = 0; t < NUM_TRACKS; t++) {
             seq8_track_t *tr = &inst->tracks[t];
@@ -252,21 +458,8 @@ static int sp_globals_edit(sp_ctx_t *cx) {
             dst->playback_dir   = src->playback_dir;
             dst->playback_audio_reverse = src->playback_audio_reverse;
             dst->pp_dir_state   = initial_pp_dir(dst->playback_dir);
-            memcpy(dst->steps,            src->steps,            SEQ_STEPS);
-            memcpy(dst->step_notes,       src->step_notes,       SEQ_STEPS * 8);
-            memcpy(dst->step_note_count,  src->step_note_count,  SEQ_STEPS);
-            memcpy(dst->step_vel,         src->step_vel,         SEQ_STEPS);
-            memcpy(dst->step_gate,        src->step_gate,        SEQ_STEPS * sizeof(uint16_t));
-            memcpy(dst->note_tick_offset, src->note_tick_offset, SEQ_STEPS * 8 * sizeof(int16_t));
-            memcpy(dst->step_iter,    src->step_iter,    SEQ_STEPS);
-            memcpy(dst->step_random,  src->step_random,  SEQ_STEPS);
-            memcpy(dst->step_ratchet, src->step_ratchet, SEQ_STEPS);
-            memcpy(dst->step_xrev, src->step_xrev, SEQ_STEPS);
-            memcpy(dst->step_xsemi, src->step_xsemi, SEQ_STEPS);
-            memcpy(dst->step_xstart, src->step_xstart, SEQ_STEPS);
-            memcpy(dst->step_xlen, src->step_xlen, SEQ_STEPS);
             dst->active = src->active;
-            clip_migrate_to_notes(dst);
+            cp_clip_steps(dst, src);
             clip_copy_cond_fields(dst, src);
             clip_copy_program(dst, src);
             pa_move_clip(inst, t, srcRow, t, dstRow);
@@ -529,7 +722,7 @@ static int sp_globals_edit(sp_ctx_t *cx) {
         inst->redo_pa_long = 0;
         for (i = 0; i < (int)inst->undo_clip_count; i++) {
             int t = (int)inst->undo_clip_tracks[i], c = (int)inst->undo_clip_indices[i];
-            undo_snap(inst, &inst->redo_clips[i], i == 0 ? 1 : -1, &inst->tracks[t].clips[c]);
+            undo_snap(inst, &inst->redo_clips[i], &inst->tracks[t].clips[c]);
             pa_undo_capture(inst, inst->redo_pa[i], &inst->redo_pa_count[i],
                             &inst->redo_pa_partial[i], t, c);
             memcpy(&inst->redo_auto_at[i], at_r(&inst->tracks[t], c), sizeof(at_auto_t));
@@ -663,7 +856,7 @@ static int sp_globals_edit(sp_ctx_t *cx) {
         inst->undo_pa_long = 0;
         for (i = 0; i < (int)inst->redo_clip_count; i++) {
             int t = (int)inst->redo_clip_tracks[i], c = (int)inst->redo_clip_indices[i];
-            undo_snap(inst, &inst->undo_clips[i], i == 0 ? 0 : -1, &inst->tracks[t].clips[c]);
+            undo_snap(inst, &inst->undo_clips[i], &inst->tracks[t].clips[c]);
             pa_undo_capture(inst, inst->undo_pa[i], &inst->undo_pa_count[i],
                             &inst->undo_pa_partial[i], t, c);
             memcpy(&inst->undo_auto_at[i], at_r(&inst->tracks[t], c), sizeof(at_auto_t));

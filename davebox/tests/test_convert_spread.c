@@ -207,18 +207,18 @@ int main(void) {
         fill(h, 6, 2, 512, 4);
         fill(h, 6, 3, 1024, 4);
         settle(h);
-        HX_ASSERT(I->ub_blk[0] && I->ub_cap[0] >= 1024, "setup: the Undo block as long as the longest clip");
+        HX_ASSERT(I->ub_blk[0][0] && I->ub_cap[0][0] >= 1024, "setup: the Undo block as long as the longest clip");
         undo_begin_single(I, 6, 2);                         /* a step holding the 512-step clip */
         HX_ASSERT(I->undo_valid && I->undo_clips[0].ext, "setup: the step holds the block");
         void *held = I->undo_clips[0].ext;
         clip_release_request(I, 6, 3);                     /* the longest goes: the set shrinks */
         settle(h);
-        HX_ASSERT(I->undo_valid && I->undo_clips[0].ext == held && I->ub_blk[0] == held,
+        HX_ASSERT(I->undo_valid && I->undo_clips[0].ext == held && I->ub_blk[0][0] == held,
                   "the Undo blocks dropped from under a step that holds one");
         undo_begin_single(I, 4, 0);                         /* the step goes (a plain clip's) */
         clip_release_request(I, 6, 2);
         settle(h);
-        HX_ASSERT(!I->ub_blk[0] && !I->ub_blk[1], "nothing grown, no step: the Undo blocks stayed");
+        HX_ASSERT(!I->ub_blk[0][0] && !I->ub_blk[1][0], "nothing grown, no step: the Undo blocks stayed");
     }
 
     /* ---- never while the transport runs ---- */

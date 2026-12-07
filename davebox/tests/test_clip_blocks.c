@@ -22,7 +22,7 @@ static seq8_instance_t *g_inst_now;
 static size_t committed(void) {
     size_t n = __atomic_load_n(&g_cb_bytes, __ATOMIC_RELAXED);
     for (int i = 0; g_inst_now && i < 2; i++)
-        if (g_inst_now->ub_blk[i]) n -= ((cb_hdr_t *)g_inst_now->ub_blk[i])->bytes;
+        for (int k = 0; k < UNDO_MAX_CLIPS; k++) if (g_inst_now->ub_blk[i][k]) n -= ((cb_hdr_t *)g_inst_now->ub_blk[i][k])->bytes;
     return n;
 }
 

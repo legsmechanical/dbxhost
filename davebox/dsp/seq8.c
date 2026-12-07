@@ -2969,11 +2969,15 @@ typedef struct {
     uint32_t    cb_pass;                          /* feeder passes, for the grace before unmapping */
     uint32_t    cb_rel_head, cb_rel_tail;
     uint8_t     cb_full;                          /* a growth was refused: the song is full */
-    /* Undo / Redo for grown clips: the first two Undo and Redo slots (the
-     * ones a one- or two-clip edit uses) borrow these blocks, which the feeder
-     * keeps committed to the largest grown clip. ub_cap is what is committed. */
-    void       *ub_blk[2];                        /* undo_clips[0], redo_clips[0] */
-    uint32_t    ub_cap[2];
+    /* Undo / Redo for grown clips: [0] Undo, [1] Redo, a block per slot,
+     * borrowed by the slot's snapshot (undo_snap). Slot 0 (the one a one-clip
+     * edit uses) the feeder keeps committed to the largest grown clip, ahead
+     * of any edit; a slot past it only as far as an edit's prep asked
+     * (ub_want, SPI thread: a copy, cut or row of grown clips). ub_cap is what
+     * is committed. */
+    void       *ub_blk[2][UNDO_MAX_CLIPS];
+    uint32_t    ub_cap[2][UNDO_MAX_CLIPS];
+    uint32_t    ub_want[UNDO_MAX_CLIPS];          /* [0] unused: slot 0 follows the largest grown clip */
     uint8_t     ub_drop;                          /* SPI asks the feeder to free the Undo blocks */
     /* drum Undo / Redo of grown lanes ([0] Undo, [1] Redo): as many blocks as
      * the drum clip with the most grown lanes has, each committed to the
@@ -2994,6 +2998,14 @@ typedef struct {
               * Running: clip `below`, its phase, lane and position. */
              uint8_t rcnt, rfresh, rc, phase, lane, umask_ok;
              uint32_t rpos, pos, umask, racc_ticks, racc_notes; uint16_t rtps; } cv[NUM_TRACKS];
+    /* A Session copy / cut (a clip or a row) of a grown clip or a lane past
+     * 512 points, asked ahead (copy_prep): the room it needs is made by the
+     * feeder before the edit is sent (sp_globals_edit.c, cp_*). seq: the
+     * UI's number for it; state 1 ready, 0 waiting, -1 refused (the song's
+     * memory); op CP_*; a..d its arguments; grew: destination clips this
+     * prep grew (given back if it is not made). */
+    struct { uint32_t seq; int8_t state; uint8_t busy, fresh, op, cut, a, b, c, d;
+             uint8_t grew[NUM_TRACKS]; } cp;
     /* per track: a clip's pitch counts and their lanes (the clip being counted
      * or converted), and each clip's need (melodic -> drum: the lanes its
      * notes go into; drum -> melodic: the steps its merge needs) */
@@ -3624,9 +3636,11 @@ static void cb_service(seq8_instance_t *inst) {
          * asks for them to be freed (ub_drop) when no grown clip is left. */
         if (__atomic_load_n(&inst->ub_drop, __ATOMIC_ACQUIRE)) {
             for (int i = 0; i < 2; i++) {
-                cb_free(inst->ub_blk[i]);
-                __atomic_store_n(&inst->ub_cap[i], 0, __ATOMIC_RELEASE);
-                __atomic_store_n(&inst->ub_blk[i], NULL, __ATOMIC_RELEASE);
+                for (int k = 0; k < UNDO_MAX_CLIPS; k++) {
+                    cb_free(inst->ub_blk[i][k]);
+                    __atomic_store_n(&inst->ub_cap[i][k], 0, __ATOMIC_RELEASE);
+                    __atomic_store_n(&inst->ub_blk[i][k], NULL, __ATOMIC_RELEASE);
+                }
                 for (int k = 0; k < DRUM_LANES; k++) {
                     cb_free(inst->dub_blk[i][k]);
                     __atomic_store_n(&inst->dub_cap[i][k], 0, __ATOMIC_RELEASE);
@@ -3667,34 +3681,41 @@ static void cb_service(seq8_instance_t *inst) {
                 __atomic_store_n(&inst->dub_blk[i][k], b, __ATOMIC_RELEASE);
                 __atomic_store_n(&inst->dub_cap[i][k], lwant, __ATOMIC_RELEASE);
             }
-        for (int i = 0; i < 2 && want > SEQ_STEPS && cb_retry_ok(&g_memo_ub); i++) {
-            if (__atomic_load_n(&inst->ub_cap[i], __ATOMIC_RELAXED) >= want) continue;
-            void *b = inst->ub_blk[i];
-            if (!b && !(b = cb_reserve())) break;
-            if (!cb_commit(b, want)) { if (!inst->ub_blk[i]) cb_free(b); cb_note_result(&g_memo_ub, 0); break; }
-            cb_note_result(&g_memo_ub, 1);
-            __atomic_store_n(&inst->ub_blk[i], b, __ATOMIC_RELEASE);
-            __atomic_store_n(&inst->ub_cap[i], want, __ATOMIC_RELEASE);
+        /* slot 0 to the largest grown clip; a slot past it to what an
+         * edit's prep asked (ub_want) */
+        for (int k = 0; k < UNDO_MAX_CLIPS && cb_retry_ok(&g_memo_ub); k++) {
+            const uint32_t w = k ? __atomic_load_n(&inst->ub_want[k], __ATOMIC_ACQUIRE) : want;
+            if (w <= SEQ_STEPS) continue;
+            for (int i = 0; i < 2 && cb_retry_ok(&g_memo_ub); i++) {
+                if (__atomic_load_n(&inst->ub_cap[i][k], __ATOMIC_RELAXED) >= w) continue;
+                void *b = inst->ub_blk[i][k];
+                if (!b && !(b = cb_reserve())) break;
+                if (!cb_commit(b, w)) { if (!inst->ub_blk[i][k]) cb_free(b); cb_note_result(&g_memo_ub, 0); break; }
+                cb_note_result(&g_memo_ub, 1);
+                __atomic_store_n(&inst->ub_blk[i][k], b, __ATOMIC_RELEASE);
+                __atomic_store_n(&inst->ub_cap[i][k], w, __ATOMIC_RELEASE);
+            }
         }
     }
     pa_grow_service(inst);
 }
 
-/* SPI thread: snapshot clip `src` into Undo/Redo slot `dst`. `ub` names
- * the slot's block (0 = undo_clips[0], 1 = redo_clips[0], the slots a
- * one-clip edit uses; -1 = none). A grown clip borrows the slot's block,
- * sized to it; a 256-step clip puts the slot back on its own grid. A refusal
+/* SPI thread: snapshot clip `src` into Undo/Redo slot `dst` (one of
+ * undo_clips[] / redo_clips[]). A grown clip borrows the slot's block
+ * (ub_blk, that side, that slot), sized to it; a 256-step clip puts the slot
+ * back on its own grid. A refusal
  * (no block ready, or a slot with none) leaves the slot on its grid and marks
  * the step (undo_bad / redo_bad): it is then refused whole, never restored
  * from what the slot held before. */
-static int undo_snap(seq8_instance_t *inst, clip_t *dst, int ub, const clip_t *src) {
-    uint8_t *bad = (dst >= inst->redo_clips && dst < inst->redo_clips + UNDO_MAX_CLIPS)
-                   ? &inst->redo_bad : &inst->undo_bad;
+static int undo_snap(seq8_instance_t *inst, clip_t *dst, const clip_t *src) {
+    const int side = dst >= inst->redo_clips && dst < inst->redo_clips + UNDO_MAX_CLIPS;
+    const int slot = (int)(dst - (side ? inst->redo_clips : inst->undo_clips));
+    uint8_t *bad = side ? &inst->redo_bad : &inst->undo_bad;
     if (dst->ext) { dst->ext = NULL; clip_bind(dst); }        /* its own grid unless taken below */
     if (!src->ext) return clip_copy(dst, src);
-    void *b = ub >= 0 && !__atomic_load_n(&inst->ub_drop, __ATOMIC_ACQUIRE)
-              ? __atomic_load_n(&inst->ub_blk[ub], __ATOMIC_ACQUIRE) : NULL;
-    uint32_t have = b ? __atomic_load_n(&inst->ub_cap[ub], __ATOMIC_ACQUIRE) : 0;
+    void *b = !__atomic_load_n(&inst->ub_drop, __ATOMIC_ACQUIRE)
+              ? __atomic_load_n(&inst->ub_blk[side][slot], __ATOMIC_ACQUIRE) : NULL;
+    uint32_t have = b ? __atomic_load_n(&inst->ub_cap[side][slot], __ATOMIC_ACQUIRE) : 0;
     if (!b || have < src->cap) {
         if (!clip_bound_ok(dst)) clip_bind(dst);              /* a slot never used: bound, empty */
         *bad = 1;
@@ -3739,16 +3760,29 @@ static int ub_oversized(const seq8_instance_t *inst) {
             if (n > lmost) lmost = n;
         }
     for (int i = 0; i < 2; i++) {
-        if (inst->ub_blk[i] && inst->ub_cap[i] > (want > SEQ_STEPS ? want : 0)) return 1;
+        if (inst->ub_blk[i][0] && inst->ub_cap[i][0] > (want > SEQ_STEPS ? want : 0)) return 1;
+        for (int k = 1; k < UNDO_MAX_CLIPS; k++)
+            if (inst->ub_blk[i][k] && inst->ub_cap[i][k] > (inst->ub_want[k] > SEQ_STEPS ? inst->ub_want[k] : 0)) return 1;
         for (int k = 0; k < DRUM_LANES; k++)
             if (inst->dub_blk[i][k] && ((uint32_t)k >= lmost || lwant <= SEQ_STEPS || inst->dub_cap[i][k] > lwant)) return 1;
     }
     return 0;
 }
-/* ...and does an Undo or Redo step hold one of them? */
+/* ...and does an Undo or Redo step hold one of them? (slot i: its clip
+ * snapshot, in a valid step, is on a block) */
+static int ub_slot_held(const seq8_instance_t *inst, int i) {
+    return (inst->undo_valid && i < inst->undo_clip_count && inst->undo_clips[i].ext)
+        || (inst->redo_valid && i < inst->redo_clip_count && inst->redo_clips[i].ext);
+}
+/* ...and is any clip Undo block made? */
+static int ub_any(const seq8_instance_t *inst) {
+    for (int i = 0; i < 2; i++)
+        for (int k = 0; k < UNDO_MAX_CLIPS; k++) if (inst->ub_blk[i][k]) return 1;
+    return 0;
+}
 static int ub_in_use(const seq8_instance_t *inst) {
     for (int i = 0; i < UNDO_MAX_CLIPS; i++)
-        if ((inst->undo_valid && inst->undo_clips[i].ext) || (inst->redo_valid && inst->redo_clips[i].ext)) return 1;
+        if (ub_slot_held(inst, i)) return 1;
     for (int l = 0; l < DRUM_LANES; l++)
         if ((inst->drum_undo_valid && inst->dsnap_blk[0][l]) || (inst->drum_redo_valid && inst->dsnap_blk[1][l])) return 1;
     return 0;
@@ -3775,7 +3809,7 @@ static void undo_blocks_drop(seq8_instance_t *inst) {
 static void clip_grow_apply(seq8_instance_t *inst) {
     if (inst->ub_check) {
         inst->ub_check = 0;
-        if ((inst->ub_blk[0] || inst->ub_blk[1] || inst->dub_blk[0][0] || inst->dub_blk[1][0]) && !cb_any_grown(inst))
+        if ((ub_any(inst) || inst->dub_blk[0][0] || inst->dub_blk[1][0]) && !cb_any_grown(inst))
             undo_blocks_drop(inst);
         else if (ub_oversized(inst) && !ub_in_use(inst))
             /* the grown set shrank and no step holds a block: all of them go
@@ -10431,7 +10465,7 @@ static void destroy_instance(void *instance) {
     au_shutdown(inst);             /* joins the loader; frees every sample */
     { uint32_t k; for (k = inst->dc_ring_tail; k != inst->dc_ring_head; k++) free(inst->dc_ring[k % DC_RING]); }
     for (uint32_t k = inst->cb_rel_tail; k != inst->cb_rel_head; k++) cb_free(inst->cb_rel[k % CB_REL_RING]);
-    for (int k = 0; k < 2; k++) cb_free(inst->ub_blk[k]);    /* the Undo / Redo blocks */
+    for (int k = 0; k < 2; k++) for (int i = 0; i < UNDO_MAX_CLIPS; i++) cb_free(inst->ub_blk[k][i]);    /* the Undo / Redo blocks */
     for (int k = 0; k < 2; k++) for (int l = 0; l < DRUM_LANES; l++) cb_free(inst->dub_blk[k][l]);
     for (uint32_t k = inst->pg_done_tail; k != inst->pg_done_head; k++)   /* lane blocks made, not adopted */
         if (inst->pg_done[k % 16].fresh && inst->pg_done[k % 16].ok) cb_free(inst->pg_done[k % 16].blk);
@@ -11185,11 +11219,11 @@ static void undo_clip_step_fresh(seq8_instance_t *inst) {
     inst->undo_pa_long = 0;
 }
 /* Clip c of track t into the step's slot i: the clip, its automation, its
- * pad pressure and its Audio clip. (first: the step's first slot) */
-static void undo_take_clip(seq8_instance_t *inst, int i, int t, int c, int first) {
+ * pad pressure and its Audio clip. */
+static void undo_take_clip(seq8_instance_t *inst, int i, int t, int c) {
     inst->undo_clip_tracks[i]  = (uint8_t)t;
     inst->undo_clip_indices[i] = (uint8_t)c;
-    undo_snap(inst, &inst->undo_clips[i], first ? 0 : -1, &inst->tracks[t].clips[c]);
+    undo_snap(inst, &inst->undo_clips[i], &inst->tracks[t].clips[c]);
     pa_undo_capture(inst, inst->undo_pa[i], &inst->undo_pa_count[i],
                     &inst->undo_pa_partial[i], t, c);
     memcpy(&inst->undo_auto_at[i], at_r(&inst->tracks[t], c), sizeof(at_auto_t));
@@ -11209,7 +11243,7 @@ static void undo_begin_single(seq8_instance_t *inst, int t, int c) {
     if (inst->undo_locked) return;
     undo_clip_step_fresh(inst);
     inst->undo_clip_count    = 1;
-    undo_take_clip(inst, 0, t, c, 1);
+    undo_take_clip(inst, 0, t, c);
     undo_clip_step_open(inst, 1);
 }
 
@@ -11463,7 +11497,7 @@ static void undo_begin_row(seq8_instance_t *inst, int row_c) {
     int t;
     inst->undo_clip_count = NUM_TRACKS;
     for (t = 0; t < NUM_TRACKS; t++) {
-        undo_take_clip(inst, t, t, row_c, t == 0);
+        undo_take_clip(inst, t, t, row_c);
     }
     undo_clip_step_open(inst, 1);
     drum_row_snap(inst, row_c, &inst->drum_row_undo_lanes[0]);
@@ -11477,8 +11511,8 @@ static void undo_begin_clip_pair(seq8_instance_t *inst, int srcT, int srcC, int 
     song_undo_opened(inst);          /* (a cut's moved links: not this step's) */
     undo_clip_step_fresh(inst);
     inst->undo_clip_count      = 2;
-    undo_take_clip(inst, 0, srcT, srcC, 1);
-    undo_take_clip(inst, 1, dstT, dstC, 0);
+    undo_take_clip(inst, 0, srcT, srcC);
+    undo_take_clip(inst, 1, dstT, dstC);
     undo_clip_step_open(inst, 1);
     inst->drum_row_undo_valid = 0;   /* an earlier step's drum rows are not this one's */
     inst->drum_row_redo_valid = 0;
@@ -11513,7 +11547,7 @@ static void undo_begin_track_clips(seq8_instance_t *inst, int t, const uint8_t *
     inst->undo_clip_count = (uint8_t)n;
     for (i = 0; i < n; i++) {
         int c = cs[i];
-        undo_take_clip(inst, i, t, c, i == 0);
+        undo_take_clip(inst, i, t, c);
     }
     undo_clip_step_open(inst, 1);
     inst->drum_row_undo_valid = 0;
@@ -11542,8 +11576,8 @@ static void undo_begin_row_pair(seq8_instance_t *inst, int srcRow, int dstRow) {
     int t;
     inst->undo_clip_count = NUM_TRACKS * 2;
     for (t = 0; t < NUM_TRACKS; t++) {
-        undo_take_clip(inst, t, t, srcRow, t == 0);
-        undo_take_clip(inst, t + NUM_TRACKS, t, dstRow, 0);
+        undo_take_clip(inst, t, t, srcRow);
+        undo_take_clip(inst, t + NUM_TRACKS, t, dstRow);
     }
     undo_clip_step_open(inst, 1);
     drum_row_snap(inst, dstRow, &inst->drum_row_undo_lanes[0]);
@@ -11562,7 +11596,7 @@ static void undo_begin_scene_bake(seq8_instance_t *inst, int clip) {
     int t, mc = 0;
     for (t = 0; t < NUM_TRACKS; t++) {
         if (inst->tracks[t].pad_mode != PAD_MODE_DRUM) {
-            undo_take_clip(inst, mc, t, clip, mc == 0);
+            undo_take_clip(inst, mc, t, clip);
             mc++;
         }
     }
@@ -12856,6 +12890,10 @@ static int get_param(void *instance, const char *key, char *out, int out_len) {
      * rather than re-deriving from the marker file and risking a split brain. */
     if (!strcmp(key, "load_short"))       /* a load was cut short: saving is off */
         return snprintf(out, out_len, "%d", inst ? (int)inst->load_short : 0);
+    if (!strcmp(key, "copy_ready"))      /* "<seq> <state>" of the copy asked ahead (copy_prep) */
+        return inst ? snprintf(out, out_len, "%u %d", (unsigned)inst->cp.seq, inst->cp.busy ? inst->cp.state : 1) : -1;
+    if (!strncmp(key, "copy_need_", 10))   /* copy_need_<op>_<a>_<b>_<c>_<d>: 1 = ask ahead (copy_prep) */
+        return inst ? snprintf(out, out_len, "%d", cp_need_key(inst, key + 10)) : -1;
     if (!strcmp(key, "load_short_t"))     /* the first track it cut short, or -1 */
         return snprintf(out, out_len, "%d", inst && inst->load_short ? (int)inst->load_short_t : -1);
     if (!strcmp(key, "awaiting_select"))
@@ -14778,6 +14816,7 @@ static void render_block_audio(void *instance, int16_t *out_lr, int frames) {
     if (instance) pa_grow_apply((seq8_instance_t *)instance);     /* ...for automation lanes */
     if (instance) song_job_step((seq8_instance_t *)instance);
     if (instance) conv_step((seq8_instance_t *)instance);   /* conversions waiting for memory */
+    if (instance) cp_step((seq8_instance_t *)instance);     /* ...and Session copies */
     render_block(instance, out_lr, frames);
     if (instance) au_render((seq8_instance_t *)instance, frames);
     /* the input heard straight (Monitor On, no take: seq8_audio_rec.c) */
