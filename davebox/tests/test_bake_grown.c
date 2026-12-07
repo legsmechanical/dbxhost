@@ -322,7 +322,8 @@ int main(void) {
                   "Undo puts every lane back");
         /* 2 loops: lane 5, its window filling its storage, grows to 2,048
          * once baked — and the clip it was baked from still hashes the same */
-        HX_ASSERT(bake_m(h, 0, 0, 2, 2, 0) == 1, "the 2-loop drum clip bake is done (not CLIP CHANGING)");
+        HX_ASSERT(bake_m(h, 0, 0, 2, 2, 0) == 1 && I->bk_tries == 0,
+                  "the 2-loop drum clip bake is done, baked once (the lanes grown for it read as no edit)");
         l5 = &dc->lane_p[5]->clip;
         HX_ASSERT(l5->length == 2 * CAP && l5->steps[900 + CAP], "lane 5 baked over both passes");
         hx_set_param(h, "undo_restore", "1");

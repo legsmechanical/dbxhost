@@ -2329,20 +2329,13 @@ static void set_param(void *instance, const char *key, const char *val);   /* se
  * another bake asked). A Slicer's REMIX applied for it is taken back, so
  * nothing changed: its step restored and gone, with no Redo (the step it
  * replaced is gone too). A REMIX that is no longer the last step is left. */
-/* SPI thread: a scene job's end — the drum row pool it asked for let go
- * unless a valid step holds it (as a copy's end does) */
-static void bk_rub_end(seq8_instance_t *inst) {
-    if (inst->bk_kind == BK_SCENE && inst->rub_want_n && !rub_held(inst)) {
-        inst->rub_want_n = 0; inst->rub_want_cap = 0; inst->ub_check = 1;
-    }
-}
-/* ...and while it runs, the Undo room it asked for is its own (cp_step lets
- * go of room no edit holds, every block) */
+/* SPI thread: while a scene job runs, the Undo room it asked for is its own
+ * (cp_step lets go of room no edit holds, every block — and so of the job's
+ * once it ends) */
 static int bk_holds_undo_room(const seq8_instance_t *inst) {
     return inst->bk_kind == BK_SCENE && (inst->bk_state == BK_ROOM || inst->bk_state == BK_COMPUTE);
 }
 static void bk_fail(seq8_instance_t *inst, int state) {
-    bk_rub_end(inst);
     if (bk_own_step(inst)) {
         set_param(inst, "undo_restore", "1");
         inst->redo_valid = 0;
@@ -2527,7 +2520,6 @@ static int bk_scene_apply(seq8_instance_t *inst, bk_res_t *r) {
     inst->undo_locked = 0;
     bake_scene_finish(inst, c, sa, au_kept);
     inst->bk_undone = 0;
-    bk_rub_end(inst);
     rui_content(inst);
     bk_answer(inst, inst->bk_seq, BK_DONE);
     return 1;

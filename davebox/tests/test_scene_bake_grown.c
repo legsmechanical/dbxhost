@@ -44,6 +44,19 @@ static unsigned bakes_done(hx_t *h) {
     return (unsigned)strtoul(v, NULL, 10);
 }
 
+/* lane l of drum clip (t, c), owned, `len` steps, a hit at each step in `at` (-1 ends) */
+static clip_t *lane_put(seq8_instance_t *I, int t, int c, int l, int len, const int *at) {
+    drum_clip_ensure(I, &I->tracks[t], c);
+    drum_clip_t *dc = I->tracks[t].drum_clips[c];
+    clip_t *cl = &hx_lane_w(dc, l)->clip;
+    cl->length = (uint16_t)len;
+    for (; *at >= 0; at++) clip_insert_note(cl, ST(*at), 6, dl_r(dc, l)->midi_note, 100);
+    clip_build_steps_from_notes(cl);
+    cl->active = 1;
+    return cl;
+}
+static const clip_t *lane_of(seq8_instance_t *I, int t, int c, int l) { return &dl_r(I->tracks[t].drum_clips[c], l)->clip; }
+
 static unsigned g_seq = 100;
 /* scene bake of row c, then wait for its answer: 1 done, -1 refused, -2 busy,
  * 0 never answered */
@@ -195,7 +208,30 @@ int main(void) {
         HX_ASSERT(!strcmp(v, "91 -1") && back, "ended: the REMIX taken back, the clip as it was");
         hx_set_param(h, "redo_restore", "1");
         HX_ASSERT(s->pfx_params.rmx_on && active_notes(s) == CAP, "...and no Redo puts the REMIX on");
+
+        /* its REMIX undone while the bake computes: applied again, under one
+         * step — 2 loops, with a 16-bar drum lane on the row that grows to
+         * 32 bars at the write, after the REMIX's step was taken */
+        static const int hit10[] = { 10, -1 };
+        lane_put(I, 0, 2, 6, 256, hit10);
+        hx_set_param(h, "bake_scene", "2 2 0 0 96");
+        for (int k = 0; k < 20 && s->pfx_params.rmx_on; k++) { hx_render(h, 1); lane_pool_refill(I); }
+        HX_ASSERT(!s->pfx_params.rmx_on && I->bk_state == 2, "setup: the REMIX applied, the bake computing");
+        hx_set_param(h, "undo_restore", "1");
+        HX_ASSERT(s->pfx_params.rmx_on, "setup: ...and undone");
         I->lane_pump_inline = 1;
+        for (int k = 0; k < 200 && strcmp(v, "96 1"); k++) { hx_render(h, 1); hx_get_param(h, "bake_ready", v, sizeof v); }
+        flips = 0;
+        for (int k = 0; k < 16; k++) flips += s->step_xrev[k] != 0;
+        HX_ASSERT(!strcmp(v, "96 1") && !s->pfx_params.rmx_on && flips > 0 && s->length == 2 * CAP,
+                  "baked with its REMIX applied again, both passes");
+        HX_ASSERT(lane_of(I, 0, 2, 6)->length == 512 && lane_of(I, 0, 2, 6)->steps[10 + 256], "the drum lane grown and baked");
+        hx_set_param(h, "undo_restore", "1");
+        back = s->pfx_params.rmx_on && active_notes(s) == CAP && s->length == CAP;
+        for (int k = 0; k < CAP; k++) if (s->step_xrev[k]) back = 0;
+        HX_ASSERT(back, "one Undo puts the Slicer back before the REMIX");
+        HX_ASSERT(lane_of(I, 0, 2, 6)->length == 256 && active_notes(lane_of(I, 0, 2, 6)) == 1
+               && !lane_of(I, 0, 2, 6)->steps[10 + 256], "...and the drum lane back whole");
         I->tracks[4].pad_mode = PAD_MODE_MELODIC_SCALE;
     }
 
@@ -252,6 +288,49 @@ int main(void) {
         hx_get_param(h, "bake_ready", v, sizeof v);
         HX_ASSERT(!strcmp(v, "95 1") && vel_at(&I->tracks[3].clips[5], ST(3)) == 80,
                   "a row of 256-step clips bakes at once, and says so");
+    }
+
+    /* ---- row 6: only a drum clip needs it (2 passes of a 16-bar lane) ---- */
+    {
+        static const int hit200[] = { 200, -1 };
+        lane_put(I, 0, 6, 3, 256, hit200);
+        HX_ASSERT(scene(h, 6, 2, 0) == 1, "the drum row's bake is done");
+        const clip_t *l3 = lane_of(I, 0, 6, 3);
+        HX_ASSERT(l3->ext && l3->length == 512 && l3->steps[200] && l3->steps[456] && active_notes(l3) == 2,
+                  "the lane baked over both passes: 32 bars, not cut at 16");
+        hx_set_param(h, "undo_restore", "1");
+        HX_ASSERT(lane_of(I, 0, 6, 3)->length == 256 && active_notes(lane_of(I, 0, 6, 3)) == 1, "Undo puts it back");
+    }
+
+    /* ---- row 7: the Undo room a job made stays while the feeder computes ---- */
+    {
+        clip_t *a = &I->tracks[1].clips[7], *b = &I->tracks[3].clips[7];
+        static const int hit900[] = { 900, -1 };
+        HX_ASSERT(clip_grow(a, CAP) && clip_grow(b, CAP), "setup: grown");
+        hx_set_param(h, "t1_c7_length", "1024"); hx_set_param(h, "t3_c7_length", "1024");
+        hx_set_param(h, "t1_c7_step_900_toggle", "60 100"); hx_set_param(h, "t3_c7_step_900_toggle", "62 100");
+        clip_t *l4 = lane_put(I, 0, 7, 4, 16, hit900 + 1);
+        HX_ASSERT(lane_grow_request(I, 0, 7, 4, CAP), "setup: a drum lane asked to grow");
+        hx_render(h, CB_GRACE_PASSES + 4);
+        l4 = &hx_lane_w(I->tracks[0].drum_clips[7], 4)->clip;
+        l4->length = CAP; clip_insert_note(l4, ST(900), 6, dl_r(I->tracks[0].drum_clips[7], 4)->midi_note, 100);
+        clip_build_steps_from_notes(l4);
+        hx_set_param(h, "clip_copy", "5 9 5 10");              /* a fresh Undo step holding nothing grown */
+        hx_render(h, CB_GRACE_PASSES + 4);
+        I->lane_pump_inline = 0;
+        hx_set_param(h, "bake_scene", "7 1 0 0 97");
+        for (int k = 0; k < 20 && I->bk_state != 2; k++) { lane_pool_refill(I); hx_render(h, 1); }
+        HX_ASSERT(I->bk_state == 2 && I->ub_cap[0][2] >= CAP && I->rub_cap[0][0] >= CAP,
+                  "setup: computing, its room made (track 4's slot, the drum lane's row block)");
+        hx_render(h, 6);                                        /* the feeder still computing */
+        HX_ASSERT(!I->ub_drop && I->ub_want[2] >= CAP && I->rub_want_n >= 1,
+                  "the room it asked for is not let go meanwhile");
+        I->lane_pump_inline = 1;
+        char v[32] = "";
+        for (int k = 0; k < 80 && strcmp(v, "97 1"); k++) { hx_render(h, 1); hx_get_param(h, "bake_ready", v, sizeof v); }
+        HX_ASSERT(!strcmp(v, "97 1") && a->steps[900] && b->steps[900], "then baked");
+        hx_set_param(h, "undo_restore", "1");
+        HX_ASSERT(a->steps[900] && b->steps[900] && lane_of(I, 0, 7, 4)->steps[900], "Undo puts the row back");
     }
 
     /* ---- row 4: the song's memory refusing it: -1, nothing changed ---- */
