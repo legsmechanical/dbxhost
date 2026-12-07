@@ -942,6 +942,9 @@ static void track_play_tick(seq8_instance_t *inst, int t) {
                     continue;
                 }
                 uint8_t _np = n->pitch;
+                /* a key / scale preview moves a keyed note as its commit
+                 * will: the key, and each pitch it strikes */
+                const int _xpv = inst->xpose_preview_active && !pad_mode_sampled(tr->pad_mode);
                 if (_pk & FL_PAD_KEY) {
                     const uint8_t _key = _pk & 0x7F;
                     if ((_kstruck[_key >> 3] >> (_key & 7)) & 1u) continue;
@@ -950,12 +953,11 @@ static void track_play_tick(seq8_instance_t *inst, int t) {
                     for (int _q = 0; _q < _lim && inst->note_gen_n < MAX_GEN_NOTES; _q++) {
                         const note_t *_m = &_notes[_cand ? _cand[_q] : _q];
                         if (!_m->active || _m->pad[1] != _pk || note_audio_reverse_cmp_tick(_m, cl, tr->pfx.quantize) != cct) continue;
-                        inst->note_gen[inst->note_gen_n++] = _m->pitch;
+                        inst->note_gen[inst->note_gen_n++] = _xpv ? inst->xpose_lut[_m->pitch] : _m->pitch;
                     }
                     _np = _key;
                 }
-                uint8_t emit_pitch = (inst->xpose_preview_active && !pad_mode_sampled(tr->pad_mode) && !(_pk & FL_PAD_KEY))
-                                     ? inst->xpose_lut[n->pitch] : _np;
+                uint8_t emit_pitch = _xpv ? inst->xpose_lut[_np] : _np;
                 { int pp; for (pp = 0; pp < (int)tr->play_pending_count; pp++) {
                     if (tr->play_pending[pp].src_pitch == _np) {
                         pfx_note_off(inst, tr, tr->play_pending[pp].pitch);

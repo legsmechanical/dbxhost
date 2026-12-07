@@ -77,6 +77,8 @@ static void xpose_commit_all_clips(seq8_instance_t *inst) {
                 note_t *n = &cl->notes[ni];
                 if (!n->active) continue;
                 n->pitch = inst->xpose_lut[n->pitch];
+                /* a written-in copy's keyed note: its key moves with it */
+                if (n->pad[1] & FL_PAD_KEY) n->pad[1] = (uint8_t)(FL_PAD_KEY | inst->xpose_lut[n->pad[1] & 0x7F]);
             }
             clip_build_steps_from_notes(cl);
         }
