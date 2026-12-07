@@ -14,6 +14,9 @@
  *   - a 16-bar clip baked 4x: 64 bars (grown), not cut to 16
  *   - an edit landing after the feeder baked and before the result is
  *     written: baked again, the edit in the result
+ *   - a drum lane grown to 1,024 steps baked over 2 loops (it grows to
+ *     2,048), and its whole drum clip: a 16-step lane hit across the 1,024
+ *     steps grows to hold them, a lane left empty does not; Undo each
  *   - a 256-step clip's bake answers at once
  *   - the song's memory refusing the room: -1, the clip as it was */
 #include "harness.h"
@@ -32,10 +35,11 @@ static int vel_at(const clip_t *cl, uint32_t tick) {
 }
 
 static unsigned g_seq = 10;
-/* bake, then wait for its answer: 1 done, -1 refused, 0 never answered */
-static int bake(hx_t *h, int t, int c, int loops) {
+/* bake (M: 0 melodic, 1 drum lane L, 2 drum clip), then wait for its answer:
+ * 1 done, -1 refused, 0 never answered */
+static int bake_m(hx_t *h, int t, int c, int m, int loops, int lane) {
     char v[64], ok[32], no[32];
-    snprintf(v, sizeof v, "%d %d 0 %d 0 0 %u", t, c, loops, ++g_seq);
+    snprintf(v, sizeof v, "%d %d %d %d %d 0 %u", t, c, m, loops, lane, ++g_seq);
     hx_set_param(h, "bake", v);
     snprintf(ok, sizeof ok, "%u 1", g_seq);
     snprintf(no, sizeof no, "%u -1", g_seq);
@@ -47,6 +51,7 @@ static int bake(hx_t *h, int t, int c, int loops) {
     }
     return 0;
 }
+static int bake(hx_t *h, int t, int c, int loops) { return bake_m(h, t, c, 0, loops, 0); }
 
 int main(void) {
     hx_t *h = hx_create(NULL);
@@ -159,6 +164,43 @@ int main(void) {
         HX_ASSERT(back, "...and Undo puts it back whole too");
     }
 
+    /* ---- a drum lane grown to 1,024 steps: baked whole, 2 loops grow it ---- */
+    {
+        hx_set_param(h, "t0_l5_note_add", "72 100 12");       /* step 3: track 0 a drum track, lane 5 owned */
+        hx_set_param(h, "t0_l9_note_add", "24 100 12");       /* step 1, lane 9: 16 steps */
+        HX_ASSERT(I->tracks[0].pad_mode == PAD_MODE_DRUM && lane_grow_request(I, 0, 0, 5, CAP), "setup: lane 5 asked to grow");
+        hx_render(h, CB_GRACE_PASSES + 4);
+        drum_clip_t *dc = I->tracks[0].drum_clips[0];
+        clip_t *l5 = &dc->lane_p[5]->clip;
+        HX_ASSERT(l5->ext && l5->cap == CAP, "setup: lane 5 grew");
+        l5->length = CAP;
+        clip_insert_note(l5, ST(900), 12, dc->lane_p[5]->midi_note, 100);
+        clip_build_steps_from_notes(l5);
+        hx_set_param(h, "t0_l5_pfx_set", "velocity_offset -20");
+        hx_render(h, CB_GRACE_PASSES + 4);
+        HX_ASSERT(bake_m(h, 0, 0, 1, 2, 5) == 1, "the 2-loop lane bake is done");
+        l5 = &dc->lane_p[5]->clip;
+        HX_ASSERT(l5->ext && l5->cap >= 2 * CAP && l5->length == 2 * CAP && active_notes(l5) == 4,
+                  "grown to hold both passes: 2,048 steps, every hit twice");
+        HX_ASSERT(vel_at(l5, ST(900)) == 80 && vel_at(l5, ST(900 + CAP)) == 80, "its effect written in, past step 1,024");
+        hx_set_param(h, "undo_restore", "1");
+        l5 = &dc->lane_p[5]->clip;
+        HX_ASSERT(l5->length == CAP && active_notes(l5) == 2 && vel_at(l5, ST(900)) == 100, "Undo puts the lane back");
+
+        /* the whole drum clip: lane 9 (16 steps) tiles the 1,024 and grows to hold it */
+        HX_ASSERT(bake_m(h, 0, 0, 2, 1, 0) == 1, "the drum clip bake is done");
+        clip_t *l9 = &dc->lane_p[9]->clip;
+        l5 = &dc->lane_p[5]->clip;
+        HX_ASSERT(l5->length == CAP && vel_at(l5, ST(900)) == 80, "lane 5 baked whole");
+        HX_ASSERT(l9->ext && l9->length == CAP && l9->steps[1] && l9->steps[1 + 16 * 50] && active_notes(l9) == CAP / 16,
+                  "lane 9 grown to 1,024 steps, its hit on every pass");
+        HX_ASSERT(dc->lane_p[20]->clip.length <= SEQ_STEPS && !dc->lane_p[20]->clip.ext, "a lane it leaves empty is not grown");
+        hx_set_param(h, "undo_restore", "1");
+        l9 = &dc->lane_p[9]->clip; l5 = &dc->lane_p[5]->clip;
+        HX_ASSERT(l9->length == 16 && active_notes(l9) == 1 && !l9->steps[17] && vel_at(l5, ST(900)) == 100,
+                  "Undo puts every lane back");
+    }
+
     /* ---- a 256-step clip: at once ---- */
     hx_set_param(h, "t4_c0_step_3_toggle", "60 100");
     {
@@ -179,9 +221,14 @@ int main(void) {
         const size_t saved = g_cb_budget;
         g_cb_budget = __atomic_load_n(&g_cb_bytes, __ATOMIC_RELAXED) + 1;
         HX_ASSERT(bake(h, 5, 0, 4) == -1, "refused: bake_ready says -1");
+        /* a drum clip whose 16-step lane would grow to 4,096 steps */
+        drum_clip_t *dc = I->tracks[0].drum_clips[0];
+        HX_ASSERT(bake_m(h, 0, 0, 2, 4, 0) == -1, "a drum clip's bake refused too");
         g_cb_budget = saved;
         HX_ASSERT(x->length == 512 && vel_at(x, ST(500)) == 100 && x->pfx_params.velocity_offset == -20,
                   "a refused bake changed nothing");
+        HX_ASSERT(dc->lane_p[9]->clip.length == 16 && active_notes(&dc->lane_p[9]->clip) == 1
+                  && vel_at(&dc->lane_p[5]->clip, ST(900)) == 100, "...nor the drum clip's");
     }
 
     hx_destroy(h);

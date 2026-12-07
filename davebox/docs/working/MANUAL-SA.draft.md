@@ -1595,7 +1595,7 @@ To bake a melodic clip:
 2. Choose the loop count: 1×, 2× or 4×.
 3. Choose whether to wrap the delay tails, for a seamless loop.
 
-Baking 2× or 4× makes the clip as long as all its passes: a 16-bar clip baked 4× becomes 64 bars. A clip longer than 16 bars bakes whole too. Either can take a moment, and if the song's memory is full the screen says CAN NOT BAKE / NOT ENOUGH MEMORY and nothing changes.
+Baking 2× or 4× makes the clip as long as all its passes: a 16-bar clip baked 4× becomes 64 bars. A clip longer than 16 bars bakes whole too, and so does a drum lane that long. Either can take a moment, and if the song's memory is full the screen says CAN NOT BAKE / NOT ENOUGH MEMORY and nothing changes.
 
 On a drum clip, Bake first asks whether to bake the whole clip or just the selected lane. Each lane keeps its Gate setting, so short hits stay as short as they played.
 

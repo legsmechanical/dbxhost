@@ -103,9 +103,9 @@ the section into a versioned heading at release time.
   keeps its one [Undo], which brings every clip back whole. If the song's memory cannot hold it,
   the screen says CAN NOT CONVERT / NOT ENOUGH MEMORY and the track stays as it was.
 - **Bake works on a clip longer than 16 bars, and a 2× or 4× bake keeps every pass**: such a
-  clip bakes whole (it can take a moment), a Slicer's REMIX included, and baking 2× or 4× makes
-  the clip as long as all its passes: a 16-bar clip baked 4× becomes 64 bars, where the bake used
-  to stop at 16. [Undo] puts the clip back. If the song's memory cannot hold it, the screen says
+  clip bakes whole (it can take a moment), a Slicer's REMIX included, and so do a drum lane that
+  long and its whole drum clip. Baking 2× or 4× makes the clip as long as all its passes: a 16-bar
+  clip baked 4× becomes 64 bars, where the bake used to stop at 16. [Undo] puts the clip back. If the song's memory cannot hold it, the screen says
   CAN NOT BAKE / NOT ENOUGH MEMORY and nothing changes.
 - **The MIDI browser previews into a clip longer than 16 bars**: the file plays in place of the
   clip (or its drum lanes), and the clip comes back whole when the preview ends. Nothing played

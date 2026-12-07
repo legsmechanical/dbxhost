@@ -6,7 +6,7 @@
  *     past 256, a 256-step lane clamped)
  *   - a Euclid stamp over a 1,000-step lane (positions off the stack)
  *   - the drum clip clear and the lane clear clear every step it holds
- *   - Print and bake refuse a clip with a grown lane */
+ *   (its bake: test_bake_grown) */
 #include "harness.h"
 
 int main(void) {
@@ -58,14 +58,7 @@ int main(void) {
         HX_ASSERT(on >= 37 && past > 20, "37 hits spread over 1,000 steps, most past 256");
     }
 
-    /* print / bake refuse */
-    {
-        const uint16_t nc = cl->note_count;
-        hx_set_param(h, "bake", "2 0 1 2 5 0");       /* the lane, 2 loops */
-        HX_ASSERT(cl->ext && cl->length == 1000 && cl->note_count == nc, "lane bake: refused, the lane as it was");
-        hx_set_param(h, "bake", "2 0 2 2 0 0");       /* the whole drum clip */
-        HX_ASSERT(cl->ext && cl->length == 1000 && cl->note_count == nc, "clip bake: refused, the lane as it was");
-    }
+    /* (a grown lane's bake: test_bake_grown) */
 
     /* the drum clip clear clears every step it holds */
     hx_set_param(h, "t2_c0_drum_clear", "1");
@@ -102,6 +95,6 @@ int main(void) {
     }
 
     printf("PASS: drum lane edit (length / window / step / double past 256 within its size; all lanes each "
-           "in its own; Euclid over 1,000; clear past 256; bake refused)\n");
+           "in its own; Euclid over 1,000; clear past 256)\n");
     return 0;
 }

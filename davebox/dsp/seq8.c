@@ -2581,8 +2581,8 @@ typedef struct {
      * bk_state is the SPI thread's; the feeder reads it (and bk_seq, the
      * target) and answers through bk_res, the SPI thread handing a result
      * back through bk_free. */
-    int8_t   bk_state;                      /* BK_*: idle, room, compute, done, refused */
-    uint8_t  bk_t, bk_c, bk_loops, bk_wrap, bk_tries, bk_asked, bk_undone;
+    int8_t   bk_state;                      /* BK_*: idle, room, compute, done, refused, busy */
+    uint8_t  bk_kind, bk_t, bk_c, bk_lane, bk_loops, bk_wrap, bk_tries, bk_asked, bk_undone;
     uint32_t bk_seq;                        /* the bake the UI waits for (bake_ready) */
     uint32_t bk_cap;                        /* steps the clip grows to for the result */
     void    *bk_res;                        /* feeder -> SPI: a result (bk_res_t) */

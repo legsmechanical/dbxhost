@@ -288,10 +288,12 @@ static int sp_globals_misc(sp_ctx_t *cx) {
         unsigned bs = 0;
         sscanf(val, "%d %d %d %d %d %d %u", &bt, &bc, &bm, &bn, &bl, &bw, &bs);
         if (bt >= 0 && bt < NUM_TRACKS && bc >= 0 && bc < NUM_CLIPS) {
-            if (bm == 1)      bake_drum_lane(inst, bt, bc, clamp_i(bl, 0, DRUM_LANES-1), clamp_i(bn, 1, 4), bw ? 1 : 0);
-            else if (bm == 2) bake_drum_clip(inst, bt, bc, clamp_i(bn, 1, 4), bw ? 1 : 0);
-            else if (bk_wanted(inst, bt, bc, clamp_i(bn, 1, 4))) { bk_start(inst, bt, bc, clamp_i(bn, 1, 4), bw ? 1 : 0, bs); return 1; }
-            else              bake_clip(inst, bt, bc, clamp_i(bn, 1, 4), bw ? 1 : 0, 0); /* clip bake: never folds conductor */
+            const int kind = bm == 1 ? BK_LANE : bm == 2 ? BK_DCLIP : BK_MEL, lane = clamp_i(bl, 0, DRUM_LANES-1);
+            const int loops = clamp_i(bn, 1, 4), wrap = bw ? 1 : 0;
+            if (bk_wanted(inst, kind, bt, bc, lane, loops)) { bk_start(inst, kind, bt, bc, lane, loops, wrap, bs); return 1; }
+            if (kind == BK_LANE)       bake_drum_lane(inst, bt, bc, lane, loops, wrap);
+            else if (kind == BK_DCLIP) bake_drum_clip(inst, bt, bc, loops, wrap);
+            else                       bake_clip(inst, bt, bc, loops, wrap, 0); /* clip bake: never folds conductor */
         }
         bk_answer(inst, bs, BK_DONE);
         return 1;
