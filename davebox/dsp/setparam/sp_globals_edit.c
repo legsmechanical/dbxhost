@@ -23,13 +23,12 @@
  * room it needs is refused, nothing changed. copy_need_<op>_<cut>_<a>_<b>_<c>_<d>
  * says whether an edit needs asking ahead at all (1), so an edit of 256-step
  * clips goes straight through. copy_cancel gives back what a prep took. */
-enum { CP_CLIP = 1, CP_ROW = 2 };
-typedef struct { uint8_t op, cut, a, b, c, d; } cp_req_t;
+/* (the request, cp_req_t and its CP_* ops: seq8_set_param.c) */
 typedef struct { uint8_t st, sc, dt, dc; } cp_pair_t;
 
 /* The (source, destination) clips of an edit. */
 static int cp_pairs(const cp_req_t *r, cp_pair_t *p) {
-    if (r->op == CP_CLIP) {
+    if (r->op == CP_CLIP || r->op == CP_DCLIP) {
         if (r->a >= NUM_TRACKS || r->c >= NUM_TRACKS || r->b >= NUM_CLIPS || r->d >= NUM_CLIPS) return 0;
         if (r->a == r->c && r->b == r->d) return 0;
         p[0].st = r->a; p[0].sc = r->b; p[0].dt = r->c; p[0].dc = r->d;
@@ -40,7 +39,112 @@ static int cp_pairs(const cp_req_t *r, cp_pair_t *p) {
         for (int t = 0; t < NUM_TRACKS; t++) { p[t].st = p[t].dt = (uint8_t)t; p[t].sc = r->a; p[t].dc = r->b; }
         return NUM_TRACKS;
     }
+    if (r->op == CP_LANE) {           /* the clip onto itself: its Undo room */
+        if (r->a >= NUM_TRACKS || r->b >= NUM_CLIPS || r->c >= DRUM_LANES || r->d >= DRUM_LANES || r->c == r->d) return 0;
+        p[0].st = p[0].dt = r->a; p[0].sc = p[0].dc = r->b;
+        return 1;
+    }
+    if (r->op == CP_CLEAR) {          /* each clip of the row onto itself: its Undo room */
+        if (r->a >= NUM_CLIPS) return 0;
+        for (int t = 0; t < NUM_TRACKS; t++) { p[t].st = p[t].dt = (uint8_t)t; p[t].sc = p[t].dc = r->a; }
+        return NUM_TRACKS;
+    }
     return 0;
+}
+
+/* Drum clip dc's grown lanes: a mask, and the longest. */
+static uint32_t cp_dlanes(const drum_clip_t *dc, uint32_t *most) {
+    uint32_t m = 0;
+    if (!dc) return 0;
+    for (int l = 0; l < DRUM_LANES; l++)
+        if (dl_owned(dc, l) && dc->lane_p[l]->clip.ext) {
+            m |= 1u << l;
+            if (most && dc->lane_p[l]->clip.cap > *most) *most = dc->lane_p[l]->clip.cap;
+        }
+    return m;
+}
+static int cp_popc(uint32_t m) { int n = 0; while (m) { m &= m - 1; n++; } return n; }
+
+/* The drum side of an edit's room: the destination lanes grown as far as
+ * the source's, and the Undo room for the drum clips' grown lanes — a
+ * drum clip copy's image (dub, sized ahead), the row images' pool (rub)
+ * for a cut, a row or a clear. 1 / 0 / -1 as cp_room. */
+static int cp_room_drum(seq8_instance_t *inst, const cp_req_t *r, const cp_pair_t *p, int n, int ask, int fresh) {
+    int res = 1;
+    uint32_t cnt = 0, cap = 0, imgn = 0;
+    if (r->op == CP_LANE) {          /* the destination lane grown as far; the clip's image */
+        drum_clip_t *dc = inst->tracks[r->a].drum_clips[r->b];
+        uint32_t m = cp_dlanes(dc, &cap);
+        if ((m >> r->c) & 1u) {
+            const uint32_t want = dc->lane_p[r->c]->clip.cap;
+            drum_lane_t *dl = dl_owned(dc, r->d) ? dc->lane_p[r->d] : NULL;
+            if (!(dl && dl->clip.ext && dl->clip.cap >= want)) {
+                if (dl && dl->cb_refused && !fresh) return -1;
+                res = 0;
+                if (ask && (dl || (dl = dl_w(inst, dc, r->d))) && (!dl->cb_pending || dl->cb_refused)) {
+                    if (!dl->clip.ext) inst->cp.lgrew[0] |= 1u << r->d;
+                    (void)lane_grow_request(inst, r->a, r->b, r->d, want);
+                }
+            }
+            m |= 1u << r->d;
+        }
+        cnt = imgn = (uint32_t)cp_popc(m);
+    } else
+    for (int i = 0; i < n; i++) {
+        seq8_track_t *dtr = &inst->tracks[p[i].dt];
+        const drum_clip_t *sdc = inst->tracks[p[i].st].drum_clips[p[i].sc];
+        uint32_t sm = cp_dlanes(sdc, &cap);
+        uint32_t dm = cp_dlanes(dtr->drum_clips[p[i].dc], &cap);
+        if (r->cut) cnt += (uint32_t)cp_popc(sm);
+        cnt += (uint32_t)cp_popc(sm | dm);
+        if ((uint32_t)cp_popc(sm | dm) > imgn) imgn = (uint32_t)cp_popc(sm | dm);
+        if (r->op == CP_CLEAR || !sm) continue;
+        /* the destination's lanes grown as far as the source's */
+        drum_clip_t *ddc = dtr->drum_clips[p[i].dc];
+        if (!ddc) {
+            if (!ask) return 0;
+            if (!drum_clip_ensure(inst, dtr, p[i].dc)) { res = 0; continue; }
+            ddc = dtr->drum_clips[p[i].dc];
+            drum_lanes_init(inst, ddc);
+        }
+        for (int l = 0; l < DRUM_LANES; l++) {
+            if (!((sm >> l) & 1u)) continue;
+            const uint32_t want = sdc->lane_p[l]->clip.cap;
+            drum_lane_t *dl = dl_owned(ddc, l) ? ddc->lane_p[l] : NULL;
+            if (dl && dl->clip.ext && dl->clip.cap >= want) continue;
+            if (dl && dl->cb_refused && !fresh) return -1;
+            res = 0;
+            if (!ask) continue;
+            if (!dl && !(dl = dl_w(inst, ddc, l))) continue;      /* the ring short: next block */
+            if (!dl->cb_pending || dl->cb_refused) {
+                if (!dl->clip.ext) inst->cp.lgrew[i] |= 1u << l;
+                (void)lane_grow_request(inst, p[i].dt, p[i].dc, l, want);
+            }
+        }
+    }
+    if (!cnt || cap <= SEQ_STEPS) return res;
+    const int drop = __atomic_load_n(&inst->ub_drop, __ATOMIC_ACQUIRE);
+    if ((r->op == CP_DCLIP && !r->cut) || r->op == CP_LANE) {   /* the drum clip image: sized ahead */
+        for (int i = 0; i < 2; i++)
+            for (uint32_t k = 0; k < imgn && k < DRUM_LANES; k++)
+                if (drop || __atomic_load_n(&inst->dub_cap[i][k], __ATOMIC_ACQUIRE) < cap) {
+                    if (!cb_retry_ok(&g_memo_ub)) return -1;
+                    res = 0;
+                }
+        return res;
+    }
+    if (cnt > RUB_MAX) return -1;
+    if (ask) {
+        if (inst->rub_want_n < cnt) inst->rub_want_n = (uint16_t)cnt;
+        if (inst->rub_want_cap < cap) inst->rub_want_cap = cap;
+    }
+    for (int i = 0; i < 2; i++)
+        for (uint32_t k = 0; k < cnt; k++)
+            if (drop || __atomic_load_n(&inst->rub_cap[i][k], __ATOMIC_ACQUIRE) < cap) {
+                if (!cb_retry_ok(&g_memo_ub)) return -1;
+                res = 0;
+            }
+    return res;
 }
 
 /* How far a destination is grown once the copy is in: its own size, or the
@@ -70,7 +174,7 @@ static void cp_lanes(const seq8_instance_t *inst, int t, int c, uint32_t *n, uin
 static int cp_slots(const seq8_instance_t *inst, const cp_req_t *r, const cp_pair_t *p, int n,
                     uint32_t *need, uint32_t *lane_n, uint32_t *lane_cap) {
     int k = 0;
-    if (r->cut)
+    if (r->cut && r->op != CP_LANE)
         for (int i = 0; i < n; i++, k++) {
             const clip_t *s = &inst->tracks[p[i].st].clips[p[i].sc];
             need[k] = s->ext ? s->cap : 0;
@@ -92,6 +196,10 @@ static int cp_slots(const seq8_instance_t *inst, const cp_req_t *r, const cp_pai
 static int cp_need(const seq8_instance_t *inst, const cp_req_t *r) {
     cp_pair_t p[NUM_TRACKS];
     const int n = cp_pairs(r, p);
+    if (r->op == CP_LANE && n) {       /* only its two lanes (the clip's image is sized ahead) */
+        const uint32_t m = cp_dlanes(inst->tracks[r->a].drum_clips[r->b], NULL);
+        return (int)(((m >> r->c) | (m >> r->d)) & 1u);
+    }
     for (int i = 0; i < n; i++)
         if (slot_grown(inst, p[i].st, p[i].sc) || slot_grown(inst, p[i].dt, p[i].dc)
             || !pa_clip_fits(inst, p[i].st, p[i].sc) || !pa_clip_fits(inst, p[i].dt, p[i].dc)) return 1;
@@ -106,10 +214,12 @@ static int cp_room(seq8_instance_t *inst, const cp_req_t *r, int ask) {
     const int n = cp_pairs(r, p);
     const int fresh = ask && inst->cp.fresh;
     int res = 1;
+    {
+        const int dr = cp_room_drum(inst, r, p, n, ask, fresh);
+        if (dr < 0) return -1;
+        if (!dr) res = 0;
+    }
     for (int i = 0; i < n; i++) {
-        /* not yet: a grown drum lane */
-        if (drum_clip_grown(inst->tracks[p[i].st].drum_clips[p[i].sc])
-            || drum_clip_grown(inst->tracks[p[i].dt].drum_clips[p[i].dc])) return -1;
         /* a lane past 512 points: its destination lane grown as far */
         if (!pa_clip_fits(inst, p[i].st, p[i].sc)) {
             const int pr = ask ? pa_copy_ready(inst, p[i].st, p[i].sc, p[i].dt, p[i].dc)
@@ -132,13 +242,14 @@ static int cp_room(seq8_instance_t *inst, const cp_req_t *r, int ask) {
     const int ldrop = __atomic_load_n(&inst->lub_drop, __ATOMIC_ACQUIRE);
     for (int k = 0; k < ns; k++) {
         if (lane_n[k] && lane_cap[k] > PA_ENTRY_POINTS) {   /* its long lanes' Undo blocks */
-            if (k && ask) {
+            if (k && ask && !(r->op == CP_DCLIP && !r->cut) && r->op != CP_LANE) {
                 if (inst->lub_want_n[k] < lane_n[k]) inst->lub_want_n[k] = (uint8_t)lane_n[k];
                 if (inst->lub_want_cap[k] < lane_cap[k]) inst->lub_want_cap[k] = lane_cap[k];
             }
+            const int ks = (r->op == CP_DCLIP && !r->cut) || r->op == CP_LANE ? LUB_DRUM : k;   /* a drum clip's own step: the drum slot */
             for (int i = 0; i < 2; i++)
                 for (uint32_t j = 0; j < lane_n[k]; j++)
-                    if (ldrop || __atomic_load_n(&inst->lub_cap[i][k][j], __ATOMIC_ACQUIRE) < lane_cap[k]) {
+                    if (ldrop || __atomic_load_n(&inst->lub_cap[i][ks][j], __ATOMIC_ACQUIRE) < lane_cap[k]) {
                         if (!cb_retry_ok(&g_memo_lub)) return -1;
                         res = 0;
                     }
@@ -171,9 +282,14 @@ static void cp_giveback(seq8_instance_t *inst) {
     const cp_req_t r = cp_cur(inst);
     cp_pair_t p[NUM_TRACKS];
     const int n = cp_pairs(&r, p);
-    for (int i = 0; i < n; i++)
+    for (int i = 0; i < n; i++) {
         if (inst->cp.grew[i]) clip_release_request(inst, p[i].dt, p[i].dc);
+        drum_clip_t *ddc = inst->tracks[p[i].dt].drum_clips[p[i].dc];
+        for (int l = 0; l < DRUM_LANES && ddc; l++)          /* ...and the drum lanes */
+            if (((inst->cp.lgrew[i] >> l) & 1u) && dl_owned(ddc, l)) lane_release(inst, ddc->lane_p[l]);
+    }
     memset(inst->cp.grew, 0, sizeof inst->cp.grew);
+    memset(inst->cp.lgrew, 0, sizeof inst->cp.lgrew);
     /* ...and the empty lanes it made to be grown (pa_copy_ready) */
     pa_lock(inst);
     pa_write_begin(inst);
@@ -197,7 +313,7 @@ static int cp_ok(seq8_instance_t *inst, const cp_req_t *r) {
     if (inst->cp.busy) {
         const cp_req_t c = cp_cur(inst);
         if (cp_same(&c, r)) {
-            if (ok) { memset(inst->cp.grew, 0, sizeof inst->cp.grew); inst->cp.busy = 0; }
+            if (ok) { memset(inst->cp.grew, 0, sizeof inst->cp.grew); memset(inst->cp.lgrew, 0, sizeof inst->cp.lgrew); inst->cp.busy = 0; }
             else cp_giveback(inst);
         }
     }
@@ -213,7 +329,7 @@ static int cp_parse(const char *v, cp_req_t *r) {
         while (*v >= '0' && *v <= '9') x[i] = x[i] * 10 + (*v++ - '0');
         if (x[i] > 255) return 0;
     }
-    if (i < 4) return 0;
+    if (i < 3) return 0;                 /* (a row clear: op, cut, row) */
     r->op = (uint8_t)x[0]; r->cut = (uint8_t)(x[1] != 0);
     r->a = (uint8_t)x[2]; r->b = (uint8_t)x[3]; r->c = (uint8_t)x[4]; r->d = (uint8_t)x[5];
     cp_pair_t p[NUM_TRACKS];
@@ -237,6 +353,7 @@ static void cp_step(seq8_instance_t *inst) {
         }
         return;
     }
+    if (inst->rub_want_n && !rub_held(inst)) { inst->rub_want_n = 0; inst->rub_want_cap = 0; inst->ub_check = 1; }
     for (int k = 1; k < UNDO_MAX_CLIPS; k++) {
         if (inst->ub_want[k] && !ub_slot_held(inst, k)) { inst->ub_want[k] = 0; inst->ub_check = 1; }
         if (inst->lub_want_n[k] && !lub_slot_held(inst, k)) { inst->lub_want_n[k] = 0; inst->lub_want_cap[k] = 0; }
@@ -294,7 +411,7 @@ static int sp_globals_edit(sp_ctx_t *cx) {
         }
         inst->cp.seq = seq;
         if (!cp_parse(p, &r)) { inst->cp.busy = 0; return 1; }
-        if (!inst->cp.busy) { memset(inst->cp.grew, 0, sizeof inst->cp.grew); inst->cp.fresh = 1; }
+        if (!inst->cp.busy) { memset(inst->cp.grew, 0, sizeof inst->cp.grew); memset(inst->cp.lgrew, 0, sizeof inst->cp.lgrew); inst->cp.fresh = 1; }
         inst->cp.op = r.op; inst->cp.cut = r.cut;
         inst->cp.a = r.a; inst->cp.b = r.b; inst->cp.c = r.c; inst->cp.d = r.d;
         inst->cp.busy = 1;
@@ -552,7 +669,9 @@ static int sp_globals_edit(sp_ctx_t *cx) {
                 drum_lane_copy_into(inst, ddst, l, dsrc, l, 0);
                 pfx_note_off_imm(inst, tr, dl_r(dsrc, l)->midi_note);
             }
+            inst->lane_keep = 1;                 /* (a grown lane keeps its block, emptied: the Undo fits) */
             drum_clip_clips_init(inst, dsrc);   /* the source's clips cleared, effects and pitch kept */
+            inst->lane_keep = 0;
         }
         for (t = 0; t < NUM_TRACKS; t++) song_lmv_cut(inst, t, srcRow, dstRow);   /* the song's links follow */
         rui_touch(inst);   /* row cut spans all tracks (copy + clear) — full re-sync */
@@ -577,8 +696,13 @@ static int sp_globals_edit(sp_ctx_t *cx) {
             if (srcT == dstT && srcC == dstC) return 1;
             drum_clip_t *src = inst->tracks[srcT].drum_clips[srcC];
             drum_clip_t *dst = inst->tracks[dstT].drum_clips[dstC];
-            if (!src || !dst || drum_clip_grown(src) || drum_clip_grown(dst)
-                || !pa_clip_fits(inst, srcT, srcC) || !pa_clip_fits(inst, dstT, dstC)) return 1;   /* a grown lane (notes or automation), either side: refused */
+            {   /* a grown lane (notes or automation), either side: only with
+                 * its room made (copy_prep), else refused */
+                const cp_req_t rq = { CP_DCLIP, 0, (uint8_t)srcT, (uint8_t)srcC, (uint8_t)dstT, (uint8_t)dstC };
+                if (!cp_ok(inst, &rq)) return 1;
+            }
+            dst = inst->tracks[dstT].drum_clips[dstC];        /* (a prep may have made it) */
+            if (!src || !dst) return 1;
             int l;
             undo_begin_drum_clip(inst, dstT, dstC);
             clip_copy_program(&inst->tracks[dstT].clips[dstC], &inst->tracks[srcT].clips[srcC]);
@@ -617,9 +741,13 @@ static int sp_globals_edit(sp_ctx_t *cx) {
             seq8_track_t *srcTr = &inst->tracks[srcT];
             seq8_track_t *dstTr = &inst->tracks[dstT];
             drum_clip_t *src = srcTr->drum_clips[srcC];
-            drum_clip_t *dst = dstTr->drum_clips[dstC];
-            if (!src || !dst || drum_clip_grown(src) || drum_clip_grown(dst)
-                || !pa_clip_fits(inst, srcT, srcC) || !pa_clip_fits(inst, dstT, dstC)) return 1;   /* a grown lane (notes or automation), either side: refused */
+            {   /* a grown lane (notes or automation), either side: only with
+                 * its room made (copy_prep), else refused */
+                const cp_req_t rq = { CP_DCLIP, 1, (uint8_t)srcT, (uint8_t)srcC, (uint8_t)dstT, (uint8_t)dstC };
+                if (!cp_ok(inst, &rq)) return 1;
+            }
+            drum_clip_t *dst = dstTr->drum_clips[dstC];       /* (a prep may have made it) */
+            if (!src || !dst) return 1;
             int l;
             undo_begin_drum_clip_pair(inst, srcT, srcC, dstT, dstC);
             clip_copy_program(&inst->tracks[dstT].clips[dstC], &inst->tracks[srcT].clips[srcC]);
@@ -629,8 +757,11 @@ static int sp_globals_edit(sp_ctx_t *cx) {
                 drum_lane_copy_into(inst, dst, l, src, l, 1);
                 pfx_note_off_imm(inst, srcTr, dl_r(src, l)->midi_note);
             }
-            /* the source: every lane's clip and effects cleared, pitch kept */
+            /* the source: every lane's clip and effects cleared, pitch kept
+             * (a grown lane keeps its block, emptied: the Undo fits) */
+            inst->lane_keep = 1;
             drum_clip_reset_to_grid(inst, src, TICKS_PER_STEP, SEQ_STEPS_DEFAULT);
+            inst->lane_keep = 0;
             /* The automation MOVES with the notes: onto the destination, off the
              * emptied source (it used to stay there, playing on no notes). */
             at_put(inst, dstTr, dstC, at_r(srcTr, srcC));
@@ -652,8 +783,11 @@ static int sp_globals_edit(sp_ctx_t *cx) {
     if (!strcmp(key, "row_clear")) {
         int rowIdx = clamp_i(my_atoi(val), 0, NUM_CLIPS-1);
         int t, i;
-        for (t = 0; t < NUM_TRACKS; t++)              /* a grown clip in the row: refused, as copy and cut */
-            if (slot_grown(inst, t, rowIdx)) return 1;
+        {   /* a grown clip, lane or long automation lane in the row: only with
+             * its Undo room made (copy_prep), else refused */
+            const cp_req_t rq = { CP_CLEAR, 0, (uint8_t)rowIdx, 0, 0, 0 };
+            if (!cp_ok(inst, &rq)) return 1;
+        }
         undo_begin_row(inst, rowIdx);
         for (t = 0; t < NUM_TRACKS; t++) {
             seq8_track_t *tr = &inst->tracks[t];
@@ -667,6 +801,7 @@ static int sp_globals_edit(sp_ctx_t *cx) {
                 cl->step_gate[i] = (uint16_t)GATE_TICKS;
                 memset(cl->note_tick_offset[i], 0, 8 * sizeof(int16_t));
             }
+            if (cl->cap > SEQ_STEPS) clip_steps_reset(cl, SEQ_STEPS, cl->cap);   /* a grown clip: all of it (its block kept) */
             cl->active          = 0;
             cl->stretch_exp     = 0;
             cl->clock_shift_pos = 0;
@@ -702,7 +837,9 @@ static int sp_globals_edit(sp_ctx_t *cx) {
             if (!dc) continue;
             for (l = 0; l < DRUM_LANES; l++)
                 pfx_note_off_imm(inst, tr, dl_r(dc, l)->midi_note);
+            inst->lane_keep = 1;              /* (a grown lane keeps its block, emptied: the Undo fits) */
             drum_clip_clips_init(inst, dc);   /* clips cleared; effects and pitch kept */
+            inst->lane_keep = 0;
         }
         /* Clears rowIdx across ALL NUM_TRACKS tracks unconditionally --
          * spans every track, so a full re-sync is simplest/correct here. */
@@ -758,7 +895,8 @@ static int sp_globals_edit(sp_ctx_t *cx) {
         /* A grown clip in the step: Undo could not hold it — no half restore */
         if (undo_step_unrestorable(inst, inst->undo_bad, inst->undo_clips, inst->undo_clip_tracks,
                                    inst->undo_clip_indices, inst->undo_clip_count)
-            || !pa_undo_long_ok(inst, inst->undo_pa_long, inst->undo_pa_seq)) {
+            || !pa_undo_long_ok(inst, inst->undo_pa_long, inst->undo_pa_seq)
+            || !drum_rows_ok(inst, 0)) {
             inst->undo_valid = 0;
             if (inst->flat_state == 1) flat_drop(inst);
             snprintf(inst->last_restore_info, sizeof(inst->last_restore_info), "none");
@@ -895,7 +1033,8 @@ static int sp_globals_edit(sp_ctx_t *cx) {
         if (!inst->redo_valid) return 1;
         if (undo_step_unrestorable(inst, inst->redo_bad, inst->redo_clips, inst->redo_clip_tracks,
                                    inst->redo_clip_indices, inst->redo_clip_count)
-            || !pa_undo_long_ok(inst, inst->redo_pa_long, inst->redo_pa_seq)) {
+            || !pa_undo_long_ok(inst, inst->redo_pa_long, inst->redo_pa_seq)
+            || !drum_rows_ok(inst, 1)) {
             inst->redo_valid = 0;
             if (inst->flat_state == 2) flat_drop(inst);
             snprintf(inst->last_restore_info, sizeof(inst->last_restore_info), "none");
