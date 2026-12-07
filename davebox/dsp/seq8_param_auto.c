@@ -1063,8 +1063,9 @@ static int pa_undo_long_ok(const seq8_instance_t *inst, uint8_t lng, uint32_t se
 }
 
 /* Can clip (t,c)'s lanes go where a fresh lane is made (512 points)? A lane
- * grown past them cannot be copied there in the SPI thread: the clipboard and
- * song placement refuse such a clip rather than lose its lane. */
+ * grown past them cannot be copied there in the SPI thread: a Session copy
+ * asks ahead for its room (copy_need / copy_prep, sp_globals_edit.c), song
+ * placement waits for it (pa_copy_ready). */
 static int pa_clip_fits(const seq8_instance_t *inst, int t, int c) {
     for (int i = 0; i < PA_MAX_ENTRIES; i++) {
         const pa_entry_t *e = &inst->pa_entries[i];
@@ -1120,7 +1121,7 @@ static int pa_copy_fits(seq8_instance_t *inst, int st, int sc, int dt, int dc) {
  * of the same target is reused (it may have been grown for this copy); the
  * others go. A lane that does not fit its destination is not copied (and
  * pa_move_clip leaves it on the source); song copies wait for room first
- * (pa_copy_ready), the clipboard refuses a clip with a long lane up front. */
+ * (pa_copy_ready), a Session copy asks ahead for it (copy_prep). */
 static void pa_copy_clip(seq8_instance_t *inst, int st, int sc, int dt, int dc) {
     if (st == dt && sc == dc) return;
     pa_lock(inst);

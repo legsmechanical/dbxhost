@@ -361,7 +361,8 @@ int main(void) {
         hx_destroy(h);
     }
 
-    /* ---- conversion refuses a track with a grown clip ---- */
+    /* ---- a conversion sent before its room is in waits: the track as it was meanwhile
+     * (test_convert_grown_undo has the conversion itself) ---- */
     {
         clip_t *cl; hx_t *h = grown(1024, &cl);
         seq8_instance_t *inst = (seq8_instance_t *)h->inst;
@@ -369,7 +370,7 @@ int main(void) {
         hx_set_param(h, "t1_c0_step_600_toggle", "60 100");
         int pm = inst->tracks[1].pad_mode;
         hx_set_param(h, "t1_convert_to_drum", "1");
-        HX_ASSERT(inst->tracks[1].pad_mode == pm && cl->ext && cl->steps[600], "conversion refused; the clip kept");
+        HX_ASSERT(inst->tracks[1].pad_mode == pm && cl->ext && cl->steps[600], "the conversion waits for its room; the clip kept meanwhile");
         hx_destroy(h);
     }
 

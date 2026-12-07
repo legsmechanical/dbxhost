@@ -13079,7 +13079,7 @@ static int get_param(void *instance, const char *key, char *out, int out_len) {
         return snprintf(out, out_len, "%d", inst ? (int)inst->load_short : 0);
     if (!strcmp(key, "copy_ready"))      /* "<seq> <state>" of the copy asked ahead (copy_prep) */
         return inst ? snprintf(out, out_len, "%u %d", (unsigned)inst->cp.seq, inst->cp.busy ? inst->cp.state : 1) : -1;
-    if (!strncmp(key, "copy_need_", 10))   /* copy_need_<op>_<a>_<b>_<c>_<d>: 1 = ask ahead (copy_prep) */
+    if (!strncmp(key, "copy_need_", 10))   /* copy_need_<op>_<cut>_<a>_<b>[_<c>_<d>]: 1 = ask ahead (copy_prep) */
         return inst ? snprintf(out, out_len, "%d", cp_need_key(inst, key + 10)) : -1;
     if (!strcmp(key, "load_short_t"))     /* the first track it cut short, or -1 */
         return snprintf(out, out_len, "%d", inst && inst->load_short ? (int)inst->load_short_t : -1);
