@@ -19,7 +19,10 @@
  *   - the copy's host answers the virtual tempo;
  *   - a second job reuses the cached copy (one file);
  *   - cancel returns the job to IDLE with nothing to read; a refused begin
- *     (nothing active, a busy job) queues nothing. */
+ *     (nothing active, a busy job) queues nothing;
+ *   - no cap: a job of 12,000 notes (the input borrowed, never copied) hands
+ *     back all 24,000 events, on the heap, the caller's to free; a job taken
+ *     before it is done hands nothing over. */
 #include <dirent.h>
 #include <dlfcn.h>
 #include <stdarg.h>
@@ -77,8 +80,8 @@ static int files_in(const char *dir) {
 
 int main(void) {
     char path[600];
-    move_midi_fx_offline_ev_t in[4], out[MOVE_MIDI_FX_OFFLINE_MAX_EV];
-    int n = 0, st;
+    move_midi_fx_offline_ev_t in[4], *out = NULL;
+    int n = 0, st, err = 0;
 
     snprintf(path, sizeof path, "%s/midi_fx/fix/dsp.so", FIXTURE_DIR);
     {
@@ -109,15 +112,19 @@ int main(void) {
     clone_src_result = -1;
     CHECK(midi_fx_offline_begin(3, 120.0f, 96, 24, in, 2) == 0, "a setting that does not fit was not refused");
     clone_src_result = 1;
-    CHECK(midi_fx_offline_poll(out, MOVE_MIDI_FX_OFFLINE_MAX_EV, &n, 1) == MOVE_MIDI_FX_OFFLINE_IDLE, "a refusal left a job");
+    CHECK(midi_fx_offline_poll(&err) == MOVE_MIDI_FX_OFFLINE_IDLE, "a refusal left a job");
 
     /* ---- one job ---- */
     CHECK(midi_fx_offline_begin(3, 120.0f, 96, 24, in, 2) == 1, "begin refused a good job");
     CHECK(midi_fx_offline_begin(3, 120.0f, 96, 24, in, 2) == 0, "a second job was taken while one is queued");
-    CHECK(midi_fx_offline_poll(out, MOVE_MIDI_FX_OFFLINE_MAX_EV, &n, 0) == MOVE_MIDI_FX_OFFLINE_QUEUED, "not queued");
+    CHECK(midi_fx_offline_poll(&err) == MOVE_MIDI_FX_OFFLINE_QUEUED, "not queued");
+    CHECK(midi_fx_offline_take(&out, &n) == MOVE_MIDI_FX_OFFLINE_QUEUED && !out && n == 0,
+          "a take before the job ran handed something over");
     CHECK(midi_fx_offline_run_pending() == 1, "the job did not run");
-    st = midi_fx_offline_poll(out, MOVE_MIDI_FX_OFFLINE_MAX_EV, &n, 1);
-    CHECK(st == MOVE_MIDI_FX_OFFLINE_DONE, "the job did not finish DONE");
+    CHECK(midi_fx_offline_poll(&err) == MOVE_MIDI_FX_OFFLINE_DONE, "poll does not say DONE");
+    st = midi_fx_offline_take(&out, &n);
+    CHECK(st == MOVE_MIDI_FX_OFFLINE_DONE && out && n > 0, "the job did not finish DONE");
+    CHECK(midi_fx_offline_poll(&err) == MOVE_MIDI_FX_OFFLINE_IDLE, "take did not leave the job IDLE");
     {
         int i, on60 = 0, off60 = 0, f8 = 0, f8_bad = 0, late = 0, bpm_ok = 0;
         uint32_t last = 0;
@@ -143,6 +150,7 @@ int main(void) {
         CHECK(late != 1, "the output is not in tick order");
         CHECK(bpm_ok, "the copy's host did not answer the job's tempo");
     }
+    free(out); out = NULL;
     /* the live instance is untouched */
     CHECK(live_param("count") == 1, "the job ran on the LIVE instance's globals (its counter moved)");
     CHECK(live_param("host_bpm") == 99, "the job re-pointed the LIVE instance's host (it reads the job's tempo)");
@@ -151,12 +159,13 @@ int main(void) {
     live_api->set_param(live_inst, "state", "T=7");
     CHECK(midi_fx_offline_begin(3, 120.0f, 96, 0, in, 2) == 1, "begin refused the second job");
     midi_fx_offline_run_pending();
-    st = midi_fx_offline_poll(out, MOVE_MIDI_FX_OFFLINE_MAX_EV, &n, 1);
+    st = midi_fx_offline_take(&out, &n);
     {
         int i, got = 0;
         for (i = 0; i < n; i++) if ((out[i].status & 0xF0) == 0x90 && out[i].d1 == 67 && out[i].d2) got = 1;
         CHECK(st == MOVE_MIDI_FX_OFFLINE_DONE && got, "the live state did not reach the copy (+7)");
     }
+    free(out); out = NULL;
     snprintf(path, sizeof path, "%s/cache/midifx-clone", FIXTURE_DIR);
     CHECK(files_in(path) == 1, "the copy of the module was not cached (or was made twice)");
 
@@ -164,11 +173,38 @@ int main(void) {
     CHECK(midi_fx_offline_begin(3, 120.0f, 96, 0, in, 2) == 1, "begin refused the third job");
     midi_fx_offline_cancel();
     midi_fx_offline_run_pending();
-    CHECK(midi_fx_offline_poll(out, MOVE_MIDI_FX_OFFLINE_MAX_EV, &n, 1) == MOVE_MIDI_FX_OFFLINE_IDLE && n == 0,
+    CHECK(midi_fx_offline_take(&out, &n) == MOVE_MIDI_FX_OFFLINE_IDLE && !out && n == 0,
           "a cancelled job left something to read");
     CHECK(midi_fx_offline_begin(3, 120.0f, 96, 0, in, 2) == 1, "after a cancel a new job was refused");
     midi_fx_offline_run_pending();
-    midi_fx_offline_poll(out, MOVE_MIDI_FX_OFFLINE_MAX_EV, &n, 1);
+    midi_fx_offline_cancel();                     /* DONE, cancelled unread: IDLE, nothing handed over */
+    CHECK(midi_fx_offline_take(&out, &n) == MOVE_MIDI_FX_OFFLINE_IDLE && !out, "a finished job cancelled unread was handed over");
+
+    /* ---- no cap: 12,000 notes in (borrowed), 24,000 events out ---- */
+    {
+        const int notes = 12000;
+        move_midi_fx_offline_ev_t *big = malloc((size_t)notes * 2 * sizeof *big);
+        int i, ons = 0, offs = 0, order = 1;
+        uint32_t last = 0;
+        for (i = 0; i < notes; i++) {
+            big[2 * i]     = (move_midi_fx_offline_ev_t){ (uint32_t)i * 4,     0x90, (uint8_t)(36 + i % 24), 100, 3 };
+            big[2 * i + 1] = (move_midi_fx_offline_ev_t){ (uint32_t)i * 4 + 2, 0x80, (uint8_t)(36 + i % 24), 0, 3 };
+        }
+        CHECK(midi_fx_offline_begin(3, 120.0f, (uint32_t)notes * 4, 0, big, notes * 2) == 1, "a job of 24,000 events was refused");
+        midi_fx_offline_run_pending();
+        st = midi_fx_offline_take(&out, &n);
+        for (i = 0; i < n; i++) {
+            if (out[i].tick < last) order = 0;
+            last = out[i].tick;
+            if ((out[i].status & 0xF0) == 0x90 && out[i].d2 && out[i].d1 < 100) ons++;
+            if ((out[i].status & 0xF0) == 0x80 && out[i].d1 < 100) offs++;
+        }
+        CHECK(st == MOVE_MIDI_FX_OFFLINE_DONE && ons == notes && offs == notes,
+              "not every note of a 12,000-note job came back (the output was capped)");
+        CHECK(order, "a big job's output is not in tick order");
+        free(out); out = NULL;
+        free(big);
+    }
 
     if (fails) return 1;
     printf("PASS: offline MIDI FX: a private copy, the live settings, dAVEBOx's clock, the live instance untouched\n");

@@ -2268,11 +2268,11 @@ typedef struct {
     uint8_t  print_clip;
     uint8_t  print_state;
     uint32_t print_end;          /* the take's length, in merge ticks */
-    /* OFFLINE print (seq8_bake_post.c): the host renders the module on its
-     * own thread; render_block polls (print_state 2 until it lands). */
+    /* OFFLINE print (seq8_bake_post.c): a bake job (bk_print) whose result
+     * the host's copy of the module makes on its own thread (print_state 2
+     * until it lands). */
     uint8_t  print_offline;
-    uint8_t  print_loops, print_wrap;
-    uint8_t  print_err;          /* why the last offline print did not run / failed (0 = it did) */
+    uint8_t  print_err;          /* why the last offline print did not run / failed (0 = it did): PRINT_ERR_* */
     /* SCENE RESAMPLE (seq8_resample.c): a scene's audio through the host's
      * module take. resample_state is RS_*; the ticks are master ticks. */
     uint8_t  resample_state;
@@ -2586,6 +2586,7 @@ typedef struct {
     uint8_t  bk_kind, bk_t, bk_c, bk_lane, bk_loops, bk_wrap, bk_tries, bk_asked, bk_undone;
     uint8_t  bk_cond;                       /* a scene's: Apply Conductor */
     uint8_t  bk_rmx;                        /* a scene's: the Slicer tracks whose REMIX it applied (bit t) */
+    uint8_t  bk_print;                      /* an offline print: through the POST module (seq8_bake_post.c) */
     uint32_t bk_seq;                        /* the bake the UI waits for (bake_ready) */
     uint32_t bk_cap;                        /* steps the clip grows to for the result */
     uint32_t bk_uopen;                      /* undo_opens when a Slicer's REMIX took its step */

@@ -6,6 +6,7 @@
 #include <pthread.h>
 #include <sched.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
 #include <time.h>
@@ -21,16 +22,20 @@
 #define MFO_CACHE_DIR SCHWUNG_INSTALL_DIR "/cache/midifx-clone"
 
 /* ---- the job: written by begin (SPI) while IDLE, owned by the job thread
- * from QUEUED until it publishes DONE / FAILED / IDLE ---- */
+ * from QUEUED until it publishes DONE / FAILED / IDLE ----
+ * `in` is the caller's, borrowed until then. `out` is the job thread's heap:
+ * handed over by take (DONE -> MFO_TAKING -> IDLE, out = NULL), or, unread
+ * (a cancel), freed by the job thread when it starts the next job. */
+#define MFO_TAKING 5                 /* take holds `out` (poll answers DONE) */
 static struct {
-    int            state;            /* MOVE_MIDI_FX_OFFLINE_* (atomic) */
+    int            state;            /* MOVE_MIDI_FX_OFFLINE_*, MFO_TAKING (atomic) */
     int            cancel;           /* atomic */
     float          bpm;
     uint32_t       length_ticks, tail_ticks;
-    int            in_n, out_n, err;
+    int            in_n, out_n, out_cap, err;
     int            nsrc;
-    move_midi_fx_offline_ev_t in[MOVE_MIDI_FX_OFFLINE_MAX_EV];
-    move_midi_fx_offline_ev_t out[MOVE_MIDI_FX_OFFLINE_MAX_EV];
+    const move_midi_fx_offline_ev_t *in;
+    move_midi_fx_offline_ev_t *out;
     mfo_fx_src_t   src[MFO_MAX_FX];
 } J;
 
@@ -40,6 +45,9 @@ static chain_midi_fx_clone_source_fn *g_clone_source;   /* the shim's resolved e
 
 static inline int  st_get(void)        { return __atomic_load_n(&J.state, __ATOMIC_ACQUIRE); }
 static inline void st_set(int v)       { __atomic_store_n(&J.state, v, __ATOMIC_RELEASE); }
+static inline int  st_cas(int from, int to) {
+    return __atomic_compare_exchange_n(&J.state, &from, to, 0, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE);
+}
 
 /* ---- the copies' host: a virtual transport, and no way out ---- */
 static mfo_transport_t g_tp;
@@ -108,6 +116,8 @@ static void run_job(void) {
     vhost_build();      /* the live host API is filled in at chain load; refresh it in place */
     memset(fx, 0, sizeof fx);
     J.err = 0;
+    free(J.out);        /* a cancelled job's, never read (take leaves NULL) */
+    J.out = NULL; J.out_cap = 0; J.out_n = 0;
     for (i = 0; i < J.nsrc; i++) {
         const mfo_fx_src_t *s = &J.src[i];
         midi_fx_api_v1_t *api = clone_load(s->so_path);
@@ -122,9 +132,9 @@ static void run_job(void) {
         }
     }
     rc = mfo_render(fx, nfx, &g_tp, J.in, J.in_n, J.bpm, J.length_ticks, J.tail_ticks,
-                    J.out, MOVE_MIDI_FX_OFFLINE_MAX_EV, &n, &J.cancel);
+                    &J.out, &J.out_cap, &n, &J.cancel);
     J.out_n = n;
-    if (rc == 2) J.err = MOVE_MIDI_FX_OFFLINE_ERR_OVERFLOW;
+    if (rc == 2) J.err = MOVE_MIDI_FX_OFFLINE_ERR_MEMORY;
 done:
     for (i = 0; i < nfx; i++) if (fx[i].api->destroy_instance) fx[i].api->destroy_instance(fx[i].inst);
     clock_gettime(CLOCK_MONOTONIC, &t1);
@@ -196,7 +206,7 @@ int midi_fx_offline_begin(int slot, float bpm, uint32_t length_ticks, uint32_t t
     void *ci;
     int n;
     if (st_get() != MOVE_MIDI_FX_OFFLINE_IDLE) return 0;
-    if (in_count < 0 || in_count > MOVE_MIDI_FX_OFFLINE_MAX_EV || (in_count && !in)) return 0;
+    if (in_count < 0 || (in_count && !in)) return 0;
     if (!(bpm > 0.0f) || length_ticks == 0) return 0;
     if (!g_slot_instance || !g_clone_source || !*g_clone_source) return 0;
     ci = g_slot_instance(slot);
@@ -205,31 +215,42 @@ int midi_fx_offline_begin(int slot, float bpm, uint32_t length_ticks, uint32_t t
     if (n <= 0) return 0;
     J.nsrc = n;
     J.bpm = bpm; J.length_ticks = length_ticks; J.tail_ticks = tail_ticks;
-    if (in_count) memcpy(J.in, in, (size_t)in_count * sizeof *in);
-    J.in_n = in_count; J.out_n = 0; J.err = 0;
+    J.in = in;                             /* borrowed until DONE / FAILED / IDLE */
+    J.in_n = in_count; J.err = 0;
     __atomic_store_n(&J.cancel, 0, __ATOMIC_RELEASE);
     st_set(MOVE_MIDI_FX_OFFLINE_QUEUED);
     return 1;
 }
 
-int midi_fx_offline_poll(move_midi_fx_offline_ev_t *out, int cap, int *out_count, int take) {
+int midi_fx_offline_poll(int *err) {
     const int st = st_get();
+    if (err) *err = st == MOVE_MIDI_FX_OFFLINE_FAILED ? J.err : 0;
+    return st == MFO_TAKING ? MOVE_MIDI_FX_OFFLINE_DONE : st;
+}
+
+int midi_fx_offline_take(move_midi_fx_offline_ev_t **out, int *out_count) {
+    if (out) *out = NULL;
     if (out_count) *out_count = 0;
-    if (st == MOVE_MIDI_FX_OFFLINE_DONE) {
-        int n = J.out_n < cap ? J.out_n : cap;
-        if (n > 0 && out) memcpy(out, J.out, (size_t)n * sizeof *out);
-        if (out_count) *out_count = n > 0 ? n : 0;
-        if (take) st_set(MOVE_MIDI_FX_OFFLINE_IDLE);
-    } else if (st == MOVE_MIDI_FX_OFFLINE_FAILED) {
-        if (out_count) *out_count = J.err;
-        if (take) st_set(MOVE_MIDI_FX_OFFLINE_IDLE);
+    if (st_cas(MOVE_MIDI_FX_OFFLINE_DONE, MFO_TAKING)) {
+        if (out) { *out = J.out; J.out = NULL; J.out_cap = 0; }   /* (no out: left for the next job to free) */
+        if (out_count) *out_count = J.out_n;
+        st_set(MOVE_MIDI_FX_OFFLINE_IDLE);
+        return MOVE_MIDI_FX_OFFLINE_DONE;
     }
-    return st;
+    if (st_cas(MOVE_MIDI_FX_OFFLINE_FAILED, MOVE_MIDI_FX_OFFLINE_IDLE)) {
+        if (out_count) *out_count = J.err;
+        return MOVE_MIDI_FX_OFFLINE_FAILED;
+    }
+    return midi_fx_offline_poll(NULL);
 }
 
 void midi_fx_offline_cancel(void) {
-    const int st = st_get();
-    if (st == MOVE_MIDI_FX_OFFLINE_DONE || st == MOVE_MIDI_FX_OFFLINE_FAILED) { st_set(MOVE_MIDI_FX_OFFLINE_IDLE); return; }
-    if (st == MOVE_MIDI_FX_OFFLINE_QUEUED || st == MOVE_MIDI_FX_OFFLINE_RUNNING)
-        __atomic_store_n(&J.cancel, 1, __ATOMIC_RELEASE);
+    /* a finished job unread (a take under way keeps it: it ends IDLE) */
+    if (st_cas(MOVE_MIDI_FX_OFFLINE_DONE, MOVE_MIDI_FX_OFFLINE_IDLE)) return;
+    if (st_cas(MOVE_MIDI_FX_OFFLINE_FAILED, MOVE_MIDI_FX_OFFLINE_IDLE)) return;
+    {
+        const int st = st_get();
+        if (st == MOVE_MIDI_FX_OFFLINE_QUEUED || st == MOVE_MIDI_FX_OFFLINE_RUNNING)
+            __atomic_store_n(&J.cancel, 1, __ATOMIC_RELEASE);
+    }
 }

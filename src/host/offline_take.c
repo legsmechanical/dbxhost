@@ -233,8 +233,9 @@ static void ex_set_move_info(const void *info, size_t size) { (void)info; (void)
 static int  ex_mfo_begin(int s, float b, uint32_t l, uint32_t t, const struct move_midi_fx_offline_ev *in, int n) {
     (void)s; (void)b; (void)l; (void)t; (void)in; (void)n; return 0;
 }
-static int  ex_mfo_poll(struct move_midi_fx_offline_ev *o, int c, int *n, int t) {
-    (void)o; (void)c; (void)t; if (n) *n = 0; return MOVE_MIDI_FX_OFFLINE_IDLE;
+static int  ex_mfo_poll(int *e) { if (e) *e = 0; return MOVE_MIDI_FX_OFFLINE_IDLE; }
+static int  ex_mfo_take(struct move_midi_fx_offline_ev **o, int *n) {
+    if (o) *o = NULL; if (n) *n = 0; return MOVE_MIDI_FX_OFFLINE_IDLE;
 }
 static void ex_mfo_cancel(void) {}
 static int  ex_capture_mix(const char *p, uint32_t f) { (void)p; (void)f; return 0; }
@@ -327,6 +328,7 @@ static const move_host_ext_v1_t g_vext = {
     .offline_take_begin = ex_ot_begin,
     .offline_take_state = ex_ot_state,
     .offline_take_cancel = ex_ot_cancel,
+    .midi_fx_offline_take = ex_mfo_take,
 };
 
 /* the engine copy's host, and the module copies' (sends go nowhere, the

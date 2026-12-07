@@ -27,6 +27,7 @@
 #define MIDI_FX_OFFLINE_RENDER_H
 
 #include <stdint.h>
+#include <stdlib.h>
 #include "midi_fx_api_v1.h"
 #include "plugin_api_v1.h"
 
@@ -46,15 +47,23 @@ typedef struct {
     volatile double tick;         /* 96 PPQN, the current block's start */
 } mfo_transport_t;
 
+/* The output, on the heap of the thread that renders: grown as it fills
+ * (never the SPI thread's). `nomem`: a growth was refused; what fitted stays. */
 typedef struct {
     move_midi_fx_offline_ev_t *out;
-    int cap, n, overflow;
+    int cap, n, nomem;
 } mfo_sink_t;
 
 static inline void mfo_keep(mfo_sink_t *s, uint32_t tick, const uint8_t m[3], int len) {
     const uint8_t type = (uint8_t)(m[0] & 0xF0);
     if (len < 2 || len > 3 || type < 0x80 || type > 0xE0) return;
-    if (s->n >= s->cap) { s->overflow = 1; return; }
+    if (s->n >= s->cap) {
+        const int cap = s->cap ? s->cap * 2 : 1024;
+        move_midi_fx_offline_ev_t *g = s->nomem ? NULL
+            : (move_midi_fx_offline_ev_t *)realloc(s->out, (size_t)cap * sizeof *g);
+        if (!g) { s->nomem = 1; return; }
+        s->out = g; s->cap = cap;
+    }
     s->out[s->n].tick = tick;
     s->out[s->n].status = m[0];
     s->out[s->n].d1 = m[1];
@@ -87,14 +96,16 @@ static inline void mfo_through(const mfo_fx_t *fx, int nfx, const uint8_t *msg, 
     for (m = 0; m < cur_n; m++) mfo_keep(s, tick, cur[m], cur_len[m]);
 }
 
-/* Returns 0 done, 1 cancelled (*cancel went non-zero), 2 the output did not
- * fit in `cap` (what fitted is in out). *out_n = events written. */
+/* Returns 0 done, 1 cancelled (*cancel went non-zero), 2 no room for the
+ * output (what fitted is kept). The output goes to *out (cap *cap; NULL / 0
+ * to start empty), grown with realloc as it fills: *out and *cap are what it
+ * is now, the caller's to free. *out_n = events written. */
 static inline int mfo_render(const mfo_fx_t *fx, int nfx, mfo_transport_t *tp,
                              const move_midi_fx_offline_ev_t *in, int in_n,
                              float bpm, uint32_t length_ticks, uint32_t tail_ticks,
-                             move_midi_fx_offline_ev_t *out, int cap, int *out_n,
+                             move_midi_fx_offline_ev_t **out, int *cap, int *out_n,
                              volatile int *cancel) {
-    mfo_sink_t s = { out, cap, 0, 0 };
+    mfo_sink_t s = { *out, *cap, 0, 0 };
     const double tpb = (double)MFO_BLOCK_FRAMES * (double)bpm * 96.0 / (60.0 * (double)MFO_SAMPLE_RATE);
     const uint32_t end = length_ticks + tail_ticks;
     uint32_t next_tick = 0;          /* the next master tick to process */
@@ -103,12 +114,12 @@ static inline int mfo_render(const mfo_fx_t *fx, int nfx, mfo_transport_t *tp,
     const uint8_t fa[1] = { 0xFA }, f8[1] = { 0xF8 }, fc[1] = { 0xFC };
 
     *out_n = 0;
-    if (!(tpb > 0.0) || nfx <= 0) return 0;
+    if (!(tpb > 0.0) || nfx <= 0) return 0;      /* (*out, *cap as they came) */
     tp->bpm = bpm; tp->tick = 0.0; tp->running = 1;
     mfo_through(fx, nfx, fa, 1, 0, &s);
     while (block_start < (double)end) {
         const double block_end = block_start + tpb;
-        if (cancel && *cancel) { *out_n = s.n; tp->running = 0; return 1; }
+        if (cancel && *cancel) { *out = s.out; *cap = s.cap; *out_n = s.n; tp->running = 0; return 1; }
         tp->tick = block_start;
         /* the master ticks this block covers, each one's events then its clock */
         while ((double)next_tick < block_end && next_tick < end) {
@@ -139,8 +150,9 @@ static inline int mfo_render(const mfo_fx_t *fx, int nfx, mfo_transport_t *tp,
     }
     if (!stopped) mfo_through(fx, nfx, fc, 1, length_ticks, &s);
     tp->running = 0;
+    *out = s.out; *cap = s.cap;
     *out_n = s.n;
-    return s.overflow ? 2 : 0;
+    return s.nomem ? 2 : 0;
 }
 
 #endif /* MIDI_FX_OFFLINE_RENDER_H */

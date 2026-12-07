@@ -1864,6 +1864,7 @@ static const move_host_ext_v1_t overtake_host_ext = {
     .offline_take_state = offline_take_state,
     .offline_take_cancel = offline_take_cancel,
     .capture_feed = overtake_capture_feed,
+    .midi_fx_offline_take = midi_fx_offline_take,
 };
 
 /* An offline take reads the slot as the host sends to it (offline_take.h). */

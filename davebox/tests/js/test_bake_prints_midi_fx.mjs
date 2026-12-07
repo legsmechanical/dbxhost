@@ -142,6 +142,18 @@ step('⭐ an offline bake that does not run says so, and bypasses nothing', () =
     assert(ENG[T + '|midi_fx1:bypassed'] === '0', 'a failed bake bypassed the module');
 });
 
+step('⭐ an offline bake the song has no memory for, or whose clip kept changing, says that', () => {
+    for (const [err, want] of [['6', 'NOT ENOUGH MEMORY'], ['7', 'CLIP CHANGING']]) {
+        bake2x();
+        PRINT_STATE = '0'; GETS.print_err = err;
+        ticks(30);
+        const pop = (S.actionPopupLines || []).join(' ');
+        assert(pop.indexOf('CAN NOT BAKE') >= 0 && pop.indexOf(want) >= 0, err + ': ' + pop);
+        assert(ENG[T + '|midi_fx1:bypassed'] === '0', 'a refused bake bypassed the module');
+    }
+    delete GETS.print_err;
+});
+
 step('⭐ a DRUM clip bakes offline too', () => {
     S.trackPadMode[T] = C.PAD_MODE_DRUM;
     sets.length = 0;

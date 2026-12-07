@@ -70,9 +70,12 @@ void hx_stub_mfo_module(int up, int third);
 void hx_stub_mfo_refuse(int on);
 void hx_stub_mfo_hold(int on);
 void hx_stub_mfo_fail(int on);
+void hx_stub_mfo_lag(int on);          /* a cancel ends the job at the next poll, as the host's */
 int  hx_stub_mfo_begins(void);
 int  hx_stub_mfo_cancels(void);
+int  hx_stub_mfo_takes(void);
 int  hx_stub_mfo_state(void);
+int  hx_stub_mfo_lent_bad(void);       /* polls that found the borrowed input changed under the job */
 const move_midi_fx_offline_ev_t *hx_stub_mfo_input(int *n, int *slot, float *bpm, uint32_t *len, uint32_t *tail);
 /* The module take (capture_start / capture_stop): refuse (as a busy sampler
  * would); how many starts, and what the last was given — the block it was

@@ -231,8 +231,9 @@ static int sp_globals_misc(sp_ctx_t *cx) {
     }
     if (!strcmp(key, "print_offline")) {
         /* print_offline "T C N W": bake clip C of track T through its POST
-         * module OFFLINE, N passes, W = wrap tails (seq8_bake_post.c). The
-         * host renders it; render_block finishes it (print_state 2 -> 3). */
+         * module OFFLINE, N passes, W = wrap tails (seq8_bake_post.c): a bake
+         * job whose result the host's copy of the module makes (print_state
+         * 2 -> 3, or 0 and print_err). */
         int pt = -1, pc = -1, pn = 1, pw = 0;
         sscanf(val ? val : "", "%d %d %d %d", &pt, &pc, &pn, &pw);
         bake_post_start(inst, pt, pc, pn, pw);
@@ -247,9 +248,9 @@ static int sp_globals_misc(sp_ctx_t *cx) {
         /* Back during a print: the clip is left as it was. */
         if (!inst->print_state) return 1;
         inst->print_state = 0;
-        if (inst->print_offline) {          /* the host's job: nothing to undo here */
+        if (inst->print_offline) {          /* its job ends, nothing written (the host's let go of, bk_step) */
             inst->print_offline = 0;
-            if (g_ext && g_ext->midi_fx_offline_cancel) g_ext->midi_fx_offline_cancel();
+            if (inst->bk_print) { inst->print_err = PRINT_ERR_STOPPED; bk_stop(inst); }
             return 1;
         }
         if (inst->playing) ext_transport_stop(inst);
@@ -291,7 +292,7 @@ static int sp_globals_misc(sp_ctx_t *cx) {
             const int kind = bm == 1 ? BK_LANE : bm == 2 ? BK_DCLIP : BK_MEL, lane = clamp_i(bl, 0, DRUM_LANES-1);
             const int loops = clamp_i(bn, 1, 4), wrap = bw ? 1 : 0;
             if (bk_wanted(inst, kind, bt, bc, lane, loops)) { bk_start(inst, kind, bt, bc, lane, loops, wrap, 0, bs); return 1; }
-            if (inst->bk_state == BK_ROOM || inst->bk_state == BK_COMPUTE) bk_fail(inst, BK_REFUSED);   /* (one at a time) */
+            bk_stop(inst);                                  /* (one at a time) */
             if (kind == BK_LANE)       bake_drum_lane(inst, bt, bc, lane, loops, wrap);
             else if (kind == BK_DCLIP) bake_drum_clip(inst, bt, bc, loops, wrap);
             else                       bake_clip(inst, bt, bc, loops, wrap, 0); /* clip bake: never folds conductor */
@@ -301,7 +302,7 @@ static int sp_globals_misc(sp_ctx_t *cx) {
     }
     if (!strcmp(key, "bake_cancel")) {
         /* the UI stopped waiting: a bake job still working ends (bake_ready) */
-        if (inst->bk_state == BK_ROOM || inst->bk_state == BK_COMPUTE) bk_fail(inst, BK_REFUSED);
+        bk_stop(inst);
         return 1;
     }
     if (!strcmp(key, "bake_scene")) {
@@ -323,7 +324,7 @@ static int sp_globals_misc(sp_ctx_t *cx) {
                 bk_start(inst, BK_SCENE, 0, sc, 0, sn, sw, sa, ss);
                 return 1;
             }
-            if (inst->bk_state == BK_ROOM || inst->bk_state == BK_COMPUTE) bk_fail(inst, BK_REFUSED);   /* (one at a time) */
+            bk_stop(inst);                                  /* (one at a time) */
             int au_fold[NUM_TRACKS];
             const uint8_t au_kept = bake_scene_au_fold(inst, sc, sa, au_fold);   /* Audio tracks still following */
             undo_begin_scene_bake(inst, sc);  /* snapshots conductor clip incl. cond_resp[] */

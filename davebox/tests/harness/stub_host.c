@@ -1,5 +1,6 @@
 /* tests/harness/stub_host.c */
 #include "stub_host.h"
+#include <stdlib.h>
 #include <string.h>
 #include <stdio.h>
 
@@ -71,51 +72,88 @@ const move_info_t *hx_stub_move_info(void) { return g_ext_mi_live ? &g_ext_mi : 
 int hx_stub_move_info_calls(void)          { return g_ext_mi_calls; }
 /* The offline MIDI FX job (midi_fx_offline_*), synchronous: a stand-in
  * module that answers every note `up` semitones higher (and, with `third`,
- * a major third on top of that). begin stores the job; the next poll finishes
- * it — unless held (hx_stub_mfo_hold), which keeps it RUNNING. */
-static int   g_mfo_state, g_mfo_up = 12, g_mfo_third, g_mfo_refuse, g_mfo_hold, g_mfo_fail;
-static int   g_mfo_begins, g_mfo_cancels, g_mfo_in_n, g_mfo_slot;
+ * a major third on top of that). begin BORROWS the input, as the host does;
+ * the next poll renders it from that borrowed input (unless held,
+ * hx_stub_mfo_hold, which keeps it RUNNING) onto the heap, and take hands it
+ * over. With hx_stub_mfo_lag a cancel ends the job only at the next poll, as
+ * the host's ends at its next block; every poll while it runs checks the
+ * borrowed input is still what was lent (hx_stub_mfo_lent_bad). */
+static int   g_mfo_state, g_mfo_up = 12, g_mfo_third, g_mfo_refuse, g_mfo_hold, g_mfo_fail, g_mfo_lag;
+static int   g_mfo_begins, g_mfo_cancels, g_mfo_in_n, g_mfo_slot, g_mfo_cancelled, g_mfo_lent_bad, g_mfo_takes;
 static float g_mfo_bpm;
 static uint32_t g_mfo_len, g_mfo_tail;
-static move_midi_fx_offline_ev_t g_mfo_in[MOVE_MIDI_FX_OFFLINE_MAX_EV];
+static const move_midi_fx_offline_ev_t *g_mfo_lent;
+static move_midi_fx_offline_ev_t *g_mfo_in, *g_mfo_out;
+static int g_mfo_out_n;
 static int stub_mfo_begin(int slot, float bpm, uint32_t len, uint32_t tail,
                           const move_midi_fx_offline_ev_t *in, int n) {
-    if (g_mfo_refuse || g_mfo_state != MOVE_MIDI_FX_OFFLINE_IDLE || n > MOVE_MIDI_FX_OFFLINE_MAX_EV) return 0;
+    if (g_mfo_refuse || g_mfo_state != MOVE_MIDI_FX_OFFLINE_IDLE || n < 0) return 0;
     g_mfo_slot = slot; g_mfo_bpm = bpm; g_mfo_len = len; g_mfo_tail = tail; g_mfo_in_n = n;
+    free(g_mfo_in);
+    g_mfo_in = malloc((size_t)(n ? n : 1) * sizeof *in);     /* (a copy, to compare and inspect) */
     if (n) memcpy(g_mfo_in, in, (size_t)n * sizeof *in);
+    g_mfo_lent = in;
+    g_mfo_cancelled = 0;
     g_mfo_state = MOVE_MIDI_FX_OFFLINE_QUEUED;
     g_mfo_begins++;
     return 1;
 }
-static int stub_mfo_poll(move_midi_fx_offline_ev_t *out, int cap, int *out_n, int take) {
-    int st = g_mfo_state;
-    if (out_n) *out_n = 0;
-    if (st == MOVE_MIDI_FX_OFFLINE_QUEUED || st == MOVE_MIDI_FX_OFFLINE_RUNNING) {
+static int stub_mfo_poll(int *err) {
+    if (err) *err = 0;
+    if (g_mfo_state == MOVE_MIDI_FX_OFFLINE_QUEUED || g_mfo_state == MOVE_MIDI_FX_OFFLINE_RUNNING) {
+        if (g_mfo_in_n && memcmp(g_mfo_lent, g_mfo_in, (size_t)g_mfo_in_n * sizeof *g_mfo_in)) g_mfo_lent_bad++;
+        if (g_mfo_cancelled) { g_mfo_cancelled = 0; g_mfo_state = MOVE_MIDI_FX_OFFLINE_IDLE; return g_mfo_state; }
         if (g_mfo_hold) { g_mfo_state = MOVE_MIDI_FX_OFFLINE_RUNNING; return g_mfo_state; }
-        st = g_mfo_fail ? MOVE_MIDI_FX_OFFLINE_FAILED : MOVE_MIDI_FX_OFFLINE_DONE;
-        g_mfo_state = st;
-    }
-    if (st == MOVE_MIDI_FX_OFFLINE_DONE) {
-        int i, n = 0;
-        for (i = 0; i < g_mfo_in_n && n + 2 <= cap; i++) {
-            out[n] = g_mfo_in[i]; out[n].d1 = (uint8_t)(g_mfo_in[i].d1 + g_mfo_up); n++;
-            if (g_mfo_third) { out[n] = g_mfo_in[i]; out[n].d1 = (uint8_t)(g_mfo_in[i].d1 + g_mfo_up + 4); n++; }
+        if (g_mfo_fail) g_mfo_state = MOVE_MIDI_FX_OFFLINE_FAILED;
+        else {
+            int i, n = 0;
+            free(g_mfo_out);
+            g_mfo_out = malloc((size_t)(g_mfo_in_n ? g_mfo_in_n * 2 : 1) * sizeof *g_mfo_out);
+            for (i = 0; i < g_mfo_in_n; i++) {   /* from the BORROWED input, as the host renders it */
+                g_mfo_out[n] = g_mfo_lent[i]; g_mfo_out[n].d1 = (uint8_t)(g_mfo_lent[i].d1 + g_mfo_up); n++;
+                if (g_mfo_third) { g_mfo_out[n] = g_mfo_lent[i]; g_mfo_out[n].d1 = (uint8_t)(g_mfo_lent[i].d1 + g_mfo_up + 4); n++; }
+            }
+            g_mfo_out_n = n;
+            g_mfo_state = MOVE_MIDI_FX_OFFLINE_DONE;
         }
-        if (out_n) *out_n = n;
-    } else if (st == MOVE_MIDI_FX_OFFLINE_FAILED && out_n) {
-        *out_n = MOVE_MIDI_FX_OFFLINE_ERR_LOAD;
     }
-    if (take && (st == MOVE_MIDI_FX_OFFLINE_DONE || st == MOVE_MIDI_FX_OFFLINE_FAILED)) g_mfo_state = MOVE_MIDI_FX_OFFLINE_IDLE;
+    if (g_mfo_state == MOVE_MIDI_FX_OFFLINE_FAILED && err) *err = MOVE_MIDI_FX_OFFLINE_ERR_LOAD;
+    return g_mfo_state;
+}
+static int stub_mfo_take(move_midi_fx_offline_ev_t **out, int *n) {
+    const int st = g_mfo_state;
+    if (out) *out = NULL;
+    if (n) *n = 0;
+    if (st == MOVE_MIDI_FX_OFFLINE_DONE) {
+        if (out) { *out = g_mfo_out; g_mfo_out = NULL; }
+        if (n) *n = g_mfo_out_n;
+        g_mfo_takes++;
+        g_mfo_state = MOVE_MIDI_FX_OFFLINE_IDLE;
+    } else if (st == MOVE_MIDI_FX_OFFLINE_FAILED) {
+        if (n) *n = MOVE_MIDI_FX_OFFLINE_ERR_LOAD;
+        g_mfo_state = MOVE_MIDI_FX_OFFLINE_IDLE;
+    }
     return st;
 }
-static void stub_mfo_cancel(void) { g_mfo_cancels++; g_mfo_state = MOVE_MIDI_FX_OFFLINE_IDLE; }
+static void stub_mfo_cancel(void) {
+    g_mfo_cancels++;
+    if (g_mfo_state == MOVE_MIDI_FX_OFFLINE_DONE || g_mfo_state == MOVE_MIDI_FX_OFFLINE_FAILED)
+        g_mfo_state = MOVE_MIDI_FX_OFFLINE_IDLE;
+    else if (g_mfo_state != MOVE_MIDI_FX_OFFLINE_IDLE) {
+        if (g_mfo_lag) g_mfo_cancelled = 1;                 /* ends at the next poll */
+        else g_mfo_state = MOVE_MIDI_FX_OFFLINE_IDLE;
+    }
+}
 void hx_stub_mfo_module(int up, int third) { g_mfo_up = up; g_mfo_third = third; }
 void hx_stub_mfo_refuse(int on) { g_mfo_refuse = on; }
 void hx_stub_mfo_hold(int on)   { g_mfo_hold = on; }
 void hx_stub_mfo_fail(int on)   { g_mfo_fail = on; }
+void hx_stub_mfo_lag(int on)    { g_mfo_lag = on; }
 int  hx_stub_mfo_begins(void)   { return g_mfo_begins; }
 int  hx_stub_mfo_cancels(void)  { return g_mfo_cancels; }
+int  hx_stub_mfo_takes(void)    { return g_mfo_takes; }
 int  hx_stub_mfo_state(void)    { return g_mfo_state; }
+int  hx_stub_mfo_lent_bad(void) { return g_mfo_lent_bad; }
 const move_midi_fx_offline_ev_t *hx_stub_mfo_input(int *n, int *slot, float *bpm, uint32_t *len, uint32_t *tail) {
     if (n) *n = g_mfo_in_n; if (slot) *slot = g_mfo_slot; if (bpm) *bpm = g_mfo_bpm;
     if (len) *len = g_mfo_len; if (tail) *tail = g_mfo_tail;
@@ -299,6 +337,7 @@ const move_host_ext_v1_t *hx_stub_ext(void) {
         .midi_fx_offline_begin = stub_mfo_begin,
         .midi_fx_offline_poll = stub_mfo_poll,
         .midi_fx_offline_cancel = stub_mfo_cancel,
+        .midi_fx_offline_take = stub_mfo_take,
         .capture_start = stub_capture_start,
         .capture_stop = stub_capture_stop,
         .capture_start_src = stub_capture_start_src,

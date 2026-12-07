@@ -14,8 +14,9 @@
  * whole-list fallback), with sections much shorter than the clip's list.
  *
  * And the index must follow a clip that changes while it plays, from paths
- * outside set_param: a print landing blocks later on the render thread, and
- * a slot's note-off changing a recorded note's gate.
+ * outside set_param: a print landing blocks later on the render thread, a
+ * scene bake job landing the same way, and a slot's note-off changing a
+ * recorded note's gate.
  *
  * The note counts are exact: built with -DSEQ_NB_STEPS=256 (a whole scan,
  * the index compiled out) the test checks the same numbers. */
@@ -159,6 +160,30 @@ int main(void) {
         HX_ASSERT(cl->note_count == 2 && cl->notes[0].tick == 2 * tps && cl->notes[1].tick == 20 * tps,
                   "control: the print rewrote the clip in a new order, same count");
         HX_ASSERT(tr->clip_playing, "control: still playing after the print");
+        /* SEQ_NB_VERIFY aborts above if the index went stale */
+        hx_destroy(h);
+    }
+
+    /* ---- a scene bake job lands blocks later, on the render thread, while it plays ---- */
+    {
+        hx_t *h = begin(128);
+        seq8_instance_t *inst = (seq8_instance_t *)h->inst;
+        seq8_track_t *tr = &inst->tracks[1];
+        clip_t *cl = &tr->clips[0];
+        uint32_t tps = cl->ticks_per_step;
+        char v[32] = "";
+        hx_set_param(h, "t1_route", "schwung");
+        clip_insert_note(cl, 20 * tps, 6, 67, 100);
+        clip_insert_note(cl,  2 * tps, 6, 60, 100);
+        hx_set_param(h, "t1_launch_clip", "0");
+        hx_set_param(h, "transport", "play");
+        hx_render(h, 200);
+        hx_set_param(h, "bake_scene", "0 4 0 0 77");           /* 4 x 128 steps: a job */
+        for (int k = 0; k < 400 && strcmp(v, "77 1"); k++) { hx_render(h, 1); hx_get_param(h, "bake_ready", v, sizeof v); }
+        HX_ASSERT(!strcmp(v, "77 1") && cl->length == 512 && cl->note_count == 8,
+                  "control: the scene bake landed as a job, 4 passes");
+        hx_render(h, 1400);            /* two bars with no set_param or MIDI in */
+        HX_ASSERT(tr->clip_playing, "control: still playing after the bake");
         /* SEQ_NB_VERIFY aborts above if the index went stale */
         hx_destroy(h);
     }

@@ -1862,13 +1862,15 @@ static int bake_drum_clip_compute(seq8_instance_t *inst, int t, const drum_lane_
  * grown first (a grown clip's bake job) and keeps its block; a lane the bake
  * leaves empty lets its block go and takes the new length as far as 256
  * steps reach. */
-static void bake_drum_clip_write(seq8_instance_t *inst, int t, int c, const bake_res_t *r) {
+/* `keep_gate` 0: every lane's Gate reset too (an offline print's: its notes
+ * already carry the length the Gate made, as they went into the module). */
+static void bake_drum_clip_write(seq8_instance_t *inst, int t, int c, const bake_res_t *r, int keep_gate) {
     seq8_track_t *tr = &inst->tracks[t];
     drum_clip_t *dc = tr->drum_clips[c];
     int l;
     { char _bl[64]; snprintf(_bl, sizeof(_bl), "bake_drum_clip pool=%d", r->n); seq8_ilog(inst, _bl); }
     int keep_g[DRUM_LANES];
-    for (l = 0; l < DRUM_LANES; l++) keep_g[l] = dl_r(dc, l)->pfx_params.gate_time;
+    for (l = 0; l < DRUM_LANES; l++) keep_g[l] = keep_gate ? dl_r(dc, l)->pfx_params.gate_time : 100;
     for (l = 0; l < DRUM_LANES; l++) {         /* (drum_clip_reset_to_grid, its blocks kept where hit) */
         drum_lane_t *ol = dl_rt(dc, l);
         if (!ol) continue;
@@ -1930,7 +1932,7 @@ static void bake_drum_clip(seq8_instance_t *inst, int t, int c, int loops, int w
     for (l = 0; l < DRUM_LANES; l++) lanes[l] = dl_r(tr->drum_clips[c], l);
     bake_res_t r;
     if (!bake_drum_clip_compute(inst, t, lanes, loops, wrap, SEQ_STEPS, &r)) return;
-    bake_drum_clip_write(inst, t, c, &r);
+    bake_drum_clip_write(inst, t, c, &r, 1);
 }
 
 /* A scene bake's end, inline or as a job: the bakes counted, the Audio
@@ -2002,19 +2004,42 @@ static void bake_scene_au_write(seq8_instance_t *inst, int t, int sc, int sa, co
 enum { BK_IDLE = 0, BK_ROOM = 1, BK_COMPUTE = 2, BK_DONE = 3, BK_REFUSED = -1, BK_BUSY = -2 };
 enum { BK_MEL = 0, BK_LANE = 1, BK_DCLIP = 2, BK_SCENE = 3 };    /* the bake key's M; a scene: bake_scene */
 #define BK_TRIES 8
+/* print_err: why the last offline print did not run, or failed (0 = it did) */
+enum { PRINT_ERR_REFUSED = 1, PRINT_ERR_NO_HOST = 2, PRINT_ERR_HOST_REFUSED = 4, PRINT_ERR_STOPPED = 5,
+       PRINT_ERR_MEMORY = 6, PRINT_ERR_BUSY = 7, PRINT_ERR_FAILED = 10 /* + the host's reason */ };
+/* an offline print's result, stage by stage (bk_res_t.pstage): the feeder
+ * collected what goes into the module; the host renders it (the events
+ * lent); the feeder takes the module's output and finishes; done. */
+enum { BP_COLLECTED = 0, BP_RENDER = 1, BP_TAKE = 2, BP_DONE = 3 };
 typedef struct {
     bake_res_t r;
     bake_res_t sr[NUM_TRACKS];         /* a scene's: each track's (smask) */
     uint64_t hash;                     /* of what the bake read (bk_hash) */
     uint32_t seq, cap;                 /* the job it was baked for */
     uint8_t  kind, t, c, lane, loops, wrap, cond, fail, smask;
+    /* an offline print's (print, seq8_bake_post.c) */
+    uint8_t  print, perr;
+    int      pstage;                   /* BP_*, atomic: the feeder's and the SPI thread's turns */
+    move_midi_fx_offline_ev_t *pev;    /* what goes into the module (lent to the host in BP_RENDER) */
+    int      pev_n;
+    uint32_t ptotal;                   /* the span, ticks */
+    uint16_t plen, ptps;               /* ...in steps, and their size */
+    clip_t  *ps;                       /* the copy it was collected from (its own storage only) */
+    drum_lane_t *pl[DRUM_LANES];
 } bk_res_t;
 static void bk_res_free(bk_res_t *r) {
     if (!r) return;
     free(r->r.heap);
     for (int t = 0; t < NUM_TRACKS; t++) free(r->sr[t].heap);
+    free(r->pev);
+    free(r->ps);
+    for (int l = 0; l < DRUM_LANES; l++) free(r->pl[l]);
     free(r);
 }
+/* seq8_bake_post.c: an offline print's turns */
+static int  bp_collect(seq8_instance_t *inst, bk_res_t *res);          /* FEEDER */
+static void bp_finish(seq8_instance_t *inst, bk_res_t *res);           /* FEEDER */
+static int  bp_step(seq8_instance_t *inst, bk_res_t *r, int mine);     /* SPI */
 
 static void pa_long_lanes(const seq8_instance_t *inst, int t, int c, uint32_t *n, uint32_t *most);   /* seq8_param_auto.c */
 static int undo_slots_room(seq8_instance_t *inst, int ns, const uint32_t *need, const uint32_t *lane_n,
@@ -2115,6 +2140,7 @@ static drum_lane_t *bk_lane_snap(const drum_clip_t *dc, int l) {
 static int bk_bake(seq8_instance_t *inst, bk_res_t *res) {
     const drum_clip_t *dc = __atomic_load_n(&inst->tracks[res->t].drum_clips[res->c], __ATOMIC_ACQUIRE);
     int ok = 0;
+    if (res->print) return bp_collect(inst, res);   /* (the rest once the host has rendered it) */
     if (res->kind == BK_MEL) {
         clip_t *s = bk_clip_snap(&inst->tracks[res->t].clips[res->c]);
         if (!s) return 0;
@@ -2194,13 +2220,20 @@ static int bk_bake(seq8_instance_t *inst, bk_res_t *res) {
 static void bk_service(seq8_instance_t *inst) {
     bk_res_t *f = (bk_res_t *)__atomic_exchange_n(&inst->bk_free, NULL, __ATOMIC_ACQ_REL);
     bk_res_free(f);
+    {   /* a print the host has rendered: its output, finished here */
+        bk_res_t *cur = (bk_res_t *)__atomic_load_n(&inst->bk_res, __ATOMIC_ACQUIRE);
+        if (cur) {
+            if (cur->print && __atomic_load_n(&cur->pstage, __ATOMIC_ACQUIRE) == BP_TAKE) bp_finish(inst, cur);
+            return;                                                       /* one not taken yet */
+        }
+    }
     if (__atomic_load_n(&inst->bk_state, __ATOMIC_ACQUIRE) != BK_COMPUTE) return;
-    if (__atomic_load_n(&inst->bk_res, __ATOMIC_ACQUIRE)) return;          /* one not taken yet */
     bk_res_t *res = (bk_res_t *)calloc(1, sizeof *res);
     if (!res) return;                                                     /* next time */
     res->seq = __atomic_load_n(&inst->bk_seq, __ATOMIC_ACQUIRE);
     res->kind = inst->bk_kind; res->t = inst->bk_t; res->c = inst->bk_c; res->lane = inst->bk_lane;
     res->loops = inst->bk_loops; res->wrap = inst->bk_wrap; res->cap = inst->bk_cap; res->cond = inst->bk_cond;
+    res->print = inst->bk_print;
     if (res->t >= NUM_TRACKS || !clip_idx_ok(res->c) || res->lane >= DRUM_LANES) { free(res); return; }
     if (!bk_bake(inst, res)) res->fail = 1;
     __atomic_store_n(&inst->bk_res, res, __ATOMIC_RELEASE);
@@ -2294,8 +2327,14 @@ static int bk_scene_wanted(const seq8_instance_t *inst, int c, int loops, int co
 }
 /* SPI thread: the bake key, for a bake that is a job. */
 static void bk_fail(seq8_instance_t *inst, int state);
+/* SPI thread: another bake asked, so a job still working ends (one at a time) */
+static void bk_stop(seq8_instance_t *inst) {
+    if (inst->bk_state != BK_ROOM && inst->bk_state != BK_COMPUTE) return;
+    if (inst->bk_print && !inst->print_err) inst->print_err = PRINT_ERR_STOPPED;
+    bk_fail(inst, BK_REFUSED);
+}
 static void bk_start(seq8_instance_t *inst, int kind, int t, int c, int lane, int loops, int wrap, int cond, uint32_t seq) {
-    if (inst->bk_state == BK_ROOM || inst->bk_state == BK_COMPUTE) bk_fail(inst, BK_REFUSED);   /* (one at a time) */
+    bk_stop(inst);
     uint32_t need = CLIP_CAP_MAX;                  /* a drum clip: its lanes grow once baked; a scene: per track */
     if (kind == BK_MEL || kind == BK_LANE) {
         const clip_t *cl = kind == BK_MEL ? &inst->tracks[t].clips[c] : &dl_r(inst->tracks[t].drum_clips[c], lane)->clip;
@@ -2309,12 +2348,23 @@ static void bk_start(seq8_instance_t *inst, int kind, int t, int c, int lane, in
     inst->bk_loops = (uint8_t)loops; inst->bk_wrap = (uint8_t)wrap;
     inst->bk_cap = need;
     inst->bk_cond = (uint8_t)(cond ? 1 : 0);
-    inst->bk_tries = 0; inst->bk_asked = 0; inst->bk_undone = 0; inst->bk_rmx = 0;
+    inst->bk_tries = 0; inst->bk_asked = 0; inst->bk_undone = 0; inst->bk_rmx = 0; inst->bk_print = 0;
     __atomic_store_n(&inst->bk_state, (int8_t)BK_ROOM, __ATOMIC_RELEASE);
 }
-/* SPI thread: a bake answered at once (not a job), or a job ended. */
+/* SPI thread: a bake answered at once (not a job), or a job ended. An
+ * offline print's ends its print too: written (print_state 3, the UI then
+ * bypasses the module), or not (0, print_err says why). */
 static void bk_answer(seq8_instance_t *inst, uint32_t seq, int state) {
     inst->bk_seq = seq;
+    if (inst->bk_print && state != BK_ROOM && state != BK_COMPUTE) {
+        inst->bk_print = 0;
+        inst->print_offline = 0;
+        if (state == BK_DONE) inst->print_state = 3;
+        else {
+            if (!inst->print_err) inst->print_err = state == BK_BUSY ? PRINT_ERR_BUSY : PRINT_ERR_MEMORY;
+            inst->print_state = 0;
+        }
+    }
     __atomic_store_n(&inst->bk_state, (int8_t)state, __ATOMIC_RELEASE);
 }
 /* SPI thread: the Undo step a Slicer's REMIX took for this job is still the
@@ -2524,13 +2574,14 @@ static int bk_scene_apply(seq8_instance_t *inst, bk_res_t *r) {
     inst->undo_locked = 1;
     for (t = 0; t < NUM_TRACKS; t++) {
         if ((r->smask >> t) & 1u) {
-            if (inst->tracks[t].pad_mode == PAD_MODE_DRUM) bake_drum_clip_write(inst, t, c, &r->sr[t]);
+            if (inst->tracks[t].pad_mode == PAD_MODE_DRUM) bake_drum_clip_write(inst, t, c, &r->sr[t], 1);
             else bake_clip_write(inst, t, c, &r->sr[t]);
         }
         bake_scene_au_write(inst, t, c, sa, au_fold);
     }
     inst->undo_locked = 0;
     bake_scene_finish(inst, c, sa, au_kept);
+    inst->note_epoch++;                                  /* (the row's notes changed under the note index, while it may play) */
     inst->bk_undone = 0;
     rui_content(inst);
     bk_answer(inst, inst->bk_seq, BK_DONE);
@@ -2542,7 +2593,7 @@ static int bk_scene_apply(seq8_instance_t *inst, bk_res_t *r) {
 static int bk_apply(seq8_instance_t *inst, bk_res_t *r) {
     const int t = inst->bk_t, c = inst->bk_c;
     if (r->fail) { bk_fail(inst, BK_REFUSED); return 1; }
-    if ((inst->bk_kind == BK_MEL && inst->tracks[t].pad_mode == PAD_MODE_SLICER
+    if ((inst->bk_kind == BK_MEL && !inst->bk_print && inst->tracks[t].pad_mode == PAD_MODE_SLICER
          && inst->tracks[t].clips[c].pfx_params.rmx_on)
         || (inst->bk_kind == BK_SCENE && bk_scene_rmx(inst, c))) {
         /* its REMIX taken back meanwhile (Undo): applied again first */
@@ -2589,8 +2640,9 @@ static int bk_apply(seq8_instance_t *inst, bk_res_t *r) {
     } else {
         undo_begin_drum_clip(inst, t, c);
         if (inst->bk_kind == BK_LANE) bake_drum_lane_write(inst, t, c, inst->bk_lane, &r->r);
-        else bake_drum_clip_write(inst, t, c, &r->r);
+        else bake_drum_clip_write(inst, t, c, &r->r, !inst->bk_print);   /* (a print resets each lane's Gate) */
     }
+    inst->note_epoch_t[t]++;                             /* (its notes changed under the note index, while it may play) */
     inst->bk_undone = 0;
     rui_content(inst);                                   /* (the browser editor re-reads: the write lands after its pull) */
     bk_answer(inst, inst->bk_seq, BK_DONE);
@@ -2605,8 +2657,12 @@ static void bk_step(seq8_instance_t *inst) {
         const int mine = inst->bk_state == BK_COMPUTE && r->seq == inst->bk_seq && r->kind == inst->bk_kind
                       && r->t == t && r->c == c && r->lane == inst->bk_lane
                       && r->loops == inst->bk_loops && r->wrap == inst->bk_wrap && r->cap == inst->bk_cap
-                      && r->cond == inst->bk_cond;
-        if (mine && !bk_apply(inst, r)) return;          /* kept until its room is in */
+                      && r->cond == inst->bk_cond && r->print == inst->bk_print;
+        if (r->print) {                                  /* an offline print: the host's turn first */
+            const int k = bp_step(inst, r, mine);
+            if (!k) return;                              /* kept: the host or the feeder has it */
+            if (k == 2 && !bk_apply(inst, r)) return;
+        } else if (mine && !bk_apply(inst, r)) return;   /* kept until its room is in */
         __atomic_store_n(&inst->bk_res, NULL, __ATOMIC_RELEASE);
         __atomic_store_n(&inst->bk_free, r, __ATOMIC_RELEASE);   /* the feeder frees it */
         return;
@@ -2647,8 +2703,9 @@ static void bk_step(seq8_instance_t *inst) {
             if (!rmx_slicer_apply(inst, k, c)) { clip_build_steps_from_notes(&x->clips[c]); inst->state_dirty = 1; }
         }
     }
-    /* REMIX on a Slicer first, as the inline bake: its step taken now */
-    if (inst->bk_kind == BK_MEL && tr->pad_mode == PAD_MODE_SLICER && tr->clips[c].pfx_params.rmx_on) {
+    /* REMIX on a Slicer first, as the inline bake: its step taken now (a
+     * print takes the clip as it plays into the module) */
+    if (inst->bk_kind == BK_MEL && !inst->bk_print && tr->pad_mode == PAD_MODE_SLICER && tr->clips[c].pfx_params.rmx_on) {
         undo_begin_single(inst, t, c);
         inst->bk_undone = 1; inst->bk_uopen = inst->undo_opens;
         rui_content(inst);

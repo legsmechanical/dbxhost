@@ -103,11 +103,16 @@ export function printTick() {
         }
         S.screenDirty = true;
     } else if (st === 0 && printing.polled > (printing.offline ? 10 : 30)) {
-        /* the engine dropped it (refused, failed, or stopped under it) */
+        /* the engine dropped it (refused, failed, or stopped under it):
+         * print_err says why — 6 no memory for the clip, 7 it kept changing,
+         * as a bake's card says */
         const p = printing;
         printing = null;
-        if (p.offline) showActionPopupFor(2500, 'BAKE FAILED', 'MIDI FX would not run', 'Shift+bake prints it live');
-        else           showActionPopupFor(2000, 'BAKE STOPPED');
+        const err = p.offline ? parseInt(host_module_get_param('print_err'), 10) : 0;
+        if (err === 6)      showActionPopupFor(2500, 'CAN NOT BAKE', 'NOT ENOUGH MEMORY');
+        else if (err === 7) showActionPopupFor(2500, 'CAN NOT BAKE', 'CLIP CHANGING');
+        else if (p.offline) showActionPopupFor(2500, 'BAKE FAILED', 'MIDI FX would not run', 'Shift+bake prints it live');
+        else                showActionPopupFor(2000, 'BAKE STOPPED');
     } else if (!printing.offline && printing.polled % 50 === 0) {
         showActionPopupFor(60000, 'PRINTING ' + printing.loops + 'x', 'MIDI FX, live', 'Back cancels');
     }

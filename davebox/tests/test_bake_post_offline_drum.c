@@ -46,13 +46,17 @@ int main(void) {
     }
     (*hx_lane_w(dc, 1)).midi_note = stray_in;
     (*hx_lane_w(dc, 2)).pfx_params.velocity_offset = -20;           /* lane 2's own effect */
+    (*hx_lane_w(dc, 2)).pfx_params.gate_time = 50;                  /* ...and Gate: reset by the print, not kept */
     (*hx_lane_w(dc, 0)).pfx_params.velocity_offset = 15;            /* lane 0's: must NOT reach the module */
     hx_render(h, 2);
     HX_ASSERT((*dl_r(dc, 0)).clip.note_count == 2 && (*dl_r(dc, 1)).clip.note_count == 1, "rig: the lanes hold their hits");
     const uint16_t len0 = (*dl_r(dc, 0)).clip.length, tps = (*dl_r(dc, 0)).clip.ticks_per_step;
 
+    hx_stub_mfo_hold(1);                                       /* (what went in, read while the host holds it) */
     hx_set_param(h, "print_offline", "0 0 2 0");
     HX_ASSERT(state(h, "print_state") == 2, "the drum job did not start");
+    hx_render(h, 6);
+    HX_ASSERT(hx_stub_mfo_begins() == 1, "the drum job was not handed to the host");
     {
         int n = 0, i, ons = 0, lane0 = 0;
         const move_midi_fx_offline_ev_t *in = hx_stub_mfo_input(&n, NULL, NULL, NULL, NULL);
@@ -68,7 +72,8 @@ int main(void) {
         }
         HX_ASSERT(ons == 6 && lane0 == 4, "not every lane's hits, twice, went in as the lane's note");
     }
-    hx_render(h, 1);
+    hx_stub_mfo_hold(0);
+    for (int i = 0; i < 40 && state(h, "print_state") == 2; i++) hx_render(h, 1);
     HX_ASSERT(state(h, "print_state") == 3, "the drum bake did not finish");
     HX_ASSERT((*dl_r(dc, 0)).clip.length == (uint16_t)(len0 * 2), "the lanes are not two passes long");
     HX_ASSERT((*dl_r(dc, 0)).clip.note_count == 0, "lane 0 kept hits the module moved away");
@@ -88,6 +93,13 @@ int main(void) {
         HX_ASSERT(total == 4, "a pitch no lane has was kept somewhere");
     }
     HX_ASSERT((*dl_r(dc, 2)).pfx_params.velocity_offset == 0, "the lanes' effects were not reset (they would apply twice)");
+    {
+        int i, ok = 1;
+        for (i = 0; i < (*dl_r(dc, 2)).clip.note_count; i++)
+            if ((*dl_r(dc, 2)).clip.notes[i].active && (*dl_r(dc, 2)).clip.notes[i].gate != 12) ok = 0;
+        HX_ASSERT((*dl_r(dc, 2)).pfx_params.gate_time == 100 && ok,
+                  "a lane's Gate was kept (a print resets it: its notes carry the length they went in at)");
+    }
     HX_ASSERT(tps == (*dl_r(dc, 2)).clip.ticks_per_step, "the lanes' resolution changed");
     hx_set_param(h, "print_done", "1");
     hx_set_param(h, "undo_restore", "1");

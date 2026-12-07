@@ -254,19 +254,25 @@ typedef struct move_host_ext_v1 {
      * `length_ticks`, and ticked `tail_ticks` past it for late note-offs, at
      * `bpm`. The live instances are not touched after begin returns.
      *
-     * begin: the caller's set_param or render_block. Copies `in` (sorted by
-     * tick, at most MOVE_MIDI_FX_OFFLINE_MAX_EV) and the live settings; no
-     * I/O. Returns 1 queued, 0 refused (a job is running, nothing active in
-     * the slot, too many events, a setting that does not fit). One job at a
-     * time. The rendering itself runs on a host thread.
-     * poll: the same contexts. Returns the state; on DONE copies up to `cap`
-     * output events (tick order) into `out`, *out_count = how many. `take`
-     * returns a DONE / FAILED job to IDLE. On FAILED, *out_count is the
-     * reason (MOVE_MIDI_FX_OFFLINE_ERR_*).
-     * cancel: any thread; the job ends at its next block. */
+     * begin: the caller's set_param or render_block. Takes the live settings
+     * (no I/O) and BORROWS `in` (sorted by tick, any count): the job thread
+     * reads it until poll answers DONE, FAILED or IDLE, so it stays the
+     * caller's, unchanged, until then (after a cancel too). Returns 1 queued,
+     * 0 refused (a job is running or not yet taken, nothing active in the
+     * slot, a setting that does not fit). One job at a time. The rendering
+     * itself runs on a host thread, which keeps the output on its heap.
+     * poll: any thread. Returns the state; on FAILED, *err is the reason
+     * (MOVE_MIDI_FX_OFFLINE_ERR_*).
+     * take: a DONE job's output HANDED OVER, off the SPI thread: *out (the
+     * caller's to free(), NULL when empty) holds *out_count events in tick
+     * order, and the job is IDLE again. A FAILED job goes back to IDLE with
+     * *out_count = the reason. Any other state is left as it is. Neither
+     * allocates nor frees. Returns the state it found.
+     * cancel: any thread; the job ends at its next block, a finished one
+     * unread (its output is the host's, freed by the next job). */
     int  (*midi_fx_offline_begin)(int slot, float bpm, uint32_t length_ticks, uint32_t tail_ticks,
                                   const struct move_midi_fx_offline_ev *in, int in_count);
-    int  (*midi_fx_offline_poll)(struct move_midi_fx_offline_ev *out, int cap, int *out_count, int take);
+    int  (*midi_fx_offline_poll)(int *err);
     void (*midi_fx_offline_cancel)(void);
 
     /* RECORD THE SESSION'S AUDIO to a WAV: the full mix after Master FX,
@@ -383,6 +389,9 @@ typedef struct move_host_ext_v1 {
      * frames in one render). A refused feed is the caller's to handle: the
      * host keeps nothing of it. */
     int  (*capture_feed)(const int16_t *lr, uint32_t frames);
+
+    /* OFFLINE MIDI FX, the output: see midi_fx_offline_begin. */
+    int  (*midi_fx_offline_take)(struct move_midi_fx_offline_ev **out, int *out_count);
 } move_host_ext_v1_t;
 
 typedef struct move_offline_take {
@@ -458,11 +467,10 @@ typedef struct move_midi_fx_offline_ev {
 #define MOVE_MIDI_FX_OFFLINE_RUNNING  2
 #define MOVE_MIDI_FX_OFFLINE_DONE     3
 #define MOVE_MIDI_FX_OFFLINE_FAILED   4
-#define MOVE_MIDI_FX_OFFLINE_MAX_EV   8192
 /* why a job FAILED */
 #define MOVE_MIDI_FX_OFFLINE_ERR_LOAD     1   /* a module's copy could not be made or loaded */
 #define MOVE_MIDI_FX_OFFLINE_ERR_CREATE   2   /* create_instance failed */
-#define MOVE_MIDI_FX_OFFLINE_ERR_OVERFLOW 3   /* more output than MAX_EV */
+#define MOVE_MIDI_FX_OFFLINE_ERR_MEMORY   3   /* no room for the output */
 #define MOVE_MIDI_FX_OFFLINE_ERR_CANCEL   4   /* cancelled */
 
 typedef void (*move_plugin_host_ext_v1_fn)(const move_host_ext_v1_t *ext);

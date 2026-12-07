@@ -1615,7 +1615,7 @@ For an Audio clip, when the Conductor holds one shift wherever the clip hears it
 
 ### 15.2.2 Baking with a MIDI FX Module
 
-When the clip's track has a MIDI FX module set to Post, loaded and not bypassed, Bake runs the module too, and the clip holds what you would hear: the module's notes with dAVEBOx's effects on them. It works with the transport running or stopped, and nothing is played.
+When the clip's track has a MIDI FX module set to Post, loaded and not bypassed, Bake runs the module too, and the clip holds what you would hear: the module's notes with dAVEBOx's effects on them. It works with the transport running or stopped, and nothing is played. It works past 16 bars too, and a 2× or 4× bake keeps every pass.
 
 The module is then bypassed, not removed, so the clip isn't processed twice. [Undo] puts the clip back. A Pre module is already in the clip, so the clip bakes instantly as usual.
 

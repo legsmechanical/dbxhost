@@ -1,8 +1,9 @@
 /* midi_fx_offline.h — offline MIDI FX jobs (move_host_ext_v1_t.midi_fx_offline_*).
  *
  * One job at a time. begin / poll / cancel are called by the overtake DSP from
- * its set_param or render_block (the SPI thread): they copy and flip atomics,
- * nothing else. The job runs on its own thread (midi_fx_offline_start), which
+ * its set_param or render_block (the SPI thread): they copy settings and flip
+ * atomics, nothing else (begin BORROWS the input; take, off the SPI thread,
+ * hands the output over). The job runs on its own thread (midi_fx_offline_start), which
  * makes and loads a private COPY of each module's code (so the copy's globals
  * are its own, never the live instance's), applies the live settings, renders
  * (midi_fx_offline_render.h) and destroys the copy's instance. Module code is
@@ -27,7 +28,8 @@ void midi_fx_offline_start(const host_api_v1_t *host, mfo_slot_instance_fn slot_
 
 int  midi_fx_offline_begin(int slot, float bpm, uint32_t length_ticks, uint32_t tail_ticks,
                            const move_midi_fx_offline_ev_t *in, int in_count);
-int  midi_fx_offline_poll(move_midi_fx_offline_ev_t *out, int cap, int *out_count, int take);
+int  midi_fx_offline_poll(int *err);
+int  midi_fx_offline_take(move_midi_fx_offline_ev_t **out, int *out_count);
 void midi_fx_offline_cancel(void);
 
 /* Test seams: what start does without its thread, and running a QUEUED job

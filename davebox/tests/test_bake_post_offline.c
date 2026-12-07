@@ -9,7 +9,9 @@
  *     with the track's NOTE FX on them, N passes long; the effects are reset
  *     (baked), and it is one undo step;
  *   - the MIDI delay echoes the module's output, inside the span;
- *   - nothing before the job lands: print_state 2, the clip untouched;
+ *   - nothing before the job lands: print_state 2, the clip untouched (it is
+ *     a bake job: the host is given it a few blocks after the key, and its
+ *     result written a few blocks after the host is done);
  *   - refusals (a drum track, no Post module, the host saying no) run nothing;
  *     Back during the job cancels it and leaves the clip; a FAILED job leaves
  *     the clip and says so. */
@@ -18,6 +20,10 @@
 static int state(hx_t *h, const char *k) {
     char b[16];
     return hx_get_param(h, k, b, sizeof b) > 0 ? atoi(b) : -1;
+}
+/* render until the print is done with (print_state not 2), at most 40 blocks */
+static void settle(hx_t *h) {
+    for (int i = 0; i < 40 && state(h, "print_state") == 2; i++) hx_render(h, 1);
 }
 static int count(const clip_t *cl, int pitch) {
     int i, n = 0;
@@ -54,13 +60,16 @@ int main(void) {
     HX_ASSERT(state(h, "print_state") == 0 && hx_stub_mfo_begins() == 0, "a drum track was baked offline");
     hx_stub_mfo_refuse(1);
     hx_set_param(h, "print_offline", "1 0 2 0");
+    settle(h);
     HX_ASSERT(state(h, "print_state") == 0 && state(h, "print_err") == 4, "the host's refusal was not reported");
     hx_stub_mfo_refuse(0);
 
     /* ---- the job: what goes in ---- */
     hx_stub_mfo_hold(1);
     hx_set_param(h, "print_offline", "1 0 2 0");
-    HX_ASSERT(state(h, "print_state") == 2 && hx_stub_mfo_begins() == 1, "the job did not start");
+    HX_ASSERT(state(h, "print_state") == 2, "the job did not start");
+    hx_render(h, 6);
+    HX_ASSERT(state(h, "print_state") == 2 && hx_stub_mfo_begins() == 1, "the job was not handed to the host");
     {
         int n = 0, slot = -1, i, ons = 0;
         float bpm = 0; uint32_t len = 0, tail = 0;
@@ -84,22 +93,23 @@ int main(void) {
 
     /* ---- Back cancels: the clip as it was ---- */
     hx_set_param(h, "print_cancel", "1");
-    HX_ASSERT(state(h, "print_state") == 0 && hx_stub_mfo_cancels() == 1, "Back did not cancel the job");
+    HX_ASSERT(state(h, "print_state") == 0, "Back did not end the print");
     hx_render(h, 2);
+    HX_ASSERT(hx_stub_mfo_cancels() >= 1 && hx_stub_mfo_state() == MOVE_MIDI_FX_OFFLINE_IDLE, "Back did not cancel the host's job");
     HX_ASSERT(count(cl, 60) == 1 && cl->length == len0, "a cancelled bake changed the clip");
     hx_stub_mfo_hold(0);
 
     /* ---- a FAILED job leaves the clip, and says so ---- */
     hx_stub_mfo_fail(1);
     hx_set_param(h, "print_offline", "1 0 2 0");
-    hx_render(h, 1);
+    settle(h);
     HX_ASSERT(state(h, "print_state") == 0 && state(h, "print_err") >= 10, "a failed job was not reported");
     HX_ASSERT(count(cl, 60) == 1 && cl->length == len0, "a failed job changed the clip");
     hx_stub_mfo_fail(0);
 
     /* ---- done: effects(module(clip)), two passes, one undo step ---- */
     hx_set_param(h, "print_offline", "1 0 2 0");
-    hx_render(h, 1);
+    settle(h);
     HX_ASSERT(state(h, "print_state") == 3, "the job landed but the bake did not finish");
     HX_ASSERT(cl->length == (uint16_t)(len0 * 2), "the clip is not two passes long");
     HX_ASSERT(count(cl, 74) == 2 && count(cl, 81) == 2, "the clip does not hold the module's notes with the track's effect on them (60+12+2, 67+12+2), twice");
@@ -122,7 +132,7 @@ int main(void) {
     hx_set_param(h, "t1_delay_repeats", "2");
     hx_render(h, 1);
     hx_set_param(h, "print_offline", "1 0 1 0");
-    hx_render(h, 1);
+    settle(h);
     HX_ASSERT(state(h, "print_state") == 3, "rig: the delay bake did not finish");
     HX_ASSERT(count(cl, 72) >= 2 && count(cl, 60) == 0, "the delay did not echo the module's note (72), or the clip's own (60) leaked through");
     hx_set_param(h, "print_done", "1");

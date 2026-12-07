@@ -112,6 +112,11 @@ the section into a versioned heading at release time.
   bars. Every track now bakes whole and keeps every pass (it can take a moment), and one [Undo]
   puts the row back. If the song's memory cannot hold it, the screen says CAN NOT BAKE / NOT
   ENOUGH MEMORY and nothing changes.
+- **Bake through a MIDI FX module works on a clip longer than 16 bars**: a clip whose track has
+  a Post MIDI FX module used to say BAKE FAILED when it was longer than 16 bars (or a drum lane
+  was), and a 2× or 4× bake through the module stopped at 16 bars. It now bakes whole and keeps
+  every pass, however many notes the module plays, and [Undo] puts the clip back. If the song's
+  memory cannot hold it, the screen says CAN NOT BAKE / NOT ENOUGH MEMORY and nothing changes.
 - **The MIDI browser previews into a clip longer than 16 bars**: the file plays in place of the
   clip (or its drum lanes), and the clip comes back whole when the preview ends. Nothing played
   before.
