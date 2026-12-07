@@ -94,6 +94,9 @@ the section into a versioned heading at release time.
   clips?" as the Move does, and a Move instrument another track already plays is refused.
 
 ### Fixed
+- **The browser editor shows the step settings of a clip longer than 16 bars**: its step strip
+  showed trig conditions, ratchets and nudges only for the first 256 steps (16 bars), and none of
+  a loop that starts past them. It now shows every step the clip plays, a drum lane's too.
 - **A ratcheted step with several notes strikes them in the same order on every repeat**: the
   third repeat struck them in reverse, so the echoes after it took the other note's velocity, and
   a baked or merged copy of the lane played its echoes louder or softer than you heard.

@@ -105,14 +105,14 @@ parser is tolerant of missing/short forms.
 | `rui_scale` | 12 chars `010…` | Pitch-class membership (key applied); shades roll rows / folds. |
 | `rui_pfx` | 29 colon-sep ints, or `""` | Per-clip FX (Note FX + delay + seq-arp). Order defined at the emit site. Drum → selected lane's pfx. |
 | `rui_lane` | `len:tps:loop_start:dir`, or `""` | Selected **drum lane** geometry. |
-| `rui_steps` | sparse `s:iter:rand:ratch:nudge;`, or `""` | Non-default melodic step trig conditions. |
+| `rui_steps` | sparse `s:iter:rand:ratch:nudge;`, or `""` | Non-default melodic step trig conditions, every step from 0 to the loop's end (a grown clip's past 256 too). Emitted after the notes, reserve-guarded like them. |
 | `rui_dsteps` | same, selected drum lane | |
 | `rui_index` | 8 records `;`, each `pm:ac:qc:pl:<16 has-bits>:route:chan:mute:solo` | Per-track session state. `pm` 0 melodic / 1 drum / 2 conductor / 3 Audio / 4 Slicer; 16 has-bits (drum scans `drum_clips[]`); `route` 0 Schwung / 1 Move / 2 External; `chan` 1-based; `mute`/`solo` 0/1. |
 | `rui_cond` | `condTrk:condClip:lock;resp,oct,when;…×8`, or `-1:-1:0` | Conductor + per-track responder map, from the conductor track's active clip. |
 | `rui_dlanes` | 32 records `;`, each `note,has,mute,solo,length,loop_start,tps` | Drum mode only. |
 | `rui_dnotes` | `L\|tick:vel:gate,…;L2\|…` | Drum hits per non-empty lane. |
 | `rui_notes` | `tick:pitch:vel:gate;`, or `""` | Melodic clip notes (absolute clip ticks). |
-| `rui_trunc` | `0` or `1` (JSON number, ALWAYS emitted) | `1` when a reserve-guarded loop (`rui_dnotes` / `rui_notes`) dropped content at the 64 KB budget. Emitted unconditionally: the browser's per-key cache is sticky, so an absent-when-clean key would pin a stale `1`. Drives the "clip too dense — some notes hidden" badge. |
+| `rui_trunc` | `0` or `1` (JSON number, ALWAYS emitted) | `1` when a reserve-guarded loop (`rui_dnotes` / `rui_notes` / `rui_steps` / `rui_dsteps`) dropped content at the 64 KB budget. Emitted unconditionally: the browser's per-key cache is sticky, so an absent-when-clean key would pin a stale `1`. Drives the "clip too dense — some notes hidden" badge. |
 | `rui_poll` (standalone get_param) | `rev:on:tick:bpm[:devms]` | Cheap digest for the rev-gated poll; not inside `state`. `devms` PLAYING only — the stopped digest must stay **byte-stable** (the shim pushes on digest *change*; an always-ticking field would push forever at idle). |
 
 **When you change a format, update the parser in `web_ui.html` *and* the test in

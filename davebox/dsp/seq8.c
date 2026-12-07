@@ -12362,10 +12362,13 @@ static int pfx_get(seq8_track_t *tr, const char *key, char *out, int out_len) {
 /* Emit sparse per-step trig conditions for one clip: "s:iter:rand:ratch:nudge;"
  * for each step (within the loop length) that has any non-default value. nudge =
  * the step's primary-note within-step tick offset. Returns the new cursor. */
-static int rui_emit_steps(char *out, int n, int out_len, const clip_t *cl) {
+static int rui_emit_steps(char *out, int n, int out_len, int lim, int *trunc, const clip_t *cl) {
     #define APP2(...) do { if (n < out_len) n += snprintf(out + n, out_len - n, __VA_ARGS__); } while (0)
-    int L = cl->length; if (L > SEQ_STEPS) L = SEQ_STEPS;
+    /* every step the clip plays, a grown clip's past 256 too: up to its
+     * loop's end, never past its storage */
+    int L = (int)cl->loop_start + (int)cl->length; if (L > (int)cl->cap) L = (int)cl->cap;
     for (int s = 0; s < L; s++) {
+        if (n >= lim) { *trunc = 1; break; }   /* the snapshot's budget (RUI_TAIL_RESERVE) */
         int it = cl->step_iter[s], rd = cl->step_random[s], rt = cl->step_ratchet[s];
         int nudge = (cl->step_note_count[s] > 0) ? (int)cl->note_tick_offset[s][0] : 0;
         if (it || rd || rt || nudge) APP2("%d:%d:%d:%d:%d;", s, it, rd, rt, nudge);
@@ -12531,17 +12534,6 @@ static int seq8_remote_snapshot(seq8_instance_t *inst, char *out, int out_len) {
         APP(",\"rui_lane\":\"\"");
     }
 
-    /* per-step trig conditions (sparse "s:iter:rand:ratch:nudge;") for the step
-     * strip. rui_steps = selected MELODIC clip; rui_dsteps = selected drum LANE
-     * (drum step params are per-lane). Both always present (one empty per mode). */
-    APP(",\"rui_steps\":\"");
-    if (!drum) n = rui_emit_steps(out, n, out_len, gcl);
-    APP("\"");
-    APP(",\"rui_dsteps\":\"");
-    if (drum && dclip && inst->rui_sel_lane >= 0 && inst->rui_sel_lane < DRUM_LANES)
-        n = rui_emit_steps(out, n, out_len, &dl_r(dclip, inst->rui_sel_lane)->clip);
-    APP("\"");
-
     /* per-track index: "pm:ac:qc:pl:<16 has-bits>:route:chan:mute:solo", tracks joined by ';'
      * (pm=pad_mode, ac=active clip, qc=queued clip or -1, pl=clip playing,
      * route=0 Schwung/1 Move/2 External, chan=1-based MIDI channel,
@@ -12664,8 +12656,21 @@ static int seq8_remote_snapshot(seq8_instance_t *inst, char *out, int out_len) {
         APP("\"");
     }
 
+    /* per-step trig conditions (sparse "s:iter:rand:ratch:nudge;") for the step
+     * strip. rui_steps = selected MELODIC clip; rui_dsteps = selected drum LANE
+     * (drum step params are per-lane). Both always present (one empty per mode).
+     * After the notes: a grown clip's can be long, and like them it stops on
+     * the budget guard (trunc), so the snapshot always closes. */
+    APP(",\"rui_steps\":\"");
+    if (!drum) n = rui_emit_steps(out, n, out_len, out_len - RUI_TAIL_RESERVE, &trunc, gcl);
+    APP("\"");
+    APP(",\"rui_dsteps\":\"");
+    if (drum && dclip && inst->rui_sel_lane >= 0 && inst->rui_sel_lane < DRUM_LANES)
+        n = rui_emit_steps(out, n, out_len, out_len - RUI_TAIL_RESERVE, &trunc, &dl_r(dclip, inst->rui_sel_lane)->clip);
+    APP("\"");
+
     /* Truncation indicator: 1 if ANY variable-length loop (rui_dnotes /
-     * rui_notes) stopped early on its budget guard, so the browser can
+     * rui_notes / the step digests) stopped early on its budget guard, so the browser can
      * badge "some notes hidden". Emitted UNCONDITIONALLY (0 when clean): the
      * browser merges snapshot fields into a sticky per-key cache, so an
      * absent-when-clean key would leave a stale 1 behind after the clip is
