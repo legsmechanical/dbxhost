@@ -492,11 +492,11 @@ function noteSaveRefused(uuid) {
     S.saveRefused = true;
     S.saveRefusedUuid = uuid;
     S.saveRefusedInputTick = S.lastInputTick;
-    /* Josh, 2026-09-27: "SAVES ON QUIT ONLY" — the save-as-you-go refuses, but
-     * Quit / Suspend / snapshot save (seq8_save_state) write the whole file. */
+    /* NOT SAVED (Josh's card, 2026-09-27): Quit and Suspend keep to the same
+     * limits and refuse too, so nothing past the limit reaches the file. */
     /* Song mode says what to do about it there: the room went to its sections. */
     const _hint = S.songView ? 'REMOVE REGIONS' : 'REMOVE SOME CLIPS';
-    showActionPopupFor(SAVE_NOTICE_MS, 'PROJECT TOO BIG', 'SAVES ON QUIT ONLY', _hint);
+    showActionPopupFor(SAVE_NOTICE_MS, 'PROJECT TOO BIG', 'NOT SAVED', _hint);
     console.log('[dbx] PROJECT TOO BIG: save refused, over the ' +
                 (host_module_get_param('save_why') === '1' ? 'key' : '4 MB') + ' state limit — not written' +
                 (again ? ' (again)' : ''));

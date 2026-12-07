@@ -94,6 +94,9 @@ the section into a versioned heading at release time.
   clips?" as the Move does, and a Move instrument another track already plays is refused.
 
 ### Fixed
+- **A project past the size limit keeps its last good save**: quitting or suspending wrote it
+  in full, past what a project can load back. They now keep to the limit too, so the notice reads
+  PROJECT TOO BIG / NOT SAVED / REMOVE SOME CLIPS, and the project keeps its last save until it fits.
 - **The browser editor shows the step settings of a clip longer than 16 bars**: its step strip
   showed trig conditions, ratchets and nudges only for the first 256 steps (16 bars), and none of
   a loop that starts past them. It now shows every step the clip plays, a drum lane's too.

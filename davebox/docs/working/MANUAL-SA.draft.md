@@ -488,8 +488,9 @@ dAVEBOx saves as you go, but never during playback: it saves when you stop the t
 after your last edit while stopped, at the end of a recording, and when you suspend, quit or switch
 projects. There is no manual save; for named backups, use [Save state](#53-save-states).
 
-A project has a size limit of about 4 MB. Past it, dAVEBOx shows PROJECT TOO BIG and saves only
-when you quit or suspend, until you remove some clips.
+A project has a size limit of about 4 MB. Past it, dAVEBOx shows PROJECT TOO BIG / NOT SAVED and
+saves nothing, quitting and suspending included, until you remove some clips: the project keeps
+its last save.
 
 ### 5.2.1 Leaving and Suspending
 
