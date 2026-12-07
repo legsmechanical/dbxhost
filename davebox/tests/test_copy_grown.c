@@ -139,6 +139,20 @@ int main(void) {
         HX_ASSERT(empty(x), "...and the edit itself is refused");
     }
 
+    /* ---- made, then not sent (Back, or another edit asked): given back ---- */
+    {
+        clip_t *x = &I->tracks[6].clips[12];
+        HX_ASSERT(prep(h, "1 0 1 0 6 12") == 1 && x->ext, "control: the room made, the destination grown");
+        hx_set_param(h, "copy_cancel", "1");
+        hx_render(h, CB_GRACE_PASSES + 4);
+        HX_ASSERT(!x->ext && empty(x), "cancelled: the destination back on its 256 steps, empty");
+        HX_ASSERT(prep(h, "1 0 1 0 6 13") == 1 && I->tracks[6].clips[13].ext, "control: another made");
+        HX_ASSERT(prep(h, "1 0 1 0 6 14") == 1, "...and a different copy asked instead");
+        hx_render(h, CB_GRACE_PASSES + 4);
+        HX_ASSERT(!I->tracks[6].clips[13].ext, "the first one's destination given back");
+        hx_set_param(h, "copy_cancel", "1");
+    }
+
     hx_destroy(h);
     printf("PASS: copy grown (a 1,024-step clip with more than 512 notes: copy, cut, row copy, row cut "
            "whole once their room is made, Undo and Redo each; refused without it, nothing changed)\n");
