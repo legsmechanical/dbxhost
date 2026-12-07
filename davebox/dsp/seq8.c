@@ -1476,11 +1476,48 @@ static int pb_commit(void *blk, uint32_t cap) {
     __atomic_store_n(&h->cap, cap, __ATOMIC_RELEASE);
     return 1;
 }
+/* A Slicer step's region copies' notes (shu_snap): a header page, then up
+ * to SHU_NOTES_MAX notes — every hidden row of a track, each as long as a
+ * clip grows — the same reserve-and-commit. */
+#define SHU_MAGIC           0x5348554eu
+#define SHU_NOTES_MAX       ((size_t)(CLIP_SLOTS - CLIP_HID0) * CLIP_NOTE_CAP(CLIP_CAP_MAX))
+static size_t shu_total(void) { return g_cb_pg + cb_round(SHU_NOTES_MAX * sizeof(note_t)); }
+static void *shu_reserve(void) {
+    cb_layout_init();
+    void *m = mmap(NULL, shu_total(), PROT_NONE, MAP_PRIVATE | MAP_ANON | MAP_NORESERVE, -1, 0);
+    if (m == MAP_FAILED) return NULL;
+    if (mprotect(m, g_cb_pg, PROT_READ | PROT_WRITE) != 0) { munmap(m, shu_total()); return NULL; }
+    cb_hdr_t *h = (cb_hdr_t *)m;
+    h->cap = 0; h->magic = SHU_MAGIC; h->bytes = g_cb_pg;
+    __atomic_add_fetch(&g_cb_bytes, g_cb_pg, __ATOMIC_RELAXED);
+    return m;
+}
+/* `cap` notes usable, their pages touched here (never first on the SPI
+ * thread); within the song's budget, else 0 and unchanged. */
+static int shu_commit(void *blk, uint32_t cap) {
+    cb_hdr_t *h = (cb_hdr_t *)blk;
+    if (cap <= h->cap) return 1;
+    if (cap > SHU_NOTES_MAX) return 0;
+    size_t had = cb_round((size_t)h->cap * sizeof(note_t)), need = cb_round((size_t)cap * sizeof(note_t));
+    size_t add = need - had;
+    size_t cur = __atomic_load_n(&g_cb_bytes, __ATOMIC_RELAXED);
+    do { if (cur + add > g_cb_budget) return 0; }
+    while (!__atomic_compare_exchange_n(&g_cb_bytes, &cur, cur + add, 1, __ATOMIC_RELAXED, __ATOMIC_RELAXED));
+    if (add && mprotect((char *)blk + g_cb_pg + had, add, PROT_READ | PROT_WRITE) != 0) {
+        __atomic_sub_fetch(&g_cb_bytes, add, __ATOMIC_RELAXED);
+        return 0;
+    }
+    if (add) memset((char *)blk + g_cb_pg + had, 0, add);
+    __atomic_add_fetch(&h->bytes, add, __ATOMIC_ACQ_REL);
+    __atomic_store_n(&h->cap, cap, __ATOMIC_RELEASE);
+    return 1;
+}
+static note_t *shu_notes(void *blk) { return blk ? (note_t *)((char *)blk + g_cb_pg) : NULL; }
 static void cb_free(void *blk) {
     if (!blk) return;
     const cb_hdr_t *h = (const cb_hdr_t *)blk;
     __atomic_sub_fetch(&g_cb_bytes, __atomic_load_n(&h->bytes, __ATOMIC_ACQUIRE), __ATOMIC_RELAXED);
-    munmap(blk, h->magic == PB_MAGIC ? pb_total() : g_cb_off[CB_N]);
+    munmap(blk, h->magic == PB_MAGIC ? pb_total() : h->magic == SHU_MAGIC ? shu_total() : g_cb_off[CB_N]);
 }
 
 /* A clip onto block `blk` (committed for `cap`): its 256 steps and notes go
@@ -2524,7 +2561,8 @@ typedef struct {
     au_clip_t redo_au[UNDO_MAX_CLIPS];
     uint8_t   redo_au_on[UNDO_MAX_CLIPS];
     /* A Slicer's slot (its sample and chops), when the step holds one
-     * (undo_begin_slicer: with every clip of the track); -1 = none. */
+     * (undo_begin_slicer: with every clip of the track, its region copies'
+     * notes in shu_blk); -1 = none. */
     au_clip_t undo_slc, redo_slc;
     int8_t    undo_slc_t, redo_slc_t;
     /* FLATTEN'S UNDO: a track made Audio (Flatten, or Audio picked in
@@ -3038,6 +3076,19 @@ typedef struct {
     void       *ub_blk[2][UNDO_MAX_CLIPS];
     uint32_t    ub_cap[2][UNDO_MAX_CLIPS];
     uint32_t    ub_want[UNDO_MAX_CLIPS];          /* [0] unused: slot 0 follows the largest grown clip */
+    /* A Slicer step's region copies ([0] Undo, [1] Redo): a chop edit
+     * renumbers the owned hidden rows' notes too, so the step holds them
+     * beside the 16 Session clips (shu_snap). One block a side, which the
+     * feeder commits to the notes the Slicer track with the most in its
+     * region copies holds, with room to grow (shu_cap notes; it only grows,
+     * and goes with the instance). The step's rows in it: shu_n of them, row
+     * shu_c[k]'s notes at shu_off[k], shu_cnt[k] of them. */
+    void       *shu_blk[2];
+    uint32_t    shu_cap[2];
+    uint8_t     shu_n[2];
+    uint8_t     shu_c[2][CLIP_SLOTS - CLIP_HID0];
+    uint16_t    shu_cnt[2][CLIP_SLOTS - CLIP_HID0];
+    uint32_t    shu_off[2][CLIP_SLOTS - CLIP_HID0];
     /* Undo / Redo of automation lanes past 512 points: [0] Undo, [1] Redo,
      * per slot (undo_pa[k] / redo_pa[k]; LUB_DRUM = drum_undo_pa /
      * drum_redo_pa), up to PA_UNDO_ENTRIES blocks, each the points of one
@@ -3816,6 +3867,30 @@ static void cb_service(seq8_instance_t *inst) {
                 __atomic_store_n(&inst->ub_blk[i][k], b, __ATOMIC_RELEASE);
                 __atomic_store_n(&inst->ub_cap[i][k], w, __ATOMIC_RELEASE);
             }
+        }
+    }
+    {   /* a Slicer step's region copies: as many notes as the Slicer track
+         * with the most in its region copies holds, and room to grow */
+        const uint64_t m = song_hid_mask(&inst->song);
+        uint32_t want = 0;
+        for (int tr = 0; m && tr < NUM_TRACKS; tr++) {
+            if (__atomic_load_n(&inst->tracks[tr].pad_mode, __ATOMIC_RELAXED) != PAD_MODE_SLICER) continue;
+            uint32_t n = 0;
+            for (int h = 0; h < CLIP_SLOTS - CLIP_HID0; h++)
+                if (((m >> h) & 1u) && hid_row_inited(inst, CLIP_HID0 + h))
+                    n += __atomic_load_n(&inst->tracks[tr].clips[CLIP_HID0 + h].note_count, __ATOMIC_RELAXED);
+            if (n > want) want = n;
+        }
+        if (want) want += want / 4 + MAX_NOTES_PER_CLIP;
+        if (want > SHU_NOTES_MAX) want = (uint32_t)SHU_NOTES_MAX;
+        for (int i = 0; i < 2 && want && cb_retry_ok(&g_memo_ub); i++) {
+            if (__atomic_load_n(&inst->shu_cap[i], __ATOMIC_RELAXED) >= want) continue;
+            void *b = inst->shu_blk[i];
+            if (!b && !(b = shu_reserve())) break;
+            if (!shu_commit(b, want)) { if (!inst->shu_blk[i]) cb_free(b); cb_note_result(&g_memo_ub, 0); break; }
+            cb_note_result(&g_memo_ub, 1);
+            __atomic_store_n(&inst->shu_blk[i], b, __ATOMIC_RELEASE);
+            __atomic_store_n(&inst->shu_cap[i], want, __ATOMIC_RELEASE);
         }
     }
     pa_grow_service(inst);
@@ -10618,6 +10693,7 @@ static void destroy_instance(void *instance) {
     for (int k = 0; k < 2; k++) for (int i = 0; i < LUB_SLOTS; i++)       /* ...and their lanes' */
         for (int j = 0; j < PA_UNDO_ENTRIES; j++) cb_free(inst->lub_blk[k][i][j]);
     for (int k = 0; k < 2; k++) for (int l = 0; l < DRUM_LANES; l++) cb_free(inst->dub_blk[k][l]);
+    for (int k = 0; k < 2; k++) cb_free(inst->shu_blk[k]);    /* a Slicer step's region copies */
     for (uint32_t k = inst->pg_done_tail; k != inst->pg_done_head; k++)   /* lane blocks made, not adopted */
         if (inst->pg_done[k % 16].fresh && inst->pg_done[k % 16].ok) cb_free(inst->pg_done[k % 16].blk);
     for (int k = 0; k < PA_MAX_ENTRIES; k++) cb_free(inst->pa_entries[k].pblk);
@@ -11341,6 +11417,65 @@ static void au_slc_snap(seq8_instance_t *inst, au_clip_t *dst, int8_t *slot_t, i
     *slot_t = (int8_t)t;
 }
 
+/* SPI thread: track t's region copies (its owned hidden rows) into side
+ * `side`'s block, beside a Slicer step's slot: a chop edit renumbers their
+ * notes as it does the Session clips'. 0 = the block cannot hold them yet
+ * (the feeder sizes it): no step. */
+static int shu_snap(seq8_instance_t *inst, int side, int t) {
+    const uint64_t m = song_hid_mask(&inst->song);
+    const uint32_t cap = __atomic_load_n(&inst->shu_cap[side], __ATOMIC_ACQUIRE);
+    note_t *b = shu_notes(__atomic_load_n(&inst->shu_blk[side], __ATOMIC_ACQUIRE));
+    uint32_t off = 0;
+    int n = 0;
+    inst->shu_n[side] = 0;
+    for (int h = 0; h < CLIP_SLOTS - CLIP_HID0; h++) {
+        if (!((m >> h) & 1u)) continue;
+        const clip_t *cl = &inst->tracks[t].clips[CLIP_HID0 + h];
+        const uint32_t k = cl->note_count;
+        if (off + k > cap) return 0;
+        if (k) memcpy(b + off, cl->notes, (size_t)k * sizeof(note_t));
+        inst->shu_c[side][n] = (uint8_t)(CLIP_HID0 + h);
+        inst->shu_off[side][n] = off;
+        inst->shu_cnt[side][n] = (uint16_t)k;
+        n++;
+        off += k;
+    }
+    inst->shu_n[side] = (uint8_t)n;
+    return 1;
+}
+/* ...can side `side` go back onto track t? Every row it names is still a
+ * region copy with room for its notes, and no copy made since holds notes
+ * (numbered by the chops the restore takes away). Checked before anything
+ * is restored: never half. */
+static int shu_ok(const seq8_instance_t *inst, int side, int t) {
+    const uint64_t m = song_hid_mask(&inst->song);
+    uint64_t named = 0;
+    for (int k = 0; k < (int)inst->shu_n[side]; k++) {
+        const int c = inst->shu_c[side][k];
+        if (!clip_row_live(c, m) || inst->shu_cnt[side][k] > inst->tracks[t].clips[c].note_cap) return 0;
+        named |= 1ull << (c - CLIP_HID0);
+    }
+    for (int h = 0; h < CLIP_SLOTS - CLIP_HID0; h++)
+        if ((((m & ~named) >> h) & 1u) && inst->tracks[t].clips[CLIP_HID0 + h].note_count) return 0;
+    return 1;
+}
+/* ...and back: each row's notes as the step took them, its steps rebuilt. */
+static void shu_restore(seq8_instance_t *inst, int side, int t) {
+    seq8_track_t *tr = &inst->tracks[t];
+    const note_t *b = shu_notes(inst->shu_blk[side]);
+    for (int k = 0; k < (int)inst->shu_n[side]; k++) {
+        const int c = inst->shu_c[side][k];
+        const uint32_t cnt = inst->shu_cnt[side][k];
+        clip_t *cl = &tr->clips[c];
+        const uint32_t had = cl->note_count;
+        if (c == (int)tr->active_clip) silence_track_notes_v2(inst, tr);
+        if (cnt) memcpy(cl->notes, b + inst->shu_off[side][k], (size_t)cnt * sizeof(note_t));
+        for (uint32_t i = cnt; i < had; i++) cl->notes[i].active = 0;
+        cl->note_count = (uint16_t)cnt;
+        clip_note_finalize(inst, cl, t, c);
+    }
+}
+
 /* A sample file about to be overwritten: an undo or redo step holding a
  * clip on it goes whole (half a step restored is worse than none). */
 static void au_undo_forget(seq8_instance_t *inst, const char *name) {
@@ -11771,15 +11906,16 @@ static void undo_begin_track_clips(seq8_instance_t *inst, int t, const uint8_t *
 }
 
 /* A Slicer's step: every clip of track t (their steps play its chops, which
- * an edit renumbers) and its slot, as one undo step — a chop-editor visit,
- * a sample picked / removed / trimmed, leaving the Slicer. */
+ * an edit renumbers) — the Session rows and the song's region copies — and
+ * its slot, as one undo step: a chop-editor visit, a sample picked / removed
+ * / trimmed, leaving the Slicer. Taken whatever the song holds. */
 static void undo_begin_slicer(seq8_instance_t *inst, int t) {
     uint8_t cs[NUM_CLIPS];
     int c;
     if (inst->undo_locked) return;
-    /* A chop edit renumbers the hidden rows too, and the step below holds only
-     * the Session rows: with a unique section it is not undoable. */
-    if (song_hid_mask(&inst->song)) { inst->undo_valid = 0; inst->undo_slc_t = -1; return; }
+    /* A chop edit renumbers the region copies too: the step holds their
+     * notes (shu_snap). No room for them yet: no step, never half of one. */
+    if (!shu_snap(inst, 0, t)) { inst->undo_valid = 0; inst->undo_slc_t = -1; return; }
     for (c = 0; c < NUM_CLIPS; c++) cs[c] = (uint8_t)c;
     undo_begin_track_clips(inst, t, cs, NUM_CLIPS);
     au_slc_snap(inst, &inst->undo_slc, &inst->undo_slc_t, t);

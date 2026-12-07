@@ -547,6 +547,11 @@ static void song_clip_undo_forget(seq8_instance_t *inst, int t, int c) {
         if (inst->redo_clip_tracks[i] == t && inst->redo_clip_indices[i] == c) inst->redo_valid = 0;
     if (inst->drum_undo_valid && inst->drum_undo_track == t && inst->drum_undo_clip == c) inst->drum_undo_valid = 0;
     if (inst->drum_redo_valid && inst->drum_redo_track == t && inst->drum_redo_clip == c) inst->drum_redo_valid = 0;
+    /* ...and a Slicer step holding that copy's notes (shu_snap) */
+    for (int k = 0; inst->undo_valid && inst->undo_slc_t == t && k < (int)inst->shu_n[0]; k++)
+        if (inst->shu_c[0][k] == c) inst->undo_valid = 0;
+    for (int k = 0; inst->redo_valid && inst->redo_slc_t == t && k < (int)inst->shu_n[1]; k++)
+        if (inst->shu_c[1][k] == c) inst->redo_valid = 0;
 }
 
 /* Track t's row h back to an empty clip; what played it stops. */

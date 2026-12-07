@@ -63,7 +63,8 @@ the section into a versioned heading at release time.
   included. Launching a clip by hand takes only that
   track off the song; hold [Note/Session] and press [Play] to bring every track back. [Undo]
   takes back the last song edit, a deleted unique region with its notes, and [Shift] + [Undo]
-  redoes it. The song saves with the project.
+  redoes it. A visit to a Slicer's slice editor stays one [Undo] when the song has unique
+  regions: their copies' steps come back with it. The song saves with the project.
 - **Bigger projects**: a project can now be about 4 MB (was 1 MB) and hold 640 automation lanes
   (was 160), making room for long songs.
 

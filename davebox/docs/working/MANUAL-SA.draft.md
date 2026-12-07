@@ -1866,7 +1866,7 @@ Each of these comes back with one [Undo]:
 - a [Shift] and [Delete] reset;
 - a Resample In place, or a Flatten track (one [Undo] for every clip);
 - a Trim or Normalize to a New sample;
-- a visit to a chopping tool or the slice editor;
+- a visit to a chopping tool or the slice editor (every clip's steps come back with it, the copies in the song's unique regions too);
 - pasting an Audio clip onto a Slicer.
 
 Turning a setting isn't an [Undo] step of its own, and an Overwrite can't be undone.

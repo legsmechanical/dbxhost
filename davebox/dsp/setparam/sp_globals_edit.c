@@ -872,6 +872,7 @@ static int sp_globals_edit(sp_ctx_t *cx) {
         if (undo_step_unrestorable(inst, inst->undo_bad, inst->undo_clips, inst->undo_clip_tracks,
                                    inst->undo_clip_indices, inst->undo_clip_count)
             || !pa_undo_long_ok(inst, inst->undo_pa_long, inst->undo_pa_seq, inst->undo_clip_tracks, inst->undo_clip_indices, inst->undo_clip_count)
+            || (inst->undo_slc_t >= 0 && !shu_ok(inst, 0, inst->undo_slc_t))
             || !drum_rows_ok(inst, 0)) {
             inst->undo_valid = 0;
             if (inst->flat_state == 1) flat_drop(inst);
@@ -898,7 +899,10 @@ static int sp_globals_edit(sp_ctx_t *cx) {
             au_undo_snap(inst, &inst->redo_au[i], &inst->redo_au_on[i], t, c);
         }
         inst->redo_slc_t = -1;
-        if (inst->undo_slc_t >= 0) au_slc_snap(inst, &inst->redo_slc, &inst->redo_slc_t, inst->undo_slc_t);
+        if (inst->undo_slc_t >= 0) {
+            au_slc_snap(inst, &inst->redo_slc, &inst->redo_slc_t, inst->undo_slc_t);
+            if (!shu_snap(inst, 1, inst->undo_slc_t)) inst->redo_bad = 1;   /* (its region copies) */
+        }
         inst->redo_valid = !inst->redo_bad;    /* a refused snapshot: no Redo */
         int _flat = inst->flat_state == 1;
         if (_flat) { flat_swap(inst); inst->flat_state = 2; }
@@ -922,7 +926,10 @@ static int sp_globals_edit(sp_ctx_t *cx) {
                 memset(inst->tracks[t].at_last_sent, 0xFF, AT_MAX_LANES);
             inst->redo_stopped[i] = (uint8_t)(inst->undo_stopped[i] && clip_rearm(inst, t, c));
         }
-        if (inst->undo_slc_t >= 0) au_undo_restore(inst, &inst->undo_slc, 1, inst->undo_slc_t, AU_SLC);
+        if (inst->undo_slc_t >= 0) {
+            au_undo_restore(inst, &inst->undo_slc, 1, inst->undo_slc_t, AU_SLC);
+            shu_restore(inst, 0, inst->undo_slc_t);
+        }
         inst->undo_valid = 0;
         song_lmv_turn(inst, 0);                   /* a cut's links back with it */
         /* Also restore drum rows if snapshotted alongside melodic row undo */
@@ -1010,6 +1017,7 @@ static int sp_globals_edit(sp_ctx_t *cx) {
         if (undo_step_unrestorable(inst, inst->redo_bad, inst->redo_clips, inst->redo_clip_tracks,
                                    inst->redo_clip_indices, inst->redo_clip_count)
             || !pa_undo_long_ok(inst, inst->redo_pa_long, inst->redo_pa_seq, inst->redo_clip_tracks, inst->redo_clip_indices, inst->redo_clip_count)
+            || (inst->redo_slc_t >= 0 && !shu_ok(inst, 1, inst->redo_slc_t))
             || !drum_rows_ok(inst, 1)) {
             inst->redo_valid = 0;
             if (inst->flat_state == 2) flat_drop(inst);
@@ -1035,7 +1043,10 @@ static int sp_globals_edit(sp_ctx_t *cx) {
             au_undo_snap(inst, &inst->undo_au[i], &inst->undo_au_on[i], t, c);
         }
         inst->undo_slc_t = -1;
-        if (inst->redo_slc_t >= 0) au_slc_snap(inst, &inst->undo_slc, &inst->undo_slc_t, inst->redo_slc_t);
+        if (inst->redo_slc_t >= 0) {
+            au_slc_snap(inst, &inst->undo_slc, &inst->undo_slc_t, inst->redo_slc_t);
+            if (!shu_snap(inst, 0, inst->redo_slc_t)) inst->undo_bad = 1;   /* (its region copies) */
+        }
         inst->undo_valid = !inst->undo_bad;    /* a refused snapshot: no Undo */
         int _flat = inst->flat_state == 2;
         if (_flat) { flat_swap(inst); inst->flat_state = 1; }
@@ -1056,7 +1067,10 @@ static int sp_globals_edit(sp_ctx_t *cx) {
                 memset(inst->tracks[t].at_last_sent, 0xFF, AT_MAX_LANES);
             inst->undo_stopped[i] = (uint8_t)(inst->redo_stopped[i] && clip_restop(inst, t, c));
         }
-        if (inst->redo_slc_t >= 0) au_undo_restore(inst, &inst->redo_slc, 1, inst->redo_slc_t, AU_SLC);
+        if (inst->redo_slc_t >= 0) {
+            au_undo_restore(inst, &inst->redo_slc, 1, inst->redo_slc_t, AU_SLC);
+            shu_restore(inst, 1, inst->redo_slc_t);
+        }
         inst->redo_valid = 0;
         song_lmv_turn(inst, 1);                   /* ...and on again */
         /* Also restore drum rows if snapshotted alongside melodic row redo */
