@@ -51,19 +51,39 @@ static uint32_t cp_dst_cap(const clip_t *s, const clip_t *d) {
     return n;
 }
 
-/* The steps each slot of the edit's Undo step holds a grown clip of
- * (0: none), in the slots the edit's undo_begin_* takes them in: a copy, its
- * destination(s); a cut, its source(s) then its destination(s). */
+/* Clip (t,c)'s lanes past 512 points: how many (at most an Undo slot's
+ * entries), and the most points one holds. */
+static void cp_lanes(const seq8_instance_t *inst, int t, int c, uint32_t *n, uint32_t *most) {
+    *n = 0; *most = 0;
+    for (int i = 0; i < PA_MAX_ENTRIES; i++) {
+        const pa_entry_t *e = &inst->pa_entries[i];
+        if (!e->used || e->track != t || e->clip != c || e->count <= PA_ENTRY_POINTS) continue;
+        if (*n < PA_UNDO_ENTRIES) (*n)++;
+        if (e->count > *most) *most = e->count;
+    }
+}
+/* What each slot of the edit's Undo step holds, in the slots the edit's
+ * undo_begin_* takes them in (a copy, its destination(s); a cut, its
+ * source(s) then its destination(s)): the steps of a grown clip (need, 0:
+ * none), and its lanes past 512 points (lane_n of them, lane_cap points at
+ * most) — a destination's before the edit or after it, whichever is more. */
 static int cp_slots(const seq8_instance_t *inst, const cp_req_t *r, const cp_pair_t *p, int n,
-                    uint32_t *need) {
+                    uint32_t *need, uint32_t *lane_n, uint32_t *lane_cap) {
     int k = 0;
     if (r->cut)
-        for (int i = 0; i < n; i++) {
+        for (int i = 0; i < n; i++, k++) {
             const clip_t *s = &inst->tracks[p[i].st].clips[p[i].sc];
-            need[k++] = s->ext ? s->cap : 0;
+            need[k] = s->ext ? s->cap : 0;
+            cp_lanes(inst, p[i].st, p[i].sc, &lane_n[k], &lane_cap[k]);
         }
-    for (int i = 0; i < n; i++)
-        need[k++] = cp_dst_cap(&inst->tracks[p[i].st].clips[p[i].sc], &inst->tracks[p[i].dt].clips[p[i].dc]);
+    for (int i = 0; i < n; i++, k++) {
+        uint32_t sn, sm;
+        need[k] = cp_dst_cap(&inst->tracks[p[i].st].clips[p[i].sc], &inst->tracks[p[i].dt].clips[p[i].dc]);
+        cp_lanes(inst, p[i].dt, p[i].dc, &lane_n[k], &lane_cap[k]);
+        cp_lanes(inst, p[i].st, p[i].sc, &sn, &sm);
+        if (sn > lane_n[k]) lane_n[k] = sn;
+        if (sm > lane_cap[k]) lane_cap[k] = sm;
+    }
     return k;
 }
 
@@ -82,15 +102,21 @@ static int cp_need(const seq8_instance_t *inst, const cp_req_t *r) {
  * when `ask`), -1 refused (the song's memory). SPI thread. */
 static int cp_room(seq8_instance_t *inst, const cp_req_t *r, int ask) {
     cp_pair_t p[NUM_TRACKS];
-    uint32_t need[UNDO_MAX_CLIPS];
+    uint32_t need[UNDO_MAX_CLIPS], lane_n[UNDO_MAX_CLIPS], lane_cap[UNDO_MAX_CLIPS];
     const int n = cp_pairs(r, p);
     const int fresh = ask && inst->cp.fresh;
     int res = 1;
     for (int i = 0; i < n; i++) {
-        /* not yet: a grown drum lane, a lane past 512 points */
+        /* not yet: a grown drum lane */
         if (drum_clip_grown(inst->tracks[p[i].st].drum_clips[p[i].sc])
-            || drum_clip_grown(inst->tracks[p[i].dt].drum_clips[p[i].dc])
-            || !pa_clip_fits(inst, p[i].st, p[i].sc) || !pa_clip_fits(inst, p[i].dt, p[i].dc)) return -1;
+            || drum_clip_grown(inst->tracks[p[i].dt].drum_clips[p[i].dc])) return -1;
+        /* a lane past 512 points: its destination lane grown as far */
+        if (!pa_clip_fits(inst, p[i].st, p[i].sc)) {
+            const int pr = ask ? pa_copy_ready(inst, p[i].st, p[i].sc, p[i].dt, p[i].dc)
+                               : pa_copy_fits(inst, p[i].st, p[i].sc, p[i].dt, p[i].dc);
+            if (pr < 0) return -1;
+            if (!pr) res = 0;
+        }
         const clip_t *s = &inst->tracks[p[i].st].clips[p[i].sc];
         const clip_t *d = &inst->tracks[p[i].dt].clips[p[i].dc];
         if (!s->ext || (d->ext && d->cap >= s->cap)) continue;
@@ -101,9 +127,22 @@ static int cp_room(seq8_instance_t *inst, const cp_req_t *r, int ask) {
             (void)clip_grow_request(inst, p[i].dt, p[i].dc, s->cap);
         }
     }
-    const int ns = cp_slots(inst, r, p, n, need);
+    const int ns = cp_slots(inst, r, p, n, need, lane_n, lane_cap);
     const int drop = __atomic_load_n(&inst->ub_drop, __ATOMIC_ACQUIRE);
+    const int ldrop = __atomic_load_n(&inst->lub_drop, __ATOMIC_ACQUIRE);
     for (int k = 0; k < ns; k++) {
+        if (lane_n[k] && lane_cap[k] > PA_ENTRY_POINTS) {   /* its long lanes' Undo blocks */
+            if (k && ask) {
+                if (inst->lub_want_n[k] < lane_n[k]) inst->lub_want_n[k] = (uint8_t)lane_n[k];
+                if (inst->lub_want_cap[k] < lane_cap[k]) inst->lub_want_cap[k] = lane_cap[k];
+            }
+            for (int i = 0; i < 2; i++)
+                for (uint32_t j = 0; j < lane_n[k]; j++)
+                    if (ldrop || __atomic_load_n(&inst->lub_cap[i][k][j], __ATOMIC_ACQUIRE) < lane_cap[k]) {
+                        if (!cb_retry_ok(&g_memo_lub)) return -1;
+                        res = 0;
+                    }
+        }
         if (need[k] <= SEQ_STEPS) continue;
         if (k && ask && inst->ub_want[k] < need[k]) inst->ub_want[k] = need[k];
         if (drop || __atomic_load_n(&inst->ub_cap[0][k], __ATOMIC_ACQUIRE) < need[k]
@@ -135,6 +174,18 @@ static void cp_giveback(seq8_instance_t *inst) {
     for (int i = 0; i < n; i++)
         if (inst->cp.grew[i]) clip_release_request(inst, p[i].dt, p[i].dc);
     memset(inst->cp.grew, 0, sizeof inst->cp.grew);
+    /* ...and the empty lanes it made to be grown (pa_copy_ready) */
+    pa_lock(inst);
+    pa_write_begin(inst);
+    for (int k = 0; k < PA_MAX_ENTRIES; k++) {
+        pa_entry_t *e = &inst->pa_entries[k];
+        if (!e->used || e->count || !inst->pg_want[k]) continue;
+        for (int i = 0; i < n; i++)
+            if (e->track == p[i].dt && e->clip == p[i].dc) { pa_entry_free(inst, e); break; }
+    }
+    pa_targets_gc(inst);
+    pa_write_end(inst);
+    pa_unlock(inst);
     inst->cp.busy = 0;
 }
 
@@ -176,6 +227,8 @@ static int cp_need_key(const seq8_instance_t *inst, const char *v) {
 /* SPI thread, each block: a prep goes on asking (and is answered by
  * copy_ready); with none, Undo slot blocks no step holds are let go. */
 static void cp_step(seq8_instance_t *inst) {
+    pa_undo_restore_end(inst);
+    lub_check(inst);
     if (inst->cp.busy) {
         if (inst->cp.state >= 0) {
             const cp_req_t r = cp_cur(inst);
@@ -184,8 +237,10 @@ static void cp_step(seq8_instance_t *inst) {
         }
         return;
     }
-    for (int k = 1; k < UNDO_MAX_CLIPS; k++)
+    for (int k = 1; k < UNDO_MAX_CLIPS; k++) {
         if (inst->ub_want[k] && !ub_slot_held(inst, k)) { inst->ub_want[k] = 0; inst->ub_check = 1; }
+        if (inst->lub_want_n[k] && !lub_slot_held(inst, k)) { inst->lub_want_n[k] = 0; inst->lub_want_cap[k] = 0; }
+    }
 }
 
 /* A clip's steps and notes onto dst: as the Session copy has always written
@@ -736,6 +791,8 @@ static int sp_globals_edit(sp_ctx_t *cx) {
         apply_clip_restore(inst, inst->undo_clips,
                            inst->undo_clip_tracks, inst->undo_clip_indices,
                            inst->undo_clip_count);
+        pa_undo_restore_begin(inst, inst->undo_clip_tracks, inst->undo_clip_indices, inst->undo_clip_count,
+                              pa_undo_any_partial(inst->undo_pa_partial, (int)inst->undo_clip_count));
         for (i = 0; i < (int)inst->undo_clip_count; i++) {
             int t = (int)inst->undo_clip_tracks[i], c = (int)inst->undo_clip_indices[i];
             /* ⚠ One clip too big to capture disables the automation restore for
@@ -870,6 +927,8 @@ static int sp_globals_edit(sp_ctx_t *cx) {
         apply_clip_restore(inst, inst->redo_clips,
                            inst->redo_clip_tracks, inst->redo_clip_indices,
                            inst->redo_clip_count);
+        pa_undo_restore_begin(inst, inst->redo_clip_tracks, inst->redo_clip_indices, inst->redo_clip_count,
+                              pa_undo_any_partial(inst->redo_pa_partial, (int)inst->redo_clip_count));
         for (i = 0; i < (int)inst->redo_clip_count; i++) {
             int t = (int)inst->redo_clip_tracks[i], c = (int)inst->redo_clip_indices[i];
             pa_undo_restore(inst, inst->redo_pa[i], inst->redo_pa_count[i],

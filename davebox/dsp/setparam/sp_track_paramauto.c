@@ -117,15 +117,14 @@ static int sp_track_paramauto(sp_ctx_t *cx) {
         pa_entry_t *e = pa_get(inst, tidx, clip, id);
         if (!e) { inst->pa_store_full = PA_FULL_ENTRIES; return 1; }
         pa_cycle_adopt_active(tr, clip, e);   /* a new drum lane: the pad it was written from */
-        /* What the lane holds now, put back on a refusal: held in 512 points,
-         * so a lane grown past them (a long song region) is not hold-written. */
-        if (e->count > PA_ENTRY_POINTS) { inst->pa_store_full = PA_FULL_POINTS; return 1; }   /* nothing changed yet */
-        static pa_point_t undo[PA_ENTRY_POINTS];
+        /* What the lane holds now, put back on a refusal (as many points as
+         * any lane can hold). */
+        static pa_point_t undo[PA_POINTS_MAX];
         const uint16_t undo_n = e->count;
         memcpy(undo, e->points, (size_t)undo_n * sizeof(pa_point_t));
         const int base_ours = inst->pa_ext_base_valid && inst->pa_ext_base_track == tidx &&
                               inst->pa_ext_base_clip == clip && inst->pa_ext_base_target == id;
-        if (rebase && base_ours) {
+        if (rebase && base_ours && inst->pa_ext_base_count <= e->pcap) {
             memcpy(e->points, inst->pa_ext_base, (size_t)inst->pa_ext_base_count * sizeof(pa_point_t));
             e->count = inst->pa_ext_base_count;
         } else {

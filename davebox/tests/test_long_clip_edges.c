@@ -272,7 +272,7 @@ int main(void) {
         hx_destroy(h);
     }
 
-    /* ---- a copy onto a clip with a long lane is refused (it would be destroyed) ---- */
+    /* ---- a copy onto a clip with a long lane: made, and Undo brings the lane back whole ---- */
     {
         clip_t *cl; hx_t *h = grown(1024, &cl);
         seq8_instance_t *inst = (seq8_instance_t *)h->inst;
@@ -287,7 +287,16 @@ int main(void) {
         hx_render(h, 2);
         hx_set_param(h, "t1_c0_step_0_toggle", "62 100");
         hx_set_param(h, "clip_copy", "1 0 1 1");
-        HX_ASSERT(inst->tracks[1].clips[1].steps[3], "a copy onto a clip with a 600-point lane is refused: its notes stay");
+        int lane = 0;
+        for (int i = 0; i < PA_MAX_ENTRIES; i++)
+            if (inst->pa_entries[i].used && inst->pa_entries[i].track == 1 && inst->pa_entries[i].clip == 1) lane += inst->pa_entries[i].count;
+        HX_ASSERT(inst->tracks[1].clips[1].steps[0] && !inst->tracks[1].clips[1].steps[3] && !lane,
+                  "a copy onto a clip with a 600-point lane: the source's notes, no lane");
+        hx_set_param(h, "undo_restore", "1");
+        lane = 0;
+        for (int i = 0; i < PA_MAX_ENTRIES; i++)
+            if (inst->pa_entries[i].used && inst->pa_entries[i].track == 1 && inst->pa_entries[i].clip == 1) lane += inst->pa_entries[i].count;
+        HX_ASSERT(inst->tracks[1].clips[1].steps[3] && lane == 600, "Undo: its notes and all 600 points back");
         hx_destroy(h);
     }
 

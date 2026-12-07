@@ -2680,7 +2680,7 @@ typedef struct {
     /* pa_extend's base: the lane's points as they were before the hold's
      * FIRST extend, so a later press in the same hold (shorter, longer, the
      * same end again) rebuilds from them rather than from its own last write. */
-    pa_point_t pa_ext_base[PA_ENTRY_POINTS];
+    pa_point_t pa_ext_base[PA_POINTS_MAX];
     uint16_t   pa_ext_base_count;
     int16_t    pa_ext_base_track, pa_ext_base_clip, pa_ext_base_target;
     uint8_t    pa_ext_base_valid;
@@ -2978,6 +2978,31 @@ typedef struct {
     void       *ub_blk[2][UNDO_MAX_CLIPS];
     uint32_t    ub_cap[2][UNDO_MAX_CLIPS];
     uint32_t    ub_want[UNDO_MAX_CLIPS];          /* [0] unused: slot 0 follows the largest grown clip */
+    /* Undo / Redo of automation lanes past 512 points: [0] Undo, [1] Redo,
+     * per slot (undo_pa[k] / redo_pa[k]; LUB_DRUM = drum_undo_pa /
+     * drum_redo_pa), up to PA_UNDO_ENTRIES blocks, each the points of one
+     * long lane. The feeder commits them: slot 0 and the drum slot ahead of
+     * any edit (as many as the clip with the most long lanes has, each as
+     * long as the longest lane), a slot past 0 as an edit's prep asked
+     * (lub_want_n / lub_want_cap, SPI thread). A capture binds a lane's
+     * snapshot to one (lub_bind); a restore whose live lane has no room hands
+     * it over (pa_undo_restore). lub_drop: SPI asks the feeder to free them. */
+#define LUB_DRUM  UNDO_MAX_CLIPS
+#define LUB_SLOTS (UNDO_MAX_CLIPS + 1)
+    void       *lub_blk[2][LUB_SLOTS][PA_UNDO_ENTRIES];
+    uint32_t    lub_cap[2][LUB_SLOTS][PA_UNDO_ENTRIES];
+    uint8_t     lub_want_n[LUB_SLOTS];
+    uint32_t    lub_want_cap[LUB_SLOTS];
+    uint8_t     lub_drop;
+    /* The blocks of the lanes an Undo or Redo restore clears, kept for the
+     * lanes it writes back (pa_undo_restore) rather than given to the feeder:
+     * a long lane comes back in one of them and its snapshot keeps its own
+     * block, ready for the next step. What is left goes to the feeder after. */
+#define PA_SPARE_MAX (UNDO_MAX_CLIPS * PA_UNDO_ENTRIES)
+    void       *pa_spare[PA_SPARE_MAX];
+    uint32_t    pa_spare_cap[PA_SPARE_MAX];
+    uint16_t    pa_spare_n;
+    uint8_t     pa_spare_on;
     uint8_t     ub_drop;                          /* SPI asks the feeder to free the Undo blocks */
     /* drum Undo / Redo of grown lanes ([0] Undo, [1] Redo): as many blocks as
      * the drum clip with the most grown lanes has, each committed to the
@@ -3480,6 +3505,7 @@ static uint32_t master_abs_tick(const seq8_instance_t *inst) {
 static void pa_grow_service(seq8_instance_t *inst);   /* seq8_param_auto.c: feeder */
 static int pa_clip_fits(const seq8_instance_t *inst, int t, int c);   /* ...a clip's lanes fit fresh ones */
 static void pa_grow_apply(seq8_instance_t *inst);     /* ...and the SPI thread */
+static void lub_service(seq8_instance_t *inst);       /* seq8_param_auto.c: feeder, lane Undo blocks */
 
 /* SPI thread: ask for clip (t,c) to hold `cap` steps. It grows a few blocks
  * later (clip_grow_apply). 0 = a bad size or too many requests waiting. */
@@ -3698,6 +3724,7 @@ static void cb_service(seq8_instance_t *inst) {
         }
     }
     pa_grow_service(inst);
+    lub_service(inst);
 }
 
 /* SPI thread: snapshot clip `src` into Undo/Redo slot `dst` (one of
@@ -4411,7 +4438,7 @@ static void pa_pin_clip_length(seq8_instance_t *inst, int track, int clip,
 static void pa_move_clip(seq8_instance_t *inst, int st, int sc, int dt, int dc);
 static void pa_undo_capture(seq8_instance_t *inst, pa_entry_t *dst, uint8_t *count,
                             uint8_t *partial, int t, int c);
-static void pa_undo_restore(seq8_instance_t *inst, const pa_entry_t *src, uint8_t count,
+static void pa_undo_restore(seq8_instance_t *inst, pa_entry_t *src, uint8_t count,
                             uint8_t partial, int t, int c);
 
 #include "seq8_state.c"
@@ -10466,6 +10493,8 @@ static void destroy_instance(void *instance) {
     { uint32_t k; for (k = inst->dc_ring_tail; k != inst->dc_ring_head; k++) free(inst->dc_ring[k % DC_RING]); }
     for (uint32_t k = inst->cb_rel_tail; k != inst->cb_rel_head; k++) cb_free(inst->cb_rel[k % CB_REL_RING]);
     for (int k = 0; k < 2; k++) for (int i = 0; i < UNDO_MAX_CLIPS; i++) cb_free(inst->ub_blk[k][i]);    /* the Undo / Redo blocks */
+    for (int k = 0; k < 2; k++) for (int i = 0; i < LUB_SLOTS; i++)       /* ...and their lanes' */
+        for (int j = 0; j < PA_UNDO_ENTRIES; j++) cb_free(inst->lub_blk[k][i][j]);
     for (int k = 0; k < 2; k++) for (int l = 0; l < DRUM_LANES; l++) cb_free(inst->dub_blk[k][l]);
     for (uint32_t k = inst->pg_done_tail; k != inst->pg_done_head; k++)   /* lane blocks made, not adopted */
         if (inst->pg_done[k % 16].fresh && inst->pg_done[k % 16].ok) cb_free(inst->pg_done[k % 16].blk);
