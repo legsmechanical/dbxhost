@@ -7,6 +7,7 @@
  * slot of the step that holds a grown clip — is asked ahead (copy_prep) and
  * made by the feeder; copy_ready says when it is in. Checked:
  *   - an edit of 256-step clips needs nothing asked (copy_need 0)
+ *   - a cut onto a clip already grown still waits for its Undo slot's room
  *   - a grown clip's copy sent without its room is refused, nothing changed
  *   - with its room: copy, cut, row copy and row cut carry every note and step
  *     (and a row clear clears them all)
@@ -79,6 +80,26 @@ int main(void) {
     hx_set_param(h, "clip_copy", "4 1 5 2");
     HX_ASSERT(I->tracks[5].clips[2].steps[3], "control: a 256-step copy goes straight through");
     HX_ASSERT(need(h, "1_0_1_0_2_3") == 1 && need(h, "2_1_0_7") == 1, "a grown clip's copy is asked ahead");
+
+    /* ---- a cut onto a clip already grown waits for its Undo room ---- */
+    {
+        clip_t *g = &I->tracks[2].clips[6];
+        HX_ASSERT(clip_grow(g, CAP), "setup: a grown, empty destination");
+        hx_render(h, CB_GRACE_PASSES + 4);
+        I->lane_pump_inline = 0;                             /* the feeder held off, as a slow one */
+        char v[32];
+        hx_set_param(h, "copy_prep", "900 1 1 1 0 2 6");
+        hx_render(h, 4);
+        hx_get_param(h, "copy_ready", v, sizeof v);
+        HX_ASSERT(!strcmp(v, "900 0"), "the destination grown already, the Undo slot for it not: waiting");
+        I->lane_pump_inline = 1;
+        for (int k = 0; k < 40 && strcmp(v, "900 1"); k++) { hx_render(h, 1); hx_get_param(h, "copy_ready", v, sizeof v); }
+        HX_ASSERT(!strcmp(v, "900 1"), "ready once the feeder made it");
+        hx_set_param(h, "clip_cut", "1 0 2 6");
+        HX_ASSERT(whole(g) && empty(src), "cut whole onto the grown clip");
+        hx_set_param(h, "undo_restore", "1");
+        HX_ASSERT(whole(src) && !g->note_count, "Undo puts both back");
+    }
 
     /* ---- without its room: refused, nothing changed ---- */
     clip_t *d = &I->tracks[2].clips[3];

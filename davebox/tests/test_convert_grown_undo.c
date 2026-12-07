@@ -8,6 +8,7 @@
  * conversion's own (tN_convert_prep, or the convert key, which waits) and
  * made by the feeder. The conversion empties a grown clip but keeps its
  * block, so Undo puts it back whole. Checked:
+ *   - the room asked is held until the convert key comes, the feeder slow
  *   - a melodic track, clips 0 and 3 grown (one past 512 notes), a
  *     3,000-point lane on clip 5: -> Audio takes its step (tN_convert_undo 1);
  *     Undo: melodic, every clip and the lane whole; Redo: Audio, empty; Undo
@@ -108,6 +109,27 @@ int main(void) {
         }
         hx_render(h, 6);
         HX_ASSERT(t1_whole(I), "setup: track 1 whole");
+    }
+
+    /* ---- the room held while it waits for the key, the feeder slow ---- */
+    {
+        clip_t *c = &I->tracks[7].clips[4];
+        HX_ASSERT(clip_grow(c, 512), "setup: a grown clip on track 7 (Undo slot 4)");
+        c->length = 512;
+        clip_insert_note(c, ST(400), 6, 60, 100);
+        clip_build_steps_from_notes(c);
+        hx_render(h, CB_GRACE_PASSES + 4);
+        hx_set_param(h, "t7_convert_prep", "audio");
+        HX_ASSERT(wait_ready(h, 7) == 1, "control: the room made");
+        I->lane_pump_inline = 0;                             /* the feeder held off, as a slow one */
+        hx_render(h, CB_GRACE_PASSES + 4);
+        hx_set_param(h, "t7_convert_to_audio", "u");
+        hx_render(h, 4);
+        I->lane_pump_inline = 1;
+        HX_ASSERT(wait_ready(h, 7) == 1 && I->tracks[7].pad_mode == PAD_MODE_AUDIO && undo_said(h, 7) == 1,
+                  "the room asked was held until the key came: converted, with its step");
+        hx_set_param(h, "undo_restore", "1");
+        HX_ASSERT(I->tracks[7].pad_mode == PAD_MODE_MELODIC_SCALE && c->ext && c->steps[400], "Undo puts it back whole");
     }
 
     /* ---- -> Audio, undoably ---- */
