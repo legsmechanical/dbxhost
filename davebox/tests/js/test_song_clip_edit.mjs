@@ -205,6 +205,12 @@ step('⭐⭐ Shift + Rec in the editor is Step Record, into the clip it opened; 
     cc(SHIFT, 127); tap(REC); cc(SHIFT, 0); tick();
     tap(BACK);
     assert(!S.stepRecActive && S.songClipEd, 'Back: leaves Step Record, the editor stays');
+    /* Record leaves Step Record even on a track with no clip in the region */
+    cc(SHIFT, 127); tap(REC); cc(SHIFT, 0); tick();
+    S.activeTrack = 5; tick(8); S.actionPopupLines = [];
+    tap(REC);
+    assert(!S.stepRecActive && popup() !== 'NO CLIP IN REGION', 'Record on a track with no clip kept Step Record: ' + popup());
+    S.activeTrack = 0; tick(8);
     take();
 });
 
