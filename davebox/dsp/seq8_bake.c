@@ -2041,9 +2041,11 @@ static void bake_scene_au_write(seq8_instance_t *inst, int t, int sc, int sa, co
 enum { BK_IDLE = 0, BK_ROOM = 1, BK_COMPUTE = 2, BK_DONE = 3, BK_REFUSED = -1, BK_BUSY = -2 };
 enum { BK_MEL = 0, BK_LANE = 1, BK_DCLIP = 2, BK_SCENE = 3 };    /* the bake key's M; a scene: bake_scene */
 #define BK_TRIES 8
-/* print_err: why the last offline print did not run, or failed (0 = it did) */
-enum { PRINT_ERR_REFUSED = 1, PRINT_ERR_NO_HOST = 2, PRINT_ERR_HOST_REFUSED = 4, PRINT_ERR_STOPPED = 5,
-       PRINT_ERR_MEMORY = 6, PRINT_ERR_BUSY = 7, PRINT_ERR_FAILED = 10 /* + the host's reason */ };
+/* print_err: why the last print did not run, or failed (0 = it did). A live
+ * print's take: TOO_LONG longer than a clip can grow, TOO_MANY more notes
+ * than a clip (a lane) can hold grown as far as it goes. */
+enum { PRINT_ERR_REFUSED = 1, PRINT_ERR_NO_HOST = 2, PRINT_ERR_TOO_LONG = 3, PRINT_ERR_HOST_REFUSED = 4, PRINT_ERR_STOPPED = 5,
+       PRINT_ERR_MEMORY = 6, PRINT_ERR_BUSY = 7, PRINT_ERR_TOO_MANY = 8, PRINT_ERR_FAILED = 10 /* + the host's reason */ };
 /* an offline print's result, stage by stage (bk_res_t.pstage): the feeder
  * collected what goes into the module; the host renders it (the events
  * lent); the feeder takes the module's output and finishes; done. */
@@ -2063,6 +2065,10 @@ typedef struct {
     uint16_t plen, ptps;               /* ...in steps, and their size */
     clip_t  *ps;                       /* the copy it was collected from (its own storage only) */
     drum_lane_t *pl[DRUM_LANES];
+    /* a live print's (seq8_print_live.c): its take is captured into r.out */
+    int8_t   lane_of[128];             /* a drum clip's: the lane each note plays on (-1 none) */
+    uint32_t lane_n[DRUM_LANES];       /* ...and how many each lane got (a melodic clip's: lane 0) */
+    uint8_t  over;                     /* the take outran its room */
 } bk_res_t;
 static void bk_res_free(bk_res_t *r) {
     if (!r) return;
@@ -2077,6 +2083,11 @@ static void bk_res_free(bk_res_t *r) {
 static int  bp_collect(seq8_instance_t *inst, bk_res_t *res);          /* FEEDER */
 static void bp_finish(seq8_instance_t *inst, bk_res_t *res);           /* FEEDER */
 static int  bp_step(seq8_instance_t *inst, bk_res_t *r, int mine);     /* SPI */
+/* seq8_print_live.c: a live print's */
+static int  lp_room(seq8_instance_t *inst, bk_res_t *res);             /* FEEDER */
+static int  lp_step(seq8_instance_t *inst, bk_res_t *r, int mine);     /* SPI */
+static void lp_halt(seq8_instance_t *inst);                            /* SPI */
+static int  lp_grown(seq8_instance_t *inst, const bk_res_t *r);       /* SPI */
 
 static void pa_long_lanes(const seq8_instance_t *inst, int t, int c, uint32_t *n, uint32_t *most);   /* seq8_param_auto.c */
 static int undo_slots_room(seq8_instance_t *inst, int ns, const uint32_t *need, const uint32_t *lane_n,
@@ -2177,7 +2188,8 @@ static drum_lane_t *bk_lane_snap(const drum_clip_t *dc, int l) {
 static int bk_bake(seq8_instance_t *inst, bk_res_t *res) {
     const drum_clip_t *dc = __atomic_load_n(&inst->tracks[res->t].drum_clips[res->c], __ATOMIC_ACQUIRE);
     int ok = 0;
-    if (res->print) return bp_collect(inst, res);   /* (the rest once the host has rendered it) */
+    if (res->print == 1) return bp_collect(inst, res);   /* (the rest once the host has rendered it) */
+    if (res->print == 2) return lp_room(inst, res);      /* (its notes as it plays) */
     if (res->kind == BK_MEL) {
         clip_t *s = bk_clip_snap(&inst->tracks[res->t].clips[res->c]);
         if (!s) return 0;
@@ -2260,7 +2272,7 @@ static void bk_service(seq8_instance_t *inst) {
     {   /* a print the host has rendered: its output, finished here */
         bk_res_t *cur = (bk_res_t *)__atomic_load_n(&inst->bk_res, __ATOMIC_ACQUIRE);
         if (cur) {
-            if (cur->print && __atomic_load_n(&cur->pstage, __ATOMIC_ACQUIRE) == BP_TAKE) bp_finish(inst, cur);
+            if (cur->print == 1 && __atomic_load_n(&cur->pstage, __ATOMIC_ACQUIRE) == BP_TAKE) bp_finish(inst, cur);
             return;                                                       /* one not taken yet */
         }
     }
@@ -2388,12 +2400,13 @@ static void bk_start(seq8_instance_t *inst, int kind, int t, int c, int lane, in
     inst->bk_tries = 0; inst->bk_asked = 0; inst->bk_undone = 0; inst->bk_rmx = 0; inst->bk_print = 0;
     __atomic_store_n(&inst->bk_state, (int8_t)BK_ROOM, __ATOMIC_RELEASE);
 }
-/* SPI thread: a bake answered at once (not a job), or a job ended. An
- * offline print's ends its print too: written (print_state 3, the UI then
- * bypasses the module), or not (0, print_err says why). */
+/* SPI thread: a bake answered at once (not a job), or a job ended. A
+ * print's ends its print too: written (print_state 3, the UI then bypasses
+ * the module), or not (0, print_err says why; a live one's take stops). */
 static void bk_answer(seq8_instance_t *inst, uint32_t seq, int state) {
     inst->bk_seq = seq;
     if (inst->bk_print && state != BK_ROOM && state != BK_COMPUTE) {
+        if (inst->bk_print == 2 && state != BK_DONE) lp_halt(inst);
         inst->bk_print = 0;
         inst->print_offline = 0;
         if (state == BK_DONE) inst->print_state = 3;
@@ -2639,6 +2652,11 @@ static int bk_apply(seq8_instance_t *inst, bk_res_t *r) {
         else __atomic_store_n(&inst->bk_state, (int8_t)BK_ROOM, __ATOMIC_RELEASE);
         return 1;
     }
+    if (inst->bk_print == 2) {                           /* a live take: grown to hold it, length and notes */
+        const int g = lp_grown(inst, r);
+        if (g < 0) { inst->print_err = g == -2 ? PRINT_ERR_TOO_MANY : PRINT_ERR_MEMORY; bk_fail(inst, BK_REFUSED); return 1; }
+        if (!g) return 0;
+    }
     if (inst->bk_kind == BK_DCLIP) {                     /* the lanes it hits, grown as far */
         int wait = 0;
         for (int l = 0; l < DRUM_LANES; l++) {
@@ -2650,9 +2668,10 @@ static int bk_apply(seq8_instance_t *inst, bk_res_t *r) {
         if (wait) return 0;
     }
     if (inst->bk_kind == BK_SCENE) return bk_scene_apply(inst, r);
-    if (inst->bk_kind == BK_MEL || inst->bk_kind == BK_LANE) {
+    if ((inst->bk_kind == BK_MEL || inst->bk_kind == BK_LANE) && inst->bk_print != 2) {
         /* the clip (lane) lengthened since its room was made, so its bake is
-         * cut at bk_cap: grown again, then baked again */
+         * cut at bk_cap: grown again, then baked again (a live print's take
+         * is what played: its length is its own) */
         const clip_t *cl = inst->bk_kind == BK_MEL ? &inst->tracks[t].clips[c]
                          : &dl_r(inst->tracks[t].drum_clips[c], inst->bk_lane)->clip;
         const uint32_t n = bk_reach(cl, inst->bk_loops);
@@ -2667,7 +2686,8 @@ static int bk_apply(seq8_instance_t *inst, bk_res_t *r) {
     const int u = bk_undo_room(inst, t, c);
     if (u == 0) return 0;
     if (u < 0) { bk_fail(inst, BK_REFUSED); return 1; }
-    if (bk_hash_now(inst) != r->hash) {
+    /* a live take replaces whatever the clip is by now (lp_grown made it fit) */
+    if (inst->bk_print != 2 && bk_hash_now(inst) != r->hash) {
         if (++inst->bk_tries >= BK_TRIES) bk_fail(inst, BK_BUSY);   /* else baked again */
         return 1;
     }
@@ -2695,8 +2715,8 @@ static void bk_step(seq8_instance_t *inst) {
                       && r->t == t && r->c == c && r->lane == inst->bk_lane
                       && r->loops == inst->bk_loops && r->wrap == inst->bk_wrap && r->cap == inst->bk_cap
                       && r->cond == inst->bk_cond && r->print == inst->bk_print;
-        if (r->print) {                                  /* an offline print: the host's turn first */
-            const int k = bp_step(inst, r, mine);
+        if (r->print) {                                  /* a print: the host's turn (offline), or the take's (live) */
+            const int k = r->print == 2 ? lp_step(inst, r, mine) : bp_step(inst, r, mine);
             if (!k) return;                              /* kept: the host or the feeder has it */
             if (k == 2 && !bk_apply(inst, r)) return;
         } else if (mine && !bk_apply(inst, r)) return;   /* kept until its room is in */

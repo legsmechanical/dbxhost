@@ -2300,7 +2300,8 @@ typedef struct {
      * a solo Live Merge of that track that records the module's OUTPUT (the
      * slot's hand-back, not this engine's own output, which is before the
      * module), stops itself after print_laps passes of the clip, and writes
-     * the take back over print_clip. print_state: 0 idle, 1 armed (count-in),
+     * the take back over print_clip. print_state: 0 idle, 1 armed (its room
+     * made, then the count-in),
      * 2 printing, 3 done (the UI then bypasses the module). */
     uint8_t  print_track;        /* meaningful only while print_state != 0 */
     uint8_t  print_clip;
@@ -2310,7 +2311,14 @@ typedef struct {
      * the host's copy of the module makes on its own thread (print_state 2
      * until it lands). */
     uint8_t  print_offline;
-    uint8_t  print_err;          /* why the last offline print did not run / failed (0 = it did): PRINT_ERR_* */
+    uint8_t  print_err;          /* why the last print did not run / failed (0 = it did): PRINT_ERR_* */
+    /* A LIVE print's take (seq8_print_live.c): captured straight into its
+     * bake job's result (bk_print 2), on the heap the feeder gave it, so a
+     * take is as long as the clip can grow. lp_res is the result being
+     * captured into (NULL when none); lp_open the open note of each pitch
+     * (an index into its notes, -1 none). */
+    void    *lp_res;
+    int32_t  lp_open[128];
     /* SCENE RESAMPLE (seq8_resample.c): a scene's audio through the host's
      * module take. resample_state is RS_*; the ticks are master ticks. */
     uint8_t  resample_state;
@@ -2627,7 +2635,8 @@ typedef struct {
     uint8_t  bk_kind, bk_t, bk_c, bk_lane, bk_loops, bk_wrap, bk_tries, bk_asked, bk_undone;
     uint8_t  bk_cond;                       /* a scene's: Apply Conductor */
     uint8_t  bk_rmx;                        /* a scene's: the Slicer tracks whose REMIX it applied (bit t) */
-    uint8_t  bk_print;                      /* an offline print: through the POST module (seq8_bake_post.c) */
+    uint8_t  bk_print;                      /* a print: 1 offline, through the host's copy of the POST module
+                                               (seq8_bake_post.c); 2 live, its take (seq8_print_live.c) */
     uint32_t bk_seq;                        /* the bake the UI waits for (bake_ready) */
     uint32_t bk_cap;                        /* steps the clip grows to for the result */
     uint32_t bk_uopen;                      /* undo_opens when a Slicer's REMIX took its step */
@@ -4952,6 +4961,7 @@ static void merge_finalize(seq8_instance_t *inst);
 static void merge_stems_finalize(seq8_instance_t *inst);   /* seq8_merge_audio.c */
 static void merge_stems_place(seq8_instance_t *inst, int row);
 static void merge_stems_abandon(seq8_instance_t *inst);
+static void lp_capture(seq8_instance_t *inst, uint8_t st, uint8_t d1, uint8_t d2, uint32_t rel);   /* seq8_print_live.c */
 /* Live Merge's capture of one message on track `tri` (melodic and drum-lane
  * output alike). Capture continues during STOPPING (the user tapped stop but
  * the bar has not landed) so trailing notes in the final page still make it
@@ -4971,6 +4981,11 @@ static void merge_capture(uint8_t tri, uint8_t status, uint8_t d1, uint8_t d2) {
     uint32_t abs_now = (uint32_t)g_inst->groove_ahead + g_inst->global_tick * TICKS_PER_STEP
                        + g_inst->master_tick_in_step;
     uint32_t rel = abs_now > g_inst->merge_start_abs ? abs_now - g_inst->merge_start_abs : 0;
+    if (g_inst->lp_res) {                    /* a PRINT's take: its own room, as long as the clip grows */
+        if (st == 0x90 && d2 > 0) g_inst->tracks[tri].post.n_captured++;
+        lp_capture(g_inst, st, d1, d2, rel);
+        return;
+    }
     if (rel >= 256u * g_inst->merge_tps) {
         merge_finalize(g_inst);              /* max length reached */
     } else if (st == 0x90 && d2 > 0) {
@@ -12175,6 +12190,7 @@ static void clip_send_program(seq8_track_t *tr, const clip_t *cl) {
  * and silently breaks the gate. Do NOT "tidy" the spacing. */
 #include "seq8_bake.c"
 #include "seq8_bake_post.c"
+#include "seq8_print_live.c"
 #include "seq8_convert.c"
 #include "seq8_param_auto.c"
 #include "seq8_resample.c"

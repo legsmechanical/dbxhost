@@ -195,6 +195,20 @@ step('⭐⭐ DONE: the module is bypassed on the track\'s slot, the engine told,
     PRINT_STATE = '0';
 });
 
+step('⭐ a LIVE print the engine refuses or drops says why, and bypasses nothing', () => {
+    for (const [err, want] of [['3', 'TAKE TOO LONG'], ['8', 'TOO MANY NOTES'], ['6', 'NOT ENOUGH MEMORY'], ['7', 'CLIP CHANGING']]) {
+        setModule('arp', false);
+        bake2x(true);
+        assert(dsp('print_arm').length >= 1, 'not a live print: ' + JSON.stringify(sets));
+        PRINT_STATE = '0'; GETS.print_err = err;
+        ticks(40);
+        const pop = (S.actionPopupLines || []).join(' ');
+        assert(pop.indexOf('CAN NOT BAKE') >= 0 && pop.indexOf(want) >= 0, err + ': ' + pop);
+        assert(ENG[T + '|midi_fx1:bypassed'] === '0', 'a dropped print bypassed the module');
+    }
+    delete GETS.print_err;
+});
+
 step('⭐ Back during a print cancels it, and leaves the module as it was', () => {
     setModule('arp', false);
     bake2x(true);

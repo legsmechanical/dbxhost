@@ -201,6 +201,8 @@ static int sp_globals_state(sp_ctx_t *cx) {
         /* Reset internal state without MIDI panic to avoid flooding the MIDI buffer. */
         {
             int t2, c2;
+            /* a live print ends with the project it was printing in */
+            if (inst->bk_print == 2) { inst->print_err = PRINT_ERR_STOPPED; bk_stop(inst); inst->print_state = 0; }
             inst->merge_state      = MERGE_STATE_IDLE;
             inst->merge_solo_track = 0xFF;
             for (t2 = 0; t2 < NUM_TRACKS; t2++) inst->merge_pending_count[t2] = 0;

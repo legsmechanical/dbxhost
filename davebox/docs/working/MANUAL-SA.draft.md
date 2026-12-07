@@ -1620,7 +1620,7 @@ When the clip's track has a MIDI FX module set to Post, loaded and not bypassed,
 
 The module is then bypassed, not removed, so the clip isn't processed twice. [Undo] puts the clip back. A Pre module is already in the clip, so the clip bakes instantly as usual.
 
-If a module bakes differently from how it plays, print it live instead: hold [Shift] on the confirm. With the transport stopped, the clip plays alone after a one-bar count-in (PRINTING), and what you hear becomes the clip. BAKE FAILED also suggests printing.
+If a module bakes differently from how it plays, print it live instead: hold [Shift] on the confirm. With the transport stopped, the clip plays alone after a one-bar count-in (PRINTING), and what you hear becomes the clip. A live print works past 16 bars too, and a 2× or 4× print keeps every pass, up to 1,024 bars in all; past that the screen says TAKE TOO LONG. BAKE FAILED also suggests printing.
 
 On a drum clip, each of the module's hits lands on the lane whose note it is, with that lane's effects. A hit that no lane plays is dropped.
 

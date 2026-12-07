@@ -7,7 +7,8 @@
  * track's own effects on what it made (print_offline; seq8_bake_post.c). With
  * Shift held on the confirm it is PRINTED live instead:
  * the engine plays the clip and records what the track puts out for the
- * chosen number of passes (print_arm … print_finish). Either way the module
+ * chosen number of passes (print_arm; seq8_print_live.c), as long as the
+ * clip can grow. Either way the module
  * is then bypassed, so the clip is not processed twice — kept, not removed,
  * so the bake can be undone and the module reused.
  *
@@ -105,12 +106,15 @@ export function printTick() {
     } else if (st === 0 && printing.polled > (printing.offline ? 10 : 30)) {
         /* the engine dropped it (refused, failed, or stopped under it):
          * print_err says why — 6 no memory for the clip, 7 it kept changing,
-         * as a bake's card says */
+         * as a bake's card says; a live take 3 longer than a clip can grow,
+         * 8 more notes than a clip holds */
         const p = printing;
         printing = null;
-        const err = p.offline ? parseInt(host_module_get_param('print_err'), 10) : 0;
+        const err = parseInt(host_module_get_param('print_err'), 10);
         if (err === 6)      showActionPopupFor(2500, 'CAN NOT BAKE', 'NOT ENOUGH MEMORY');
         else if (err === 7) showActionPopupFor(2500, 'CAN NOT BAKE', 'CLIP CHANGING');
+        else if (err === 3) showActionPopupFor(2500, 'CAN NOT BAKE', 'TAKE TOO LONG');
+        else if (err === 8) showActionPopupFor(2500, 'CAN NOT BAKE', 'TOO MANY NOTES');
         else if (p.offline) showActionPopupFor(2500, 'BAKE FAILED', 'MIDI FX would not run', 'Shift+bake prints it live');
         else                showActionPopupFor(2000, 'BAKE STOPPED');
     } else if (!printing.offline && printing.polled % 50 === 0) {

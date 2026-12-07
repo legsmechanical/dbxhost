@@ -69,6 +69,10 @@ the section into a versioned heading at release time.
   (was 160), making room for long songs.
 
 ### Changed
+- **A live print works past 16 bars.** Holding [Shift] on Bake's confirm prints a clip through its
+  MIDI FX module by playing it; a clip longer than 16 bars, or a 2x or 4x print that would run past
+  16 bars, was refused. Now the whole take is kept, up to 1,024 bars, and [Undo] takes it back in
+  one step.
 - **Menu rows say what a click does.** A row that asks first (a Yes or No, a name, a length, a
   pick) ends in ..., a row that opens another list or screen shows >, and a row with neither acts at
   once. So Quit..., Clear Song... and Swap Module... now end in dots; Projects, Templates, Host

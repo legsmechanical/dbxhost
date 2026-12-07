@@ -197,15 +197,19 @@ static int sp_globals_misc(sp_ctx_t *cx) {
          * clip whose track has an active POST MIDI FX module — see
          * print_track). Transport must be stopped. A solo Live Merge of T —
          * the same count-in, a clean take from the top — that records the
-         * module's output and ends itself (print_finish). C must be T's
+         * module's output and ends itself; a bake job, so the take is as
+         * long as the clip can grow (seq8_print_live.c). C must be T's
          * active clip, which the solo merge relaunches. Refused (state stays
-         * 0) for anything else, or a take longer than a merge can hold. */
+         * 0, print_err says why) for anything else, or a take longer than a
+         * clip can grow (PRINT_ERR_TOO_LONG). */
         int pt = -1, pc = -1, pn = 1;
         sscanf(val ? val : "", "%d %d %d", &pt, &pc, &pn);
-        if (inst->playing || inst->merge_state != MERGE_STATE_IDLE || inst->print_state) return 1;
+        if (inst->print_state) return 1;                 /* (one running: its print_err stands) */
+        inst->print_err = PRINT_ERR_REFUSED;
+        if (inst->playing || inst->merge_state != MERGE_STATE_IDLE) return 1;
         if (pt < 0 || pt >= NUM_TRACKS || pc < 0 || pc >= NUM_CLIPS) return 1;
         seq8_track_t *ptr = &inst->tracks[pt];
-        if ((int)ptr->active_clip != pc) return 1;
+        if ((int)ptr->active_clip != pc || ptr->pad_mode == PAD_MODE_CONDUCT) return 1;
         uint32_t len_ticks;
         if (ptr->pad_mode == PAD_MODE_DRUM) {
             drum_clip_t *dc = ptr->drum_clips[pc];
@@ -214,19 +218,26 @@ static int sp_globals_misc(sp_ctx_t *cx) {
         } else {
             len_ticks = (uint32_t)ptr->clips[pc].length * ptr->clips[pc].ticks_per_step;
         }
-        uint32_t end = len_ticks * (uint32_t)clamp_i(pn, 1, 4);
-        if (end == 0 || end > 256u * TICKS_PER_STEP) return 1;
-        inst->print_track = (uint8_t)pt;
-        inst->print_clip  = (uint8_t)pc;
-        inst->print_end   = end;
-        inst->print_state = 1;
+        pn = clamp_i(pn, 1, 4);
+        const uint32_t end = len_ticks * (uint32_t)pn;
+        const uint32_t steps = (end + TICKS_PER_STEP - 1) / TICKS_PER_STEP;   /* the take's, at the merge's step */
+        if (end == 0) return 1;
+        if (steps > CLIP_CAP_MAX) { inst->print_err = PRINT_ERR_TOO_LONG; return 1; }
+        inst->print_err = 0;
+        /* room first (a melodic clip grown as far as the take, its Undo
+         * room), then the count-in (lp_step) */
+        bk_start(inst, ptr->pad_mode == PAD_MODE_DRUM ? BK_DCLIP : BK_MEL, pt, pc, 0, pn, 0, 0, 0);
         {
-            char tv[8];
-            snprintf(tv, sizeof tv, "t%d", pt);
-            sp_ctx_t sub_cx = *cx;
-            sub_cx.key = "merge_arm"; sub_cx.val = tv;
-            sp_globals_misc(&sub_cx);
+            uint32_t cap = steps;
+            if (ptr->pad_mode != PAD_MODE_DRUM && ptr->clips[pc].cap > cap) cap = ptr->clips[pc].cap;
+            inst->bk_cap = bk_round(cap);
         }
+        inst->bk_print      = 2;
+        inst->print_track   = (uint8_t)pt;
+        inst->print_clip    = (uint8_t)pc;
+        inst->print_end     = end;
+        inst->print_offline = 0;
+        inst->print_state   = 1;
         return 1;
     }
     if (!strcmp(key, "print_offline")) {
@@ -253,6 +264,8 @@ static int sp_globals_misc(sp_ctx_t *cx) {
             if (inst->bk_print) { inst->print_err = PRINT_ERR_STOPPED; bk_stop(inst); }
             return 1;
         }
+        /* a live one's job ends, its take with it (lp_halt), nothing written */
+        if (inst->bk_print == 2) { inst->print_err = PRINT_ERR_STOPPED; bk_stop(inst); }
         if (inst->playing) ext_transport_stop(inst);
         {
             int t;
