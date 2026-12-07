@@ -1247,15 +1247,11 @@ static int lub_swap(seq8_instance_t *inst, const void *b, void *nb, uint32_t nca
                 }
     return 0;
 }
-/* A spare block (pa_spare) that holds `need` points, the smallest such; with
- * need 0, the largest. Taken from the pool. NULL: none. */
-static void *pa_spare_take(seq8_instance_t *inst, uint32_t need, uint32_t *cap) {
+/* The largest spare block (pa_spare), taken from the pool. NULL: none. */
+static void *pa_spare_take(seq8_instance_t *inst, uint32_t *cap) {
     int best = -1;
-    for (int k = 0; k < inst->pa_spare_n; k++) {
-        const uint32_t c = inst->pa_spare_cap[k];
-        if (need ? (c >= need && (best < 0 || c < inst->pa_spare_cap[best]))
-                 : (best < 0 || c > inst->pa_spare_cap[best])) best = k;
-    }
+    for (int k = 0; k < inst->pa_spare_n; k++)
+        if (best < 0 || inst->pa_spare_cap[k] > inst->pa_spare_cap[best]) best = k;
     if (best < 0) return NULL;
     void *b = inst->pa_spare[best];
     *cap = inst->pa_spare_cap[best];
@@ -1264,9 +1260,9 @@ static void *pa_spare_take(seq8_instance_t *inst, uint32_t need, uint32_t *cap) 
     return b;
 }
 /* Before an Undo or Redo writes back the lanes of n clips: clear them all
- * first, keeping their blocks for the lanes written back (a cut's moved lane
- * comes back in the block it left the destination in). Only when the restore
- * will run (no slot partial). */
+ * first, keeping their blocks, so each long lane written back (on its
+ * snapshot's block) leaves its Undo slot one of them, ready for the next
+ * step. Only when the restore will run (no slot partial). */
 static void pa_undo_restore_begin(seq8_instance_t *inst, const uint8_t *tracks, const uint8_t *clips,
                                   int n, int partial) {
     if (partial) return;
@@ -1422,25 +1418,16 @@ static void pa_undo_restore(seq8_instance_t *inst, pa_entry_t *src, uint8_t coun
     for (int i = 0; i < count; i++) {
         pa_entry_t *n = pa_get(inst, t, c, src[i].target);
         if (!n) { inst->pa_store_full = PA_FULL_ENTRIES; break; }
-        if (src[i].count > n->pcap) {        /* a long lane: back in a block a cleared lane left */
-            uint32_t cap = 0;
-            void *sb = pa_spare_take(inst, src[i].count, &cap);
-            if (sb) {
-                pa_entry_drop_block(inst, n);
-                n->pblk = sb;
-                n->pcap = cap;
-                __atomic_store_n(&n->points, (pa_point_t *)((char *)sb + g_cb_pg), __ATOMIC_RELEASE);
-            }
-        }
         if (!pa_entry_copy(n, &src[i])) {
-            /* ...none: the snapshot's block becomes the lane's, and the slot
-             * takes the largest spare in its place (the feeder grows it) */
+            /* a long lane: the snapshot's block becomes the lane's, and the
+             * slot takes the largest block a cleared lane left in its place
+             * (none: the feeder makes one; too small: grows it) */
             if (!src[i].pblk || src[i].count > src[i].pcap) { inst->pa_store_full = PA_FULL_POINTS; break; }
             void *b = src[i].pblk;
             pa_entry_drop_block(inst, n);
             {
                 uint32_t ncap = 0;
-                void *nb = pa_spare_take(inst, 0, &ncap);
+                void *nb = pa_spare_take(inst, &ncap);
                 if (!lub_swap(inst, b, nb, ncap) && nb) {     /* (not a slot's: the spare back) */
                     inst->pa_spare[inst->pa_spare_n] = nb;
                     inst->pa_spare_cap[inst->pa_spare_n++] = ncap;
