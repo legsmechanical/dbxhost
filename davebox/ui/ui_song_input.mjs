@@ -242,11 +242,14 @@ export function songOnRec() {
      * song on the region, looping; playing, it punches in. The take goes into
      * the clip the editor opened (a linked one only after Edit linked clip). */
     if (S.songClipEd && !S.sessionView) {
-        if (S.recordArmed) return false;   /* (a press that ends a take: Track View's) */
+        /* (a press that ends a take or a Step Record: Track View's) */
+        if (S.recordArmed || S.stepRecActive) return false;
         const e = S.songClipEd, t = S.activeTrack, w = S.song.sr.find((x) => x.id === e.id);
-        if (S.shiftHeld) { showActionPopup('LIVE MERGE', 'NOT IN THE EDITOR'); return true; }
         if (S.songDlg) return true;
         if (!trackHas(w, t)) { showActionPopup('NO CLIP IN REGION'); return true; }
+        /* Shift + Record: Step Record, as in Track View — into the clip the
+         * editor opened (the track's active clip while it is open) */
+        if (S.shiftHeld) return false;
         if (S.trackPadMode[t] === 3 && (isUnique(w) || w.slot[t] < 0)) {
             showActionPopup('CAN NOT RECORD', 'AUDIO INTO A COPY'); return true;   /* (input takes go into Session clips) */
         }

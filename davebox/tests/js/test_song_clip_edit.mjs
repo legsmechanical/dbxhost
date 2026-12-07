@@ -193,13 +193,29 @@ step('⭐⭐ Overdub: Rec in the editor — stopped, the count-in for the editor
     take();
 });
 
-step('⭐⭐ Rec in the editor refuses: Live Merge (Shift + Rec), a track with no clip in the region, Audio into a copy; Back during a count-in ends it', () => {
-    take(); S.actionPopupLines = [];
+step('⭐⭐ Shift + Rec in the editor is Step Record, into the clip it opened; again, or Back, leaves it', () => {
+    take(); S.actionPopupLines = []; rig.writes.length = 0;
+    const c = S.trackActiveClip[0];
     cc(SHIFT, 127); tap(REC); cc(SHIFT, 0); tick();
-    assert(popup() === 'LIVE MERGE|NOT IN THE EDITOR' && !S.mergeNoticePending, 'Shift + Rec: ' + popup());
+    const ws = rig.writes.map(([a, b]) => a + '=' + b);
+    assert(S.stepRecActive && popup().startsWith('STEP REC') && !S.mergeNoticePending, 'Shift + Rec: ' + popup());
+    assert(ws.includes('t0_c' + c + '_undo_checkpoint=1'), 'not the editor\'s clip (' + c + '): ' + JSON.stringify(ws));
+    cc(SHIFT, 127); tap(REC); cc(SHIFT, 0); tick();
+    assert(!S.stepRecActive, 'Shift + Rec again did not leave Step Record');
+    cc(SHIFT, 127); tap(REC); cc(SHIFT, 0); tick();
+    tap(BACK);
+    assert(!S.stepRecActive && S.songClipEd, 'Back: leaves Step Record, the editor stays');
+    take();
+});
+
+step('⭐⭐ Rec in the editor refuses: a track with no clip in the region (Shift + Rec too), Audio into a copy; Back during a count-in ends it', () => {
+    take(); S.actionPopupLines = [];
     S.activeTrack = 5; tick(8); S.actionPopupLines = []; rig.writes.length = 0;
     tap(REC);
     assert(popup() === 'NO CLIP IN REGION' && !S.recordArmed && !rig.writes.some(([k]) => k === 'record_count_in'), 'no clip: ' + popup());
+    S.actionPopupLines = [];
+    cc(SHIFT, 127); tap(REC); cc(SHIFT, 0); tick();
+    assert(popup() === 'NO CLIP IN REGION' && !S.stepRecActive, 'no clip, Shift + Rec: ' + popup());
     S.activeTrack = 0; tick(8); take();
     /* Back while counting in: the take ends with the editor */
     tap(REC);
