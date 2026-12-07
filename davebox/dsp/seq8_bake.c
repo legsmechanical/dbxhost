@@ -206,6 +206,8 @@ static int bake_stage_midi_dly(seq8_instance_t *inst, int scale_aware, int note_
      * and was two overlapping notes baked with DELAY off */
     const int merge = note_gate && fx->arp.style == 0
                    && !(fx->track_idx < NUM_TRACKS && pad_mode_sampled(inst->tracks[fx->track_idx].pad_mode));
+    const int drum_lane = !note_gate && fx->track_idx < NUM_TRACKS
+                       && inst->tracks[fx->track_idx].pad_mode == PAD_MODE_DRUM;
     for (ni = 0; echoes && ni < in_count && oc < out_max; ni++) {
         int rep_vel     = (int)in[ni].vel * fx->delay_level / 127;
         int cumul_pitch = 0, cumul_deg = 0, fb_walk = 0;
@@ -223,6 +225,10 @@ static int bake_stage_midi_dly(seq8_instance_t *inst, int scale_aware, int note_
                 uint32_t tj = in[j].tick;
                 if (tj < firstOn) firstOn = tj;
                 if (tj > src && tj < nextOn) nextOn = tj;
+                /* a drum lane is one voice: a later hit on the same tick
+                 * drops this one's echoes before any sounds (the lane's
+                 * retrigger, drum_pfx_note_on) */
+                if (tj == src && j > ni && drum_lane) nextOn = src;
             }
             if (nextOn == UINT32_MAX && firstOn != UINT32_MAX) nextOn = firstOn + clip_ticks;
             if (nextOn < echo_limit) echo_limit = nextOn;

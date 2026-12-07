@@ -94,6 +94,9 @@ the section into a versioned heading at release time.
   clips?" as the Move does, and a Move instrument another track already plays is refused.
 
 ### Fixed
+- **A ratcheted step with several notes strikes them in the same order on every repeat**: the
+  third repeat struck them in reverse, so the echoes after it took the other note's velocity, and
+  a baked or merged copy of the lane played its echoes louder or softer than you heard.
 - **A drum hit through a Post MIDI FX module keeps the length it struck with**: turning a lane's
   Gate, or changing the tempo, while a hit sounded moved where it ended in the module. It now ends
   where its Gate put it when it struck, as a hit without the module does.

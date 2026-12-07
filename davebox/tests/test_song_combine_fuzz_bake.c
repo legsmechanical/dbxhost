@@ -8,7 +8,8 @@
 #define FUZZ_BAKE 1
 /* OPEN: an arpeggiator's state carried over the span's end, which the one
  * clip's arpeggio (played straight through the old seams) leaves otherwise
- * than the regions' did; and (311) a baked drum lane's echoes come out
- * louder than live (58 against 50), cause not yet found */
-#define FUZZ_FX_KNOWN 79,241,311
+ * than the regions' did. (311, a baked drum lane's echoes louder than live,
+ * was a ratcheted step's notes struck in reverse on its third sub-hit, and
+ * the bake keeping an echo the lane's retrigger drops: fixed.) */
+#define FUZZ_FX_KNOWN 79,241
 #include "test_song_combine_fuzz.c"

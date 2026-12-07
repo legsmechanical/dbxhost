@@ -659,8 +659,17 @@ static void track_play_tick(seq8_instance_t *inst, int t) {
                 inst->rec_pre = _rp_pk;
                 /* Push to play_pending for the sub-hit's own gate countdown */
                 pp_push(inst, tr, _rp_pitch, _rp_pitch, _rp_gate, _rp_lane);
-                /* Drop slot via swap-and-pop */
-                tr->ratchet_pending[rp] = tr->ratchet_pending[tr->ratchet_pending_count - 1];
+                /* Drop the slot, keeping the rest in the order queued: the
+                 * sub-hits due on one tick then strike the step's notes in
+                 * its order every time, as the first hit did (a swap-and-pop
+                 * reversed them, and the lane's echoes follow the hit struck
+                 * last) */
+                {
+                    const int _rn = (int)tr->ratchet_pending_count - 1 - rp;
+                    if (_rn > 0)
+                        memmove(&tr->ratchet_pending[rp], &tr->ratchet_pending[rp + 1],
+                                (size_t)_rn * sizeof tr->ratchet_pending[0]);
+                }
                 tr->ratchet_pending_count--;
             } else {
                 rp++;
