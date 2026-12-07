@@ -985,6 +985,10 @@ export const S = {
     _recNoteOffs: [],
     currentSetUuid: '',
     loadDave: null,         /* frame index of the Dave this project load dealt, or null */
+    /* A load the song's memory cut short (saving is then off until the next
+     * load): the first track it cut, waiting for the loading screen to end
+     * before its notice shows; null: none. */
+    loadShortNotice: null,
     loadDaveAt: 0,          /* S.clockMs when it was dealt — the minimum hold counts from here */
     switchLoading: null,    /* { name, stage, at } from the pick until we hand over */
     currentSetName: '',     /* the project's NAME tag — what the user sees */

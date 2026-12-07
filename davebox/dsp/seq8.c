@@ -2412,6 +2412,9 @@ typedef struct {
     /* A load cut a long clip or lane short (the song's memory was full):
      * every save refuses, so the cut project never overwrites the file. */
     uint8_t load_short;
+    /* The first track a load cut short (0-based), for the load's notice;
+     * -1 while none is. */
+    int8_t load_short_t;
     /* An Undo/Redo step whose automation snapshot missed a lane grown past 512
      * points: its notes may come back alone only if no automation was written
      * since (pa_seq unchanged), so the lane is still as it was. */
@@ -12853,6 +12856,8 @@ static int get_param(void *instance, const char *key, char *out, int out_len) {
      * rather than re-deriving from the marker file and risking a split brain. */
     if (!strcmp(key, "load_short"))       /* a load was cut short: saving is off */
         return snprintf(out, out_len, "%d", inst ? (int)inst->load_short : 0);
+    if (!strcmp(key, "load_short_t"))     /* the first track it cut short, or -1 */
+        return snprintf(out, out_len, "%d", inst && inst->load_short ? (int)inst->load_short_t : -1);
     if (!strcmp(key, "awaiting_select"))
         return snprintf(out, out_len, "%d", inst ? (int)inst->awaiting_select : 0);
     /* ---- Per-parameter automation readback (Front 3) ----------------- */

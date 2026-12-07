@@ -99,6 +99,10 @@ int main(void) {
     cl = &dc->lane_p[5]->clip;
     HX_ASSERT(!cl->ext && cl->length <= SEQ_STEPS && clip_bound_ok(cl), "refused: loaded at 256 steps, length clamped");
     HX_ASSERT(cl->steps[3] && inst->cb_full && inst->load_short, "its first 256 steps kept, the song full, saving off");
+    {   char v[16] = "";
+        hx_get_param(h, "load_short_t", v, sizeof v);
+        HX_ASSERT(!strcmp(v, "2"), "the load names the drum track it cut (index 2)");
+    }
     HX_ASSERT(cl->note_count == 1, "...and nothing past step 256 (the note at 900 dropped)");
     hx_destroy(h);
 

@@ -2334,6 +2334,7 @@ static int pa_parse_locked(seq8_instance_t *inst, const char *buf, size_t blen) 
                             && !inst->load_short) {
                             /* loaded short: saving it would lose the rest */
                             inst->cb_full = 1;
+                            inst->load_short_t = (int8_t)track;
                             inst->load_short = 1;
                             seq8_ilog(inst, "LOAD: an automation lane did not fit the song's memory; saving stays off");
                         }

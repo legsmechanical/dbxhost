@@ -169,6 +169,10 @@ int main(void) {
         g_cb_budget = saved_budget;
         HX_ASSERT(!inst->tracks[1].clips[0].ext && inst->cb_full && inst->load_short && !inst->awaiting_select,
                   "refused: loaded at 256 steps, the song says it is full, saving stays off");
+        {   char v[16] = "";
+            hx_get_param(h, "load_short_t", v, sizeof v);
+            HX_ASSERT(!strcmp(v, "1"), "the load names the track it cut (index 1)");
+        }
         hx_destroy(h);
     }
     /* a size key on a song row this track has no region on is not honoured */

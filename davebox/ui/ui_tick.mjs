@@ -372,6 +372,20 @@ function convertTrackToConduct(t) {
  * track's channel so Move's firmware routes it to the correct track instrument.
  * Called from tick() on any change to activeTrack/route/channel/midiInChannel,
  * and directly from init() on first load / resume after full exit. */
+/* A load cut short by the song's memory turns saving off until the next load
+ * (the file keeps the whole clip; a save would write the cut one over it).
+ * Said once, when the loading screen has gone, long enough to read. */
+const LOAD_SHORT_MS = 5000;
+function loadShortNoticeTick() {
+    if (S.loadShortNotice === null || S.loadShortNotice === undefined) return;
+    if (S.loadDave !== null && S.loadDave !== undefined) return;
+    if (S.stateLoading || S.pendingSetLoad || S.switchLoading || S.pendingProjectSwitch) return;
+    const t = S.loadShortNotice;
+    S.loadShortNotice = null;
+    showActionPopupFor(LOAD_SHORT_MS, t >= 0 ? 'TRACK ' + (t + 1) + ' CUT SHORT' : 'PROJECT CUT SHORT',
+                       'MEMORY FULL', 'SAVING OFF');
+}
+
 export function applyExtMidiRemap() {
     const t = S.activeTrack;
     const isMove = S.trackRoute[t] === 1;
@@ -657,6 +671,7 @@ export function _tickImpl() {
      * a track switch / instrument change (S.instrAbbrevAt = 0). Never per frame. */
     if (S.clockMs >= S.instrAbbrevAt) refreshInstrAbbrev();
     loadDaveTick();
+    loadShortNoticeTick();
     checkBackHold();   /* self-managed Back: fire suspend once a held Back crosses the long-press threshold */
     checkShiftStep11Hold(); /* Shift+Step 11: likewise — LIVE ARP's settings */
     checkJogHold();    /* a jog press held over a screen becomes the bank map */
@@ -1196,6 +1211,11 @@ export function _tickImpl() {
             parallelForgetPushed();
             reconcileParallelAll();
             S.stateLoading = false;
+            {   /* cut short by the song's memory: saving is off — say so */
+                const _ls = parseInt(host_module_get_param('load_short') || '0', 10);
+                const _lt = parseInt(host_module_get_param('load_short_t') || '-1', 10);
+                S.loadShortNotice = _ls === 1 ? (_lt >= 0 ? _lt : -1) : null;
+            }
             S.instrAbbrevAt = 0;          /* the header's [instrument] is the new project's, now — not up to a second later */
             /* The Dave stays until it has stood its minimum (loadDaveTick). */
             /* Load completion is an INPUT-STATE BARRIER for touch state. The

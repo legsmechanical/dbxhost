@@ -152,6 +152,9 @@ int main(void) {
         e = find(inst, 1, 0, "cc:9");
         HX_ASSERT(e && e->count == PA_ENTRY_POINTS && inst->cb_full && inst->load_short && !inst->awaiting_select,
                   "the lane loaded cut to 512, the song says it is full, saving stays off");
+        char v[16] = "";
+        hx_get_param(h, "load_short_t", v, sizeof v);
+        HX_ASSERT(!strcmp(v, "1"), "the load names the track whose lane it cut (index 1)");
     }
     /* ---- ...and the feeder does not retry every pass while nothing is freed ---- */
     {
