@@ -134,6 +134,25 @@ int main(void) {
     hx_set_param(h, "undo_restore", "1");
     HX_ASSERT(cl->steps[11] && val_at(find(inst, 1, 0, "cc:9"), 24) == 1, "control: Undo puts notes and lane back");
 
+    /* ---- a Redo step that missed the lane: another track written since,
+     *      allowed; its own lane written since, refused ---- */
+    hx_set_param(h, "t1_c0_step_12_toggle", "62 100");
+    hx_set_param(h, "t1_c0_step_12_clear", "1");
+    miss(inst, 1);
+    hx_set_param(h, "undo_restore", "1");                 /* the Redo step taken now misses */
+    miss(inst, 0);
+    HX_ASSERT(cl->steps[12] && inst->redo_pa_long, "setup: the Redo step missed the lane");
+    hx_set_param(h, "t2_pa_set", "0 cc:10 96 8");
+    hx_set_param(h, "redo_restore", "1");
+    HX_ASSERT(!cl->steps[12], "Redo that missed, another track written since: allowed");
+    miss(inst, 1);
+    hx_set_param(h, "undo_restore", "1");
+    miss(inst, 0);
+    HX_ASSERT(cl->steps[12] && inst->redo_pa_long, "setup: the Redo step missed again");
+    hx_set_param(h, "t1_pa_set", "0 cc:9 24 5");
+    hx_set_param(h, "redo_restore", "1");
+    HX_ASSERT(cl->steps[12] && !strcmp(inst->last_restore_info, "none"), "Redo that missed, its own lane written since: refused whole");
+
     hx_destroy(h);
     printf("PASS: undo long lane own (a step that missed a long lane: other tracks' writes and growths allow its notes back; "
            "its own lane's change refuses it, put back exactly allows it; Redo and the drum step likewise; a whole step unaffected)\n");
