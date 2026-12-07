@@ -12,9 +12,8 @@
  * as long as the clip can grow, not as long as a merge holds:
  *   0. room, as a bake's: a melodic clip grown as far as the take reaches,
  *      its Undo step's room made;
- *   1. the feeder gives the take its room on the heap (lp_room): four
- *      times the notes the clip holds (eight, a drum clip's), as far as a
- *      clip grown all the way holds;
+ *   1. the feeder gives the take its room on the heap (lp_room): as many
+ *      notes as a clip grown all the way holds (LP_ROOM);
  *   2. the SPI thread arms the merge (lp_step) and the take is captured
  *      straight into that room as it plays (lp_capture, from merge_capture),
  *      a note's length closed by its note-off, or by the same pitch struck
@@ -31,11 +30,13 @@
  * The track's own effects are in the take already (they played), so none is
  * applied again; the clip's effects are reset as a bake resets them. A take
  * with more notes than a clip grown all the way holds is not written (TOO
- * MANY NOTES): a print never drops notes silently. */
+ * MANY NOTES): a print never drops notes silently. A job that ends before
+ * its take is written (Back, a bake asked, a project load) stops the take at
+ * its next block (lp_step), before its room is let go of. */
 
 enum { LP_READY = 0, LP_TAKING = 1, LP_TAKEN = 2 };   /* bk_res_t.pstage, a live print's */
-#define LP_ROOM      4                                /* a take's room: clips' worth of notes */
-#define LP_DRUM_ROOM 8                                /* ...a drum clip's */
+/* a take's room, in notes: a melodic clip's most, grown all the way (512 KB) */
+#define LP_ROOM ((size_t)CLIP_NOTE_CAP(CLIP_CAP_MAX))
 
 /* The steps a clip grows to for n notes (CLIP_NOTE_CAP's inverse). */
 static uint32_t lp_note_steps(uint32_t n) {
@@ -45,11 +46,9 @@ static uint32_t lp_note_steps(uint32_t n) {
 /* FEEDER: the take's room. 0 = none. */
 static int lp_room(seq8_instance_t *inst, bk_res_t *res) {
     (void)inst;
-    size_t n = CLIP_NOTE_CAP(res->cap) * (res->kind == BK_DCLIP ? LP_DRUM_ROOM : LP_ROOM);
-    if (res->kind != BK_DCLIP && n > CLIP_NOTE_CAP(CLIP_CAP_MAX)) n = CLIP_NOTE_CAP(CLIP_CAP_MAX);
-    bake_note_t *b = n ? (bake_note_t *)malloc(n * sizeof *b) : NULL;
+    bake_note_t *b = (bake_note_t *)malloc(LP_ROOM * sizeof *b);
     if (!b) return 0;
-    res->r.out = b; res->r.heap = b; res->r.out_cap = (int)n;
+    res->r.out = b; res->r.heap = b; res->r.out_cap = (int)LP_ROOM;
     res->pstage = LP_READY;
     return 1;
 }

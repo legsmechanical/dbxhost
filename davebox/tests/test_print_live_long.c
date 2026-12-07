@@ -13,7 +13,9 @@
  *     over the end cut there; Undo puts the clip back, Redo prints again
  *   - the same clip printed 2x: 1,200 steps, past what the clip had grown to
  *   - a 16-bar clip with a note on every step printed: twice the notes a
- *     16-bar clip holds, every one kept (the clip grows to hold them)
+ *     16-bar clip holds, every one kept (the clip grows to hold them); a
+ *     module that makes more notes than any clip holds: refused, and says
+ *     so (8), the clip as it was
  *   - a drum clip (lane 1 a 16-bar lane) printed 4x: 1,024 steps, each hit
  *     and each third on its own lane, on every pass; Undo puts it back
  *   - a drum lane hit three times a step for 16 bars: more hits than a
@@ -55,7 +57,8 @@ static int active_notes(const clip_t *cl) {
     return n;
 }
 /* One block; every note the engine sends into slot `slot` comes back from the
- * "module" with a third on top. */
+ * "module" with a third on top (g_fan notes, g_up semitones apart). */
+static int g_fan = 2, g_up = 4;
 static void block(hx_t *h, int slot) {
     hx_clear_capture(h);
     hx_render(h, 1);
@@ -63,10 +66,10 @@ static void block(hx_t *h, int slot) {
         const hx_midi_event *e = hx_stub_event(i);
         const uint8_t st = e->bytes[1], ty = st & 0xF0;
         if (e->kind != HX_MIDI_INTERNAL || e->slot != slot || (ty != 0x90 && ty != 0x80)) continue;
-        const uint8_t a[3] = { st, e->bytes[2], e->bytes[3] };
-        const uint8_t c[3] = { st, (uint8_t)(e->bytes[2] + 4), e->bytes[3] };
-        move_plugin_slot_midi_v1(h->inst, slot, a, 3);
-        move_plugin_slot_midi_v1(h->inst, slot, c, 3);
+        for (int k = 0; k < g_fan && e->bytes[2] + k * g_up <= 127; k++) {
+            const uint8_t a[3] = { st, (uint8_t)(e->bytes[2] + k * g_up), e->bytes[3] };
+            move_plugin_slot_midi_v1(h->inst, slot, a, 3);
+        }
     }
 }
 /* print_arm "T C N", run until it is done (3) or dropped (0) */
@@ -166,6 +169,16 @@ int main(void) {
         HX_ASSERT(cl->length == 256 && cl->cap >= 512 && notes_at(cl, ST(255), 59) == 1, "16 bars long, grown to hold them");
         hx_set_param(h, "undo_restore", "1");
         HX_ASSERT(active_notes(cl) == 2 * 256 && notes_at(cl, ST(255), 59) == 0, "Undo puts it back");
+
+        /* 80 notes for each one: 39,168, past the 32,768 a clip holds */
+        g_fan = 80; g_up = 1;
+        const int s2 = print_run(h, T, 0, 1);
+        g_fan = 2; g_up = 4;
+        snprintf(m, sizeof m, "more notes than a clip holds: refused, TOO MANY NOTES (state %d, print_err %d)",
+                 s2, geti(h, "print_err"));
+        HX_ASSERT(s2 == 0 && geti(h, "print_err") == 8, m);
+        HX_ASSERT(active_notes(cl) == 2 * 256 && !inst->playing && !inst->lp_res && inst->merge_state == MERGE_STATE_IDLE,
+                  "...the clip as it was, stopped, the take let go of");
     }
 
     /* ---- a drum clip printed 4x: 1,024 steps ---- */

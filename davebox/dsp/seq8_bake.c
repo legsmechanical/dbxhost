@@ -2086,7 +2086,6 @@ static int  bp_step(seq8_instance_t *inst, bk_res_t *r, int mine);     /* SPI */
 /* seq8_print_live.c: a live print's */
 static int  lp_room(seq8_instance_t *inst, bk_res_t *res);             /* FEEDER */
 static int  lp_step(seq8_instance_t *inst, bk_res_t *r, int mine);     /* SPI */
-static void lp_halt(seq8_instance_t *inst);                            /* SPI */
 static int  lp_grown(seq8_instance_t *inst, const bk_res_t *r);       /* SPI */
 
 static void pa_long_lanes(const seq8_instance_t *inst, int t, int c, uint32_t *n, uint32_t *most);   /* seq8_param_auto.c */
@@ -2402,11 +2401,11 @@ static void bk_start(seq8_instance_t *inst, int kind, int t, int c, int lane, in
 }
 /* SPI thread: a bake answered at once (not a job), or a job ended. A
  * print's ends its print too: written (print_state 3, the UI then bypasses
- * the module), or not (0, print_err says why; a live one's take stops). */
+ * the module), or not (0, print_err says why; a live one's take stops at the
+ * next block, lp_step). */
 static void bk_answer(seq8_instance_t *inst, uint32_t seq, int state) {
     inst->bk_seq = seq;
     if (inst->bk_print && state != BK_ROOM && state != BK_COMPUTE) {
-        if (inst->bk_print == 2 && state != BK_DONE) lp_halt(inst);
         inst->bk_print = 0;
         inst->print_offline = 0;
         if (state == BK_DONE) inst->print_state = 3;

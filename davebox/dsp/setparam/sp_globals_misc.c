@@ -264,7 +264,7 @@ static int sp_globals_misc(sp_ctx_t *cx) {
             if (inst->bk_print) { inst->print_err = PRINT_ERR_STOPPED; bk_stop(inst); }
             return 1;
         }
-        /* a live one's job ends, its take with it (lp_halt), nothing written */
+        /* a live one's job ends, nothing written (its room let go of at the next block, lp_step) */
         if (inst->bk_print == 2) { inst->print_err = PRINT_ERR_STOPPED; bk_stop(inst); }
         if (inst->playing) ext_transport_stop(inst);
         {
