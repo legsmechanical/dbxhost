@@ -30,16 +30,18 @@ globalThis.host_ui_publish = () => false;   /* the Screen view: nobody watching 
 globalThis.host_read_file = () => '';
 
 /* the fake engine */
-const E = { ticks: {}, queried: [], takes: [], files: {}, sets: [], cmds: [], cancelAt: -1, tick: 0 };
+const E = { ticks: {}, queried: [], takes: [], files: {}, sets: [], cmds: [], cancelAt: -1, tick: 0, renders: [], ready: 1 };
 globalThis.host_file_exists = (p) => !!E.files[p];
 globalThis.host_system_cmd = (c) => { E.cmds.push(c); return 0; };
 globalThis.host_module_get_param = (k) => {
     const m = /^export_take_ticks_t(\d)_c(\d+)_k(\d)$/.exec(k);
     if (m) { E.queried.push(k); const v = E.ticks[m[1] + '_' + m[2] + '_k' + m[3]] ?? E.ticks[m[1] + '_' + m[2]]; return v === undefined ? '0' : String(v); }
     if (k === 'resample_err') return '7';
+    /* the clips' note render (export_render): answered E.ready */
+    if (k === 'export_ready') return E.renders.length ? E.renders[E.renders.length - 1].split(' ')[0] + ' ' + E.ready : '';
     return '';
 };
-globalThis.host_module_set_param = (k, v) => { E.sets.push(k); };
+globalThis.host_module_set_param = (k, v) => { E.sets.push(k); if (k === 'export_render') E.renders.push(String(v)); };
 
 async function main() {
 const xp = await import('../../ui/ui_export.mjs');
@@ -58,6 +60,7 @@ function setup(audio, muted) {
     S.exportFlatten = null; S.exportTakes = null; S.pendingExport = false; S.pendingExportRun = false;
     S.exportApplyConductor = false;
     E.queried = []; E.takes = []; E.files = {}; E.sets = []; E.cmds = []; E.cancelAt = -1;
+    E.renders = []; E.ready = 1; S.exportRenderWait = null;
 }
 
 /* One tick: the export's poll, then the engine answers what was queued. */
@@ -88,8 +91,9 @@ function tick(stopAtWrite) {
         }
     }
 }
-/* the write is armed (its first phase may have run in the same poll) */
-const armed = () => S.pendingExport || S.pendingExportRun;
+/* the write is armed (its first phase — the clips' render asked — may have
+ * run in the same poll) */
+const armed = () => S.pendingExport || !!S.exportRenderWait || S.pendingExportRun;
 function runToWrite(max) { for (let i = 0; i < max && !armed() && S.exportFlatten; i++) tick(true); }
 
 step('CONTROL: with no Audio track, the write is armed at once', () => {
@@ -201,9 +205,36 @@ step('⭐ the takes are deleted after the write, whatever becomes of it', () => 
     runToWrite(400);
     assert(armed(), 'no write');
     E.cmds = [];
-    tick(false); tick(false);                    /* EXPORTING, then the write (it stops at NO TEMPLATE here) */
+    tick(false); tick(false);                    /* the render done, then the write (it stops at NO TEMPLATE here) */
     assert(S.exportTakes === null, 'the takes are still pending');
     assert(E.cmds.some((c) => /rm -rf '.*\/davebox-exports\/takes'/.test(c)), 'the takes were left: ' + JSON.stringify(E.cmds));
+});
+
+step('⭐ the clips\' notes are rendered after the takes, every note track asked, the Conductor and Audio tracks not', () => {
+    setup([[2, [[0, 384]]]], []);
+    S.trackPadMode[6] = PAD_MODE_CONDUCT;
+    xp.confirmExportStart();                     /* asks Apply Conductor: Yes */
+    S.confirmExportCondSel = 0;
+    xp.confirmExportCondClick();
+    runToWrite(400);
+    S.trackPadMode[6] = 0;
+    assert(E.renders.length === 1, 'renders ' + JSON.stringify(E.renders));
+    const [, cond, tm, cm] = E.renders[0].split(' ').map(Number);
+    assert(cond === 1 && tm === (0xFF & ~(1 << 2) & ~(1 << 6)) && cm === 0xFFFF, 'asked ' + E.renders[0]);
+    E.ready = 0;
+    tick(false); tick(false);
+    assert(S.exportRenderWait && !S.pendingExportRun, 'built before the render was done');
+});
+
+step('a render the engine refuses stops the export, saying why, and the takes go', () => {
+    setup([[2, [[0, 384]]]], []);
+    xp.confirmExportStart();
+    runToWrite(400);
+    E.ready = -2; E.cmds = [];
+    tick(false);
+    assert(!armed() && S.exportTakes === null, 'went on');
+    assert(S.actionPopupLines[0] === 'EXPORT FAIL' && S.actionPopupLines[1] === 'CLIP CHANGING', 'popup ' + JSON.stringify(S.actionPopupLines));
+    assert(E.cmds.some((c) => /rm -rf '.*\/davebox-exports\/takes'/.test(c)), 'the takes were left');
 });
 
 step('Clock Follow on: nothing is recorded, the export says why', () => {

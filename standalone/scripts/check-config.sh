@@ -147,10 +147,12 @@ check "song invalid (davebox)"         "$REPO/davebox/ui/ui_dialogs.mjs"     "in
 check "switch-slot refusal prefix"     "$HERE/scripts/project-cmd.sh"        'why="unreadable:%s"'
 check "picker reads that prefix"       "$REPO/davebox/ui/ui_dialogs.mjs"     "a.why.indexOf('unreadable:') === 0"
 
-# Ableton export: the UI and the DSP both spell the staging dir (the DSP writes
-# the render + automation files the UI reads). Both under OUR install.
+# Ableton export: the UI and the DSP both spell the export dirs (the DSP writes
+# the clips' render files and the automation file the UI reads). Both under OUR
+# install.
 check "export dir (davebox UI)"        "$REPO/davebox/ui/ui_export.mjs"      "EXPORT_OUT_DIR    = DAVEBOX_HOST_DIR + '/davebox-exports'"
-check "export render (davebox DSP)"    "$REPO/davebox/dsp/seq8_bake.c"       'SEQ8_DBX_DIR "/davebox-exports/staging/render.txt"'
+check "export render (davebox DSP)"    "$REPO/davebox/dsp/seq8_bake.c"       '#define EXPORT_RENDER_DIR SEQ8_DBX_DIR "/davebox-exports/render"'
+check "export render (davebox UI)"     "$REPO/davebox/ui/ui_export.mjs"      "EXPORT_RENDER_DIR = EXPORT_OUT_DIR + '/render'"
 check "export automation (davebox DSP)" "$REPO/davebox/dsp/seq8_bake.c"      'SEQ8_DBX_DIR "/davebox-exports/staging/automation.txt"'
 # set-swap.sh used to import this too, for newest_autosave_uuid()'s state-dir
 # glob — deleted (project-identity-design §3A A10): it was a live second guess

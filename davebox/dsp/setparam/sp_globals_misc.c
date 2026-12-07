@@ -300,6 +300,15 @@ static int sp_globals_misc(sp_ctx_t *cx) {
         bk_answer(inst, bs, BK_DONE);
         return 1;
     }
+    if (!strcmp(key, "export_render")) {
+        /* val = "S C T M": render the export's notes off this thread — the
+         * clip rows in mask M (bit c) of each track in mask T (bit t), with
+         * Apply Conductor C; S is answered on export_ready, each clip's
+         * header on tN_cC_export_hdr (seq8_bake.c, "The export render") */
+        unsigned sq = 0, cd = 0, tm = 0, cm = 0;
+        if (sscanf(val, "%u %u %u %u", &sq, &cd, &tm, &cm) == 4) ex_request(inst, sq, (int)cd, tm, cm);
+        return 1;
+    }
     if (!strcmp(key, "bake_cancel")) {
         /* the UI stopped waiting: a bake job still working ends (bake_ready) */
         bk_stop(inst);

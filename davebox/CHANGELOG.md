@@ -120,6 +120,11 @@ the section into a versioned heading at release time.
 - **The MIDI browser previews into a clip longer than 16 bars**: the file plays in place of the
   clip (or its drum lanes), and the clip comes back whole when the preview ends. Nothing played
   before.
+- **Export a drum clip with a lane longer than 16 bars whole**: Export to Ableton and Export to
+  MIDI used to drop that lane's hits past a point and put a ratchet or trig condition past 16
+  bars on the wrong step. Every hit now exports on its own step. Exporting a long clip also no
+  longer interrupts the audio while it is written; if a clip keeps changing while it exports, the
+  export stops and the screen says CLIP CHANGING.
 - **A clip waiting to launch when Launch is turned to Now** starts at the next step like any
   other launch: at the song position, cutting the old clip's notes and sending its program change.
 - **A flattened or baked drum lane's echoes sound as they did live**: they no longer cut the hit

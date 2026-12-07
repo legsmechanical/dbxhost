@@ -232,7 +232,7 @@ static hx_t *setup(int seed, int bake, char *desc, size_t dn) {
         /* the Ableton export renders the same echoes, without baking */
         static bake_note_t ex[BAKE_BUF];
         uint32_t esp = 0, ecy = 0;
-        const int en = render_melodic_clip(inst, 1, 0, 1, 0, ex, BAKE_BUF, &esp, &ecy, 0, NULL);
+        const int en = render_melodic_clip(inst, 1, 0, 1, 0, ex, BAKE_BUF, &esp, &ecy, 0, NULL, NULL);
         hx_set_param(h, "bake", "1 0 0 1 0 1");
         int same = en == cl->note_count;
         for (int i = 0; same && i < en; i++) {

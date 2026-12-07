@@ -50,10 +50,13 @@ const EXPORT_OUT_DIR    = DAVEBOX_HOST_DIR + '/davebox-exports';
  * removed afterward. */
 export const EXPORT_STAGING    = EXPORT_OUT_DIR + '/staging';
 const EXPORT_SCENES     = NUM_CLIPS;   /* dAVEBOx clip N -> scene N */
-/* DSP writes per-clip rendered notes here; JS reads them (must match
- * EXPORT_RENDER_PATH in dsp/seq8.c). Inside staging → cleaned with it.
- * Sidesteps the 16KB get_param cap. */
-const EXPORT_RENDER_PATH = EXPORT_STAGING + '/render.txt';
+/* The engine renders each clip's notes into a file of its own here,
+ * t<T>c<C>.txt (must match EXPORT_RENDER_DIR in dsp/seq8_bake.c), off its
+ * audio thread: asked with askRender, waited for on the tick (renderState),
+ * read with renderClipNotes. Sidesteps the 16KB get_param cap. */
+export const EXPORT_RENDER_DIR = EXPORT_OUT_DIR + '/render';
+/* how long a render may take before the export gives up */
+export const EXPORT_RENDER_WAIT_MS = 30000;
 /* Companion to the render: every automation lane's POINTS, written by the DSP's
  * `pa_export` (must match EXPORT_PA_PATH in dsp/seq8_bake.c). Same reason for a
  * file rather than a get_param answer — the worst case is 160 lanes x 512
@@ -687,26 +690,42 @@ function legalizeNotes(notes) {
     return out;
 }
 
-/* Baked notes for one melodic clip via the DSP non-destructive render
- * (tN_cC_export). The DSP writes notes to EXPORT_RENDER_PATH and returns the
- * "<total_ticks> <note_count>" header (no 16KB get_param cap); JS reads the
- * file for the notes. Returns an Ableton clip object, or null for an
- * empty/drum clip (caller makes it an empty slot) or a render/read error. DSP
- * is authoritative — empty clips return count 0. Ticks→beats = ÷96 (1 bar =
- * 384 ticks, 4 beats/bar). Header is "<total_ticks> <count> <cycle_ticks>":
- * total = content extent (region.end), cycle = default loop brace (region.loop.end)
- * — Phase 4b bakes several cycles (random/delay) and parks the brace on cycle 1
- * so the extra content is revealed by dragging the brace open in Live. */
-/* ONE clip's render, as it plays: the DSP bake (tN_cC_export / _export_cond /
- * _export_drum) and the note file it writes. Tick context only (get_param).
- * Returns { span, cycle, count, notes: [{ tick, pitch, vel, gate }] } in
- * dAVEBOx ticks (96 per quarter), or null: no answer, an empty clip (count 0),
- * a render error (count -1) or no file. Shared by the Ableton export and
- * Export to MIDI (ui_midi_export.mjs), so there is one reader of the render. */
-export function renderClipNotes(t, c, isDrum, useCond) {
-    const key = 't' + t + '_c' + c +
-        (isDrum ? '_export_drum' : (useCond ? '_export_cond' : '_export'));
-    const hdr = host_module_get_param(key);
+/* THE RENDER. The engine renders the clips asked (export_render "<seq>
+ * <cond> <tmask> <cmask>": the rows in cmask of each track in tmask, with
+ * Apply Conductor `cond`) on its feeder thread — a clip grown past 16 bars
+ * whole — a file per clip, each checked against its live clip; export_ready
+ * answers "<seq> <state>". Asked from the tick, then waited for there. */
+let _renderSeq = 0;
+export function askRender(tmask, cmask, cond) {
+    _renderSeq = (_renderSeq % 999999) + 1;
+    host_module_set_param('export_render', _renderSeq + ' ' + (cond ? 1 : 0) + ' ' + tmask + ' ' + cmask);
+    return { seq: _renderSeq, ms: nowMs() };
+}
+/* Tick context: 0 working, 1 done, -1 no room, -2 its clips kept changing,
+ * -3 no answer in EXPORT_RENDER_WAIT_MS. */
+export function renderState(w) {
+    const v = host_module_get_param('export_ready');
+    const m = typeof v === 'string' ? v.trim().split(/\s+/) : [];
+    const st = m.length === 2 && +m[0] === w.seq ? parseInt(m[1], 10) : 0;
+    if (st) return st;
+    return nowMs() - w.ms > EXPORT_RENDER_WAIT_MS ? -3 : 0;
+}
+/* what a render that did not finish says on the card */
+export function renderFailText(st) {
+    return st === -1 ? 'NOT ENOUGH MEMORY' : st === -2 ? 'CLIP CHANGING' : 'TIMED OUT';
+}
+
+/* ONE clip's render, once the render that asked for it is done: its header
+ * (tN_cC_export_hdr "<span> <count> <cycle>") and its note file. Returns
+ * { span, cycle, count, notes: [{ tick, pitch, vel, gate }] } in dAVEBOx
+ * ticks (96 per quarter), or null (no answer). count 0 = an empty clip (or
+ * one not asked), -1 = the file not written or not read. total = content
+ * extent (region.end), cycle = the default loop brace (region.loop.end) —
+ * several cycles for a random clip, the brace on the whole render. Shared by
+ * the Ableton export and Export to MIDI (ui_midi_export.mjs), so there is one
+ * reader of the render. */
+export function renderClipNotes(t, c) {
+    const hdr = host_module_get_param('t' + t + '_c' + c + '_export_hdr');
     if (!hdr) return null;
     const parts = hdr.split(' ');
     const span  = parseInt(parts[0], 10) || 0;
@@ -715,7 +734,7 @@ export function renderClipNotes(t, c, isDrum, useCond) {
     if (!isFinite(cycle) || cycle <= 0) cycle = span;   /* fallback: brace = whole clip */
     if (!isFinite(count) || count <= 0) return { span, cycle, count: isFinite(count) ? count : -1, notes: [] };
 
-    const body = host_read_file(EXPORT_RENDER_PATH);
+    const body = host_read_file(EXPORT_RENDER_DIR + '/t' + t + 'c' + c + '.txt');
     if (!body) return { span, cycle, count: -1, notes: [] };
 
     const notes = [];
@@ -732,14 +751,10 @@ export function renderClipNotes(t, c, isDrum, useCond) {
     return { span, cycle, count, notes };
 }
 
-function buildClip(t, c, isDrum, ctx) {
-    /* Apply-Conductor variant: for melodic responder tracks (not drum, not the
-     * Conductor track itself) when the user opted in. DSP folds per-scene only
-     * where the conductor clip has notes + the responder is on; otherwise it
-     * renders written pitch — so calling _export_cond for every responder clip
-     * is safe. */
-    const useCond = S.exportApplyConductor && !isDrum && t !== conductorTrackIdx();
-    const r = renderClipNotes(t, c, isDrum, useCond);
+function buildClip(t, c, ctx) {
+    /* the render asked before the build (renderTracksMask; Apply Conductor
+     * folded where the engine finds a Conductor clip the track responds to) */
+    const r = renderClipNotes(t, c);
     if (!r || r.count <= 0) return null;                /* 0 = empty, -1 = render error */
     const span = r.span, cycle = r.cycle, count = r.count;
     const notes = r.notes.map(function(n) {
@@ -1021,10 +1036,9 @@ function buildTrack(t, ctx) {
      * own → exported as a dummy with empty clip slots (preserving the 8-track
      * layout); its own clips are never exported as notes. */
     const isConductor = (S.trackPadMode && S.trackPadMode[t] === PAD_MODE_CONDUCT);
-    const isDrum = !isConductor && !!(S.trackPadMode && S.trackPadMode[t] !== 0);
     const clipSlots = [];
     for (let i = 0; i < EXPORT_SCENES; i++) {
-        const clip = isConductor ? null : buildClip(t, i, isDrum, ctx);
+        const clip = isConductor ? null : buildClip(t, i, ctx);
         /* A clip wears its track's colour, as every clip in a set Move writes
          * does (an integer palette index). It was null, which a real set never
          * has on a clip -- only on a scene -- and a tester's Live refused the
@@ -1328,10 +1342,21 @@ export function confirmExportCondClick() {
 function pollPendingExport() {
     pollExportFlatten();
     if (S.pendingExport) {
-        S.pendingExport    = false;
-        S.pendingExportRun = true;
+        /* the clips' notes rendered first, off the engine's audio thread */
+        S.pendingExport     = false;
+        S.exportRenderWait  = askRender(renderTracksMask(), (1 << EXPORT_SCENES) - 1, S.exportApplyConductor);
         showActionPopup('EXPORTING', '...');
         S.screenDirty = true;
+        return;
+    }
+    if (S.exportRenderWait) {
+        const st = renderState(S.exportRenderWait);
+        if (st === 0) return;
+        S.exportRenderWait = null;
+        if (st === 1) { S.pendingExportRun = true; return; }   /* built next tick */
+        if (S.exportTakes && Object.keys(S.exportTakes).length) host_system_cmd("rm -rf '" + EXPORT_TAKES_DIR + "'");
+        S.exportTakes = null;
+        showActionPopup('EXPORT FAIL', renderFailText(st));
         return;
     }
     if (!S.pendingExportRun) return;
@@ -1341,7 +1366,21 @@ function pollPendingExport() {
     const auTakes = S.exportTakes || {};
     S.exportTakes = null;
     try { exportRun(auTakes); }
-    finally { if (Object.keys(auTakes).length) host_system_cmd("rm -rf '" + EXPORT_TAKES_DIR + "'"); }
+    finally {
+        if (Object.keys(auTakes).length) host_system_cmd("rm -rf '" + EXPORT_TAKES_DIR + "'");
+        host_system_cmd("rm -rf '" + EXPORT_RENDER_DIR + "'");   /* the clips' notes, read */
+    }
+}
+
+/* The tracks whose clips are notes in the bundle: every one but the
+ * Conductor (no MIDI of its own) and the Audio / Slicer tracks (their takes). */
+function renderTracksMask() {
+    let m = 0;
+    for (let t = 0; t < NUM_TRACKS; t++) {
+        const pm = S.trackPadMode ? S.trackPadMode[t] : 0;
+        if (pm !== PAD_MODE_CONDUCT && !padSampled(pm)) m |= 1 << t;
+    }
+    return m;
 }
 
 function exportRun(auTakes) {
@@ -1373,8 +1412,8 @@ function exportRun(auTakes) {
         auTakes: auTakes      /* "t_c" → an Audio clip's take (pollExportFlatten) */
     };
 
-    /* Fresh staging dir FIRST — buildSong's render writes EXPORT_RENDER_PATH
-     * (inside staging) via the DSP, so the dir must exist before the render. */
+    /* Fresh staging dir FIRST (the clips' notes were rendered before this,
+     * into EXPORT_RENDER_DIR, which is not inside it). */
     host_ensure_dir(EXPORT_OUT_DIR);
     removeStagingDir();
     host_ensure_dir(EXPORT_STAGING);

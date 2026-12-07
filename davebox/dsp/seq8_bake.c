@@ -550,12 +550,10 @@ static uint32_t bake_apply_quantize(uint32_t tick, uint16_t tps, uint16_t length
     return (uint32_t)eff;
 }
 
-/* Scratch file for the Ableton-export note transfer. The host get_param buffer
- * is 16KB, too small for big clips (drum LCM merges, multi-cycle bakes); the
- * render writes notes here and get_param returns only the small header, JS reads
- * this file (host_read_file handles up to 4MB; a single clip is well under). */
+/* The export's scratch room. The host get_param buffer is 16KB, too small for
+ * big clips and long automation, so the notes (EXPORT_RENDER_DIR, "The export
+ * render" below) and the automation go to files the UI reads. */
 #define EXPORT_STAGING_DIR SEQ8_DBX_DIR "/davebox-exports/staging"
-#define EXPORT_RENDER_PATH SEQ8_DBX_DIR "/davebox-exports/staging/render.txt"
 /* Companion to the note render: every automation lane's points, same staging
  * dir so the export's existing cleanup removes it too. See `pa_export`. */
 #define EXPORT_PA_PATH     SEQ8_DBX_DIR "/davebox-exports/staging/automation.txt"
@@ -582,19 +580,22 @@ static int conductor_bake_offset(seq8_instance_t *inst, clip_t *cc,
  * "<tick>:<pitch>:<vel>:<gate>;" instead of into `out` (the export's file), so
  * a grown clip's render is never held to an output buffer; `out` may then be
  * NULL. The per-cycle work buffers hold the clip's own note capacity (512 per
- * 256 steps), so a grown clip renders whole. */
+ * 256 steps), so a grown clip renders whole. `src`: the clip as read (the
+ * feeder's copy, the export render); NULL = the live one. With g_bake_off
+ * (the feeder) the work buffers are the heap's, and the Conductor's clip
+ * g_bake_cond_src; no room = g_bake_fail. */
 #define RMC_CAP ((int)CLIP_NOTE_CAP(CLIP_CAP_MAX))
 static int render_melodic_clip(seq8_instance_t *inst, int t, int c, int loops,
                                int wrap_from, bake_note_t *out, int out_cap,
                                uint32_t *out_total_ticks, uint32_t *out_cycle_ticks,
-                               int apply_conductor, FILE *sink) {
+                               int apply_conductor, FILE *sink, const clip_t *src) {
     seq8_track_t *tr = &inst->tracks[t];
-    clip_t *cl;
+    const clip_t *cl;
     int ni, si, ri;
     if (out_total_ticks) *out_total_ticks = 0;
     if (out_cycle_ticks) *out_cycle_ticks = 0;
     if (tr->pad_mode == PAD_MODE_DRUM) return 0;
-    cl = &tr->clips[c];
+    cl = src ? src : &tr->clips[c];
     if (cl->note_count == 0) return 0;
     if (loops < 1) loops = 1;
     if (loops > 8) loops = 8;
@@ -633,7 +634,7 @@ static int render_melodic_clip(seq8_instance_t *inst, int t, int c, int loops,
     uint32_t cond_rng = 0xC04D1234u;
     if (apply_conductor && inst->conductor_track >= 0 &&
         t != inst->conductor_track) {
-        cond_cl = &inst->tracks[inst->conductor_track].clips[c];
+        cond_cl = g_bake_cond_src ? g_bake_cond_src : &inst->tracks[inst->conductor_track].clips[c];
         if (cond_cl->note_count > 0 && cond_cl->cond_resp[t]) {
             pfx_init_defaults(&cond_fx);
             pfx_apply_params(&cond_fx, &cond_cl->pfx_params);
@@ -662,10 +663,16 @@ static int render_melodic_clip(seq8_instance_t *inst, int t, int c, int loops,
     }
     if (out_total_ticks) *out_total_ticks = cycle_ticks * (uint32_t)effectiveLoops;
 
-    static bake_note_t rmc_a[RMC_CAP];
-    static bake_note_t rmc_b[RMC_CAP];
+    static bake_note_t rmc_as[RMC_CAP];
+    static bake_note_t rmc_bs[RMC_CAP];
     const int rcap = cl->note_cap > BAKE_BUF ? (int)cl->note_cap : BAKE_BUF;   /* a cycle's notes */
+    bake_note_t *rmc_a = rmc_as, *rmc_b = rmc_bs;
     int total_out = 0;
+    if (g_bake_off) {                                     /* the feeder: never the SPI thread's room */
+        rmc_a = (bake_note_t *)malloc((size_t)rcap * sizeof *rmc_a);
+        rmc_b = (bake_note_t *)malloc((size_t)rcap * sizeof *rmc_b);
+        if (!rmc_a || !rmc_b) { free(rmc_a); free(rmc_b); g_bake_fail = 1; return 0; }
+    }
 
     int loop;
     for (loop = 0; loop < effectiveLoops; loop++) {
@@ -776,6 +783,7 @@ static int render_melodic_clip(seq8_instance_t *inst, int t, int c, int loops,
             total_out++;
         }
     }
+    if (g_bake_off) { free(rmc_a); free(rmc_b); }
     return total_out;
 }
 
@@ -1524,14 +1532,21 @@ static uint32_t u32_gcd(uint32_t a, uint32_t b) {
  * lane's loop span (length*tps) for LCM tiling. No clip mutation / undo / state. */
 /* `loops` = number of lane cycles to render (>= 1). Output ticks span
  * [0, loops*clip_ticks). v=34 trig conditions (Iter/Random/Ratchet) apply
- * per-cycle inside the loop. `*out_lane_ticks` = loops * clip_ticks. */
+ * per-cycle inside the loop. `*out_lane_ticks` = loops * clip_ticks.
+ * `src`: the lane as read (the feeder's copy); NULL = the live one. A cycle
+ * holds the lane's own note capacity (a grown lane whole), each note's step
+ * found in the lane's own storage; with g_bake_off its room is the heap's.
+ * `sink`: when not NULL, each note before tick `lim` is written to it as
+ * "<tick>:<pitch>:<vel>:<gate>;" instead of into `out` (the export's file),
+ * so a lane tiled over the export's span is never held to a buffer. */
 static int render_drum_lane_nd(seq8_instance_t *inst, int t, int c, int lane,
                                int loops,
-                               bake_note_t *out, int out_cap, uint32_t *out_lane_ticks) {
+                               bake_note_t *out, int out_cap, uint32_t *out_lane_ticks,
+                               const drum_lane_t *src, FILE *sink, uint32_t lim) {
     seq8_track_t *tr = &inst->tracks[t];
     int ni, si, ri;
     if (out_lane_ticks) *out_lane_ticks = 0;
-    const drum_lane_t *dl = dl_r(tr->drum_clips[c], lane);
+    const drum_lane_t *dl = src ? src : dl_r(tr->drum_clips[c], lane);
     const clip_t *cl = &dl->clip;
     if (cl->note_count == 0) return 0;
     if (loops < 1) loops = 1;
@@ -1569,21 +1584,29 @@ static int render_drum_lane_nd(seq8_instance_t *inst, int t, int c, int lane,
     if (clip_ticks == 0 || cycle_ticks == 0) return 0;
 
     int wrapped = (fx.delay_level > 0);
-    static bake_note_t dnd_a[BAKE_BUF];
-    static bake_note_t dnd_b[BAKE_BUF];
+    static bake_note_t dnd_as[BAKE_BUF];
+    static bake_note_t dnd_bs[BAKE_BUF];
+    bake_note_t *dnd_a = dnd_as, *dnd_b = dnd_bs;
+    int rcap = BAKE_BUF;                                  /* a cycle's notes */
+    if (g_bake_off) {                                     /* the feeder: never the SPI thread's room */
+        if (cl->note_cap > BAKE_BUF) rcap = (int)cl->note_cap;
+        dnd_a = (bake_note_t *)malloc((size_t)rcap * sizeof *dnd_a);
+        dnd_b = (bake_note_t *)malloc((size_t)rcap * sizeof *dnd_b);
+        if (!dnd_a || !dnd_b) { free(dnd_a); free(dnd_b); g_bake_fail = 1; return 0; }
+    }
     int n = 0;
     int loop;
     for (loop = 0; loop < loops; loop++) {
         uint32_t loop_offset = (uint32_t)loop * cycle_ticks;
         fx.note_random_walk = 0;   /* fresh walk; fx.rng persists for distinct passes */
         int a_count = 0;
-        for (ni = 0; ni < cl->note_count && a_count < BAKE_BUF; ni++) {
+        for (ni = 0; ni < cl->note_count && a_count < rcap; ni++) {
             const note_t *nn = &cl->notes[ni];
             if (nn->suppress_until_wrap) continue;
             if (nn->tick < win_start_tick || nn->tick >= win_start_tick + clip_ticks)
                 continue;
             /* v=34 trig conditions: iter gates by cycle index, random rolls per-note */
-            uint16_t _sidx = note_step(nn->tick, SEQ_STEPS, tps);
+            uint16_t _sidx = note_step(nn->tick, cl->cap, tps);
             if (!step_trig_pass(cl, _sidx, (uint32_t)loop, &fx.rng)) continue;
             uint32_t rel_tick = nn->tick - win_start_tick;
             uint32_t gate = compute_effective_gate_ticks(
@@ -1603,9 +1626,9 @@ static int render_drum_lane_nd(seq8_instance_t *inst, int t, int c, int lane,
                                                   : (uint16_t)gate;
             _final_gate = bake_drum_hit_len(_final_gate, fx.gate_time);   /* ruling A8 */
             int ei, _k;
-            for (ei = 0; ei < emit_count && a_count < BAKE_BUF; ei++) {
+            for (ei = 0; ei < emit_count && a_count < rcap; ei++) {
                 uint32_t eff_tick = bake_apply_quantize(emit_ticks[ei], tps, cycle_steps, fx.quantize);
-                for (_k = 0; _k < _ratch && a_count < BAKE_BUF; _k++) {
+                for (_k = 0; _k < _ratch && a_count < rcap; _k++) {
                     uint32_t _sub_tick = eff_tick + (uint32_t)_k * _sub_interval;
                     if (_sub_tick >= cycle_ticks) break;
                     dnd_a[a_count++] = (bake_note_t){ _sub_tick, _final_gate,
@@ -1621,18 +1644,25 @@ static int render_drum_lane_nd(seq8_instance_t *inst, int t, int c, int lane,
             if (BAKE_STAGES[si] == BAKE_STAGE_MIDI_DLY)
                 out_count = bake_stage_midi_dly(inst, scale_aware, 0, &fx, cycle_ticks,
                                                 wrapped ? UINT32_MAX : cycle_ticks,
-                                                in_buf, in_count, out_buf, BAKE_BUF);
+                                                in_buf, in_count, out_buf, rcap);
             else
                 out_count = bake_stage_arp_out(inst, &fx, cycle_ticks,
-                                               in_buf, in_count, out_buf, BAKE_BUF, 0);
+                                               in_buf, in_count, out_buf, rcap, 0);
             bake_note_t *tmp = in_buf; in_buf = out_buf; out_buf = tmp;
             in_count = out_count;
         }
 
-        for (ri = 0; ri < in_count && n < out_cap; ri++) {
+        for (ri = 0; ri < in_count && (sink || n < out_cap); ri++) {
             uint32_t tick = in_buf[ri].tick;
             if (wrapped) tick %= cycle_ticks;
             else if (tick >= cycle_ticks) continue;
+            if (sink) {
+                if (tick + loop_offset >= lim) continue;
+                fprintf(sink, "%u:%d:%d:%u;", (unsigned)(tick + loop_offset), (int)dl->midi_note,
+                        (int)in_buf[ri].vel, (unsigned)in_buf[ri].gate);
+                n++;
+                continue;
+            }
             out[n].tick  = tick + loop_offset;
             out[n].gate  = in_buf[ri].gate;
             out[n].pitch = dl->midi_note;
@@ -1640,6 +1670,7 @@ static int render_drum_lane_nd(seq8_instance_t *inst, int t, int c, int lane,
             n++;
         }
     }
+    if (g_bake_off) { free(dnd_a); free(dnd_b); }
     return n;
 }
 
@@ -2716,4 +2747,231 @@ static void bk_step(seq8_instance_t *inst) {
         }
     }
     __atomic_store_n(&inst->bk_state, (int8_t)BK_COMPUTE, __ATOMIC_RELEASE);
+}
+
+/* ==== The export render ==================================================
+ * The Ableton export and Export to MIDI take each clip's notes as it plays
+ * (NOTE FX, HARMZ, MIDI delay, SEQ ARP; with Apply Conductor its fold) from a
+ * file the engine writes per clip. A render — a grown clip's whole — takes
+ * heap room and file I/O, so it never runs on the SPI thread:
+ *   export_render "<seq> <cond> <tmask> <cmask>" (SPI): the clips asked (the
+ *     rows in cmask of each track in tmask) posted to the feeder;
+ *   the feeder copies each (bk_clip_snap / bk_lane_snap; the Conductor's clip
+ *     too when it folds), hashes the copy, renders it to
+ *     EXPORT_RENDER_DIR/t<T>c<C>.txt and keeps its header;
+ *   the SPI thread checks one rendered clip a block: still as copied, or it
+ *     is rendered again (BK_TRIES rounds, then busy);
+ *   export_ready answers "<seq> <state>" (0 working, 1 done, -1 no room, -2
+ *   busy); tN_cC_export_hdr "<span> <notes> <span>" (notes -1: not written).
+ * Nothing in the project changes. */
+#define EXPORT_RENDER_DIR SEQ8_DBX_DIR "/davebox-exports/render"
+
+static void ex_render_path(char *b, size_t n, int t, int c) {
+    snprintf(b, n, EXPORT_RENDER_DIR "/t%dc%d.txt", t, c);
+}
+
+/* What a clip's render reads: the track's type, the clip or every lane, and
+ * when it folds, the Conductor's clip with its responder settings. The feeder
+ * hashes its copies, the SPI thread the live ones. */
+static uint64_t ex_hash(const seq8_instance_t *inst, uint8_t pm, const clip_t *mel,
+                        const drum_lane_t *const *lanes, const clip_t *cc) {
+    uint64_t h = bk_mix(BK_H0, &pm, 1);
+    if (mel) h = bk_clip_hash(h, inst, mel);
+    for (int l = 0; lanes && l < DRUM_LANES; l++) h = bk_lane_hash(h, inst, lanes[l]);
+    if (cc) {
+        h = bk_mix(h, &inst->conductor_track, sizeof inst->conductor_track);
+        h = bk_clip_hash(h, inst, cc);
+        h = bk_mix(h, cc->cond_resp, (size_t)((const uint8_t *)&cc->cond_lock - (const uint8_t *)cc->cond_resp) + 1);
+    }
+    return h;
+}
+/* a melodic clip's render folds against the Conductor's clip in its row */
+static int ex_folds(const seq8_instance_t *inst, int t, int cond, uint8_t pm) {
+    const int ct = inst->conductor_track;
+    return cond && pm != PAD_MODE_DRUM && ct >= 0 && ct < NUM_TRACKS && t != ct;
+}
+/* SPI thread: the live clip's hash, as ex_render_one hashed its copy */
+static uint64_t ex_hash_live(const seq8_instance_t *inst, int t, int c, int cond) {
+    const uint8_t pm = inst->tracks[t].pad_mode;
+    if (pm == PAD_MODE_DRUM) {
+        const drum_clip_t *dc = inst->tracks[t].drum_clips[c];
+        const drum_lane_t *ls[DRUM_LANES];
+        if (!dc) return 0;
+        for (int l = 0; l < DRUM_LANES; l++) ls[l] = dl_r(dc, l);
+        return ex_hash(inst, pm, NULL, ls, NULL);
+    }
+    return ex_hash(inst, pm, &inst->tracks[t].clips[c], NULL,
+                   ex_folds(inst, t, cond, pm) ? &inst->tracks[inst->conductor_track].clips[c] : NULL);
+}
+
+/* FEEDER: a drum clip's lanes (copies), every one on its own MIDI note,
+ * tiled over the clip's length: the LCM of the lanes' cycles (at most
+ * EXPORT_DRUM_MAX_TICKS, kept a whole number of the longest), straight to f.
+ * Returns the notes written. */
+static int ex_render_drum(seq8_instance_t *inst, int t, drum_lane_t *const *ls, FILE *f, uint32_t *span_out) {
+    uint64_t span64 = 0;
+    uint32_t max_lt = 0, span;
+    int lane, any = 0, n = 0;
+    *span_out = 0;
+    for (lane = 0; lane < DRUM_LANES; lane++) {
+        const clip_t *lc = &ls[lane]->clip;
+        if (lc->note_count == 0) continue;
+        const uint16_t ltps = lc->ticks_per_step ? lc->ticks_per_step : (uint16_t)TICKS_PER_STEP;
+        const uint32_t lt = (uint32_t)lc->length * ltps;
+        if (lt == 0) continue;
+        any = 1;
+        if (lt > max_lt) max_lt = lt;
+        if (span64 == 0) span64 = lt;
+        else {
+            const uint32_t g = u32_gcd((uint32_t)span64, lt);
+            span64 = (span64 / g) * (uint64_t)lt;
+            if (span64 > EXPORT_DRUM_MAX_TICKS) span64 = EXPORT_DRUM_MAX_TICKS;
+        }
+    }
+    if (!any) return 0;
+    span = (uint32_t)span64;
+    if (span > EXPORT_DRUM_MAX_TICKS && max_lt > 0) span = (EXPORT_DRUM_MAX_TICKS / max_lt) * max_lt;
+    if (span < max_lt) span = max_lt;                     /* at least one whole longest cycle */
+    *span_out = span;
+    for (lane = 0; lane < DRUM_LANES; lane++) {
+        const clip_t *lc = &ls[lane]->clip;
+        if (lc->note_count == 0) continue;
+        const uint16_t ltps = lc->ticks_per_step ? lc->ticks_per_step : (uint16_t)TICKS_PER_STEP;
+        const uint32_t lct = (uint32_t)lc->length * ltps;
+        if (lct == 0) continue;
+        /* enough cycles to fill the span, so Iter trig conditions resolve
+         * across them (as bake_drum_clip's lane_loops) */
+        int lane_loops = (int)(span / lct);
+        uint32_t lt = 0;
+        if (lane_loops < 1) lane_loops = 1;
+        n += render_drum_lane_nd(inst, t, 0, lane, lane_loops, NULL, 0, &lt, ls[lane], f, span);
+        if (g_bake_fail) return 0;
+    }
+    return n;
+}
+
+/* FEEDER: one clip's render into its file, and its header. 0 = no room. */
+static int ex_render_one(seq8_instance_t *inst, int t, int c, int cond) {
+    seq8_track_t *tr = &inst->tracks[t];
+    const uint8_t pm = __atomic_load_n(&tr->pad_mode, __ATOMIC_RELAXED);
+    char path[256];
+    uint32_t span = 0;
+    int n = 0, ok = 1;
+    FILE *f;
+    inst->ex_hdr[t][c].span = 0; inst->ex_hdr[t][c].n = 0; inst->ex_hdr[t][c].hash = 0;
+    ex_render_path(path, sizeof path, t, c);
+    g_bake_fail = 0;
+    if (pm == PAD_MODE_DRUM) {
+        const drum_clip_t *dc = __atomic_load_n(&tr->drum_clips[c], __ATOMIC_ACQUIRE);
+        drum_lane_t *ls[DRUM_LANES] = { 0 };
+        int l, any = 0;
+        if (!dc) return 1;
+        for (l = 0; l < DRUM_LANES; l++) if (!(ls[l] = bk_lane_snap(dc, l))) ok = 0;
+        if (ok) {
+            inst->ex_hdr[t][c].hash = ex_hash(inst, pm, NULL, (const drum_lane_t *const *)ls, NULL);
+            for (l = 0; l < DRUM_LANES; l++) if (ls[l]->clip.note_count) any = 1;
+            if (any) {
+                if ((f = fopen(path, "w"))) {
+                    g_bake_off = 1;
+                    n = ex_render_drum(inst, t, ls, f, &span);
+                    g_bake_off = 0;
+                    if (fclose(f) != 0) n = -1;
+                } else n = -1;
+            }
+        }
+        for (l = 0; l < DRUM_LANES; l++) free(ls[l]);
+    } else {
+        const int fold = ex_folds(inst, t, cond, pm);
+        clip_t *s = bk_clip_snap(&tr->clips[c]), *cs = NULL;
+        if (!s) return 0;
+        if (fold && !(cs = bk_clip_snap(&inst->tracks[inst->conductor_track].clips[c]))) { free(s); return 0; }
+        inst->ex_hdr[t][c].hash = ex_hash(inst, pm, s, NULL, cs);
+        if (s->note_count) {
+            /* as it plays: randomness -> 8 distinct cycles (NOTE FX Pitch
+             * Random, a Rnd/RnO arp, the delay's feedback Pitch Random); a
+             * delay -> every cycle wrapped (echoes at their steady state) */
+            const clip_pfx_params_t *cp = &s->pfx_params;
+            const int dly = cp->delay_level > 0;
+            const int rnd = cp->note_random > 0 || cp->seq_arp_style == 8 || cp->seq_arp_style == 9
+                            || (cp->fb_note_random > 0 && dly);
+            const int loops = rnd ? 8 : 1;
+            uint32_t cyc = 0;
+            if ((f = fopen(path, "w"))) {
+                g_bake_off = 1; g_bake_cond_src = cs;
+                n = render_melodic_clip(inst, t, c, loops, dly ? 0 : loops, NULL, 0, &span, &cyc, fold, f, s);
+                g_bake_off = 0; g_bake_cond_src = NULL;
+                if (fclose(f) != 0) n = -1;
+            } else n = -1;
+        }
+        free(s); free(cs);
+    }
+    if (g_bake_fail) { g_bake_fail = 0; ok = 0; }
+    if (!ok) return 0;
+    inst->ex_hdr[t][c].span = span;
+    inst->ex_hdr[t][c].n = n;
+    return 1;
+}
+
+/* FEEDER: the clips posted, rendered; back to the SPI thread. Asked again
+ * meanwhile: back at once (the SPI thread posts the new one). */
+static void ex_service(seq8_instance_t *inst) {
+    if (__atomic_load_n(&inst->ex_turn, __ATOMIC_ACQUIRE) != 1) return;
+    au_mkdirs(EXPORT_RENDER_DIR);
+    for (int t = 0; t < NUM_TRACKS; t++)
+        for (int c = 0; c < NUM_CLIPS; c++) {
+            if (!((inst->ex_redo[t] >> c) & 1u)) continue;
+            if (__atomic_load_n(&inst->ex_pend, __ATOMIC_ACQUIRE)) goto back;
+            if (!ex_render_one(inst, t, c, inst->ex_job_cond)) { inst->ex_nomem = 1; goto back; }
+        }
+back:
+    __atomic_store_n(&inst->ex_turn, 2, __ATOMIC_RELEASE);
+}
+
+/* SPI thread: post the clips in ex_redo (all: every one asked) */
+static void ex_post(seq8_instance_t *inst, int all) {
+    if (all)
+        for (int t = 0; t < NUM_TRACKS; t++) inst->ex_redo[t] = ((inst->ex_tmask >> t) & 1u) ? inst->ex_cmask : 0;
+    inst->ex_job_seq = inst->ex_seq;
+    inst->ex_job_cond = inst->ex_cond;
+    inst->ex_nomem = 0;
+    inst->ex_cur = 0;
+    __atomic_store_n(&inst->ex_pend, 0, __ATOMIC_RELAXED);
+    __atomic_store_n(&inst->ex_turn, 1, __ATOMIC_RELEASE);
+}
+
+/* SPI thread (export_render): a render asked. One the feeder still works on
+ * is dropped: it comes back at once, and this one is posted then. */
+static void ex_request(seq8_instance_t *inst, uint32_t seq, int cond, unsigned tmask, unsigned cmask) {
+    inst->ex_seq = seq;
+    inst->ex_cond = cond ? 1 : 0;
+    inst->ex_tmask = (uint8_t)tmask;
+    inst->ex_cmask = (uint16_t)cmask;
+    inst->ex_ans = 0;
+    inst->ex_tries = 0;
+    if (__atomic_load_n(&inst->ex_turn, __ATOMIC_ACQUIRE) == 1) __atomic_store_n(&inst->ex_pend, 1, __ATOMIC_RELEASE);
+    else ex_post(inst, 1);
+}
+
+/* SPI thread, once a block: a render back from the feeder checked, one clip
+ * a block; changed ones rendered again. */
+static void ex_step(seq8_instance_t *inst) {
+    if (__atomic_load_n(&inst->ex_turn, __ATOMIC_ACQUIRE) != 2) return;
+    if (__atomic_load_n(&inst->ex_pend, __ATOMIC_RELAXED)) { ex_post(inst, 1); return; }   /* asked again meanwhile */
+    if (inst->ex_nomem) { inst->ex_ans = -1; __atomic_store_n(&inst->ex_turn, 0, __ATOMIC_RELEASE); return; }
+    while (inst->ex_cur < NUM_TRACKS * NUM_CLIPS) {
+        const int t = inst->ex_cur / NUM_CLIPS, c = inst->ex_cur % NUM_CLIPS;
+        const uint16_t b = (uint16_t)(1u << c);
+        inst->ex_cur++;
+        if (!(inst->ex_redo[t] & b)) continue;
+        if (inst->ex_hdr[t][c].n <= 0) { inst->ex_redo[t] &= (uint16_t)~b; continue; }   /* nothing written: nothing to check */
+        if (ex_hash_live(inst, t, c, inst->ex_job_cond) == inst->ex_hdr[t][c].hash) inst->ex_redo[t] &= (uint16_t)~b;
+        return;                                           /* one clip a block */
+    }
+    {
+        int any = 0;
+        for (int t = 0; t < NUM_TRACKS; t++) if (inst->ex_redo[t]) any = 1;
+        if (!any) { inst->ex_ans = 1; __atomic_store_n(&inst->ex_turn, 0, __ATOMIC_RELEASE); return; }
+    }
+    if (++inst->ex_tries >= BK_TRIES) { inst->ex_ans = -2; __atomic_store_n(&inst->ex_turn, 0, __ATOMIC_RELEASE); return; }
+    ex_post(inst, 0);                                     /* the changed ones again */
 }

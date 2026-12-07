@@ -2592,6 +2592,20 @@ typedef struct {
     uint32_t bk_uopen;                      /* undo_opens when a Slicer's REMIX took its step */
     void    *bk_res;                        /* feeder -> SPI: a result (bk_res_t) */
     void    *bk_free;                       /* SPI -> feeder: a result to free */
+    /* The export's note render (seq8_bake.c, "The export render"): asked by
+     * export_render, rendered by the feeder (a copy of each clip, a file
+     * each), each clip checked by the SPI thread against its live one. ex_turn
+     * says whose the job is: 0 the SPI thread's, 1 the feeder's (posted), 2
+     * back from the feeder; ex_redo / ex_hdr / ex_nomem pass with it. */
+    uint8_t  ex_turn;
+    int8_t   ex_ans;                        /* export_ready: 0 working, 1 done, -1 no room, -2 busy */
+    uint8_t  ex_cond, ex_tmask, ex_tries, ex_pend, ex_nomem, ex_cur;
+    uint8_t  ex_job_cond;
+    uint16_t ex_cmask;
+    uint32_t ex_seq;                        /* the render the UI waits for */
+    uint32_t ex_job_seq;                    /* ...and the one posted */
+    uint16_t ex_redo[NUM_TRACKS];           /* posted: to render; back: to check */
+    struct { uint32_t span; int32_t n; uint64_t hash; } ex_hdr[NUM_TRACKS][NUM_CLIPS];
     drum_row_snap_t drum_row_undo_lanes[2];
     drum_row_snap_t drum_row_redo_lanes[2];
 
@@ -3992,9 +4006,11 @@ static void clip_grow_apply(seq8_instance_t *inst) {
 
 static void bk_service(seq8_instance_t *inst);       /* seq8_bake.c: the feeder bakes a grown clip */
 static void bk_shutdown(seq8_instance_t *inst);      /* ...and its results freed (the feeder stopped) */
+static void ex_service(seq8_instance_t *inst);       /* seq8_bake.c: ...and renders the export's clips */
 static void lane_pool_refill(seq8_instance_t *inst) {
     cb_service(inst);
     bk_service(inst);
+    ex_service(inst);
     at_pool_refill(inst);
     hid_pool_refill(inst);
     snap_pool_refill(inst);
@@ -12941,6 +12957,10 @@ static int get_param(void *instance, const char *key, char *out, int out_len) {
         return snprintf(out, out_len, "%u %d", (unsigned)inst->bake_seq, (int)inst->bake_au_kept);
     /* "<seq> <state>": the last bake sent — 1 done, 0 working, -1 refused
      * (memory), -2 busy (its clip kept changing) */
+    /* "<seq> <state>": the last export render asked (export_render) — 0
+     * working, 1 done, -1 no room, -2 busy (its clips kept changing) */
+    if (!strcmp(key, "export_ready"))
+        return snprintf(out, out_len, "%u %d", (unsigned)inst->ex_seq, (int)inst->ex_ans);
     if (!strcmp(key, "bake_ready")) {
         const int st = __atomic_load_n(&inst->bk_state, __ATOMIC_ACQUIRE);
         return snprintf(out, out_len, "%u %d", (unsigned)inst->bk_seq,
@@ -13208,7 +13228,7 @@ static int get_param(void *instance, const char *key, char *out, int out_len) {
      * was automated and not what it did. This is the read that fixes that.
      *
      * ⚠ It writes a FILE rather than answering into `out`, for the same reason
-     * the note render does (EXPORT_RENDER_PATH): the get_param buffer is 16 KB
+     * the note render does (EXPORT_RENDER_DIR): the get_param buffer is 16 KB
      * and the worst case here is 160 entries x 512 points, on the order of a
      * megabyte. `out` gets only the lane count, so a caller can tell "no
      * automation" from "the file is stale".
@@ -14103,147 +14123,15 @@ static int get_param(void *instance, const char *key, char *out, int out_len) {
                 }
                 return pos;
             }
-            if (!strcmp(p, "_export")) {
-                /* Non-destructive melodic bake for Ableton export. Writes the
-                 * notes ("<tick>:<pitch>:<vel>:<gate>;...") to EXPORT_RENDER_PATH
-                 * and returns the header "<total_ticks> <note_count> <brace_ticks>"
-                 * (always tiny — no 16KB get_param cap). Auto-detect from pfx:
-                 *   randomness → bake 8 distinct cycles (clip = 8 cycles long)
-                 *   delay/repeat → wrap EVERY cycle (echoes fold to steady-state)
-                 * The loop brace = the whole exported clip (for a normal 1-cycle
-                 * clip that equals the original length). Empty/drum → "0 0 0", no
-                 * file. n=-1 on write fail. */
-                int t_idx = (int)(tr - inst->tracks);
-                clip_pfx_params_t *cp = &cl->pfx_params;
-                int hasDelay  = (cp->delay_level > 0);
-                /* Randomness that varies per bake pass → capture 8 distinct cycles:
-                 * NOTE FX Pitch Random, a Rnd/RnO arp style, or (when delay is on)
-                 * the DELAY bank's feedback Pitch Random, which randomizes echo pitches. */
-                int hasRandom = (cp->note_random > 0)
-                             || (cp->seq_arp_style == 8) || (cp->seq_arp_style == 9)
-                             || (cp->fb_note_random > 0 && hasDelay);
-                int loops     = hasRandom ? 8 : 1;        /* randomness → 8 distinct cycles */
-                int wrap_from = hasDelay  ? 0 : loops;    /* delay → wrap every cycle; else none */
-
-                /* written straight to the file: a grown clip exports whole */
-                uint32_t span = 0, cyc = 0;
-                int n = -1;                       /* JS treats <0 as no-clip */
-                FILE *ef = fopen(EXPORT_RENDER_PATH, "w");
-                if (ef) {
-                    n = render_melodic_clip(inst, t_idx, cidx, loops, wrap_from,
-                                            NULL, 0, &span, &cyc, 0, ef);
-                    if (fclose(ef) != 0) n = -1;
-                }
-                (void)cyc;
-                return snprintf(out, out_len, "%u %d %u", (unsigned)span, n, (unsigned)span);
-            }
-            if (!strcmp(p, "_export_cond")) {
-                /* Apply-Conductor export variant: identical to _export but folds
-                 * the Conductor's transposition (non-destructively) against the
-                 * Conductor's clip at the SAME scene index. render_melodic_clip
-                 * gates the fold internally (no conductor / empty conductor clip /
-                 * responder-off / conductor-track-itself → renders written pitch),
-                 * so JS may call this for any responder clip safely. Same file +
-                 * header format as _export. The conductor's LCM auto-extend may
-                 * grow span (effectiveLoops) — captured in the returned header. */
-                int t_idx = (int)(tr - inst->tracks);
-                clip_pfx_params_t *cp = &cl->pfx_params;
-                int hasDelay  = (cp->delay_level > 0);
-                int hasRandom = (cp->note_random > 0)
-                             || (cp->seq_arp_style == 8) || (cp->seq_arp_style == 9)
-                             || (cp->fb_note_random > 0 && hasDelay);
-                int loops     = hasRandom ? 8 : 1;
-                int wrap_from = hasDelay  ? 0 : loops;
-
-                uint32_t span = 0, cyc = 0;
-                int n = -1;
-                FILE *ef = fopen(EXPORT_RENDER_PATH, "w");
-                if (ef) {
-                    n = render_melodic_clip(inst, t_idx, cidx, loops, wrap_from,
-                                            NULL, 0, &span, &cyc, 1, ef);
-                    if (fclose(ef) != 0) n = -1;
-                }
-                (void)cyc;
-                return snprintf(out, out_len, "%u %d %u", (unsigned)span, n, (unsigned)span);
-            }
-            if (!strcmp(p, "_export_drum")) {
-                /* Drum-clip export: render every active lane one cycle, flatten
-                 * the polymeter onto a single clip of length LCM(lane loop-spans
-                 * in TICKS), tiling each lane to fill it. Merged notes (each at
-                 * its lane's midi_note) go to EXPORT_RENDER_PATH; header returns
-                 * "<span_ticks> <note_count>". Same file/format as _export so JS
-                 * reads it identically. Empty → "0 0". n=-1 on write failure.
-                 * Cap: pool DRUM_BAKE_POOL; span clamped to EXPORT_DRUM_MAX_TICKS
-                 * (snapped to a clean multiple of the longest lane). */
-                if (!tr->drum_clips[cidx])
-                    return snprintf(out, out_len, "0 0");
-                int t_idx = (int)(tr - inst->tracks);
-                static bake_note_t drm_tmp[BAKE_BUF];
-                static bake_note_t drm_pool[DRUM_BAKE_POOL];
-                uint64_t span64 = 0; uint32_t max_lt = 0;
-                int lane, any = 0;
-                for (lane = 0; lane < DRUM_LANES; lane++) {
-                    const clip_t *lc = &dl_r(tr->drum_clips[cidx], lane)->clip;
-                    if (lc->note_count == 0) continue;
-                    uint16_t ltps = lc->ticks_per_step ? lc->ticks_per_step : (uint16_t)TICKS_PER_STEP;
-                    uint32_t lt = (uint32_t)lc->length * ltps;
-                    if (lt == 0) continue;
-                    any = 1;
-                    if (lt > max_lt) max_lt = lt;
-                    if (span64 == 0) span64 = lt;
-                    else {
-                        uint32_t g = u32_gcd((uint32_t)span64, lt);
-                        span64 = (span64 / g) * (uint64_t)lt;
-                        if (span64 > EXPORT_DRUM_MAX_TICKS) span64 = EXPORT_DRUM_MAX_TICKS;
-                    }
-                }
-                if (!any) return snprintf(out, out_len, "0 0 0");
-                uint32_t span = (uint32_t)span64;
-                if (span > EXPORT_DRUM_MAX_TICKS && max_lt > 0)
-                    span = (EXPORT_DRUM_MAX_TICKS / max_lt) * max_lt;
-                if (span < max_lt) span = max_lt;   /* at least one full longest cycle */
-
-                int pcount = 0;
-                for (lane = 0; lane < DRUM_LANES && pcount < DRUM_BAKE_POOL; lane++) {
-                    const clip_t *_lc = &dl_r(tr->drum_clips[cidx], lane)->clip;
-                    if (_lc->note_count == 0) continue;
-                    uint16_t _ltps = _lc->ticks_per_step ? _lc->ticks_per_step : (uint16_t)TICKS_PER_STEP;
-                    uint32_t _lct  = (uint32_t)_lc->length * _ltps;
-                    if (_lct == 0) continue;
-                    /* Fill the export span with this lane: request enough cycles so
-                     * v=34 Iter trig conditions resolve across cycles (single-cycle
-                     * render would silence iter-gated steps). Matches bake_drum_clip's
-                     * lane_loops rule and the live-render per-lane wrap behavior. */
-                    int lane_loops = (int)(span / _lct);
-                    if (lane_loops < 1) lane_loops = 1;
-                    uint32_t lt = 0;
-                    int cnt = render_drum_lane_nd(inst, t_idx, cidx, lane, lane_loops,
-                                                  drm_tmp, BAKE_BUF, &lt);
-                    int i;
-                    for (i = 0; i < cnt && pcount < DRUM_BAKE_POOL; i++) {
-                        if (drm_tmp[i].tick >= span) continue;
-                        drm_pool[pcount].tick  = drm_tmp[i].tick;
-                        drm_pool[pcount].gate  = drm_tmp[i].gate;
-                        drm_pool[pcount].pitch = drm_tmp[i].pitch;
-                        drm_pool[pcount].vel   = drm_tmp[i].vel;
-                        pcount++;
-                    }
-                }
-                if (pcount > 0) {
-                    FILE *ef = fopen(EXPORT_RENDER_PATH, "w");
-                    if (ef) {
-                        int k;
-                        for (k = 0; k < pcount; k++)
-                            fprintf(ef, "%u:%d:%d:%u;",
-                                    (unsigned)drm_pool[k].tick, (int)drm_pool[k].pitch,
-                                    (int)drm_pool[k].vel, (unsigned)drm_pool[k].gate);
-                        fclose(ef);
-                    } else {
-                        pcount = -1;
-                    }
-                }
-                /* Drums: one realign cycle = the whole LCM clip → brace = full span. */
-                return snprintf(out, out_len, "%u %d %u", (unsigned)span, pcount, (unsigned)span);
+            if (!strcmp(p, "_export_hdr")) {
+                /* the export's render of this clip (export_render, done by
+                 * the feeder; seq8_bake.c "The export render"): "<span>
+                 * <notes> <span>" — the notes in EXPORT_RENDER_DIR/t<T>c<C>.txt;
+                 * 0 notes: empty or not asked; -1: not written. The loop
+                 * brace is the whole render (8 cycles for a random clip). */
+                const int ti = (int)(tr - inst->tracks);
+                return snprintf(out, out_len, "%u %d %u", (unsigned)inst->ex_hdr[ti][cidx].span,
+                                (int)inst->ex_hdr[ti][cidx].n, (unsigned)inst->ex_hdr[ti][cidx].span);
             }
             if (!strcmp(p, "_at_has")) {
                 /* 1 if this clip has any recorded pad-pressure aftertouch, else 0. */
@@ -15010,6 +14898,7 @@ static void render_block_audio(void *instance, int16_t *out_lr, int frames) {
     if (instance) conv_step((seq8_instance_t *)instance);   /* conversions waiting for memory */
     if (instance) cp_step((seq8_instance_t *)instance);     /* ...and Session copies */
     if (instance) bk_step((seq8_instance_t *)instance);     /* ...and a grown clip's bake */
+    if (instance) ex_step((seq8_instance_t *)instance);     /* ...and the export's render */
     render_block(instance, out_lr, frames);
     if (instance) au_render((seq8_instance_t *)instance, frames);
     /* the input heard straight (Monitor On, no take: seq8_audio_rec.c) */

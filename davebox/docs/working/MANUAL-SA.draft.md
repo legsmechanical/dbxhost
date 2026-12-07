@@ -3220,6 +3220,8 @@ The clip is saved as it plays. NOTE FX, HARMONY, SEQ ARP and DELAY are baked in,
 
 A MIDI effect module set to Post is left out. To keep it, [bake](#152-bake) the clip first.
 
+If the screen says EXPORT FAILED, the reason is underneath: NOT ENOUGH MEMORY (the clip is too big for the song's memory) or CLIP CHANGING (something kept editing the clip while it was written). Try again.
+
 The file goes to the `daveboxSA/MIDI` folder, named after the project, track and clip (for example `mngk 3B.mid`); a repeat export adds ` 2` rather than overwriting. Download it from the Files page of the [web manager](#303-davebox-and-official-schwung), or bring it back with [Importing MIDI](#11-importing-midi).
 
 ---

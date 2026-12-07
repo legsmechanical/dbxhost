@@ -21,11 +21,11 @@
  */
 import * as std from 'std';
 import * as os from 'os';
-import { S, conductorTrackIdx } from './ui_state.mjs';
+import { S } from './ui_state.mjs';
 import { showActionPopup } from './ui_persistence.mjs';
 import { effectiveClip } from './ui_leds.mjs';
 import { SCENE_LETTERS, clipLetter, PAD_MODE_DRUM } from './ui_constants.mjs';
-import { renderClipNotes, sanitizeName, showStopTransportNotice, EXPORT_STAGING } from './ui_export.mjs';
+import { renderClipNotes, askRender, renderState, renderFailText, sanitizeName, showStopTransportNotice, EXPORT_RENDER_DIR } from './ui_export.mjs';
 import { smfWrite, smfLegalize } from './ui_midifile.mjs';
 import { DAVEBOX_HOST_DIR } from './ui_engine.mjs';
 
@@ -70,18 +70,27 @@ function writeBytes(path, bytes) {
     return ok;
 }
 
-/* The tick: the first pass lets EXPORTING reach the screen, the second works. */
+/* The tick: the first pass lets EXPORTING reach the screen, the second asks
+ * the engine for the clip's render (off its audio thread, with the
+ * Conductor's fold where the clip responds to one), the next ones wait for it
+ * and then write the file. */
 export function pollPendingMidiExport() {
     const job = S.pendingMidiExport;
     if (!job) return;
     if (!job.run) { job.run = true; return; }
-    S.pendingMidiExport = null;
-    if (S.playing) { showStopTransportNotice(); return; }   /* started since the click */
     const { t, c } = job;
+    if (!job.wait) {
+        if (S.playing) { S.pendingMidiExport = null; showStopTransportNotice(); return; }   /* started since the click */
+        job.wait = askRender(1 << t, 1 << c, 1);
+        return;
+    }
+    const st = renderState(job.wait);
+    if (st === 0) return;
+    S.pendingMidiExport = null;
+    if (st !== 1) { showActionPopup('EXPORT FAILED', renderFailText(st)); return; }
     const drum = S.trackPadMode[t] === PAD_MODE_DRUM;
-    host_ensure_dir(EXPORT_STAGING);                          /* the DSP writes its render here */
-    const r = renderClipNotes(t, c, drum, !drum && t !== conductorTrackIdx());
-    try { os.remove(EXPORT_STAGING + '/render.txt'); } catch (e) { /* gone already */ }
+    const r = renderClipNotes(t, c);
+    try { os.remove(EXPORT_RENDER_DIR + '/t' + t + 'c' + c + '.txt'); } catch (e) { /* gone already */ }
     if (!r || r.count < 0) { showActionPopup('EXPORT FAILED'); return; }
     const notes = smfLegalize(r.notes, r.span);
     if (!notes.length) { showActionPopup('CLIP EMPTY'); return; }

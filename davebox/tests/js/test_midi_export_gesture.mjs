@@ -23,17 +23,26 @@ const J = JSON.stringify;
 globalThis.shadow_get_param = (slot, k) => (typeof k === 'string' && k.indexOf('synth:module') >= 0) ? 'nusaw' : '';
 globalThis.shadow_set_param = () => 1;
 globalThis.shadow_send_midi_to_dsp = () => {};
-globalThis.host_module_set_param = () => {};
+/* The engine's render (export_render "<seq> <cond> <tmask> <cmask>"): each
+ * clip asked recorded as "tT_cC"; export_ready answers READY for it. */
+let SEQ = 0, READY = 1;
+globalThis.host_module_set_param = (k, v) => {
+    if (k !== 'export_render') return;
+    const [sq, , tm, cm] = String(v).split(' ').map(Number);
+    SEQ = sq;
+    for (let t = 0; t < 8; t++) for (let c = 0; c < 16; c++)
+        if ((tm >> t) & 1 && (cm >> c) & 1) ASKED.push('t' + t + '_c' + c);
+};
 globalThis.host_ui_publish = () => false;   /* the Screen view: nobody watching */
 globalThis.host_module_set_params = () => true;
 /* The engine: the render headers a test sets, and the note file it "wrote". */
 let HDR = {}, RENDER = '', ASKED = [];
 globalThis.host_module_get_param = (k) => {
-    if (/_export(_cond|_drum)?$/.test(k)) ASKED.push(k);
     if (k === 'bpm') return '97';
+    if (k === 'export_ready') return SEQ + ' ' + READY;
     return HDR[k] !== undefined ? HDR[k] : '';
 };
-globalThis.host_read_file = (p) => (/davebox-exports\/staging\/render\.txt$/.test(p) ? RENDER : '');
+globalThis.host_read_file = (p) => (/davebox-exports\/render\/t\d+c\d+\.txt$/.test(p) ? RENDER : '');
 const DIRS = [];
 globalThis.host_ensure_dir = (p) => { DIRS.push(p); return true; };
 for (const fn of ['host_system_cmd', 'host_file_exists', 'host_write_file',
@@ -88,7 +97,7 @@ function exportRow(t) {
     assert(consumed, 'the click was not consumed by the menu (it would reach the global handler)');
     drain();
 }
-function clear() { for (const k of Object.keys(W)) delete W[k]; ASKED = []; HDR = {}; RENDER = ''; GS.actionPopupLines = []; }
+function clear() { for (const k of Object.keys(W)) delete W[k]; ASKED = []; HDR = {}; RENDER = ''; READY = 1; GS.actionPopupLines = []; }
 
 step('setup: Schwung tracks, stopped, a project named mngk', () => {
     globalThis.init();
@@ -106,10 +115,10 @@ step('the export folder is the MIDI folder inside dAVEBOx SA\'s own folder', () 
 step('⭐ the row: click → one render of the clip on screen → a .mid in daveboxSA/MIDI, read back note for note', () => {
     clear();
     GS.trackActiveClip[2] = 1;
-    HDR['t2_c1_export_cond'] = '768 3 768';
+    HDR['t2_c1_export_hdr'] = '768 3 768';
     RENDER = '0:60:100:48;96:64:90:24;96:67:80:24;';
     exportRow(2);
-    assert(J(ASKED) === J(['t2_c1_export_cond']), 'rendered ' + J(ASKED));
+    assert(J(ASKED) === J(['t2_c1']), 'rendered ' + J(ASKED));
     assert(J(files()) === J([MIDI_EXPORT_DIR + '/mngk 3B.mid']), 'files ' + J(Object.keys(W)));
     assert(DIRS.includes(MIDI_EXPORT_DIR), 'the folder was not made');
     const r = smfParse(W[MIDI_EXPORT_DIR + '/mngk 3B.mid']);
@@ -124,7 +133,7 @@ step('⭐ the row: click → one render of the clip on screen → a .mid in dave
 step('a second export never overwrites: " 2"', () => {
     const first = W[MIDI_EXPORT_DIR + '/mngk 3B.mid'];
     ASKED = [];
-    HDR['t2_c1_export_cond'] = '384 1 384'; RENDER = '0:72:100:24;';
+    HDR['t2_c1_export_hdr'] = '384 1 384'; RENDER = '0:72:100:24;';
     exportRow(2);
     assert(W[MIDI_EXPORT_DIR + '/mngk 3B.mid'] === first, 'the first file changed');
     assert(W[MIDI_EXPORT_DIR + '/mngk 3B 2.mid'], 'files ' + J(files()));
@@ -134,7 +143,7 @@ step('a second export never overwrites: " 2"', () => {
 step('the render is made fit for a file: a held repeat is split, nothing runs past the clip end', () => {
     clear();
     GS.trackActiveClip[2] = 0;
-    HDR['t2_c0_export_cond'] = '384 3 384';
+    HDR['t2_c0_export_hdr'] = '384 3 384';
     RENDER = '0:60:100:200;96:60:90:24;300:62:80:200;';
     exportRow(2);
     const n = smfParse(W[MIDI_EXPORT_DIR + '/mngk 3A.mid']).parts[0].notes;
@@ -144,10 +153,10 @@ step('the render is made fit for a file: a held repeat is split, nothing runs pa
 step('a drum clip: the drum render, on channel 10', () => {
     clear();
     GS.trackPadMode[5] = C.PAD_MODE_DRUM; GS.trackActiveClip[5] = 0; GS.trackQueuedClip[5] = -1;
-    HDR['t5_c0_export_drum'] = '384 2 384';
+    HDR['t5_c0_export_hdr'] = '384 2 384';
     RENDER = '0:36:100:12;96:38:100:12;';
     exportRow(5);
-    assert(J(ASKED) === J(['t5_c0_export_drum']), 'rendered ' + J(ASKED));
+    assert(J(ASKED) === J(['t5_c0']), 'rendered ' + J(ASKED));
     const p = smfParse(W[MIDI_EXPORT_DIR + '/mngk 6A.mid']).parts[0];
     assert(p.drum && J(p.channels) === J([9]) && p.notes.length === 2, J(p));
     GS.trackPadMode[5] = 0;
@@ -155,21 +164,45 @@ step('a drum clip: the drum render, on channel 10', () => {
 
 step('an empty clip says so and writes nothing', () => {
     clear();
-    HDR['t2_c0_export_cond'] = '0 0 0';
+    HDR['t2_c0_export_hdr'] = '0 0 0';
     exportRow(2);
     assert(popup() === 'CLIP EMPTY' && !files().length, popup() + ' ' + J(files()));
 });
 
 step('a render that fails says EXPORT FAILED and writes nothing', () => {
     clear();
-    HDR['t2_c0_export_cond'] = '384 -1 384';
+    HDR['t2_c0_export_hdr'] = '384 -1 384';
     exportRow(2);
     assert(popup() === 'EXPORT FAILED' && !files().length, popup());
 });
 
+step('⭐ the file waits for the engine\'s render: nothing written while it works, then written', () => {
+    clear();
+    HDR['t2_c0_export_hdr'] = '384 1 384'; RENDER = '0:60:100:24;';
+    READY = 0;
+    exportRow(2);
+    drain(); drain();
+    assert(J(ASKED) === J(['t2_c0']) && !files().length && GS.pendingMidiExport, 'written before the render was done: ' + J(files()));
+    READY = 1;
+    drain();
+    assert(J(files()) === J([MIDI_EXPORT_DIR + '/mngk 3A.mid']) && !GS.pendingMidiExport, 'not written once done: ' + J(files()));
+});
+
+step('a render the engine refuses says why and writes nothing', () => {
+    clear();
+    HDR['t2_c0_export_hdr'] = '384 1 384'; RENDER = '0:60:100:24;';
+    READY = -1;
+    exportRow(2);
+    assert(popup() === 'EXPORT FAILED / NOT ENOUGH MEMORY' && !files().length, popup());
+    clear();
+    READY = -2;
+    exportRow(2);
+    assert(popup() === 'EXPORT FAILED / CLIP CHANGING' && !files().length, popup());
+});
+
 step('a write that cannot open says EXPORT FAILED and leaves no temp file', () => {
     clear();
-    HDR['t2_c0_export_cond'] = '384 1 384'; RENDER = '0:60:100:24;';
+    HDR['t2_c0_export_hdr'] = '384 1 384'; RENDER = '0:60:100:24;';
     globalThis.__stubStdOpenFail = () => true;
     exportRow(2);
     globalThis.__stubStdOpenFail = null;
@@ -178,7 +211,7 @@ step('a write that cannot open says EXPORT FAILED and leaves no temp file', () =
 
 step('a write whose rename fails says EXPORT FAILED and removes the temp file it wrote', () => {
     clear();
-    HDR['t2_c0_export_cond'] = '384 1 384'; RENDER = '0:60:100:24;';
+    HDR['t2_c0_export_hdr'] = '384 1 384'; RENDER = '0:60:100:24;';
     globalThis.__stubOsRenameFail = true;
     exportRow(2);
     globalThis.__stubOsRenameFail = false;
@@ -187,7 +220,7 @@ step('a write whose rename fails says EXPORT FAILED and removes the temp file it
 
 step('refused while the transport plays — nothing rendered, nothing written', () => {
     clear();
-    HDR['t2_c0_export_cond'] = '384 1 384'; RENDER = '0:60:100:24;';
+    HDR['t2_c0_export_hdr'] = '384 1 384'; RENDER = '0:60:100:24;';
     GS.playing = true;
     assert(gotoRow(2, 'midi_export'), 'row');
     click();
@@ -200,7 +233,7 @@ step('refused while the transport plays — nothing rendered, nothing written', 
 
 step('transport started between the click and the tick: refused too', () => {
     clear();
-    HDR['t2_c0_export_cond'] = '384 1 384'; RENDER = '0:60:100:24;';
+    HDR['t2_c0_export_hdr'] = '384 1 384'; RENDER = '0:60:100:24;';
     assert(gotoRow(2, 'midi_export'), 'row');
     click();
     GS.playing = true;
@@ -211,7 +244,7 @@ step('transport started between the click and the tick: refused too', () => {
 
 step('the click never puts the row into edit mode', () => {
     clear();
-    HDR['t2_c0_export_cond'] = '0 0 0';
+    HDR['t2_c0_export_hdr'] = '0 0 0';
     exportRow(2);
     assert(!snd.soundCfgEditForTest().editing, 'the row took the jog');
 });
