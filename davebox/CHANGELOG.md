@@ -94,6 +94,9 @@ the section into a versioned heading at release time.
   clips?" as the Move does, and a Move instrument another track already plays is refused.
 
 ### Fixed
+- **A drum hit through a Post MIDI FX module keeps the length it struck with**: turning a lane's
+  Gate, or changing the tempo, while a hit sounded moved where it ended in the module. It now ends
+  where its Gate put it when it struck, as a hit without the module does.
 - **A clip longer than 16 bars, or with densely recorded automation, copies, cuts and clears whole**:
   a clip a Drum/Melodic conversion made longer than 16 bars (or a drum lane grown so), and a clip
   whose automation lane holds more than 512 points, copy, cut, paste and clear like any other,

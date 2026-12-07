@@ -405,6 +405,7 @@ static void drum_pfx_note_on(seq8_instance_t *inst, seq8_track_t *tr,
         const int l = (int)(px - tr->drum_lane_pfx);
         if (l >= 0 && l < DRUM_LANES) {
             post_raw_on(inst, tr, pitch, vel);
+            if (pitch < 128) tr->post.gate[pitch] = drum_pfx_gate_smp(inst, px);   /* the strike's Gate and tempo, as the lane's own record keeps them */
             tr->post.lane_pitch[l] = (uint8_t)(pitch + 1);
         }
         return;
