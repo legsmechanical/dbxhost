@@ -158,6 +158,32 @@ step('a row clear asks ahead the same way', () => {
     assert(sentKey('row_clear').length === 1 && S.clipSteps[T][0][3] === 0, 'not cleared once its room was in: ' + sent.join(' | '));
 });
 
+step('every other copy, cut and clear asks ahead too, and runs once its room is in', () => {
+    const D = 0;                 /* track 1: a drum track */
+    S.trackActiveClip[D] = 0;
+    const cases = [
+        ['cutClip',      () => editops.cutClip(T, 0, T, 2),       '1_1_1_0_1_2', 'clip_cut'],
+        ['copyRow',      () => editops.copyRow(0, 2),             '2_0_0_2',     'row_copy'],
+        ['cutRow',       () => editops.cutRow(0, 2),              '2_1_0_2',     'row_cut'],
+        ['copyDrumClip', () => editops.copyDrumClip(D, 0, D, 2),  '3_0_0_0_0_2', 'drum_clip_copy'],
+        ['cutDrumClip',  () => editops.cutDrumClip(D, 0, D, 2),   '3_1_0_0_0_2', 'drum_clip_cut'],
+        ['copyDrumLane', () => editops.copyDrumLane(D, 5, 7),     '5_0_0_0_5_7', 't0_l5_copy_to'],
+        ['cutDrumLane',  () => editops.cutDrumLane(D, 5, 7),      '5_1_0_0_5_7', 't0_l5_cut_to'],
+    ];
+    for (const [name, fn, req, key] of cases) {
+        reset();
+        NEED.add(req);
+        fn();
+        assert(sentKey('copy_prep').length === 1 && sentKey('copy_prep')[0].endsWith(' ' + req.split('_').join(' ')),
+               name + ' did not ask ahead: ' + sent.join(' | '));
+        ticks(3);
+        assert(!sentKey(key).length, name + ' was sent before its room was in');
+        READY = 1;
+        ticks(4);
+        assert(sentKey(key).length === 1, name + ' was not sent once its room was in: ' + sent.join(' | '));
+    }
+});
+
 step('⭐ and nothing was swallowed into the JS error log', () => {
     assert(swallowed === null, 'a handler threw: ' + swallowed);
 });
