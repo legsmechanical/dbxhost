@@ -9,8 +9,8 @@
  *     through that lane's own effects, so it is sent), then strikes
  *   - a ratchet sub-hit cuts the other lane's note likewise
  *   - every note-on has its note-off, and the note never sounds twice
- *   - a written-in copy's note (Combine / Flatten) ends only its own lane's:
- *     the copy already holds where each one ended */
+ *   - a written-in copy's note (Combine / Flatten), and its ratchet sub-hit,
+ *     end only their own lane's: the copy already holds where each one ended */
 #include "harness.h"
 
 typedef struct { int block, on; } ev_t;
@@ -38,6 +38,17 @@ static int most_sounding(int *left) {
     return m;
 }
 static int count_on(void) { int n = 0; for (int i = 0; i < g_n; i++) n += g_ev[i].on; return n; }
+/* the note fell silent between its first note-on and its last (a cut) */
+static int fell_silent(void) {
+    int last = -1, s = 0, on = 0;
+    for (int i = 0; i < g_n; i++) if (g_ev[i].on) last = i;
+    for (int i = 0; i < last; i++) {
+        s += g_ev[i].on ? 1 : -1;
+        on |= g_ev[i].on;
+        if (on && s == 0) return 1;
+    }
+    return 0;
+}
 
 /* track 2 a drum track, lanes 5 and 6 on one note: lane 5's note `n5`, lane
  * 6's `n6` ("tick vel gate"), lane `rl`'s first step ratchet `r`; `written`:
@@ -60,7 +71,7 @@ static void run(const char *n5, const char *n6, int rl, int r, int written, int 
         clip_t *rc = &tr->drum_clips[0]->lane_p[rl]->clip;
         rc->step_ratchet[note_step(rc->notes[0].tick, rc->cap, rc->ticks_per_step)] = (uint8_t)r;
     }
-    if (written) bc->notes[0].pad[1] = (uint8_t)(FL_PAD_KEY | 6);
+    if (written) bc->notes[0].pad[1] = (uint8_t)(FL_PAD_KEY | 6);   /* (lane 6's own note-on: its key) */
     if (fine) { a->pfx_params.gate_time = b->pfx_params.gate_time = 10; b->pfx_params.quantize = 0; }
     clip_build_steps_from_notes(bc);
     *note_out = a->midi_note;
@@ -103,6 +114,15 @@ int main(void) {
     snprintf(m, sizeof m, "a written-in copy's note cut another lane's (sounding at once: %d)", most);
     HX_ASSERT(most == 2, m);
     HX_ASSERT(left == 0, "a written-in copy's note: a note left without its note-off");
+
+    /* ---- a written-in copy's ratchet sub-hit ends only its own lane's ---- */
+    /* lane 5 long from tick 0; lane 6 a written-in copy's note at step 1, ratcheted (its sub-hit at
+     * tick 36, its first hit ended by then): the sub-hit must leave lane 5's note sounding */
+    run("0 100 960", "24 90 12", 6, 2, 1, 1, &note);
+    most = most_sounding(&left);
+    snprintf(m, sizeof m, "a written-in copy's ratchet sub-hit cut another lane's note (ons %d)", count_on());
+    HX_ASSERT(count_on() >= 3 && !fell_silent(), m);
+    HX_ASSERT(left == 0, "a written-in copy's sub-hit: a note left without its note-off");
 
     printf("PASS: drum same note cut (two lanes on one note cut each other live, by a hit and by a ratchet "
            "sub-hit, every note ended; a written-in copy's note ends only its own lane's)\n");
