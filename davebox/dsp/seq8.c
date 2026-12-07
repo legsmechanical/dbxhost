@@ -2575,6 +2575,7 @@ typedef struct {
     uint8_t drum_row_undo_clips[2];
     uint8_t drum_row_redo_clips[2];
     uint8_t undo_locked; /* set during scene bake to block individual undo_begin calls */
+    uint32_t undo_opens; /* moves each time a clip undo step opens (song_undo_opened) */
     uint8_t bake_au_kept; /* the last scene bake's Audio tracks left following the Conductor (bit t) */
     uint32_t bake_seq;    /* scene bakes done: the UI waits for its own before reading bake_au_kept */
     /* A bake that touches a grown clip: a job (seq8_bake.c, "The bake job").
@@ -2585,6 +2586,7 @@ typedef struct {
     uint8_t  bk_kind, bk_t, bk_c, bk_lane, bk_loops, bk_wrap, bk_tries, bk_asked, bk_undone;
     uint32_t bk_seq;                        /* the bake the UI waits for (bake_ready) */
     uint32_t bk_cap;                        /* steps the clip grows to for the result */
+    uint32_t bk_uopen;                      /* undo_opens when a Slicer's REMIX took its step */
     void    *bk_res;                        /* feeder -> SPI: a result (bk_res_t) */
     void    *bk_free;                       /* SPI -> feeder: a result to free */
     drum_row_snap_t drum_row_undo_lanes[2];

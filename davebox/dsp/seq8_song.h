@@ -588,6 +588,9 @@ static inline uint64_t song_rg_rows(const song_t *s, int t) {
 static inline uint32_t song_fnv1a(uint32_t h, uint32_t v) { return (h ^ v) * 16777619u; }
 
 /* The hidden rows any track's regions use, one bit per row. */
+static inline int song_holds_undo(const song_t *s) {
+    return s->ud_owner == SONG_UD_OWNER_SONG;
+}
 static inline uint64_t song_hid_mask(const song_t *s) {
     uint64_t m = 0;
     /* read once and bounded: the save worker calls this against a live song */

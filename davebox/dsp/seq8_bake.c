@@ -1984,6 +1984,11 @@ static uint64_t bk_clip_hash(uint64_t h, const seq8_instance_t *inst, const clip
     h = bk_mix(h, hd, sizeof hd);
     h = bk_mix(h, &cl->pfx_params, sizeof cl->pfx_params);
     h = bk_mix(h, &inst->scale_aware, sizeof inst->scale_aware);
+    {   /* the key and scale the effects read (eff_pad_key / eff_pad_scale) */
+        const int ks[2] = { inst->xpose_preview_active ? (int)inst->xpose_preview_key : (int)inst->pad_key,
+                            inst->xpose_preview_active ? (int)inst->xpose_preview_scale : (int)inst->pad_scale };
+        h = bk_mix(h, ks, sizeof ks);
+    }
     h = bk_mix(h, cl->notes, (size_t)nc * sizeof(note_t));
     for (int i = 0; i < 7; i++) h = bk_mix(h, arr[i], win);
     return h;
@@ -2123,7 +2128,9 @@ static int bk_wanted(const seq8_instance_t *inst, int kind, int t, int c, int la
 }
 static uint32_t bk_round(uint32_t n) { return (n + SEQ_STEPS - 1) / SEQ_STEPS * SEQ_STEPS; }
 /* SPI thread: the bake key, for a bake that is a job. */
+static void bk_fail(seq8_instance_t *inst, int state);
 static void bk_start(seq8_instance_t *inst, int kind, int t, int c, int lane, int loops, int wrap, uint32_t seq) {
+    if (inst->bk_state == BK_ROOM || inst->bk_state == BK_COMPUTE) bk_fail(inst, BK_REFUSED);   /* (one at a time) */
     uint32_t need = CLIP_CAP_MAX;                  /* a drum clip: its lanes grow once baked */
     if (kind == BK_MEL || kind == BK_LANE) {
         const clip_t *cl = kind == BK_MEL ? &inst->tracks[t].clips[c] : &dl_r(inst->tracks[t].drum_clips[c], lane)->clip;
@@ -2144,6 +2151,26 @@ static void bk_answer(seq8_instance_t *inst, uint32_t seq, int state) {
     inst->bk_seq = seq;
     __atomic_store_n(&inst->bk_state, (int8_t)state, __ATOMIC_RELEASE);
 }
+/* SPI thread: the Undo step a Slicer's REMIX took for this job is still the
+ * one Undo restores (no clip step opened since, the song's not taken the
+ * button, not undone). */
+static int bk_own_step(const seq8_instance_t *inst) {
+    return inst->bk_undone && inst->undo_valid && inst->undo_opens == inst->bk_uopen
+        && !song_holds_undo(&inst->song);
+}
+static void set_param(void *instance, const char *key, const char *val);   /* seq8_set_param.c */
+/* SPI thread: a job ends without its result (refused, busy, cancelled, or
+ * another bake asked). A Slicer's REMIX applied for it is taken back, so
+ * nothing changed: its step restored and gone, with no Redo (the step it
+ * replaced is gone too). A REMIX that is no longer the last step is left. */
+static void bk_fail(seq8_instance_t *inst, int state) {
+    if (bk_own_step(inst)) {
+        set_param(inst, "undo_restore", "1");
+        inst->redo_valid = 0;
+    }
+    inst->bk_undone = 0;
+    bk_answer(inst, inst->bk_seq, state);
+}
 
 /* SPI thread: the room for the job's Undo step. 1 in, 0 not yet, -1 refused.
  * A melodic clip: its slot's blocks; a drum clip: the drum image's, one per
@@ -2151,7 +2178,6 @@ static void bk_answer(seq8_instance_t *inst, uint32_t seq, int state) {
 static int bk_undo_room(seq8_instance_t *inst, int t, int c) {
     uint32_t need = 0, ln = 0, lc = 0;
     int res = 1;
-    if (song_hid_mask(&inst->song)) return 1;          /* (the song keeps no Undo meanwhile) */
     pa_long_lanes(inst, t, c, &ln, &lc);
     if (inst->bk_kind == BK_MEL) {
         need = inst->tracks[t].clips[c].cap;
@@ -2199,32 +2225,41 @@ static uint64_t bk_hash_now(const seq8_instance_t *inst) {
  * still coming (0), or done with (the state says how). */
 static int bk_apply(seq8_instance_t *inst, bk_res_t *r) {
     const int t = inst->bk_t, c = inst->bk_c;
-    if (r->fail) { bk_answer(inst, inst->bk_seq, BK_REFUSED); return 1; }
+    if (r->fail) { bk_fail(inst, BK_REFUSED); return 1; }
+    if (inst->bk_kind == BK_MEL && inst->tracks[t].pad_mode == PAD_MODE_SLICER
+        && inst->tracks[t].clips[c].pfx_params.rmx_on) {
+        /* its REMIX taken back meanwhile (Undo): applied again first */
+        inst->bk_undone = 0;
+        if (++inst->bk_tries >= BK_TRIES) bk_fail(inst, BK_BUSY);
+        else __atomic_store_n(&inst->bk_state, (int8_t)BK_ROOM, __ATOMIC_RELEASE);
+        return 1;
+    }
     if (inst->bk_kind == BK_DCLIP) {                     /* the lanes it hits, grown as far */
         int wait = 0;
         for (int l = 0; l < DRUM_LANES; l++) {
             if (!((r->r.lmask >> l) & 1u)) continue;
             const int g = bk_lane_grown(inst, t, c, l, r->r.new_length);
-            if (g < 0) { bk_answer(inst, inst->bk_seq, BK_REFUSED); return 1; }
+            if (g < 0) { bk_fail(inst, BK_REFUSED); return 1; }
             if (!g) wait = 1;
         }
         if (wait) return 0;
     }
     const int u = bk_undo_room(inst, t, c);
     if (u == 0) return 0;
-    if (u < 0) { bk_answer(inst, inst->bk_seq, BK_REFUSED); return 1; }
+    if (u < 0) { bk_fail(inst, BK_REFUSED); return 1; }
     if (bk_hash_now(inst) != r->hash) {
-        if (++inst->bk_tries >= BK_TRIES) bk_answer(inst, inst->bk_seq, BK_BUSY);   /* else baked again */
+        if (++inst->bk_tries >= BK_TRIES) bk_fail(inst, BK_BUSY);   /* else baked again */
         return 1;
     }
     if (inst->bk_kind == BK_MEL) {
-        if (!inst->bk_undone) undo_begin_single(inst, t, c);
+        if (!bk_own_step(inst)) undo_begin_single(inst, t, c);   /* (else the REMIX's step is the bake's) */
         bake_clip_write(inst, t, c, &r->r);
     } else {
         undo_begin_drum_clip(inst, t, c);
         if (inst->bk_kind == BK_LANE) bake_drum_lane_write(inst, t, c, inst->bk_lane, &r->r);
         else bake_drum_clip_write(inst, t, c, &r->r);
     }
+    inst->bk_undone = 0;
     bk_answer(inst, inst->bk_seq, BK_DONE);
     return 1;
 }
@@ -2265,7 +2300,7 @@ static void bk_step(seq8_instance_t *inst) {
     /* REMIX on a Slicer first, as the inline bake: its step taken now */
     if (inst->bk_kind == BK_MEL && tr->pad_mode == PAD_MODE_SLICER && tr->clips[c].pfx_params.rmx_on) {
         undo_begin_single(inst, t, c);
-        inst->bk_undone = 1;
+        inst->bk_undone = 1; inst->bk_uopen = inst->undo_opens;
         if (!rmx_slicer_apply(inst, t, c)) {
             clip_build_steps_from_notes(&tr->clips[c]); inst->state_dirty = 1;
             bk_answer(inst, inst->bk_seq, BK_DONE);

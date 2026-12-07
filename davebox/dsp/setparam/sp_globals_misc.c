@@ -300,7 +300,7 @@ static int sp_globals_misc(sp_ctx_t *cx) {
     }
     if (!strcmp(key, "bake_cancel")) {
         /* the UI stopped waiting: a bake job still working ends (bake_ready) */
-        if (inst->bk_state == BK_ROOM || inst->bk_state == BK_COMPUTE) bk_answer(inst, inst->bk_seq, BK_REFUSED);
+        if (inst->bk_state == BK_ROOM || inst->bk_state == BK_COMPUTE) bk_fail(inst, BK_REFUSED);
         return 1;
     }
     if (!strcmp(key, "bake_scene")) {

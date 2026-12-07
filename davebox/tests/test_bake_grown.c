@@ -130,6 +130,20 @@ int main(void) {
         for (int k = 0; k < 40 && strcmp(v, "77 1"); k++) { hx_render(h, 1); hx_get_param(h, "bake_ready", v, sizeof v); }
         HX_ASSERT(!strcmp(v, "77 1") && e->steps[700] && e->steps[800] && active_notes(e) == 2,
                   "baked again, the edit in the result");
+        hx_set_param(h, "undo_restore", "1");
+        /* the key moved instead: what the effects read changed, the notes not */
+        I->lane_pump_inline = 0;
+        hx_set_param(h, "bake", "3 0 0 1 0 0 78");
+        hx_render(h, 2);
+        lane_pool_refill(I);                                /* baked in the old key */
+        hx_set_param(h, "key", "5");
+        hx_render(h, 2);
+        hx_get_param(h, "bake_ready", v, sizeof v);
+        HX_ASSERT(!strcmp(v, "78 0"), "a result baked in the old key is not written");
+        I->lane_pump_inline = 1;
+        for (int k = 0; k < 40 && strcmp(v, "78 1"); k++) { hx_render(h, 1); hx_get_param(h, "bake_ready", v, sizeof v); }
+        HX_ASSERT(!strcmp(v, "78 1"), "baked again in the new key");
+        hx_set_param(h, "key", "0");
     }
 
     /* ---- a Slicer's REMIX baked over 1,024 steps: its flips on every bar ---- */
@@ -162,6 +176,54 @@ int main(void) {
         back = s->pfx_params.rmx_on && active_notes(s) == CAP && s->length == CAP;
         for (int k = 0; k < CAP; k++) if (s->step_xrev[k]) back = 0;
         HX_ASSERT(back, "...and Undo puts it back whole too");
+
+        /* ended before its result (8 s, or the memory refused): the REMIX
+         * applied for it taken back, and no Undo or Redo left to apply it */
+        char v[32];
+        I->lane_pump_inline = 0;                           /* the feeder held off */
+        hx_set_param(h, "bake", "6 0 0 1 0 0 81");
+        hx_render(h, 3);
+        hx_get_param(h, "bake_ready", v, sizeof v);
+        HX_ASSERT(!strcmp(v, "81 0") && !s->pfx_params.rmx_on, "setup: the REMIX applied, the bake computing");
+        hx_set_param(h, "bake_cancel", "1");
+        hx_get_param(h, "bake_ready", v, sizeof v);
+        back = s->pfx_params.rmx_on && active_notes(s) == CAP && s->length == CAP;
+        for (int k = 0; k < CAP; k++) if (s->step_xrev[k]) back = 0;
+        HX_ASSERT(!strcmp(v, "81 -1") && back, "ended: the REMIX taken back, the clip as it was");
+        hx_set_param(h, "redo_restore", "1");
+        HX_ASSERT(s->pfx_params.rmx_on && active_notes(s) == CAP, "...and no Redo puts the REMIX on");
+
+        /* its REMIX undone while the bake computes: applied again, one step */
+        hx_set_param(h, "bake", "6 0 0 1 0 0 82");
+        hx_render(h, 3);
+        HX_ASSERT(!s->pfx_params.rmx_on, "setup: the REMIX applied");
+        hx_set_param(h, "undo_restore", "1");
+        HX_ASSERT(s->pfx_params.rmx_on, "setup: ...and undone");
+        I->lane_pump_inline = 1;
+        for (int k = 0; k < 200 && strcmp(v, "82 1"); k++) { hx_render(h, 1); hx_get_param(h, "bake_ready", v, sizeof v); }
+        flips = 0;
+        for (int k = 0; k < 16; k++) flips += s->step_xrev[k] != 0;
+        HX_ASSERT(!strcmp(v, "82 1") && !s->pfx_params.rmx_on && flips > 0, "baked with its REMIX applied again");
+        hx_set_param(h, "undo_restore", "1");
+        back = s->pfx_params.rmx_on && active_notes(s) == CAP;
+        for (int k = 0; k < CAP; k++) if (s->step_xrev[k]) back = 0;
+        HX_ASSERT(back, "...and Undo puts it back before the REMIX");
+    }
+
+    /* ---- with a unique song region: the bake still waits for its Undo room ---- */
+    {
+        clip_t *u = &I->tracks[5].clips[2];
+        HX_ASSERT(clip_grow(u, CAP), "setup: grown");
+        hx_set_param(h, "t5_c2_length", "1024");
+        hx_set_param(h, "t5_c2_step_7_toggle", "60 100");
+        hx_set_param(h, "t5_c2_step_1000_toggle", "64 100");
+        hx_render(h, CB_GRACE_PASSES + 4);
+        I->song.prows[5] = 1;                               /* a hidden row the song keeps */
+        HX_ASSERT(song_hid_mask(&I->song), "setup: the song holds a hidden row");
+        HX_ASSERT(bake(h, 5, 2, 4) == 1 && u->length == 4 * CAP && active_notes(u) == 8, "the 4x bake is done: 4,096 steps");
+        hx_set_param(h, "undo_restore", "1");
+        HX_ASSERT(u->length == CAP && active_notes(u) == 2 && u->steps[1000], "Undo puts it back");
+        I->song.prows[5] = 0;
     }
 
     /* ---- a drum lane grown to 1,024 steps: baked whole, 2 loops grow it ---- */

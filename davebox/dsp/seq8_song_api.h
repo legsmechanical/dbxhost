@@ -62,11 +62,13 @@ static inline uint64_t song_lane_targets(const seq8_instance_t *inst) {
 }
 
 static void song_undo_lost(seq8_instance_t *inst);
+static inline int song_holds_undo(const song_t *s);            /* the Undo button is the song's step's */
 /* A clip undo step opens (every undo_begin_*): a Session cut's moved links
  * (song_lmv_cut) are not this step's, so its Undo does not move them back
  * (song_lmv_turn); and the Undo button is the clip step's now, the last
  * undoable edit's (song_undo_lost). */
 static inline void song_undo_opened(seq8_instance_t *inst) {
+    inst->undo_opens++;              /* (a bake job's REMIX step: still the current one?) */
     inst->song.lmv_on = 0;
     inst->song.lmv_mask = 0;
     song_undo_lost(inst);
