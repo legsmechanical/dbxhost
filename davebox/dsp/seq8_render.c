@@ -612,13 +612,15 @@ static void track_play_tick(seq8_instance_t *inst, int t) {
                 uint8_t  _rp_lane  = tr->ratchet_pending[rp].lane_idx;
                 const uint8_t _rp_pk = inst->rec_pre;   /* (the recorder: the hit is its strike's) */
                 if (inst->rec_on) inst->rec_pre = tr->ratchet_pending[rp].pre;
-                /* Silence any same-pitch play_pending entry first (a drum
-                 * lane's: its own — another lane may play the same note) */
+                /* Silence any same-pitch play_pending entry first: live, any
+                 * lane's (two lanes on one note cut each other, as a hit
+                 * does: pp_cut_lane); a written-in copy's strike, its own */
                 int _pp2;
                 for (_pp2 = 0; _pp2 < (int)tr->play_pending_count; _pp2++) {
-                    if (tr->play_pending[_pp2].pitch == _rp_pitch && tr->play_pending[_pp2].lane_idx == _rp_lane) {
-                        if (_rp_lane != 0xFF)
-                            drum_pfx_note_off(inst, tr, &tr->drum_lane_pfx[_rp_lane], _rp_pitch);
+                    const uint8_t _pl = tr->play_pending[_pp2].lane_idx;
+                    if (tr->play_pending[_pp2].pitch == _rp_pitch && (!tr->ratchet_pending[rp].wri || _pl == _rp_lane)) {
+                        if (_pl < DRUM_LANES)
+                            drum_pfx_note_off(inst, tr, &tr->drum_lane_pfx[_pl], _rp_pitch);
                         else
                             pfx_note_off(inst, tr, _rp_pitch);
                         tr->play_pending[_pp2] = tr->play_pending[tr->play_pending_count - 1];
@@ -799,12 +801,17 @@ static void track_play_tick(seq8_instance_t *inst, int t) {
                         drum_echo_queue(inst, tr, dpx, dpx->sample_counter + inst->swing_step_delay, lane_note, n->vel, n->gate, n->pad[1] & FL_PAD_WAIT);
                         continue;
                     }
-                    /* this lane's note still pending ends first — this lane's
-                     * own: two lanes may play one note, and ending the other's
-                     * entry left its record sounding with no note-off to come */
+                    /* a note of this pitch still pending ends first. Live, two
+                     * lanes on one note cut each other (as on main): any
+                     * lane's, ended through THAT lane's effects, so its record
+                     * closes and its note-off goes out. A written-in copy's
+                     * note (pad[1]) ends only this lane's: the copy holds
+                     * where each one ended. */
                     { int pp; for (pp = 0; pp < (int)tr->play_pending_count; pp++) {
-                        if (tr->play_pending[pp].pitch == lane_note && tr->play_pending[pp].lane_idx == (uint8_t)l) {
-                            drum_pfx_note_off(inst, tr, dpx, lane_note);
+                        const uint8_t pl = tr->play_pending[pp].lane_idx;
+                        if (tr->play_pending[pp].pitch == lane_note && (!n->pad[1] || pl == (uint8_t)l)) {
+                            if (pl < DRUM_LANES) drum_pfx_note_off(inst, tr, &tr->drum_lane_pfx[pl], lane_note);
+                            else pfx_note_off(inst, tr, lane_note);
                             tr->play_pending[pp] = tr->play_pending[tr->play_pending_count - 1];
                             tr->play_pending_count--;
                             break;
@@ -842,6 +849,7 @@ static void track_play_tick(seq8_instance_t *inst, int t) {
                             tr->ratchet_pending[_ri].gate             = _sub_gate;
                             tr->ratchet_pending[_ri].lane_idx         = (uint8_t)l;
                             tr->ratchet_pending[_ri].pre              = inst->rec_pre;
+                            tr->ratchet_pending[_ri].wri              = (uint8_t)(n->pad[1] != 0);
                             tr->ratchet_pending[_ri].has_park = (uint8_t)(inst->groove.kind == GROOVE_TABLE);
                             tr->ratchet_pending[_ri].park     = inst->swing_step_delay;
                         }
@@ -1028,6 +1036,7 @@ static void track_play_tick(seq8_instance_t *inst, int t) {
                         tr->ratchet_pending[_ri].gate             = _sub_gate;
                         tr->ratchet_pending[_ri].lane_idx         = 0xFF;
                         tr->ratchet_pending[_ri].pre              = inst->rec_pre;
+                        tr->ratchet_pending[_ri].wri              = (uint8_t)(_pk != 0);
                             tr->ratchet_pending[_ri].has_park = (uint8_t)(inst->groove.kind == GROOVE_TABLE);
                             tr->ratchet_pending[_ri].park     = inst->swing_step_delay;
                     }

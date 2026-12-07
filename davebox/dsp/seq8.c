@@ -1839,6 +1839,7 @@ typedef struct {
         uint8_t  xstart, xlen;
         uint8_t  xvg;        /* ...its level, % (a ROLL repeat's) */
         uint8_t  pre;        /* the recorder: struck before the span it records */
+        uint8_t  wri;        /* a written-in copy's strike: it ends only its own lane's note */
     } ratchet_pending[24];
     uint8_t  ratchet_pending_count;
     /* Per-track tick position within current step; wraps at cl->ticks_per_step */

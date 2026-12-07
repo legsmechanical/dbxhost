@@ -143,6 +143,7 @@ static void song_edge_hits(seq8_instance_t *inst, seq8_track_t *tr, clip_t *cl, 
                 tr->ratchet_pending[ri].ticks_until_fire = (uint16_t)(k * sub - d + 1u);   /* (counted down from the next tick) */
                 tr->ratchet_pending[ri].gate = (uint16_t)sub;
                 tr->ratchet_pending[ri].lane_idx = l;
+                tr->ratchet_pending[ri].wri = (uint8_t)(n->pad[1] != 0);
                 tr->ratchet_pending[ri].xvg = 100;
                 if (tr->pad_mode == PAD_MODE_SLICER && n->pitch >= AU_NOTE_BASE && n->pitch - AU_NOTE_BASE < AU_MAX_SLICES) {
                     tr->ratchet_pending[ri].xon = 1;
