@@ -176,12 +176,13 @@ int main(void) {
         l5->length = CAP;
         clip_insert_note(l5, ST(900), 12, dc->lane_p[5]->midi_note, 100);
         clip_build_steps_from_notes(l5);
+        l5->step_ratchet[900] = 2;                            /* found by the step's own index, past 256 */
         hx_set_param(h, "t0_l5_pfx_set", "velocity_offset -20");
         hx_render(h, CB_GRACE_PASSES + 4);
         HX_ASSERT(bake_m(h, 0, 0, 1, 2, 5) == 1, "the 2-loop lane bake is done");
         l5 = &dc->lane_p[5]->clip;
-        HX_ASSERT(l5->ext && l5->cap >= 2 * CAP && l5->length == 2 * CAP && active_notes(l5) == 4,
-                  "grown to hold both passes: 2,048 steps, every hit twice");
+        HX_ASSERT(l5->ext && l5->cap >= 2 * CAP && l5->length == 2 * CAP && active_notes(l5) == 6,
+                  "grown to hold both passes: 2,048 steps, every hit twice (step 900's ratchet in both)");
         HX_ASSERT(vel_at(l5, ST(900)) == 80 && vel_at(l5, ST(900 + CAP)) == 80, "its effect written in, past step 1,024");
         hx_set_param(h, "undo_restore", "1");
         l5 = &dc->lane_p[5]->clip;
@@ -191,7 +192,7 @@ int main(void) {
         HX_ASSERT(bake_m(h, 0, 0, 2, 1, 0) == 1, "the drum clip bake is done");
         clip_t *l9 = &dc->lane_p[9]->clip;
         l5 = &dc->lane_p[5]->clip;
-        HX_ASSERT(l5->length == CAP && vel_at(l5, ST(900)) == 80, "lane 5 baked whole");
+        HX_ASSERT(l5->length == CAP && vel_at(l5, ST(900)) == 80 && active_notes(l5) == 3, "lane 5 baked whole, its ratchet too");
         HX_ASSERT(l9->ext && l9->length == CAP && l9->steps[1] && l9->steps[1 + 16 * 50] && active_notes(l9) == CAP / 16,
                   "lane 9 grown to 1,024 steps, its hit on every pass");
         HX_ASSERT(dc->lane_p[20]->clip.length <= SEQ_STEPS && !dc->lane_p[20]->clip.ext, "a lane it leaves empty is not grown");
