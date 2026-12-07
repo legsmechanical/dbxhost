@@ -2260,6 +2260,7 @@ static int bk_apply(seq8_instance_t *inst, bk_res_t *r) {
         else bake_drum_clip_write(inst, t, c, &r->r);
     }
     inst->bk_undone = 0;
+    rui_content(inst);                                   /* (the browser editor re-reads: the write lands after its pull) */
     bk_answer(inst, inst->bk_seq, BK_DONE);
     return 1;
 }
@@ -2301,6 +2302,7 @@ static void bk_step(seq8_instance_t *inst) {
     if (inst->bk_kind == BK_MEL && tr->pad_mode == PAD_MODE_SLICER && tr->clips[c].pfx_params.rmx_on) {
         undo_begin_single(inst, t, c);
         inst->bk_undone = 1; inst->bk_uopen = inst->undo_opens;
+        rui_content(inst);
         if (!rmx_slicer_apply(inst, t, c)) {
             clip_build_steps_from_notes(&tr->clips[c]); inst->state_dirty = 1;
             bk_answer(inst, inst->bk_seq, BK_DONE);

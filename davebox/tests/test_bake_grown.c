@@ -94,6 +94,18 @@ int main(void) {
                   "the second pass a copy of the first");
         hx_set_param(h, "undo_restore", "1");
         HX_ASSERT(g->length == 600 && active_notes(g) == 2 && !g->steps[605], "Undo puts it back");
+
+        /* the browser editor pulled at the key, before the write: told again
+         * when the write lands (its revision moves) */
+        char v[32] = "";
+        I->lane_pump_inline = 0;
+        hx_set_param(h, "bake", "2 0 0 2 0 0 79");
+        hx_render(h, 2);
+        const uint32_t rv = I->rui_content_rev;
+        I->lane_pump_inline = 1;
+        for (int k = 0; k < 40 && strcmp(v, "79 1"); k++) { hx_render(h, 1); hx_get_param(h, "bake_ready", v, sizeof v); }
+        HX_ASSERT(!strcmp(v, "79 1") && g->length == 1200 && I->rui_content_rev != rv, "the write moves the browser's revision");
+        hx_set_param(h, "undo_restore", "1");
     }
 
     /* ---- a 16-bar clip baked 4x: 64 bars, not cut to 16 ---- */
@@ -113,7 +125,7 @@ int main(void) {
     /* ---- an edit after the feeder baked, before the write: baked again ---- */
     {
         clip_t *e = &I->tracks[3].clips[0];
-        char v[32];
+        char v[32] = "";
         HX_ASSERT(clip_grow(e, CAP), "setup: grown");
         hx_set_param(h, "t3_c0_length", "1024");
         hx_set_param(h, "t3_c0_step_700_toggle", "60 100");
@@ -179,7 +191,7 @@ int main(void) {
 
         /* ended before its result (8 s, or the memory refused): the REMIX
          * applied for it taken back, and no Undo or Redo left to apply it */
-        char v[32];
+        char v[32] = "";
         I->lane_pump_inline = 0;                           /* the feeder held off */
         hx_set_param(h, "bake", "6 0 0 1 0 0 81");
         hx_render(h, 3);
@@ -236,7 +248,7 @@ int main(void) {
         I->song.prows[5] = 1;                               /* a hidden row the song keeps */
         HX_ASSERT(song_hid_mask(&I->song), "setup: the song holds a hidden row");
         {   /* the clip grown for the result, then no memory for its Undo step: refused */
-            char v[32];
+            char v[32] = "";
             I->lane_pump_inline = 0;
             hx_set_param(h, "bake", "5 2 0 4 0 0 84");
             for (int k = 0; k < 6 && u->cap < 4 * CAP; k++) { hx_render(h, 1); lane_pool_refill(I); hx_render(h, 1); }
@@ -297,7 +309,7 @@ int main(void) {
     /* ---- a 256-step clip: at once ---- */
     hx_set_param(h, "t4_c0_step_3_toggle", "60 100");
     {
-        char v[32];
+        char v[32] = "";
         hx_set_param(h, "bake", "4 0 0 1 0 0 88");
         hx_get_param(h, "bake_ready", v, sizeof v);
         HX_ASSERT(!strcmp(v, "88 1"), "a 256-step clip's bake answers at once");
