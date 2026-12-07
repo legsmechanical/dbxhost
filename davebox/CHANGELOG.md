@@ -120,6 +120,8 @@ the section into a versioned heading at release time.
 - **The MIDI browser previews into a clip longer than 16 bars**: the file plays in place of the
   clip (or its drum lanes), and the clip comes back whole when the preview ends. Nothing played
   before.
+- **[Delete] on an Audio clip the song plays asks IN SONG**, after the REMOVE SAMPLE question,
+  as every other clip's [Delete] does; click Yes again to clear it.
 - **[Capture] + a side button copies what a song region plays**: a track playing a region's own
   clip used to put Session clip 16 in the row (or nothing on row 16); the row now gets the region's
   clip. Over a clip the song plays it asks first (IN SONG, press again), as a paste does.

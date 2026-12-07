@@ -13,6 +13,7 @@ import { drawKitHeader, drawKitList, drawKitHintRow, MV_FOOTER_Y } from './ui_mo
 import { auPick, auClear, auInfo, isSlicerTrack, AU_SLC } from './ui_audio.mjs';
 /* a cycle (ui_dialogs reaches this module): used only inside function bodies */
 import { drawAudioAsk } from './ui_dialogs.mjs';
+import { songSessionAsk } from './ui_song.mjs';
 
 const FS = {
     readdir(path) {
@@ -91,6 +92,9 @@ export function audioChooserClick() {
     if (!ch) return;
     if (ch.askNone) {
         const yes = ch.askNone.sel === 0, only = ch.askNone.only;
+        /* Delete's question, answered Yes, on a clip regions link: IN SONG
+         * first, as every other clip's Delete asks; Yes again goes ahead */
+        if (yes && only && !songSessionAsk('CLEAR', [[ch.t, ch.c]])) { S.screenDirty = true; return; }
         ch.askNone = null;
         if (yes) { auClear(ch.t, ch.c); closeAudioChooser(); }
         else if (only) closeAudioChooser();

@@ -1,12 +1,13 @@
 /* tests/js/test_song_session_ask.mjs — Session edits of clips the song plays
  * ask first (Josh, 2026-12-03), through the real dispatch: Delete + a clip pad,
  * Shift + Delete, Copy + a paste over it, a cut to another track, Delete +
- * a scene row. The first press says IN SONG: N REGIONS and does nothing; the
+ * a scene row, Capture + a side button, Delete + an Audio clip (after its
+ * sample question). The first press says IN SONG: N REGIONS and does nothing; the
  * same press again within the confirm window does it. A clip no linked
  * region plays, a unique region's track, and a cut on its own track (the
  * engine moves the links) go at once. The regions are read from the engine
  * at the press (song_sr), not from the song screen's mirror. */
-import { rig, bootSong, step, assert, finish, DELETE, COPY, SHIFT } from './_song_rig.mjs';
+import { rig, bootSong, step, assert, finish, DELETE, COPY, SHIFT, JOG, JOG_TURN } from './_song_rig.mjs';
 
 async function main() {
 const r = await bootSong();
@@ -127,6 +128,29 @@ step('⭐⭐ Capture + a side button: copies what a track plays, a region\'s cop
     assert(sent().includes('clip_copy') && popup() === 'CAPTURED|TO ROW 4', 'a row no region links asked: ' + popup());
     clearSent();
     S.trackClipPlaying[0] = false; S.trackActiveClip[0] = 0;
+});
+
+step('⭐⭐ Delete + an Audio clip the song plays: the sample question, then IN SONG; Yes again clears', () => {
+    const AUDIO = 3, JOG_CLICK = JOG;
+    const pm0 = S.trackPadMode[0], pm3 = S.trackPadMode[3];
+    S.trackPadMode[0] = AUDIO; S.trackPadMode[3] = AUDIO;
+    S.auInfo[0][0] = { name: 'kick.wav', state: 1 };
+    S.auInfo[3][0] = { name: 'hat.wav', state: 1 };
+    const yes = () => { cc(JOG_TURN, 1); tick(); cc(JOG_CLICK, 127); cc(JOG_CLICK, 0); tick(); };
+    clearSent();
+    cc(DELETE, 127); press(pad(0, 0)); cc(DELETE, 0); tick();
+    assert(S.auChooser && S.auChooser.askNone && S.auChooser.askNone.only, 'the sample question first');
+    yes();
+    assert(popup() === 'IN SONG: 2 REGIONS|TAP AGAIN TO CLEAR', popup());
+    assert(S.auInfo[0][0].name === 'kick.wav' && S.auChooser && S.auChooser.askNone, 'cleared, or the question closed, on the first Yes');
+    cc(JOG_CLICK, 127); cc(JOG_CLICK, 0); tick();
+    assert(S.auInfo[0][0].name === '' && !S.auChooser, 'Yes again did not clear the sample');
+    /* an Audio clip no linked region plays: at once */
+    cc(DELETE, 127); press(pad(3, 0)); cc(DELETE, 0); tick();
+    yes();
+    assert(S.auInfo[3][0].name === '' && !S.auChooser, 'asked for an Audio clip the song does not link');
+    S.trackPadMode[0] = pm0; S.trackPadMode[3] = pm3;
+    clearSent();
 });
 
 finish('song_session_ask');
