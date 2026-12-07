@@ -2309,7 +2309,7 @@ static void bk_start(seq8_instance_t *inst, int kind, int t, int c, int lane, in
     inst->bk_loops = (uint8_t)loops; inst->bk_wrap = (uint8_t)wrap;
     inst->bk_cap = need;
     inst->bk_cond = (uint8_t)(cond ? 1 : 0);
-    inst->bk_tries = 0; inst->bk_asked = 0; inst->bk_undone = 0;
+    inst->bk_tries = 0; inst->bk_asked = 0; inst->bk_undone = 0; inst->bk_rmx = 0;
     __atomic_store_n(&inst->bk_state, (int8_t)BK_ROOM, __ATOMIC_RELEASE);
 }
 /* SPI thread: a bake answered at once (not a job), or a job ended. */
@@ -2508,7 +2508,19 @@ static int bk_scene_apply(seq8_instance_t *inst, bk_res_t *r) {
     int au_fold[NUM_TRACKS];
     const uint8_t au_kept = bake_scene_au_fold(inst, c, sa, au_fold);
     if (!bk_own_step(inst)) undo_begin_scene_bake(inst, c);
-    else drum_row_snap(inst, c, &inst->drum_row_undo_lanes[0]);   /* (its lanes grown since the REMIX's step) */
+    else {
+        /* the REMIX's step is the bake's: every clip in it taken again, as
+         * baked from (an edit that opened no step of its own since is kept,
+         * a drum lane grown since too) — but a Slicer's whose REMIX the job
+         * applied, which Undo puts back as before the REMIX */
+        int k = 0;
+        for (t = 0; t < NUM_TRACKS; t++) {
+            if (inst->tracks[t].pad_mode == PAD_MODE_DRUM) continue;
+            if (!((inst->bk_rmx >> t) & 1u)) undo_take_clip(inst, k, t, c);
+            k++;
+        }
+        drum_row_snap(inst, c, &inst->drum_row_undo_lanes[0]);
+    }
     inst->undo_locked = 1;
     for (t = 0; t < NUM_TRACKS; t++) {
         if ((r->smask >> t) & 1u) {
@@ -2626,11 +2638,12 @@ static void bk_step(seq8_instance_t *inst) {
     /* a scene: each Slicer's REMIX applied first, under the bake's step */
     if (inst->bk_kind == BK_SCENE && bk_scene_rmx(inst, c)) {
         undo_begin_scene_bake(inst, c);
-        inst->bk_undone = 1; inst->bk_uopen = inst->undo_opens;
+        inst->bk_undone = 1; inst->bk_uopen = inst->undo_opens; inst->bk_rmx = 0;
         rui_content(inst);
         for (int k = 0; k < NUM_TRACKS; k++) {
             seq8_track_t *x = &inst->tracks[k];
             if (x->pad_mode != PAD_MODE_SLICER || !x->clips[c].pfx_params.rmx_on || !x->clips[c].note_count) continue;
+            inst->bk_rmx |= (uint8_t)(1u << k);
             if (!rmx_slicer_apply(inst, k, c)) { clip_build_steps_from_notes(&x->clips[c]); inst->state_dirty = 1; }
         }
     }
