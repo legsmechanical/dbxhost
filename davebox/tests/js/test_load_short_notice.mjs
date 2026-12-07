@@ -76,7 +76,10 @@ step('a load cut short names the track and says saving is off', () => {
 
 step('it waits for the loading screen, then shows once', () => {
     S.loadDave = 4;                  /* the Dave stands its minimum */
+    S.loadDaveAt = 1e15;             /* ...and has not stood it yet */
     load({ load_short: '1', load_short_t: '0' });
+    globalThis.tick();
+    if (S.loadDave === null) throw new Error('rig: the Dave went');
     if (card()) throw new Error('shown over the loading screen: ' + card());
     if (S.loadShortNotice !== 0) throw new Error('not held for later: ' + S.loadShortNotice);
     S.loadDave = null;
