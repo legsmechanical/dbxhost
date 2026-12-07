@@ -15,6 +15,7 @@
  *     a cycle, its ratchet past 256 on its own step
  *   - several clips in one render, each its own file and header
  *   - a clip edited after the feeder rendered it: rendered again, the edit in
+ *   - a second ask while the feeder works: its own clips rendered
  *   - a clip that keeps changing: busy (-2) after 8 rounds
  *   - a 256-step clip still exports as before (control) */
 #define SEQ8_DBX_DIR        "/tmp/davebox-tests/export-long-dbx"
@@ -186,6 +187,23 @@ int main(void) {
         for (int k = 0; k < 400 && ready(h) == 0; k++) hx_render(h, 1);
         HX_ASSERT(ready(h) == 1 && read_render(2, 0) == 2 && has_note(9u * c2->ticks_per_step, 64),
                   "the edit made after the render is in it (rendered again)");
+    }
+
+    /* asked again while the feeder works on the last ask: the new ask's clips
+     * are rendered, and export_ready answers for it */
+    {
+        hx_set_param(h, "t3_c0_step_6_toggle", "67 100");
+        remove(SEQ8_DBX_DIR "/davebox-exports/render/t3c0.txt");
+        inst->lane_pump_inline = 0;                       /* the feeder held */
+        snprintf(v, sizeof v, "%u 0 4 1", ++g_seq);       /* track 2's clip */
+        hx_set_param(h, "export_render", v);
+        snprintf(v, sizeof v, "%u 0 8 1", ++g_seq);       /* ...then track 3's, before the feeder ran */
+        hx_set_param(h, "export_render", v);
+        ex_service(inst);
+        inst->lane_pump_inline = 1;
+        for (int k = 0; k < 400 && ready(h) == 0; k++) hx_render(h, 1);
+        HX_ASSERT(ready(h) == 1 && read_render(3, 0) == 1 && has_note(6u * inst->tracks[3].clips[0].ticks_per_step, 67),
+                  "a second ask while the feeder works renders its own clips (not the first ask's answer)");
     }
 
     /* a clip that keeps changing: busy after 8 rounds */

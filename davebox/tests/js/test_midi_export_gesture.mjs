@@ -25,11 +25,11 @@ globalThis.shadow_set_param = () => 1;
 globalThis.shadow_send_midi_to_dsp = () => {};
 /* The engine's render (export_render "<seq> <cond> <tmask> <cmask>"): each
  * clip asked recorded as "tT_cC"; export_ready answers READY for it. */
-let SEQ = 0, READY = 1;
+let SEQ = 0, READY = 1, COND = -1;
 globalThis.host_module_set_param = (k, v) => {
     if (k !== 'export_render') return;
-    const [sq, , tm, cm] = String(v).split(' ').map(Number);
-    SEQ = sq;
+    const [sq, cd, tm, cm] = String(v).split(' ').map(Number);
+    SEQ = sq; COND = cd;
     for (let t = 0; t < 8; t++) for (let c = 0; c < 16; c++)
         if ((tm >> t) & 1 && (cm >> c) & 1) ASKED.push('t' + t + '_c' + c);
 };
@@ -183,6 +183,7 @@ step('⭐ the file waits for the engine\'s render: nothing written while it work
     exportRow(2);
     drain(); drain();
     assert(J(ASKED) === J(['t2_c0']) && !files().length && GS.pendingMidiExport, 'written before the render was done: ' + J(files()));
+    assert(COND === 1, 'a MIDI export folds a responder by the Conductor (cond 1), asked ' + COND);
     READY = 1;
     drain();
     assert(J(files()) === J([MIDI_EXPORT_DIR + '/mngk 3A.mid']) && !GS.pendingMidiExport, 'not written once done: ' + J(files()));
