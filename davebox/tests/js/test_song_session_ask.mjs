@@ -145,6 +145,12 @@ step('⭐⭐ Delete + an Audio clip the song plays: the sample question, then IN
     assert(S.auInfo[0][0].name === 'kick.wav' && S.auChooser && S.auChooser.askNone, 'cleared, or the question closed, on the first Yes');
     cc(JOG_CLICK, 127); cc(JOG_CLICK, 0); tick();
     assert(S.auInfo[0][0].name === '' && !S.auChooser, 'Yes again did not clear the sample');
+    /* No on a linked clip: the question closes, nothing asked, nothing cleared */
+    S.auInfo[0][0] = { name: 'kick.wav', state: 1 };
+    S.actionPopupLines = [];
+    cc(DELETE, 127); press(pad(0, 0)); cc(DELETE, 0); tick();
+    cc(JOG_CLICK, 127); cc(JOG_CLICK, 0); tick();          /* No is the default */
+    assert(S.auInfo[0][0].name === 'kick.wav' && !S.auChooser && !/IN SONG/.test(popup()), 'No asked IN SONG or cleared: ' + popup());
     /* an Audio clip no linked region plays: at once */
     cc(DELETE, 127); press(pad(3, 0)); cc(DELETE, 0); tick();
     yes();
