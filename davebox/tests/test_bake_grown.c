@@ -208,6 +208,21 @@ int main(void) {
         back = s->pfx_params.rmx_on && active_notes(s) == CAP;
         for (int k = 0; k < CAP; k++) if (s->step_xrev[k]) back = 0;
         HX_ASSERT(back, "...and Undo puts it back before the REMIX");
+
+        /* another edit's step opened meanwhile: that step is left alone (the
+         * REMIX stays applied: its own step is gone) */
+        hx_set_param(h, "t7_c1_step_2_toggle", "60 100");
+        I->lane_pump_inline = 0;
+        hx_set_param(h, "bake", "6 0 0 1 0 0 83");
+        hx_render(h, 3);
+        HX_ASSERT(!s->pfx_params.rmx_on, "setup: the REMIX applied");
+        hx_set_param(h, "clip_copy", "7 1 7 2");
+        HX_ASSERT(I->tracks[7].clips[2].steps[2], "setup: a copy, its own Undo step");
+        hx_set_param(h, "bake_cancel", "1");
+        HX_ASSERT(I->tracks[7].clips[2].steps[2] && !s->pfx_params.rmx_on, "ended: the copy's step not undone for it");
+        hx_set_param(h, "undo_restore", "1");
+        HX_ASSERT(!I->tracks[7].clips[2].steps[2], "...and Undo still the copy's");
+        I->lane_pump_inline = 1;
     }
 
     /* ---- with a unique song region: the bake still waits for its Undo room ---- */
@@ -220,6 +235,21 @@ int main(void) {
         hx_render(h, CB_GRACE_PASSES + 4);
         I->song.prows[5] = 1;                               /* a hidden row the song keeps */
         HX_ASSERT(song_hid_mask(&I->song), "setup: the song holds a hidden row");
+        {   /* the clip grown for the result, then no memory for its Undo step: refused */
+            char v[32];
+            I->lane_pump_inline = 0;
+            hx_set_param(h, "bake", "5 2 0 4 0 0 84");
+            for (int k = 0; k < 6 && u->cap < 4 * CAP; k++) { hx_render(h, 1); lane_pool_refill(I); hx_render(h, 1); }
+            HX_ASSERT(u->cap >= 4 * CAP && u->length == CAP, "setup: grown for the result, not written");
+            const size_t saved = g_cb_budget;
+            g_cb_budget = __atomic_load_n(&g_cb_bytes, __ATOMIC_RELAXED) + 1;
+            I->lane_pump_inline = 1;
+            for (int k = 0; k < 200 && strcmp(v, "84 -1") && strcmp(v, "84 1"); k++) { hx_render(h, 1); hx_get_param(h, "bake_ready", v, sizeof v); }
+            g_cb_budget = saved;
+            g_memo_ub.failed = 0;                           /* (the budget raised: as memory given back) */
+            HX_ASSERT(!strcmp(v, "84 -1") && u->length == CAP && active_notes(u) == 2, "no room for its Undo: refused, nothing changed");
+            hx_render(h, CB_GRACE_PASSES + 4);
+        }
         HX_ASSERT(bake(h, 5, 2, 4) == 1 && u->length == 4 * CAP && active_notes(u) == 8, "the 4x bake is done: 4,096 steps");
         hx_set_param(h, "undo_restore", "1");
         HX_ASSERT(u->length == CAP && active_notes(u) == 2 && u->steps[1000], "Undo puts it back");
