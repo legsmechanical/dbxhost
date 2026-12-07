@@ -164,24 +164,29 @@ int main(void) {
         hx_destroy(h);
     }
 
-    /* ---- a scene bake job lands blocks later, on the render thread, while it plays ---- */
+    /* ---- a scene bake job lands blocks later, on the render thread, while it
+     * plays: a grown clip baked 1x, its notes in a new order, the same count
+     * and length (nothing else for the index to notice) ---- */
     {
         hx_t *h = begin(128);
         seq8_instance_t *inst = (seq8_instance_t *)h->inst;
         seq8_track_t *tr = &inst->tracks[1];
         clip_t *cl = &tr->clips[0];
+        HX_ASSERT(clip_grow(cl, 512), "setup: grown");
+        hx_set_param(h, "t1_c0_length", "512");
         uint32_t tps = cl->ticks_per_step;
         char v[32] = "";
         hx_set_param(h, "t1_route", "schwung");
-        clip_insert_note(cl, 20 * tps, 6, 67, 100);
-        clip_insert_note(cl,  2 * tps, 6, 60, 100);
+        clip_insert_note(cl, 20 * tps, 6, 67, 100);   /* index 0: bar 2 */
+        clip_insert_note(cl,  2 * tps, 6, 60, 100);   /* index 1: bar 1 */
         hx_set_param(h, "t1_launch_clip", "0");
         hx_set_param(h, "transport", "play");
         hx_render(h, 200);
-        hx_set_param(h, "bake_scene", "0 4 0 0 77");           /* 4 x 128 steps: a job */
+        hx_set_param(h, "bake_scene", "0 1 0 0 77");           /* a grown clip in the row: a job */
         for (int k = 0; k < 400 && strcmp(v, "77 1"); k++) { hx_render(h, 1); hx_get_param(h, "bake_ready", v, sizeof v); }
-        HX_ASSERT(!strcmp(v, "77 1") && cl->length == 512 && cl->note_count == 8,
-                  "control: the scene bake landed as a job, 4 passes");
+        HX_ASSERT(!strcmp(v, "77 1") && cl->length == 512 && cl->note_count == 2
+                  && cl->notes[0].tick == 2 * tps && cl->notes[1].tick == 20 * tps,
+                  "control: the scene bake landed as a job, the notes in a new order, same count and length");
         hx_render(h, 1400);            /* two bars with no set_param or MIDI in */
         HX_ASSERT(tr->clip_playing, "control: still playing after the bake");
         /* SEQ_NB_VERIFY aborts above if the index went stale */

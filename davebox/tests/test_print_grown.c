@@ -6,8 +6,9 @@
  * host's job, its output taken and finished on the feeder, written by the
  * SPI thread once the clip is still what was collected. The harness's host
  * answers each note 12 higher. Checked:
- *   - a 1,024-step clip prints whole: its notes past bar 16, the track's
- *     effect on them, still 1,024 steps; one Undo puts it back
+ *   - a 1,024-step clip prints whole: its notes past bar 16 (step 300's
+ *     own ratchet), the track's effect on them, still 1,024 steps; one Undo
+ *     puts it back
  *   - a 16-bar clip printed 4x: 64 bars, every pass (before: cut at 16)
  *   - more than 8,192 events into the module (3,000 notes, twice), every
  *     note back
@@ -64,15 +65,16 @@ int main(void) {
         clip_insert_note(cl, ST(300), 6, 62, 100);
         clip_insert_note(cl, ST(900), 6, 64, 100);
         clip_build_steps_from_notes(cl);
+        cl->step_ratchet[300] = 2;                       /* step 300's own ratchet (not step 44's) */
         hx_set_param(h, "t1_c0_pfx_set", "noteFX_velocity -20");
         hx_render(h, CB_GRACE_PASSES + 4);
         HX_ASSERT(print_wait(h, "1 0 1 0") == 3, "a grown clip's print is done (it was refused, print_err 1)");
         {
             int n = 0; uint32_t len = 0;
             hx_stub_mfo_input(&n, NULL, NULL, &len, NULL);
-            HX_ASSERT(len == ST(1024) && n == 6, "the module was given the whole 1,024 steps, every note");
+            HX_ASSERT(len == ST(1024) && n == 8, "the module was given the whole 1,024 steps, every note, step 300 ratcheted");
         }
-        HX_ASSERT(cl->length == 1024 && active_notes(cl) == 3, "printed whole: 1,024 steps, every note");
+        HX_ASSERT(cl->length == 1024 && active_notes(cl) == 4, "printed whole: 1,024 steps, every note");
         HX_ASSERT(note_at(cl, ST(0), 72) == 80 && note_at(cl, ST(300), 74) == 80 && note_at(cl, ST(900), 76) == 80,
                   "the module's notes past bar 16, with the track's effect on them");
         HX_ASSERT(cl->steps[900] && cl->pfx_params.velocity_offset == 0, "its steps built past 256, the effect baked");
@@ -210,14 +212,13 @@ int main(void) {
         for (uint32_t st = 0; st < 512; st++) clip_insert_note(s, ST(st), 12, (uint8_t)(AU_NOTE_BASE + st % 16), 100);
         clip_build_steps_from_notes(s);
         hx_set_param(h, "t6_c0_pfx_set", "remix_type 0");
-        hx_set_param(h, "t6_c0_pfx_set", "remix_var 24");
+        hx_set_param(h, "t6_c0_pfx_set", "remix_var 0");     /* NORMAL 1: steps 10..15 would play chops 0..5 */
         hx_set_param(h, "t6_c0_pfx_set", "remix_on 1");
         hx_render(h, CB_GRACE_PASSES + 4);
         HX_ASSERT(print_wait(h, "6 0 1 0") == 3, "a Slicer clip with REMIX on prints (not CLIP CHANGING)");
-        int flips = 0;
-        for (int k = 0; k < 512; k++) flips += s->step_xrev[k] != 0;
-        HX_ASSERT(!flips && s->length == 512 && active_notes(s) == 512,
-                  "its REMIX not applied (a print never did), every note printed");
+        int same = s->length == 512 && active_notes(s) == 512;
+        for (uint32_t st = 0; st < 512; st++) if (note_at(s, ST(st), AU_NOTE_BASE + st % 16 + 12) < 0) same = 0;
+        HX_ASSERT(same, "its REMIX not applied first (a print never did): every step's own chop, printed");
         hx_set_param(h, "print_done", "1");
     }
 
