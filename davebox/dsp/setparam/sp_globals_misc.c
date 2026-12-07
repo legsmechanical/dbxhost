@@ -282,14 +282,23 @@ static int sp_globals_misc(sp_ctx_t *cx) {
         return 1;
     }
     if (!strcmp(key, "bake")) {
-        /* val = "T C [M] [N] [L] [W]" — M: 0=melodic, 1=drum lane, 2=drum clip; N: loops 1/2/4; L: lane (mode 1); W: 1=wrap tails */
+        /* val = "T C [M] [N] [L] [W] [S]" — M: 0=melodic, 1=drum lane, 2=drum clip; N: loops 1/2/4; L: lane (mode 1); W: 1=wrap tails;
+         * S: the sequence number bake_ready answers with. A grown clip's bake is a job (seq8_bake.c, "The bake job"). */
         int bt = 0, bc = 0, bm = 0, bn = 1, bl = 0, bw = 0;
-        sscanf(val, "%d %d %d %d %d %d", &bt, &bc, &bm, &bn, &bl, &bw);
+        unsigned bs = 0;
+        sscanf(val, "%d %d %d %d %d %d %u", &bt, &bc, &bm, &bn, &bl, &bw, &bs);
         if (bt >= 0 && bt < NUM_TRACKS && bc >= 0 && bc < NUM_CLIPS) {
             if (bm == 1)      bake_drum_lane(inst, bt, bc, clamp_i(bl, 0, DRUM_LANES-1), clamp_i(bn, 1, 4), bw ? 1 : 0);
             else if (bm == 2) bake_drum_clip(inst, bt, bc, clamp_i(bn, 1, 4), bw ? 1 : 0);
+            else if (bk_wanted(inst, bt, bc, clamp_i(bn, 1, 4))) { bk_start(inst, bt, bc, clamp_i(bn, 1, 4), bw ? 1 : 0, bs); return 1; }
             else              bake_clip(inst, bt, bc, clamp_i(bn, 1, 4), bw ? 1 : 0, 0); /* clip bake: never folds conductor */
         }
+        bk_answer(inst, bs, BK_DONE);
+        return 1;
+    }
+    if (!strcmp(key, "bake_cancel")) {
+        /* the UI stopped waiting: a bake job still working ends (bake_ready) */
+        if (inst->bk_state == BK_ROOM || inst->bk_state == BK_COMPUTE) bk_answer(inst, inst->bk_seq, BK_REFUSED);
         return 1;
     }
     if (!strcmp(key, "bake_scene")) {

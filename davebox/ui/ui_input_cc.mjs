@@ -113,7 +113,7 @@ import { setTrackMute, setTrackSolo, clearAllMuteSolo,
     clearClip, hardResetClip, copyClip, cutClip, copyRow, cutRow,
     copyDrumClip, cutDrumClip, clearRow,
     _switchActiveTrack,
-    resetFxBanks, resetBankParams, resetMidiFxChain, resetTarp, resetRptGroove, resetSingleFxBank, applyConductGridKnob, stepHoldCheckpoint , noteUndoUnit } from './ui_editops.mjs';
+    resetFxBanks, resetBankParams, resetMidiFxChain, resetTarp, resetRptGroove, resetSingleFxBank, applyConductGridKnob, stepHoldCheckpoint , noteUndoUnit, bakeSend } from './ui_editops.mjs';
 import { _resolveLoopGesture, chordApplyRevoice, _onPadRelease, selectTrackFromPad } from './ui_input_pads.mjs';
 import { seqFollowOn, setSeqFollowOn } from './ui_prefs.mjs';
 import { stripStep } from './ui_strip.mjs';
@@ -535,30 +535,27 @@ function _onCC_jog(d1, d2) {
             if (S.confirmBakeWrapSel < 2) {
                 const _wrap = S.confirmBakeWrapSel === 0 ? 1 : 0;
                 const _loops = S.confirmBakeLoops;
+                const _bt = S.confirmBakeTrack, _bc = S.confirmBakeClip;
                 if (S.confirmBakeIsDrum) {
-                    const _laneArg = S.confirmBakeDrumMode === 1 ? ' ' + S.activeDrumLane[S.confirmBakeTrack] : ' 0';
-                    S.pendingDefaultSetParams.push({
-                        key: 'bake',
-                        val: S.confirmBakeTrack + ' ' + S.confirmBakeClip + ' ' + S.confirmBakeDrumMode + ' ' + _loops + _laneArg + ' ' + _wrap
+                    const _laneArg = S.confirmBakeDrumMode === 1 ? ' ' + S.activeDrumLane[_bt] : ' 0';
+                    bakeSend(_bt + ' ' + _bc + ' ' + S.confirmBakeDrumMode + ' ' + _loops + _laneArg + ' ' + _wrap, false, () => {
+                        noteUndoUnit(); S.undoSeqArpSnapshot = null;
+                        showActionPopup('BAKED', _loops + 'x');
+                        S.pendingBankRefresh = _bt;
+                        if (_bc === S.trackActiveClip[_bt]) {
+                            S.pendingDrumResync      = 2;
+                            S.pendingDrumResyncTrack = _bt;
+                        }
                     });
-                    noteUndoUnit(); S.undoSeqArpSnapshot = null;
-                    showActionPopup('BAKED', _loops + 'x');
-                    S.pendingBankRefresh = S.confirmBakeTrack;
-                    if (S.confirmBakeClip === S.trackActiveClip[S.confirmBakeTrack]) {
-                        S.pendingDrumResync      = 2;
-                        S.pendingDrumResyncTrack = S.confirmBakeTrack;
-                    }
                 } else {
-                    S.pendingDefaultSetParams.push({
-                        key: 'bake',
-                        val: S.confirmBakeTrack + ' ' + S.confirmBakeClip + ' 0 ' + _loops + ' 0 ' + _wrap
+                    bakeSend(_bt + ' ' + _bc + ' 0 ' + _loops + ' 0 ' + _wrap, false, () => {
+                        noteUndoUnit(); S.undoSeqArpSnapshot = null;
+                        showActionPopup('BAKED', _loops + 'x');
+                        S.pendingBankRefresh      = _bt;
+                        S.pendingStepsReread      = 2;
+                        S.pendingStepsRereadTrack = _bt;
+                        S.pendingStepsRereadClip  = _bc;
                     });
-                    noteUndoUnit(); S.undoSeqArpSnapshot = null;
-                    showActionPopup('BAKED', _loops + 'x');
-                    S.pendingBankRefresh      = S.confirmBakeTrack;
-                    S.pendingStepsReread      = 2;
-                    S.pendingStepsRereadTrack = S.confirmBakeTrack;
-                    S.pendingStepsRereadClip  = S.confirmBakeClip;
                 }
             }
             S.confirmBakeWrapPhase    = false;
@@ -586,13 +583,15 @@ function _onCC_jog(d1, d2) {
             }
         } else if (!S.confirmBakeIsDrum) {
             if (S.confirmBakeSel === 0) {
-                host_module_set_param('bake', S.confirmBakeTrack + ' ' + S.confirmBakeClip);
-                noteUndoUnit(); S.undoSeqArpSnapshot = null;
-                showActionPopup('BAKED');
-                S.pendingBankRefresh = S.confirmBakeTrack;
-                S.pendingStepsReread      = 2;
-                S.pendingStepsRereadTrack = S.confirmBakeTrack;
-                S.pendingStepsRereadClip  = S.confirmBakeClip;
+                const _bt = S.confirmBakeTrack, _bc = S.confirmBakeClip;
+                bakeSend(_bt + ' ' + _bc + ' 0 1 0 0', true, () => {
+                    noteUndoUnit(); S.undoSeqArpSnapshot = null;
+                    showActionPopup('BAKED');
+                    S.pendingBankRefresh = _bt;
+                    S.pendingStepsReread      = 2;
+                    S.pendingStepsRereadTrack = _bt;
+                    S.pendingStepsRereadClip  = _bc;
+                });
             }
         } else if (S.confirmBakeDrumLoopOpen) {
             /* drum step 2: loop count — 0=CANCEL, 1-3 = 1x/2x/4x → wrap dialog */

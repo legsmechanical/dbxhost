@@ -361,6 +361,36 @@ export function copyWaitTick() {
     }
 }
 
+/* BAKE: every bake carries a sequence number and is waited for on the tick
+ * (bakeWaitTick) — the engine bakes a clip grown past 16 bars as a job, off
+ * the audio thread (seq8_bake.c), a few blocks later; any other bake answers
+ * at once. `done` (the popup, the mirror re-read) runs once bake_ready says
+ * it is done. Refused (the song's memory, or the clip changing under it) or
+ * 8 s: said on a card, the job ended (bake_cancel), nothing changed.
+ * `val`: the bake key's "T C M N L W"; `direct`: sent now rather than queued. */
+let _bakeSeq = 0;
+export function bakeSend(val, direct, done) {
+    if (S.bakeWait) host_module_set_param('bake_cancel', '1');
+    _bakeSeq = (_bakeSeq % 999999) + 1;
+    const v = val + ' ' + _bakeSeq;
+    if (direct) host_module_set_param('bake', v);
+    else S.pendingDefaultSetParams.push({ key: 'bake', val: v });
+    S.bakeWait = { seq: _bakeSeq, done, ms: nowMs() };
+}
+export function bakeWaitTick() {
+    const w = S.bakeWait;
+    if (!w) return;
+    const v = host_module_get_param('bake_ready');
+    const m = typeof v === 'string' ? v.trim().split(/\s+/) : [];
+    const state = m.length === 2 && +m[0] === w.seq ? parseInt(m[1], 10) : 0;
+    if (state === 1) { S.bakeWait = null; w.done(); return; }
+    if (state < 0 || nowMs() - w.ms > COPY_WAIT_MS) {
+        S.bakeWait = null;
+        if (state === 0) host_module_set_param('bake_cancel', '1');
+        showActionPopupFor(2500, 'CAN NOT BAKE', state === -2 ? 'CLIP CHANGING' : 'NOT ENOUGH MEMORY');
+    }
+}
+
 /* Copy clip src→dst (single atomic DSP write, JS mirror update). */
 export function copyClip(srcT, srcC, dstT, dstC) {
     if (srcT === dstT && srcC === dstC) return;

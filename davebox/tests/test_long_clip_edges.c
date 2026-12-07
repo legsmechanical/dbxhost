@@ -322,13 +322,16 @@ int main(void) {
         hx_destroy(h);
     }
 
-    /* ---- bake refuses a grown clip ---- */
+    /* ---- bake of a grown clip: a job, done a few blocks later (test_bake_grown has the rest) ---- */
     {
         clip_t *cl; hx_t *h = grown(1024, &cl);
         hx_set_param(h, "t1_c0_length", "1024");
         hx_set_param(h, "t1_c0_step_700_toggle", "60 100");
+        hx_set_param(h, "t1_c0_pfx_set", "noteFX_velocity -20");
         hx_set_param(h, "bake", "1 0 0 1 0 0");
-        HX_ASSERT(cl->ext && cl->cap == 1024 && cl->length == 1024 && cl->steps[700], "bake left the grown clip as it was");
+        hx_render(h, CB_GRACE_PASSES + 8);
+        HX_ASSERT(cl->ext && cl->cap == 1024 && cl->length == 1024 && cl->steps[700] && cl->step_vel[700] == 80,
+                  "the grown clip baked whole");
         hx_destroy(h);
     }
 

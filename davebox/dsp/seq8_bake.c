@@ -23,6 +23,12 @@ typedef struct {
 
 #define BAKE_BUF  MAX_NOTES_PER_CLIP
 
+/* A bake computed off the SPI thread (the feeder: a grown clip's, bk_*):
+ * every stage takes its room on the heap, never the static room the SPI
+ * thread's own bakes use, and a refusal of that room fails the bake
+ * (g_bake_fail) rather than fall back to it. */
+static __thread int g_bake_off, g_bake_fail;
+
 /* A drum hit's length as playback sounds it: its own gate, or 12 ticks x the
  * lane's Gate %, whichever is longer (drum_pfx_note_off holds the off to
  * that; ruled intended, A8) — a ratchet's sub-hit too. Bake wrote the gate
@@ -79,8 +85,9 @@ static int bake_same_pitch(bake_note_t *out, int oc, int out_max, int n_src, con
     int res_cap = BAKE_BUF;
     {
         const size_t ev_need = (size_t)BAKE_SP_PASSES * 2u * (size_t)(oc > 0 ? oc : 0) + 2u;
-        if (ev_need > BAKE_EV_MAX && (ev_h = malloc(ev_need * sizeof *ev))) { ev = ev_h; ev_cap = ev_need; }
-        if (out_max > BAKE_BUF && (res_h = malloc((size_t)out_max * sizeof *res))) { res = res_h; res_cap = out_max; }
+        if ((g_bake_off || ev_need > BAKE_EV_MAX) && (ev_h = malloc(ev_need * sizeof *ev))) { ev = ev_h; ev_cap = ev_need; }
+        if ((g_bake_off || out_max > BAKE_BUF) && (res_h = malloc((size_t)(out_max > 0 ? out_max : 1) * sizeof *res))) { res = res_h; res_cap = out_max; }
+        if (g_bake_off && (!ev_h || !res_h)) { free(ev_h); free(res_h); g_bake_fail = 1; return 0; }
     }
     int en = 0, k, i, rn = 0;
     /* a wrapped loop: the passes before as far back as anything rings into
@@ -183,7 +190,8 @@ static int bake_stage_midi_dly(seq8_instance_t *inst, int scale_aware, int note_
     static uint8_t paired_s[BAKE_BUF];             /* out[i]: a fixed-Gate echo whose off went with its on */
     uint8_t *paired = paired_s;
     void *paired_h = NULL;
-    if (out_max > BAKE_BUF && (paired_h = calloc((size_t)out_max, 1))) paired = paired_h;   /* a grown clip's export */
+    if ((g_bake_off || out_max > BAKE_BUF) && (paired_h = calloc((size_t)(out_max > 0 ? out_max : 1), 1))) paired = paired_h;   /* a grown clip's */
+    else if (g_bake_off) { g_bake_fail = 1; return 0; }
     else { memset(paired_s, 0, sizeof paired_s); if (out_max > BAKE_BUF) out_max = BAKE_BUF; }
     for (ni = 0; ni < in_count && oc < out_max; ni++)
         out[oc++] = in[ni];
@@ -439,11 +447,15 @@ static int bake_stage_arp_out(seq8_instance_t *inst, play_fx_t *fx, uint32_t cli
     bake_note_t *two = two_s, *got = got_s;
     void *two_h = NULL, *got_h = NULL;
     int tcap = 2 * BAKE_BUF;
-    if (steady && clip_ticks && (in_count > BAKE_BUF || out_max > BAKE_BUF)) {   /* a grown clip's export */
-        const size_t n2 = 2u * (size_t)(in_count > out_max ? in_count : out_max);
+    if (g_bake_off || (steady && clip_ticks && (in_count > BAKE_BUF || out_max > BAKE_BUF))) {   /* a grown clip's */
+        size_t n2 = 2u * (size_t)(in_count > out_max ? in_count : out_max);
+        if (n2 < 2u * BAKE_BUF) n2 = 2u * BAKE_BUF;
         two_h = malloc(n2 * sizeof *two); got_h = malloc(n2 * sizeof *got);
         if (two_h && got_h) { two = two_h; got = got_h; tcap = (int)n2; }
-        else { free(two_h); free(got_h); two_h = got_h = NULL; }
+        else {
+            free(two_h); free(got_h); two_h = got_h = NULL;
+            if (g_bake_off) { g_bake_fail = 1; return 0; }
+        }
     }
     const bake_note_t *src = in;
     bake_note_t *dst = out;
@@ -659,7 +671,7 @@ static int render_melodic_clip(seq8_instance_t *inst, int t, int c, int loops,
         int a_count = 0;
         fx.note_random_walk = 0;   /* fresh walk; fx.rng persists → distinct pass per cycle */
         for (ni = 0; ni < cl->note_count && a_count < rcap; ni++) {
-            note_t *nn = &cl->notes[ni];
+            const note_t *nn = &cl->notes[ni];
             if (nn->suppress_until_wrap) continue;
             if (nn->tick < win_start_tick || nn->tick >= win_start_tick + clip_ticks)
                 continue;
@@ -855,13 +867,15 @@ static int rmx_slicer_apply(seq8_instance_t *inst, int t, int c) {
     clip_t *cl = &inst->tracks[t].clips[c];
     {
         au_track_t *at = &inst->au_trk[t];
-        static uint8_t xr[SEQ_STEPS], xs[SEQ_STEPS], xa[SEQ_STEPS], xl[SEQ_STEPS];
+        /* (as long as the longest clip: a grown one's steps reach past 256) */
+        static uint8_t xr[CLIP_CAP_MAX], xs[CLIP_CAP_MAX], xa[CLIP_CAP_MAX], xl[CLIP_CAP_MAX];
+        const size_t ncap = cl->cap;
         uint16_t tps0 = cl->ticks_per_step ? cl->ticks_per_step : (uint16_t)TICKS_PER_STEP;
         int k, n;
         au_rmx_slicer_build(inst, t, c);
-        n = at->rmx_sn_n < MAX_NOTES_PER_CLIP ? at->rmx_sn_n : MAX_NOTES_PER_CLIP;
+        n = at->rmx_sn_n < cl->note_cap ? at->rmx_sn_n : cl->note_cap;
         /* each remixed step's sound: its source step's own, the remix's on top */
-        memset(xr, 0, sizeof xr); memset(xs, 0, sizeof xs); memset(xa, 0, sizeof xa); memset(xl, 0, sizeof xl);
+        memset(xr, 0, ncap); memset(xs, 0, ncap); memset(xa, 0, ncap); memset(xl, 0, ncap);
         for (k = 0; k < n; k++) {
             const note_t *rn = &inst->rmx_sn[t][k];
             uint16_t id = (uint16_t)(rn->pad[0] | (rn->pad[1] << 8));
@@ -892,38 +906,37 @@ static int rmx_slicer_apply(seq8_instance_t *inst, int t, int c) {
             cl->notes[k].suppress_until_wrap = 0;
         }
         cl->note_count = (uint16_t)n;
-        memcpy(cl->step_xrev, xr, SEQ_STEPS); memcpy(cl->step_xsemi, xs, SEQ_STEPS);
-        memcpy(cl->step_xstart, xa, SEQ_STEPS); memcpy(cl->step_xlen, xl, SEQ_STEPS);
+        memcpy(cl->step_xrev, xr, ncap); memcpy(cl->step_xsemi, xs, ncap);
+        memcpy(cl->step_xstart, xa, ncap); memcpy(cl->step_xlen, xl, ncap);
         cl->pfx_params.rmx_on = 0;
         at->rmx_sclip = 0xFF; at->rmx_slive = 0;           /* playback takes the clip as it is now */
     }
     return cl->note_count;
 }
 
-static void bake_clip(seq8_instance_t *inst, int t, int c, int loops, int wrap,
-                      int apply_conductor) {
+/* A melodic bake's result: the notes over total_ticks, the clip's new
+ * length and step size (and, for the log, how it was made). `heap`: the
+ * notes' room when computed off the SPI thread (the feeder frees it). */
+typedef struct {
+    bake_note_t *out; int n;
+    uint16_t new_length, tps; uint32_t total_ticks;
+    int capped, eff_loops, loops, cycle_steps, do_cond, out_cap;
+    void *heap;
+} bake_res_t;
+
+/* Clip c of track t baked into r, nothing written to it: its notes through
+ * the stages over `loops` passes, at most `max_len` steps (256 inline; a
+ * grown clip's bake job: the size its clip was grown to). Inline on the SPI
+ * thread in static room; with g_bake_off (the feeder) on the heap. 0 = no
+ * result (the heap refused room). */
+/* `src`: the clip read (the feeder's snapshot of it), NULL = clip c itself. */
+static int bake_clip_compute(seq8_instance_t *inst, int t, int c, int loops, int wrap,
+                             int apply_conductor, uint32_t max_len, const clip_t *src, bake_res_t *r) {
     seq8_track_t *tr = &inst->tracks[t];
-    clip_t *cl;
+    const clip_t *cl = src ? src : &tr->clips[c];
     int ni, si, ri;
-    if (tr->pad_mode == PAD_MODE_DRUM) return;
-    if (tr->pad_mode == PAD_MODE_CONDUCT) return; /* Conductor has no bake output */
-    cl = &tr->clips[c];
-    if (cl->ext) return;                          /* a grown clip: bake holds 256 steps */
-    if (cl->note_count == 0) return;
-    if (loops < 1) loops = 1;
-    if (loops > 4) loops = 4;
-
-    undo_begin_single(inst, t, c);
-
-    /* REMIX on a Slicer: it comes first in the signal (the remix makes the
-     * notes NOTE FX then plays with), so the bake takes the remixed steps —
-     * exactly what playback builds — as the clip's, and turns REMIX off; the
-     * stages below then bake NOTE FX over them (Josh, 2026-11-11: "the idea
-     * behind bake is flatten what you hear in the context of the track type") */
-    if (tr->pad_mode == PAD_MODE_SLICER && cl->pfx_params.rmx_on) {
-        if (!rmx_slicer_apply(inst, t, c)) { clip_build_steps_from_notes(cl); inst->state_dirty = 1; return; }
-    }
-
+    g_bake_fail = 0;
+    memset(r, 0, sizeof *r);
     /* SCENE-bake "Apply Conductor?": fold the Conductor's transposition into
      * this responder clip against the Conductor's clip at the same scene index.
      * Only when requested, a Conductor exists, this isn't the Conductor track,
@@ -1001,15 +1014,26 @@ static void bake_clip(seq8_instance_t *inst, int t, int c, int loops, int wrap,
         }
     }
 
-    uint16_t new_length  = (uint16_t)clamp_i((int)cycle_steps * effectiveLoops, 1, 256);
+    uint16_t new_length  = (uint16_t)clamp_i((int)cycle_steps * effectiveLoops, 1, (int)max_len);
     uint32_t total_ticks = (uint32_t)new_length * tps;
 
-    static bake_note_t bake_a[BAKE_BUF];
-    static bake_note_t bake_b[BAKE_BUF];
-    static bake_note_t bake_out[BAKE_BUF * 4]; /* accumulates all cycles */
+    static bake_note_t bake_a_s[BAKE_BUF];
+    static bake_note_t bake_b_s[BAKE_BUF];
+    static bake_note_t bake_out_s[BAKE_BUF * 4]; /* accumulates all cycles */
+    bake_note_t *bake_a = bake_a_s, *bake_b = bake_b_s, *bake_out = bake_out_s;
+    int rcap = BAKE_BUF;          /* a cycle's notes */
     int total_out = 0;
     int out_cap   = BAKE_BUF * 4; /* bake_out capacity; effectiveLoops may exceed `loops` */
     int _bake_capped = 0;
+    if (g_bake_off) {             /* off the SPI thread: a grown clip's room, on the heap */
+        rcap = cl->note_cap > BAKE_BUF ? (int)cl->note_cap : BAKE_BUF;
+        const int ncap = (int)CLIP_NOTE_CAP(max_len > SEQ_STEPS ? max_len : SEQ_STEPS);
+        out_cap = ncap > BAKE_BUF * 4 ? ncap : BAKE_BUF * 4;
+        bake_a = malloc((size_t)rcap * sizeof *bake_a);
+        bake_b = malloc((size_t)rcap * sizeof *bake_b);
+        bake_out = malloc((size_t)out_cap * sizeof *bake_out);
+        if (!bake_a || !bake_b || !bake_out) { free(bake_a); free(bake_b); free(bake_out); return 0; }
+    }
 
     int loop;
     for (loop = 0; loop < effectiveLoops; loop++) {
@@ -1021,13 +1045,13 @@ static void bake_clip(seq8_instance_t *inst, int t, int c, int loops, int wrap,
          * For each source note we compute the directional position(s) inside
          * this cycle and emit there. PP yields up to 2 positions per source
          * note (ascending + descending), endpoints only emit once. */
-        for (ni = 0; ni < cl->note_count && a_count < BAKE_BUF; ni++) {
+        for (ni = 0; ni < cl->note_count && a_count < rcap; ni++) {
             note_t *nn = &cl->notes[ni];
             if (nn->suppress_until_wrap) continue;
             if (nn->tick < win_start_tick || nn->tick >= win_start_tick + clip_ticks)
                 continue;
             /* v=34 trig conditions: iter gates by bake cycle index, random rolls per-note */
-            uint16_t _sidx = note_step(nn->tick, SEQ_STEPS, tps);
+            uint16_t _sidx = note_step(nn->tick, cl->cap, tps);
             if (!step_trig_pass(cl, _sidx, (uint32_t)loop, &fx.rng)) continue;
             uint32_t rel_tick = nn->tick - win_start_tick;
 
@@ -1075,12 +1099,12 @@ static void bake_clip(seq8_instance_t *inst, int t, int c, int loops, int wrap,
                                                   : (uint16_t)gate;
 
             int ei, _k, gi;
-            for (ei = 0; ei < emit_count && a_count < BAKE_BUF; ei++) {
+            for (ei = 0; ei < emit_count && a_count < rcap; ei++) {
                 uint32_t eff_tick = bake_apply_quantize(emit_ticks[ei], tps, cycle_steps, fx.quantize);
-                for (_k = 0; _k < _ratch && a_count < BAKE_BUF; _k++) {
+                for (_k = 0; _k < _ratch && a_count < rcap; _k++) {
                     uint32_t _sub_tick = eff_tick + (uint32_t)_k * _sub_interval;
                     if (_sub_tick >= cycle_ticks) break;
-                    for (gi = 0; gi < gc && a_count < BAKE_BUF; gi++)
+                    for (gi = 0; gi < gc && a_count < rcap; gi++)
                         bake_a[a_count++] = (bake_note_t){ _sub_tick, _final_gate,
                                                            gen[gi], (uint8_t)vel, gen[0],
                                                            cl->step_xrev[_sidx], cl->step_xsemi[_sidx],
@@ -1099,10 +1123,10 @@ static void bake_clip(seq8_instance_t *inst, int t, int c, int loops, int wrap,
                 out_count = bake_stage_midi_dly(inst, scale_aware, effectiveLoops == 1 ? 2 : 1, &fx, cycle_ticks,
                                                 (wrap && loop == effectiveLoops - 1) ? UINT32_MAX
                                                     : (uint32_t)(effectiveLoops - loop) * cycle_ticks,
-                                                in_buf, in_count, out_buf, BAKE_BUF);
+                                                in_buf, in_count, out_buf, rcap);
             else
                 out_count = bake_stage_arp_out(inst, &fx, cycle_ticks,
-                                               in_buf, in_count, out_buf, BAKE_BUF, wrap && loop == effectiveLoops - 1);
+                                               in_buf, in_count, out_buf, rcap, wrap && loop == effectiveLoops - 1);
             bake_note_t *tmp = in_buf; in_buf = out_buf; out_buf = tmp;
             in_count = out_count;
         }
@@ -1125,7 +1149,26 @@ static void bake_clip(seq8_instance_t *inst, int t, int c, int loops, int wrap,
             total_out++;
         }
     }
+    if (g_bake_off) {
+        free(bake_a); free(bake_b);
+        if (g_bake_fail) { free(bake_out); return 0; }
+    }
+    r->out = bake_out; r->n = total_out; r->heap = g_bake_off ? bake_out : NULL;
+    r->new_length = new_length; r->tps = tps; r->total_ticks = total_ticks;
+    r->capped = _bake_capped; r->eff_loops = effectiveLoops; r->loops = loops;
+    r->cycle_steps = cycle_steps; r->do_cond = do_cond; r->out_cap = out_cap;
+    return 1;
+}
 
+/* ...and written into it (the SPI thread): what the bake leaves. */
+static void bake_clip_write(seq8_instance_t *inst, int t, int c, const bake_res_t *r) {
+    seq8_track_t *tr = &inst->tracks[t];
+    clip_t *cl = &tr->clips[c];
+    const uint16_t new_length = r->new_length, tps = r->tps;
+    const uint32_t total_ticks = r->total_ticks;
+    const bake_note_t *bake_out = r->out;
+    const int total_out = r->n;
+    int ri;
     /* Write results back; clip_init also clears pfx_params + resets playback_dir
      * to Forward (direction is now "frozen" into the note positions). */
     /* P7: the PARAM AUTOMATION store's entries are pinned to the PRE-bake
@@ -1150,9 +1193,9 @@ static void bake_clip(seq8_instance_t *inst, int t, int c, int loops, int wrap,
     /* a Slicer's steps keep their own sound: each on the step its note lands on */
     if (tr->pad_mode == PAD_MODE_SLICER)
         for (ri = 0; ri < total_out; ri++) {
-            bake_note_t *bn = &bake_out[ri];
+            const bake_note_t *bn = &bake_out[ri];
             if (bn->tick >= total_ticks) continue;
-            uint16_t d = note_step(bn->tick, SEQ_STEPS, tps);
+            uint16_t d = note_step(bn->tick, cl->cap, tps);
             cl->step_xrev[d] = bn->xrev; cl->step_xsemi[d] = bn->xsemi;
             cl->step_xstart[d] = bn->xstart; cl->step_xlen[d] = bn->xlen;
         }
@@ -1162,14 +1205,237 @@ static void bake_clip(seq8_instance_t *inst, int t, int c, int loops, int wrap,
     /* Conductor-LCM extension may push the baked span past the bake_out
      * buffer cap (or the 256-step clip length clamp). The existing guards
      * truncate safely; surface it so the silent cap is visible. */
-    if (do_cond && (_bake_capped ||
-            (int)cycle_steps * effectiveLoops > new_length)) {
+    if (r->do_cond && (r->capped ||
+            r->cycle_steps * r->eff_loops > new_length)) {
         char _bcap[120];
         snprintf(_bcap, sizeof(_bcap),
             "  bakeclip t=%d CAPPED effLoops=%d (loops=%d) newLen=%d out=%d/%d",
-            t, effectiveLoops, loops, (int)new_length, total_out, out_cap);
+            t, r->eff_loops, r->loops, (int)new_length, total_out, r->out_cap);
         seq8_ilog(inst, _bcap);
     }
+}
+
+static void bake_clip(seq8_instance_t *inst, int t, int c, int loops, int wrap,
+                      int apply_conductor) {
+    seq8_track_t *tr = &inst->tracks[t];
+    clip_t *cl;
+    if (tr->pad_mode == PAD_MODE_DRUM) return;
+    if (tr->pad_mode == PAD_MODE_CONDUCT) return; /* Conductor has no bake output */
+    cl = &tr->clips[c];
+    if (cl->ext) return;                          /* a grown clip: bake holds 256 steps */
+    if (cl->note_count == 0) return;
+    if (loops < 1) loops = 1;
+    if (loops > 4) loops = 4;
+
+    undo_begin_single(inst, t, c);
+
+    /* REMIX on a Slicer: it comes first in the signal (the remix makes the
+     * notes NOTE FX then plays with), so the bake takes the remixed steps —
+     * exactly what playback builds — as the clip's, and turns REMIX off; the
+     * stages below then bake NOTE FX over them (Josh, 2026-11-11: "the idea
+     * behind bake is flatten what you hear in the context of the track type") */
+    if (tr->pad_mode == PAD_MODE_SLICER && cl->pfx_params.rmx_on) {
+        if (!rmx_slicer_apply(inst, t, c)) { clip_build_steps_from_notes(cl); inst->state_dirty = 1; return; }
+    }
+    bake_res_t r;
+    if (!bake_clip_compute(inst, t, c, loops, wrap, apply_conductor, SEQ_STEPS, NULL, &r)) return;
+    bake_clip_write(inst, t, c, &r);
+}
+
+/* ---- The bake job: a grown clip's bake ----
+ * The SPI thread never allocates, and a clip grown past 256 steps bakes into
+ * more notes than the static buffers hold, in more time than a block has. So
+ * its bake is a job, one at a time (a new bake ends the one before):
+ *   BK_ROOM     the clip grows as far as the result reaches (a bake unrolls
+ *               loops), and its Undo step's room is made. A Slicer's REMIX is
+ *               applied then (the step taken first), as the inline bake does.
+ *   BK_COMPUTE  the feeder bakes a snapshot of the clip on the heap
+ *               (bk_service) and hands the result over, with a hash of what
+ *               it read. The SPI thread writes it once the clip still hashes
+ *               the same (the Undo step taken first) — an edit since: baked
+ *               again — and gives the result back for the feeder to free.
+ *   BK_DONE, BK_REFUSED (the song's memory) or BK_BUSY (the clip kept
+ *   changing under it: BK_TRIES bakes thrown away).
+ * The UI sends the bake with a sequence number and waits on bake_ready
+ * "<seq> <state>": 1 done, 0 working, -1 refused, -2 busy. A bake that is not a job
+ * answers 1 at once. bake_cancel ends a job (a clip it grew stays grown). */
+enum { BK_IDLE = 0, BK_ROOM = 1, BK_COMPUTE = 2, BK_DONE = 3, BK_REFUSED = -1, BK_BUSY = -2 };
+#define BK_TRIES 8
+typedef struct {
+    bake_res_t r;
+    uint64_t hash;                     /* of what the bake read (bk_src_hash) */
+    uint32_t seq, cap;                 /* the job it was baked for */
+    uint8_t  t, c, loops, wrap, fail;
+} bk_res_t;
+
+static void pa_long_lanes(const seq8_instance_t *inst, int t, int c, uint32_t *n, uint32_t *most);   /* seq8_param_auto.c */
+static int undo_slots_room(seq8_instance_t *inst, int ns, const uint32_t *need, const uint32_t *lane_n,
+                           const uint32_t *lane_cap, int ask, int lslot);
+
+static uint64_t bk_mix(uint64_t h, const void *p, size_t n) {
+    const uint8_t *b = (const uint8_t *)p;
+    for (; n >= 8; b += 8, n -= 8) { uint64_t w; memcpy(&w, b, 8); h = (h ^ w) * 0x100000001b3ull; h ^= h >> 29; }
+    for (; n; n--) h = (h ^ *b++) * 0x100000001b3ull;
+    return h;
+}
+/* What a melodic bake of cl reads: its settings, its notes, its step arrays.
+ * The feeder hashes it before baking, the SPI thread before writing. */
+static uint64_t bk_src_hash(const seq8_instance_t *inst, const clip_t *cl) {
+    const uint32_t cap = cl->cap;
+    const uint32_t nc = cl->note_count < cl->note_cap ? cl->note_count : cl->note_cap;
+    const uint32_t hd[4] = { cap, nc, ((uint32_t)cl->length << 16) | cl->loop_start,
+                             ((uint32_t)cl->ticks_per_step << 16) | ((uint32_t)cl->playback_dir << 8) | cl->playback_audio_reverse };
+    const uint8_t *arr[7] = { cl->step_iter, cl->step_random, cl->step_ratchet, cl->step_xrev,
+                              cl->step_xsemi, cl->step_xstart, cl->step_xlen };
+    uint64_t h = bk_mix(1469598103934665603ull, hd, sizeof hd);
+    h = bk_mix(h, &cl->pfx_params, sizeof cl->pfx_params);
+    h = bk_mix(h, &inst->scale_aware, sizeof inst->scale_aware);
+    h = bk_mix(h, cl->notes, (size_t)nc * sizeof(note_t));
+    for (int i = 0; i < 7; i++) h = bk_mix(h, arr[i], cap);
+    return h;
+}
+
+/* FEEDER: clip (t,c) as it stands, on the heap, bound to the storage it has.
+ * The SPI thread may change it meanwhile, so every bound is the block's or
+ * clamped to it (the block is not freed under the feeder: cb_service frees on
+ * this thread). What it reads torn, the hash tells. */
+static clip_t *bk_snapshot(seq8_instance_t *inst, int t, int c) {
+    const clip_t *o = &inst->tracks[t].clips[c];
+    clip_t *s = (clip_t *)malloc(sizeof *s);
+    if (!s) return NULL;
+    memcpy(s, o, sizeof *s);
+    s->ext = __atomic_load_n(&o->ext, __ATOMIC_ACQUIRE);
+    if (s->ext) {
+        uint32_t have = ((const cb_hdr_t *)s->ext)->cap;
+        if (have > CLIP_CAP_MAX) have = CLIP_CAP_MAX;
+        if (s->cap > have || s->cap < SEQ_STEPS || s->cap % SEQ_STEPS) s->cap = (uint16_t)(have - have % SEQ_STEPS);
+    }
+    clip_bind(s);
+    if (s->note_count > s->note_cap) s->note_count = s->note_cap;
+    if (s->length < 1) s->length = 1;
+    if (s->length > s->cap) s->length = s->cap;
+    if ((uint32_t)s->loop_start + s->length > s->cap) s->loop_start = (uint16_t)(s->cap - s->length);
+    return s;
+}
+
+/* FEEDER: free what the SPI thread gave back; bake the job waiting. */
+static void bk_service(seq8_instance_t *inst) {
+    bk_res_t *f = (bk_res_t *)__atomic_exchange_n(&inst->bk_free, NULL, __ATOMIC_ACQ_REL);
+    if (f) { free(f->r.heap); free(f); }
+    if (__atomic_load_n(&inst->bk_state, __ATOMIC_ACQUIRE) != BK_COMPUTE) return;
+    if (__atomic_load_n(&inst->bk_res, __ATOMIC_ACQUIRE)) return;          /* one not taken yet */
+    bk_res_t *res = (bk_res_t *)calloc(1, sizeof *res);
+    if (!res) return;                                                     /* next time */
+    res->seq = __atomic_load_n(&inst->bk_seq, __ATOMIC_ACQUIRE);
+    res->t = inst->bk_t; res->c = inst->bk_c; res->loops = inst->bk_loops; res->wrap = inst->bk_wrap;
+    res->cap = inst->bk_cap;
+    if (res->t >= NUM_TRACKS || !clip_idx_ok(res->c)) { free(res); return; }
+    clip_t *s = bk_snapshot(inst, res->t, res->c);
+    if (!s) res->fail = 1;
+    else {
+        res->hash = bk_src_hash(inst, s);
+        g_bake_off = 1;
+        if (!bake_clip_compute(inst, res->t, res->c, res->loops, res->wrap, 0, res->cap, s, &res->r)) res->fail = 1;
+        g_bake_off = 0;
+        free(s);
+    }
+    __atomic_store_n(&inst->bk_res, res, __ATOMIC_RELEASE);
+}
+
+/* The feeder stopped: what it held. */
+static void bk_shutdown(seq8_instance_t *inst) {
+    bk_res_t *r[2] = { (bk_res_t *)inst->bk_res, (bk_res_t *)inst->bk_free };
+    for (int i = 0; i < 2; i++) if (r[i]) { free(r[i]->r.heap); free(r[i]); }
+    inst->bk_res = inst->bk_free = NULL;
+}
+
+/* The steps a bake of cl over `loops` passes reaches (at most the longest clip). */
+static uint32_t bk_reach(const clip_t *cl, int loops) {
+    const uint32_t n = (uint32_t)playback_cycle_steps(cl->playback_dir, cl->playback_audio_reverse, cl->length) * (uint32_t)loops;
+    return n > CLIP_CAP_MAX ? CLIP_CAP_MAX : n;
+}
+/* SPI thread: does the clip need a job to bake? A melodic clip with notes,
+ * grown, or unrolled past 256 steps. */
+static int bk_wanted(const seq8_instance_t *inst, int t, int c, int loops) {
+    const seq8_track_t *tr = &inst->tracks[t];
+    const clip_t *cl = &tr->clips[c];
+    return tr->pad_mode != PAD_MODE_DRUM && tr->pad_mode != PAD_MODE_CONDUCT && cl->note_count
+        && (cl->ext || bk_reach(cl, loops) > SEQ_STEPS);
+}
+/* SPI thread: the bake key, for a grown clip. */
+static void bk_start(seq8_instance_t *inst, int t, int c, int loops, int wrap, uint32_t seq) {
+    const clip_t *cl = &inst->tracks[t].clips[c];
+    uint32_t need = bk_reach(cl, loops);
+    if (need < cl->cap) need = cl->cap;
+    inst->bk_seq = seq;
+    inst->bk_t = (uint8_t)t; inst->bk_c = (uint8_t)c;
+    inst->bk_loops = (uint8_t)loops; inst->bk_wrap = (uint8_t)wrap;
+    inst->bk_cap = (need + SEQ_STEPS - 1) / SEQ_STEPS * SEQ_STEPS;
+    inst->bk_tries = 0; inst->bk_asked = 0; inst->bk_undone = 0;
+    __atomic_store_n(&inst->bk_state, (int8_t)BK_ROOM, __ATOMIC_RELEASE);
+}
+/* SPI thread: a bake answered at once (not a job), or a job ended. */
+static void bk_answer(seq8_instance_t *inst, uint32_t seq, int state) {
+    inst->bk_seq = seq;
+    __atomic_store_n(&inst->bk_state, (int8_t)state, __ATOMIC_RELEASE);
+}
+
+/* SPI thread: the room for the clip's Undo step. 1 in, 0 not yet, -1 refused. */
+static int bk_undo_room(seq8_instance_t *inst, int t, int c) {
+    uint32_t need = inst->tracks[t].clips[c].cap, ln = 0, lc = 0;
+    if (song_hid_mask(&inst->song)) return 1;          /* (the song keeps no Undo meanwhile) */
+    pa_long_lanes(inst, t, c, &ln, &lc);
+    return undo_slots_room(inst, 1, &need, &ln, &lc, 1, -1);
+}
+
+/* SPI thread, once a block. */
+static void bk_step(seq8_instance_t *inst) {
+    const int t = inst->bk_t, c = inst->bk_c;
+    bk_res_t *r = (bk_res_t *)__atomic_load_n(&inst->bk_res, __ATOMIC_ACQUIRE);
+    if (r && !__atomic_load_n(&inst->bk_free, __ATOMIC_ACQUIRE)) {
+        const int mine = inst->bk_state == BK_COMPUTE && r->seq == inst->bk_seq && r->t == t && r->c == c
+                      && r->loops == inst->bk_loops && r->wrap == inst->bk_wrap && r->cap == inst->bk_cap;
+        if (mine && !r->fail) {
+            const int u = bk_undo_room(inst, t, c);
+            if (u == 0) return;                          /* kept until its Undo room is back */
+            if (u < 0) bk_answer(inst, inst->bk_seq, BK_REFUSED);
+            else if (bk_src_hash(inst, &inst->tracks[t].clips[c]) != r->hash) {
+                if (++inst->bk_tries >= BK_TRIES) bk_answer(inst, inst->bk_seq, BK_BUSY);   /* else baked again */
+            } else {
+                if (!inst->bk_undone) undo_begin_single(inst, t, c);
+                bake_clip_write(inst, t, c, &r->r);
+                bk_answer(inst, inst->bk_seq, BK_DONE);
+            }
+        } else if (mine) bk_answer(inst, inst->bk_seq, BK_REFUSED);
+        __atomic_store_n(&inst->bk_res, NULL, __ATOMIC_RELEASE);
+        __atomic_store_n(&inst->bk_free, r, __ATOMIC_RELEASE);   /* the feeder frees it */
+        return;
+    }
+    if (inst->bk_state != BK_ROOM) return;
+    seq8_track_t *tr = &inst->tracks[t];
+    clip_t *cl = &tr->clips[c];
+    if (cl->cap < inst->bk_cap) {                        /* grown as far as the result */
+        if (inst->cb_refused[t][c] && inst->bk_asked) { bk_answer(inst, inst->bk_seq, BK_REFUSED); return; }
+        if ((!inst->cb_pending[t][c] || inst->cb_refused[t][c]) && clip_grow_request(inst, t, c, inst->bk_cap))
+            inst->bk_asked = 1;
+        return;
+    }
+    {
+        const int u = bk_undo_room(inst, t, c);
+        if (u < 0) { bk_answer(inst, inst->bk_seq, BK_REFUSED); return; }
+        if (!u) return;
+    }
+    /* REMIX on a Slicer first, as the inline bake: its step taken now */
+    if (tr->pad_mode == PAD_MODE_SLICER && cl->pfx_params.rmx_on) {
+        undo_begin_single(inst, t, c);
+        inst->bk_undone = 1;
+        if (!rmx_slicer_apply(inst, t, c)) {
+            clip_build_steps_from_notes(cl); inst->state_dirty = 1;
+            bk_answer(inst, inst->bk_seq, BK_DONE);
+            return;
+        }
+    }
+    __atomic_store_n(&inst->bk_state, (int8_t)BK_COMPUTE, __ATOMIC_RELEASE);
 }
 
 /* Per-lane drum bake: applies vel/gate/timing/arp effects per lane.

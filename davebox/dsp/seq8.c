@@ -2577,6 +2577,16 @@ typedef struct {
     uint8_t undo_locked; /* set during scene bake to block individual undo_begin calls */
     uint8_t bake_au_kept; /* the last scene bake's Audio tracks left following the Conductor (bit t) */
     uint32_t bake_seq;    /* scene bakes done: the UI waits for its own before reading bake_au_kept */
+    /* A bake that touches a grown clip: a job (seq8_bake.c, "The bake job").
+     * bk_state is the SPI thread's; the feeder reads it (and bk_seq, the
+     * target) and answers through bk_res, the SPI thread handing a result
+     * back through bk_free. */
+    int8_t   bk_state;                      /* BK_*: idle, room, compute, done, refused */
+    uint8_t  bk_t, bk_c, bk_loops, bk_wrap, bk_tries, bk_asked, bk_undone;
+    uint32_t bk_seq;                        /* the bake the UI waits for (bake_ready) */
+    uint32_t bk_cap;                        /* steps the clip grows to for the result */
+    void    *bk_res;                        /* feeder -> SPI: a result (bk_res_t) */
+    void    *bk_free;                       /* SPI -> feeder: a result to free */
     drum_row_snap_t drum_row_undo_lanes[2];
     drum_row_snap_t drum_row_redo_lanes[2];
 
@@ -3975,8 +3985,11 @@ static void clip_grow_apply(seq8_instance_t *inst) {
     }
 }
 
+static void bk_service(seq8_instance_t *inst);       /* seq8_bake.c: the feeder bakes a grown clip */
+static void bk_shutdown(seq8_instance_t *inst);      /* ...and its results freed (the feeder stopped) */
 static void lane_pool_refill(seq8_instance_t *inst) {
     cb_service(inst);
+    bk_service(inst);
     at_pool_refill(inst);
     hid_pool_refill(inst);
     snap_pool_refill(inst);
@@ -10574,6 +10587,7 @@ static void destroy_instance(void *instance) {
     { int _t; for (_t = 0; _t < NUM_TRACKS; _t++) drum_clips_free(&inst->tracks[_t]); }
     for (int c = 0; c < NUM_CLIPS; c++) free(inst->flat_drum[c]);   /* Flatten's kept drum clips (their lanes: below) */
     lane_pool_shutdown(inst);      /* joins the feeder; frees every drum lane */
+    bk_shutdown(inst);             /* a bake job's result, if one is held */
     au_shutdown(inst);             /* joins the loader; frees every sample */
     { uint32_t k; for (k = inst->dc_ring_tail; k != inst->dc_ring_head; k++) free(inst->dc_ring[k % DC_RING]); }
     for (uint32_t k = inst->cb_rel_tail; k != inst->cb_rel_head; k++) cb_free(inst->cb_rel[k % CB_REL_RING]);
@@ -12920,6 +12934,13 @@ static int get_param(void *instance, const char *key, char *out, int out_len) {
      * Conductor shift changed — not folded, still following (bit t) */
     if (!strcmp(key, "bake_au_kept"))
         return snprintf(out, out_len, "%u %d", (unsigned)inst->bake_seq, (int)inst->bake_au_kept);
+    /* "<seq> <state>": the last bake sent — 1 done, 0 working, -1 refused
+     * (memory), -2 busy (its clip kept changing) */
+    if (!strcmp(key, "bake_ready")) {
+        const int st = __atomic_load_n(&inst->bk_state, __ATOMIC_ACQUIRE);
+        return snprintf(out, out_len, "%u %d", (unsigned)inst->bk_seq,
+                        st < 0 ? st : (st == BK_ROOM || st == BK_COMPUTE) ? 0 : 1);
+    }
 
     /* The lead, for measuring it: "active held full lead_ticks dl0..dl7"
      * (dlN: frames of sound still in track N's Audio delay line). */
@@ -14983,6 +15004,7 @@ static void render_block_audio(void *instance, int16_t *out_lr, int frames) {
     if (instance) song_job_step((seq8_instance_t *)instance);
     if (instance) conv_step((seq8_instance_t *)instance);   /* conversions waiting for memory */
     if (instance) cp_step((seq8_instance_t *)instance);     /* ...and Session copies */
+    if (instance) bk_step((seq8_instance_t *)instance);     /* ...and a grown clip's bake */
     render_block(instance, out_lr, frames);
     if (instance) au_render((seq8_instance_t *)instance, frames);
     /* the input heard straight (Monitor On, no take: seq8_audio_rec.c) */
