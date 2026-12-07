@@ -30,7 +30,7 @@ the section into a versioned heading at release time.
   part of the song: hold [Loop] and tap the first and last steps (pages between them are fine),
   or hold a region's step and press [Loop]; the steps inside the loop and the [Loop] button blink,
   and the header says LOOP. Regions show on the steps in their own color (unique white, linked green, or
-  one you choose from the region's menu). Hold a region's step to open its menu (Edit region clips,
+  one you choose from the region's menu), bright on the step where a region starts and much darker where it continues. Hold a region's step to open its menu (Edit region clips,
   Split here, Insert..., Merge previous, Merge next, Delete, Make unique, Color), or hold it and tap a later step to change its
   length. Edit region clips opens the selected track's clip in that region in Track View (asking
   first when it is a linked Session clip); its header names the region (U3, S1 LINKED) and the

@@ -27,7 +27,10 @@ const { TICK_MS_FOR_TESTS } = await import('../../ui/ui_state.mjs');
 const sf = await import('../../ui/ui_song_frame.mjs');
 const PLAY = 85;
 const White_ = hc.White;
-const WHITE = hc.White, GREY = hc.LightGrey, GREEN = 11, GREEN_DIM = 85, BLUE = 17, BLUE_DIM = 97;
+/* the dims are the palette's darkest twins (64 + 2c, about a tenth), so a
+ * region's start stands out from its continuation on a step button; a gap in
+ * the loop at rest blinks a white region's dim, a gap while Loop is held GREY */
+const WHITE = hc.White, GREY = hc.LightGrey, WHITE_DIM = hc.DarkGrey, GREEN = 11, GREEN_DIM = 86, BLUE = 17, BLUE_DIM = 98;
 
 let rev = 1, seq = 1, jobs = 0, loop = { set: 0, on: 0, a: 0, b: 0 };
 const digest = (lenSteps, o) => {
@@ -155,7 +158,7 @@ step('⭐⭐ the Color row: click, the jog runs the palette, the steps follow, s
     assert(list().sel === C - 1 && S.song.sr[0].color === 1, 'the jog still edits after the click');
     stepUp(1);
     at(OFF_OFF);
-    assert(led(0) === 1 && led(1) === 65, 'the region shows its color: ' + leds());
+    assert(led(0) === 1 && led(1) === 66, 'the region shows its color: ' + leds());
     reset();
 });
 
@@ -188,7 +191,7 @@ step('⭐⭐ Split here keeps the color on both halves; Make unique keeps a chos
     reset();
     holdMenu(0); menuTo('unique'); click(); stepUp(0);          /* Make unique on R1, default */
     at(OFF_OFF);
-    assert(led(0) === WHITE && led(1) === GREY, 'a default region made unique is white: ' + leds());
+    assert(led(0) === WHITE && led(1) === WHITE_DIM, 'a default region made unique is white: ' + leds());
     reset();
 });
 
@@ -313,7 +316,7 @@ step('⭐⭐ the loop on, at rest: the steps inside blink (a gap dim white) at h
     l = ledsAt(HOLD_ON);
     assert(JSON.stringify(l) === JSON.stringify([0, 0, 0, 0, 0, 0, WHITE, 0]), 'the loop blinked at the held rate ' + l);
     l = ledsAt(LOOP_ON);
-    assert(JSON.stringify(l) === JSON.stringify([GREEN, GREEN_DIM, GREY, GREY, BLUE, BLUE_DIM, WHITE, 0]), 'loop blink on ' + l);
+    assert(JSON.stringify(l) === JSON.stringify([GREEN, GREEN_DIM, WHITE_DIM, WHITE_DIM, BLUE, BLUE_DIM, WHITE, 0]), 'loop blink on ' + l);
     /* the playhead inside the loop: steady White */
     rig.dsp.song_pos = '1 70 0'; tick(4);
     assert(ledsAt(OFF_OFF)[4] === WHITE && ledsAt(LOOP_ON)[4] === WHITE, 'the playhead blinked');
@@ -321,7 +324,7 @@ step('⭐⭐ the loop on, at rest: the steps inside blink (a gap dim white) at h
     /* a held step blinks at its own rate, apart from the loop */
     stepDown(2);
     l = ledsAt(LOOP_ON);
-    assert(l[2] === 0 && l[3] === GREY, 'held vs loop at the loop\'s on phase: ' + l);
+    assert(l[2] === 0 && l[3] === WHITE_DIM, 'held vs loop at the loop\'s on phase: ' + l);
     l = ledsAt(HOLD_ON);
     assert(l[2] === WHITE && l[3] === 0, 'held vs loop at the held on phase: ' + l);
     stepUp(2);
@@ -490,7 +493,7 @@ step('⭐⭐ the loop on, not from the song start: the step before it is steady;
     loop = { set: 1, on: 1, a: 32, b: 64 }; rev++; digest(112); settle();
     let a = ledsAt(OFF_OFF), b = ledsAt(LOOP_ON);
     assert(a[1] === GREEN_DIM && b[1] === GREEN_DIM, 'the step before the loop blinked: ' + a[1] + '/' + b[1]);
-    assert(a[2] === 0 && b[2] === GREY, 'the loop\'s first step did not blink: ' + a[2] + '/' + b[2]);
+    assert(a[2] === 0 && b[2] === WHITE_DIM, 'the loop\'s first step did not blink: ' + a[2] + '/' + b[2]);
     assert(a[4] === BLUE && b[4] === BLUE, 'the step after the loop blinked');
     loop = { set: 1, on: 0, a: 32, b: 64 }; rev++; digest(112); settle();
     cc(LOOP, 127); tick();

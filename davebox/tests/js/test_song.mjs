@@ -138,8 +138,8 @@ step('⭐⭐ the overview: names on the strip, linked lanes solid and notched wh
 
 step('⭐ the step LEDs: a region starts bright, continues dim (linked green, unique white), gaps dark; the playhead white', () => {
     const c = r.song.songStepColor;
-    /* 11 is the palette's green, 85 its dim twin; a unique region's default is White, LightGrey dim */
-    assert(c(0) === 11 && c(1) === 85 && c(2) === 11 && c(4) === hc.White && c(5) === hc.LightGrey && c(6) === hc.White && c(7) === 0,
+    /* 11 is the palette's green, 86 its darkest twin; a unique region's default is White, DarkGrey dim */
+    assert(c(0) === 11 && c(1) === 86 && c(2) === 11 && c(4) === hc.White && c(5) === hc.DarkGrey && c(6) === hc.White && c(7) === 0,
            [c(0), c(1), c(2), c(4), c(5), c(6), c(7)].join(','));
     rig.dsp.song_pos = '1 100 0'; tick(8);
     assert(c(6) === 0, 'the playhead on a white step is the step dark: ' + c(6));

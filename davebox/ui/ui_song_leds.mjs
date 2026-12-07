@@ -41,7 +41,7 @@ const loopBlink = () => Math.floor(S.clockMs / LOOP_BLINK_MS) % 2 === 1;
  *   step blinks.
  *   At rest: a region's color, bright where it starts, dim through it, a gap
  *   dark. With the loop on, the steps inside it blink (that color and dark,
- *   a gap dim white and dark). The held step blinks faster; the playhead is
+ *   a gap dark grey, a white region's dim, and dark). The held step blinks faster; the playhead is
  *   White, steady — on a white step it shows as the step dark. */
 export function songStepColor(k) {
     const m = S.song, [a, b] = stepSpan(k);
@@ -62,7 +62,7 @@ export function songStepColor(k) {
     }
     if (m.run && m.pos >= a && m.pos < b) return bright === White ? LED_OFF : White;
     if (m.loopSet && m.loopOn && a < m.loopB && b > m.loopA)
-        return loopBlink() ? (r ? own : LightGrey) : LED_OFF;
+        return loopBlink() ? (r ? own : songDimColor(White)) : LED_OFF;
     return own;
 }
 

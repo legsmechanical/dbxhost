@@ -3,7 +3,7 @@
  * colors, and the mirror moved ahead of an edit's answer. Reads S; draws,
  * writes and lights nothing. (ui_song.mjs is the front.) */
 import { S } from './ui_state.mjs';
-import { LightGrey, White } from '/data/UserData/schwung/shared/constants.mjs';
+import { DarkGrey, White } from '/data/UserData/schwung/shared/constants.mjs';
 
 export const SONG_BAR = 16;              /* song steps per bar */
 
@@ -151,7 +151,7 @@ export function songLenText(n) {
 /* ---- LEDs ---------------------------------------------------------------- */
 
 /* A region's step color: one of the pad palette's colors that has a dim
- * twin (the palette's bright 1..26, dim at 63 + 2i), or White (dim: the light
+ * twin (the palette's bright 1..26, dim at 64 + 2i), or White (dim: the dark
  * grey). 0 is the region's kind's default: a unique region white, a linked
  * one green. Brightness says start (bright) or continuation (dim). */
 export const SONG_LINKED_GREEN = 11;
@@ -179,10 +179,12 @@ export function songRegionColor(w) {
     return isUnique(w) ? White : SONG_LINKED_GREEN;
 }
 
-/* A bright color's dim twin. */
+/* A bright color's dim twin: the palette's darkest one (about a tenth of
+ * the bright color, as the track dims), not its middle one at 63 + 2i (about
+ * a third), which on a step button reads too close to the bright start. */
 export function songDimColor(c) {
-    if (c === White) return LightGrey;
-    if (c >= 1 && c <= 26) return 63 + 2 * c;
+    if (c === White) return DarkGrey;
+    if (c >= 1 && c <= 26) return 64 + 2 * c;
     return c;
 }
 
