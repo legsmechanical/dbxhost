@@ -95,7 +95,18 @@ int main(void) {
     sscanf(hdr, "%u %d", &span, &n);
     HX_ASSERT(n == 1026 && read_render() == n, "the Apply-Conductor export the same");
 
+    /* with a MIDI delay: each note's echo too (the delay and same-pitch merge
+     * stages past 512 notes) */
+    hx_set_param(h, "t1_c0_pfx_set", "delay_level 127");
+    hx_set_param(h, "t1_c0_pfx_set", "delay_repeats 1");
+    hx_set_param(h, "t1_c0_pfx_set", "delay_retrig 0");
+    remove(RENDER);
+    hx_get_param(h, "t1_c0_export", hdr, sizeof hdr);
+    sscanf(hdr, "%u %d", &span, &n);
+    HX_ASSERT(read_render() == n && n >= 2 * 1024, "with a delay: every note and its echo, past 512");
+    HX_ASSERT(has_note(2046u * tps, 60 + 1023 % 12), "...the last note still in it");
+
     hx_destroy(h);
-    printf("PASS: export long clip (a 2,048-step clip of 1,024 notes exports whole; a ratchet past 256 on its own step; _export_cond too; a 256-step clip as before)\n");
+    printf("PASS: export long clip (a 2,048-step clip of 1,024 notes exports whole; a ratchet past 256 on its own step; _export_cond too; with a delay, every echo; a 256-step clip as before)\n");
     return 0;
 }
