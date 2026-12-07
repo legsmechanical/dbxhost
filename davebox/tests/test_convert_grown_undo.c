@@ -12,6 +12,7 @@
  *     3,000-point lane on clip 5: -> Audio takes its step (tN_convert_undo 1);
  *     Undo: melodic, every clip and the lane whole; Redo: Audio, empty; Undo
  *   - leaving Audio again (for melodic, for drum), then Undo
+ *   - a conversion taking no step afterwards lets its grown clip's block go
  *   - a drum track with a lane grown to 1,024 steps -> a Slicer, Undo, Redo
  *   - sent straight (no prep): the convert waits for its room, then converts
  *     with its step
@@ -47,6 +48,7 @@ static int convert(hx_t *h, int t, const char *kind) {
     hx_set_param(h, k, kind);
     const int r = wait_ready(h, t);
     if (r != 1) return r < 0 ? r : -9;
+    hx_render(h, CB_GRACE_PASSES + 4);   /* the UI sends the key a tick on, blocks later */
     snprintf(k, sizeof k, "t%d_convert_to_%s", t, kind);
     hx_set_param(h, k, "u");
     if (wait_ready(h, t) != 1) return -8;
@@ -128,6 +130,19 @@ int main(void) {
     HX_ASSERT(I->tracks[1].pad_mode == PAD_MODE_DRUM, "a drum track");
     hx_set_param(h, "undo_restore", "1");
     HX_ASSERT(I->tracks[1].pad_mode == PAD_MODE_AUDIO, "Undo: Audio again (its clips kept their blocks)");
+
+    /* ---- a conversion that takes no step lets a grown clip's block go ---- */
+    {
+        clip_t *c = &I->tracks[6].clips[1];
+        HX_ASSERT(clip_grow(c, 512), "setup: a grown clip on track 6");
+        c->length = 512;
+        clip_insert_note(c, ST(400), 6, 60, 100);
+        clip_build_steps_from_notes(c);
+        hx_set_param(h, "t6_convert_to_audio", "");          /* not undoable */
+        hx_render(h, CB_GRACE_PASSES + 4);
+        HX_ASSERT(I->tracks[6].pad_mode == PAD_MODE_AUDIO && !c->ext && !c->steps[400 % 256],
+                  "converted with no step: emptied, its block given back");
+    }
 
     /* ---- a drum track with a grown lane -> a Slicer ---- */
     {

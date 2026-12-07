@@ -454,9 +454,8 @@ static int conv_m2d_work(seq8_instance_t *inst, int t, int c, int32_t *w) {
         inst->cv[t].phase = CP_LAST;
         /* fall through */
     case CP_LAST:
-        /* the melodic clip: its block let go first (back on its 256-step
-         * grid), unless an undo step holds it (cv_keep: emptied, kept) */
-        if (src->ext && !inst->cv_keep) clip_release_request(inst, t, c);
+        /* the melodic clip: its block let go first (back on its 256-step grid) */
+        if (src->ext) clip_release_request(inst, t, c);
         clip_init(src);
         *w -= CONV_SMALL_CLIP;
         return 1;
@@ -986,14 +985,15 @@ static int sampled_leave_begin(seq8_instance_t *inst, int t) {
  * Audio or a Slicer (sampled_leave_begin), or (`to_sampled`) becoming one,
  * every clip and the rest of the track kept (flat_begin). A grown clip or a
  * long lane goes into the step whole, on the room its conversion waited for
- * (conv_undo_room), and keeps its block, emptied, while the track converts
- * (cv_keep), so Undo puts it back. Not without that room, nor with unique
- * song regions (the step holds the 16 Session rows): then no step at all,
- * and none older either (it would restore clips of a track that is
- * something else now). Said by tN_convert_undo; 1 = the step was taken. */
+ * (conv_ready -> conv_undo_room: the convert keys run only once it is in),
+ * and keeps its block, emptied, while the track converts (cv_keep), so Undo
+ * puts it back. Not with unique song regions (the step holds the 16 Session
+ * rows): then no step at all, and none older either (it would restore clips
+ * of a track that is something else now). Said by tN_convert_undo; 1 = the
+ * step was taken. */
 static int conv_undo_begin(seq8_instance_t *inst, int t, int to_sampled) {
     int took = 0;
-    if (song_hid_mask(&inst->song) || conv_undo_room(inst, t, to_sampled ? CV_AUDIO : CV_NONE, 0) != 1) {
+    if (song_hid_mask(&inst->song)) {
         inst->undo_valid = 0;
         inst->redo_valid = 0;
         if (inst->flat_state) flat_drop(inst);

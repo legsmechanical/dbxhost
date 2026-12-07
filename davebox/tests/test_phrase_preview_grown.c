@@ -6,8 +6,9 @@
  * when it ends. A grown clip's block goes with it into the backup (moved,
  * nothing copied and nothing allocated: the SPI thread never allocates), so
  * it comes back whole. Checked:
- *   - a 1,024-step clip with more than 512 notes: the phrase in place of it,
- *     a save meanwhile writes the original, "off" puts it back whole
+ *   - a 1,024-step clip with more than 512 notes: the phrase in place of it
+ *     (built on its settings), a save meanwhile writes the original, "off"
+ *     puts it back whole, and so does a load key ending it at once
  *   - a drum lane grown to 1,024 steps, previewed as one of several lanes:
  *     the same
  *   - the Undo blocks are not let go while a preview holds a grown clip
@@ -46,6 +47,7 @@ int main(void) {
     for (uint32_t s = 0; s < 1000; s++) clip_insert_note(cl, ST(s), 6, (uint8_t)(50 + s % 7), 100);
     clip_build_steps_from_notes(cl);
     g_n0 = active_notes(cl);
+    cl->playback_dir = 2;                                  /* a setting the phrase carries over */
     HX_ASSERT(g_n0 > MAX_NOTES_PER_CLIP && t1_whole(cl), "setup: past 512 notes, a note at step 900");
     hx_render(h, 6);
 
@@ -53,6 +55,7 @@ int main(void) {
     hx_set_param(h, "t1_audclip", "1 16 -1|a 0 72 100 12;a 48 74 100 12");
     HX_ASSERT(active_notes(cl) == 2 && note_at(cl, 0) && note_at(cl, 48) && cl->length == 16 && cl->steps[0],
               "the phrase is in place of the grown clip");
+    HX_ASSERT(cl->playback_dir == 2, "...built on the original: its direction carried over");
     hx_get_param(h, "state_full", g_st, (int)sizeof g_st);
     {
         char want[32];
@@ -61,6 +64,12 @@ int main(void) {
     }
     hx_set_param(h, "t1_audclip", "off");
     HX_ASSERT(t1_whole(cl), "off: the grown clip back whole");
+
+    /* ---- a load key ending the preview at once (aud_release_track) ---- */
+    hx_set_param(h, "t1_audclip", "1 16 -1|a 0 72 100 12");
+    HX_ASSERT(active_notes(cl) == 1, "control: previewing");
+    aud_release_track(I, 1);
+    HX_ASSERT(t1_whole(cl), "ended at once: the grown clip back whole");
 
     /* ---- a grown drum lane, one of several lanes previewed ---- */
     {
