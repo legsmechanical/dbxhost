@@ -9,6 +9,7 @@
  *   - an edit of 256-step clips needs nothing asked (copy_need 0)
  *   - a grown clip's copy sent without its room is refused, nothing changed
  *   - with its room: copy, cut, row copy and row cut carry every note and step
+ *     (and a row clear clears them all)
  *     past bar 16 and past 512 notes; Undo puts every clip back, Redo again
  *   - the song's memory refusing it: copy_ready -1, the destination given back */
 #include "harness.h"
@@ -122,6 +123,17 @@ int main(void) {
     HX_ASSERT(whole(src) && empty(r9), "Undo puts the row back");
     hx_set_param(h, "redo_restore", "1");
     HX_ASSERT(whole(r9) && empty(src), "Redo cuts the row again");
+    hx_set_param(h, "undo_restore", "1");
+    HX_ASSERT(whole(src), "...and Undo once more");
+
+    /* ---- row clear ---- */
+    HX_ASSERT(prep(h, "4 0 0") == 1, "the clear's room is made");
+    hx_set_param(h, "row_clear", "0");
+    HX_ASSERT(empty(src) && src->ext, "cleared whole, past bar 16 (its block kept)");
+    hx_set_param(h, "undo_restore", "1");
+    HX_ASSERT(whole(src), "Undo puts it back whole");
+    hx_set_param(h, "redo_restore", "1");
+    HX_ASSERT(empty(src), "Redo clears it again");
     hx_set_param(h, "undo_restore", "1");
     HX_ASSERT(whole(src), "...and Undo once more");
 

@@ -12,7 +12,9 @@
  *     copy, row cut, row clear, and a lane copied or cut onto another lane
  *     carry the lane whole (its note at step 900), a 256-step lane beside it
  *     too; Undo puts every clip back, Redo again
- *   - the song's memory refusing it: copy_ready -1, the destination given back */
+ *   - the song's memory refusing it: copy_ready -1, the destination given back
+ *   - an Undo whose grown lane was let go since is refused whole; a lane grown
+ *     since the step is cleared past what its image held */
 #include "harness.h"
 
 #define CAP 1024
@@ -150,6 +152,22 @@ int main(void) {
         HX_ASSERT(whole(I, 0), "...and Undo once more");
     }
 
+    /* ---- a lane on its grid in the image, grown since: Undo clears past what
+     *      the image held (never steps the step did not hold) ---- */
+    {
+        HX_ASSERT(prep(h, "4 0 0") == 1, "control: a row clear's room");
+        hx_set_param(h, "row_clear", "0");
+        HX_ASSERT(lane_grow_request(I, T, 0, 9, 512), "control: lane 9 asked to grow after the step");
+        hx_render(h, 6);
+        drum_lane_t *l9 = lane(I, 0, 9);
+        HX_ASSERT(l9->clip.ext && l9->clip.cap == 512, "control: lane 9 grew");
+        clip_insert_note(&l9->clip, 300u * l9->clip.ticks_per_step, 12, l9->midi_note, 100);
+        clip_build_steps_from_notes(&l9->clip);
+        HX_ASSERT(l9->clip.steps[300], "control: a note at step 300 since");
+        hx_set_param(h, "undo_restore", "1");
+        HX_ASSERT(whole(I, 0) && !l9->clip.steps[300], "Undo: lane 9 as the image held it, nothing past it");
+    }
+
     /* ---- a lane onto another lane of the clip: copy, then cut ---- */
     {
         HX_ASSERT(I->tracks[T].active_clip == 0, "control: clip 0 is the active clip");
@@ -194,6 +212,18 @@ int main(void) {
     hx_set_param(h, "copy_cancel", "1");
     hx_render(h, CB_GRACE_PASSES + 4);
     HX_ASSERT(!lane(I, 12, 5) || !lane(I, 12, 5)->clip.ext, "cancelled: the destination lane back on its grid");
+
+    /* ---- a cut whose source lane was let go since: its Undo is refused whole ---- */
+    {
+        HX_ASSERT(prep(h, "3 1 2 0 2 6") == 1, "control: the cut's room");
+        hx_set_param(h, "drum_clip_cut", "2 0 2 6");
+        HX_ASSERT(whole(I, 6) && lane(I, 0, 5)->clip.ext, "control: cut, the source lane keeping its block");
+        lane_release(I, lane(I, 0, 5));                  /* let go since (a reset path) */
+        HX_ASSERT(!lane(I, 0, 5)->clip.ext, "control: the source lane back on its grid");
+        hx_set_param(h, "undo_restore", "1");
+        HX_ASSERT(!strcmp(I->last_restore_info, "none") && whole(I, 6) && empty(I, 0),
+                  "Undo refused whole: never the first 256 steps back without the rest");
+    }
 
     hx_destroy(h);
     printf("PASS: copy grown drum (a drum lane grown to 1,024 steps: drum clip copy and cut, row copy, "
