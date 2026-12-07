@@ -7,7 +7,7 @@
 
 import { NUM_TRACKS, NUM_CLIPS, PAD_MODE_DRUM, PAD_MODE_MELODIC_SCALE, PAD_MODE_AUDIO, PAD_MODE_SLICER } from './ui_constants.mjs';
 import { S, conductorTrackIdx } from './ui_state.mjs';
-import { noteUndoUnit } from './ui_editops.mjs';
+import { noteUndoUnit, bakeSend } from './ui_editops.mjs';
 import { showActionPopup, showActionPopupFor } from './ui_persistence.mjs';
 import { midiFxLeftOut } from './ui_print.mjs';
 import { computePadNoteMap } from './ui_drummodel.mjs';
@@ -35,43 +35,45 @@ export function sceneBakeHasConductor(clipIdx) {
     return false;
 }
 
-/* Push the scene-bake set_param and arm post-bake resync. apply=1 folds the
- * Conductor (4th token A) and the DSP auto-disables the conductor clip's
- * responder flags for the baked tracks. */
+/* Send the scene bake and, once the engine answers it done, arm the
+ * post-bake resync. apply=1 folds the Conductor (4th token A) and the DSP
+ * auto-disables the conductor clip's responder flags for the baked tracks.
+ * A scene holding a clip grown past 16 bars (or baking past them) is a job
+ * off the audio thread: nothing is said or re-read before its answer
+ * (bakeSend / bakeWaitTick: refused or too slow, said on a card). */
 export function commitSceneBake(clipIdx, loops, wrap, apply) {
     /* A scene bake is OFFLINE: a track's MIDI FX module is not in it. Say
      * which (Josh, 2026-10-14: no silent loss); a single clip's Bake prints. */
     const leftOut = midiFxLeftOut();
-    S.pendingDefaultSetParams.push({
-        key: 'bake_scene',
-        val: clipIdx + ' ' + loops + ' ' + (wrap ? 1 : 0) + ' ' + (apply ? 1 : 0)
-    });
-    noteUndoUnit(); S.undoSeqArpSnapshot = null;
-    if (leftOut.length) showActionPopupFor(3500, 'SCENE BAKED', 'MIDI FX not baked:', 'T' + leftOut.join(' T'));
-    else showActionPopup('SCENE', 'BAKED');
-    S.pendingSceneBakeResync = 2;
-    S.pendingSceneBakeClip   = clipIdx;
-    /* the resync waits for THIS bake to have run (it waits in the queue; the
-     * engine counts its bakes), then asks which Audio tracks were folded */
-    S.pendingSceneBakeApply  = !!apply;
-    /* no answer: -1, the resync then waits a few ticks instead (ui_tick) */
+    /* the resync waits for THIS bake to have run (the engine counts its
+     * bakes), then asks which Audio tracks were folded; no answer: -1, the
+     * resync then waits a few ticks instead (ui_tick) */
     const seqRaw = host_module_get_param('bake_au_kept');
-    S.pendingSceneBakeSeq    = (seqRaw === null || seqRaw === undefined || seqRaw === '') ? -1 : (parseInt(seqRaw, 10) | 0);
-    S.pendingSceneBakeWait   = 0;
-    /* DSP cleared the conductor clip's responder flags for the baked tracks.
-     * Mirror that locally so the Responder bank UI reflects the auto-disable
-     * without waiting for the next full per-clip re-read. */
-    const ct = conductorTrackIdx();
-    if (apply && ct >= 0) {
-        const mask = S.condResp[clipIdx | 0];
-        if (mask) {
-            for (let t = 0; t < 8; t++) {
-                if (t === ct) continue;
-                if (S.trackPadMode[t] !== PAD_MODE_MELODIC_SCALE) continue;
-                mask[t] = 0;
+    const seq0 = (seqRaw === null || seqRaw === undefined || seqRaw === '') ? -1 : (parseInt(seqRaw, 10) | 0);
+    bakeSend(clipIdx + ' ' + loops + ' ' + (wrap ? 1 : 0) + ' ' + (apply ? 1 : 0), false, () => {
+        noteUndoUnit(); S.undoSeqArpSnapshot = null;
+        if (leftOut.length) showActionPopupFor(3500, 'SCENE BAKED', 'MIDI FX not baked:', 'T' + leftOut.join(' T'));
+        else showActionPopup('SCENE', 'BAKED');
+        S.pendingSceneBakeResync = 2;
+        S.pendingSceneBakeClip   = clipIdx;
+        S.pendingSceneBakeApply  = !!apply;
+        S.pendingSceneBakeSeq    = seq0;
+        S.pendingSceneBakeWait   = 0;
+        /* DSP cleared the conductor clip's responder flags for the baked
+         * tracks. Mirror that locally so the Responder bank UI reflects the
+         * auto-disable without waiting for the next full per-clip re-read. */
+        const ct = conductorTrackIdx();
+        if (apply && ct >= 0) {
+            const mask = S.condResp[clipIdx | 0];
+            if (mask) {
+                for (let t = 0; t < 8; t++) {
+                    if (t === ct) continue;
+                    if (S.trackPadMode[t] !== PAD_MODE_MELODIC_SCALE) continue;
+                    mask[t] = 0;
+                }
             }
         }
-    }
+    }, 'bake_scene');
 }
 
 /* ---- Transpose all melodic clips on global Key/Scale change ----------

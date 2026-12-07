@@ -107,6 +107,11 @@ the section into a versioned heading at release time.
   long and its whole drum clip. Baking 2× or 4× makes the clip as long as all its passes: a 16-bar
   clip baked 4× becomes 64 bars, where the bake used to stop at 16. [Undo] puts the clip back. If the song's memory cannot hold it, the screen says
   CAN NOT BAKE / NOT ENOUGH MEMORY and nothing changes.
+- **Bake scene works on a row holding a clip longer than 16 bars**: such a clip used to be left
+  out, and a 2× or 4× scene bake, or Apply Conductor under a longer Conductor clip, stopped at 16
+  bars. Every track now bakes whole and keeps every pass (it can take a moment), and one [Undo]
+  puts the row back. If the song's memory cannot hold it, the screen says CAN NOT BAKE / NOT
+  ENOUGH MEMORY and nothing changes.
 - **The MIDI browser previews into a clip longer than 16 bars**: the file plays in place of the
   clip (or its drum lanes), and the clip comes back whole when the preview ends. Nothing played
   before.

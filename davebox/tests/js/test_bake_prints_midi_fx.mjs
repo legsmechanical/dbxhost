@@ -41,7 +41,13 @@ globalThis.host_module_set_param = (k, v) => { sets.push(['dsp', String(k), Stri
 let BAKE_AU_KEPT = '0 0';                         /* "seq kept" */
 const AU_INFO = '2 0 0 16 1 16 0 88200 3 0 88200 44100 2 0 0 0 16 0 0 88200 1200 4 50 0|clip.wav';
 const GETS = {};
+/* a scene bake is waited for (bake_ready): this engine answers it done once sent */
+const sceneBakeReady = () => {
+    const v = sets.filter((x) => x[1] === 'bake_scene').map((x) => x[2]).pop();
+    return v ? v.trim().split(/\s+/)[4] + ' 1' : '';
+};
 globalThis.host_module_get_param = (k) => (k === 'print_state' ? PRINT_STATE : k === 'bake_au_kept' ? BAKE_AU_KEPT :
+    k === 'bake_ready' ? sceneBakeReady() :
     k === 't4_au_info_0' ? AU_INFO : GETS[k] !== undefined ? GETS[k] : '');
 const ENG = {};                                  /* `${slot}|${key}` */
 globalThis.shadow_get_param = (slot, key) => (ENG[slot + '|' + key] !== undefined ? ENG[slot + '|' + key] : '');
@@ -213,10 +219,12 @@ step('⭐ a SCENE bake (offline) says which tracks\' MIDI FX it left out', () =>
     setModule('arp', false); S.trackFxPre[T] = 0;
     S.actionPopupLines = [];
     commitSceneBake(0, 1, 0, 0);
+    ticks(2);                                     /* said once the engine answers it done */
     const txt = (S.actionPopupLines || []).join(' ');
     assert(/MIDI FX not baked/.test(txt) && txt.indexOf('T' + (T + 1)) >= 0, 'popup: ' + JSON.stringify(S.actionPopupLines));
     setModule('', false);
-    commitSceneBake(0, 1, 0, 0);
+    S.actionPopupLines = [];
+    commitSceneBake(0, 1, 0, 0); ticks(2);
     assert(!/MIDI FX/.test((S.actionPopupLines || []).join(' ')), 'warned with no module: ' + JSON.stringify(S.actionPopupLines));
 });
 
@@ -233,13 +241,14 @@ step('⭐⭐ Apply Conductor on Audio tracks: asked for an Audio responder alone
     S.trackPadMode[4] = C.PAD_MODE_AUDIO; S.trackPadMode[5] = C.PAD_MODE_AUDIO;
     S.auInfo[4][0] = null;
     sets.length = 0; S.pendingDefaultSetParams.length = 0; S.actionPopupLines = [];
+    S.pendingSceneBakeResync = 0;                 /* (the step before's, still waiting on the count) */
     BAKE_AU_KEPT = '7 0';
     commitSceneBake(0, 1, 0, 1);
-    assert(S.pendingDefaultSetParams.some((e) => e.key === 'bake_scene' && e.val === '0 1 0 1'), 'no bake sent');
+    assert(S.pendingDefaultSetParams.some((e) => e.key === 'bake_scene' && /^0 1 0 1 \d+$/.test(e.val)), 'no bake sent');
     /* the bake still waits in the queue: the engine's count has not moved — nothing read yet */
     ticks(6);
     assert(!/Still follows/.test((S.actionPopupLines || []).join(' ')) && S.condResp[0][4] === 1 && !S.auInfo[4][0],
-           'the resync read before the bake had run: ' + JSON.stringify(S.actionPopupLines));
+           'the resync read before the bake had run: ' + JSON.stringify([S.actionPopupLines, S.condResp[0], S.auInfo[4][0]]));
     BAKE_AU_KEPT = '8 ' + (1 << 5);                   /* it ran: T6's shift changes */
     ticks(2);
     const txt = (S.actionPopupLines || []).join(' ');

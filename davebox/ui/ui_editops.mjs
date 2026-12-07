@@ -367,14 +367,15 @@ export function copyWaitTick() {
  * at once. `done` (the popup, the mirror re-read) runs once bake_ready says
  * it is done. Refused (the song's memory, or the clip changing under it) or
  * 8 s: said on a card, the job ended (bake_cancel), nothing changed.
- * `val`: the bake key's "T C M N L W"; `direct`: sent now rather than queued. */
+ * `val`: the bake key's "T C M N L W" (or bake_scene's "C N W A", `key`);
+ * `direct`: sent now rather than queued. */
 let _bakeSeq = 0;
-export function bakeSend(val, direct, done) {
+export function bakeSend(val, direct, done, key = 'bake') {
     if (S.bakeWait) host_module_set_param('bake_cancel', '1');
     _bakeSeq = (_bakeSeq % 999999) + 1;
     const v = val + ' ' + _bakeSeq;
-    if (direct) host_module_set_param('bake', v);
-    else S.pendingDefaultSetParams.push({ key: 'bake', val: v });
+    if (direct) host_module_set_param(key, v);
+    else S.pendingDefaultSetParams.push({ key, val: v });
     S.bakeWait = { seq: _bakeSeq, done, ms: nowMs() };
 }
 export function bakeWaitTick() {

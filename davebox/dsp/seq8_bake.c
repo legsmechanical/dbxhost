@@ -28,6 +28,9 @@ typedef struct {
  * thread's own bakes use, and a refusal of that room fails the bake
  * (g_bake_fail) rather than fall back to it. */
 static __thread int g_bake_off, g_bake_fail;
+/* the feeder's copy of the Conductor's clip, read by a scene job's
+ * Apply-Conductor bake in place of the live one (NULL: the live one) */
+static __thread clip_t *g_bake_cond_src;
 
 /* A drum hit's length as playback sounds it: its own gate, or 12 ticks x the
  * lane's Gate %, whichever is longer (drum_pfx_note_off holds the off to
@@ -949,7 +952,7 @@ static int bake_clip_compute(seq8_instance_t *inst, int t, int c, int loops, int
     uint32_t cond_rng = 0xC04D1234u;
     if (apply_conductor && inst->conductor_track >= 0 &&
         t != inst->conductor_track) {
-        cond_cl = &inst->tracks[inst->conductor_track].clips[c];
+        cond_cl = g_bake_cond_src ? g_bake_cond_src : &inst->tracks[inst->conductor_track].clips[c];
         if (cond_cl->cond_resp[t]) {
             pfx_init_defaults(&cond_fx);
             pfx_apply_params(&cond_fx, &cond_cl->pfx_params);
@@ -1930,6 +1933,52 @@ static void bake_drum_clip(seq8_instance_t *inst, int t, int c, int loops, int w
     bake_drum_clip_write(inst, t, c, &r);
 }
 
+/* A scene bake's end, inline or as a job: the bakes counted, the Audio
+ * tracks left following said (bake_au_kept), and with Apply Conductor the
+ * Conductor clip's responder flags cleared for the tracks folded, so live
+ * playback won't apply the shift twice. */
+static void bake_scene_finish(seq8_instance_t *inst, int sc, int sa, uint8_t au_kept) {
+    inst->bake_au_kept = au_kept;
+    inst->bake_seq++;
+    if (sa && inst->conductor_track >= 0) {
+        clip_t *ccl = &inst->tracks[inst->conductor_track].clips[sc];
+        for (int t = 0; t < NUM_TRACKS; t++) {
+            if (t == inst->conductor_track) continue;
+            if (inst->tracks[t].pad_mode == PAD_MODE_DRUM) continue;
+            if (inst->tracks[t].pad_mode == PAD_MODE_CONDUCT) continue;
+            if (au_kept & (1u << t)) continue;      /* not folded: it keeps following */
+            if (ccl->cond_resp[t]) ccl->cond_resp[t] = 0;
+        }
+    }
+    inst->state_dirty = 1;
+}
+/* ...and before it: each Audio track that responds, one Conductor shift
+ * folded into its Pitch (au_fold, added at the write) or, a changing one,
+ * left following (the returned mask); a Slicer always keeps following. */
+static uint8_t bake_scene_au_fold(seq8_instance_t *inst, int sc, int sa, int *au_fold) {
+    uint8_t au_kept = 0;
+    for (int t = 0; t < NUM_TRACKS; t++) {
+        au_fold[t] = 0;
+        if (sa && inst->tracks[t].pad_mode == PAD_MODE_AUDIO && inst->conductor_track >= 0 &&
+            inst->tracks[inst->conductor_track].clips[sc].cond_resp[t] &&
+            !au_bake_cond(inst, t, sc, &au_fold[t]))
+            au_kept |= (uint8_t)(1u << t);
+        /* a Slicer's pitch is every clip's: one scene's shift cannot be
+         * folded into it — it keeps following */
+        if (sa && inst->tracks[t].pad_mode == PAD_MODE_SLICER &&
+            inst->conductor_track >= 0 && inst->tracks[inst->conductor_track].clips[sc].cond_resp[t])
+            au_kept |= (uint8_t)(1u << t);
+    }
+    return au_kept;
+}
+static void bake_scene_au_write(seq8_instance_t *inst, int t, int sc, int sa, const int *au_fold) {
+    if (sa && au_fold[t] && inst->tracks[t].pad_mode == PAD_MODE_AUDIO) {
+        au_clip_t *ac = au_slot(inst, t, sc);
+        ac->pitch = (int8_t)(ac->pitch + au_fold[t]);
+        rui_mark(inst, t, sc);
+    }
+}
+
 /* ---- The bake job: a long clip's bake ----
  * The SPI thread never allocates, and a clip grown past 256 steps (or a bake
  * unrolling past 256) bakes into more notes than the static buffers hold, in
@@ -1951,14 +2000,21 @@ static void bake_drum_clip(seq8_instance_t *inst, int t, int c, int loops, int w
  * "<seq> <state>": 1 done, 0 working, -1 refused, -2 busy. A bake that is not
  * a job answers 1 at once. bake_cancel ends a job (what it grew stays grown). */
 enum { BK_IDLE = 0, BK_ROOM = 1, BK_COMPUTE = 2, BK_DONE = 3, BK_REFUSED = -1, BK_BUSY = -2 };
-enum { BK_MEL = 0, BK_LANE = 1, BK_DCLIP = 2 };    /* the bake key's M */
+enum { BK_MEL = 0, BK_LANE = 1, BK_DCLIP = 2, BK_SCENE = 3 };    /* the bake key's M; a scene: bake_scene */
 #define BK_TRIES 8
 typedef struct {
     bake_res_t r;
+    bake_res_t sr[NUM_TRACKS];         /* a scene's: each track's (smask) */
     uint64_t hash;                     /* of what the bake read (bk_hash) */
     uint32_t seq, cap;                 /* the job it was baked for */
-    uint8_t  kind, t, c, lane, loops, wrap, fail;
+    uint8_t  kind, t, c, lane, loops, wrap, cond, fail, smask;
 } bk_res_t;
+static void bk_res_free(bk_res_t *r) {
+    if (!r) return;
+    free(r->r.heap);
+    for (int t = 0; t < NUM_TRACKS; t++) free(r->sr[t].heap);
+    free(r);
+}
 
 static void pa_long_lanes(const seq8_instance_t *inst, int t, int c, uint32_t *n, uint32_t *most);   /* seq8_param_auto.c */
 static int undo_slots_room(seq8_instance_t *inst, int ns, const uint32_t *need, const uint32_t *lane_n,
@@ -1975,8 +2031,11 @@ static uint64_t bk_mix(uint64_t h, const void *p, size_t n) {
  * same). The feeder hashes it before baking, the SPI thread before writing. */
 static uint64_t bk_clip_hash(uint64_t h, const seq8_instance_t *inst, const clip_t *cl) {
     const uint32_t nc = cl->note_count < cl->note_cap ? cl->note_count : cl->note_cap;
-    uint32_t win = (uint32_t)cl->loop_start + cl->length + 1;
+    /* the window and the step after it — that one empty past the storage,
+     * so a lane grown since (its window full) hashes the same */
+    uint32_t win = (uint32_t)cl->loop_start + cl->length;
     if (win > cl->cap) win = cl->cap;
+    const int past = win < cl->cap;
     const uint32_t hd[4] = { win, nc, ((uint32_t)cl->length << 16) | cl->loop_start,
                              ((uint32_t)cl->ticks_per_step << 16) | ((uint32_t)cl->playback_dir << 8) | cl->playback_audio_reverse };
     const uint8_t *arr[7] = { cl->step_iter, cl->step_random, cl->step_ratchet, cl->step_xrev,
@@ -1990,7 +2049,11 @@ static uint64_t bk_clip_hash(uint64_t h, const seq8_instance_t *inst, const clip
         h = bk_mix(h, ks, sizeof ks);
     }
     h = bk_mix(h, cl->notes, (size_t)nc * sizeof(note_t));
-    for (int i = 0; i < 7; i++) h = bk_mix(h, arr[i], win);
+    for (int i = 0; i < 7; i++) {
+        const uint8_t after = past ? arr[i][win] : 0;
+        h = bk_mix(h, arr[i], win);
+        h = bk_mix(h, &after, 1);
+    }
     return h;
 }
 static uint64_t bk_lane_hash(uint64_t h, const seq8_instance_t *inst, const drum_lane_t *dl) {
@@ -1999,6 +2062,25 @@ static uint64_t bk_lane_hash(uint64_t h, const seq8_instance_t *inst, const drum
     return bk_mix(h, &dl->midi_note, 1);
 }
 #define BK_H0 1469598103934665603ull
+/* A scene's source: each track's type, then each melodic clip (mel[t]) or
+ * each drum lane (lanes[t * DRUM_LANES + l]), and with Apply Conductor the
+ * Conductor's clip with its responder settings. The feeder hashes its
+ * copies, the SPI thread the live ones. */
+static uint64_t bk_scene_hash(const seq8_instance_t *inst, const uint8_t *pm, const clip_t *const *mel,
+                              const drum_lane_t *const *lanes, const clip_t *cc) {
+    uint64_t h = bk_mix(BK_H0, pm, NUM_TRACKS);
+    h = bk_mix(h, &inst->conductor_track, sizeof inst->conductor_track);
+    for (int t = 0; t < NUM_TRACKS; t++) {
+        if (mel[t]) h = bk_clip_hash(h, inst, mel[t]);
+        for (int l = 0; l < DRUM_LANES; l++)
+            if (lanes[t * DRUM_LANES + l]) h = bk_lane_hash(h, inst, lanes[t * DRUM_LANES + l]);
+    }
+    if (cc) {
+        h = bk_clip_hash(h, inst, cc);
+        h = bk_mix(h, cc->cond_resp, (size_t)((const uint8_t *)&cc->cond_lock - (const uint8_t *)cc->cond_resp) + 1);
+    }
+    return h;
+}
 
 /* FEEDER: a copy of clip o, bound to the storage o has. The SPI thread may
  * change o meanwhile, so every bound is the block's or clamped to it (a block
@@ -2049,7 +2131,7 @@ static int bk_bake(seq8_instance_t *inst, bk_res_t *res) {
         ok = bake_drum_lane_compute(inst, res->t, s, res->loops, res->wrap, res->cap, &res->r);
         g_bake_off = 0;
         free(s);
-    } else if (dc) {
+    } else if (res->kind == BK_DCLIP && dc) {
         drum_lane_t *s[DRUM_LANES];
         uint64_t h = BK_H0;
         int l, got = 1;
@@ -2062,6 +2144,48 @@ static int bk_bake(seq8_instance_t *inst, bk_res_t *res) {
             g_bake_off = 0;
         }
         for (l = 0; l < DRUM_LANES; l++) free(s[l]);
+    } else if (res->kind == BK_SCENE) {
+        /* every track's clip at row c (a drum track's 32 lanes), and the
+         * Conductor's: copied, hashed, baked as the inline scene bake does */
+        clip_t *ms[NUM_TRACKS] = { 0 }, *cs = NULL;
+        drum_lane_t *ls[NUM_TRACKS * DRUM_LANES] = { 0 };
+        uint8_t pm[NUM_TRACKS];
+        const int ct = inst->conductor_track;
+        int got = 1, t, l;
+        for (t = 0; t < NUM_TRACKS; t++) {
+            pm[t] = __atomic_load_n(&inst->tracks[t].pad_mode, __ATOMIC_RELAXED);
+            if (pm[t] == PAD_MODE_DRUM) {
+                const drum_clip_t *d = __atomic_load_n(&inst->tracks[t].drum_clips[res->c], __ATOMIC_ACQUIRE);
+                for (l = 0; d && l < DRUM_LANES; l++) if (!(ls[t * DRUM_LANES + l] = bk_lane_snap(d, l))) got = 0;
+            } else if (pm[t] != PAD_MODE_CONDUCT) {
+                if (!(ms[t] = bk_clip_snap(&inst->tracks[t].clips[res->c]))) got = 0;
+            }
+        }
+        if (res->cond && ct >= 0 && ct < NUM_TRACKS && !(cs = bk_clip_snap(&inst->tracks[ct].clips[res->c]))) got = 0;
+        if (got) {
+            res->hash = bk_scene_hash(inst, pm, (const clip_t *const *)ms, (const drum_lane_t *const *)ls, cs);
+            g_bake_off = 1; g_bake_cond_src = cs;
+            ok = 1;
+            for (t = 0; t < NUM_TRACKS && ok; t++) {
+                drum_lane_t **tl = &ls[t * DRUM_LANES];
+                if (tl[0]) {
+                    int any = 0;
+                    for (l = 0; l < DRUM_LANES; l++) if (tl[l]->clip.note_count) any = 1;
+                    if (!any) continue;
+                    ok = bake_drum_clip_compute(inst, t, (const drum_lane_t *const *)tl, res->loops, res->wrap,
+                                                CLIP_CAP_MAX, &res->sr[t]);
+                } else if (ms[t] && ms[t]->note_count) {
+                    /* a sampled track's notes are chops: never transposed (au_bake_cond) */
+                    ok = bake_clip_compute(inst, t, res->c, res->loops, res->wrap, res->cond && !pad_mode_sampled(pm[t]),
+                                           ms[t]->cap, ms[t], &res->sr[t]);
+                } else continue;
+                res->smask |= (uint8_t)(1u << t);
+            }
+            g_bake_off = 0; g_bake_cond_src = NULL;
+        }
+        for (t = 0; t < NUM_TRACKS; t++) free(ms[t]);
+        for (t = 0; t < NUM_TRACKS * DRUM_LANES; t++) free(ls[t]);
+        free(cs);
     }
     return ok;
 }
@@ -2069,14 +2193,14 @@ static int bk_bake(seq8_instance_t *inst, bk_res_t *res) {
 /* FEEDER: free what the SPI thread gave back; bake the job waiting. */
 static void bk_service(seq8_instance_t *inst) {
     bk_res_t *f = (bk_res_t *)__atomic_exchange_n(&inst->bk_free, NULL, __ATOMIC_ACQ_REL);
-    if (f) { free(f->r.heap); free(f); }
+    bk_res_free(f);
     if (__atomic_load_n(&inst->bk_state, __ATOMIC_ACQUIRE) != BK_COMPUTE) return;
     if (__atomic_load_n(&inst->bk_res, __ATOMIC_ACQUIRE)) return;          /* one not taken yet */
     bk_res_t *res = (bk_res_t *)calloc(1, sizeof *res);
     if (!res) return;                                                     /* next time */
     res->seq = __atomic_load_n(&inst->bk_seq, __ATOMIC_ACQUIRE);
     res->kind = inst->bk_kind; res->t = inst->bk_t; res->c = inst->bk_c; res->lane = inst->bk_lane;
-    res->loops = inst->bk_loops; res->wrap = inst->bk_wrap; res->cap = inst->bk_cap;
+    res->loops = inst->bk_loops; res->wrap = inst->bk_wrap; res->cap = inst->bk_cap; res->cond = inst->bk_cond;
     if (res->t >= NUM_TRACKS || !clip_idx_ok(res->c) || res->lane >= DRUM_LANES) { free(res); return; }
     if (!bk_bake(inst, res)) res->fail = 1;
     __atomic_store_n(&inst->bk_res, res, __ATOMIC_RELEASE);
@@ -2085,7 +2209,7 @@ static void bk_service(seq8_instance_t *inst) {
 /* The feeder stopped: what it held. */
 static void bk_shutdown(seq8_instance_t *inst) {
     bk_res_t *r[2] = { (bk_res_t *)inst->bk_res, (bk_res_t *)inst->bk_free };
-    for (int i = 0; i < 2; i++) if (r[i]) { free(r[i]->r.heap); free(r[i]); }
+    for (int i = 0; i < 2; i++) bk_res_free(r[i]);
     inst->bk_res = inst->bk_free = NULL;
 }
 
@@ -2127,11 +2251,52 @@ static int bk_wanted(const seq8_instance_t *inst, int kind, int t, int c, int la
         && (cl->ext || bk_reach(cl, loops) > SEQ_STEPS);
 }
 static uint32_t bk_round(uint32_t n) { return (n + SEQ_STEPS - 1) / SEQ_STEPS * SEQ_STEPS; }
+/* Apply Conductor: the responder passes one bake of track t's clip spans
+ * under the Conductor's clip c (the LCM of the two windows over the
+ * responder's), as bake_clip_compute counts them; 1 = no fold. */
+static uint32_t bk_cond_repeats(const seq8_instance_t *inst, int t, int c, const clip_t *cl, int cond) {
+    if (!cond || inst->conductor_track < 0 || t == inst->conductor_track) return 1;
+    const clip_t *cc = &inst->tracks[inst->conductor_track].clips[c];
+    if (!cc->cond_resp[t]) return 1;
+    const uint32_t tps = cl->ticks_per_step ? cl->ticks_per_step : TICKS_PER_STEP;
+    const uint32_t ctps = cc->ticks_per_step ? cc->ticks_per_step : TICKS_PER_STEP;
+    const uint32_t rw = (uint32_t)playback_cycle_steps(cl->playback_dir, cl->playback_audio_reverse, cl->length) * tps;
+    const uint32_t cw = (uint32_t)cc->length * ctps;
+    if (!rw || cw <= rw) return 1;
+    const uint32_t g = u32_gcd(rw, cw);
+    return g ? cw / g : 1;
+}
+/* A scene's melodic (or sampled) track t: the steps its bake reaches, the
+ * Conductor's LCM in (0: nothing to bake there — empty, drum, Conductor). */
+static uint32_t bk_scene_reach(const seq8_instance_t *inst, int t, int c, int loops, int cond) {
+    const seq8_track_t *tr = &inst->tracks[t];
+    if (tr->pad_mode == PAD_MODE_DRUM || tr->pad_mode == PAD_MODE_CONDUCT) return 0;
+    const clip_t *cl = &tr->clips[c];
+    if (!cl->note_count) return 0;
+    const uint64_t n = (uint64_t)bk_reach(cl, loops) * bk_cond_repeats(inst, t, c, cl, cond && !pad_mode_sampled(tr->pad_mode));
+    return n > CLIP_CAP_MAX ? CLIP_CAP_MAX : (uint32_t)n;
+}
+/* SPI thread: does a scene bake need a job? A track's clip grown, or its
+ * bake reaching past 256 steps (unrolled, or the Conductor's LCM). */
+static int bk_scene_wanted(const seq8_instance_t *inst, int c, int loops, int cond) {
+    for (int t = 0; t < NUM_TRACKS; t++) {
+        const seq8_track_t *tr = &inst->tracks[t];
+        if (tr->pad_mode == PAD_MODE_DRUM) {
+            int any;
+            const uint32_t n = bk_dclip_reach(tr->drum_clips[c], loops, &any);
+            if (any && (drum_clip_grown(tr->drum_clips[c]) || n > SEQ_STEPS)) return 1;
+            continue;
+        }
+        const uint32_t n = bk_scene_reach(inst, t, c, loops, cond);
+        if (n && (tr->clips[c].ext || n > SEQ_STEPS)) return 1;
+    }
+    return 0;
+}
 /* SPI thread: the bake key, for a bake that is a job. */
 static void bk_fail(seq8_instance_t *inst, int state);
-static void bk_start(seq8_instance_t *inst, int kind, int t, int c, int lane, int loops, int wrap, uint32_t seq) {
+static void bk_start(seq8_instance_t *inst, int kind, int t, int c, int lane, int loops, int wrap, int cond, uint32_t seq) {
     if (inst->bk_state == BK_ROOM || inst->bk_state == BK_COMPUTE) bk_fail(inst, BK_REFUSED);   /* (one at a time) */
-    uint32_t need = CLIP_CAP_MAX;                  /* a drum clip: its lanes grow once baked */
+    uint32_t need = CLIP_CAP_MAX;                  /* a drum clip: its lanes grow once baked; a scene: per track */
     if (kind == BK_MEL || kind == BK_LANE) {
         const clip_t *cl = kind == BK_MEL ? &inst->tracks[t].clips[c] : &dl_r(inst->tracks[t].drum_clips[c], lane)->clip;
         need = bk_reach(cl, loops);
@@ -2143,6 +2308,7 @@ static void bk_start(seq8_instance_t *inst, int kind, int t, int c, int lane, in
     inst->bk_t = (uint8_t)t; inst->bk_c = (uint8_t)c;
     inst->bk_loops = (uint8_t)loops; inst->bk_wrap = (uint8_t)wrap;
     inst->bk_cap = need;
+    inst->bk_cond = (uint8_t)(cond ? 1 : 0);
     inst->bk_tries = 0; inst->bk_asked = 0; inst->bk_undone = 0;
     __atomic_store_n(&inst->bk_state, (int8_t)BK_ROOM, __ATOMIC_RELEASE);
 }
@@ -2163,7 +2329,20 @@ static void set_param(void *instance, const char *key, const char *val);   /* se
  * another bake asked). A Slicer's REMIX applied for it is taken back, so
  * nothing changed: its step restored and gone, with no Redo (the step it
  * replaced is gone too). A REMIX that is no longer the last step is left. */
+/* SPI thread: a scene job's end — the drum row pool it asked for let go
+ * unless a valid step holds it (as a copy's end does) */
+static void bk_rub_end(seq8_instance_t *inst) {
+    if (inst->bk_kind == BK_SCENE && inst->rub_want_n && !rub_held(inst)) {
+        inst->rub_want_n = 0; inst->rub_want_cap = 0; inst->ub_check = 1;
+    }
+}
+/* ...and while it runs, the Undo room it asked for is its own (cp_step lets
+ * go of room no edit holds, every block) */
+static int bk_holds_undo_room(const seq8_instance_t *inst) {
+    return inst->bk_kind == BK_SCENE && (inst->bk_state == BK_ROOM || inst->bk_state == BK_COMPUTE);
+}
 static void bk_fail(seq8_instance_t *inst, int state) {
+    bk_rub_end(inst);
     if (bk_own_step(inst)) {
         set_param(inst, "undo_restore", "1");
         inst->redo_valid = 0;
@@ -2175,9 +2354,48 @@ static void bk_fail(seq8_instance_t *inst, int state) {
 /* SPI thread: the room for the job's Undo step. 1 in, 0 not yet, -1 refused.
  * A melodic clip: its slot's blocks; a drum clip: the drum image's, one per
  * grown lane (sized ahead to the longest); both: its long automation lanes'. */
+/* A scene's: a slot per non-drum track (undo_begin_scene_bake's order), and
+ * for the drum row image a rub block per grown lane, on each side. */
+static int bk_scene_undo_room(seq8_instance_t *inst, int c) {
+    uint32_t need[UNDO_MAX_CLIPS] = { 0 }, ln[UNDO_MAX_CLIPS] = { 0 }, lc[UNDO_MAX_CLIPS] = { 0 };
+    uint32_t cnt = 0, cap = 0;
+    int mc = 0, res = 1;
+    for (int t = 0; t < NUM_TRACKS; t++) {
+        const seq8_track_t *tr = &inst->tracks[t];
+        if (tr->pad_mode == PAD_MODE_DRUM) {
+            const drum_clip_t *dc = tr->drum_clips[c];
+            for (int l = 0; dc && l < DRUM_LANES; l++)
+                if (dl_owned(dc, l) && dc->lane_p[l]->clip.ext) {
+                    cnt++;
+                    if (dc->lane_p[l]->clip.cap > cap) cap = dc->lane_p[l]->clip.cap;
+                }
+            continue;
+        }
+        const clip_t *cl = &tr->clips[c];
+        need[mc] = cl->ext ? cl->cap : 0;
+        pa_long_lanes(inst, t, c, &ln[mc], &lc[mc]);
+        mc++;
+    }
+    const int u = undo_slots_room(inst, mc, need, ln, lc, 1, -1);
+    if (u < 0) return -1;
+    if (cnt && cap > SEQ_STEPS) {
+        if (cnt > RUB_MAX) return -1;
+        if (inst->rub_want_n < cnt) inst->rub_want_n = (uint16_t)cnt;
+        if (inst->rub_want_cap < cap) inst->rub_want_cap = cap;
+        const int drop = __atomic_load_n(&inst->ub_drop, __ATOMIC_ACQUIRE);
+        for (int i = 0; i < 2; i++)
+            for (uint32_t k = 0; k < cnt; k++)
+                if (drop || __atomic_load_n(&inst->rub_cap[i][k], __ATOMIC_ACQUIRE) < cap) {
+                    if (!cb_retry_ok(&g_memo_ub)) return -1;
+                    res = 0;
+                }
+    }
+    return u && res;
+}
 static int bk_undo_room(seq8_instance_t *inst, int t, int c) {
     uint32_t need = 0, ln = 0, lc = 0;
     int res = 1;
+    if (inst->bk_kind == BK_SCENE) return bk_scene_undo_room(inst, c);
     pa_long_lanes(inst, t, c, &ln, &lc);
     if (inst->bk_kind == BK_MEL) {
         need = inst->tracks[t].clips[c].cap;
@@ -2212,6 +2430,21 @@ static int bk_lane_grown(seq8_instance_t *inst, int t, int c, int l, uint32_t ca
 /* SPI thread: the job's source, hashed as the feeder hashed it. */
 static uint64_t bk_hash_now(const seq8_instance_t *inst) {
     const int t = inst->bk_t, c = inst->bk_c;
+    if (inst->bk_kind == BK_SCENE) {
+        const clip_t *ms[NUM_TRACKS] = { 0 }, *cs = NULL;
+        const drum_lane_t *ls[NUM_TRACKS * DRUM_LANES] = { 0 };
+        uint8_t pm[NUM_TRACKS];
+        const int ct = inst->conductor_track;
+        for (int k = 0; k < NUM_TRACKS; k++) {
+            pm[k] = inst->tracks[k].pad_mode;
+            if (pm[k] == PAD_MODE_DRUM) {
+                const drum_clip_t *d = inst->tracks[k].drum_clips[c];
+                for (int l = 0; d && l < DRUM_LANES; l++) ls[k * DRUM_LANES + l] = dl_r(d, l);
+            } else if (pm[k] != PAD_MODE_CONDUCT) ms[k] = &inst->tracks[k].clips[c];
+        }
+        if (inst->bk_cond && ct >= 0 && ct < NUM_TRACKS) cs = &inst->tracks[ct].clips[c];
+        return bk_scene_hash(inst, pm, ms, ls, cs);
+    }
     if (inst->bk_kind == BK_MEL) return bk_clip_hash(BK_H0, inst, &inst->tracks[t].clips[c]);
     const drum_clip_t *dc = inst->tracks[t].drum_clips[c];
     if (!dc) return 0;
@@ -2221,13 +2454,90 @@ static uint64_t bk_hash_now(const seq8_instance_t *inst) {
     return h;
 }
 
+/* SPI thread: a scene's Slicer clip with REMIX on and notes (its REMIX is
+ * applied first, as the inline bake's) */
+static int bk_scene_rmx(const seq8_instance_t *inst, int c) {
+    for (int t = 0; t < NUM_TRACKS; t++)
+        if (inst->tracks[t].pad_mode == PAD_MODE_SLICER && inst->tracks[t].clips[c].pfx_params.rmx_on
+            && inst->tracks[t].clips[c].note_count) return 1;
+    return 0;
+}
+/* SPI thread: grow each of a scene's melodic clips as far as its bake reaches.
+ * 1 all in, 0 asked, -1 refused. bk_asked: a bit per track asked. */
+static int bk_scene_grow(seq8_instance_t *inst, int c) {
+    int res = 1;
+    for (int t = 0; t < NUM_TRACKS; t++) {
+        const uint32_t n = bk_scene_reach(inst, t, c, inst->bk_loops, inst->bk_cond);
+        clip_t *cl = &inst->tracks[t].clips[c];
+        if (!n || (!cl->ext && n <= SEQ_STEPS)) continue;
+        const uint32_t want = bk_round(n > cl->cap ? n : cl->cap);
+        if (cl->cap >= want) continue;
+        if (inst->cb_refused[t][c] && ((inst->bk_asked >> t) & 1u)) return -1;
+        if ((!inst->cb_pending[t][c] || inst->cb_refused[t][c]) && clip_grow_request(inst, t, c, want))
+            inst->bk_asked |= (uint8_t)(1u << t);
+        res = 0;
+    }
+    return res;
+}
+/* SPI thread: a scene's result written — the drum row's lanes grown as far
+ * as each track's result first (0 not yet, -1 refused), then its step. */
+static int bk_scene_apply(seq8_instance_t *inst, bk_res_t *r) {
+    const int c = inst->bk_c, sa = inst->bk_cond;
+    int wait = 0, t;
+    for (t = 0; t < NUM_TRACKS; t++) {
+        if (!((r->smask >> t) & 1u)) continue;
+        if (inst->tracks[t].pad_mode == PAD_MODE_DRUM) {
+            for (int l = 0; l < DRUM_LANES; l++) {
+                if (!((r->sr[t].lmask >> l) & 1u)) continue;
+                const int g = bk_lane_grown(inst, t, c, l, r->sr[t].new_length);
+                if (g < 0) { bk_fail(inst, BK_REFUSED); return 1; }
+                if (!g) wait = 1;
+            }
+        } else if (inst->tracks[t].clips[c].cap < r->sr[t].new_length) {
+            /* the clip's reach moved since its room was made: made again */
+            inst->bk_asked = 0;
+            if (++inst->bk_tries >= BK_TRIES) bk_fail(inst, BK_BUSY);
+            else __atomic_store_n(&inst->bk_state, (int8_t)BK_ROOM, __ATOMIC_RELEASE);
+            return 1;
+        }
+    }
+    if (wait) return 0;
+    const int u = bk_undo_room(inst, 0, c);
+    if (u == 0) return 0;
+    if (u < 0) { bk_fail(inst, BK_REFUSED); return 1; }
+    if (bk_hash_now(inst) != r->hash) {
+        if (++inst->bk_tries >= BK_TRIES) bk_fail(inst, BK_BUSY);
+        return 1;
+    }
+    int au_fold[NUM_TRACKS];
+    const uint8_t au_kept = bake_scene_au_fold(inst, c, sa, au_fold);
+    if (!bk_own_step(inst)) undo_begin_scene_bake(inst, c);
+    else drum_row_snap(inst, c, &inst->drum_row_undo_lanes[0]);   /* (its lanes grown since the REMIX's step) */
+    inst->undo_locked = 1;
+    for (t = 0; t < NUM_TRACKS; t++) {
+        if ((r->smask >> t) & 1u) {
+            if (inst->tracks[t].pad_mode == PAD_MODE_DRUM) bake_drum_clip_write(inst, t, c, &r->sr[t]);
+            else bake_clip_write(inst, t, c, &r->sr[t]);
+        }
+        bake_scene_au_write(inst, t, c, sa, au_fold);
+    }
+    inst->undo_locked = 0;
+    bake_scene_finish(inst, c, sa, au_kept);
+    inst->bk_undone = 0;
+    bk_rub_end(inst);
+    rui_content(inst);
+    bk_answer(inst, inst->bk_seq, BK_DONE);
+    return 1;
+}
+
 /* SPI thread: a result handed over for this job — written (1), kept for room
  * still coming (0), or done with (the state says how). */
 static int bk_apply(seq8_instance_t *inst, bk_res_t *r) {
     const int t = inst->bk_t, c = inst->bk_c;
     if (r->fail) { bk_fail(inst, BK_REFUSED); return 1; }
-    if (inst->bk_kind == BK_MEL && inst->tracks[t].pad_mode == PAD_MODE_SLICER
-        && inst->tracks[t].clips[c].pfx_params.rmx_on) {
+    if ((inst->bk_kind == BK_MEL && inst->tracks[t].pad_mode == PAD_MODE_SLICER
+         && inst->tracks[t].clips[c].pfx_params.rmx_on)
+        || (inst->bk_kind == BK_SCENE && bk_scene_rmx(inst, c))) {
         /* its REMIX taken back meanwhile (Undo): applied again first */
         inst->bk_undone = 0;
         if (++inst->bk_tries >= BK_TRIES) bk_fail(inst, BK_BUSY);
@@ -2243,6 +2553,13 @@ static int bk_apply(seq8_instance_t *inst, bk_res_t *r) {
             if (!g) wait = 1;
         }
         if (wait) return 0;
+    }
+    if (inst->bk_kind == BK_SCENE) return bk_scene_apply(inst, r);
+    if (inst->bk_kind == BK_MEL && inst->tracks[t].clips[c].cap < r->r.new_length) {
+        /* the clip's reach moved since its room was made: made again */
+        if (++inst->bk_tries >= BK_TRIES) bk_fail(inst, BK_BUSY);
+        else __atomic_store_n(&inst->bk_state, (int8_t)BK_ROOM, __ATOMIC_RELEASE);
+        return 1;
     }
     const int u = bk_undo_room(inst, t, c);
     if (u == 0) return 0;
@@ -2272,7 +2589,8 @@ static void bk_step(seq8_instance_t *inst) {
     if (r && !__atomic_load_n(&inst->bk_free, __ATOMIC_ACQUIRE)) {
         const int mine = inst->bk_state == BK_COMPUTE && r->seq == inst->bk_seq && r->kind == inst->bk_kind
                       && r->t == t && r->c == c && r->lane == inst->bk_lane
-                      && r->loops == inst->bk_loops && r->wrap == inst->bk_wrap && r->cap == inst->bk_cap;
+                      && r->loops == inst->bk_loops && r->wrap == inst->bk_wrap && r->cap == inst->bk_cap
+                      && r->cond == inst->bk_cond;
         if (mine && !bk_apply(inst, r)) return;          /* kept until its room is in */
         __atomic_store_n(&inst->bk_res, NULL, __ATOMIC_RELEASE);
         __atomic_store_n(&inst->bk_free, r, __ATOMIC_RELEASE);   /* the feeder frees it */
@@ -2292,11 +2610,26 @@ static void bk_step(seq8_instance_t *inst) {
         const int g = bk_lane_grown(inst, t, c, inst->bk_lane, inst->bk_cap);
         if (g < 0) { bk_answer(inst, inst->bk_seq, BK_REFUSED); return; }
         if (!g) return;
+    } else if (inst->bk_kind == BK_SCENE) {
+        const int g = bk_scene_grow(inst, c);
+        if (g < 0) { bk_fail(inst, BK_REFUSED); return; }
+        if (!g) return;
     }
     {
         const int u = bk_undo_room(inst, t, c);
-        if (u < 0) { bk_answer(inst, inst->bk_seq, BK_REFUSED); return; }
+        if (u < 0) { bk_fail(inst, BK_REFUSED); return; }
         if (!u) return;
+    }
+    /* a scene: each Slicer's REMIX applied first, under the bake's step */
+    if (inst->bk_kind == BK_SCENE && bk_scene_rmx(inst, c)) {
+        undo_begin_scene_bake(inst, c);
+        inst->bk_undone = 1; inst->bk_uopen = inst->undo_opens;
+        rui_content(inst);
+        for (int k = 0; k < NUM_TRACKS; k++) {
+            seq8_track_t *x = &inst->tracks[k];
+            if (x->pad_mode != PAD_MODE_SLICER || !x->clips[c].pfx_params.rmx_on || !x->clips[c].note_count) continue;
+            if (!rmx_slicer_apply(inst, k, c)) { clip_build_steps_from_notes(&x->clips[c]); inst->state_dirty = 1; }
+        }
     }
     /* REMIX on a Slicer first, as the inline bake: its step taken now */
     if (inst->bk_kind == BK_MEL && tr->pad_mode == PAD_MODE_SLICER && tr->clips[c].pfx_params.rmx_on) {

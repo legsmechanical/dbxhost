@@ -290,7 +290,8 @@ static int sp_globals_misc(sp_ctx_t *cx) {
         if (bt >= 0 && bt < NUM_TRACKS && bc >= 0 && bc < NUM_CLIPS) {
             const int kind = bm == 1 ? BK_LANE : bm == 2 ? BK_DCLIP : BK_MEL, lane = clamp_i(bl, 0, DRUM_LANES-1);
             const int loops = clamp_i(bn, 1, 4), wrap = bw ? 1 : 0;
-            if (bk_wanted(inst, kind, bt, bc, lane, loops)) { bk_start(inst, kind, bt, bc, lane, loops, wrap, bs); return 1; }
+            if (bk_wanted(inst, kind, bt, bc, lane, loops)) { bk_start(inst, kind, bt, bc, lane, loops, wrap, 0, bs); return 1; }
+            if (inst->bk_state == BK_ROOM || inst->bk_state == BK_COMPUTE) bk_fail(inst, BK_REFUSED);   /* (one at a time) */
             if (kind == BK_LANE)       bake_drum_lane(inst, bt, bc, lane, loops, wrap);
             else if (kind == BK_DCLIP) bake_drum_clip(inst, bt, bc, loops, wrap);
             else                       bake_clip(inst, bt, bc, loops, wrap, 0); /* clip bake: never folds conductor */
@@ -304,31 +305,28 @@ static int sp_globals_misc(sp_ctx_t *cx) {
         return 1;
     }
     if (!strcmp(key, "bake_scene")) {
-        /* val = "C N W [A]" — C: clip index, N: loop count (1/2/4), W: 1=wrap
-         * tails, A: 1=Apply Conductor (fold transposition + auto-disable
-         * responders). A defaults to 0 if absent (back-compat). */
+        /* val = "C N W [A] [S]" — C: clip index, N: loop count (1/2/4), W:
+         * 1=wrap tails, A: 1=Apply Conductor (fold transposition +
+         * auto-disable responders), S: the bake's sequence number, answered
+         * on bake_ready. A scene holding a grown clip, or baking past 256
+         * steps (unrolled, or the Conductor's LCM), is a bake job
+         * (seq8_bake.c); any other bakes here, at once. */
         int sc = 0, sn = 1, sw = 0, sa = 0;
+        unsigned ss = 0;
         int t;
-        sscanf(val, "%d %d %d %d", &sc, &sn, &sw, &sa);
+        sscanf(val, "%d %d %d %d %u", &sc, &sn, &sw, &sa, &ss);
         if (sc >= 0 && sc < NUM_CLIPS) {
             sn = clamp_i(sn, 1, 4);
             sw = sw ? 1 : 0;
             sa = sa ? 1 : 0;
-            uint8_t au_kept = 0;      /* Audio tracks whose shift changes: still following */
-            int au_fold[NUM_TRACKS];
-            undo_begin_scene_bake(inst, sc);  /* snapshots conductor clip incl. cond_resp[] */
-            for (t = 0; t < NUM_TRACKS; t++) {
-                au_fold[t] = 0;
-                if (sa && inst->tracks[t].pad_mode == PAD_MODE_AUDIO && inst->conductor_track >= 0 &&
-                    inst->tracks[inst->conductor_track].clips[sc].cond_resp[t] &&
-                    !au_bake_cond(inst, t, sc, &au_fold[t]))
-                    au_kept |= (uint8_t)(1u << t);
-                /* a Slicer's pitch is every clip's: one scene's shift cannot be
-                 * folded into it — it keeps following */
-                if (sa && inst->tracks[t].pad_mode == PAD_MODE_SLICER &&
-                    inst->conductor_track >= 0 && inst->tracks[inst->conductor_track].clips[sc].cond_resp[t])
-                    au_kept |= (uint8_t)(1u << t);
+            if (bk_scene_wanted(inst, sc, sn, sa)) {
+                bk_start(inst, BK_SCENE, 0, sc, 0, sn, sw, sa, ss);
+                return 1;
             }
+            if (inst->bk_state == BK_ROOM || inst->bk_state == BK_COMPUTE) bk_fail(inst, BK_REFUSED);   /* (one at a time) */
+            int au_fold[NUM_TRACKS];
+            const uint8_t au_kept = bake_scene_au_fold(inst, sc, sa, au_fold);   /* Audio tracks still following */
+            undo_begin_scene_bake(inst, sc);  /* snapshots conductor clip incl. cond_resp[] */
             inst->undo_locked = 1;
             for (t = 0; t < NUM_TRACKS; t++) {
                 if (inst->tracks[t].pad_mode == PAD_MODE_DRUM)
@@ -336,30 +334,13 @@ static int sp_globals_misc(sp_ctx_t *cx) {
                 else if (pad_mode_sampled(inst->tracks[t].pad_mode)) {
                     /* its notes are chops: never transposed (au_bake_cond) */
                     bake_clip(inst, t, sc, sn, sw, 0);
-                    if (sa && au_fold[t] && inst->tracks[t].pad_mode == PAD_MODE_AUDIO) {
-                        au_clip_t *ac = au_slot(inst, t, sc);
-                        ac->pitch = (int8_t)(ac->pitch + au_fold[t]);
-                        rui_mark(inst, t, sc);
-                    }
+                    bake_scene_au_write(inst, t, sc, sa, au_fold);
                 } else
                     bake_clip(inst, t, sc, sn, sw, sa);
             }
-            inst->bake_au_kept = au_kept;
-            inst->bake_seq++;
             inst->undo_locked = 0;
-            /* Auto-disable: clear the Conductor clip C's responder flags for the
-             * tracks just folded, so live playback won't double-apply. */
-            if (sa && inst->conductor_track >= 0) {
-                clip_t *ccl = &inst->tracks[inst->conductor_track].clips[sc];
-                for (t = 0; t < NUM_TRACKS; t++) {
-                    if (t == inst->conductor_track) continue;
-                    if (inst->tracks[t].pad_mode == PAD_MODE_DRUM) continue;
-                    if (inst->tracks[t].pad_mode == PAD_MODE_CONDUCT) continue;
-                    if (au_kept & (1u << t)) continue;      /* not folded: it keeps following */
-                    if (ccl->cond_resp[t]) ccl->cond_resp[t] = 0;
-                }
-            }
-            inst->state_dirty = 1;
+            bake_scene_finish(inst, sc, sa, au_kept);
+            bk_answer(inst, ss, BK_DONE);
             seq8_ilog(inst, "SEQ8 bake_scene");
         }
         return 1;

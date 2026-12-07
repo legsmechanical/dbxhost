@@ -304,6 +304,14 @@ int main(void) {
         l9 = &dc->lane_p[9]->clip; l5 = &dc->lane_p[5]->clip;
         HX_ASSERT(l9->length == 16 && active_notes(l9) == 1 && !l9->steps[17] && vel_at(l5, ST(900)) == 100,
                   "Undo puts every lane back");
+        /* 2 loops: lane 5, its window filling its storage, grows to 2,048
+         * once baked — and the clip it was baked from still hashes the same */
+        HX_ASSERT(bake_m(h, 0, 0, 2, 2, 0) == 1, "the 2-loop drum clip bake is done (not CLIP CHANGING)");
+        l5 = &dc->lane_p[5]->clip;
+        HX_ASSERT(l5->length == 2 * CAP && l5->steps[900 + CAP], "lane 5 baked over both passes");
+        hx_set_param(h, "undo_restore", "1");
+        l5 = &dc->lane_p[5]->clip;
+        HX_ASSERT(l5->length == CAP && active_notes(l5) == 2, "Undo puts it back");
     }
 
     /* ---- a 256-step clip: at once ---- */

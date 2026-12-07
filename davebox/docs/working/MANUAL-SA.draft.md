@@ -1599,7 +1599,7 @@ Baking 2× or 4× makes the clip as long as all its passes: a 16-bar clip baked 
 
 On a drum clip, Bake first asks whether to bake the whole clip or just the selected lane. Each lane keeps its Gate setting, so short hits stay as short as they played.
 
-To bake a scene, press [Sample] in Session View, choose Bake scene, choose the row, then make the same choices. Empty clips are skipped.
+To bake a scene, press [Sample] in Session View, choose Bake scene, choose the row, then make the same choices. Empty clips are skipped. Every clip on the row bakes as a single clip does, past 16 bars too, and one [Undo] puts the whole row back.
 
 A Slicer clip bakes its [REMIX](#181-the-remix-bank) first. The remixed steps, with their reversals and pitches written onto each step's own sound, become the clip's, and then NOTE FX bakes over them. The slices themselves are never changed.
 
@@ -1608,6 +1608,8 @@ An Audio clip has no notes to bake. Bake clip records what the clip plays, its [
 ### 15.2.1 Applying the Conductor
 
 When you bake a scene whose [Conductor](#25-the-conductor) clip has responding tracks, a last step, Apply Conductor?, can fold its transposition into those clips. Baking a single clip never applies the Conductor.
+
+A responding clip shorter than the Conductor's clip bakes as many passes as it takes for the two to line up, so every part of the Conductor's clip is heard in it: a 10-bar clip under a 16-bar Conductor clip becomes 80 bars.
 
 For an Audio clip, when the Conductor holds one shift wherever the clip hears it, the shift goes into the clip's Pitch and the track stops following. When the shift changes, the clip is left alone and the track keeps following the Conductor live. The notice names the tracks that still follow.
 
@@ -1621,7 +1623,7 @@ If a module bakes differently from how it plays, print it live instead: hold [Sh
 
 On a drum clip, each of the module's hits lands on the lane whose note it is, with that lane's effects. A hit that no lane plays is dropped.
 
-Scene bakes and [Export to Ableton](#271-export-to-ableton) stay instant and leave a Post MIDI FX module out. They tell you which tracks.
+Scene bakes and [Export to Ableton](#271-export-to-ableton) don't run the module: they leave a Post MIDI FX module out, and tell you which tracks.
 
 ## 15.3 Live Merge
 

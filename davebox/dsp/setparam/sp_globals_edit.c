@@ -324,6 +324,7 @@ static void cp_step(seq8_instance_t *inst) {
         return;
     }
     if (conv_holds_undo_room(inst)) return;   /* a conversion's, asked and not yet taken */
+    if (bk_holds_undo_room(inst)) return;     /* a scene bake's, while it runs */
     if (inst->rub_want_n && !rub_held(inst)) { inst->rub_want_n = 0; inst->rub_want_cap = 0; inst->ub_check = 1; }
     for (int k = 1; k < UNDO_MAX_CLIPS; k++) {
         if (inst->ub_want[k] && !ub_slot_held(inst, k)) { inst->ub_want[k] = 0; inst->ub_check = 1; }

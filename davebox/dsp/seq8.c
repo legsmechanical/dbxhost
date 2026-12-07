@@ -2584,6 +2584,7 @@ typedef struct {
      * back through bk_free. */
     int8_t   bk_state;                      /* BK_*: idle, room, compute, done, refused, busy */
     uint8_t  bk_kind, bk_t, bk_c, bk_lane, bk_loops, bk_wrap, bk_tries, bk_asked, bk_undone;
+    uint8_t  bk_cond;                       /* a scene's: Apply Conductor */
     uint32_t bk_seq;                        /* the bake the UI waits for (bake_ready) */
     uint32_t bk_cap;                        /* steps the clip grows to for the result */
     uint32_t bk_uopen;                      /* undo_opens when a Slicer's REMIX took its step */
