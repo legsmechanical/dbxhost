@@ -68,8 +68,20 @@ static int bake_ev_cmp(const void *a, const void *b) {
 #define BAKE_EV_MAX (BAKE_SP_PASSES * 4 * BAKE_BUF)
 static int bake_same_pitch(bake_note_t *out, int oc, int out_max, int n_src, const uint8_t *paired,
                            uint32_t cyc, int wrapped) {
-    static bake_ev_t ev[BAKE_EV_MAX];
-    static bake_note_t res[BAKE_BUF];
+    static bake_ev_t ev_s[BAKE_EV_MAX];
+    static bake_note_t res_s[BAKE_BUF];
+    /* a grown clip's export (more than 512 notes a cycle): room on the heap
+     * for this call; every bake of a 256-step clip stays in the static room */
+    bake_ev_t *ev = ev_s;
+    bake_note_t *res = res_s;
+    void *ev_h = NULL, *res_h = NULL;
+    size_t ev_cap = BAKE_EV_MAX;
+    int res_cap = BAKE_BUF;
+    {
+        const size_t ev_need = (size_t)BAKE_SP_PASSES * 2u * (size_t)(oc > 0 ? oc : 0) + 2u;
+        if (ev_need > BAKE_EV_MAX && (ev_h = malloc(ev_need * sizeof *ev))) { ev = ev_h; ev_cap = ev_need; }
+        if (out_max > BAKE_BUF && (res_h = malloc((size_t)out_max * sizeof *res))) { res = res_h; res_cap = out_max; }
+    }
     int en = 0, k, i, rn = 0;
     /* a wrapped loop: the passes before as far back as anything rings into
      * this one (an echo can land loops after its note), and one after */
@@ -91,7 +103,7 @@ static int bake_same_pitch(bake_note_t *out, int oc, int out_max, int n_src, con
     for (k = k0; k <= k1; k++) {
         const int64_t sh = (int64_t)k * (int64_t)cyc;
         const uint32_t qk = (uint32_t)(k - k0) * qspan;
-        for (i = 0; i < oc && en + 2 <= BAKE_EV_MAX; i++) {
+        for (i = 0; i < oc && (size_t)en + 2 <= ev_cap; i++) {
             const int src = i < n_src;
             ev[en++] = (bake_ev_t){ (int64_t)out[i].tick + sh, src ? seq0 + 5u + 2u * (uint32_t)i : qk + 2u * (uint32_t)i, 1, out[i].pitch, i };
             /* a note of the clip ends at its gate — or where the same key
@@ -120,12 +132,12 @@ static int bake_same_pitch(bake_note_t *out, int oc, int out_max, int n_src, con
         } else if (cnt[p] > 0 && --cnt[p] == 0) {
             const int64_t len = ev[i].tick - start[p];
             const int64_t lo = (wrapped && cyc) ? 0 : INT64_MIN, hi = (wrapped && cyc) ? (int64_t)cyc : INT64_MAX;
-            if (len > 0 && start[p] >= lo && start[p] < hi && rn < BAKE_BUF) {   /* a zero-length note never sounds */
+            if (len > 0 && start[p] >= lo && start[p] < hi && rn < res_cap) {   /* a zero-length note never sounds */
                 bake_note_t nt = out[from[p]];
                 nt.tick = (uint32_t)start[p];
                 nt.gate = (uint16_t)(len > 65535 ? 65535 : len);
                 res[rn++] = nt;
-            } else if (wrapped && cyc && len > (int64_t)cyc && start[p] < lo && ev[i].tick > lo && rn < BAKE_BUF) {
+            } else if (wrapped && cyc && len > (int64_t)cyc && start[p] < lo && ev[i].tick > lo && rn < res_cap) {
                 /* (exactly one loop is the previous pass's image of a note
                  * this pass already wrote: not again) */
                 /* held a whole loop or more, from passes before into this one:
@@ -144,7 +156,7 @@ static int bake_same_pitch(bake_note_t *out, int oc, int out_max, int n_src, con
      * loop. A looping clip cannot hold a note past its own next pass, so it
      * lasts the whole loop, from where it started (brought into this one) */
     for (i = 0; i < 128; i++) {
-        if (!cnt[i] || rn >= BAKE_BUF) continue;
+        if (!cnt[i] || rn >= res_cap) continue;
         int64_t st = start[i];
         if (wrapped && cyc) { st %= (int64_t)cyc; if (st < 0) st += cyc; }
         bake_note_t nt = out[from[i]];
@@ -154,6 +166,8 @@ static int bake_same_pitch(bake_note_t *out, int oc, int out_max, int n_src, con
     }
     if (rn > out_max) rn = out_max;
     memcpy(out, res, (size_t)rn * sizeof *out);
+    free(ev_h);
+    free(res_h);
     return rn;
 }
 
@@ -166,6 +180,11 @@ static int bake_stage_midi_dly(seq8_instance_t *inst, int scale_aware, int note_
                                 const bake_note_t *in, int in_count,
                                 bake_note_t *out, int out_max) {
     int oc = 0, ni;
+    static uint8_t paired_s[BAKE_BUF];             /* out[i]: a fixed-Gate echo whose off went with its on */
+    uint8_t *paired = paired_s;
+    void *paired_h = NULL;
+    if (out_max > BAKE_BUF && (paired_h = calloc((size_t)out_max, 1))) paired = paired_h;   /* a grown clip's export */
+    else { memset(paired_s, 0, sizeof paired_s); if (out_max > BAKE_BUF) out_max = BAKE_BUF; }
     for (ni = 0; ni < in_count && oc < out_max; ni++)
         out[oc++] = in[ni];
     const int dclk_master = CLOCK_VALUES[fx->delay_time_idx] / 5; /* 480→96 PPQN */
@@ -176,8 +195,6 @@ static int bake_stage_midi_dly(seq8_instance_t *inst, int scale_aware, int note_
      * and was two overlapping notes baked with DELAY off */
     const int merge = note_gate && fx->arp.style == 0
                    && !(fx->track_idx < NUM_TRACKS && pad_mode_sampled(inst->tracks[fx->track_idx].pad_mode));
-    static uint8_t paired[BAKE_BUF];               /* out[i]: a fixed-Gate echo whose off went with its on */
-    memset(paired, 0, sizeof paired);
     for (ni = 0; echoes && ni < in_count && oc < out_max; ni++) {
         int rep_vel     = (int)in[ni].vel * fx->delay_level / 127;
         int cumul_pitch = 0, cumul_deg = 0, fb_walk = 0;
@@ -323,7 +340,7 @@ static int bake_stage_midi_dly(seq8_instance_t *inst, int scale_aware, int note_
                 if (cut != UINT32_MAX && cut - echo_tick < eg) eg = cut - echo_tick;
             }
             if (eg < 1) eg = 1; if (eg > 65535u) eg = 65535u;
-            if (oc < BAKE_BUF) paired[oc] = (uint8_t)(fx->fb_gate_time > 0 && !waits);
+            paired[oc] = (uint8_t)(fx->fb_gate_time > 0 && !waits);
             out[oc++] = (bake_note_t){ echo_tick, (uint16_t)eg,
                                        (uint8_t)echo_pitch, (uint8_t)rep_vel,
                                        (uint8_t)echo_pitch };
@@ -335,6 +352,7 @@ static int bake_stage_midi_dly(seq8_instance_t *inst, int scale_aware, int note_
      * a multi-loop bake wraps its last loop's tail into its first itself */
     if (merge) oc = bake_same_pitch(out, oc, out_max, in_count, paired, clip_ticks,
                                     note_gate == 2 && max_echo_tick == UINT32_MAX);
+    free(paired_h);
     return oc;
 }
 
@@ -417,7 +435,16 @@ static int bake_stage_arp_out(seq8_instance_t *inst, play_fx_t *fx, uint32_t cli
         for (i = 0; i < n; i++) out[i] = in[i];
         return n;
     }
-    static bake_note_t two[2 * BAKE_BUF], got[2 * BAKE_BUF];
+    static bake_note_t two_s[2 * BAKE_BUF], got_s[2 * BAKE_BUF];
+    bake_note_t *two = two_s, *got = got_s;
+    void *two_h = NULL, *got_h = NULL;
+    int tcap = 2 * BAKE_BUF;
+    if (steady && clip_ticks && (in_count > BAKE_BUF || out_max > BAKE_BUF)) {   /* a grown clip's export */
+        const size_t n2 = 2u * (size_t)(in_count > out_max ? in_count : out_max);
+        two_h = malloc(n2 * sizeof *two); got_h = malloc(n2 * sizeof *got);
+        if (two_h && got_h) { two = two_h; got = got_h; tcap = (int)n2; }
+        else { free(two_h); free(got_h); two_h = got_h = NULL; }
+    }
     const bake_note_t *src = in;
     bake_note_t *dst = out;
     int dst_max = out_max;
@@ -425,12 +452,12 @@ static int bake_stage_arp_out(seq8_instance_t *inst, play_fx_t *fx, uint32_t cli
     if (steady && clip_ticks) {
         int k = 0;
         for (int pass = 0; pass < 2; pass++)
-            for (i = 0; i < in_count && k < 2 * BAKE_BUF; i++) {
+            for (i = 0; i < in_count && k < tcap; i++) {
                 two[k] = in[i];
                 two[k++].tick = in[i].tick % clip_ticks + (uint32_t)pass * clip_ticks;
             }
         src = two; in_count = k;
-        dst = got; dst_max = 2 * BAKE_BUF;
+        dst = got; dst_max = tcap;
         keep_from = clip_ticks;
         clip_ticks *= 2;
     }
@@ -484,8 +511,10 @@ static int bake_stage_arp_out(seq8_instance_t *inst, play_fx_t *fx, uint32_t cli
         int kept = 0;
         for (i = 0; i < oc && kept < out_max; i++)
             if (dst[i].tick >= keep_from) { out[kept] = dst[i]; out[kept++].tick -= keep_from; }
+        free(two_h); free(got_h);
         return kept;
     }
+    free(two_h); free(got_h);
     return oc;
 }
 
@@ -534,10 +563,16 @@ static int conductor_bake_offset(seq8_instance_t *inst, clip_t *cc,
                                  play_fx_t *cond_fx, uint32_t abs_tick,
                                  uint32_t *cond_rng, int *deg, int *semi); /* fwd decl */
 
+/* `sink`: when not NULL, each rendered note is written to it as
+ * "<tick>:<pitch>:<vel>:<gate>;" instead of into `out` (the export's file), so
+ * a grown clip's render is never held to an output buffer; `out` may then be
+ * NULL. The per-cycle work buffers hold the clip's own note capacity (512 per
+ * 256 steps), so a grown clip renders whole. */
+#define RMC_CAP ((int)CLIP_NOTE_CAP(CLIP_CAP_MAX))
 static int render_melodic_clip(seq8_instance_t *inst, int t, int c, int loops,
                                int wrap_from, bake_note_t *out, int out_cap,
                                uint32_t *out_total_ticks, uint32_t *out_cycle_ticks,
-                               int apply_conductor) {
+                               int apply_conductor, FILE *sink) {
     seq8_track_t *tr = &inst->tracks[t];
     clip_t *cl;
     int ni, si, ri;
@@ -612,8 +647,9 @@ static int render_melodic_clip(seq8_instance_t *inst, int t, int c, int loops,
     }
     if (out_total_ticks) *out_total_ticks = cycle_ticks * (uint32_t)effectiveLoops;
 
-    static bake_note_t rmc_a[BAKE_BUF];
-    static bake_note_t rmc_b[BAKE_BUF];
+    static bake_note_t rmc_a[RMC_CAP];
+    static bake_note_t rmc_b[RMC_CAP];
+    const int rcap = cl->note_cap > BAKE_BUF ? (int)cl->note_cap : BAKE_BUF;   /* a cycle's notes */
     int total_out = 0;
 
     int loop;
@@ -622,13 +658,13 @@ static int render_melodic_clip(seq8_instance_t *inst, int t, int c, int loops,
         uint32_t loop_offset = (uint32_t)loop * cycle_ticks;
         int a_count = 0;
         fx.note_random_walk = 0;   /* fresh walk; fx.rng persists → distinct pass per cycle */
-        for (ni = 0; ni < cl->note_count && a_count < BAKE_BUF; ni++) {
+        for (ni = 0; ni < cl->note_count && a_count < rcap; ni++) {
             note_t *nn = &cl->notes[ni];
             if (nn->suppress_until_wrap) continue;
             if (nn->tick < win_start_tick || nn->tick >= win_start_tick + clip_ticks)
                 continue;
             /* v=34 trig conditions: iter gates by bake cycle index, random rolls per-note */
-            uint16_t _sidx = note_step(nn->tick, SEQ_STEPS, tps);
+            uint16_t _sidx = note_step(nn->tick, cl->cap, tps);
             if (!step_trig_pass(cl, _sidx, (uint32_t)loop, &fx.rng)) continue;
             uint32_t rel_tick = nn->tick - win_start_tick;
             uint32_t gate = compute_effective_gate_ticks(
@@ -674,12 +710,12 @@ static int render_melodic_clip(seq8_instance_t *inst, int t, int c, int loops,
             uint16_t _final_gate   = (_ratch > 1) ? (_sub_interval ? _sub_interval : 1)
                                                   : (uint16_t)gate;
             int ei, _k, gi;
-            for (ei = 0; ei < emit_count && a_count < BAKE_BUF; ei++) {
+            for (ei = 0; ei < emit_count && a_count < rcap; ei++) {
                 uint32_t eff_tick = bake_apply_quantize(emit_ticks[ei], tps, cycle_steps, fx.quantize);
-                for (_k = 0; _k < _ratch && a_count < BAKE_BUF; _k++) {
+                for (_k = 0; _k < _ratch && a_count < rcap; _k++) {
                     uint32_t _sub_tick = eff_tick + (uint32_t)_k * _sub_interval;
                     if (_sub_tick >= cycle_ticks) break;
-                    for (gi = 0; gi < gc && a_count < BAKE_BUF; gi++)
+                    for (gi = 0; gi < gc && a_count < rcap; gi++)
                         rmc_a[a_count++] = (bake_note_t){ _sub_tick, _final_gate,
                                                           gen[gi], (uint8_t)vel, gen[0],
                                                           cl->step_xrev[_sidx], cl->step_xsemi[_sidx],
@@ -698,18 +734,24 @@ static int render_melodic_clip(seq8_instance_t *inst, int t, int c, int loops,
                  * first pass (tail cut by the loop brace anyway). */
                 out_count = bake_stage_midi_dly(inst, scale_aware, 2, &fx, cycle_ticks,
                                                 wrapped ? UINT32_MAX : cycle_ticks,
-                                                in_buf, in_count, out_buf, BAKE_BUF);
+                                                in_buf, in_count, out_buf, rcap);
             else
                 out_count = bake_stage_arp_out(inst, &fx, cycle_ticks,
-                                               in_buf, in_count, out_buf, BAKE_BUF, wrapped);
+                                               in_buf, in_count, out_buf, rcap, wrapped);
             bake_note_t *tmp = in_buf; in_buf = out_buf; out_buf = tmp;
             in_count = out_count;
         }
 
-        for (ri = 0; ri < in_count && total_out < out_cap; ri++) {
+        for (ri = 0; ri < in_count && (sink || total_out < out_cap); ri++) {
             uint32_t tick = in_buf[ri].tick;
             if (wrapped) tick %= cycle_ticks;          /* fold within this cycle */
             else if (tick >= cycle_ticks) continue;    /* open: drop tail past cycle */
+            if (sink) {
+                fprintf(sink, "%u:%d:%d:%u;", (unsigned)(tick + loop_offset), (int)in_buf[ri].pitch,
+                        (int)in_buf[ri].vel, (unsigned)in_buf[ri].gate);
+                total_out++;
+                continue;
+            }
             out[total_out].tick  = tick + loop_offset;
             out[total_out].gate  = in_buf[ri].gate;
             out[total_out].pitch = in_buf[ri].pitch;

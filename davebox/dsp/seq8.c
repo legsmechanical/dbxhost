@@ -13895,26 +13895,16 @@ static int get_param(void *instance, const char *key, char *out, int out_len) {
                 int loops     = hasRandom ? 8 : 1;        /* randomness → 8 distinct cycles */
                 int wrap_from = hasDelay  ? 0 : loops;    /* delay → wrap every cycle; else none */
 
-                static bake_note_t rmc_export[BAKE_BUF * 8];
+                /* written straight to the file: a grown clip exports whole */
                 uint32_t span = 0, cyc = 0;
-                int n = render_melodic_clip(inst, t_idx, cidx, loops, wrap_from,
-                                            rmc_export, BAKE_BUF * 8, &span, &cyc, 0);
-                (void)cyc;
-                if (n > 0) {
-                    FILE *ef = fopen(EXPORT_RENDER_PATH, "w");
-                    if (ef) {
-                        int k;
-                        for (k = 0; k < n; k++)
-                            fprintf(ef, "%u:%d:%d:%u;",
-                                    (unsigned)rmc_export[k].tick,
-                                    (int)rmc_export[k].pitch,
-                                    (int)rmc_export[k].vel,
-                                    (unsigned)rmc_export[k].gate);
-                        fclose(ef);
-                    } else {
-                        n = -1;   /* JS treats <0 as no-clip */
-                    }
+                int n = -1;                       /* JS treats <0 as no-clip */
+                FILE *ef = fopen(EXPORT_RENDER_PATH, "w");
+                if (ef) {
+                    n = render_melodic_clip(inst, t_idx, cidx, loops, wrap_from,
+                                            NULL, 0, &span, &cyc, 0, ef);
+                    if (fclose(ef) != 0) n = -1;
                 }
+                (void)cyc;
                 return snprintf(out, out_len, "%u %d %u", (unsigned)span, n, (unsigned)span);
             }
             if (!strcmp(p, "_export_cond")) {
@@ -13935,26 +13925,15 @@ static int get_param(void *instance, const char *key, char *out, int out_len) {
                 int loops     = hasRandom ? 8 : 1;
                 int wrap_from = hasDelay  ? 0 : loops;
 
-                static bake_note_t rmc_export_c[BAKE_BUF * 8];
                 uint32_t span = 0, cyc = 0;
-                int n = render_melodic_clip(inst, t_idx, cidx, loops, wrap_from,
-                                            rmc_export_c, BAKE_BUF * 8, &span, &cyc, 1);
-                (void)cyc;
-                if (n > 0) {
-                    FILE *ef = fopen(EXPORT_RENDER_PATH, "w");
-                    if (ef) {
-                        int k;
-                        for (k = 0; k < n; k++)
-                            fprintf(ef, "%u:%d:%d:%u;",
-                                    (unsigned)rmc_export_c[k].tick,
-                                    (int)rmc_export_c[k].pitch,
-                                    (int)rmc_export_c[k].vel,
-                                    (unsigned)rmc_export_c[k].gate);
-                        fclose(ef);
-                    } else {
-                        n = -1;
-                    }
+                int n = -1;
+                FILE *ef = fopen(EXPORT_RENDER_PATH, "w");
+                if (ef) {
+                    n = render_melodic_clip(inst, t_idx, cidx, loops, wrap_from,
+                                            NULL, 0, &span, &cyc, 1, ef);
+                    if (fclose(ef) != 0) n = -1;
                 }
+                (void)cyc;
                 return snprintf(out, out_len, "%u %d %u", (unsigned)span, n, (unsigned)span);
             }
             if (!strcmp(p, "_export_drum")) {
