@@ -2,7 +2,8 @@
  * its clip is: master tick − rec_origin ticks from the clip's top, the count
  * the song's own placement uses (what a song recording reads a track's place
  * off). Checked against the playhead itself after every block, through:
- *   - a transport start (every clip from the clock's 0);
+ *   - a transport start (every clip from the clock's 0), and a restart at a
+ *     page (likewise);
  *   - hand launches at 1/4 (the song position) and at 1 bar (from the top);
  *   - Launch Now to a clip of another length (the song position) and to one
  *     of the same length (it takes the playing clip's place: the origin stays);
@@ -65,6 +66,9 @@ int main(void) {
     run(h, 500, "a 1-bar hand launch");
     HX_ASSERT(tr->active_clip == 2, "the 1-bar launch did not land");
     HX_ASSERT(tr->rec_origin != 0, "rig: a 1-bar launch from the top should leave a non-zero origin");
+
+    hx_set_param(h, "transport", "restart_at:1:1:-1");  /* a restart at a page: every clip from the clock's 0 */
+    run(h, 300, "after a restart at a page");
 
     hx_set_param(h, "launch_quant", "0");                /* Now */
     while (I->master_tick_in_step < 7) hx_render(h, 1);  /* (mid-step) */

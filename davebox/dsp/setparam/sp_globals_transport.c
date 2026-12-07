@@ -222,6 +222,9 @@ static int sp_globals_transport(sp_ctx_t *cx) {
             inst->arp_master_tick     = (uint32_t)master_off;
             inst->count_in_ticks      = 0;
             reset_all_loop_cycles(inst);   /* A4-cycles: as restart does */
+            /* every clip is placed from the clock's 0 (master_off % its
+             * length, below): its origin is 0, as restart's */
+            for (t = 0; t < NUM_TRACKS; t++) inst->tracks[t].rec_origin = 0;
             for (t = 0; t < NUM_TRACKS; t++) {
                 seq8_track_t *tr = &inst->tracks[t];
                 clip_t *cl = &tr->clips[tr->active_clip];
