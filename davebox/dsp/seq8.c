@@ -2445,10 +2445,12 @@ typedef struct {
      * -1 while none is. */
     int8_t load_short_t;
     /* An Undo/Redo step whose automation snapshot missed a lane grown past 512
-     * points: its notes may come back alone only if no automation was written
-     * since (pa_seq unchanged), so the lane is still as it was. */
-    uint8_t  undo_pa_long, redo_pa_long, dundo_pa_long, dredo_pa_long;
-    uint32_t undo_pa_seq, redo_pa_seq, dundo_pa_seq, dredo_pa_seq;
+     * points: its notes may come back alone only while each such clip's own
+     * automation is as it was (pa_undo_long_ok). _long: the step's slots that
+     * missed (bit i = slot i; the drum steps' one clip, bit 0); _seq: those
+     * clips' automation hashed at the snapshot (pa_clip_hash, summed). */
+    uint32_t undo_pa_long, redo_pa_long, dundo_pa_long, dredo_pa_long;
+    uint64_t undo_pa_seq, redo_pa_seq, dundo_pa_seq, dredo_pa_seq;
     /* A PRIVATE COPY of the engine that the host runs to record an offline
      * take (move_host_ext_v1_t.offline_take_*, created with config
      * {"offline":1}): it plays a snapshot of the live project and must never
@@ -11365,7 +11367,7 @@ static void au_undo_forget(seq8_instance_t *inst, const char *name) {
  * (song_undo_opened), where each opening always told it. */
 static void undo_clip_step_fresh(seq8_instance_t *inst) {
     inst->undo_bad = 0;                /* this step's snapshots, fresh */
-    inst->undo_pa_long = 0;
+    inst->undo_pa_long = 0; inst->undo_pa_seq = 0;
 }
 /* Clip c of track t into the step's slot i: the clip, its automation, its
  * pad pressure and its Audio clip. */
@@ -11825,7 +11827,7 @@ static void undo_begin_scene_bake(seq8_instance_t *inst, int clip) {
 static void undo_begin_drum_clip(seq8_instance_t *inst, int t, int c) {
     song_undo_opened(inst);          /* (a cut's moved links: not this step's) */
     if (inst->undo_locked) return;
-    inst->dundo_pa_long = 0;           /* this step's automation snapshot, fresh */
+    inst->dundo_pa_long = 0; inst->dundo_pa_seq = 0;           /* this step's automation snapshot, fresh */
     drum_clip_t *dc = inst->tracks[t].drum_clips[c];
     if (!dc) return;
     drum_image_capture(inst, 0, dc);

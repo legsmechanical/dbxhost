@@ -1055,11 +1055,39 @@ static int pa_target_retrack(seq8_instance_t *inst, int target, int st, int dt) 
     return pa_target_id(inst, buf);
 }
 
+/* Clip (t,c)'s automation as one number: every lane's settings and points.
+ * A sum of each lane's hash, so the order of the store's entries does not
+ * count. The caller holds pa_lock. */
+static uint64_t pa_clip_hash(const seq8_instance_t *inst, int t, int c) {
+    uint64_t sum = 0;
+    for (int i = 0; i < PA_MAX_ENTRIES; i++) {
+        const pa_entry_t *e = &inst->pa_entries[i];
+        if (!e->used || e->track != t || e->clip != c) continue;
+        uint64_t h = 1469598103934665603ull;
+#define PA_H(x) (h = (h ^ (uint64_t)(x)) * 1099511628211ull)
+        PA_H(e->target); PA_H(e->flags); PA_H(e->count); PA_H(e->loop_len); PA_H(e->loop_off);
+        PA_H(e->resolution); PA_H(e->step_ticks); PA_H((uint8_t)e->scale_off); PA_H(e->scale_ctr1);
+        PA_H(e->rest1);
+        for (uint32_t k = 0; k < e->count; k++) { PA_H(e->points[k].tick); PA_H(e->points[k].val); }
+#undef PA_H
+        sum += h ^ (h >> 29);
+    }
+    return sum;
+}
+
 /* A step whose automation snapshot missed a long lane: may its notes come
- * back alone? Only if nothing wrote automation since — then the lane is still
- * exactly as it was. */
-static int pa_undo_long_ok(const seq8_instance_t *inst, uint8_t lng, uint32_t seq) {
-    return !lng || __atomic_load_n(&inst->pa_seq, __ATOMIC_ACQUIRE) == seq;
+ * back alone? Only while the automation of each clip that missed (mask lng
+ * over the step's slots, slot i = clip ts[i], cs[i]) is exactly as it was —
+ * writes to any other clip do not count. */
+static int pa_undo_long_ok(seq8_instance_t *inst, uint32_t lng, uint64_t hash,
+                           const uint8_t *ts, const uint8_t *cs, int n) {
+    if (!lng) return 1;
+    uint64_t sum = 0;
+    pa_lock(inst);
+    for (int i = 0; i < n && i < 32; i++)
+        if ((lng >> i) & 1u) sum += pa_clip_hash(inst, ts[i], cs[i]);
+    pa_unlock(inst);
+    return sum == hash;
 }
 
 /* Can clip (t,c)'s lanes go where a fresh lane is made (512 points)? A lane
@@ -1435,13 +1463,19 @@ static void pa_undo_capture(seq8_instance_t *inst, pa_entry_t *dst, uint8_t *cou
             /* a long lane and no block ready for it. The whole step is
              * refused (undo_bad / redo_bad), never the notes back without it. */
             *partial = 1;
-            {   /* which step: its notes may come back alone only while no
-                 * automation is written (pa_undo_long_ok) */
-                const uint32_t seq = __atomic_load_n(&inst->pa_seq, __ATOMIC_ACQUIRE);
-                if (dst >= &inst->redo_pa[0][0] && dst < &inst->redo_pa[0][0] + UNDO_MAX_CLIPS * PA_UNDO_ENTRIES) { inst->redo_pa_long = 1; inst->redo_pa_seq = seq; }
-                else if (dst == inst->drum_undo_pa) { inst->dundo_pa_long = 1; inst->dundo_pa_seq = seq; }
-                else if (dst == inst->drum_redo_pa) { inst->dredo_pa_long = 1; inst->dredo_pa_seq = seq; }
-                else { inst->undo_pa_long = 1; inst->undo_pa_seq = seq; }
+            {   /* which step and slot: its notes may come back alone only
+                 * while this clip's automation is as it is now (pa_undo_long_ok) */
+                const uint64_t hc = pa_clip_hash(inst, t, c);
+                if (dst >= &inst->redo_pa[0][0] && dst < &inst->redo_pa[0][0] + UNDO_MAX_CLIPS * PA_UNDO_ENTRIES) {
+                    const int s = (int)((dst - &inst->redo_pa[0][0]) / PA_UNDO_ENTRIES);
+                    if (!((inst->redo_pa_long >> s) & 1u)) { inst->redo_pa_long |= 1u << s; inst->redo_pa_seq += hc; }
+                }
+                else if (dst == inst->drum_undo_pa) { inst->dundo_pa_long = 1; inst->dundo_pa_seq = hc; }
+                else if (dst == inst->drum_redo_pa) { inst->dredo_pa_long = 1; inst->dredo_pa_seq = hc; }
+                else if (dst >= &inst->undo_pa[0][0] && dst < &inst->undo_pa[0][0] + UNDO_MAX_CLIPS * PA_UNDO_ENTRIES) {
+                    const int s = (int)((dst - &inst->undo_pa[0][0]) / PA_UNDO_ENTRIES);
+                    if (!((inst->undo_pa_long >> s) & 1u)) { inst->undo_pa_long |= 1u << s; inst->undo_pa_seq += hc; }
+                }
             }
             break;
         }

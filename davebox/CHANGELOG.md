@@ -120,6 +120,10 @@ the section into a versioned heading at release time.
 - **The MIDI browser previews into a clip longer than 16 bars**: the file plays in place of the
   clip (or its drum lanes), and the clip comes back whole when the preview ends. Nothing played
   before.
+- **[Undo] of an edit to a clip with densely recorded automation** is no longer refused because
+  another track's automation was written, or a lane elsewhere grew, since the edit. When the
+  song's memory could not hold that clip's automation in the Undo step, [Undo] brings the notes
+  back as long as that clip's own automation is unchanged.
 - **Export a drum clip with a lane longer than 16 bars whole**: Export to Ableton and Export to
   MIDI used to drop that lane's hits past a point and put a ratchet or trig condition past 16
   bars on the wrong step. Every hit now exports on its own step. Exporting a long clip also no
