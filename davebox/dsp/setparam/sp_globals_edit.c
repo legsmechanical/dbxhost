@@ -155,17 +155,6 @@ static uint32_t cp_dst_cap(const clip_t *s, const clip_t *d) {
     return n;
 }
 
-/* Clip (t,c)'s lanes past 512 points: how many (at most an Undo slot's
- * entries), and the most points one holds. */
-static void cp_lanes(const seq8_instance_t *inst, int t, int c, uint32_t *n, uint32_t *most) {
-    *n = 0; *most = 0;
-    for (int i = 0; i < PA_MAX_ENTRIES; i++) {
-        const pa_entry_t *e = &inst->pa_entries[i];
-        if (!e->used || e->track != t || e->clip != c || e->count <= PA_ENTRY_POINTS) continue;
-        if (*n < PA_UNDO_ENTRIES) (*n)++;
-        if (e->count > *most) *most = e->count;
-    }
-}
 /* What each slot of the edit's Undo step holds, in the slots the edit's
  * undo_begin_* takes them in (a copy, its destination(s); a cut, its
  * source(s) then its destination(s)): the steps of a grown clip (need, 0:
@@ -178,13 +167,13 @@ static int cp_slots(const seq8_instance_t *inst, const cp_req_t *r, const cp_pai
         for (int i = 0; i < n; i++, k++) {
             const clip_t *s = &inst->tracks[p[i].st].clips[p[i].sc];
             need[k] = s->ext ? s->cap : 0;
-            cp_lanes(inst, p[i].st, p[i].sc, &lane_n[k], &lane_cap[k]);
+            pa_long_lanes(inst, p[i].st, p[i].sc, &lane_n[k], &lane_cap[k]);
         }
     for (int i = 0; i < n; i++, k++) {
         uint32_t sn, sm;
         need[k] = cp_dst_cap(&inst->tracks[p[i].st].clips[p[i].sc], &inst->tracks[p[i].dt].clips[p[i].dc]);
-        cp_lanes(inst, p[i].dt, p[i].dc, &lane_n[k], &lane_cap[k]);
-        cp_lanes(inst, p[i].st, p[i].sc, &sn, &sm);
+        pa_long_lanes(inst, p[i].dt, p[i].dc, &lane_n[k], &lane_cap[k]);
+        pa_long_lanes(inst, p[i].st, p[i].sc, &sn, &sm);
         if (sn > lane_n[k]) lane_n[k] = sn;
         if (sm > lane_cap[k]) lane_cap[k] = sm;
     }
@@ -238,30 +227,10 @@ static int cp_room(seq8_instance_t *inst, const cp_req_t *r, int ask) {
         }
     }
     const int ns = cp_slots(inst, r, p, n, need, lane_n, lane_cap);
-    const int drop = __atomic_load_n(&inst->ub_drop, __ATOMIC_ACQUIRE);
-    const int ldrop = __atomic_load_n(&inst->lub_drop, __ATOMIC_ACQUIRE);
-    for (int k = 0; k < ns; k++) {
-        if (lane_n[k] && lane_cap[k] > PA_ENTRY_POINTS) {   /* its long lanes' Undo blocks */
-            if (k && ask && !(r->op == CP_DCLIP && !r->cut) && r->op != CP_LANE) {
-                if (inst->lub_want_n[k] < lane_n[k]) inst->lub_want_n[k] = (uint8_t)lane_n[k];
-                if (inst->lub_want_cap[k] < lane_cap[k]) inst->lub_want_cap[k] = lane_cap[k];
-            }
-            const int ks = (r->op == CP_DCLIP && !r->cut) || r->op == CP_LANE ? LUB_DRUM : k;   /* a drum clip's own step: the drum slot */
-            for (int i = 0; i < 2; i++)
-                for (uint32_t j = 0; j < lane_n[k]; j++)
-                    if (ldrop || __atomic_load_n(&inst->lub_cap[i][ks][j], __ATOMIC_ACQUIRE) < lane_cap[k]) {
-                        if (!cb_retry_ok(&g_memo_lub)) return -1;
-                        res = 0;
-                    }
-        }
-        if (need[k] <= SEQ_STEPS) continue;
-        if (k && ask && inst->ub_want[k] < need[k]) inst->ub_want[k] = need[k];
-        if (drop || __atomic_load_n(&inst->ub_cap[0][k], __ATOMIC_ACQUIRE) < need[k]
-                 || __atomic_load_n(&inst->ub_cap[1][k], __ATOMIC_ACQUIRE) < need[k]) {
-            if (!cb_retry_ok(&g_memo_ub)) return -1;
-            res = 0;
-        }
-    }
+    const int lslot = (r->op == CP_DCLIP && !r->cut) || r->op == CP_LANE ? LUB_DRUM : -1;   /* a drum clip's own step: the drum slot */
+    const int u = undo_slots_room(inst, ns, need, lane_n, lane_cap, ask, lslot);
+    if (u < 0) return -1;
+    if (!u) res = 0;
     if (ask) inst->cp.fresh = 0;
     return res;
 }
@@ -341,7 +310,8 @@ static int cp_need_key(const seq8_instance_t *inst, const char *v) {
 }
 
 /* SPI thread, each block: a prep goes on asking (and is answered by
- * copy_ready); with none, Undo slot blocks no step holds are let go. */
+ * copy_ready); with none (nor a conversion waiting with its own), Undo slot
+ * blocks no step holds are let go. */
 static void cp_step(seq8_instance_t *inst) {
     pa_undo_restore_end(inst);
     lub_check(inst);
@@ -353,6 +323,7 @@ static void cp_step(seq8_instance_t *inst) {
         }
         return;
     }
+    if (conv_holds_undo_room(inst)) return;   /* a conversion's, asked and not yet taken */
     if (inst->rub_want_n && !rub_held(inst)) { inst->rub_want_n = 0; inst->rub_want_cap = 0; inst->ub_check = 1; }
     for (int k = 1; k < UNDO_MAX_CLIPS; k++) {
         if (inst->ub_want[k] && !ub_slot_held(inst, k)) { inst->ub_want[k] = 0; inst->ub_check = 1; }

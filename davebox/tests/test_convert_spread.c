@@ -11,7 +11,8 @@
  *   - A melodic clip merged from grown lanes is sized by what they hold.
  *   - A stale lane write never makes the Conductor a drum track.
  *   - "u": the engine says whether it took the undo step (tN_convert_undo):
- *     not with a grown clip nor with unique song regions.
+ *     with a grown clip or lane too (its room waited for); never with unique
+ *     song regions (test_convert_with_hidden_rows).
  *   - A project load forgets every conversion; Flatten's step going lets go
  *     of the drum lanes it kept. */
 #include "song_test_util.h"
@@ -284,11 +285,11 @@ int main(void) {
 
     /* ---- "u": the engine says whether it took the step ---- */
     {
-        fill(h, 6, 0, 512, 4);                             /* a grown clip */
+        fill(h, 6, 0, 512, 4);                             /* a grown clip: its step waits for its room */
         hx_set_param(h, "t6_convert_to_audio", "u");
         settle(h);
         HX_ASSERT(I->tracks[6].pad_mode == PAD_MODE_AUDIO, "setup: Audio");
-        HX_ASSERT(undo_said(h, 6) == 0 && !I->undo_valid && I->flat_state == 0, "a grown clip's conversion said it took a step");
+        HX_ASSERT(undo_said(h, 6) == 1 && I->undo_valid && I->flat_state == 1, "a grown clip's conversion took no step");
         song_note(h, 7, 0, 0, 60);                          /* control: 16 bars */
         hx_set_param(h, "t7_convert_to_audio", "u");
         HX_ASSERT(undo_said(h, 7) == 1 && I->undo_valid && I->flat_state == 1, "control: undoable");
@@ -298,12 +299,14 @@ int main(void) {
         HX_ASSERT(lane_grow_request(I, 0, 0, 0, 512), "setup: grow");
         for (int k = 0; k < 50 && !dl_r(I->tracks[0].drum_clips[0], 0)->clip.ext; k++) hx_render(h, 1);
         hx_set_param(h, "t0_convert_to_audio", "u");
-        HX_ASSERT(undo_said(h, 0) == 0 && !I->undo_valid && I->flat_state == 0, "a grown lane's conversion said it took a step");
+        settle(h);
+        HX_ASSERT(undo_said(h, 0) == 1 && I->undo_valid && I->flat_state == 1, "a grown lane's conversion took no step");
         /* leaving Audio with a grown clip */
         HX_ASSERT(clip_grow_request(I, 7, 0, 512), "setup: grow an Audio clip");
         for (int k = 0; k < 50 && !I->tracks[7].clips[0].ext; k++) hx_render(h, 1);
         hx_set_param(h, "t7_convert_to_melodic", "u");
-        HX_ASSERT(undo_said(h, 7) == 0 && !I->undo_valid && I->flat_state == 0, "leaving Audio with a grown clip said it took a step");
+        settle(h);
+        HX_ASSERT(undo_said(h, 7) == 1 && I->undo_valid && I->flat_state == 1, "leaving Audio with a grown clip took no step");
     }
 
     /* ---- Flatten's step going lets go of the drum lanes it kept ---- */

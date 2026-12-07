@@ -1370,6 +1370,55 @@ static void lub_check(seq8_instance_t *inst) {
     __atomic_store_n(&inst->lub_drop, 1, __ATOMIC_RELEASE);
 }
 
+/* Clip (t,c)'s lanes past 512 points: how many (at most an Undo slot's
+ * entries), and the most points one holds. */
+static void pa_long_lanes(const seq8_instance_t *inst, int t, int c, uint32_t *n, uint32_t *most) {
+    *n = 0; *most = 0;
+    for (int i = 0; i < PA_MAX_ENTRIES; i++) {
+        const pa_entry_t *e = &inst->pa_entries[i];
+        if (!e->used || e->track != t || e->clip != c || e->count <= PA_ENTRY_POINTS) continue;
+        if (*n < PA_UNDO_ENTRIES) (*n)++;
+        if (e->count > *most) *most = e->count;
+    }
+}
+
+/* SPI thread: is an Undo step's room made — slots [0, ns), each on both
+ * sides, sized for what it will hold: need[k] steps of a grown clip (0 or
+ * 256: none), and lane_n[k] lanes past 512 points, lane_cap[k] at most?
+ * Slot 0 is sized ahead; past it, `ask` asks the feeder (ub_want,
+ * lub_want). `lslot` >= 0: every slot's lanes go in that lane slot instead
+ * (a drum clip's own step: sized ahead). 1 yes, 0 not yet, -1 refused (the
+ * song's memory). */
+static int undo_slots_room(seq8_instance_t *inst, int ns, const uint32_t *need, const uint32_t *lane_n,
+                           const uint32_t *lane_cap, int ask, int lslot) {
+    const int drop = __atomic_load_n(&inst->ub_drop, __ATOMIC_ACQUIRE);
+    const int ldrop = __atomic_load_n(&inst->lub_drop, __ATOMIC_ACQUIRE);
+    int res = 1;
+    for (int k = 0; k < ns; k++) {
+        if (lane_n[k] && lane_cap[k] > PA_ENTRY_POINTS) {   /* its long lanes' Undo blocks */
+            if (k && ask && lslot < 0) {
+                if (inst->lub_want_n[k] < lane_n[k]) inst->lub_want_n[k] = (uint8_t)lane_n[k];
+                if (inst->lub_want_cap[k] < lane_cap[k]) inst->lub_want_cap[k] = lane_cap[k];
+            }
+            const int ks = lslot >= 0 ? lslot : k;
+            for (int i = 0; i < 2; i++)
+                for (uint32_t j = 0; j < lane_n[k]; j++)
+                    if (ldrop || __atomic_load_n(&inst->lub_cap[i][ks][j], __ATOMIC_ACQUIRE) < lane_cap[k]) {
+                        if (!cb_retry_ok(&g_memo_lub)) return -1;
+                        res = 0;
+                    }
+        }
+        if (need[k] <= SEQ_STEPS) continue;
+        if (k && ask && inst->ub_want[k] < need[k]) inst->ub_want[k] = need[k];
+        if (drop || __atomic_load_n(&inst->ub_cap[0][k], __ATOMIC_ACQUIRE) < need[k]
+                 || __atomic_load_n(&inst->ub_cap[1][k], __ATOMIC_ACQUIRE) < need[k]) {
+            if (!cb_retry_ok(&g_memo_ub)) return -1;
+            res = 0;
+        }
+    }
+    return res;
+}
+
 static void pa_undo_capture(seq8_instance_t *inst, pa_entry_t *dst, uint8_t *count,
                             uint8_t *partial, int t, int c) {
     int n = 0;

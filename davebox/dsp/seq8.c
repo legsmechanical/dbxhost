@@ -1516,6 +1516,27 @@ static int clip_grow(clip_t *cl, uint32_t cap) {
     return 1;
 }
 
+/* dst takes everything src holds — a grown src's block with it, moved, not
+ * copied — and src is left on its grid, empty (its settings kept). Nothing
+ * is allocated or freed: SPI-thread safe. A src on its grid, or a dst that
+ * holds a block of its own, is copied instead (clip_copy). */
+static void clip_hand_over(clip_t *dst, clip_t *src) {
+    if (!src->ext || dst->ext) { (void)clip_copy(dst, src); return; }
+    memcpy(dst, src, offsetof(clip_t, grid));        /* the settings, the notes' count and the block */
+    clip_bind(dst);
+    /* the count first: a save reading src must never walk the grid's
+     * notes as if they were the block's */
+    __atomic_store_n(&src->note_count, (uint16_t)0, __ATOMIC_RELEASE);
+    src->ext = NULL;
+    clip_bind(src);
+    clip_steps_reset(src, 0, SEQ_STEPS);
+    memset(src->notes, 0, sizeof(note_t) * MAX_NOTES_PER_CLIP);
+    if (src->length + src->loop_start > SEQ_STEPS) { src->loop_start = 0; if (src->length > SEQ_STEPS) src->length = SEQ_STEPS; }
+    src->occ_dirty = 1;
+    dst->occ_dirty = 1;
+    g_ext_gen++;                                      /* a note index built on either is stale */
+}
+
 /* A grown clip back onto its grid: its first 256 steps kept, the notes
  * rebuilt from them. Returns the block, for the caller to free (off the SPI
  * thread). SPI-thread safe itself. */
@@ -1990,7 +2011,8 @@ typedef struct {
  * originals put back when the preview ends. `held` are the lanes the phrase is
  * in now, each with its original in `backup`; `staged` the phrase waiting for
  * its beat. A new staging may name other lanes: on its beat the new lanes go
- * in and the lanes it no longer names come back, together. Nothing here is
+ * in and the lanes it no longer names come back, together. A grown clip's
+ * block moves into its backup and back (clip_hand_over). Nothing here is
  * saved: the serializer reads `backup` for a previewed clip (aud_saved_clip),
  * so a save mid-preview writes the original. */
 #define AUD_MAX_LANES 8
@@ -3055,6 +3077,7 @@ typedef struct {
      * notes go into; drum -> melodic: the steps its merge needs) */
     struct { uint16_t pcount[128]; int8_t lane_of[128]; uint32_t need[CLIP_SLOTS]; } cvw[NUM_TRACKS];
     uint8_t     cv_run;                           /* a waiting conversion being run now (it is ready) */
+    uint8_t     cv_keep;                          /* an undoable conversion running: its grown clips keep their blocks (emptied) */
     uint8_t     undo_bad, redo_bad;               /* a clip snapshot of the step was refused */
     /* Automation lanes that grow: the feeder sees a lane nearly full and makes
      * (or extends) its block; the SPI thread adopts it under the writer lock. */
@@ -3886,8 +3909,11 @@ static void undo_blocks_drop(seq8_instance_t *inst) {
 /* SPI thread, each block: take the feeder's answers. A fresh block is adopted
  * if the clip is still on its grid; a grown one gets the steps committed
  * for it. An answer the clip has moved past is let go again. */
+static int aud_holds_grown(const seq8_instance_t *inst);
 static void clip_grow_apply(seq8_instance_t *inst) {
-    if (inst->ub_check) {
+    /* (not while a phrase preview holds a grown clip in its backups: it is
+     * grown still, and its Undo block must be there when it comes back) */
+    if (inst->ub_check && !aud_holds_grown(inst)) {
         inst->ub_check = 0;
         if ((ub_any(inst) || inst->dub_blk[0][0] || inst->dub_blk[1][0] || inst->rub_blk[0][0] || inst->rub_blk[1][0])
             && !cb_any_grown(inst))
@@ -9564,6 +9590,11 @@ static const clip_t *aud_live_r(seq8_instance_t *inst, int t, int c, int lane) {
     if (lane == 0xFF) return &tr->clips[c];
     return tr->drum_clips[c] ? &dl_r(tr->drum_clips[c], lane)->clip : NULL;
 }
+/* Does the preview hold a grown clip or lane it replaced (in a backup)? */
+static int aud_holds_grown(const seq8_instance_t *inst) {
+    for (int j = 0; j < inst->aud.n && j < AUD_MAX_LANES; j++) if (inst->aud.backup[j].ext) return 1;
+    return 0;
+}
 /* Put the original back AT ONCE if a preview holds anything on track t, and
  * forget the preview. The load keys call this first, so their undo snapshot is
  * of the ORIGINAL clip, never of a phrase being auditioned. */
@@ -9573,7 +9604,7 @@ static void aud_release_track(seq8_instance_t *inst, int t) {
     if (a->track != t || (!a->active && !a->pending)) return;
     for (i = 0; i < a->n; i++) {
         clip_t *live = aud_live(inst, a->track, a->clip, a->lanes[i]);
-        if (live) clip_copy(live, &a->backup[i]);
+        if (live) clip_hand_over(live, &a->backup[i]);   /* (a grown one's block goes back with it) */
     }
     a->n = 0;
     a->sn = 0;
@@ -9612,7 +9643,7 @@ static void aud_apply(seq8_instance_t *inst) {
             for (j = 0; j < a->n && a->lanes[j] != a->slanes[i]; j++) {}
             if (j == a->n) {
                 if (a->n >= AUD_MAX_LANES) continue;
-                clip_copy(&a->backup[a->n], live);
+                clip_hand_over(&a->backup[a->n], live);   /* a grown one: its block, moved */
                 a->lanes[a->n++] = a->slanes[i];
             }
             clip_copy(live, &a->staged[i]);
@@ -9625,9 +9656,9 @@ static void aud_apply(seq8_instance_t *inst) {
         if (p == 1) for (i = 0; i < a->sn; i++) if (a->slanes[i] == a->lanes[j]) { keep = 1; break; }
         if (keep) { j++; continue; }
         clip_t *live = aud_live(inst, a->track, a->clip, a->lanes[j]);
-        if (live) { clip_copy(live, &a->backup[j]); aud_settle(inst, tr, a, a->lanes[j], live); }
+        if (live) { clip_hand_over(live, &a->backup[j]); aud_settle(inst, tr, a, a->lanes[j], live); }
         a->n--;
-        if (j < a->n) { a->lanes[j] = a->lanes[a->n]; clip_copy(&a->backup[j], &a->backup[a->n]); }
+        if (j < a->n) { a->lanes[j] = a->lanes[a->n]; clip_hand_over(&a->backup[j], &a->backup[a->n]); }
     }
     a->active = a->n > 0;
     rui_mark(inst, a->track, a->clip);
@@ -11773,19 +11804,6 @@ static void undo_begin_drum_clip(seq8_instance_t *inst, int t, int c) {
     inst->drum_undo_clip  = (uint8_t)c;
     inst->drum_redo_valid = 0;
     inst->undo_valid = 0;
-}
-
-/* Does track t hold a grown clip (a long song region)? The Session-only
- * operations — conversion, clipboard, phrase preview — treat a clip as 256
- * steps and refuse one. */
-static int track_has_grown(const seq8_instance_t *inst, int t) {
-    int c;
-    FOR_LIVE_CLIPS(inst, c) {
-        if (inst->tracks[t].clips[c].ext) return 1;
-        const drum_clip_t *dc = inst->tracks[t].drum_clips[c];
-        if (dc) for (int l = 0; l < DRUM_LANES; l++) if (dl_owned(dc, l) && dc->lane_p[l]->clip.ext) return 1;
-    }
-    return 0;
 }
 
 static void apply_clip_restore(seq8_instance_t *inst,

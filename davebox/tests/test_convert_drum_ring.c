@@ -5,8 +5,8 @@
  * ring drained the conversion waits — tN_convert_ready says 0 — and runs once
  * the feeder fills it again. The same for its lanes: from the lane pool,
  * never allocated (lane_rt_allocs unchanged across every conversion). And Undo after a track holding a clip longer
- * than 16 bars was made Audio fails safe: it restores nothing of that clip,
- * leaks nothing, frees nothing twice. And the safety nets for a drum track's
+ * than 16 bars was made Audio puts that clip back whole, leaking nothing,
+ * freeing nothing twice. And the safety nets for a drum track's
  * slot with no drum clip — a Capture committed stopped or playing, a clip
  * import, a Live Merge placed — take one from the ring too; with the ring
  * drained the write is not taken (nothing written, nothing allocated). */
@@ -150,7 +150,7 @@ int main(void) {
         for (int i = 0; i < nk; i++) free(kept[i]);
     }
 
-    /* ---- Undo after a long clip's track was made Audio: restores nothing of it, safely ---- */
+    /* ---- Undo after a long clip's track was made Audio: the clip back whole, nothing leaked ---- */
     {
         HX_ASSERT(clip_grow_request(I, 6, 0, 512), "setup: grow");
         hx_render(h, 2);
@@ -161,16 +161,18 @@ int main(void) {
         hx_render(h, 4);
         bytes_ok(I, "setup");
         hx_set_param(h, "t6_convert_to_audio", "u");
-        hx_render(h, 4);
-        HX_ASSERT(I->tracks[6].pad_mode == PAD_MODE_AUDIO && !I->tracks[6].clips[0].ext, "setup: made Audio, the long clip let go");
+        for (int i = 0; i < 40 && I->tracks[6].pad_mode != PAD_MODE_AUDIO; i++) hx_render(h, 1);
+        HX_ASSERT(I->tracks[6].pad_mode == PAD_MODE_AUDIO && I->tracks[6].clips[0].ext
+                  && notes_in(&I->tracks[6].clips[0], 0) == 0, "setup: made Audio, the long clip emptied (its block kept for Undo)");
         hx_set_param(h, "undo_restore", "1");
         for (int i = 0; i < 40; i++) hx_render(h, 1);
-        HX_ASSERT(notes_in(&I->tracks[6].clips[0], 0) == 0, "Undo half-restored the long clip");
-        HX_ASSERT(!I->tracks[6].clips[0].ext, "Undo left a block on the long clip's slot");
+        HX_ASSERT(notes_in(&I->tracks[6].clips[0], ST(300)) == 1 && notes_in(&I->tracks[6].clips[0], 0) == 2,
+                  "Undo put the long clip back whole");
         bytes_ok(I, "after Undo");
         free_stack_ok(I, "after Undo");
         hx_set_param(h, "redo_restore", "1");
         for (int i = 0; i < 40; i++) hx_render(h, 1);
+        HX_ASSERT(notes_in(&I->tracks[6].clips[0], 0) == 0, "Redo: emptied again");
         bytes_ok(I, "after Redo");
     }
 
@@ -232,6 +234,6 @@ int main(void) {
     }
 
     hx_destroy(h);
-    printf("PASS: drum clips from the ring: no allocation converting; a drained ring waits; Undo of a long clip fails safe; the safety nets\n");
+    printf("PASS: drum clips from the ring: no allocation converting; a drained ring waits; Undo of a long clip puts it back whole; the safety nets\n");
     return 0;
 }

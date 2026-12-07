@@ -332,7 +332,7 @@ int main(void) {
         hx_destroy(h);
     }
 
-    /* ---- phrase preview refuses a grown clip ---- */
+    /* ---- a phrase preview of a grown clip puts it back as it was ---- */
     {
         clip_t *cl; hx_t *h = grown(1024, &cl);
         hx_set_param(h, "t1_c0_length", "1024");

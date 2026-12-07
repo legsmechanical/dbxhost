@@ -7,16 +7,17 @@
  *     lane block recycled), a new project (a CLEAR keeps the block, as a melodic clear)
  *   - a lane block re-owned by the same container and lane before the answer
  *     lands does not adopt it (only the lane's generation can tell)
- *   - Session copies refuse a grown lane rather than write one past its storage
- *     (Make unique and a split copy it whole, into a lane grown as far):
- *     row copy, clip copy, lane copy; and a several-lane
- *     phrase preview leaves it as it was
+ *   - Session copies sent without their room refuse a grown lane rather than
+ *     write one past its storage (with it: test_copy_grown_drum; Make unique
+ *     and a split copy it whole, into a lane grown as far): row copy, clip
+ *     copy, lane copy; and a several-lane phrase preview puts it back whole
  *   - an answer for a lane let go before it arrived is not adopted (nor by
  *     the next owner of a recycled block)
  *   - an unowned lane is never grown
  *   - the Undo blocks are not committed for a grown lane (drum Undo does not
  *     use them yet), and a lane's pending flag clears with its answer
- *   - a track with a grown lane counts as grown (conversion refuses it) */
+ *   (converting a track with a grown lane: test_convert_grown,
+ *   test_convert_grown_undo) */
 #include "song_test_util.h"
 
 static size_t bytes(void) { return __atomic_load_n(&g_cb_bytes, __ATOMIC_RELAXED); }
@@ -53,7 +54,6 @@ int main(void) {
         HX_ASSERT(dl->clip.ext && dl->clip.cap == 1024 && clip_bound_ok(&dl->clip), "lane 5 grew to 1,024 steps");
         HX_ASSERT(dl->clip.note_count == 1 && dl->clip.steps[3], "...keeping its note");
         HX_ASSERT(bytes() > b0, "...counted against the budget");
-        HX_ASSERT(track_has_grown(inst, 2), "the track counts as grown");
         /* (converting a track with a grown lane: tests/test_convert_grown.c) */
         for (int i = 0; i < 40; i++) hx_render(h, 1);
         HX_ASSERT(!inst->ub_blk[0][0] && !inst->ub_blk[1][0], "no Undo blocks committed for a grown lane");
@@ -209,10 +209,10 @@ int main(void) {
         }
 
         HX_ASSERT(dl->clip.ext && dl->clip.cap == 1024 && dl->clip.length == 1024, "the grown lane itself untouched");
-        /* ---- a several-lane phrase preview leaves it alone ---- */
+        /* ---- a several-lane phrase preview puts it back whole ---- */
         hx_set_param(h, "t2_audclip", "0 16 -2|L5;a 0 100 12");
         hx_set_param(h, "t2_audclip", "off");
-        HX_ASSERT(dl->clip.ext && dl->clip.length == 1024 && dl->clip.note_count >= 1, "phrase preview: refused, the lane intact");
+        HX_ASSERT(dl->clip.ext && dl->clip.length == 1024 && dl->clip.note_count >= 1, "phrase preview: the lane back whole");
         hx_destroy(h);
     }
 
@@ -306,6 +306,6 @@ int main(void) {
     }
 
     printf("PASS: drum lane grow (grows and keeps, counted, no Undo blocks; every reset and recycle lets "
-           "go; a late or re-owned answer is not adopted; copies and previews refuse; unowned lanes and conversion refused)\n");
+           "go; a late or re-owned answer is not adopted; copies refuse without their room; a preview puts it back; unowned lanes refused)\n");
     return 0;
 }

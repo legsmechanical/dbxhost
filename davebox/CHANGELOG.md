@@ -98,6 +98,13 @@ the section into a versioned heading at release time.
   a clip or a row at a time, and a drum lane onto another; [Undo] and [Redo] put every part
   back. A held step writes automation on such a lane too. If the song's memory cannot hold the
   copy, the screen says CAN NOT COPY / NOT ENOUGH MEMORY and nothing changes.
+- **[Undo] after a track becomes Audio or a Slicer, or leaves either, works with long clips**: a
+  track holding a clip longer than 16 bars, a drum lane as long, or densely recorded automation
+  keeps its one [Undo], which brings every clip back whole. If the song's memory cannot hold it,
+  the screen says CAN NOT CONVERT / NOT ENOUGH MEMORY and the track stays as it was.
+- **The MIDI browser previews into a clip longer than 16 bars**: the file plays in place of the
+  clip (or its drum lanes), and the clip comes back whole when the preview ends. Nothing played
+  before.
 - **A clip waiting to launch when Launch is turned to Now** starts at the next step like any
   other launch: at the song position, cutting the old clip's notes and sending its program change.
 - **A flattened or baked drum lane's echoes sound as they did live**: they no longer cut the hit

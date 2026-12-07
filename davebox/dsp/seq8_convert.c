@@ -191,6 +191,37 @@ static int conv_count(seq8_instance_t *inst, int t, int m2d, int32_t *w) {
     return 1;
 }
 
+static void pa_long_lanes(const seq8_instance_t *inst, int t, int c, uint32_t *n, uint32_t *most);
+static int undo_slots_room(seq8_instance_t *inst, int ns, const uint32_t *need, const uint32_t *lane_n,
+                           const uint32_t *lane_cap, int ask, int lslot);
+/* Is track t's conversion to `kind` one that takes an undo step (the UI
+ * sends "u" for each)? To Audio or a Slicer, or out of either. */
+static int conv_undoable(const seq8_instance_t *inst, int t, int kind) {
+    return kind == CV_AUDIO || kind == CV_SLICER || pad_mode_sampled(inst->tracks[t].pad_mode);
+}
+/* ...and is its step's room made: an Undo and a Redo block for each grown
+ * clip and each lane past 512 points of the track (the step holds its 16
+ * clips, clip c in slot c)? Asked of the feeder when `ask`. 1 yes (or none
+ * needed: not undoable, or the song's hidden rows make it not undoable at
+ * all), 0 not yet, -1 refused (the song's memory). */
+static int conv_undo_room(seq8_instance_t *inst, int t, int kind, int ask) {
+    uint32_t need[UNDO_MAX_CLIPS], lane_n[UNDO_MAX_CLIPS], lane_cap[UNDO_MAX_CLIPS];
+    if (!conv_undoable(inst, t, kind) || song_hid_mask(&inst->song)) return 1;
+    for (int c = 0; c < NUM_CLIPS && c < UNDO_MAX_CLIPS; c++) {
+        const clip_t *cl = &inst->tracks[t].clips[c];
+        need[c] = cl->ext ? cl->cap : 0;
+        pa_long_lanes(inst, t, c, &lane_n[c], &lane_cap[c]);
+    }
+    return undo_slots_room(inst, NUM_CLIPS < UNDO_MAX_CLIPS ? NUM_CLIPS : UNDO_MAX_CLIPS,
+                           need, lane_n, lane_cap, ask, -1);
+}
+/* Does a conversion still waiting to run hold Undo room it asked for (so it
+ * is not let go meanwhile: cp_step)? */
+static int conv_holds_undo_room(const seq8_instance_t *inst) {
+    for (int t = 0; t < NUM_TRACKS; t++)
+        if (inst->cv[t].kind && !inst->cv[t].run && conv_undoable(inst, t, inst->cv[t].kind)) return 1;
+    return 0;
+}
 /* Is the memory converting track t to `kind` needs in? 1 yes, 0 not yet
  * (what is missing asked for when `ask`; what each clip needs still being
  * counted, `*w` work at most), -1 refused (the song's memory; asked anew —
@@ -200,10 +231,17 @@ static int conv_count(seq8_instance_t *inst, int t, int m2d, int32_t *w) {
  *      into owned (from the lane pool), and grown as far as a grown clip.
  *   drum -> melodic (and the Conductor): every clip as far as its lanes reach.
  *   drum -> Audio / a Slicer: the spare drum clips its Undo swaps in.
+ *   an undoable one (to or out of Audio / a Slicer): its step's room
+ *      (conv_undo_room).
  * Everything else needs none. */
 static int conv_ready(seq8_instance_t *inst, int t, int kind, int ask, int32_t *w) {
     seq8_track_t *tr = &inst->tracks[t];
     int c, res = 1;
+    {
+        const int u = conv_undo_room(inst, t, kind, ask);
+        if (u < 0) return -1;
+        if (!u) res = 0;
+    }
     if ((kind == CV_AUDIO || kind == CV_SLICER) && tr->pad_mode == PAD_MODE_DRUM) {
         for (c = 0; c < NUM_CLIPS; c++) {
             if (inst->flat_drum[c]) continue;
@@ -416,8 +454,9 @@ static int conv_m2d_work(seq8_instance_t *inst, int t, int c, int32_t *w) {
         inst->cv[t].phase = CP_LAST;
         /* fall through */
     case CP_LAST:
-        /* the melodic clip: its block let go first (back on its 256-step grid) */
-        if (src->ext) clip_release_request(inst, t, c);
+        /* the melodic clip: its block let go first (back on its 256-step
+         * grid), unless an undo step holds it (cv_keep: emptied, kept) */
+        if (src->ext && !inst->cv_keep) clip_release_request(inst, t, c);
         clip_init(src);
         *w -= CONV_SMALL_CLIP;
         return 1;
@@ -762,8 +801,11 @@ static void convert_wipe_all_notes(seq8_instance_t *inst, int t) {
     seq8_track_t *tr = &inst->tracks[t];
     int c;
     FOR_LIVE_CLIPS(inst, c) {
-        if (tr->clips[c].ext) clip_release_request(inst, t, c);   /* a grown clip's block goes back first: */
-        clip_wipe_notes(&tr->clips[c]);                          /* what follows walks 256 steps, not its length */
+        /* a grown clip's block goes back first (what follows walks 256
+         * steps, not its length) — unless the undo step holds it (cv_keep):
+         * then it is emptied whole and kept, for Undo to fill */
+        if (tr->clips[c].ext && !inst->cv_keep) clip_release_request(inst, t, c);
+        clip_wipe_notes(&tr->clips[c]);
         tr->clips[c].length = SEQ_STEPS_DEFAULT;
         tr->clips[c].loop_start = 0;
         clip_build_steps_from_notes(&tr->clips[c]);
@@ -942,15 +984,16 @@ static int sampled_leave_begin(seq8_instance_t *inst, int t) {
 }
 /* Track t's conversion asked to be undoable ("u"): its undo step — leaving
  * Audio or a Slicer (sampled_leave_begin), or (`to_sampled`) becoming one,
- * every clip and the rest of the track kept (flat_begin). Not with a grown
- * clip (the step holds 256-step clips, and its blocks go with the last grown
- * one) nor with unique song regions (it holds the 16 Session rows): then no
- * step at all, and none older either (it would restore clips of a track that
- * is something else now). Said by tN_convert_undo; 1 = the step was taken. */
-static int track_has_grown(const seq8_instance_t *inst, int t);
+ * every clip and the rest of the track kept (flat_begin). A grown clip or a
+ * long lane goes into the step whole, on the room its conversion waited for
+ * (conv_undo_room), and keeps its block, emptied, while the track converts
+ * (cv_keep), so Undo puts it back. Not without that room, nor with unique
+ * song regions (the step holds the 16 Session rows): then no step at all,
+ * and none older either (it would restore clips of a track that is
+ * something else now). Said by tN_convert_undo; 1 = the step was taken. */
 static int conv_undo_begin(seq8_instance_t *inst, int t, int to_sampled) {
     int took = 0;
-    if (track_has_grown(inst, t) || song_hid_mask(&inst->song)) {
+    if (song_hid_mask(&inst->song) || conv_undo_room(inst, t, to_sampled ? CV_AUDIO : CV_NONE, 0) != 1) {
         inst->undo_valid = 0;
         inst->redo_valid = 0;
         if (inst->flat_state) flat_drop(inst);
@@ -964,6 +1007,7 @@ static int conv_undo_begin(seq8_instance_t *inst, int t, int to_sampled) {
         took = inst->flat_state == 1 && inst->flat_track == (uint8_t)t;
     }
     inst->cv[t].undo = (uint8_t)took;
+    inst->cv_keep = (uint8_t)took;
     return took;
 }
 
@@ -971,6 +1015,7 @@ static int conv_undo_begin(seq8_instance_t *inst, int t, int to_sampled) {
  * after a step this conversion took (`took`): an older one keeps the mode
  * it left, so a later conversion makes it refuse (flat_ok). */
 static void flat_end(seq8_instance_t *inst, int t, int took) {
+    inst->cv_keep = 0;
     if (took && inst->flat_state == 1 && inst->flat_track == (uint8_t)t) inst->flat_mode = inst->tracks[t].pad_mode;
 }
 

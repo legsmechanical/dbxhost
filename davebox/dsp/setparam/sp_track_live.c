@@ -140,11 +140,8 @@ static int sp_track_live(sp_ctx_t *cx) {
         int cur = -1;                         /* index into staged[], -1 = none yet */
         uint8_t cur_pitch = 0;
         if (!multi) {
-            const clip_t *live = aud_live_r(inst, tidx, c, lane);
-            if (!live || live->ext) return 1;          /* a grown clip: no phrase preview */
+            if (!aud_live_r(inst, tidx, c, lane)) return 1;
             cur = 0;
-        } else if (drum_clip_grown(tr->drum_clips[c])) {
-            return 1;                                  /* a grown lane: no phrase preview (its copies would refuse) */
         }
         for (;;) {
             if (cur >= 0 && cur == a->sn) {
@@ -154,7 +151,12 @@ static int sp_track_live(sp_ctx_t *cx) {
                 int j;
                 for (j = 0; j < a->n; j++) if (a->active && a->lanes[j] == ln) { orig = &a->backup[j]; break; }
                 clip_t *st = &a->staged[cur];
-                clip_copy(st, orig);   /* built on the ORIGINAL */
+                if (orig->ext) {       /* a grown original: its settings (a phrase is 256 steps at most) */
+                    memcpy(st, orig, offsetof(clip_t, grid));
+                    st->ext = NULL;
+                    st->note_count = 0;
+                    clip_bind(st);
+                } else clip_copy(st, orig);   /* built on the ORIGINAL */
                 clip_wipe_notes(st);
                 clip_import_frame(st, TPS_VALUES[ridx], (uint16_t)len);
                 a->slanes[cur] = ln;
