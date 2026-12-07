@@ -106,7 +106,15 @@ int main(void) {
     HX_ASSERT(read_render() == n && n >= 2 * 1024, "with a delay: every note and its echo, past 512");
     HX_ASSERT(has_note(2046u * tps, 60 + 1023 % 12), "...the last note still in it");
 
+    /* ...and SEQ ARP on it (the arp stage's two-pass loop past 512 notes) */
+    hx_set_param(h, "t1_c0_pfx_set", "seq_arp_style 1");
+    remove(RENDER);
+    hx_get_param(h, "t1_c0_export", hdr, sizeof hdr);
+    sscanf(hdr, "%u %d", &span, &n);
+    HX_ASSERT(read_render() == n && n > 1024, "with SEQ ARP: more than 512 notes");
+    HX_ASSERT(count_at(2040u * tps, 2048u * tps) > 0, "...arp notes at the clip's end");
+
     hx_destroy(h);
-    printf("PASS: export long clip (a 2,048-step clip of 1,024 notes exports whole; a ratchet past 256 on its own step; _export_cond too; with a delay, every echo; a 256-step clip as before)\n");
+    printf("PASS: export long clip (a 2,048-step clip of 1,024 notes exports whole; a ratchet past 256 on its own step; _export_cond too; with a delay, every echo; SEQ ARP to the end; a 256-step clip as before)\n");
     return 0;
 }
