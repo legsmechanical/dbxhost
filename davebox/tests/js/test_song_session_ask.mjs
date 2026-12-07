@@ -103,6 +103,32 @@ step('⭐⭐ a cut on its own track: no ask (the links follow); to another track
     clearSent();
 });
 
+step('⭐⭐ Capture + a side button: copies what a track plays, a region\'s copy included; over a linked clip asked first', () => {
+    const CAPTURE = 52, HID = 19;                   /* hidden row 19: a region's copy */
+    for (let t = 0; t < 8; t++) { S.trackClipPlaying[t] = false; S.trackQueuedClip[t] = -1; }
+    S.trackClipPlaying[0] = true; S.trackActiveClip[0] = HID; S.clipNonEmpty[0][HID] = true;
+    S.clipSteps[0][HID][4] = 1;
+    clearSent();
+    cc(CAPTURE, 127);
+    cc(42, 127); cc(42, 0); tick();                 /* row 1: track 1's clip B, which S2 links */
+    assert(popup() === 'IN SONG: 1 REGION|TAP AGAIN TO CAPTURE', popup());
+    assert(!sent().includes('clip_copy'), 'captured on the first press');
+    cc(42, 127); cc(42, 0); tick();
+    cc(CAPTURE, 0); tick();
+    const cp = S.pendingDefaultSetParams.concat(rig.writes.map(([k, v]) => ({ key: k, val: v }))).filter((x) => x.key === 'clip_copy');
+    assert(cp.length === 1 && cp[0].val === '0 ' + HID + ' 0 1', 'not the region\'s copy into row 1: ' + JSON.stringify(cp));
+    assert(Array.isArray(S.clipSteps[0][1]) && S.clipSteps[0][1][4] === 1, 'the row\'s mirror is not the copy\'s steps (as a plain array)');
+    assert(popup() === 'CAPTURED|TO ROW 2', popup());
+    clearSent();
+    /* a row no region links: at once */
+    cc(CAPTURE, 127);
+    cc(40, 127); cc(40, 0); tick();                 /* row 3 */
+    cc(CAPTURE, 0); tick();
+    assert(sent().includes('clip_copy') && popup() === 'CAPTURED|TO ROW 4', 'a row no region links asked: ' + popup());
+    clearSent();
+    S.trackClipPlaying[0] = false; S.trackActiveClip[0] = 0;
+});
+
 finish('song_session_ask');
 }
 main();

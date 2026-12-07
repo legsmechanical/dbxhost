@@ -4289,13 +4289,15 @@ function _onCC_side(d1, d2) {
             }
         } else if (S.captureHeld) {
             /* Capture + scene row: copy each track's currently *playing* or
-             * *queued* clip into this row. Inactive/focused-but-not-playing
-             * clips are skipped — only what's actually live participates in
-             * the capture. Mark Capture as consumed so the upcoming release
-             * doesn't open the
+             * *queued* clip into this row — a song region's copy (a hidden
+             * row) included, so the row gets what the track actually plays.
+             * Inactive/focused-but-not-playing clips are skipped — only what's
+             * actually live participates in the capture. A row clip regions
+             * link is asked first (IN SONG), as a paste over it is. Mark
+             * Capture as consumed so the upcoming release doesn't open the
              * scene-bake picker. */
             S.captureUsedAsModifier = true;
-            let scooped = 0;
+            const plan = [];
             for (let t = 0; t < NUM_TRACKS; t++) {
                 /* Only tracks whose active clip is *playing* (sequencer running)
                  * OR is currently queued contribute to the scene capture.
@@ -4306,17 +4308,17 @@ function _onCC_side(d1, d2) {
                 const srcC = S.trackQueuedClip[t] >= 0 ? S.trackQueuedClip[t] : S.trackActiveClip[t];
                 if (srcC === clipIdx) continue;
                 if (!trackClipHasContent(t, srcC)) continue;
-                if (S.trackPadMode[t] === PAD_MODE_DRUM) {
-                    copyDrumClip(t, srcC, t, clipIdx);
-                } else {
-                    copyClip(t, srcC, t, clipIdx);
-                }
-                scooped++;
+                plan.push([t, srcC]);
+            }
+            if (plan.length && !songSessionAsk('CAPTURE', plan.map(([t]) => [t, clipIdx]))) return;
+            for (const [t, srcC] of plan) {
+                if (S.trackPadMode[t] === PAD_MODE_DRUM) copyDrumClip(t, srcC, t, clipIdx);
+                else copyClip(t, srcC, t, clipIdx);
             }
             invalidateLEDCache();
             forceRedraw();
-            if (scooped > 0) showActionPopup('CAPTURED', 'TO ROW ' + (clipIdx + 1));
-            else             showActionPopup('NOTHING', 'TO CAPTURE');
+            if (plan.length > 0) showActionPopup('CAPTURED', 'TO ROW ' + (clipIdx + 1));
+            else                 showActionPopup('NOTHING', 'TO CAPTURE');
         } else if (!S.sessionView && S.shiftHeld && (idx === 3 || idx === 0)) {
             /* Shift + TOP track button scrolls the clip window up one row,
              * Shift + BOTTOM scrolls it down (Josh, 2026-09-24). The window

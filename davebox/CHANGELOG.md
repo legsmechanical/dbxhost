@@ -120,6 +120,9 @@ the section into a versioned heading at release time.
 - **The MIDI browser previews into a clip longer than 16 bars**: the file plays in place of the
   clip (or its drum lanes), and the clip comes back whole when the preview ends. Nothing played
   before.
+- **[Capture] + a side button copies what a song region plays**: a track playing a region's own
+  clip used to put Session clip 16 in the row (or nothing on row 16); the row now gets the region's
+  clip. Over a clip the song plays it asks first (IN SONG, press again), as a paste does.
 - **[Undo] of an edit to a clip with densely recorded automation** is no longer refused because
   another track's automation was written, or a lane elsewhere grew, since the edit. When the
   song's memory could not hold that clip's automation in the Undo step, [Undo] brings the notes

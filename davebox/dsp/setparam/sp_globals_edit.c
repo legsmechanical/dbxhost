@@ -29,7 +29,9 @@ typedef struct { uint8_t st, sc, dt, dc; } cp_pair_t;
 /* The (source, destination) clips of an edit. */
 static int cp_pairs(const cp_req_t *r, cp_pair_t *p) {
     if (r->op == CP_CLIP || r->op == CP_DCLIP) {
-        if (r->a >= NUM_TRACKS || r->c >= NUM_TRACKS || r->b >= NUM_CLIPS || r->d >= NUM_CLIPS) return 0;
+        /* a copy (never a cut) may read a region's copy: a hidden row */
+        const int src_ok = r->b < NUM_CLIPS || (!r->cut && r->b >= CLIP_HID0 && r->b < CLIP_SLOTS);
+        if (r->a >= NUM_TRACKS || r->c >= NUM_TRACKS || !src_ok || r->d >= NUM_CLIPS) return 0;
         if (r->a == r->c && r->b == r->d) return 0;
         p[0].st = r->a; p[0].sc = r->b; p[0].dt = r->c; p[0].dc = r->d;
         return 1;
@@ -407,7 +409,9 @@ static int sp_globals_edit(sp_ctx_t *cx) {
         }
         {
             int srcT = clamp_i(nums[0], 0, NUM_TRACKS-1);
-            int srcC = clamp_i(nums[1], 0, NUM_CLIPS-1);
+            /* the source may be a region's copy (an owned hidden row):
+             * Capture copies what a track plays */
+            int srcC = clip_row_live(nums[1], song_hid_mask(&inst->song)) ? nums[1] : clamp_i(nums[1], 0, NUM_CLIPS-1);
             int dstT = clamp_i(nums[2], 0, NUM_TRACKS-1);
             int dstC = clamp_i(nums[3], 0, NUM_CLIPS-1);
             clip_t *src = &inst->tracks[srcT].clips[srcC];
@@ -662,7 +666,7 @@ static int sp_globals_edit(sp_ctx_t *cx) {
         }
         {
             int srcT = clamp_i(nums[0], 0, NUM_TRACKS-1);
-            int srcC = clamp_i(nums[1], 0, NUM_CLIPS-1);
+            int srcC = clip_row_live(nums[1], song_hid_mask(&inst->song)) ? nums[1] : clamp_i(nums[1], 0, NUM_CLIPS-1);   /* a region's copy too */
             int dstT = clamp_i(nums[2], 0, NUM_TRACKS-1);
             int dstC = clamp_i(nums[3], 0, NUM_CLIPS-1);
             if (srcT == dstT && srcC == dstC) return 1;

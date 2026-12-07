@@ -409,7 +409,7 @@ export function copyClip(srcT, srcC, dstT, dstC) {
     automationCarryFilter(srcT, srcC, dstT, dstC);   /* across tracks: drop lanes the dst module cannot play */
     automationNoteListChangedElsewhere();
     _markLocalTouch(dstT, dstC);   /* dst automation copied DSP-side; re-read to mirror */
-    S.clipSteps[dstT][dstC] = S.clipSteps[srcT][srcC].slice();
+    S.clipSteps[dstT][dstC] = Array.from(S.clipSteps[srcT][srcC]);   /* (a hidden row's is a byte array) */
     S.clipLength[dstT][dstC] = S.clipLength[srcT][srcC];
     S.clipLoopStart[dstT][dstC] = S.clipLoopStart[srcT][srcC];
     S.clipNonEmpty[dstT][dstC] = S.clipNonEmpty[srcT][srcC];
