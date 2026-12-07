@@ -117,7 +117,8 @@ int main(void) {
               && !inst->tracks[4].clips[C].notes[4].active,
               "Undo: the region copy's notes back, the merged ones apart, nothing past them");
     HX_ASSERT(s8_has(inst, 4, D, 1, 9) && inst->tracks[4].clips[D].note_count == 1, "Undo: the other copy back");
-    HX_ASSERT(inst->tracks[4].clips[C].steps[3], "Undo: the copy's steps rebuilt from its notes");
+    HX_ASSERT(inst->tracks[4].clips[C].steps[3] && inst->tracks[4].clips[C].step_notes[3][0] == 4,
+              "Undo: the copy's steps rebuilt from its notes");
 
     /* ---- Redo (which takes the Undo side again), and Undo again ---- */
     inst->shu_n[0] = 0;                          /* (what the Undo side held: Redo must take it anew) */
@@ -157,7 +158,7 @@ int main(void) {
     own(h, 2);                                   /* a region copy made since... */
     {
         clip_t *g = &inst->tracks[4].clips[C];
-        clip_insert_note(g, 5u * g->ticks_per_step, 10, 100, 24);  /* ...numbered by the chops Redo brings */
+        clip_insert_note(g, 5u * g->ticks_per_step, 24, 10, 100);  /* ...numbered by the chops Redo brings */
         clip_build_steps_from_notes(g);
     }
     hx_set_param(h, "redo_restore", "1");
@@ -169,7 +170,7 @@ int main(void) {
     own(h, 3);
     {
         clip_t *g = &inst->tracks[4].clips[CLIP_HID0 + 2];
-        clip_insert_note(g, 5u * g->ticks_per_step, 9, 100, 24);
+        clip_insert_note(g, 5u * g->ticks_per_step, 24, 9, 100);
         clip_build_steps_from_notes(g);
     }
     hx_set_param(h, "undo_restore", "1");
@@ -218,6 +219,17 @@ int main(void) {
     s8_note(h, 4, D, 100, 2);
     hx_set_param(h, "t4_au_undo_slc", "");
     HX_ASSERT(inst->undo_valid && inst->undo_slc_t == 4, "a step added since the feeder ran left no room for the next visit");
+    /* ...but not past it: copies grown beyond the room since refuse the step */
+    own(h, 3);
+    for (int r = 1; r <= 2; r++) {
+        clip_t *g = &inst->tracks[4].clips[CLIP_HID0 + r];
+        for (int i = 0; i < 300; i++) clip_insert_note(g, (uint32_t)(i % 16) * g->ticks_per_step, 12, (uint8_t)(i / 16), 100);
+        clip_build_steps_from_notes(g);
+    }
+    HX_ASSERT(inst->tracks[4].clips[CLIP_HID0 + 1].note_count + inst->tracks[4].clips[CLIP_HID0 + 2].note_count
+              + inst->tracks[4].clips[D].note_count > inst->shu_cap[0], "setup: the copies hold more than the room");
+    hx_set_param(h, "t4_au_undo_slc", "");
+    HX_ASSERT(!inst->undo_valid, "copies grown beyond the room: the step was taken");
     hx_destroy(h);
 
     printf("PASS: slicer undo regions (a chop-editor visit is one Undo step with region copies: the copies' notes "
