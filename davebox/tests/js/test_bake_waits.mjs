@@ -12,7 +12,8 @@ import './_bulk_get_stub.mjs';
  *   - "<seq> -1": CAN NOT BAKE / NOT ENOUGH MEMORY, nothing re-read
  *   - "<seq> -2": CAN NOT BAKE / CLIP CHANGING
  *   - no answer in 8 s: bake_cancel, CAN NOT BAKE
- *   - a drum clip's bake waits the same way */
+ *   - a drum clip's bake waits the same way, and a scene bake (bake_scene's
+ *     5th field) */
 let failed = 0;
 function ok(label) { console.log(`  ok   — ${label}`); }
 function bad(label, e) { console.error(`  FAIL — ${label}: ${e && e.stack ? e.stack : e}`); failed = 1; }
@@ -54,6 +55,7 @@ async function main() {
 await import('../../ui/ui.js');
 const { S } = await import('../../ui/ui_state.mjs');
 const C = await import('../../ui/ui_constants.mjs');
+const { commitSceneBake } = await import('../../ui/ui_xpose.mjs');
 
 S.ledInitComplete = true; S.stateLoading = false; S.bootSplashMs = 0;
 S.awaitingProjectSelect = false; S.sessionView = false;
@@ -149,6 +151,25 @@ step('a drum clip\'s bake waits the same way', () => {
     READY = seqOf(v[0]) + ' 1'; ticks(1);
     assert(/BAKED/.test(popup()), 'not said once done: ' + popup());
     S.trackPadMode[T] = 0;
+});
+
+step('⭐ a scene bake waits the same way: SCENE BAKED and the row\'s re-read only once done', () => {
+    sets.length = 0; S.pendingDefaultSetParams.length = 0; S.actionPopupLines = [];
+    S.pendingSceneBakeResync = 0;
+    commitSceneBake(3, 2, 0, 0);
+    ticks(1);
+    const v = sent('bake_scene');
+    assert(v.length === 1 && /^3 2 0 0 \d+$/.test(v[0]), 'the scene key: ' + JSON.stringify(sets));
+    ticks(4);
+    assert(!/BAKED/.test(popup()) && !S.pendingSceneBakeResync, 'said or re-read before the answer: ' + popup());
+    READY = v[0].trim().split(/\s+/)[4] + ' 1'; ticks(1);
+    assert(/SCENE/.test(popup()) && /BAKED/.test(popup()) && S.pendingSceneBakeResync > 0 && S.pendingSceneBakeClip === 3,
+           'not said, or the row not re-read, once done: ' + popup());
+    /* refused: said, nothing re-read */
+    S.pendingSceneBakeResync = 0; S.actionPopupLines = []; sets.length = 0;
+    commitSceneBake(4, 1, 0, 0); ticks(1);
+    READY = sent('bake_scene')[0].trim().split(/\s+/)[4] + ' -1'; ticks(2);
+    assert(/CAN NOT BAKE/.test(popup()) && !S.pendingSceneBakeResync, 'a refused scene bake: ' + popup());
 });
 
 step('⭐ and nothing was swallowed into the JS error log', () => {
