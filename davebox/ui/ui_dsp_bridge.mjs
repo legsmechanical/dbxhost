@@ -48,6 +48,7 @@ import {
     INSTR_AUDIO, INSTR_SLICER, PAD_MODE_AUDIO, PAD_MODE_SLICER, padSampled, SEQ_AUTO_TARGETS, auAutoBank } from './ui_constants.mjs';
 import { auReadTrack, auForgetTrack, isSampledTrack, isAudioTrack, isSlicerTrack, AU_SLC, auRead } from './ui_audio.mjs';
 import { mergeStemsSettle, mergeStemsWriting } from './ui_resample.mjs';
+import { printActive } from './ui_print.mjs';
 import { Red } from '/data/UserData/schwung/shared/constants.mjs';
 
 import { S, conductorTrackIdx } from './ui_state.mjs';
@@ -853,6 +854,11 @@ export function pollDSP() {
      * full re-read also rebuilds clipSteps/clipNonEmpty mirrors so the
      * Session-View overview lights the newly-populated clip pads. */
     if (_prevMergeState !== 0 && S.dspMergeState === 0) {
+        /* A live print's merge (ui_print): the take is the print's to write
+         * and report (printTick: BAKED, or why not), and a cancelled one
+         * wrote nothing — never a merge's MAX LENGTH card or its re-read of
+         * every clip. */
+        const _print = S.mergeIsPrint;
         /* Merge state lives on the Rec LED now (Shift+Rec); drop it back to
          * the record-arm state immediately (tick pass would catch up anyway). */
         setButtonLED(MoveRec, S.recordArmed ? Red : LED_OFF);
@@ -865,7 +871,7 @@ export function pollDSP() {
          * count-in (ARMED→IDLE) or Back at the placement prompt (CAPTURED→IDLE via
          * merge_cancel) — writes nothing, so skip the ~1,540-get_param full
          * re-read that otherwise froze the UI for seconds on cancel. */
-        const _wrote      = S.mergePlacing || _prevMergeState === 2;
+        const _wrote      = !_print && (S.mergePlacing || _prevMergeState === 2);
         /* An Audio track's take: loaded into the picked clip, or removed
          * (ui_resample), and that says what happened to it. */
         const _audio      = S.mergeStems.length > 0;
@@ -893,6 +899,10 @@ export function pollDSP() {
         }
         S.screenDirty = true;
     }
+
+    /* The print is over (or never got its merge going) and the merge is idle:
+     * a merge from here on is a merge. */
+    if (S.mergeIsPrint && S.dspMergeState === 0 && !printActive()) S.mergeIsPrint = false;
 
     /* Deferred bank refresh after bake */
     if (S.pendingBankRefresh >= 0) {

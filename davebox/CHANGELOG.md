@@ -98,6 +98,8 @@ the section into a versioned heading at release time.
   clips?" as the Move does, and a Move instrument another track already plays is refused.
 
 ### Fixed
+- [Back] during a live print (Bake with [Shift]) says BAKE CANCELLED again. It said MAX LENGTH
+  REACHED, and the screen stalled re-reading every clip, at a print's end as well.
 - **A project past the size limit keeps its last good save**: quitting or suspending wrote it
   in full, past what a project can load back. They now keep to the limit too, so the notice reads
   PROJECT TOO BIG / NOT SAVED / REMOVE SOME CLIPS, and the project keeps its last save until it fits.

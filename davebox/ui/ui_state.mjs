@@ -780,6 +780,7 @@ export const S = {
     mergeSoloPlacement: -1,          /* >=0: single-clip merge captured, awaiting a destination-clip pick on this track (Session View, empty clips blink) */
     mergeNoticePending: false,       /* Shift+Rec raised the "Rec to start / Back to cancel" notice; count-in has NOT begun */
     mergeNoticeSingleTrack: -1,      /* view captured at notice time: -1 = scene (all 8), >=0 = solo track for the pending merge */
+    mergeIsPrint: false,             /* the merge running is a live print's (ui_print): its end is the print's to report, not a merge's */
     mergePlacing: false,             /* destination picked → DSP committing; shows "Placing…" until CAPTURED→IDLE edge */
     mergePlacingScene: false,        /* true = scene/all-8 placement (CLIPS), false = single clip (CLIP) — text only */
     _modalSwallowCC: -1,             /* button CC whose press was consumed by a modal guard in _onCCMsg; its release is swallowed too */

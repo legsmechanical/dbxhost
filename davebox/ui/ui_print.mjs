@@ -66,6 +66,10 @@ export function printStart(t, c, loops) {
     /* Nothing to re-route: the module runs first, so the track's own output
      * -- what the engine records -- already has it in. */
     host_module_set_param('print_arm', t + ' ' + c + ' ' + loops);
+    /* The engine plays it as a solo Live Merge of the track: its end (taken,
+     * cancelled, refused) is this print's to report, not the merge's
+     * (ui_dsp_bridge, the merge's end). */
+    S.mergeIsPrint = true;
     printing = { t, c, loops, slot, polled: 0, offline: false };
     showActionPopupFor(60000, 'PRINTING ' + loops + 'x', 'MIDI FX, live', 'Back cancels');
     return true;

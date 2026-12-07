@@ -82,6 +82,22 @@ const T = 2;
 S.activeTrack = T;
 const cc    = (d1, d2) => globalThis.onMidiMessageInternal(new Uint8Array([0xB0, d1, d2]));
 const ticks = (n) => { for (let i = 0; i < n; i++) { S.tickCount++; globalThis.tick(); } };
+/* The engine's merge state, as the poll reads it (the snapshot's field 55):
+ * a live print is played as a solo Live Merge of its track. */
+function mergeState(m) {
+    const v = new Array(70).fill('0'); v[55] = String(m); v[56] = '255';
+    GETS.state_snapshot = v.join(' ');
+}
+/* Every card shown over n ticks, not just the last. */
+function ticksCards(n) {
+    const seen = [];
+    for (let i = 0; i < n; i++) {
+        S.tickCount++; globalThis.tick();
+        const c = (S.actionPopupLines || []).join(' ');
+        if (S.actionPopupEndTick >= 0 && seen[seen.length - 1] !== c) seen.push(c);
+    }
+    return seen;
+}
 const jog   = (d) => cc(14, d > 0 ? d : 128 + d);
 const click = () => { cc(3, 127); cc(3, 0); };
 const dsp   = (k) => sets.filter((x) => x[0] === 'dsp' && x[1] === k).map((x) => x[2]);
@@ -177,6 +193,12 @@ step('⭐ the print leaves the slot\'s routing alone (the module already runs fi
     assert(!sets.some((x) => x[1] === T + '|midi_fx_host_route'), 'the print re-routed the slot: ' + JSON.stringify(sets));
 });
 
+step('⭐ while it plays, its merge capturing: the poll sees it', () => {
+    mergeState(2);
+    ticks(8);
+    assert(S.dspMergeState === 2 && S.mergeIsPrint, 'merge ' + S.dspMergeState + ' print ' + S.mergeIsPrint);
+});
+
 step('⭐ while it plays the surface is held: buttons are swallowed', () => {
     sets.length = 0;
     cc(HC.MovePlay, 127); cc(HC.MovePlay, 0);
@@ -186,8 +208,10 @@ step('⭐ while it plays the surface is held: buttons are swallowed', () => {
 
 step('⭐⭐ DONE: the module is bypassed on the track\'s slot, the engine told, and BAKED shown', () => {
     sets.length = 0;
-    PRINT_STATE = '3';
-    ticks(12);
+    PRINT_STATE = '3'; mergeState(0);             /* the take ends its merge as it ends */
+    const seen = ticksCards(12);
+    assert(!seen.some((c) => c.indexOf('MAX LENGTH') >= 0), 'a print\'s end read as a merge\'s: ' + JSON.stringify(seen));
+    assert(!S.mergeIsPrint, 'the print still owns the merge after it ended');
     assert(ENG[T + '|midi_fx1:bypassed'] === '1', 'the module was not bypassed — the clip would play through it twice');
     assert(dsp('print_done').length === 1, 'print_done: ' + JSON.stringify(sets));
     assert((S.actionPopupLines || []).join(' ').indexOf('BAKED') >= 0, 'popup: ' + JSON.stringify(S.actionPopupLines));
@@ -213,12 +237,27 @@ step('⭐ Back during a print cancels it, and leaves the module as it was', () =
     setModule('arp', false);
     bake2x(true);
     assert(dsp('print_arm').length === 1, 'rig: not printing');
+    mergeState(2); ticks(8);
+    assert(S.dspMergeState === 2, 'rig: the merge is not capturing');
     sets.length = 0;
     cc(HC.MoveBack, 127); cc(HC.MoveBack, 0);
     assert(dsp('print_cancel').length === 1, 'print_cancel: ' + JSON.stringify(sets));
     assert(!sets.some((x) => x[1] === T + '|midi_fx_host_route'), 'the cancel re-routed the slot: ' + JSON.stringify(sets));
-    ticks(12);
+    PRINT_STATE = '0'; mergeState(0);             /* the engine halts the take: its merge goes idle */
+    const seen = ticksCards(40);
+    assert(seen.length && seen.every((c) => c === 'BAKE CANCELLED'), 'cards: ' + JSON.stringify(seen));
+    assert(!S.mergeIsPrint, 'the print still owns the merge after the cancel');
     assert(ENG[T + '|midi_fx1:bypassed'] === '0', 'a cancelled print bypassed the module');
+});
+
+step('CONTROL: a Live Merge (no print) that runs to its length still says MAX LENGTH REACHED', () => {
+    mergeState(2); ticks(8);
+    assert(!S.mergeIsPrint, 'rig: a print still owns the merge');
+    mergeState(0);
+    const seen = ticksCards(8);
+    assert(seen.some((c) => c.indexOf('MAX LENGTH') >= 0), 'cards: ' + JSON.stringify(seen));
+    delete GETS.state_snapshot;
+    ticks(8);
 });
 
 for (const [why, id, byp, pre] of [['no module', '', false, 0], ['a bypassed module', 'arp', true, 0], ['a PRE module', 'arp', false, 1]]) {
