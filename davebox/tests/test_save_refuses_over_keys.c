@@ -1,6 +1,7 @@
 /* tests/test_save_refuses_over_keys.c — a project with more keys than the load
  * index holds is refused with its own reason, and saves again once it fits. */
 #include "song_test_util.h"
+#include <sys/stat.h>
 
 int main(void) {
     static char part[65536];
@@ -34,7 +35,32 @@ int main(void) {
     hx_get_param(h, "save_why", b, sizeof b);
     HX_ASSERT(!strcmp(b, "0"), "the reason cleared");
 
+    /* the synchronous save (Quit, Suspend) keeps to the same limit: the file
+     * keeps its last good version */
+    {
+        const char *path = "/tmp/davebox-tests/save-over-keys-sync.json";
+        char got[64] = "";
+        mkdir("/tmp/davebox-tests", 0755);
+        FILE *f = fopen(path, "w"); fputs("LAST GOOD", f); fclose(f);
+        inst->awaiting_select = 0;
+        hx_set_param(h, "state_path", path);
+        save_key_limit = 50;
+        inst->state_dirty = 1;
+        hx_set_param(h, "save", "1");
+        f = fopen(path, "r"); fgets(got, sizeof got, f); fclose(f);
+        HX_ASSERT(!strcmp(got, "LAST GOOD"), "the Quit save over the key limit leaves the file as it was");
+        HX_ASSERT(inst->save_refused == 1, "...refused, and says so");
+        hx_get_param(h, "save_why", b, sizeof b);
+        HX_ASSERT(!strcmp(b, "1"), "...for its keys");
+        save_key_limit = JIDX_MAX_KEYS;
+        hx_set_param(h, "save", "1");
+        f = fopen(path, "r"); fgets(got, sizeof got, f); fclose(f);
+        HX_ASSERT(got[0] == '{', "control: under the limit it writes the project");
+        HX_ASSERT(!inst->save_refused, "...and the flag clears");
+        remove(path);
+    }
+
     hx_destroy(h);
-    printf("PASS: over the key limit is refused\n");
+    printf("PASS: over the key limit is refused (the deferred save and the Quit save)\n");
     return 0;
 }

@@ -1074,6 +1074,22 @@ static int save_keys_over(const char *p) {
     return 0;
 }
 
+/* save_keys_over for a file just written (open for reading too): the same
+ * count, read back in pieces, a key's `":` split between two pieces included. */
+static int save_file_keys_over(FILE *fp) {
+    char b[4096];
+    int keys = 0, prev_q = 0;
+    size_t n;
+    if (fseek(fp, 0, SEEK_SET) != 0) return 1;
+    while ((n = fread(b, 1, sizeof b, fp)) > 0) {
+        for (size_t i = 0; i < n; i++) {
+            if (prev_q && b[i] == ':' && ++keys > save_key_limit) return 1;
+            prev_q = b[i] == '"';
+        }
+    }
+    return ferror(fp) ? 1 : 0;
+}
+
 /* One pass into state_buf. Returns its length, SAVE_PASS_TOOBIG, or
  * SAVE_PASS_FAILED. */
 #define SAVE_PASS_FAILED  (-1)
@@ -1305,21 +1321,45 @@ static void seq8_save_state(seq8_instance_t *inst) {
      * trace, so a suspend / quit / project-switch save that never reached the
      * disk looked exactly like one that did (2026-10-04 review). Only the
      * failure path logs; the save itself already does file I/O. */
-    FILE *fp = fopen(tmp_path, "w");
+    FILE *fp = fopen(tmp_path, "w+");
     if (!fp) {
         seq8_ilog(inst, "SAVE FAILED: cannot open temp file:");
         seq8_ilog(inst, tmp_path);
         return;
     }
     seq8_do_serialize(inst, fp);
-    int ok = (fflush(fp) == 0) && (fsync(fileno(fp)) == 0);
+    int ok = (fflush(fp) == 0);
+    /* The same limits as every other save (state_chunk_): a file over 4 MiB
+     * cannot come back through state_buf, and one over the load index's keys
+     * loads by a whole-file search per key on the SPI thread — minutes of
+     * silence. Refused here too, so the project file keeps its last good
+     * version; save_refused says why, as for the deferred save. */
+    if (ok) {
+        const long sz = ftell(fp);
+        const int too_big = sz < 0 || sz >= (long)(SEQ8_STATE_MAX - 1);
+        const int over_keys = !too_big && save_file_keys_over(fp);
+        if (too_big || over_keys) {
+            fclose(fp);
+            remove(tmp_path);
+            if (!inst->save_refused)
+                seq8_ilog(inst, over_keys ? "SAVE REFUSED: over the load index's keys; the file keeps its last save"
+                                          : "SAVE REFUSED: over the state size; the file keeps its last save");
+            inst->save_over_keys = (uint8_t)over_keys;
+            inst->save_refused = 1;
+            return;
+        }
+    }
+    ok = ok && (fsync(fileno(fp)) == 0);
     if (fclose(fp) != 0) ok = 0;
     if (!ok || rename(tmp_path, dest) != 0) {
         remove(tmp_path);
         seq8_ilog(inst, ok ? "SAVE FAILED: rename onto the project file failed:"
                            : "SAVE FAILED: write/fsync of the temp file failed:");
         seq8_ilog(inst, dest);
+        return;
     }
+    inst->save_refused = 0;              /* it fits again: as the deferred save says */
+    inst->save_over_keys = 0;
 }
 
 /* A load that finds NO project data — no file, an empty one, a Clear Session
