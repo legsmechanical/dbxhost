@@ -146,6 +146,17 @@ int main(void) {
             for (int b = 1; b < CAP / 16; b++) if (s->step_xrev[b * 16 + k] != s->step_xrev[k]) same = 0;
         }
         HX_ASSERT(flips > 0 && same && s->steps[1000], "every bar's flips written, past step 256 too");
+        hx_set_param(h, "undo_restore", "1");
+        int back = s->pfx_params.rmx_on && active_notes(s) == CAP;
+        for (int k = 0; k < CAP; k++) if (s->step_xrev[k]) back = 0;
+        HX_ASSERT(back, "Undo puts the clip back before its REMIX was applied");
+        /* 2x: the clip grows past what slot 0's Undo block holds; the REMIX
+         * (and its step) waits for that block before it is applied */
+        HX_ASSERT(bake(h, 6, 0, 2) == 1 && s->length == 2 * CAP && !s->pfx_params.rmx_on, "the 2x REMIX bake is done");
+        hx_set_param(h, "undo_restore", "1");
+        back = s->pfx_params.rmx_on && active_notes(s) == CAP && s->length == CAP;
+        for (int k = 0; k < CAP; k++) if (s->step_xrev[k]) back = 0;
+        HX_ASSERT(back, "...and Undo puts it back whole too");
     }
 
     /* ---- a 256-step clip: at once ---- */
