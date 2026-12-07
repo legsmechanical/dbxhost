@@ -320,9 +320,20 @@ int main(void) {
         l9 = &dc->lane_p[9]->clip; l5 = &dc->lane_p[5]->clip;
         HX_ASSERT(l9->length == 16 && active_notes(l9) == 1 && !l9->steps[17] && vel_at(l5, ST(900)) == 100,
                   "Undo puts every lane back");
-        /* 2 loops: lane 5, its window filling its storage, grows to 2,048
-         * once baked — and the clip it was baked from still hashes the same */
-        HX_ASSERT(bake_m(h, 0, 0, 2, 2, 0) == 1 && I->bk_tries == 0,
+        /* 2 loops: lane 12, its window filling its storage (512 of 512),
+         * grows to 2,048 once baked — and the clip it was baked from still
+         * hashes the same */
+        HX_ASSERT(lane_grow_request(I, 0, 0, 12, 512), "setup: lane 12 asked to grow");
+        hx_render(h, CB_GRACE_PASSES + 4);
+        {
+            clip_t *l12 = &dc->lane_p[12]->clip;
+            HX_ASSERT(l12->ext && l12->cap == 512, "setup: lane 12 grew to 512");
+            l12->length = 512;
+            clip_insert_note(l12, ST(400), 12, dc->lane_p[12]->midi_note, 100);
+            clip_build_steps_from_notes(l12);
+            hx_render(h, 2);
+        }
+        HX_ASSERT(bake_m(h, 0, 0, 2, 2, 0) == 1 && I->bk_tries == 0 && dc->lane_p[12]->clip.steps[400 + 1536],
                   "the 2-loop drum clip bake is done, baked once (the lanes grown for it read as no edit)");
         l5 = &dc->lane_p[5]->clip;
         HX_ASSERT(l5->length == 2 * CAP && l5->steps[900 + CAP], "lane 5 baked over both passes");

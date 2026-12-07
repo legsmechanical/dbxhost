@@ -219,6 +219,15 @@ int main(void) {
         HX_ASSERT(!s->pfx_params.rmx_on && I->bk_state == 2, "setup: the REMIX applied, the bake computing");
         hx_set_param(h, "undo_restore", "1");
         HX_ASSERT(s->pfx_params.rmx_on, "setup: ...and undone");
+        lane_pool_refill(I);                                  /* a result for the REMIX undone: thrown away */
+        hx_render(h, 2);                                      /* back to its room: the REMIX applied again */
+        HX_ASSERT(!s->pfx_params.rmx_on && I->bk_state == 2, "setup: the REMIX applied again, under a new step");
+        {   /* a hit that opens no Undo step of its own lands after that step: the
+             * bake takes it, and so does the step Undo restores */
+            clip_t *l6 = &hx_lane_w(I->tracks[0].drum_clips[2], 6)->clip;
+            clip_insert_note(l6, ST(20), 6, dl_r(I->tracks[0].drum_clips[2], 6)->midi_note, 100);
+            clip_build_steps_from_notes(l6);
+        }
         I->lane_pump_inline = 1;
         for (int k = 0; k < 200 && strcmp(v, "96 1"); k++) { hx_render(h, 1); hx_get_param(h, "bake_ready", v, sizeof v); }
         flips = 0;
@@ -230,8 +239,8 @@ int main(void) {
         back = s->pfx_params.rmx_on && active_notes(s) == CAP && s->length == CAP;
         for (int k = 0; k < CAP; k++) if (s->step_xrev[k]) back = 0;
         HX_ASSERT(back, "one Undo puts the Slicer back before the REMIX");
-        HX_ASSERT(lane_of(I, 0, 2, 6)->length == 256 && active_notes(lane_of(I, 0, 2, 6)) == 1
-               && !lane_of(I, 0, 2, 6)->steps[10 + 256], "...and the drum lane back whole");
+        HX_ASSERT(lane_of(I, 0, 2, 6)->length == 256 && active_notes(lane_of(I, 0, 2, 6)) == 2 && lane_of(I, 0, 2, 6)->steps[20]
+               && !lane_of(I, 0, 2, 6)->steps[10 + 256], "...and the drum lane back whole, as it was just before the bake");
         I->tracks[4].pad_mode = PAD_MODE_MELODIC_SCALE;
     }
 
