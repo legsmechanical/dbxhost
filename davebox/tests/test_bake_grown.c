@@ -106,6 +106,22 @@ int main(void) {
         for (int k = 0; k < 40 && strcmp(v, "79 1"); k++) { hx_render(h, 1); hx_get_param(h, "bake_ready", v, sizeof v); }
         HX_ASSERT(!strcmp(v, "79 1") && g->length == 1200 && I->rui_content_rev != rv, "the write moves the browser's revision");
         hx_set_param(h, "undo_restore", "1");
+
+        /* lengthened after the feeder baked: grown again for the new reach
+         * (1,400 steps), not cut at the room made for the old one */
+        I->lane_pump_inline = 0;
+        hx_set_param(h, "bake", "2 0 0 2 0 0 80");
+        hx_render(h, 2);
+        lane_pool_refill(I);                                /* baked at 600 steps */
+        hx_set_param(h, "t2_c0_length", "700");
+        HX_ASSERT(g->length == 700 && g->cap < 1400, "setup: lengthened past the room made");
+        I->lane_pump_inline = 1;
+        for (int k = 0; k < 80 && strcmp(v, "80 1"); k++) { hx_render(h, 1); hx_get_param(h, "bake_ready", v, sizeof v); }
+        HX_ASSERT(!strcmp(v, "80 1") && g->length == 1400 && g->steps[705] && g->steps[700 + 590],
+                  "baked whole at its new length: both passes of 700");
+        hx_set_param(h, "undo_restore", "1");
+        HX_ASSERT(g->length == 700, "Undo puts it back");
+        hx_set_param(h, "t2_c0_length", "600");
     }
 
     /* ---- a 16-bar clip baked 4x: 64 bars, not cut to 16 ---- */

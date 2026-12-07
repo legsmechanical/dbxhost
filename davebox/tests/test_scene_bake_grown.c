@@ -220,6 +220,27 @@ int main(void) {
         HX_ASSERT(!strcmp(v, "92 1") && e->steps[700] && e->steps[800] && active_notes(e) == 2,
                   "baked again, the edit in the result");
         hx_set_param(h, "undo_restore", "1");
+        hx_set_param(h, "t1_c3_step_800_toggle", "62 100");  /* (off again) */
+
+        /* lengthened after the feeder baked: grown again for its new reach,
+         * not cut at the room made for the old one */
+        hx_set_param(h, "t1_c3_length", "600");
+        hx_set_param(h, "t1_c3_step_5_toggle", "60 100");
+        hx_set_param(h, "t1_c3_step_650_toggle", "62 100");   /* (outside 600, inside 700) */
+        hx_render(h, 2);
+        I->lane_pump_inline = 0;
+        hx_set_param(h, "bake_scene", "3 2 0 0 93");
+        for (int k = 0; k < 6 && e->cap < 1200; k++) { hx_render(h, 1); lane_pool_refill(I); hx_render(h, 1); }
+        HX_ASSERT(e->cap >= 1200 && e->cap < 1400, "setup: grown for 2 passes of 600");
+        lane_pool_refill(I);                                /* baked at 600 steps */
+        hx_set_param(h, "t1_c3_length", "700");
+        HX_ASSERT(e->length == 700, "setup: lengthened past the room made");
+        I->lane_pump_inline = 1;
+        for (int k = 0; k < 80 && strcmp(v, "93 1"); k++) { hx_render(h, 1); hx_get_param(h, "bake_ready", v, sizeof v); }
+        HX_ASSERT(!strcmp(v, "93 1") && e->length == 1400 && e->steps[5] && e->steps[650] && e->steps[705] && e->steps[1350]
+               && active_notes(e) == 4, "baked whole at its new length: both passes of 700");
+        hx_set_param(h, "undo_restore", "1");
+        HX_ASSERT(e->length == 700, "Undo puts it back");
     }
 
     /* ---- row 5: 256-step clips bake inline, at once ---- */

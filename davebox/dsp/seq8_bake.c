@@ -2493,14 +2493,17 @@ static int bk_scene_apply(seq8_instance_t *inst, bk_res_t *r) {
                 if (g < 0) { bk_fail(inst, BK_REFUSED); return 1; }
                 if (!g) wait = 1;
             }
-        } else if (inst->tracks[t].clips[c].cap < r->sr[t].new_length) {
-            /* the clip's reach moved since its room was made: made again */
+        }
+    }
+    for (t = 0; t < NUM_TRACKS; t++)
+        if (bk_scene_reach(inst, t, c, inst->bk_loops, sa) > inst->tracks[t].clips[c].cap) {
+            /* a clip lengthened since its room was made (its bake would be
+             * cut at its storage): grown again, then baked again */
             inst->bk_asked = 0;
             if (++inst->bk_tries >= BK_TRIES) bk_fail(inst, BK_BUSY);
             else __atomic_store_n(&inst->bk_state, (int8_t)BK_ROOM, __ATOMIC_RELEASE);
             return 1;
         }
-    }
     if (wait) return 0;
     const int u = bk_undo_room(inst, 0, c);
     if (u == 0) return 0;
@@ -2555,11 +2558,19 @@ static int bk_apply(seq8_instance_t *inst, bk_res_t *r) {
         if (wait) return 0;
     }
     if (inst->bk_kind == BK_SCENE) return bk_scene_apply(inst, r);
-    if (inst->bk_kind == BK_MEL && inst->tracks[t].clips[c].cap < r->r.new_length) {
-        /* the clip's reach moved since its room was made: made again */
-        if (++inst->bk_tries >= BK_TRIES) bk_fail(inst, BK_BUSY);
-        else __atomic_store_n(&inst->bk_state, (int8_t)BK_ROOM, __ATOMIC_RELEASE);
-        return 1;
+    if (inst->bk_kind == BK_MEL || inst->bk_kind == BK_LANE) {
+        /* the clip (lane) lengthened since its room was made, so its bake is
+         * cut at bk_cap: grown again, then baked again */
+        const clip_t *cl = inst->bk_kind == BK_MEL ? &inst->tracks[t].clips[c]
+                         : &dl_r(inst->tracks[t].drum_clips[c], inst->bk_lane)->clip;
+        const uint32_t n = bk_reach(cl, inst->bk_loops);
+        if (n > inst->bk_cap) {
+            inst->bk_cap = bk_round(n > cl->cap ? n : cl->cap);
+            inst->bk_asked = 0;
+            if (++inst->bk_tries >= BK_TRIES) bk_fail(inst, BK_BUSY);
+            else __atomic_store_n(&inst->bk_state, (int8_t)BK_ROOM, __ATOMIC_RELEASE);
+            return 1;
+        }
     }
     const int u = bk_undo_room(inst, t, c);
     if (u == 0) return 0;
