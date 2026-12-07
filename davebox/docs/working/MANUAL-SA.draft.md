@@ -298,6 +298,10 @@ What each one keeps is described with the thing itself: [steps](#86-editing-note
 [Audio and Slicer clips](#166-copying-clearing-and-undo), [banks](#44-resetting-a-bank) and
 [projects](#51-the-project-picker).
 
+A clip longer than 16 bars, or one with a lot of recorded automation, copies whole like any
+other; it can take a moment while dAVEBOx makes room for it. If the song's memory is full, the
+screen says CAN NOT COPY / NOT ENOUGH MEMORY and nothing changes.
+
 [Undo] reverses the last edit, and [Shift] + [Undo] redoes it. It is one step deep.
 
 A few changes cannot be undone: a committed [Key or Scale transpose](#62-key-and-scale),

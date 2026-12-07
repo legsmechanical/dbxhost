@@ -51,6 +51,7 @@ import { autoBankTick } from './ui_automation_bank.mjs';
 import { clipHasContent, stepEntryVelocity, soundBankOnTrack } from './ui_pure.mjs';
 import { saveState, showActionPopup, showActionPopupFor, showTrackVolCard, uuidToStatePath, hostIdentity, projectDisplayName,
     commitSnapshot, writeSidecar } from './ui_persistence.mjs';
+import { copyWaitTick } from './ui_editops.mjs';
 import { showMenuInfo , projectPadPickerModifiers, openProjectPadPicker,
          projectPickerTextEntryTick, requestSetForSlot, prepareSlotFor, slotRefusedUnreadable, reopenPickerRefusingUnreadable,
          checkProjectOpened, lockAfterProjectLost, templateTextEntryTick } from './ui_dialogs.mjs';
@@ -719,6 +720,7 @@ export function _tickImpl() {
         if (_go) convertTrackToConduct(_cct);
     }
     convertWaitsTidy();
+    copyWaitTick();          /* a copy / cut / clear asked ahead (ui_editops) */
 
     /* Verify the Conductor role landed (or detect a one-Conductor refusal).
      * Runs in tick() so get_param is valid. */

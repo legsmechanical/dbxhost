@@ -92,6 +92,12 @@ the section into a versioned heading at release time.
   clips?" as the Move does, and a Move instrument another track already plays is refused.
 
 ### Fixed
+- **A clip longer than 16 bars, or with densely recorded automation, copies, cuts and clears whole**:
+  a clip a Drum/Melodic conversion made longer than 16 bars (or a drum lane grown so), and a clip
+  whose automation lane holds more than 512 points, copy, cut, paste and clear like any other,
+  a clip or a row at a time, and a drum lane onto another; [Undo] and [Redo] put every part
+  back. A held step writes automation on such a lane too. If the song's memory cannot hold the
+  copy, the screen says CAN NOT COPY / NOT ENOUGH MEMORY and nothing changes.
 - **A clip waiting to launch when Launch is turned to Now** starts at the next step like any
   other launch: at the song position, cutting the old clip's notes and sending its program change.
 - **A flattened or baked drum lane's echoes sound as they did live**: they no longer cut the hit

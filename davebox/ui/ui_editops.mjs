@@ -62,7 +62,7 @@ import { soundActive, soundOpen, soundExit, soundIsGlobal, soundInEditor, soundF
 import { isTextEntryActive } from '/data/UserData/schwung/shared/text_entry.mjs';
 import { stepRecExit } from './ui_record.mjs';
 import { clipHasContent, bankDisplayName, soundBankOnTrack } from './ui_pure.mjs';
-import { showActionPopup } from './ui_persistence.mjs';
+import { showActionPopup, showActionPopupFor } from './ui_persistence.mjs';
 import { effectiveClip, invalidateLEDCache, forceRedraw } from './ui_leds.mjs';
 import { refreshPerClipBankParams, resetPerClipBankParamsToDefault,
     refreshSeqNotesIfCurrent, _focusedClipIsEmpty, applyBankParam } from './ui_dsp_bridge.mjs';
@@ -315,10 +315,57 @@ export function hardResetClip(t, ac, join) {
     }
 }
 
+/* ASKED AHEAD (copy_prep): a copy, cut or clear of a clip grown past 16 bars,
+ * a drum lane grown so, or an automation lane past 512 points needs room the
+ * engine makes off the audio thread — the destination grown as far, and Undo
+ * room for every clip of the step. One read says whether an edit needs it
+ * (copy_need_*); if so the room is asked for (copy_prep) and waited for on
+ * the tick (copyWaitTick), and the edit — engine and mirror both — runs once
+ * it is in. Refused (the song's memory) or 8 s: said on a card, given back
+ * (copy_cancel), nothing changed. An edit of ordinary clips reads once and
+ * goes straight through; an unknown answer (null) goes through too, as
+ * before (the engine refuses what it cannot hold, so the mirror is the only
+ * thing that could be wrong).
+ * req: [op, cut, a, b, c, d] — op 1 clip, 2 row, 3 drum clip, 4 row clear,
+ * 5 drum lane (sp_globals_edit.c CP_*). */
+const COPY_WAIT_MS = 8000;
+let _copyGo = false;      /* the edit the wait was for, running now */
+let _copySeq = 0;
+function copyAskedAhead(req, verb, run) {
+    if (_copyGo) return false;
+    const v = host_module_get_param('copy_need_' + req.join('_'));
+    if (v === null || v === undefined || String(v).trim() !== '1') return false;
+    if (S.copyWait) host_module_set_param('copy_cancel', '1');   /* another edit's: given back */
+    _copySeq = (_copySeq + 1) % 1000000;
+    host_module_set_param('copy_prep', _copySeq + ' ' + req.join(' '));
+    S.copyWait = { seq: _copySeq, verb, run, ms: nowMs() };
+    return true;
+}
+/* Each tick: the edit asked ahead runs once its room is in. */
+export function copyWaitTick() {
+    const w = S.copyWait;
+    if (!w) return;
+    const v = host_module_get_param('copy_ready');
+    const m = typeof v === 'string' ? v.trim().split(/\s+/) : [];
+    const state = m.length === 2 && +m[0] === w.seq ? parseInt(m[1], 10) : 0;
+    if (state === 1) {
+        S.copyWait = null;
+        _copyGo = true;
+        try { w.run(); } finally { _copyGo = false; }
+        return;
+    }
+    if (state < 0 || nowMs() - w.ms > COPY_WAIT_MS) {
+        S.copyWait = null;
+        host_module_set_param('copy_cancel', '1');
+        showActionPopupFor(2500, 'CAN NOT ' + w.verb, 'NOT ENOUGH MEMORY');
+    }
+}
+
 /* Copy clip src→dst (single atomic DSP write, JS mirror update). */
 export function copyClip(srcT, srcC, dstT, dstC) {
     if (srcT === dstT && srcC === dstC) return;
     if (audioPasteRefused(srcT, srcC, dstT, false)) return false;
+    if (copyAskedAhead([1, 0, srcT, srcC, dstT, dstC], 'COPY', () => copyClip(srcT, srcC, dstT, dstC))) return;
     noteUndoUnit(); S.undoSeqArpSnapshot = null;
     S.pendingDefaultSetParams.push({ key: 'clip_copy', val: `${srcT} ${srcC} ${dstT} ${dstC}`, _local: true });
     /* The clip's program / bank travels with it (DSP clip_copy_program). */
@@ -347,6 +394,7 @@ export function copyClip(srcT, srcC, dstT, dstC) {
 export function cutClip(srcT, srcC, dstT, dstC) {
     if (srcT === dstT && srcC === dstC) return;
     if (audioPasteRefused(srcT, srcC, dstT, true)) return false;
+    if (copyAskedAhead([1, 1, srcT, srcC, dstT, dstC], 'CUT', () => cutClip(srcT, srcC, dstT, dstC))) return;
     noteUndoUnit(); S.undoSeqArpSnapshot = null;
     S.pendingDefaultSetParams.push({ key: 'clip_cut', val: `${srcT} ${srcC} ${dstT} ${dstC}`, _local: true });
     /* The clip's program / bank travels with it (DSP clip_copy_program). */
@@ -385,6 +433,7 @@ export function cutClip(srcT, srcC, dstT, dstC) {
 /* Copy all 8 tracks for a scene row (single atomic DSP write, JS mirror update). */
 export function copyRow(srcRow, dstRow) {
     if (srcRow === dstRow) return;
+    if (copyAskedAhead([2, 0, srcRow, dstRow], 'COPY', () => copyRow(srcRow, dstRow))) return;
     noteUndoUnit(); S.undoSeqArpSnapshot = null;
     S.pendingDefaultSetParams.push({ key: 'row_copy', val: `${srcRow} ${dstRow}`, _local: true });
     /* Each track's clip program / bank travels with its row. */
@@ -417,6 +466,7 @@ export function copyRow(srcRow, dstRow) {
 /* Cut row: copy all tracks src→dst then hard-reset src (single atomic DSP write, JS mirror update). */
 export function cutRow(srcRow, dstRow) {
     if (srcRow === dstRow) return;
+    if (copyAskedAhead([2, 1, srcRow, dstRow], 'CUT', () => cutRow(srcRow, dstRow))) return;
     noteUndoUnit(); S.undoSeqArpSnapshot = null;
     S.pendingDefaultSetParams.push({ key: 'row_cut', val: `${srcRow} ${dstRow}`, _local: true });
     /* Each track's clip program / bank travels with its row. */
@@ -569,6 +619,7 @@ export function copyPage(t, ctx, where, src, dst, cut) {
 /* Copy active clip's lane srcLane to dstLane (same track, preserves dst midi_note). */
 export function copyDrumLane(t, srcLane, dstLane) {
     if (srcLane === dstLane) return;
+    if (copyAskedAhead([5, 0, t, S.trackActiveClip[t], srcLane, dstLane], 'COPY', () => copyDrumLane(t, srcLane, dstLane))) return;
     noteUndoUnit(); S.undoSeqArpSnapshot = null;
     S.pendingDefaultSetParams.push({ key: 't' + t + '_l' + srcLane + '_copy_to', val: String(dstLane), _local: true });
     const steps = S.drumLaneSteps[t];
@@ -588,6 +639,7 @@ export function copyDrumLane(t, srcLane, dstLane) {
 /* Cut active clip's lane srcLane into dstLane (copy then clear src). */
 export function cutDrumLane(t, srcLane, dstLane) {
     if (srcLane === dstLane) return;
+    if (copyAskedAhead([5, 1, t, S.trackActiveClip[t], srcLane, dstLane], 'CUT', () => cutDrumLane(t, srcLane, dstLane))) return;
     noteUndoUnit(); S.undoSeqArpSnapshot = null;
     S.pendingDefaultSetParams.push({ key: 't' + t + '_l' + srcLane + '_cut_to', val: String(dstLane), _local: true });
     const steps = S.drumLaneSteps[t];
@@ -613,6 +665,7 @@ export function cutDrumLane(t, srcLane, dstLane) {
 /* Copy all 32 lanes of drum_clips[srcC] on srcT to drum_clips[dstC] on dstT; preserve dst midi_notes. */
 export function copyDrumClip(srcT, srcC, dstT, dstC) {
     if (srcT === dstT && srcC === dstC) return;
+    if (copyAskedAhead([3, 0, srcT, srcC, dstT, dstC], 'COPY', () => copyDrumClip(srcT, srcC, dstT, dstC))) return;
     noteUndoUnit(); S.undoSeqArpSnapshot = null;
     S.pendingDefaultSetParams.push({ key: 'drum_clip_copy', val: `${srcT} ${srcC} ${dstT} ${dstC}`, _local: true });
     /* The clip's program / bank travels with it (DSP clip_copy_program). */
@@ -633,6 +686,7 @@ export function copyDrumClip(srcT, srcC, dstT, dstC) {
 /* Cut all 32 lanes of drum_clips[srcC] on srcT into drum_clips[dstC] on dstT; undo dst only. */
 export function cutDrumClip(srcT, srcC, dstT, dstC) {
     if (srcT === dstT && srcC === dstC) return;
+    if (copyAskedAhead([3, 1, srcT, srcC, dstT, dstC], 'CUT', () => cutDrumClip(srcT, srcC, dstT, dstC))) return;
     noteUndoUnit(); S.undoSeqArpSnapshot = null;
     S.pendingDefaultSetParams.push({ key: 'drum_clip_cut', val: `${srcT} ${srcC} ${dstT} ${dstC}`, _local: true });
     /* The clip's program / bank travels with it (DSP clip_copy_program). */
@@ -657,6 +711,7 @@ export function cutDrumClip(srcT, srcC, dstT, dstC) {
 
 /* Clear all 8 tracks for a scene row (single atomic DSP write, JS mirror update). */
 export function clearRow(rowIdx) {
+    if (copyAskedAhead([4, 0, rowIdx], 'CLEAR', () => clearRow(rowIdx))) return;
     noteUndoUnit(); S.undoSeqArpSnapshot = null;
     S.pendingDefaultSetParams.push({ key: 'row_clear', val: String(rowIdx), _local: true });
     for (let t = 0; t < NUM_TRACKS; t++) {
