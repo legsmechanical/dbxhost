@@ -278,8 +278,10 @@ as a smaller project): chunk 0 returns empty, `state_dirty` stays set, and **`sa
 it. The refusal logs once, on the 0→1 edge. JS reads the flag in the poll's bulk read one poll after
 an empty attempt, shows PROJECT TOO BIG, and backs off: no new attempt (so no new
 serialize) until there has been input since or the stop edge forces one. The deliberate refusals
-(`awaiting_select`, version mismatch) never set it. ⚠ The synchronous `save` path
-(`seq8_save_state`: Quit, Suspend, snapshot) writes straight to a file and has no such limit.
+(`awaiting_select`, version mismatch) never set it. The synchronous `save` path
+(`seq8_save_state`: Quit, Suspend, snapshot) writes straight to a file but keeps the same limits
+(4 MiB, and the load index's keys): over either it removes its temp file, so the project file keeps
+its last good save, and sets `save_refused` (and `save_over_keys`) as the deferred save does.
 
 A `host_write_file` that returns false is kept (`S.pendingStateWrite`) and retried once a second,
 at most five times, with one SAVE FAILED card per episode — the DSP has already marked the state
