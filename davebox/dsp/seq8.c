@@ -2336,6 +2336,7 @@ typedef struct {
     uint8_t  resample_hear;       /* track + 1 an export take plays muted or not (0 = none) */
     uint16_t resample_tracks;     /* bit t: track t launched for this take (rs_relaunch_once) */
     uint8_t  resample_offline;    /* this take is the host's offline take (offline_take_*) */
+    uint8_t  resample_snap;       /* ...waiting for its state, snapshotted on the feeder (seq8_resample.c) */
     uint8_t  resample_rt_why;     /* RS_RT_*: why this take records in real time (0: offline, or none) */
     uint8_t  resample_prev_clip[NUM_TRACKS], resample_prev_relaunch[NUM_TRACKS];
     /* AUDIO INPUT RECORDING (seq8_audio_rec.c): the Move's input into an
@@ -2763,7 +2764,7 @@ typedef struct {
      *                    one runs; also moved by a render that marks the state
      *                    dirty while a save is in flight
      *   save_render_seq  odd while a render block runs, kept only while a save
-     *                    is in flight
+     *                    (or an offline take's snapshot) is in flight
      *   save_epoch       which project the instance holds
      * state_dirty is PARKED at SAVE_DIRTY_PARKED when a snapshot is asked for:
      * still dirty, but no edit since. Every site that marks an edit writes 1,
@@ -2773,6 +2774,11 @@ typedef struct {
     uint32_t save_render_seq;
     uint32_t save_epoch;
     uint32_t save_ready_len, save_ready_epoch;
+    /* An offline take's state, snapshotted on the feeder as a save's is
+     * (seq8_resample.c, rs_off_*): take_phase a SAVE_* phase of its own, its
+     * result the request take_ready_seq answers (the one asked last wins). */
+    uint8_t  take_phase;
+    uint32_t take_seq, take_ready_seq, take_ready_len;
 
     /* Per-parameter automation (Front 3). Resident pool — see
      * seq8_param_auto.c for the model. Serialized as a section of the one
@@ -3267,8 +3273,13 @@ static inline void save_mut_end(seq8_instance_t *inst) {
  * tripwire: parked for the block, a site that marks an edit writes 1 and is
  * seen here. With no save in flight this is one atomic load. Returns what the
  * flag was, or -1 for "not watching". */
+static inline int take_snap_in_flight(const seq8_instance_t *inst) {
+    const uint8_t ph = __atomic_load_n(&inst->take_phase, __ATOMIC_ACQUIRE);
+    return ph == SAVE_REQUESTED || ph == SAVE_WORKING;
+}
 static inline int save_render_begin(seq8_instance_t *inst) {
-    if (!save_worker_owns_buf(inst)) return -1;
+    /* (an offline take's snapshot is watched the same way) */
+    if (!save_worker_owns_buf(inst) && !take_snap_in_flight(inst)) return -1;
     __atomic_add_fetch(&inst->save_render_seq, 1, __ATOMIC_ACQ_REL);
     const int before = inst->state_dirty;
     if (before == 1) inst->state_dirty = SAVE_DIRTY_PARKED;
@@ -4127,6 +4138,7 @@ static void au_thread_unrealtime(void);
  * every aarch64 glibc. */
 #define LANE_FEEDER_STACK  (256u * 1024u)
 static void save_worker_poll(seq8_instance_t *inst);   /* seq8_state.c: runs on this thread */
+static void take_worker_poll(seq8_instance_t *inst);   /* seq8_resample.c: runs on this thread */
 #ifdef SEQ8_TESTING
 static size_t g_lane_feeder_stack_seen;   /* the stack the thread really got */
 #endif
@@ -4151,6 +4163,7 @@ static void *lane_feeder_main(void *arg) {
     while (__atomic_load_n(&inst->lane_feeder_run, __ATOMIC_ACQUIRE)) {
         lane_pool_refill(inst);
         save_worker_poll(inst);
+        take_worker_poll(inst);
         usleep(4000);
     }
     return NULL;

@@ -1116,12 +1116,14 @@ static long save_pass(seq8_instance_t *inst, uint64_t *hash) {
     return pos;
 }
 
-/* Runs on the feeder thread, a few hundred times a second: one atomic load
- * unless a save was asked for. */
-static void save_worker_poll(seq8_instance_t *inst) {
-    uint8_t want = SAVE_REQUESTED;
-    if (!__atomic_compare_exchange_n(&inst->save_phase, &want, SAVE_WORKING, 0,
-                                     __ATOMIC_ACQUIRE, __ATOMIC_RELAXED)) return;
+/* The stable snapshot, on the feeder thread: `pass` serializes into its
+ * buffer and returns the length (or SAVE_PASS_*), and is run until two passes
+ * agree with no edit, automation write, project change or render block
+ * between them (see above). Returns the length, SAVE_PASS_TOOBIG,
+ * SNAP_GAVE_UP; *ep the project it is of. A save's, and an offline take's
+ * (seq8_resample.c). */
+#define SNAP_GAVE_UP (-3)
+static long snap_stable(seq8_instance_t *inst, long (*pass)(seq8_instance_t *, uint64_t *), uint32_t *ep_out) {
     for (int attempt = 0; attempt < SAVE_MAX_ATTEMPTS; attempt++) {
         if (attempt) usleep(SAVE_RETRY_US);          /* let the edit finish */
 #ifdef SEQ8_TESTING
@@ -1138,42 +1140,57 @@ static void save_worker_poll(seq8_instance_t *inst) {
         if ((g0 & 1u) || (pa0 & 1u)) continue;       /* an edit is running now */
 
         uint64_t h1 = 0, h2 = 0;
-        const long n1 = save_pass(inst, &h1);
+        const long n1 = pass(inst, &h1);
         SAVE_TEST_HOOK(inst, 1);
         __atomic_thread_fence(__ATOMIC_ACQUIRE);
         if (__atomic_load_n(&inst->save_gen, __ATOMIC_ACQUIRE) != g0 ||
             pa_read_seq_after(inst) != pa0 ||
             __atomic_load_n(&inst->save_epoch, __ATOMIC_ACQUIRE) != ep) continue;
         if (n1 == SAVE_PASS_FAILED) break;
-        if (n1 == SAVE_PASS_TOOBIG) {
-            /* Said here, on the edge, so the SPI thread never logs for it. */
-            if (!__atomic_load_n(&inst->save_refused, __ATOMIC_RELAXED)) {
-                char m[96];
-                snprintf(m, sizeof(m),
-                         "state_chunk: serialization exceeded state_buf (over %u bytes); refusing",
-                         (unsigned)(SEQ8_STATE_MAX - 1));
-                seq8_ilog(inst, m);
-            }
-            inst->save_ready_epoch = ep;
-            __atomic_store_n(&inst->save_phase, SAVE_TOOBIG, __ATOMIC_RELEASE);
-            return;
-        }
+        if (n1 == SAVE_PASS_TOOBIG) { *ep_out = ep; return SAVE_PASS_TOOBIG; }
         /* The moment between the passes must not be inside a render block: one
          * that wrote x before pass 1 read it and y after pass 2 read it would
          * leave both passes agreeing on a state that never existed. */
         if (__atomic_load_n(&inst->save_render_seq, __ATOMIC_ACQUIRE) & 1u) continue;
 
         if (inst->lane_feeder_started) lane_pool_refill(inst);
-        const long n2 = save_pass(inst, &h2);
+        const long n2 = pass(inst, &h2);
         SAVE_TEST_HOOK(inst, 2);
         __atomic_thread_fence(__ATOMIC_ACQUIRE);
         if (n2 != n1 || h2 != h1) continue;
         if (__atomic_load_n(&inst->save_gen, __ATOMIC_ACQUIRE) != g0 ||
             pa_read_seq_after(inst) != pa0 ||
             __atomic_load_n(&inst->save_epoch, __ATOMIC_ACQUIRE) != ep) continue;
+        *ep_out = ep;
+        return n2;
+    }
+    return SNAP_GAVE_UP;
+}
 
-        inst->state_buf[n2] = '\0';
-        inst->save_ready_len   = (uint32_t)n2;
+/* Runs on the feeder thread, a few hundred times a second: one atomic load
+ * unless a save was asked for. */
+static void save_worker_poll(seq8_instance_t *inst) {
+    uint8_t want = SAVE_REQUESTED;
+    uint32_t ep = 0;
+    if (!__atomic_compare_exchange_n(&inst->save_phase, &want, SAVE_WORKING, 0,
+                                     __ATOMIC_ACQUIRE, __ATOMIC_RELAXED)) return;
+    const long n = snap_stable(inst, save_pass, &ep);
+    if (n == SAVE_PASS_TOOBIG) {
+        /* Said here, on the edge, so the SPI thread never logs for it. */
+        if (!__atomic_load_n(&inst->save_refused, __ATOMIC_RELAXED)) {
+            char m[96];
+            snprintf(m, sizeof(m),
+                     "state_chunk: serialization exceeded state_buf (over %u bytes); refusing",
+                     (unsigned)(SEQ8_STATE_MAX - 1));
+            seq8_ilog(inst, m);
+        }
+        inst->save_ready_epoch = ep;
+        __atomic_store_n(&inst->save_phase, SAVE_TOOBIG, __ATOMIC_RELEASE);
+        return;
+    }
+    if (n >= 0) {
+        inst->state_buf[n] = '\0';
+        inst->save_ready_len   = (uint32_t)n;
         inst->save_ready_epoch = ep;
         __atomic_store_n(&inst->save_phase, SAVE_READY, __ATOMIC_RELEASE);
         return;

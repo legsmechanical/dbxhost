@@ -156,8 +156,10 @@ static void song_take_end(seq8_instance_t *inst);   /* seq8_song_take.c */
 static void resample_on_transport_stop(seq8_instance_t *inst) {
     if (!rs_active(inst)) return;
     if (inst->resample_offline) {
-        /* the host's take ends and removes its file; nothing here was launched */
+        /* the host's take ends and removes its file; nothing here was launched
+         * (one still waiting for its state is never begun) */
         inst->resample_offline = 0;
+        inst->resample_snap    = 0;
         if (g_ext && g_ext->offline_take_cancel) g_ext->offline_take_cancel();
         inst->resample_state = RS_CANCELLED;
         return;
@@ -304,29 +306,83 @@ static int rs_offline_lanes(const seq8_instance_t *inst, int track, int slot, in
     return RS_RT_NONE;
 }
 
-/* 1 = the host took it. `key` / `val` the command the copy is given (and the
- * real-time take's, if the host fails it), `frames` the take's length. */
-static int rs_offline_try_ex(seq8_instance_t *inst, uint32_t frames, int src, int track, int slot,
-                             const char *key, const char *val, const char *path) {
-    move_offline_take_t ot;
+/* What the copy is given, kept from the ask to the begin: the slot, the
+ * point, the lanes it may leave unwritten. */
+static uint8_t  rs_off_slot, rs_off_src;
+static unsigned rs_off_absent;
+#ifdef SEQ8_TESTING
+static uint32_t g_take_test_inline;          /* take states serialized on the SPI thread */
+#endif
+
+/* THE TAKE'S STATE is this project as the copy loads it. Serializing it costs
+ * the SPI thread milliseconds (a 14 KB project 1.25-1.8 ms, more as it grows),
+ * so where there is a feeder thread it is snapshotted there, as a save is
+ * (seq8_state.c, "The save worker": two passes that agree, nothing edited
+ * between them), into rs_off_state; the take waits in RECORDING at 0 frames,
+ * and the render begins it at the host once the state is in (rs_off_collect).
+ * Inline (rs_off_serialize_inline) with no feeder (the copies themselves, the
+ * tests), and when the feeder gave up (edits all the while). */
+static long rs_off_pass(seq8_instance_t *inst, uint64_t *hash) {
+    FILE *fp = fmemopen(rs_off_state, sizeof rs_off_state - 1, "w");
+    long pos;
+    if (!fp) return SAVE_PASS_FAILED;
+    seq8_serialize_body(inst, fp, 1);
+    pos = ftell(fp);
+    fclose(fp);
+    if (pos <= 0) return SAVE_PASS_FAILED;
+    if (pos >= (long)sizeof rs_off_state - 1) return SAVE_PASS_TOOBIG;
+    rs_off_state[pos] = '\0';
+    *hash = save_hash(rs_off_state, (size_t)pos);
+    return pos;
+}
+
+/* FEEDER thread: one atomic load unless a take asked. */
+static void take_worker_poll(seq8_instance_t *inst) {
+    uint8_t want = SAVE_REQUESTED;
+    uint32_t seq, ep = 0;
+    long n;
+    if (!__atomic_compare_exchange_n(&inst->take_phase, &want, SAVE_WORKING, 0,
+                                     __ATOMIC_ACQUIRE, __ATOMIC_RELAXED)) return;
+    seq = __atomic_load_n(&inst->take_seq, __ATOMIC_ACQUIRE);
+    n = snap_stable(inst, rs_off_pass, &ep);
+    inst->take_ready_seq = seq;
+    if (n >= 0) inst->take_ready_len = (uint32_t)n;
+    __atomic_store_n(&inst->take_phase, n >= 0 ? SAVE_READY : n == SAVE_PASS_TOOBIG ? SAVE_TOOBIG : SAVE_GAVE_UP,
+                     __ATOMIC_RELEASE);
+}
+
+/* SPI thread: the state, here and now. Its length, or -1 (too big). */
+static long rs_off_serialize_inline(seq8_instance_t *inst) {
     FILE *fp;
     long pos;
-    unsigned absent = 0;
-    int r, i, n = 0, why;
-    if (inst->offline) return 0;
-    inst->resample_rt_why = RS_RT_HOST;
-    if (!g_ext || !g_ext->offline_take_begin || !g_ext->offline_take_state) return 0;
-    if (src != RS_SRC_PRE && src != RS_SRC_FX && src != RS_SRC_DRY) { inst->resample_rt_why = RS_RT_MIX; return 0; }
-    if (strlen(val) >= sizeof ot.val || strlen(key) >= sizeof rs_off_key) return 0;
-    why = rs_offline_lanes(inst, track, slot, src, &absent);
-    if (why) { inst->resample_rt_why = (uint8_t)why; return 0; }
+#ifdef SEQ8_TESTING
+    g_take_test_inline++;
+#endif
     fp = fmemopen(rs_off_state, sizeof rs_off_state - 1, "w");
-    if (!fp) return 0;
+    if (!fp) return -1;
     seq8_do_serialize(inst, fp);
     pos = ftell(fp);
     fclose(fp);
-    if (pos <= 0 || pos >= (long)sizeof rs_off_state - 1) { inst->resample_rt_why = RS_RT_BIG; return 0; }
+    if (pos <= 0 || pos >= (long)sizeof rs_off_state - 1) return -1;
     rs_off_state[pos] = '\0';
+    return pos;
+}
+
+/* SPI thread: the feeder is to snapshot the state for this take (the last
+ * asked is the one answered). */
+static void rs_off_request(seq8_instance_t *inst) {
+    const uint8_t ph = __atomic_load_n(&inst->take_phase, __ATOMIC_ACQUIRE);
+    __atomic_add_fetch(&inst->take_seq, 1, __ATOMIC_ACQ_REL);
+    if (ph != SAVE_REQUESTED && ph != SAVE_WORKING)
+        __atomic_store_n(&inst->take_phase, SAVE_REQUESTED, __ATOMIC_RELEASE);
+}
+
+/* SPI thread: give the host the take, its state `len` bytes of rs_off_state.
+ * 1 taken; 0 not (resample_rt_why says why). */
+static int rs_off_begin(seq8_instance_t *inst, long len) {
+    move_offline_take_t ot;
+    int r, i, n = 0;
+    inst->resample_rt_why = RS_RT_HOST;
     rs_off_setup[0] = '\0';
     {   /* where the copy's Audio clips find their samples (first: the loads
          * are asked for as it arrives) */
@@ -348,19 +404,82 @@ static int rs_offline_try_ex(seq8_instance_t *inst, uint32_t frames, int src, in
     }
     memset(&ot, 0, sizeof ot);
     ot.state = rs_off_state;
-    ot.state_len = (uint32_t)pos;
+    ot.state_len = (uint32_t)len;
     ot.setup = rs_off_setup;
-    snprintf(ot.key, sizeof ot.key, "%s", key);
-    snprintf(ot.val, sizeof ot.val, "%s", val);
-    ot.slot = slot;
-    ot.kind = src == RS_SRC_PRE ? MOVE_CAPTURE_SLOT_PRE : src == RS_SRC_FX ? MOVE_CAPTURE_SLOT_FX : MOVE_CAPTURE_SLOT;
+    snprintf(ot.key, sizeof ot.key, "%s", rs_off_key);
+    snprintf(ot.val, sizeof ot.val, "%s", rs_off_val);
+    ot.slot = rs_off_slot;
+    ot.kind = rs_off_src == RS_SRC_PRE ? MOVE_CAPTURE_SLOT_PRE : rs_off_src == RS_SRC_FX ? MOVE_CAPTURE_SLOT_FX : MOVE_CAPTURE_SLOT;
     ot.bpm = (float)inst->tracks[0].pfx.cached_bpm;
-    ot.absent = absent;
+    ot.absent = rs_off_absent;
     r = g_ext->offline_take_begin(&ot);
     if (r != 1) { inst->resample_rt_why = (uint8_t)rs_rt_of_host(r); return 0; }
     inst->resample_rt_why = RS_RT_NONE;
+    return 1;
+}
+
+static void resample_clip_launch(seq8_instance_t *inst, const char *val, int offline_ok);
+static void export_take_launch(seq8_instance_t *inst, const char *val, int offline_ok);
+static void song_take_launch(seq8_instance_t *inst, const char *val, int offline_ok);   /* seq8_song_take.c */
+
+/* SPI thread (the render): the offline take did not happen after all; it is
+ * recorded in real time, as if offline had not been tried. `why` RS_RT_*. */
+static void rs_offline_realtime(seq8_instance_t *inst, uint8_t why) {
+    inst->resample_offline = 0;
+    inst->resample_snap    = 0;
+    inst->resample_state   = RS_IDLE;
+    if (!strcmp(rs_off_key, "export_take")) export_take_launch(inst, rs_off_val, 0);
+    else if (!strcmp(rs_off_key, "song_take")) song_take_launch(inst, rs_off_val, 0);
+    else resample_clip_launch(inst, rs_off_val, 0);
+    if (inst->resample_state != RS_FAILED) inst->resample_rt_why = why;
+}
+
+/* SPI thread (the render), while the take waits for its state. */
+static void rs_off_collect(seq8_instance_t *inst) {
+    const uint8_t ph = __atomic_load_n(&inst->take_phase, __ATOMIC_ACQUIRE);
+    long len;
+    if (ph == SAVE_REQUESTED || ph == SAVE_WORKING) return;
+    if (ph == SAVE_IDLE || inst->take_ready_seq != __atomic_load_n(&inst->take_seq, __ATOMIC_ACQUIRE)) {
+        /* (an earlier take's answer: this one asks again) */
+        __atomic_store_n(&inst->take_phase, SAVE_REQUESTED, __ATOMIC_RELEASE);
+        return;
+    }
+    __atomic_store_n(&inst->take_phase, SAVE_IDLE, __ATOMIC_RELEASE);
+    inst->resample_snap = 0;
+    len = ph == SAVE_READY   ? (long)inst->take_ready_len
+        : ph == SAVE_GAVE_UP ? rs_off_serialize_inline(inst)   /* edited all the while: here, as a save does */
+        : -1;                                                  /* SAVE_TOOBIG */
+    if (len < 0) { rs_offline_realtime(inst, RS_RT_BIG); return; }
+    if (!rs_off_begin(inst, len)) rs_offline_realtime(inst, inst->resample_rt_why);
+}
+
+/* 1 = offline: the host took it, or will once its state is in (resample_snap).
+ * `key` / `val` the command the copy is given (and the real-time take's, if
+ * the host fails it), `frames` the take's length. */
+static int rs_offline_try_ex(seq8_instance_t *inst, uint32_t frames, int src, int track, int slot,
+                             const char *key, const char *val, const char *path) {
+    unsigned absent = 0;
+    int why, snap = 0;
+    if (inst->offline) return 0;
+    inst->resample_rt_why = RS_RT_HOST;
+    if (!g_ext || !g_ext->offline_take_begin || !g_ext->offline_take_state) return 0;
+    if (src != RS_SRC_PRE && src != RS_SRC_FX && src != RS_SRC_DRY) { inst->resample_rt_why = RS_RT_MIX; return 0; }
+    if (strlen(val) >= sizeof rs_off_val || strlen(val) >= sizeof ((move_offline_take_t *)0)->val ||
+        strlen(key) >= sizeof rs_off_key) return 0;
+    why = rs_offline_lanes(inst, track, slot, src, &absent);
+    if (why) { inst->resample_rt_why = (uint8_t)why; return 0; }
     snprintf(rs_off_key, sizeof rs_off_key, "%s", key);
     snprintf(rs_off_val, sizeof rs_off_val, "%s", val);
+    rs_off_slot = (uint8_t)slot; rs_off_src = (uint8_t)src; rs_off_absent = absent;
+    if (save_async(inst)) {
+        rs_off_request(inst);                     /* begun by the render, once the state is in */
+        snap = 1;
+        inst->resample_rt_why = RS_RT_NONE;
+    } else {
+        const long len = rs_off_serialize_inline(inst);
+        if (len < 0) { inst->resample_rt_why = RS_RT_BIG; return 0; }
+        if (!rs_off_begin(inst, len)) return 0;
+    }
     snprintf(inst->resample_path, sizeof(inst->resample_path), "%s", path + 1);
     inst->resample_src        = (uint8_t)src;
     inst->resample_move       = 0;
@@ -369,6 +488,7 @@ static int rs_offline_try_ex(seq8_instance_t *inst, uint32_t frames, int src, in
     inst->resample_bar_frames = rs_ticks_to_frames(inst, RS_BAR_TICKS);
     inst->resample_done       = 0;
     inst->resample_offline    = 1;
+    inst->resample_snap       = (uint8_t)snap;
     inst->resample_state      = RS_RECORDING;
     return 1;
 }
@@ -382,15 +502,13 @@ static int rs_offline_try(seq8_instance_t *inst, int bars, int tail, int src, in
                              src, track, slot, "resample_clip", val, path);
 }
 
-static void resample_clip_launch(seq8_instance_t *inst, const char *val, int offline_ok);
-static void export_take_launch(seq8_instance_t *inst, const char *val, int offline_ok);
-static void song_take_launch(seq8_instance_t *inst, const char *val, int offline_ok);   /* seq8_song_take.c */
 
 /* render_block: the host's take, as this take's progress and outcome. */
 static void rs_offline_poll(seq8_instance_t *inst) {
     uint32_t done = 0, total = 0;
     int st;
     if (inst->resample_state != RS_RECORDING) return;
+    if (inst->resample_snap) { rs_off_collect(inst); return; }
     st = g_ext->offline_take_state(&done, &total);
     if (total) inst->resample_frames = total;
     if (st == MOVE_OFFLINE_RUNNING) { inst->resample_done = done; return; }
@@ -403,11 +521,7 @@ static void rs_offline_poll(seq8_instance_t *inst) {
     }
     /* FAILED (or gone): record it in real time, as if offline had not been tried */
     g_ext->offline_take_cancel();
-    inst->resample_state = RS_IDLE;
-    if (!strcmp(rs_off_key, "export_take")) export_take_launch(inst, rs_off_val, 0);
-    else if (!strcmp(rs_off_key, "song_take")) song_take_launch(inst, rs_off_val, 0);
-    else resample_clip_launch(inst, rs_off_val, 0);
-    if (inst->resample_state != RS_FAILED) inst->resample_rt_why = RS_RT_FAILED;
+    rs_offline_realtime(inst, RS_RT_FAILED);
 }
 
 /* render_block, before the tick loop: arm the take a render after its first
