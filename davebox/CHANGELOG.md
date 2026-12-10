@@ -98,6 +98,8 @@ the section into a versioned heading at release time.
   clips?" as the Move does, and a Move instrument another track already plays is refused.
 
 ### Fixed
+- [Undo] after [Capture] + a side button puts back the whole row. It put back only the last
+  track captured, and a second [Undo] had nothing to undo.
 - Export to Ableton, Resample clip and the song's takes no longer cost the audio a late frame as
   each take starts: the project is copied for the take in the background.
 - [Back] during a live print (Bake with [Shift]) says BAKE CANCELLED again. It said MAX LENGTH

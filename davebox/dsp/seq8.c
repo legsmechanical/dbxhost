@@ -3169,7 +3169,10 @@ typedef struct {
      * memory); op CP_*; a..d its arguments; grew: destination clips this
      * prep grew (given back if it is not made). */
     struct { uint32_t seq; int8_t state; uint8_t busy, fresh, op, cut, a, b, c, d;
-             uint8_t grew[NUM_TRACKS]; uint32_t lgrew[NUM_TRACKS]; } cp;
+             uint8_t src[NUM_TRACKS];   /* a Capture's (CP_CAP) */
+             uint8_t grew[NUM_TRACKS]; uint32_t lgrew[NUM_TRACKS];
+             uint8_t inside;            /* row_capture's copies: their room checked as one */
+           } cp;
     /* per track: a clip's pitch counts and their lanes (the clip being counted
      * or converted), and each clip's need (melodic -> drum: the lanes its
      * notes go into; drum -> melodic: the steps its merge needs) */

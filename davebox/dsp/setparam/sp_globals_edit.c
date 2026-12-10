@@ -41,6 +41,15 @@ static int cp_pairs(const cp_req_t *r, cp_pair_t *p) {
         for (int t = 0; t < NUM_TRACKS; t++) { p[t].st = p[t].dt = (uint8_t)t; p[t].sc = r->a; p[t].dc = r->b; }
         return NUM_TRACKS;
     }
+    if (r->op == CP_CAP) {            /* each track's clip into the row; a track that keeps its own, onto itself */
+        if (r->cut || r->a >= NUM_CLIPS) return 0;
+        for (int t = 0; t < NUM_TRACKS; t++) {
+            const uint8_t sc = r->src[t];
+            if (!(sc < NUM_CLIPS || (sc >= CLIP_HID0 && sc < CLIP_SLOTS))) return 0;
+            p[t].st = p[t].dt = (uint8_t)t; p[t].sc = sc; p[t].dc = r->a;
+        }
+        return NUM_TRACKS;
+    }
     if (r->op == CP_LANE) {           /* the clip onto itself: its Undo room */
         if (r->a >= NUM_TRACKS || r->b >= NUM_CLIPS || r->c >= DRUM_LANES || r->d >= DRUM_LANES || r->c == r->d) return 0;
         p[0].st = p[0].dt = r->a; p[0].sc = p[0].dc = r->b;
@@ -239,11 +248,13 @@ static int cp_room(seq8_instance_t *inst, const cp_req_t *r, int ask) {
 
 /* The request a prep is for. */
 static cp_req_t cp_cur(const seq8_instance_t *inst) {
-    cp_req_t r = { inst->cp.op, inst->cp.cut, inst->cp.a, inst->cp.b, inst->cp.c, inst->cp.d };
+    cp_req_t r = { inst->cp.op, inst->cp.cut, inst->cp.a, inst->cp.b, inst->cp.c, inst->cp.d, {0} };
+    memcpy(r.src, inst->cp.src, sizeof r.src);
     return r;
 }
 static int cp_same(const cp_req_t *x, const cp_req_t *y) {
-    return x->op == y->op && x->cut == y->cut && x->a == y->a && x->b == y->b && x->c == y->c && x->d == y->d;
+    return x->op == y->op && x->cut == y->cut && x->a == y->a && x->b == y->b && x->c == y->c && x->d == y->d
+        && !memcmp(x->src, y->src, sizeof x->src);
 }
 
 /* A prep whose edit is not made: the destinations it grew go back to their
@@ -291,10 +302,12 @@ static int cp_ok(seq8_instance_t *inst, const cp_req_t *r) {
     return ok;
 }
 
-/* "<op>_<cut>_<a>_<b>_<c>_<d>" or the same with spaces: the request. */
+/* "<op>_<cut>_<a>_<b>_<c>_<d>" or the same with spaces: the request; a
+ * Capture's "6_0_<row>_<src 0>_..._<src 7>". */
 static int cp_parse(const char *v, cp_req_t *r) {
-    int x[6] = {0}, i;
-    for (i = 0; i < 6 && *v; i++) {
+    int x[3 + NUM_TRACKS] = {0}, i;
+    memset(r, 0, sizeof *r);
+    for (i = 0; i < 3 + NUM_TRACKS && *v; i++) {
         while (*v == ' ' || *v == '_') v++;
         if (*v < '0' || *v > '9') break;
         while (*v >= '0' && *v <= '9') x[i] = x[i] * 10 + (*v++ - '0');
@@ -302,7 +315,13 @@ static int cp_parse(const char *v, cp_req_t *r) {
     }
     if (i < 3) return 0;                 /* (a row clear: op, cut, row) */
     r->op = (uint8_t)x[0]; r->cut = (uint8_t)(x[1] != 0);
-    r->a = (uint8_t)x[2]; r->b = (uint8_t)x[3]; r->c = (uint8_t)x[4]; r->d = (uint8_t)x[5];
+    r->a = (uint8_t)x[2];
+    if (r->op == CP_CAP) {
+        if (i < 3 + NUM_TRACKS) return 0;
+        for (int t = 0; t < NUM_TRACKS; t++) r->src[t] = (uint8_t)x[3 + t];
+    } else {
+        r->b = (uint8_t)x[3]; r->c = (uint8_t)x[4]; r->d = (uint8_t)x[5];
+    }
     cp_pair_t p[NUM_TRACKS];
     return cp_pairs(r, p) > 0;
 }
@@ -388,6 +407,7 @@ static int sp_globals_edit(sp_ctx_t *cx) {
         if (!inst->cp.busy) { memset(inst->cp.grew, 0, sizeof inst->cp.grew); memset(inst->cp.lgrew, 0, sizeof inst->cp.lgrew); inst->cp.fresh = 1; }
         inst->cp.op = r.op; inst->cp.cut = r.cut;
         inst->cp.a = r.a; inst->cp.b = r.b; inst->cp.c = r.c; inst->cp.d = r.d;
+        memcpy(inst->cp.src, r.src, sizeof inst->cp.src);
         inst->cp.busy = 1;
         inst->cp.state = (int8_t)cp_room(inst, &r, 1);
         if (inst->cp.state < 0) { cp_giveback(inst); inst->cp.busy = 1; inst->cp.state = -1; }
@@ -431,8 +451,8 @@ static int sp_globals_edit(sp_ctx_t *cx) {
                 }
             }
             {   /* a grown clip: only with its room made (copy_prep), else refused */
-                const cp_req_t r = { CP_CLIP, 0, (uint8_t)srcT, (uint8_t)srcC, (uint8_t)dstT, (uint8_t)dstC };
-                if (!cp_ok(inst, &r)) return 1;
+                const cp_req_t r = { CP_CLIP, 0, (uint8_t)srcT, (uint8_t)srcC, (uint8_t)dstT, (uint8_t)dstC, {0} };
+                if (!inst->cp.inside && !cp_ok(inst, &r)) return 1;
             }
             undo_begin_single(inst, dstT, dstC);
             dst->length        = src->length;
@@ -457,6 +477,47 @@ static int sp_globals_edit(sp_ctx_t *cx) {
              * copy — row_copy / clip_cut / drum_clip_copy mark it directly. */
             inst->state_dirty = 1;
         }
+        return 1;
+    }
+
+    /* Capture + a scene button: each track's clip that plays (a region's copy
+     * included) into one row, "<row> <src 0> ... <src 7>" (a track's own row
+     * number: it keeps its clip), as ONE Undo step — the row's, as a row copy
+     * takes — with every copy's own step held off (undo_locked), as a scene
+     * bake does. Its room (grown clips) asked ahead as one: CP_CAP. */
+    if (!strcmp(key, "row_capture")) {
+        cp_req_t r;
+        char v[48];
+        int t;
+        memset(&r, 0, sizeof r);
+        r.op = CP_CAP;
+        {
+            const char *p = val;
+            int x[1 + NUM_TRACKS], i;
+            for (i = 0; i < 1 + NUM_TRACKS; i++) {
+                while (*p == ' ') p++;
+                if (*p < '0' || *p > '9') return 1;
+                x[i] = 0;
+                while (*p >= '0' && *p <= '9') { x[i] = x[i] * 10 + (*p++ - '0'); if (x[i] > 255) return 1; }
+            }
+            r.a = (uint8_t)x[0];
+            for (t = 0; t < NUM_TRACKS; t++) r.src[t] = (uint8_t)x[1 + t];
+        }
+        {
+            cp_pair_t pp[NUM_TRACKS];
+            if (cp_pairs(&r, pp) != NUM_TRACKS) return 1;
+        }
+        if (!cp_ok(inst, &r)) return 1;
+        undo_begin_row(inst, r.a);
+        inst->undo_locked = 1;
+        inst->cp.inside = 1;
+        for (t = 0; t < NUM_TRACKS; t++) {
+            if (r.src[t] == r.a) continue;
+            snprintf(v, sizeof v, "%d %d %d %d", t, (int)r.src[t], t, (int)r.a);
+            set_param(inst, inst->tracks[t].pad_mode == PAD_MODE_DRUM ? "drum_clip_copy" : "clip_copy", v);
+        }
+        inst->cp.inside = 0;
+        inst->undo_locked = 0;
         return 1;
     }
 
@@ -674,8 +735,8 @@ static int sp_globals_edit(sp_ctx_t *cx) {
             drum_clip_t *dst = inst->tracks[dstT].drum_clips[dstC];
             {   /* a grown lane (notes or automation), either side: only with
                  * its room made (copy_prep), else refused */
-                const cp_req_t rq = { CP_DCLIP, 0, (uint8_t)srcT, (uint8_t)srcC, (uint8_t)dstT, (uint8_t)dstC };
-                if (!cp_ok(inst, &rq)) return 1;
+                const cp_req_t rq = { CP_DCLIP, 0, (uint8_t)srcT, (uint8_t)srcC, (uint8_t)dstT, (uint8_t)dstC, {0} };
+                if (!inst->cp.inside && !cp_ok(inst, &rq)) return 1;
             }
             dst = inst->tracks[dstT].drum_clips[dstC];        /* (a prep may have made it) */
             if (!src || !dst) return 1;

@@ -399,6 +399,11 @@ export function copyClip(srcT, srcC, dstT, dstC) {
     if (copyAskedAhead([1, 0, srcT, srcC, dstT, dstC], 'COPY', () => copyClip(srcT, srcC, dstT, dstC))) return;
     noteUndoUnit(); S.undoSeqArpSnapshot = null;
     S.pendingDefaultSetParams.push({ key: 'clip_copy', val: `${srcT} ${srcC} ${dstT} ${dstC}`, _local: true });
+    copyClipMirror(srcT, srcC, dstT, dstC);
+}
+/* What a clip copy changes in this module's mirrors (the DSP's own write is
+ * the caller's: clip_copy, or row_capture). */
+function copyClipMirror(srcT, srcC, dstT, dstC) {
     /* The clip's program / bank travels with it (DSP clip_copy_program). */
     S.clipProgram[dstT][dstC] = S.clipProgram[srcT][srcC].slice();
     /* The DSP moved LANES (pa_copy_clip); this module's mirror is fed only
@@ -693,12 +698,35 @@ export function cutDrumLane(t, srcLane, dstLane) {
     S.pendingDrumLaneResync = 2; S.pendingDrumLaneResyncTrack = t; S.pendingDrumLaneResyncLane = dstLane;
 }
 
+/* Capture + a scene button: each [track, clip] of `plan` copied into `row`
+ * as ONE edit — one DSP write (row_capture), one Undo step for the row —
+ * its room (grown clips) asked ahead as one. Says what it did. */
+export function captureRow(row, plan) {
+    const src = [];
+    for (let t = 0; t < 8; t++) src.push(row);
+    for (const [t, c] of plan) src[t] = c;
+    if (copyAskedAhead([6, 0, row, ...src], 'CAPTURE', () => captureRow(row, plan))) return;
+    noteUndoUnit(); S.undoSeqArpSnapshot = null;
+    S.pendingDefaultSetParams.push({ key: 'row_capture', val: row + ' ' + src.join(' '), _local: true });
+    for (const [t, c] of plan) {
+        if (S.trackPadMode[t] === PAD_MODE_DRUM) copyDrumClipMirror(t, c, t, row);
+        else copyClipMirror(t, c, t, row);
+    }
+    invalidateLEDCache();
+    forceRedraw();
+    showActionPopup('CAPTURED', 'TO ROW ' + (row + 1));
+}
+
 /* Copy all 32 lanes of drum_clips[srcC] on srcT to drum_clips[dstC] on dstT; preserve dst midi_notes. */
 export function copyDrumClip(srcT, srcC, dstT, dstC) {
     if (srcT === dstT && srcC === dstC) return;
     if (copyAskedAhead([3, 0, srcT, srcC, dstT, dstC], 'COPY', () => copyDrumClip(srcT, srcC, dstT, dstC))) return;
     noteUndoUnit(); S.undoSeqArpSnapshot = null;
     S.pendingDefaultSetParams.push({ key: 'drum_clip_copy', val: `${srcT} ${srcC} ${dstT} ${dstC}`, _local: true });
+    copyDrumClipMirror(srcT, srcC, dstT, dstC);
+}
+/* copyClipMirror's drum twin. */
+function copyDrumClipMirror(srcT, srcC, dstT, dstC) {
     /* The clip's program / bank travels with it (DSP clip_copy_program). */
     S.clipProgram[dstT][dstC] = S.clipProgram[srcT][srcC].slice();
     /* The DSP copies the automation with the lanes (pa_copy_clip, each with

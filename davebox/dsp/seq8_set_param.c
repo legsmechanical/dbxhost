@@ -1220,9 +1220,11 @@ static void launch_clip_track(seq8_instance_t *inst, int tidx, int new_cidx) {
  * and whether it may run now — sp_globals_edit.c, used by the drum lane
  * copy and cut too (sp_track_drum.c) */
 /* clip, row, drum clip, row clear, a drum lane onto another of its clip
- * (a: track, b: clip, c: the lane, d: the lane it goes to) */
-enum { CP_CLIP = 1, CP_ROW = 2, CP_DCLIP = 3, CP_CLEAR = 4, CP_LANE = 5 };
-typedef struct { uint8_t op, cut, a, b, c, d; } cp_req_t;
+ * (a: track, b: clip, c: the lane, d: the lane it goes to), a Capture to a
+ * row (a: the row, src: each track's clip copied into it, the row itself for
+ * a track that keeps its own) */
+enum { CP_CLIP = 1, CP_ROW = 2, CP_DCLIP = 3, CP_CLEAR = 4, CP_LANE = 5, CP_CAP = 6 };
+typedef struct { uint8_t op, cut, a, b, c, d; uint8_t src[NUM_TRACKS]; } cp_req_t;
 static int cp_ok(seq8_instance_t *inst, const cp_req_t *r);
 
 #include "setparam/sp_track_config.c"

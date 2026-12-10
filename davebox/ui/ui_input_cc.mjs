@@ -111,7 +111,7 @@ import { sceneBakeHasConductor, commitSceneBake, anyMelodicClipHasContent,
     xposeCancelPreview, xposeCommit } from './ui_xpose.mjs';
 import { setTrackMute, setTrackSolo, clearAllMuteSolo,
     clearClip, hardResetClip, copyClip, cutClip, copyRow, cutRow,
-    copyDrumClip, cutDrumClip, clearRow,
+    copyDrumClip, cutDrumClip, clearRow, captureRow,
     _switchActiveTrack,
     resetFxBanks, resetBankParams, resetMidiFxChain, resetTarp, resetRptGroove, resetSingleFxBank, applyConductGridKnob, stepHoldCheckpoint , noteUndoUnit, bakeSend } from './ui_editops.mjs';
 import { _resolveLoopGesture, chordApplyRevoice, _onPadRelease, selectTrackFromPad } from './ui_input_pads.mjs';
@@ -4311,14 +4311,9 @@ function _onCC_side(d1, d2) {
                 plan.push([t, srcC]);
             }
             if (plan.length && !songSessionAsk('CAPTURE', plan.map(([t]) => [t, clipIdx]))) return;
-            for (const [t, srcC] of plan) {
-                if (S.trackPadMode[t] === PAD_MODE_DRUM) copyDrumClip(t, srcC, t, clipIdx);
-                else copyClip(t, srcC, t, clipIdx);
-            }
-            invalidateLEDCache();
-            forceRedraw();
-            if (plan.length > 0) showActionPopup('CAPTURED', 'TO ROW ' + (clipIdx + 1));
-            else                 showActionPopup('NOTHING', 'TO CAPTURE');
+            /* one edit, one Undo step for the row (row_capture) */
+            if (plan.length > 0) captureRow(clipIdx, plan);
+            else { forceRedraw(); showActionPopup('NOTHING', 'TO CAPTURE'); }
         } else if (!S.sessionView && S.shiftHeld && (idx === 3 || idx === 0)) {
             /* Shift + TOP track button scrolls the clip window up one row,
              * Shift + BOTTOM scrolls it down (Josh, 2026-09-24). The window

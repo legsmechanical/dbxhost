@@ -113,11 +113,14 @@ step('⭐⭐ Capture + a side button: copies what a track plays, a region\'s cop
     cc(CAPTURE, 127);
     cc(42, 127); cc(42, 0); tick();                 /* row 1: track 1's clip B, which S2 links */
     assert(popup() === 'IN SONG: 1 REGION|TAP AGAIN TO CAPTURE', popup());
-    assert(!sent().includes('clip_copy'), 'captured on the first press');
+    assert(!sent().includes('row_capture'), 'captured on the first press');
     cc(42, 127); cc(42, 0); tick();
     cc(CAPTURE, 0); tick();
-    const cp = S.pendingDefaultSetParams.concat(rig.writes.map(([k, v]) => ({ key: k, val: v }))).filter((x) => x.key === 'clip_copy');
-    assert(cp.length === 1 && cp[0].val === '0 ' + HID + ' 0 1', 'not the region\'s copy into row 1: ' + JSON.stringify(cp));
+    const all = S.pendingDefaultSetParams.concat(rig.writes.map(([k, v]) => ({ key: k, val: v })));
+    const cp = all.filter((x) => x.key === 'row_capture');
+    /* ONE write for the row (one Undo step): track 1 the region's copy, the others their own row */
+    assert(cp.length === 1 && cp[0].val === '1 ' + HID + ' 1 1 1 1 1 1 1', 'not the region\'s copy into row 1, as one edit: ' + JSON.stringify(cp));
+    assert(!all.some((x) => x.key === 'clip_copy' || x.key === 'drum_clip_copy'), 'copied clip by clip (an Undo step each)');
     assert(Array.isArray(S.clipSteps[0][1]) && S.clipSteps[0][1][4] === 1, 'the row\'s mirror is not the copy\'s steps (as a plain array)');
     assert(popup() === 'CAPTURED|TO ROW 2', popup());
     clearSent();
@@ -125,7 +128,7 @@ step('⭐⭐ Capture + a side button: copies what a track plays, a region\'s cop
     cc(CAPTURE, 127);
     cc(40, 127); cc(40, 0); tick();                 /* row 3 */
     cc(CAPTURE, 0); tick();
-    assert(sent().includes('clip_copy') && popup() === 'CAPTURED|TO ROW 4', 'a row no region links asked: ' + popup());
+    assert(sent().includes('row_capture') && popup() === 'CAPTURED|TO ROW 4', 'a row no region links asked: ' + popup());
     clearSent();
     S.trackClipPlaying[0] = false; S.trackActiveClip[0] = 0;
 });
