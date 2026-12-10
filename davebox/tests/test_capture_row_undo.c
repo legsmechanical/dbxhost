@@ -89,7 +89,12 @@ int main(void) {
         hx_set_param(h, "row_capture", "2 2 2 2 2 2 2 0 2");   /* the same row, other clips */
         HX_ASSERT(s8_has(inst, 6, 2, 2, 66), "setup: the other capture ran");
         HX_ASSERT(inst->cp.busy, "...and left the asked capture's prep in place");
+        /* a single copy's own Undo slot (0) let go: not the capture's to need,
+         * since its copies take no step of their own (internal: poked) */
+        const uint32_t ub0 = inst->ub_cap[0][0], ub1 = inst->ub_cap[1][0];
+        inst->ub_cap[0][0] = inst->ub_cap[1][0] = 0;
         hx_set_param(h, "row_capture", "2 2 2 0 2 2 0 2 2");
+        inst->ub_cap[0][0] = ub0; inst->ub_cap[1][0] = ub1;
         HX_ASSERT(inst->tracks[5].clips[2].length == 1024 && s8_has(inst, 5, 2, 900, 64), "with its room: the grown clip copied whole");
         HX_ASSERT(s8_has(inst, 2, 2, 6, 62), "...and the other track with it");
         hx_set_param(h, "undo_restore", "1");
@@ -114,7 +119,12 @@ int main(void) {
             hx_render(h, 1);
         }
         HX_ASSERT(!strcmp(v, "11 1"), "the grown lane's room is made");
+        /* a drum clip copy's own Undo image let go: not the capture's to need (internal: poked) */
+        uint32_t dub[2][DRUM_LANES];
+        memcpy(dub, inst->dub_cap, sizeof dub);
+        memset(inst->dub_cap, 0, sizeof inst->dub_cap);
         hx_set_param(h, "row_capture", "3 3 0 0 3 3 3 3 3");
+        memcpy(inst->dub_cap, dub, sizeof dub);
         const drum_clip_t *d3 = tr->drum_clips[3];
         HX_ASSERT(d3 && dl_owned(d3, 5) && d3->lane_p[5]->clip.ext && d3->lane_p[5]->clip.note_count == 2,
                   "the grown drum lane captured whole");
