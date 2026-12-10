@@ -510,9 +510,8 @@ static int sp_globals_edit(sp_ctx_t *cx) {
         if (!cp_ok(inst, &r)) return 1;
         undo_begin_row(inst, r.a);
         inst->undo_locked = 1;
-        inst->cp.inside = 1;
-        for (t = 0; t < NUM_TRACKS; t++) {
-            if (r.src[t] == r.a) continue;
+        inst->cp.inside = 1;     /* each copy's own room check (its own Undo step's) does not apply */
+        for (t = 0; t < NUM_TRACKS; t++) {      /* (a track's own row: the copy returns at once) */
             snprintf(v, sizeof v, "%d %d %d %d", t, (int)r.src[t], t, (int)r.a);
             set_param(inst, inst->tracks[t].pad_mode == PAD_MODE_DRUM ? "drum_clip_copy" : "clip_copy", v);
         }

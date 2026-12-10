@@ -68,6 +68,8 @@ int main(void) {
         clip_build_steps_from_notes(g);
         hx_get_param(h, "copy_need_6_0_2_2_2_0_2_2_0_2_2", v, sizeof v);
         HX_ASSERT(!strcmp(v, "1"), "a grown clip's capture is asked ahead");
+        hx_get_param(h, "copy_need_6_0_2_2_2_0_2_2_2_2_2", v, sizeof v);
+        HX_ASSERT(!strcmp(v, "0"), "...one the grown clip is not in is not (each track's source read)");
         s8_note(h, 2, 2, 4, 61);
         s8_note(h, 2, 0, 6, 62);
         inst->undo_valid = 0;
@@ -82,11 +84,44 @@ int main(void) {
             hx_render(h, 1);
         }
         HX_ASSERT(!strcmp(v, "9 1"), "its room is made");
+        /* another capture meanwhile: the asked one's prep is not taken for it */
+        s8_note(h, 6, 0, 2, 66);
+        hx_set_param(h, "row_capture", "7 7 7 7 7 7 7 0 7");
+        HX_ASSERT(s8_has(inst, 6, 7, 2, 66), "setup: the other capture ran");
+        HX_ASSERT(inst->cp.busy, "...and left the asked capture's prep in place");
         hx_set_param(h, "row_capture", "2 2 2 0 2 2 0 2 2");
         HX_ASSERT(inst->tracks[5].clips[2].length == 1024 && s8_has(inst, 5, 2, 900, 64), "with its room: the grown clip copied whole");
         HX_ASSERT(s8_has(inst, 2, 2, 6, 62), "...and the other track with it");
         hx_set_param(h, "undo_restore", "1");
         HX_ASSERT(s8_has(inst, 2, 2, 4, 61) && !s8_has(inst, 5, 2, 900, 64), "ONE Undo puts the row back, the grown copy too");
+    }
+
+    /* a grown drum lane: the capture's room covers it; no copy refused for its own step's */
+    {
+        seq8_track_t *tr = &inst->tracks[1];
+        HX_ASSERT(lane_grow_request(inst, 1, 0, 5, 1024), "setup: track 1's lane 5 asked to grow");
+        hx_render(h, 6);
+        drum_lane_t *dl = tr->drum_clips[0]->lane_p[5];
+        HX_ASSERT(dl->clip.ext && dl->clip.cap == 1024, "setup: lane 5 grew");
+        dl->clip.length = 1024;
+        clip_insert_note(&dl->clip, 900u * dl->clip.ticks_per_step, 12, dl->midi_note, 100);
+        clip_build_steps_from_notes(&dl->clip);
+        s8_note(h, 2, 0, 9, 69);
+        hx_set_param(h, "copy_prep", "11 6 0 3 3 0 0 3 3 3 3 3");
+        for (int i = 0; i < 400; i++) {
+            hx_get_param(h, "copy_ready", v, sizeof v);
+            if (!strcmp(v, "11 1")) break;
+            hx_render(h, 1);
+        }
+        HX_ASSERT(!strcmp(v, "11 1"), "the grown lane's room is made");
+        hx_set_param(h, "row_capture", "3 3 0 0 3 3 3 3 3");
+        const drum_clip_t *d3 = tr->drum_clips[3];
+        HX_ASSERT(d3 && dl_owned(d3, 5) && d3->lane_p[5]->clip.ext && d3->lane_p[5]->clip.note_count == 2,
+                  "the grown drum lane captured whole");
+        HX_ASSERT(s8_has(inst, 2, 3, 9, 69), "...with the melodic track");
+        HX_ASSERT(!inst->undo_locked, "the capture leaves Undo open for the next edit");
+        hx_set_param(h, "undo_restore", "1");
+        HX_ASSERT(drum_hits(inst, 1, 3, 5) == 0 && !s8_has(inst, 2, 3, 9, 69), "ONE Undo puts both back");
     }
 
     hx_destroy(h);
