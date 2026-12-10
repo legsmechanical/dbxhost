@@ -130,6 +130,7 @@ int main(void) {
                   "the grown drum lane captured whole");
         HX_ASSERT(s8_has(inst, 2, 3, 9, 69), "...with the melodic track");
         HX_ASSERT(!inst->undo_locked, "the capture leaves Undo open for the next edit");
+        HX_ASSERT(!inst->cp.inside, "...and the next copy's own room checked");
         hx_set_param(h, "undo_restore", "1");
         HX_ASSERT(drum_hits(inst, 1, 3, 5) == 0 && !s8_has(inst, 2, 3, 9, 69), "ONE Undo puts both back");
     }
