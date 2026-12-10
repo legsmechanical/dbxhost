@@ -325,6 +325,11 @@ int main()
     link_audio_pub_shm_t *pub_shm = nullptr;
     int pub_shm_retries = 0;
 
+    /* Whether the last subscription pass took Move's per-track channels
+     * (-1 = no pass yet). Compared every tick with the shim's move_in_wanted
+     * so a routing change re-runs the pass over the channels already known. */
+    int move_in_subscribed = -1;
+
     uint64_t last_rx_count = 0;
     uint64_t last_tx_count = 0;
     int tick = 0;
@@ -341,6 +346,24 @@ int main()
         struct stat st;
         if (stat(DESIRED_TEMPO_PATH, &st) == 0) last_desired_mtime = st.st_mtime;
     }
+
+    auto try_open_pub_shm = [&]() {
+        pub_shm = open_pub_shm();
+        pub_shm_retries++;
+        if (pub_shm) {
+            LOG_INFO(LINK_SUB_LOG_SOURCE, "publisher shm opened");
+            /* Sync read positions to current write positions */
+            for (int i = 0; i < LINK_AUDIO_PUB_SLOT_COUNT; i++) {
+                slots[i].last_read_pos = pub_shm->slots[i].write_pos;
+            }
+        }
+    };
+    /* Once now, before the first subscription pass: the shim creates the
+     * segment long before it launches us, and the pass reads move_in_wanted
+     * from it. Left to the ~1 s retry, the first pass ran without it, took
+     * Move's tracks by default, and in publish-only mode Live saw every
+     * Schwung-N appear and the idle ones vanish a second later. */
+    try_open_pub_shm();
 
     while (g_running) {
         /* Use a shorter sleep to poll the publisher shm more frequently.
@@ -381,8 +404,24 @@ int main()
             }
         }
 
+        /* Move's per-track channels are taken only while the shim's rebuild
+         * wants them (link_audio_routing). Until the pub segment is open,
+         * assume it does: that is the old behaviour, and it never loses the
+         * rebuild's input. */
+        const int move_in_wanted = pub_shm ? (pub_shm->move_in_wanted != 0) : 1;
+        if (move_in_subscribed != -1 && move_in_wanted != move_in_subscribed) {
+            LOG_INFO(LINK_SUB_LOG_SOURCE,
+                     "Move track input %s — re-subscribing",
+                     move_in_wanted ? "wanted" : "not wanted");
+            g_channels_changed = true;
+        }
+
         /* Create sources when channels change (every ~500ms worth of ticks) */
         if (g_channels_changed.exchange(false)) {
+            /* Recorded before the empty-list early-out below, so a routing
+             * change that finds no Move channels is consumed once instead of
+             * re-triggering this block every tick. */
+            move_in_subscribed = move_in_wanted;
             std::vector<PendingChannel> pending;
             {
                 std::lock_guard<std::mutex> lock(g_pending_mu);
@@ -458,6 +497,17 @@ int main()
                     }
                 }
 
+                /* A Move track nobody will read: with routing off the rebuild
+                 * is off and the shim never reads /schwung-link-in, so the
+                 * subscription would only make Move encode and send the track
+                 * every frame. Publishing (the sinks below) does not need it. */
+                if (slot_idx >= 0 && !move_in_wanted) {
+                    LOG_INFO(LINK_SUB_LOG_SOURCE,
+                             "skipping %s/%s (Move track input not wanted)",
+                             pc.peerName.c_str(), pc.name.c_str());
+                    continue;
+                }
+
                 if (slot_idx >= 0 && slot_idx < LINK_AUDIO_IN_SLOT_COUNT && in_shm) {
                     link_audio_in_slot_t *slot = &in_shm->slots[slot_idx];
                     /* First time we see this slot, stamp the name. */
@@ -524,17 +574,7 @@ int main()
         /* Try to open publisher shm if not yet available */
         if (!pub_shm && pub_shm_retries < 600) {
             /* Retry every ~1 second (100 ticks * 10ms) */
-            if (tick % 100 == 0) {
-                pub_shm = open_pub_shm();
-                pub_shm_retries++;
-                if (pub_shm) {
-                    LOG_INFO(LINK_SUB_LOG_SOURCE, "publisher shm opened");
-                    /* Sync read positions to current write positions */
-                    for (int i = 0; i < LINK_AUDIO_PUB_SLOT_COUNT; i++) {
-                        slots[i].last_read_pos = pub_shm->slots[i].write_pos;
-                    }
-                }
-            }
+            if (tick % 100 == 0) try_open_pub_shm();
         }
 
         /* --- Publisher: read from shm, write to sinks --- */
@@ -590,10 +630,28 @@ int main()
                     continue;
                 }
 
+                /* Each block is stamped with the time of its FIRST frame, on
+                 * LINK'S clock. The newest sample in the ring was written about
+                 * now (the shim writes every block, and we poll every 10 ms), so
+                 * a block that starts N frames behind it began N/44100 s ago.
+                 *
+                 * ⚠ Two bugs lived here. The stamp came from steady_clock
+                 * (CLOCK_MONOTONIC), but Link's clock on Linux is
+                 * CLOCK_MONOTONIC_RAW: they drift apart with uptime as NTP slews
+                 * one and not the other, measured at -372 ms after 27 h on a
+                 * Move, and Live dropped every Schwung buffer as stale while
+                 * Move's own channels played. And every block drained in one
+                 * poll got the SAME stamp, so 3-4 buffers claimed one beat. */
+                const auto newest_us = link.clock().micros();
+
                 /* Drain in 128-frame (256-sample) blocks */
                 while (avail >= LINK_AUDIO_PUB_BLOCK_SAMPLES) {
                     auto buffer = ableton::LinkAudioSink::BufferHandle(*slots[i].sink);
                     if (buffer) {
+                        const int64_t frames_behind = (int64_t)(avail / 2);
+                        const auto hostTime = newest_us - std::chrono::microseconds(
+                            frames_behind * 1000000 / 44100);
+
                         /* Copy 128 stereo frames from ring to sink buffer */
                         for (int s = 0; s < LINK_AUDIO_PUB_BLOCK_SAMPLES; s++) {
                             buffer.samples[s] = ps->ring[rp & LINK_AUDIO_PUB_SHM_RING_MASK];
@@ -601,11 +659,6 @@ int main()
                         }
 
                         auto sessionState = link.captureAudioSessionState();
-                        auto hostTime = std::chrono::microseconds(
-                            std::chrono::duration_cast<std::chrono::microseconds>(
-                                std::chrono::steady_clock::now().time_since_epoch()
-                            ).count()
-                        );
                         double beats = sessionState.beatAtTime(hostTime, 4.0);
 
                         buffer.commit(sessionState,

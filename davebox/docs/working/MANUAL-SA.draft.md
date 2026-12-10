@@ -3408,6 +3408,7 @@ To open Project Settings, hold [Shift] and press [Step 2]. Many settings also ha
 | Launch | When a launched clip or scene starts. At 1-bar it starts from its beginning; otherwise in step with the song. See [Launching Clips](#221-launching-clips) | Now, 1/16, 1/8, 1/4, 1/2, 1-bar | Now |
 | Beat Marks | Dim markers on [Steps 1], 5, 9 and 13 | On, Off | On |
 | MIDI In | Channel filter for external input | All, 1–16 | All |
+| Schwung->Link | Send this project's audio to Ableton Live as Link Audio channels (Schwung-1 to 8, Schwung-Master). Needs Link turned on in Move's settings. Off costs no audio processing | On, Off | Off |
 | Projects | The project picker. See [Projects](#51-the-project-picker) | Action | — |
 | Save as Template... | Save this project as a starting point for new ones | Action | — |
 | Templates | Rename, replace or delete templates | Action | — |

@@ -1995,8 +1995,11 @@ const GLOBAL_SETTINGS_SECTIONS = [
              * track routing by the primary module (a track routed to Move needs
              * its audio back through that Move FX bus), so it is a consequence,
              * not a question for the user. The internal flag survives and is
-             * still driven via the master_fx:link_audio_routing param. */
-            { key: "link_audio_publish", label: "Schwung->Link", type: "bool" },
+             * still driven via the master_fx:link_audio_routing param.
+             * "Schwung->Link" moved too: it is a PER-PROJECT setting in the
+             * primary module's own Project Settings, which pushes
+             * master_fx:link_audio_publish on every project load. A row here
+             * would be a second switch that the next load silently undoes. */
             { key: "latency_comp_enabled", label: "Latency Comp", type: "bool" },
             { key: "resample_bridge", label: "Sample Src", type: "enum",
               options: ["Native", "Schwung Mix"], values: [0, 2] },

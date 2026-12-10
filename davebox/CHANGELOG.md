@@ -98,6 +98,10 @@ the section into a versioned heading at release time.
   clips?" as the Move does, and a Move instrument another track already plays is refused.
 
 ### Fixed
+- **Schwung->Link works, and is saved with each project**: it moved from Host Settings to
+  Project Settings, is Off in new projects, and now sends the Schwung channels to Live in every
+  set (it sent nothing when no track was routed to a Move instrument, and Live received the
+  channels without audio). With Schwung->Link off it costs no audio processing.
 - [Undo] after [Capture] + a side button puts back the whole row. It put back only the last
   track captured, and a second [Undo] had nothing to undo.
 - Export to Ableton, Resample clip and the song's takes no longer cost the audio a late frame as

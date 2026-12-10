@@ -564,6 +564,17 @@ export function invalidateLinkAudioRoutingCache() {
     lastLinkAudioRouting = null;
 }
 
+/* Schwung->Link is a PROJECT setting (Josh, 2026-12-05): S.schwungLink is
+ * saved in the UI sidecar and this pushes it to the host, which owns the
+ * publisher. Called on every restore (load, new, damaged sidecar) and on every
+ * change from Project Settings, so the host's flag always belongs to the
+ * project on screen, never to the one before it. Unconditional on purpose: a
+ * write of the same value is cheap, and a cache here could hide the previous
+ * project's value exactly as invalidateLinkAudioRoutingCache() guards against. */
+export function setSchwungLinkPublish(on) {
+    shadow_set_param(0, 'master_fx:link_audio_publish', on ? '1' : '0');
+}
+
 /* Flush chain state to disk. shadow_ui.js defines this global and it already
  * persists slot volumes/channels/mute/solo, so no host change was needed to
  * make slot level survive a reboot. Synchronous file write — call it at the END
