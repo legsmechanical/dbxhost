@@ -84,10 +84,10 @@ int main(void) {
             hx_render(h, 1);
         }
         HX_ASSERT(!strcmp(v, "9 1"), "its room is made");
-        /* another capture meanwhile: the asked one's prep is not taken for it */
+        /* another capture into the row meanwhile: the asked one's prep is not taken for it */
         s8_note(h, 6, 0, 2, 66);
-        hx_set_param(h, "row_capture", "7 7 7 7 7 7 7 0 7");
-        HX_ASSERT(s8_has(inst, 6, 7, 2, 66), "setup: the other capture ran");
+        hx_set_param(h, "row_capture", "2 2 2 2 2 2 2 0 2");   /* the same row, other clips */
+        HX_ASSERT(s8_has(inst, 6, 2, 2, 66), "setup: the other capture ran");
         HX_ASSERT(inst->cp.busy, "...and left the asked capture's prep in place");
         hx_set_param(h, "row_capture", "2 2 2 0 2 2 0 2 2");
         HX_ASSERT(inst->tracks[5].clips[2].length == 1024 && s8_has(inst, 5, 2, 900, 64), "with its room: the grown clip copied whole");
