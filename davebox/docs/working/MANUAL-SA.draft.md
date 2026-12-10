@@ -2700,7 +2700,7 @@ launched its clip in that row.
 
 - To copy a row, hold [Copy] and press its side button, then press the side button of the target row.
 - To cut a row, hold [Shift] and [Copy] and press its side button.
-- To copy the clips that are playing into a row, hold [Capture] and press the row's side button. A track playing a song region gets that region's clip.
+- To copy the clips that are playing into a row, hold [Capture] and press the row's side button. A track playing a song region gets that region's clip. One [Undo] puts the whole row back.
 - To clear a row's notes, hold [Delete] and press its side button.
 - To reset a row's clips, hold [Shift] and [Delete] and press its side button.
 
