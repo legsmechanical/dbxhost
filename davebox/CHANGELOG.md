@@ -98,6 +98,9 @@ the section into a versioned heading at release time.
   clips?" as the Move does, and a Move instrument another track already plays is refused.
 
 ### Fixed
+- **LIVE ARP no longer leaves notes hanging** on a track playing a Schwung instrument: letting go
+  of the pads just after the arp played a note could leave that note sounding (more often the
+  faster the arp), and the same pitch then stayed silent until a panic.
 - **Schwung->Link works, and is saved with each project**: it moved from Host Settings to
   Project Settings, is Off in new projects, and now sends the Schwung channels to Live in every
   set (it sent nothing when no track was routed to a Move instrument, and Live received the

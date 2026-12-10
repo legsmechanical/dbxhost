@@ -5607,15 +5607,43 @@ static int lead_now(const seq8_instance_t *inst) {
     return inst && inst->lead_rendering && !inst->emit_bypass_swing && !inst->lead_draining
         && lead_active(inst);
 }
+/* A note message that is not held (live playing, or sent between renders)
+ * still never goes AHEAD of a held one of its own pitch from the same sender:
+ * it waits behind it, and the due of the last such is returned (0 = none).
+ * LIVE ARP is the case that hung notes: the arp fires inside the render, so
+ * its note-on is held; a pad release between renders ends that note, and its
+ * off went out first -- the off found nothing sounding, then the on sounded
+ * with nothing left to end it, and the output refcount stayed up. */
+static uint32_t lead_own_pitch_due(const seq8_instance_t *inst, int track, int kind,
+                                   int lane, uint8_t st, uint8_t d1) {
+    const uint8_t ty = st & 0xF0;
+    if (ty != 0x80 && ty != 0x90) return 0;
+    uint32_t due = 0;
+    for (uint32_t q = inst->lead_tail; q != inst->lead_head; q++) {
+        const lead_ev_t *e = &inst->lead_q[q & (LEAD_RING - 1)];
+        if (e->kind != kind || e->track != track || e->d1 != d1) continue;
+        if (kind == LEAD_DRUM && e->lane != lane) continue;
+        if ((e->st & 0xF0) != 0x80 && (e->st & 0xF0) != 0x90) continue;
+        if ((e->st & 0x0F) != (st & 0x0F)) continue;
+        due = e->due ? e->due : 1;
+    }
+    return due;
+}
+
 static int lead_hold(uint8_t route, uint8_t slot, uint8_t midi_to,
                      int track, int kind, int lane, uint8_t st, uint8_t d1, uint8_t d2) {
     seq8_instance_t *inst = g_inst;
-    if (!lead_now(inst)) return 0;
+    uint32_t due = 0;
+    if (!lead_now(inst)) {
+        if (!inst || inst->lead_draining || !lead_active(inst)) return 0;
+        due = lead_own_pitch_due(inst, track, kind, lane, st, d1);
+        if (!due) return 0;
+    }
     midi_dest_t dst = midi_dest_resolve(route, slot, midi_to);
     if (!dst.emit || dst.route == ROUTE_MOVE) return 0;
     if (inst->lead_head - inst->lead_tail >= LEAD_RING) { inst->lead_full++; return 0; }
     lead_ev_t *e = &inst->lead_q[inst->lead_head & (LEAD_RING - 1)];
-    e->due   = inst->block_count + LEAD_BLOCKS;
+    e->due   = due ? due : inst->block_count + LEAD_BLOCKS;
     e->kind  = (uint8_t)kind;
     e->track = (uint8_t)track;
     e->lane  = (uint8_t)lane;
