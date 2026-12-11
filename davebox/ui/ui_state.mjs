@@ -270,7 +270,7 @@ export const PERF_FACTORY_PRESETS = [
  * Clear Song. */
 export function songEmptyMirror() {
     return { rev: -1, len: 0, loopSet: false, loopOn: false, loopA: 0, loopB: 0,
-             jobs: 0, jerr: 0, jseq: -1, run: false, pos: 0, off: 0,
+             jobs: 0, jseq: -1, run: false, pos: 0, off: 0,
              msCount: 0, msFull: false, rec: false, msRev: -1, recSeq: -1,
              sr: [], cs: null, csTxt: '', udSeq: -1, udJob: false };
 }

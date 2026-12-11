@@ -33,7 +33,6 @@ export function readJobs(jobs, err, seq) {
     if (m.jseq < 0) { m.jseq = seq; return; }
     if (seq === m.jseq) return;
     m.jseq = seq;
-    m.jerr = err;
     const f = linkInFlight;
     linkInFlight = null;
     if (f && !err) lastAnsweredJob = !!f.job;

@@ -378,11 +378,7 @@ st('⭐⭐ a Color turn behind another edit says so', () => {
     reset();
 });
 
-st('⭐ engine codes 6 and 8 read (8: the region is linked)', () => {
-    refuse.push(6);
-    stepDown(0); stepDown(2); stepUp(2); stepUp(0); tick(8);
-    assert(popup() === 'CAN NOT RESIZE|PATTERN TOO LONG', '6: ' + popup());
-    reset();
+st('⭐ engine code 8 reads (the region is linked)', () => {
     refuse.push(8);
     stepDown(0); stepDown(2); stepUp(2); stepUp(0); tick(8);
     assert(popup() === 'CAN NOT RESIZE|REGION IS LINKED', '8: ' + popup());

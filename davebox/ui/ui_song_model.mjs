@@ -28,7 +28,7 @@ export const ZOOM_UNITS = { 4: '1/4-NOTE', 8: '1/2-BAR', 16: '1-BAR', 32: '2-BAR
 /* A reason of two lines is SONG FULL and which of the song's limits (Josh,
  * 2026-12-03): its memory, a track's 64 regions, 999 bars, 128 regions. */
 export const JOB_REASONS = { 1: ['SONG FULL', 'NO MEMORY'], 2: ['SONG FULL', 'TRACK HAS 64 REGIONS'], 3: 'TOO MANY AT ONCE', 4: 'CLIP IS EMPTY',
-                      5: 'TOO MANY NOTES', 6: 'PATTERN TOO LONG', 7: 'EFFECTS DIFFER', 8: 'REGION IS LINKED',
+                      5: 'TOO MANY NOTES', 8: 'REGION IS LINKED',
                       9: 'REGION CHANGED',
                       11: 'NO ROOM FOR A COPY',
                       /* a Merge's own (dsp/seq8_song.h SONG_JOB_PROGRAM ..) */

@@ -786,7 +786,8 @@ static int song_get_param(const seq8_instance_t *inst, const char *key, char *ou
         int lanes = 0, n;
         for (int li = 0; li < SONG_PA_LANES; li++) if (s->pa[li].used && s->pa[li].count) lanes++;
         n = snprintf(out, (size_t)out_len, "%d|", lanes);
-        for (int li = 0; li < SONG_PA_LANES && n < out_len - 1; li++) {
+        /* (room left for one more entry: a target name, its count and the separators) */
+        for (int li = 0; li < SONG_PA_LANES && n < out_len - (PA_TARGET_LEN + 16); li++) {
             const song_pa_lane_t *l = &s->pa[li];
             if (!l->used || !l->count || l->target >= PA_MAX_TARGETS) continue;
             n += snprintf(out + n, (size_t)(out_len - n), "%s,%d;", inst->pa_targets[l->target], l->count);

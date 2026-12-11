@@ -226,12 +226,3 @@ static void song_job_step(seq8_instance_t *inst) {
     SONG_GEN_VERIFY(s, "a job's block");
 }
 
-/* Every queued job now. 0: one could not finish this block. */
-static int song_job_run_all(seq8_instance_t *inst) {
-    song_t *s = &inst->song;
-    while (s->job_tail != s->job_head) {
-        if (!song_job_run(inst, &s->job[s->job_tail % SONG_JOBS])) return 0;
-        song_job_end(inst);
-    }
-    return 1;
-}
