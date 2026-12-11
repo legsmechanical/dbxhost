@@ -6,7 +6,8 @@
  * writer lock. Checked:
  *   - a lane written to 3,000 points grows as it fills, keeping every point
  *     in order, and plays from its block
- *   - the automation file saves all of them and a load grows the lane to fit
+ *   - the automation file saves all of them and a load grows the lane to fit;
+ *     such a project saves as v38 (2.0.1 would keep 512 points)
  *   - Undo and Redo hold such a lane whole (on Undo blocks the feeder makes)
  *   - a held-step write edits it like any other lane
  *   - copy, cut and row copy of its clip, once their room is asked ahead
@@ -21,7 +22,7 @@ static const pa_entry_t *find(seq8_instance_t *inst, int t, int c, const char *t
     }
     return NULL;
 }
-static char g_buf[1 << 21];
+static char g_buf[1 << 21], g_buf2[1 << 21];
 /* (t,c)'s cc:9 points (0: no lane, or an empty one — nothing plays) */
 static int pts(seq8_instance_t *inst, int t, int c) {
     const pa_entry_t *e = find(inst, t, c, "cc:9");
@@ -209,6 +210,14 @@ int main(void) {
         FILE *fp = fmemopen(g_buf, sizeof g_buf, "w");
         pa_serialize(inst, fp);
         fclose(fp);
+    }
+    {   /* a lane past 512 points: the project saves as v38 (2.0.1 would keep 512) */
+        FILE *fp = fmemopen(g_buf2, sizeof g_buf2 - 1, "w");
+        seq8_serialize_body(inst, fp, 0);
+        const long n = ftell(fp);
+        fclose(fp);
+        g_buf2[n] = '\0';
+        HX_ASSERT(!strncmp(g_buf2, "{\"v\":38,", 8) && ser_v38_missed == 0, "a lane past 512 points did not make the project v38");
     }
     hx_destroy(h);
     h = hx_create(NULL);

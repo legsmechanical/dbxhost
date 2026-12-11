@@ -2447,6 +2447,21 @@ static void pa_json_str(const char *obj, const char *end, const char *key,
 
 
 static void pa_serialize_locked(seq8_instance_t *inst, FILE *fp);
+/* a lane 2.0.1 would cut (past its 512 points) or misread (a give-back of
+ * its own): the file is saved as v38 (seq8_state.c, state_needs_v38) —
+ * bounded as pa_serialize_locked reads it */
+static int pa_needs_v38(const seq8_instance_t *inst) {
+    for (int i = 0; i < PA_MAX_ENTRIES; i++) {
+        const pa_entry_t *e = &inst->pa_entries[i];
+        if (!pa_entry_live(e) || __atomic_load_n(&e->target, __ATOMIC_RELAXED) >= PA_MAX_TARGETS) continue;
+        if (e->rest1) return 1;
+        int n = __atomic_load_n(&e->count, __ATOMIC_RELAXED);
+        const int pcap = (int)__atomic_load_n(&e->pcap, __ATOMIC_ACQUIRE);
+        if (n > pcap) n = pcap;
+        if (n > PA_ENTRY_POINTS) return 1;
+    }
+    return 0;
+}
 static void pa_serialize(seq8_instance_t *inst, FILE *fp) {
     pa_lock(inst);                       /* the latch may be moving points */
     pa_serialize_locked(inst, fp);
@@ -2479,7 +2494,7 @@ static void pa_serialize_locked(seq8_instance_t *inst, FILE *fp) {
         if (e->step_ticks) fprintf(fp, ",\"st\":%d", (int)e->step_ticks);
         if (e->scale_off)  fprintf(fp, ",\"sc\":%d", pa_scale_pct(e));   /* sparse: 100 % writes nothing */
         if (e->scale_ctr1) fprintf(fp, ",\"cc\":%d", (int)e->scale_ctr1 - 1);   /* bipolar centre; absent = unipolar */
-        if (e->rest1) fprintf(fp, ",\"rv\":%d", (int)e->rest1 - 1);   /* its own give-back; absent = its first point */
+        if (e->rest1) { fprintf(fp, ",\"rv\":%d", (int)e->rest1 - 1); SER_V38(); }   /* its own give-back; absent = its first point */
         fprintf(fp, ",\"p\":\"");
         {   /* read once: the SPI thread may move a lane onto its block meanwhile */
             const pa_point_t *pts = __atomic_load_n(&e->points, __ATOMIC_ACQUIRE);
@@ -2489,6 +2504,7 @@ static void pa_serialize_locked(seq8_instance_t *inst, FILE *fp) {
                 const uint32_t have = __atomic_load_n(&((const cb_hdr_t *)((const char *)pts - g_cb_pg))->cap, __ATOMIC_ACQUIRE);
                 if ((uint32_t)lim > have) lim = (int)have;
             }
+            if (lim > PA_ENTRY_POINTS) SER_V38();      /* 2.0.1 keeps a lane's first 512 */
             for (int j = 0; pts && j < lim; j++)
                 fprintf(fp, "%u:%u;", (unsigned)pts[j].tick, (unsigned)pts[j].val);
         }

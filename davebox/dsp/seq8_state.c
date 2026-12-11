@@ -496,10 +496,68 @@ static void drum_lane_set_geom(clip_t *dlc, int len, int ls, int tps) {
  * that decides how far a loop runs or which element it indexes is read once and
  * bounded, so a racing edit can waste the pass but cannot run off an array.
  * It must not take pa_lock: the SPI thread SPINS on that lock. */
+/* A file 2.0.1 (state v37) would read wrong or drop — a song, a grown clip or
+ * lane, a written-in note's extra fields, a copy's own sounds, a pressure
+ * window, a long automation lane or a lane's give-back — is saved as v38,
+ * which 2.0.1 refuses whole instead of cutting it and writing the cut back.
+ * state_needs_v38 decides before the first byte (the version leads the file);
+ * every writer of such a key also marks it (SER_V38), and a save whose marks
+ * the scan did not foresee counts in ser_v38_missed — the tests hold it at 0,
+ * so the scan cannot drift from the writers. Per thread: the save worker and
+ * the SPI thread may each be serializing. */
+static __thread uint8_t ser_v38;
+static unsigned ser_v38_missed;
+#define SER_V38() (ser_v38 = 1)
+static int pa_needs_v38(const seq8_instance_t *inst);   /* seq8_param_auto.c */
+
+/* a melodic note saved with fields past "tick:pitch:vel:gate" (the writer below) */
+static int note_saves_extra(const note_t *n, const clip_t *cl) {
+    return (n->pad[1] & (FL_PAD_KEY | FL_PAD_OWN))
+        || (n->pad[0] && n->pad[0] <= cl->xs_n)
+        || ((n->pad[1] == FL_PAD_OWN || n->pad[1] == FL_PAD_OFF) && n->pad[0]);
+}
+
+/* off_thread: bounded as the writers are (each clip's storage read once) */
+static int state_needs_v38(seq8_instance_t *inst) {
+    int t, c;
+    if (song_has_data(inst)) return 1;
+    for (t = 0; t < NUM_TRACKS; t++) {
+        FOR_CLIPS_IN(c, song_save_mask(&inst->song)) {
+            const clip_t *cl = aud_saved_clip(inst, t, c, 0xFF, &inst->tracks[t].clips[c]);
+            clip_view_t cv;
+            clip_view(cl, &cv);
+            if (cv.cap > SEQ_STEPS || cl->xs_n) return 1;
+            uint16_t nc = clip_saved_note_count(cl);
+            if (nc > cv.ncap) nc = cv.ncap;
+            for (uint16_t ni = 0; ni < nc; ni++)
+                if (cv.notes[ni].active && note_saves_extra(&cv.notes[ni], cl)) return 1;
+            const at_auto_t *a = at_r(&inst->tracks[t], c);
+            if (__atomic_load_n(&a->loop_len, __ATOMIC_RELAXED) && at_auto_has_data(a)) return 1;
+        }
+        if (inst->tracks[t].pad_mode != PAD_MODE_DRUM) continue;
+        FOR_CLIPS_IN(c, song_save_mask(&inst->song)) {
+            const drum_clip_t *sdc = __atomic_load_n(&inst->tracks[t].drum_clips[c], __ATOMIC_ACQUIRE);
+            if (!sdc) continue;
+            for (int l = 0; l < DRUM_LANES; l++) {
+                const clip_t *dlc = aud_saved_clip(inst, t, c, l, &dl_saved(sdc, l)->clip);
+                clip_view_t lv;
+                clip_view(dlc, &lv);
+                if (lv.cap > SEQ_STEPS) return 1;
+                uint16_t nc = clip_saved_note_count(dlc);
+                if (nc > lv.ncap) nc = lv.ncap;
+                for (uint16_t ni = 0; ni < nc; ni++)
+                    if (lv.notes[ni].active && (lv.notes[ni].pad[1] & (FL_PAD_KEY | FL_PAD_OWN))) return 1;
+            }
+        }
+    }
+    return pa_needs_v38(inst);
+}
+
 static void seq8_serialize_body(seq8_instance_t *inst, FILE *fp, int off_thread) {
     int t, c;
-    fprintf(fp, "{\"v\":%d,\"playing\":%d",
-            song_has_data(inst) ? SEQ8_STATE_V_SONG : SEQ8_STATE_V, inst->playing);
+    const int v38 = state_needs_v38(inst);
+    ser_v38 = 0;
+    fprintf(fp, "{\"v\":%d,\"playing\":%d", v38 ? SEQ8_STATE_V_SONG : SEQ8_STATE_V, inst->playing);
     for (t = 0; t < NUM_TRACKS; t++)
         fprintf(fp, ",\"t%d_ac\":%d", t, inst->tracks[t].active_clip);
     for (t = 0; t < NUM_TRACKS; t++)
@@ -581,7 +639,7 @@ static void seq8_serialize_body(seq8_instance_t *inst, FILE *fp, int off_thread)
             clip_view_t cv;
             clip_view(cl, &cv);
             const uint16_t cl_cap = cv.cap;
-            if (cl_cap > SEQ_STEPS) fprintf(fp, ",\"t%dc%d_cap\":%d", t, c, (int)cl_cap);
+            if (cl_cap > SEQ_STEPS) { fprintf(fp, ",\"t%dc%d_cap\":%d", t, c, (int)cl_cap); SER_V38(); }
             fprintf(fp, ",\"t%dc%d_len\":%d", t, c, (int)cl->length);
             if (cl->loop_start != 0)
                 fprintf(fp, ",\"t%dc%d_ls\":%d", t, c, (int)cl->loop_start);
@@ -710,13 +768,13 @@ static void seq8_serialize_body(seq8_instance_t *inst, FILE *fp, int off_thread)
                             (int)n->vel, (int)n->gate);
                     /* a written-in copy's note: how it is struck (FL_PAD_*,
                      * seq8_flatten.c) — a fifth field an older build skips */
-                    if (n->pad[1] & (FL_PAD_KEY | FL_PAD_OWN)) fprintf(fp, ":%d", (int)n->pad[1]);
-                    else if (n->pad[0] && n->pad[0] <= cl->xs_n) fprintf(fp, ":0");
+                    if (n->pad[1] & (FL_PAD_KEY | FL_PAD_OWN)) { fprintf(fp, ":%d", (int)n->pad[1]); SER_V38(); }
+                    else if (n->pad[0] && n->pad[0] <= cl->xs_n) { fprintf(fp, ":0"); SER_V38(); }
                     /* ...and a Slicer note's own sound (clip_t.xs): a sixth */
                     if (n->pad[0] && n->pad[0] <= cl->xs_n) fprintf(fp, ":%d", (int)n->pad[0]);
                     /* ...and a written-in copy's note of no strike, its off's
                      * place among the notes on its tick (own_due): a seventh */
-                    else if ((n->pad[1] == FL_PAD_OWN || n->pad[1] == FL_PAD_OFF) && n->pad[0]) fprintf(fp, ":0:%d", (int)n->pad[0]);
+                    else if ((n->pad[1] == FL_PAD_OWN || n->pad[1] == FL_PAD_OFF) && n->pad[0]) { fprintf(fp, ":0:%d", (int)n->pad[0]); SER_V38(); }
                     fputc(';', fp);
                 }
                 if (wrote) fputc('"', fp);
@@ -726,6 +784,7 @@ static void seq8_serialize_body(seq8_instance_t *inst, FILE *fp, int off_thread)
                 const uint8_t xn = cl->xs_n <= CLIP_XS ? cl->xs_n : CLIP_XS;
                 if (xn) {
                     fprintf(fp, ",\"t%dc%d_xs\":\"", t, c);
+                    SER_V38();
                     for (uint8_t q = 0; q < xn; q++)
                         fprintf(fp, "%d,%d,%d,%d,%d;", (int)cl->xs[q][0], (int)(int8_t)cl->xs[q][1], (int)cl->xs[q][2], (int)cl->xs[q][3], (int)cl->xs[q][4]);
                     fputc('"', fp);
@@ -800,7 +859,7 @@ static void seq8_serialize_body(seq8_instance_t *inst, FILE *fp, int off_thread)
                 for (ni = 0; ni < dl_nc; ni++)
                     if (lv.notes[ni].active) { has_active = 1; break; }
                 /* its size before the rest, so a load grows it first */
-                if (lv.cap > SEQ_STEPS) fprintf(fp, ",\"t%dc%dl%d_cap\":%d", t, c, l, (int)lv.cap);
+                if (lv.cap > SEQ_STEPS) { fprintf(fp, ",\"t%dc%dl%d_cap\":%d", t, c, l, (int)lv.cap); SER_V38(); }
                 const int geom_differs = dlc->length != bl || dlc->loop_start != bs
                                       || dlc->ticks_per_step != bt;
                 if (!has_active) {
@@ -835,7 +894,7 @@ static void seq8_serialize_body(seq8_instance_t *inst, FILE *fp, int off_thread)
                     fprintf(fp, "%u:%d:%d:%d",
                             (unsigned)n->tick, (int)n->pitch,
                             (int)n->vel, (int)n->gate);
-                    if (n->pad[1] & (FL_PAD_KEY | FL_PAD_OWN)) fprintf(fp, ":%d", (int)n->pad[1]);   /* (as a melodic note's) */
+                    if (n->pad[1] & (FL_PAD_KEY | FL_PAD_OWN)) { fprintf(fp, ":%d", (int)n->pad[1]); SER_V38(); }   /* (as a melodic note's) */
                     fputc(';', fp);
                 }
                 if (wrote) fputc('"', fp);
@@ -963,7 +1022,7 @@ static void seq8_serialize_body(seq8_instance_t *inst, FILE *fp, int off_thread)
                   fputc('"', fp);
               }
               const uint32_t _atw = __atomic_load_n(&_ata->loop_len, __ATOMIC_RELAXED);
-              if (_atw && at_auto_has_data(_ata)) fprintf(fp, ",\"t%dc%datw\":%u", _ta, _ca2, (unsigned)_atw);
+              if (_atw && at_auto_has_data(_ata)) { fprintf(fp, ",\"t%dc%datw\":%u", _ta, _ca2, (unsigned)_atw); SER_V38(); }
           }
     }
     /* Global settings */
@@ -1014,6 +1073,7 @@ static void seq8_serialize_body(seq8_instance_t *inst, FILE *fp, int off_thread)
     /* The song: the same rule, every key absent without one. */
     song_serialize(inst, fp);
     fprintf(fp, "}");
+    if (ser_v38 && !v38) __atomic_add_fetch(&ser_v38_missed, 1u, __ATOMIC_RELAXED);   /* (a racing edit can too: tests hold it at 0) */
 }
 
 static void seq8_do_serialize(seq8_instance_t *inst, FILE *fp) {

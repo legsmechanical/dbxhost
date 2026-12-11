@@ -98,6 +98,11 @@ the section into a versioned heading at release time.
   clips?" as the Move does, and a Move instrument another track already plays is refused.
 
 ### Fixed
+- **A project the last release cannot read safely no longer opens in it**: a clip grown past 256
+  steps (by Bake, Drum → Melodic, Print or a paste), a long automation lane, and a few other new
+  kinds of content were saved in a form 2.0.1 still opened, where it cut them short and its next
+  save kept the cut. Such a project is now saved so that 2.0.1 refuses it instead; ordinary
+  projects still open there.
 - **Undo of a scene bake no longer starts a clip**: clearing a playing clip and then baking its
   scene made [Undo] of the bake start that clip again, though the bake never stopped it.
 - **Song Mode's region clip editor stays on its region**: a Split or Make unique that finished only
