@@ -17,12 +17,15 @@ the section into a versioned heading at release time.
 - **Global macros**: Session View's bank map has a MACROS pad. Its eight knobs can drive
   parameters on any track, on the Master FX and on the Send FX (and a Send's Return), live and
   unrecorded; the screen names the track or bus of the parameter you touch.
-- **Song Mode**: [Shift] + [Note/Session] opens a song arranged on a timeline. One screen shows
-  the whole song, every track; the steps are the timeline, zoomed from a quarter note to 8 bars a
-  step, and the pads keep playing the selected track. Hold a step and tap Session clips (or a
+- **Song Mode**: [Shift] + [Note/Session] opens a song arranged on a timeline. The steps are the
+  timeline, zoomed from a quarter note to 8 bars a step, and the screen draws the page they show,
+  paging and zooming with them: each region's name, a row per track, the selected track marked
+  (and named in the header) and the song loop as a line under the steps. The pads keep playing
+  the selected track. Hold a step and tap Session clips (or a
   scene's side button) to make a region there; a region links its clips, so editing a clip in
-  Session changes the song too: clearing, pasting over or cutting such a clip to another track asks
-  first (IN SONG: 2 REGIONS, press again), and a cut on the same track takes the song's links with it (a link to an empty clip is drawn as an outline, and a held region
+  Session changes the song too: clearing such a clip (an Audio clip after REMOVE SAMPLE), pasting
+  or capturing over it, or cutting it to another track asks first (IN SONG: 2 REGIONS, press
+  again), and a cut on the same track takes the song's links with it (a link to an empty clip is drawn as an outline, and a held region
   with one says EMPTY in the header). Hold an empty step and tap a later one for an empty unique region
   to fill; Edit region clips there gives the track an empty clip as long as the region. While you
   hold a region's step the pads show what is in it: tap a linked region's blinking clip, or a unique
@@ -42,7 +45,9 @@ the section into a versioned heading at release time.
   a take never runs past the region, and merging regions first lets you record across them. Make
   unique gives every track in a region its own copy, written out as it plays (you hear no
   change); it works with the transport stopped, and while it runs the screen says MAKING UNIQUE
-  and every control waits. Split here keeps a linked region's two parts linked. [Delete] + a step
+  and every control waits. Split here keeps a linked region's two parts linked, the second carrying on in its clips where
+  the first left off. A unique region made longer repeats what it held, and each part a split, an
+  insert or a paste leaves of one repeats only its own stretch, on Audio tracks too. [Delete] + a step
   deletes a region, and asks whether to close the gap it leaves. [Copy] + a region's step, then a
   step, pastes it there ([Shift] cuts), asking whether to overwrite or extend when it would land on
   another region. Merge previous and Merge next in a region's menu join it with the region before
@@ -55,8 +60,10 @@ the section into a versioned heading at release time.
   real time where it can be, otherwise in real time with RENDERING AUDIO and how far it is on
   the screen ([Back] cancels, and the region keeps its regions' audio as separate parts). What
   comes before and after it sounds as it did; inside, the regions play straight on as one clip. Merge works with the
-  transport stopped; while it runs (about two seconds at most) the screen says MERGING and every
-  control waits. Flatten Song, in the Song menu, merges the whole song into one region. A
+  transport stopped; while it runs (usually a second or two; a long stretch, such as a whole song,
+  can take longer) the screen says MERGING and every control waits. The Song menu ([Shift] + a jog
+  click) holds Follow, Flatten Song..., which merges the whole song into one region, and Clear
+  Song..., which removes every region; both ask first. A
   song holds up to 62 unique regions. SONG FULL says which limit was reached
   (NO MEMORY, 999 BARS, 128 REGIONS, TRACK HAS 64 REGIONS). Changing a track's type changes its
   copies in unique regions as it changes its clips, clips longer than 16 bars
@@ -81,14 +88,11 @@ the section into a versioned heading at release time.
   one step.
 - **Menu rows say what a click does.** A row that asks first (a Yes or No, a name, a length, a
   pick) ends in ..., a row that opens another list or screen shows >, and a row with neither acts at
-  once. So Quit..., Clear Song... and Swap Module... now end in dots; Projects, Templates, Host
+  once. So Quit... and Swap Module... now end in dots; Projects, Templates, Host
   Settings and Move Settings lose theirs and show >; Export to MIDI no longer shows ... although it
   never asked.
 - **Deleting a preset from a module's My Presets page, and clearing an instrument list, now ask
   first.** Both used to act on a single click.
-- **Song screen shows the page, not the whole song**: the OLED draws the 16 steps the pads show,
-  at the zoom, so a long song stays readable; it pages and zooms with the steps. It shows the
-  selected track (in the header and a mark on its row) and the song loop (a line under the steps).
 - A session uses about 250 MB less memory.
 - **Saving no longer disturbs the audio**: a project is now prepared for saving in the background,
   so a big project no longer causes a late audio frame each time it saves.
@@ -111,30 +115,6 @@ the section into a versioned heading at release time.
   projects still open there.
 - **Undo of a scene bake no longer starts a clip**: clearing a playing clip and then baking its
   scene made [Undo] of the bake start that clip again, though the bake never stopped it.
-- **Song Mode's region clip editor stays on its region**: a Split or Make unique that finished only
-  after the editor was opened left it editing the old clip (after a Split, Session clip A). It now
-  moves onto the region's new copy, its loop follows the region, and a region that is gone takes
-  you back to the song screen.
-- **Song Mode: Make unique of a split region's second half plays what the link played**: a step
-  with an Iter setting played on the wrong passes in the unique copy.
-- **Song Mode: Make unique on a long region is refused at once when there is no room for it**
-  (SONG FULL), instead of building for a while and then failing. Long drum regions and long
-  automation no longer fail with room to spare.
-- **Song Mode: clearing a stretch that reaches into a unique region keeps the region before it**:
-  the part of that region before the cleared steps stays, where the whole region could vanish.
-- **Combine cuts a ratchet where its region ended**: a ratchet on a note just before the end of a
-  region inside the combined span (before a gap or another region) rang on in the copy; it is cut
-  there, as it was live. (Where a cut hit would land on a step another note needs with other
-  settings, the copy keeps the ratchet whole, as before.)
-- **Make unique and Combine add no ratchet hit at a region entered partway into its clip**: a
-  ratchet note that note quantize moves to just before the region's start never plays there, but
-  the copy played its later hit.
-- **Combine over a split region keeps its Iter**: a split's second half carries its clip on from
-  the first, but the combined copy counted its Iter steps from the split, so they played on the
-  wrong passes.
-- **Combine keeps each region's own NOTE FX setting**: where the combined regions differed in a
-  NOTE FX setting and the track also had automation with a Scale, the copy could play a region's
-  setting through that Scale (a velocity +8 played as +11).
 - **LIVE ARP no longer leaves notes hanging** on a track playing a Schwung instrument: letting go
   of the pads just after the arp played a note could leave that note sounding (more often the
   faster the arp), and the same pitch then stayed silent until a panic.
@@ -147,7 +127,7 @@ the section into a versioned heading at release time.
   channels without audio). With Schwung->Link off it costs no audio processing.
 - [Undo] after [Capture] + a side button puts back the whole row. It put back only the last
   track captured, and a second [Undo] had nothing to undo.
-- Export to Ableton, Resample clip and the song's takes no longer cost the audio a late frame as
+- Export to Ableton and Resample clip no longer cost the audio a late frame as
   each take starts: the project is copied for the take in the background.
 - [Back] during a live print (Bake with [Shift]) says BAKE CANCELLED again. It said MAX LENGTH
   REACHED, and the screen stalled re-reading every clip, at a print's end as well.
@@ -159,7 +139,7 @@ the section into a versioned heading at release time.
   a loop that starts past them. It now shows every step the clip plays, a drum lane's too.
 - **A ratcheted step with several notes strikes them in the same order on every repeat**: the
   third repeat struck them in reverse, so the echoes after it took the other note's velocity, and
-  a baked or merged copy of the lane played its echoes louder or softer than you heard.
+  a baked copy of the lane played its echoes louder or softer than you heard.
 - **A drum hit through a Post MIDI FX module keeps the length it struck with**: turning a lane's
   Gate, or changing the tempo, while a hit sounded moved where it ended in the module. It now ends
   where its Gate put it when it struck, as a hit without the module does.
@@ -191,11 +171,6 @@ the section into a versioned heading at release time.
 - **The MIDI browser previews into a clip longer than 16 bars**: the file plays in place of the
   clip (or its drum lanes), and the clip comes back whole when the preview ends. Nothing played
   before.
-- **[Delete] on an Audio clip the song plays asks IN SONG**, after the REMOVE SAMPLE question,
-  as every other clip's [Delete] does; click Yes again to clear it.
-- **[Capture] + a side button copies what a song region plays**: a track playing a region's own
-  clip used to put Session clip 16 in the row (or nothing on row 16); the row now gets the region's
-  clip. Over a clip the song plays it asks first (IN SONG, press again), as a paste does.
 - **[Undo] of an edit to a clip with densely recorded automation** is no longer refused because
   another track's automation was written, or a lane elsewhere grew, since the edit. When the
   song's memory could not hold that clip's automation in the Undo step, [Undo] brings the notes
@@ -207,44 +182,20 @@ the section into a versioned heading at release time.
   export stops and the screen says CLIP CHANGING.
 - **A clip waiting to launch when Launch is turned to Now** starts at the next step like any
   other launch: at the song position, cutting the old clip's notes and sending its program change.
-- **A flattened or baked drum lane's echoes sound as they did live**: they no longer cut the hit
-  still ringing on the lane, an echo ends no earlier than the hit that made it, and echoes still
-  due at the copy's end ring on into what follows. A baked melodic copy's last arpeggio notes past
-  its end play on into a gap as they did, instead of being cut or taken up again by the arpeggiator.
-- **Merge keeps a clip's Retrig** where that clip has no echoes of its own: its first note still
-  clears the echoes ringing from the clip before, as it did.
 - **Stuck notes with SEQ ARP**: a quantized or swung note still sounding when a clip with SEQ ARP
-  took over (a song region launching it, or a clip switch) could lose its note-off and hang on the
+  took over (a clip switch, say) could lose its note-off and hang on the
   instrument until Stop; it now ends on time.
-- **Merge and Make unique on a Slicer track**: a ratchet's later hits, a chop laid early for the
-  next step and a written-in REMIX's flips, pitches and ROLL levels keep the sound they had, even
-  where they land on a step of the copy that holds another one.
-- **Flatten with MIDI DELAY or SEQ ARP**: the regions' echoes and arpeggios are now written in as
-  they played — the player itself plays the span to write them, so where an echo falls against a
-  note, what Retrig drops and where an arpeggio steps all come out as before.
 - Drums: two lanes playing the same note no longer leave one of them hanging. A hit on one used
   to end the other's note-off bookkeeping, so that note never got its note-off (a stuck note on
   a synth, and a stray note-off at the next play).
-- Drums: a hit ringing on into the next song section keeps its own lane's Gate (it took the next
+- Drums: a hit ringing on into the next clip keeps its own lane's Gate (it took the next
   clip's).
-- Audio in the song, Loop (Pitch) and Free: a region that starts its clip again (the same clip
-  after a region that stopped partway through it) now plays its sample from the top, and the
-  sample before a region plays right up to the region's first tick instead of fading a moment
-  early, so a region made unique or merged sounds exactly as it did.
-- Make unique on a Slicer region with REMIX on writes the remix into the copy's notes (REMIX off
-  in the copy), as Merge does, so it sounds as it did; the copy used to remix its longer,
-  written-out clip differently.
-- **Audio in unique song regions repeats only its own part**: a unique region on an Audio track
-  made longer, and each part of a split, an insert or an overwrite, now repeats only its own stretch
-  of the recording, as on every other track type, in every Sync mode. It used to run on into the
-  rest of the clip.
 - **Changing a track's type**: a track with many notes changes a little at a time, silent until
   it is done, so the audio no longer stutters; pressing [Play] while a change waits to start
   stops it (CAN NOT CONVERT / STOP PLAYBACK) instead of converting while playing; memory set
-  aside for a change that does not happen is given back; [Undo] is no longer offered after a
+  aside for a change that does not happen is given back; and [Undo] is no longer offered after a
   change to or from Audio that could not be undone (a clip longer than 16 bars, or unique song
-  regions); and a drum track converted after Make unique of another track's region no longer
-  crashes.
+  regions).
 - **SEQ ARP keeps a pitch two notes share**: when two notes gave the arp the same pitch (a
   harmony landing on another note, say), the first to end took the pitch away from the other, live
   and baked. The pitch now stays until the last note holding it ends.

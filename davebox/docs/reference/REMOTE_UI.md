@@ -252,6 +252,15 @@ bands without breaking alignment).
 | Zoom | `wireZoomStrip`, H/V buttons | — (view state) | — |
 | Collapsible bands | `saveBands`, `bandsApply` | — | localStorage (`dbx_velOpen`/`dbx_autoOpen`) |
 
+### Song Mode: not in the remote UI
+
+The remote UI does not show the song. No `rui_*` snapshot key carries it (the `"state"` snapshot
+holds no `song_*` field), and no `web_ui*.js` file reads or writes a `song_*` key, so the browser
+cannot see, play or edit the song's regions. The HUD has no layout for the song screen either: the
+song overview's own record (`SongOverview`) is not one `ui/hud/contrib/layer.mjs` maps, so only
+the parts drawn with the shared kit widgets (its header, a held step's menu, prompts and lists)
+reach it. The song's DSP keys are in `DAVEBOX_API.md` → *Song Mode*.
+
 ---
 
 ## 8. Invariants & gotchas (hard-won)

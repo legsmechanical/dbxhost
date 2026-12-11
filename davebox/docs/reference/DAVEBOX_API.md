@@ -238,6 +238,104 @@ All operate on active clip's lane L of track N.
 
 **Drum nudge reassign**: fire `_reassign` when `|stepEditNudge| > tps/2` (strictly; `>= tpsMid+1` for negative to avoid offset=+tps/2 which `note_step()` maps wrong).
 
+## Song Mode (`song_*`)
+
+The song lives in `dsp/seq8_song*.c` (`song_t`, `dsp/seq8_song.h`). Positions and lengths are
+**master steps**, 16 to a bar, from the song's start; the song ends at 999 bars
+(`SONG_MAX_STEPS`). A song is two tables: the song-wide **regions** (`sr[]`: id 1..255, start,
+len, flags, color; at most `SONG_SR_MAX` = 128) and, per track, the **entries** that play there
+(`rg[t][]`: a **link** to a Session slot, or a **copy** on a hidden clip row of the track's own).
+Region flags: 1 unique (its entries are copies), 2 baked (play effects written in), 4 kept empty
+(made by `song_new`, stays with no track in it).
+
+### Write keys
+
+Every key is a row of `song_verbs[]` in `dsp/seq8_song_verbs.c`; an unknown `song_` key is a
+no-op. An **edit** (marked *undo* below) is one Undo step and is **answered**: the answer is a
+`SONG_JOB_*` code (`dsp/seq8_song.h`) read back through `song_digest` (`jerr`, with `jseq` moving
+on each answer). Make unique and Merge build copies on the audio thread and answer when they are
+in; both, and an Undo or Redo of a step either made, are refused (`SONG_JOB_PLAYING`) while the
+transport runs. While a Record-to-song is on (`song_sq`), edits, Undo and Redo answer
+`SONG_JOB_BUSY`.
+
+| Key | Value | What it does |
+|-----|-------|--------------|
+| `song_link` | `"pos t slot [1]"` | *undo* — Track t's Session slot linked at step pos: into the region there, else a new region as long as the clip (up to the next region). A trailing `1` lets an empty slot into an existing region. Successive links of one held step are one Undo step. |
+| `song_link_row` | `"pos row"` | *undo* — `song_link` for every track with content in that Session row. |
+| `song_link_done` | — | The held step was let go: the region it was making stops growing. |
+| `song_out` | `"pos t"` | *undo* — Track t out of the region over pos; a copy's row is freed; a region left with no track goes (a kept one stays). |
+| `song_new` | `"start len"` | *undo* — An empty unique region (flag 4), never past the next region or the song's end. |
+| `song_blank` | `"start t"` | *undo* — Track t gets an empty clip of its own in the unique region over start, as long as the region (not an Audio or Slicer track). |
+| `song_len` | `"start len"` | *undo* — The region covering start lasts len steps (at least one), stopping at the next region and the song's end. |
+| `song_split` | `"pos"` | *undo* — The region over pos split there, on the beat; a linked region's second part stays linked. |
+| `song_ins` / `song_rm` | `"-1 at n"` | *undo* — Insert / remove n steps at at, on every track (the first field must be `-1`). |
+| `song_clr` | `"-1 a b"` | *undo* — Clear steps [a, b) on every track; a region across the range is cut, as a paste cuts. |
+| `song_paste` | `"src at mode cut"` | *undo* — The region starting at src pasted at at; mode 0 Overwrite, 1 Extend (ripple); cut 1 moves it. |
+| `song_unique` | `"pos"` | *undo* — Make unique: the linked region over pos, every track a copy of its own. Answered when the copies are in. |
+| `song_combine` | `"a b"` | *undo* — Merge: the regions over a and b and everything between, one unique region (Flatten Song is this over the whole song). Answered when it is in. |
+| `song_color` | `"pos color"` | *undo* — The region's step color, a pad palette index (0: its kind's default). |
+| `song_undo` / `song_redo` | — | Undo / redo the last song edit. |
+| `song_undo_drop` | — | The Undo button went to something else: the song's step goes. |
+| `song_clear` | — | Clear Song: every region, the loop, the mute record and the song lanes. Leaves no Undo step. |
+| `song_play` | `"from"` | Start the song at step from, at once. |
+| `song_jump` | `"to"` | While the song plays: jump to step to at the Launch setting (at once at Now; otherwise as `song_play`). |
+| `song_back` | — | Every track back on the song at the next step, while it plays with tracks off it. |
+| `song_loop` | `"a b"` | The song loop [a, b) (b exclusive, at most the song's end); its on/off state is kept. |
+| `song_loop_on` | `"0"` / `"1"` | Song loop off / on (on only when one is set). |
+| `song_loop_clear` | — | No song loop. |
+| `song_edit` | `"t id"` | The region clip editor is open on track t in region id (with nothing playing, the track moves onto that clip); `"t 0"` closes it. |
+| `song_aud` | `"a b"` | The region clip editor's loop [a, b), in place of the song loop; anything else (or `-1`) ends it. |
+| `song_rec` | `"0"` / `"1"` | Song record: a mute or solo set while the song plays is written into the song. |
+| `song_ms_clear` | — | Clear the recorded mutes and solos. |
+| `song_sq` | `"0"` / `"1"` | Record clips to the song, Layer / Overwrite: from the next step while the song plays, the next bar while clips play, else after a bar's count-in. Its outcome comes through `song_sq`. |
+| `song_sq_end` | — | End it (or call it off before it starts). |
+| `song_sq_apply` | — | Write the ended recording in (sent by the UI once nothing is building). One Undo step. |
+| `song_pa_rec` | `"<target> <val>"` | A song-lane point where the song is now (while it plays). Targets are the `tN_pa_*` target strings for parameters no track owns (master and send FX, a global macro's bus legs); values 0..16383. |
+| `song_pa_set` | `"<target> <tick> <val>"` | A song-lane point at tick, in half steps (`SONG_PA_TICK` = 12 master ticks). |
+| `song_pa_rest` | `"<target> <val> [1]"` | Where the target rests when the song is not playing; without the `1` only a first value is kept. |
+| `song_pa_del` | `"<target>"` | Delete that song lane. |
+| `song_pa_clear` | — | Delete every song lane. |
+| `song_take` | `"t a b \|path"` | Render track t's audio over [a, b) offline to path (a Merge on an Audio track). |
+| `song_au_bake` | `"t id span \|path"` | Track t's merged audio in region id becomes one Loop clip from path, span steps long. Stopped only. |
+
+### Readback
+
+| Key | Format |
+|-----|--------|
+| `song_digest` | `"rev length loopset loopon a b jobs jerr jseq udseq udowner\|"` — rev moves on every change; jobs = copies queued; jerr/jseq the last edit's answer and its counter. Cheap: walks no clip. |
+| `song_sr` | `"n\|id:start:len:flags:tracks:s0.s1.s2.s3.s4.s5.s6.s7:color;…"` — the regions; tracks a bit per track in it, sT its linked Session slot (-1: none, or a copy), color 0 = its kind's default. |
+| `song_rg_<t>` | `"n\|start:len:off:loop:row;…"` — track t's entries; off where it starts in its clip; loop always 1; row its hidden row (a link's is none). |
+| `song_rgx_<t>` | `"n\|slot:id;…"`, entry for entry beside `song_rg_<t>`: the Session slot a link plays (-1: a copy), its region id (0: none). |
+| `song_pos` | `"run pos off"` — `"0 0 0"` while the song is not running; else 1, the song step, and the mask of tracks off the song. |
+| `song_sq` | `"st mode a seq err"` — Record to song: st 0 idle, 1 count-in, 2 waiting for the bar, 3 armed, 4 recording, 5 ended and waiting to be written in; mode 0 Layer, 1 Overwrite; seq moves on each outcome, err its `SONG_JOB_*`. |
+| `song_comps` | `"bake_seq bake_ok\|t:id:start:len:off:span;…"` — Audio tracks' merged regions still made of several samples, and the last `song_au_bake`'s outcome. |
+| `song_pa` | `"n\|target,count;…"` — the song lanes with points. |
+| `song_ms` | `"events full record rev rseq rerr"` — the mute record: its events, whether it is full, `song_rec`, its revision, and a take's or Capture's refusal (`rerr`, counter `rseq`). |
+| `song_cs` | `"n n …"` — every Session slot's content length in master steps, track by track (what a new region made from it lasts). |
+| `song_src_<t>_<c>` | `"slot"` — the Session slot track t came from when the song put it on hidden row c (where it goes back when the song lets go); 0 for none. |
+
+### Saved keys
+
+Written only when the song holds something, so a project without a song saves as it did before.
+`seq8_song_io.c` writes, and reads only `sgv` = 4 (the first shipped format; a file with another
+song version is refused):
+
+| Key | Format |
+|-----|--------|
+| `sgv` | `4` |
+| `sgr` | `"t:start:len:off:row:lnk:id[:cin:cq:ca:cb:cout:ce:c0:cat];…"` — every track's entries; lnk = Session slot + 1 for a link, 0 for a copy; the eight trailing fields are a merged copy's edges, when it has any. |
+| `sgw` | `"id:start:len:flags[:color];…"` — the regions (color only when chosen). |
+| `sgp` | `"m0.m1.….m7"` — per track, a bit mask of the hidden rows a merged Audio region uses as parts. |
+| `sgl` | `"on:a:b"` — the song loop. |
+| `sgm` | `"mute.solo\|step:bits;…"` — the mute record: the state it started from, then events, bits = `t<<2 \| kind<<1 \| value` (kind 0 mute, 1 solo). |
+| `sga` | `"<target>\|tick:val;…~<target>\|…"` — the song lanes (`seq8_song_lanes.c`). |
+
+**State version**: a project is saved as **v38** (`SEQ8_STATE_V_SONG`) when it holds anything the
+2.0.1 release (which reads v36 and v37) would cut short or drop — any song data, a clip or drum
+lane past 256 steps, a written-in note's extra fields, a copy's own sounds, a long automation lane
+and a few more — and as **v37** (`SEQ8_STATE_V`) otherwise, so ordinary projects still open in
+2.0.1. `state_needs_v38` in `dsp/seq8_state.c` decides before the first byte is written.
+
 ## DSP Structs
 
 ```c
