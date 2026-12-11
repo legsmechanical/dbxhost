@@ -143,6 +143,21 @@ int main(void) {
         HX_ASSERT(ps_has(b, 50) && ps_count(b) == 1, "loaded: clip 1 plays it");
         hx_destroy(h2);
     }
+    /* the track key wins over the per-clip keys beside it (they are only
+     * for the previous release): the active clip's _mn says 41 here */
+    {
+        static char b2[SONG_BLOB_MAX];
+        memcpy(b2, blob, sizeof b2);
+        HX_ASSERT(blob_drop(b2, "t2c1l3_mn"), "setup: clip 1's _mn taken out");
+        blob_add(b2, ",\"t2c1l3_mn\":41");
+        hx_t *h2 = hx_create(NULL);
+        seq8_instance_t *i2 = (seq8_instance_t *)h2->inst;
+        song_load_blob(i2, b2);
+        HX_ASSERT(i2->tracks[2].active_clip == 1, "setup: clip 1 is the active clip");
+        HX_ASSERT(clip_lane_note(h2, 2, 0, 3) == 50 && clip_lane_note(h2, 2, 1, 3) == 50,
+                  "the track key (50) wins over the active clip's _mn (41)");
+        hx_destroy(h2);
+    }
 
     /* an older file: no track key; clip 0 says 41, clip 1 (ACTIVE) says 50
      * for lane 3; lane 7 is empty in clip 1 with its note in `_g` (60), and
