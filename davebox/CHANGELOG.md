@@ -100,6 +100,10 @@ the section into a versioned heading at release time.
 ### Fixed
 - **Undo of a scene bake no longer starts a clip**: clearing a playing clip and then baking its
   scene made [Undo] of the bake start that clip again, though the bake never stopped it.
+- **Song Mode's region clip editor stays on its region**: a Split or Make unique that finished only
+  after the editor was opened left it editing the old clip (after a Split, Session clip A). It now
+  moves onto the region's new copy, its loop follows the region, and a region that is gone takes
+  you back to the song screen.
 - **LIVE ARP no longer leaves notes hanging** on a track playing a Schwung instrument: letting go
   of the pads just after the arp played a note could leave that note sounding (more often the
   faster the arp), and the same pitch then stayed silent until a panic.

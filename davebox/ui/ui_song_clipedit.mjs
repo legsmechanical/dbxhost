@@ -104,7 +104,8 @@ function clipEdEnter(w, name, t) {
     if (songSqWaits('CAN NOT EDIT')) return;
     songResetHolds();
     S.songClipEd = { id: w.id, start: w.start, len: w.len, t, name, sync: EDIT_SYNC_POLLS, was: S.playing, page: false,
-                     ok: [t] };          /* tracks whose linked clip was agreed to (the prompt) */
+                     ok: [t],            /* tracks whose linked clip was agreed to (the prompt) */
+                     rev: -1 };          /* the regions' revision it follows from (ui_song_poll clipEdRev) */
     S.songView = false;
     S.sessionView = false;
     host_module_set_param('song_aud', w.start + ' ' + (w.start + w.len));
@@ -236,6 +237,33 @@ export function clipEdPoll() {
     if (S.trackPadMode[t] === 1) { S.pendingDrumResync = 2; S.pendingDrumResyncTrack = t; S.trackCurrentPage[t] = 0; }
     else e.page = true;                  /* the page its loop starts on, once that is read */
     forceRedraw();
+}
+
+/* The regions changed while the editor is open (songPollJobs): an edit that
+ * landed late (one the song screen gave up waiting for) rewrote its region.
+ * The editor names its region by id, so it follows it: the region's span
+ * (a Split shortens it) becomes the editor's loop, and the clip the engine
+ * moved the track onto (a Make unique's or a Split's new copy) is read back.
+ * Its region gone, the engine has closed the editor; so does the screen,
+ * back to the song. */
+export function clipEdFollow() {
+    const e = S.songClipEd;
+    if (!e) return;
+    const i = S.song.sr.findIndex((x) => x.id === e.id);
+    if (i < 0) {
+        songClipEdExit(true);
+        showActionPopup('EDIT ' + e.name, 'REGION CHANGED');
+        return;
+    }
+    const w = S.song.sr[i];
+    e.name = regionLabel(w, i);
+    if (w.start !== e.start || w.len !== e.len) {
+        e.start = w.start; e.len = w.len;
+        host_module_set_param('song_aud', w.start + ' ' + (w.start + w.len));
+    }
+    e.sync = EDIT_SYNC_POLLS;
+    S.screenDirty = true;
+    repaint();
 }
 
 /* The editor onto track t's clip in its region; a take armed on t is armed

@@ -11,7 +11,7 @@ import { forceRedraw, invalidateLEDCache } from './ui_leds.mjs';
 import { refreshPerClipBankParams, syncClipsTargeted } from './ui_dsp_bridge.mjs';
 import { disarmRecord } from './ui_record.mjs';
 import { followActive } from './ui_prefs.mjs';
-import { clipEdPage, clipEdPoll, songClipEdExit } from './ui_song_clipedit.mjs';
+import { clipEdFollow, clipEdPage, clipEdPoll, songClipEdExit } from './ui_song_clipedit.mjs';
 import { holdTick, songLive } from './ui_song_input.mjs';
 import { repaint } from './ui_song_leds.mjs';
 import { CLIP_HID0, JOB_COPY_IDLE, JOB_LINKED, JOB_REASONS, JOB_TAKE_END, SESSION_ROWS,
@@ -39,13 +39,14 @@ export function songUndoRefused(redo) {
 /* The song's keys in the poll's one bulk read (ui_dsp_bridge tickPrefetch):
  * the digest wherever songPoll reads it — the song screen, and any view
  * while an edit is out or a lock holds (it read on its own there, a
- * round-trip every poll for as long as that lasted) — and the content
- * lengths on the song screen. */
+ * round-trip every poll for as long as that lasted), and in the region clip
+ * editor, whose region an edit answered late can still change — and the
+ * content lengths on the song screen. */
 let digestForScreen = false;       /* this tick's prefetch carried the digest for the song screen */
 
 export function songPrefetchKeys(keys) {
     digestForScreen = S.songView;
-    if (S.songView || songJobLocked() || songEditsOut() || songSqWatch()) keys.push('song_digest');
+    if (S.songView || S.songClipEd || songJobLocked() || songEditsOut() || songSqWatch()) keys.push('song_digest');
     if (S.songView) keys.push('song_cs');
     if (songSqWatch()) keys.push('song_sq');
 }
@@ -79,7 +80,7 @@ export function songPollAll(get, wantMs) {
     /* (a Merge's or Make unique's answer: the input waits for it; an edit's
      * from another view, a song Undo there: answered there) */
     const watch = songSqWatch();
-    if (S.songView || songJobLocked() || songEditsOut() || watch) songPoll(get);
+    if (S.songView || S.songClipEd || songJobLocked() || songEditsOut() || watch) songPoll(get);
     if (watch) songSqPoll(get);             /* (after the digest: its undo step is the recording's) */
     if (!S.songView && (S.tickCount % POLL_INTERVAL) === 0) songPollPos(get);
 }
@@ -97,27 +98,49 @@ export function songPoll(get) {
     readJobs(h[6], h[7], h[8]);            /* (first: a step the cue now names is the edit just answered) */
     readUndo(h[9], h[10]);
     readContent(get('song_cs'));
-    if (nowMs() - S.songEditMs < SONG_ECHO_MS) return;
-    if (h[0] === m.rev) return;
-    const txt = get('song_sr');
-    if (txt === null || txt === undefined || txt === '') return;
-    const sr = parseSongRegions(txt);
-    if (!sr) return;
-    m.rev = h[0]; m.len = h[1];
-    m.loopSet = !!h[2]; m.loopOn = !!h[3]; m.loopA = h[4]; m.loopB = h[5];
-    m.sr = sr;
+    if (!readRegions(h, get)) return;
     S.screenDirty = true;
     repaint();
 }
 
+/* The regions, read again once the digest h says they changed (not while a
+ * local edit's echo may still be on its way). true: the mirror took them. */
+function readRegions(h, get, force) {
+    const m = S.song;
+    if (nowMs() - S.songEditMs < SONG_ECHO_MS) return false;
+    if (h[0] === m.rev && !force) return false;
+    const txt = get('song_sr');
+    if (txt === null || txt === undefined || txt === '') return false;
+    const sr = parseSongRegions(txt);
+    if (!sr) return false;
+    m.rev = h[0]; m.len = h[1];
+    m.loopSet = !!h[2]; m.loopOn = !!h[3]; m.loopA = h[4]; m.loopB = h[5];
+    m.sr = sr;
+    return true;
+}
+
 /* The region clip editor's own edit (a side button: songClipEdAssign) waits
- * for its answer as the song screen's do; nothing else of the song is read
- * there. */
+ * for its answer as the song screen's do. The regions are read there only
+ * when the engine's revision of them moved: an edit the song screen gave up
+ * waiting for (NO ANSWER) can still land — a Split or Make unique that
+ * rewrites the editor's region — and the editor follows it (clipEdFollow). */
 function songPollJobs(get) {
     const h = parseDigest(readDigest(get));
     if (!h) return;
     readJobs(h[6], h[7], h[8]);
     readUndo(h[9], h[10]);
+    if (S.songClipEd && !S.sessionView) clipEdRev(h, get);
+}
+
+/* The engine's revision of the regions as the editor last saw it (taken on
+ * its first poll): only a move of THAT is read — the editor's own edits keep
+ * the mirror as they left it until the engine's revision moves. */
+function clipEdRev(h, get) {
+    const e = S.songClipEd;
+    if (!(e.rev >= 0)) { e.rev = h[0]; return; }
+    if (h[0] === e.rev || !readRegions(h, get, true)) return;
+    e.rev = h[0];
+    clipEdFollow();
 }
 
 /* UNDO: the engine keeps one step of the song's edits (the regions as they

@@ -600,7 +600,7 @@ export const S = {
     songZoom: 16,          /* song steps (1/16) per step: 4, 8, 16, 32, 64, 128 */
     songHeld: null,        /* { btn, pos, t0, rs, used, linked, isNew, assigned[8], menu } while a step is down */
     songBake: null,         /* a Merge's Audio regions being rendered to one file each (ui_song_bake) */
-    songClipEd: null,      /* the region clip editor, open: { id, start, len, t, name, sync, was, page, ok } (ui_song.mjs) */
+    songClipEd: null,      /* the region clip editor, open: { id, start, len, t, name, sync, was, page, ok, rev } (ui_song.mjs) */
     songDlg: null,         /* the song's dialog (ui_song_dialog): { kind: 'menu' | 'confirm' | 'insert' | 'gap' |
                             * 'paste' | 'editlink' | 'assign' | 'sqrec', ..., anyView } — a confirm is { what, sel, title, lines };
                             * 'sqrec' is RECORD CLIPS TO SONG? (ui_song_sq) */

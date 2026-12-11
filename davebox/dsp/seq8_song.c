@@ -19,6 +19,8 @@ static void song_recur(seq8_instance_t *inst);
 static int  song_ud_room(int err);
 static void song_release_tracks(seq8_instance_t *inst);
 static void song_ed_focus(seq8_instance_t *inst);
+static void song_ed_follow(seq8_instance_t *inst);   /* seq8_song_play.c */
+static int  song_sr_id(const song_t *s, uint8_t id);   /* seq8_song_unique.c */
 static int  song_split_at(seq8_instance_t *inst, int t, int i, uint32_t cut);
 static void song_rg_remove(seq8_instance_t *inst, int t, int i, int release);
 static int  song_unroll_run(seq8_instance_t *inst, const song_job_t *j);   /* seq8_unroll.c */

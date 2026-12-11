@@ -478,6 +478,7 @@ static void song_changed(seq8_instance_t *inst) {
     inst->song.rev++;
     inst->state_dirty = 1;
     rui_touch(inst);
+    song_ed_follow(inst);                        /* the region clip editor's clip, as the region now is */
 }
 
 /* ---- regions: content and rows ---------------------------------------- */

@@ -965,18 +965,42 @@ static void song_ed_close(seq8_instance_t *inst) {
     rui_touch(inst);
 }
 
-static void song_focus_now(seq8_instance_t *inst, int t, int i) {
+/* The clip track t's entry i opens for editing. */
+static int song_focus_clip(seq8_instance_t *inst, int t, int i) {
     const song_t *s = &inst->song;
-    seq8_track_t *tr;
-    int clip;
-    if (t < 0 || t >= NUM_TRACKS || i < 0 || i >= s->rg_n[t]) return;
     /* a link opens the Session clip it plays: that IS its content */
-    clip = SONG_RG_LINKED(&s->rg[t][i]) ? SONG_RG_SLOT(&s->rg[t][i]) : CLIP_HID0 + s->rg[t][i].row;
+    int clip = SONG_RG_LINKED(&s->rg[t][i]) ? SONG_RG_SLOT(&s->rg[t][i]) : CLIP_HID0 + s->rg[t][i].row;
     {   /* a composite (an Audio track's combined region): what plays — its first
          * part's clip, a copy as any unique region's is */
         const au_clip_t *ca = song_comp(inst, t, &s->rg[t][i]);
         if (ca) clip = CLIP_HID0 + ca->prow[0];
     }
+    return clip;
+}
+
+/* After the song changed (song_changed): the region clip editor stays on
+ * its region's clip as the region now is — a Make unique turns its link
+ * into a copy, a Split or a cut into a unique region can write its copy
+ * into another row and let the old one go. Stopped only, as the editor
+ * opens (playing, the song relaunches the tracks that sound it). Its region
+ * gone, it closes: there is nothing left to edit. */
+static void song_ed_follow(seq8_instance_t *inst) {
+    song_t *s = &inst->song;
+    const int t = s->ed_t;
+    if (!s->ed_id || t >= NUM_TRACKS) return;
+    if (song_sr_id(s, s->ed_id) < 0) { song_ed_close(inst); return; }
+    if (s->run != SONG_OFF || inst->playing) return;
+    const int i = song_rg_of(s, t, s->ed_id);
+    if (i < 0 || inst->tracks[t].active_clip == song_focus_clip(inst, t, i)) return;
+    song_ed_focus(inst);
+}
+
+static void song_focus_now(seq8_instance_t *inst, int t, int i) {
+    const song_t *s = &inst->song;
+    seq8_track_t *tr;
+    int clip;
+    if (t < 0 || t >= NUM_TRACKS || i < 0 || i >= s->rg_n[t]) return;
+    clip = song_focus_clip(inst, t, i);
     tr = &inst->tracks[t];
     pa_switch_request(inst, t, (int)tr->active_clip, clip);
     tr->active_clip = (uint8_t)clip;
