@@ -12040,7 +12040,12 @@ static void undo_begin_scene_bake(seq8_instance_t *inst, int clip) {
         }
     }
     inst->undo_clip_count    = (uint8_t)mc;
-    undo_clip_step_open(inst, 0);    /* (a scene bake's leaves undo_stopped as it was) */
+    /* its own step: no stopped-clip marks carried over from the step before
+     * (Undo would re-arm whatever clip now sits in a marked slot). A bake
+     * never stops a clip it bakes, so it has no marks of its own to keep —
+     * also when a bake job opens this step for a Slicer's REMIX first and
+     * takes the clips again into it later (seq8_bake.c). */
+    undo_clip_step_open(inst, 1);
     drum_row_snap(inst, clip, &inst->drum_row_undo_lanes[0]);
     inst->drum_row_undo_clips[0] = (uint8_t)clip;
     inst->drum_row_undo_valid    = 1;

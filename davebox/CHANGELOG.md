@@ -98,6 +98,8 @@ the section into a versioned heading at release time.
   clips?" as the Move does, and a Move instrument another track already plays is refused.
 
 ### Fixed
+- **Undo of a scene bake no longer starts a clip**: clearing a playing clip and then baking its
+  scene made [Undo] of the bake start that clip again, though the bake never stopped it.
 - **LIVE ARP no longer leaves notes hanging** on a track playing a Schwung instrument: letting go
   of the pads just after the arp played a note could leave that note sounding (more often the
   faster the arp), and the same pitch then stayed silent until a panic.
