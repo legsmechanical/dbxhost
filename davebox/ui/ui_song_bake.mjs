@@ -15,7 +15,7 @@
  * parts go.
  *
  * The surface is held as for any take (ui_resample resampleModalCC, through
- * S.resampleTake `convert`): Back cancels. Cancelled or failed, the region
+ * S.resampleTake `convert`): Back cancels. Canceled or failed, the region
  * stays a composite — it still plays as it did — and the card says the
  * Audio was not rendered. */
 
@@ -53,6 +53,8 @@ export function parseSongComps(txt) {
 /* A Merge over song steps [a, b) is in: render what it left as parts.
  * `title` / `name`: what the done card said (MERGED U3). */
 export function songBakeStart(a, b, title, name) {
+    /* (the list phase is one read: the MERGED card stays up through it;
+     * the render card comes up with the first wait, in the send phase) */
     S.songBake = { phase: 'list', a, b, title, name: name || '', list: [], i: 0, at: nowMs(), seen: false,
                    stopSent: false, seq: -1, shown: '', lines: null };
 }
@@ -112,8 +114,9 @@ export function songBakeTick() {
     if (!g) return;
     if (g.phase === 'list') {
         const r = parseSongComps(dspAnswer('song_comps'));
-        if (!r) {                                    /* (read again next tick; never answered: nothing to render) */
-            if (nowMs() - g.at > ANSWER_MS) S.songBake = null;
+        if (!r) {                                    /* (read again next tick) */
+            /* never answered: the region stays in parts, and the screen says so */
+            if (nowMs() - g.at > ANSWER_MS) end(g, 4000, g.title, g.name, 'Audio not rendered', 'No answer');
             return;
         }
         g.seq = r.seq;
@@ -123,7 +126,8 @@ export function songBakeTick() {
         if (S.clockFollowOn) { fail(g, 'Clock Follow is on'); return; }
         const bpm = (S.bpmMirror > 0 && isFinite(S.bpmMirror)) ? Math.round(S.bpmMirror) : 120;
         for (const c of todo) {
-            const dir = dspAnswer('t' + c.t + '_au_dir') || '';
+            const dir = dspAnswer('t' + c.t + '_au_dir');
+            if (dir === null) { end(g, 4000, g.title, g.name, 'Audio not rendered', 'No answer'); return; }
             if (!dir) { fail(g, 'No project'); return; }
             host_ensure_dir(dir);
             const path = takePath(dir, c.t, bpm);
@@ -138,8 +142,11 @@ export function songBakeTick() {
     const st = S.resampleState | 0;
     if (g.phase === 'send') {
         /* Back between two tracks' renders: the rest are not started */
-        if (S.resampleTake && S.resampleTake.cancel) { fail(g, 'Cancelled'); return; }
-        if (st !== RS_IDLE || sampling() || S.playing) return;
+        if (S.resampleTake && S.resampleTake.cancel) { fail(g, 'Canceled'); return; }
+        /* waiting for the sampler or the transport: the card is up from the
+         * start of the wait, and Back cancels it (resampleModalCC) — the
+         * input is held all the while (songJobLock) */
+        if (st !== RS_IDLE || sampling() || S.playing) { card(g, -1); return; }
         S.pendingDefaultSetParams.push({ key: 'song_take', val: k.t + ' ' + k.start + ' ' + (k.start + k.span) + ' |' + k.path });
         Object.assign(g, { phase: 'run', at: nowMs(), seen: false, stopSent: false, shown: '' });
         card(g, -1);
@@ -185,7 +192,7 @@ export function songBakeTick() {
         Object.assign(g, { phase: 'bake', at: nowMs() });
         return;
     }
-    if (st === RS_CANCELLED) { if (!sampling()) fail(g, 'Cancelled'); return; }
+    if (st === RS_CANCELLED) { if (!sampling()) fail(g, 'Canceled'); return; }
     if (st === RS_FAILED) {
         const err = parseInt(dspAnswer('resample_err'), 10) | 0;
         if (S.playing) S.pendingDefaultSetParams.push({ key: 'transport', val: 'stop' });

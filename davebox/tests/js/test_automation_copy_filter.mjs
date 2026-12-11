@@ -37,6 +37,7 @@ globalThis.host_module_set_param = (k, v) => { sets.push(k + '=' + v); };
 function dec(blob) { const out = []; if (!blob) return out; let nl = blob.indexOf('\n'); const n = parseInt(blob.slice(0, nl), 10) || 0; let p = nl + 1; for (let i = 0; i < n; i++) { const e = blob.indexOf('\n', p); const len = parseInt(blob.slice(p, e), 10) || 0; p = e + 1; out.push(blob.slice(p, p + len)); p += len; } return out; }
 globalThis.host_module_set_params = (blob) => { const it = dec(blob); for (let i = 0; i + 1 < it.length; i += 2) sets.push(it[i] + '=' + it[i + 1]); return true; };
 globalThis.host_module_get_param = (k) => {
+    if (k === 'song_sr') return '0|';   /* (the engine always answers: no song, no regions) */
     if (k === 'pa_list') return LIST;
     if (k === 'state_snapshot') return SNAP();
     const m = /^(t\d+_c\d+)_pa_steps$/.exec(k);

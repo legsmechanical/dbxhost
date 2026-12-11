@@ -284,8 +284,6 @@ export function mirrorShift(at, by) {
 
 export const trackHas = (w, t) => !!(w && ((w.tracks >> t) & 1));
 
-/* A held step + a pad (track t's clip of Session row `row`) or a side button
- * (t < 0: the scene): linked into the region at the step. */
 /* ---- Copy in (Josh, 2026-12-03) --------------------------------------------
  * Note/Session while a unique region's step is held turns the pads to the
  * Session grid (Note/Session again turns them back; letting go of the step

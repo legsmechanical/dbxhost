@@ -176,7 +176,7 @@ step('⭐⭐ Overdub: Rec in the editor — stopped, the count-in for the editor
     tap(REC);
     let ws = rig.writes.map(([a, b]) => a + '=' + b);
     assert(S.recordArmed && S.recordCountingIn && ws.includes('record_count_in=0'), 'stopped: no count-in: ' + JSON.stringify(ws) + ' ' + popup());
-    assert(popup() !== 'RECORD|NOT IN SONG MODE', 'the song screen\'s refusal in the editor');
+    assert(popup() !== 'CAN NOT RECORD|OPEN A REGION FIRST', 'the song screen\'s refusal in the editor');
     tap(REC);                                       /* Rec again during the count-in: cancelled */
     assert(!S.recordArmed, 'the count-in was not cancelled');
     S.playing = true; tick();
@@ -347,7 +347,7 @@ step('⭐⭐ a side button in the editor asks first: what the switch means, noth
     menu(1); click(); stepUp(1); click(); take();   /* S1, T1 linked to A */
     side(2);
     assert(S.songDlg && S.songDlg.kind === 'assign' && !keys().length, 'the first press wrote or did not ask');
-    assert(headerText() === 'TRACK 1 -> CLIP C' && promptLines() === 'SHARED WITH SESSION|PRESS AGAIN TO SWITCH', 'prompt: ' + headerText() + ' / ' + promptLines());
+    assert(headerText() === 'T1 -> CLIP C' && promptLines() === 'SHARED WITH SESSION|PRESS AGAIN TO SWITCH', 'prompt: ' + headerText() + ' / ' + promptLines());
     const seen = new Set(), realNow = Date.now, keepFollow = S.clockFollowTicks;
     S.clockFollowTicks = false;
     for (const ms of [0, 220, 440, 660]) { Date.now = () => 1e6 + ms; tick(4); seen.add(rig.btn.get(40 + 3 - 2)); }
@@ -356,7 +356,7 @@ step('⭐⭐ a side button in the editor asks first: what the switch means, noth
     tap(BACK);
     assert(!S.songDlg && S.songClipEd && !keys().length && S.songClipEd.t === 0, 'Back did not just cancel');
     side(2); side(1);                               /* another button: asked about clip B */
-    assert(S.songDlg && S.songDlg.row === 1 && !keys().length && headerText() === 'TRACK 1 -> CLIP B', 'another button: ' + headerText());
+    assert(S.songDlg && S.songDlg.row === 1 && !keys().length && headerText() === 'T1 -> CLIP B', 'another button: ' + headerText());
     click();                                        /* the jog click is no answer (nor a Delete) */
     assert(S.songDlg && S.songDlg.kind === 'assign' && !keys().length && S.song.sr.length === 2, 'a click acted: ' + JSON.stringify(keys()));
     cc(119, 127); side(1); cc(119, 0); tick();     /* Delete held */
@@ -399,7 +399,7 @@ step('⭐⭐ the same button again switches: linked, the link (no Session launch
     defer = false; answer(); tick(8);
     k = keys();
     assert(k.includes('song_edit=0 1'), 'the editor was not put on the new clip: ' + JSON.stringify(k));
-    assert(popup() === 'TRACK 1 -> CLIP B|IN REGION S1', popup());
+    assert(popup() === 'T1 -> CLIP B|IN REGION S1', popup());
     { const v = rig.btn.get(40 + 3 - 1); tick(30); assert(rig.btn.get(40 + 3 - 1) === v, 'the button still blinks after the switch'); }
     assert(S.song.sr[0].slot[0] === 1 && S.songClipEd.ok.includes(0), 'the mirror: ' + S.song.sr[0].slot);
     S.actionPopupLines = [];
@@ -407,7 +407,7 @@ step('⭐⭐ the same button again switches: linked, the link (no Session launch
     assert(!keys().length && !S.songDlg && popup() === '', 'the clip it has: ' + popup());
     S.clipNonEmpty[0][3] = false; S.sceneRow = 0;   /* an empty clip: asked, then switched — one to fill */
     side(3);
-    assert(S.songDlg && S.songDlg.row === 3 && headerText() === 'TRACK 1 -> CLIP D' && !keys().length, 'an empty clip: ' + popup());
+    assert(S.songDlg && S.songDlg.row === 3 && headerText() === 'T1 -> CLIP D' && !keys().length, 'an empty clip: ' + popup());
     side(3); tick(8);
     k = keys();
     assert(k.includes('song_link=0 0 3 1') && k.includes('song_edit=0 1') && S.song.sr[0].slot[0] === 3, 'an empty clip: ' + JSON.stringify(k));
@@ -415,7 +415,7 @@ step('⭐⭐ the same button again switches: linked, the link (no Session launch
     refuse.push(1);
     sw(2); tick(8);
     k = keys();
-    assert(popup() === 'NOT SWITCHED|SONG FULL|NO MEMORY' && !k.some((x) => /^song_edit/.test(x)), 'a refusal: ' + popup() + ' ' + JSON.stringify(k));
+    assert(popup() === 'CAN NOT SWITCH|SONG FULL|NO MEMORY' && !k.some((x) => /^song_edit/.test(x)), 'a refusal: ' + popup() + ' ' + JSON.stringify(k));
     assert(S.song.sr[0].slot[0] === 3, 'a refusal moved the mirror');
     home();
 });
@@ -428,7 +428,7 @@ step('⭐⭐ a track with no clip in the region takes one from a side button; a 
     menu(1); click(); stepUp(1); click(); take();
     S.activeTrack = 5; tick(8); take(); S.actionPopupLines = [];
     side(0);
-    assert(headerText() === 'TRACK 6 -> CLIP A' && promptLines().startsWith('SHARED WITH SESSION'), 'T6 prompt: ' + promptLines());
+    assert(headerText() === 'T6 -> CLIP A' && promptLines().startsWith('SHARED WITH SESSION'), 'T6 prompt: ' + promptLines());
     side(0); tick(8);
     let k = keys();
     assert(k.includes('song_link=0 5 0 1') && k.includes('song_edit=5 1') && (S.song.sr[0].tracks >> 5) & 1, 'T6: ' + JSON.stringify(k));
@@ -506,7 +506,7 @@ step('⭐ the editor closed while its assign is in flight: the answer is still r
     defer = false; answer(); tick(8);
     S.actionPopupLines = [];
     tick(200);
-    assert(popup() !== 'NOT SWITCHED|NO ANSWER', 'the answer went unread');
+    assert(popup() !== 'CAN NOT SWITCH|NO ANSWER', 'the answer went unread');
     S.sessionView = false; tick(2);
     chord();
     reset();

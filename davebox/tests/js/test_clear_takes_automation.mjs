@@ -67,6 +67,7 @@ globalThis.host_module_set_params = () => true;
 let listReads = 0;
 let PFX_SNAP = '';
 globalThis.host_module_get_param = (k) => {
+    if (k === 'song_sr') return '0|';   /* (the engine always answers: no song, no regions) */
     if (k === 'pa_list') { listReads++; return LIST; }
     if (String(k).indexOf('_pfx_snapshot') >= 0) return PFX_SNAP;
     return '';

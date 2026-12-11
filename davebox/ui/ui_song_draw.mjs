@@ -45,6 +45,8 @@ function print4(x, y, s, c) { fontPrint4x5(x, y, String(s).toUpperCase(), c === 
 function textW4(s) { return fontWidth4x5(String(s).toUpperCase()); }
 
 export const SONG_STRIP_Y = 10, SONG_LANE_Y = 19, SONG_LANE_H = 5;
+/* The Song menu: [Shift] + a jog click (ui_song_input) */
+const SONG_MENU_HINT = ['SHFT+CLK', 'MENU'];
 
 const SONG_LOOP_Y = 63;               /* the loop line, under the step ticks (59, 60) */
 
@@ -147,6 +149,9 @@ function drawOverview(held) {
         for (let y = SONG_STRIP_Y; y < bot; y++) px(ph, y, shadow[y * SW + ph] ? 0 : 1);
         hud.playhead = ph;
     }
+    /* Shift held: the Song menu's chord (Josh 2026-12-11, "keep it, add
+     * hint"), over the lanes' foot — the overview has no footer row */
+    if (S.shiftHeld) drawKitHintRow(MV_FOOTER_Y, [SONG_MENU_HINT]);
     kitHudTap('SongOverview', hud);
 }
 
@@ -185,7 +190,7 @@ function drawAssigning(h, start) {
     rows.push({ label: cut ? 'Length to next' : 'Length', hdr: true, value: len > 0 ? songLenText(len) : '' });
     drawKitHeader(title, false);
     drawKitList(rows, -1, {});
-    drawKitHintRow(MV_FOOTER_Y, [['RELEASE', 'DONE']]);
+    drawKitHintRow(MV_FOOTER_Y, [['STEP', 'LET GO']]);
 }
 
 function drawRegionMenu(i, sel) {
@@ -208,7 +213,7 @@ function drawRegionMenu(i, sel) {
      * says: those two, under the button's own ≡ (Josh, 2026-12-03). STEP
      * LENGTH does not fit beside them. No CLICK DO: a click doing the row is
      * how every menu works (Josh). */
-    drawKitHintRow(MV_FOOTER_Y, edit ? [['JOG', 'COLOR'], ['CLICK', 'DONE']]
+    drawKitHintRow(MV_FOOTER_Y, edit ? [['JOG', 'COLOR'], ['CLK', 'DONE']]
         : isUnique(w) ? [[HINT_MENU_KEY, 'COPY IN'], ['PAD', 'TAKE OUT']]
         : [['STEP', 'LENGTH']]);
 }
@@ -247,7 +252,7 @@ export function drawSongScreen() {
         drawKitPrompt(posText(start), ['EMPTY STEP', 'TAP CLIPS OR A SCENE,', 'OR A STEP: EMPTY REGION'], [['PAD', 'CLIP'], ['SIDE', 'SCENE']]);
         return;
     }
-    if (!m.sr.length) { drawKitPrompt('SONG', ['EMPTY', 'HOLD A STEP, TAP A CLIP'], null); return; }
+    if (!m.sr.length) { drawKitPrompt('SONG', ['EMPTY', 'HOLD A STEP, TAP A CLIP'], [SONG_MENU_HINT]); return; }
     drawOverview(-1);
 }
 

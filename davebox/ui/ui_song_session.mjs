@@ -3,7 +3,7 @@
  * gesture again within COPY_CONFIRM_MS does it. (ui_song.mjs is the front.) */
 import { S } from './ui_state.mjs';
 import { nowMs } from './ui_clock.mjs';
-import { dspGetStr } from './ui_dsp_get.mjs';
+import { dspAnswer } from './ui_audio.mjs';
 import { showActionPopup } from './ui_persistence.mjs';
 import { COPY_CONFIRM_MS, isUnique, parseSongRegions } from './ui_song_model.mjs';
 
@@ -14,12 +14,15 @@ import { COPY_CONFIRM_MS, isUnique, parseSongRegions } from './ui_song_model.mjs
  * on the same clips again within COPY_CONFIRM_MS does it. A cut on its own
  * track does not ask: the engine moves the links with the clip
  * (song_lnk_move). The regions are read from the engine at the gesture, not
- * the mirror, which only the song screen keeps (a project loaded since). */
+ * the mirror, which only the song screen keeps (a project loaded since).
+ * An unanswered read is not "no links": the gesture asks (IN SONG?), as the
+ * Purge scan offers nothing on one (ui_audio_chooser auPurgeScan). */
 let sessAsk = null;
 
 function songLinkCount(slots) {
-    const txt = dspGetStr('song_sr');
-    const sr = (txt && parseSongRegions(txt)) || S.song.sr || [];
+    const txt = dspAnswer('song_sr');                /* (read again on no answer) */
+    const sr = txt && parseSongRegions(txt);
+    if (!sr) return -1;                              /* unknown: ask */
     let n = 0;
     for (const w of sr) {
         if (isUnique(w)) continue;
@@ -32,11 +35,11 @@ function songLinkCount(slots) {
 export function songSessionAsk(verb, slots) {
     if (!slots || !slots.length) return true;
     const n = songLinkCount(slots);
-    if (!n) { sessAsk = null; return true; }
+    if (!n) { sessAsk = null; return true; }      /* (n < 0: unknown — asked as a link) */
     const key = verb + ' ' + slots.map(([t, c]) => t + '.' + c).join(',');
     if (sessAsk && sessAsk.key === key && nowMs() - sessAsk.ms < COPY_CONFIRM_MS) { sessAsk = null; return true; }
     sessAsk = { key, ms: nowMs() };
-    showActionPopup('IN SONG: ' + n + (n === 1 ? ' REGION' : ' REGIONS'), 'TAP AGAIN TO ' + verb);
+    showActionPopup(n < 0 ? 'IN SONG?' : 'IN SONG: ' + n + (n === 1 ? ' REGION' : ' REGIONS'), 'TAP AGAIN TO ' + verb);
     return false;
 }
 

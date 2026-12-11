@@ -145,12 +145,18 @@ t196
   btn 86:127 50:16 16:118 17:118 20:118 21:118 22:118 23:118 24:118 25:118 26:118 30:118 31:118
   draw
     KitHeaderParamPages {"left":"SONG T1","right":"BAR 1/6","inverted":true}
+    KitHintRow {"hints":[["SHFT+CLK","MENU"]]}
     SongOverview {"regions":[{"name":"S1","start":0,"len":32,"x":1,"w":15,"held":false,"named":true,"openL":false,"openR":false},{"name":"S2","start":64,"len":32,"x":33,"w":15,"held":false,"named":true,"openL":false,"openR":false}],"lanes":[[{"kind":"empty","x":1,"w":15,"slot":0,"notches":[]},{"kind":"empty","x":33,"w":15,"slot":1,"notches":[]}],[{"kind":"empty","x":1,"w":15,"slot":0,"notches":[]},{"kind":"empty","x":33,"w":15,"slot":1,"notches":[]}],[{"kind":"empty","x":1,"w":15,"slot":0,"notches":[]}],[],[],[],[],[]],"page":{"start":0,"end":256},"playhead":-1,"right":"BAR 1/6","track":0,"loop":null,"follow":"on"}
     NoticeCard {"lines":["REDO","SONG"],"highlight":-1}
     Backdrop {}
 t197
   pad 16:11 17:86 20:11 21:86 22:0 23:0 24:0 25:0 26:0 30:0 31:0
   btn 86:0 50:120 16:0 17:0 20:0 21:0 22:0 23:0 24:0 25:0 26:0 30:0 31:0
+  draw
+    KitHeaderParamPages {"left":"SONG T1","right":"BAR 1/6","inverted":true}
+    SongOverview {"regions":[{"name":"S1","start":0,"len":32,"x":1,"w":15,"held":false,"named":true,"openL":false,"openR":false},{"name":"S2","start":64,"len":32,"x":33,"w":15,"held":false,"named":true,"openL":false,"openR":false}],"lanes":[[{"kind":"empty","x":1,"w":15,"slot":0,"notches":[]},{"kind":"empty","x":33,"w":15,"slot":1,"notches":[]}],[{"kind":"empty","x":1,"w":15,"slot":0,"notches":[]},{"kind":"empty","x":33,"w":15,"slot":1,"notches":[]}],[{"kind":"empty","x":1,"w":15,"slot":0,"notches":[]}],[],[],[],[],[]],"page":{"start":0,"end":256},"playhead":-1,"right":"BAR 1/6","track":0,"loop":null,"follow":"on"}
+    NoticeCard {"lines":["REDO","SONG"],"highlight":-1}
+    Backdrop {}
 ## the song loop: Loop held, steps 1 and 4
 t207
   pad 16:0 17:0 20:0 21:0
@@ -188,23 +194,35 @@ t224
   btn 86:127 50:16 16:118 17:118 20:118 21:118 22:118 23:118 24:118 25:118 26:118 30:118 31:118
   draw
     KitHeaderParamPages {"left":"SONG T1  LOOP","right":"1/2  1.1","inverted":true}
+    KitHintRow {"hints":[["SHFT+CLK","MENU"]]}
     SongOverview {"regions":[{"name":"S1","start":0,"len":32,"x":1,"w":31,"held":false,"named":true,"openL":false,"openR":false},{"name":"S2","start":64,"len":32,"x":65,"w":31,"held":false,"named":true,"openL":false,"openR":false}],"lanes":[[{"kind":"empty","x":1,"w":31,"slot":0,"notches":[]},{"kind":"empty","x":65,"w":31,"slot":1,"notches":[]}],[{"kind":"empty","x":1,"w":31,"slot":0,"notches":[]},{"kind":"empty","x":65,"w":31,"slot":1,"notches":[]}],[{"kind":"empty","x":1,"w":31,"slot":0,"notches":[]}],[],[],[],[],[]],"page":{"start":0,"end":128},"playhead":-1,"right":"1/2  1.1","track":0,"loop":{"x0":0,"x1":63,"on":true},"follow":"on"}
     NoticeCard {"lines":["SONG LOOP","BARS 1-4"],"highlight":-1}
     Backdrop {}
 t225
   pad 16:11 17:86 18:86 19:86 20:124 21:124 22:124 23:124 24:11 25:86 26:86 27:86 30:0 31:0
   btn 86:0 50:120 16:0 17:0 20:0 21:0 22:0 23:0 24:0 25:0 26:0 30:0 31:0
+  draw
+    KitHeaderParamPages {"left":"SONG T1  LOOP","right":"1/2  1.1","inverted":true}
+    SongOverview {"regions":[{"name":"S1","start":0,"len":32,"x":1,"w":31,"held":false,"named":true,"openL":false,"openR":false},{"name":"S2","start":64,"len":32,"x":65,"w":31,"held":false,"named":true,"openL":false,"openR":false}],"lanes":[[{"kind":"empty","x":1,"w":31,"slot":0,"notches":[]},{"kind":"empty","x":65,"w":31,"slot":1,"notches":[]}],[{"kind":"empty","x":1,"w":31,"slot":0,"notches":[]},{"kind":"empty","x":65,"w":31,"slot":1,"notches":[]}],[{"kind":"empty","x":1,"w":31,"slot":0,"notches":[]}],[],[],[],[],[]],"page":{"start":0,"end":128},"playhead":-1,"right":"1/2  1.1","track":0,"loop":{"x0":0,"x1":63,"on":true},"follow":"on"}
+    NoticeCard {"lines":["SONG LOOP","BARS 1-4"],"highlight":-1}
+    Backdrop {}
 t231
   pad 16:118 17:118 18:0 19:0 20:118 21:118 22:118 23:118 24:118 25:118 26:118 27:0 30:118 31:118
   btn 86:127 50:16 16:118 17:118 20:118 21:118 22:118 23:118 24:118 25:118 26:118 30:118 31:118
   draw
     KitHeaderParamPages {"left":"SONG T1  LOOP","right":"BAR 1/6","inverted":true}
+    KitHintRow {"hints":[["SHFT+CLK","MENU"]]}
     SongOverview {"regions":[{"name":"S1","start":0,"len":32,"x":1,"w":15,"held":false,"named":true,"openL":false,"openR":false},{"name":"S2","start":64,"len":32,"x":33,"w":15,"held":false,"named":true,"openL":false,"openR":false}],"lanes":[[{"kind":"empty","x":1,"w":15,"slot":0,"notches":[]},{"kind":"empty","x":33,"w":15,"slot":1,"notches":[]}],[{"kind":"empty","x":1,"w":15,"slot":0,"notches":[]},{"kind":"empty","x":33,"w":15,"slot":1,"notches":[]}],[{"kind":"empty","x":1,"w":15,"slot":0,"notches":[]}],[],[],[],[],[]],"page":{"start":0,"end":256},"playhead":-1,"right":"BAR 1/6","track":0,"loop":{"x0":0,"x1":31,"on":true},"follow":"on"}
     NoticeCard {"lines":["SONG LOOP","BARS 1-4"],"highlight":-1}
     Backdrop {}
 t232
   pad 16:11 17:86 18:124 19:124 20:11 21:86 22:0 23:0 24:0 25:0 26:0 30:0 31:0
   btn 86:0 50:120 16:0 17:0 20:0 21:0 22:0 23:0 24:0 25:0 26:0 30:0 31:0
+  draw
+    KitHeaderParamPages {"left":"SONG T1  LOOP","right":"BAR 1/6","inverted":true}
+    SongOverview {"regions":[{"name":"S1","start":0,"len":32,"x":1,"w":15,"held":false,"named":true,"openL":false,"openR":false},{"name":"S2","start":64,"len":32,"x":33,"w":15,"held":false,"named":true,"openL":false,"openR":false}],"lanes":[[{"kind":"empty","x":1,"w":15,"slot":0,"notches":[]},{"kind":"empty","x":33,"w":15,"slot":1,"notches":[]}],[{"kind":"empty","x":1,"w":15,"slot":0,"notches":[]},{"kind":"empty","x":33,"w":15,"slot":1,"notches":[]}],[{"kind":"empty","x":1,"w":15,"slot":0,"notches":[]}],[],[],[],[],[]],"page":{"start":0,"end":256},"playhead":-1,"right":"BAR 1/6","track":0,"loop":{"x0":0,"x1":31,"on":true},"follow":"on"}
+    NoticeCard {"lines":["SONG LOOP","BARS 1-4"],"highlight":-1}
+    Backdrop {}
 t238
   pad 16:0 17:0 18:0 19:0 20:0 21:0
   draw
@@ -250,7 +268,7 @@ t283
   draw
     KitHeader {"text":"S1  BARS 1-2  EMPTY","invert":false}
     KitList {"rows":[{"label":"Edit region clips","hdr":true,"chevron":true},{"label":"Split here","hdr":true,"chevron":false},{"label":"Insert...","hdr":true,"chevron":false},{"label":"Merge next","hdr":true,"chevron":false},{"label":"Delete","hdr":true,"chevron":false},{"label":"Make unique","hdr":true,"chevron":false},{"label":"Color","hdr":true,"value":"Default","editing":true}],"sel":6,"opts":{"visible":4}}
-    KitHintRow {"hints":[["JOG","COLOR"],["CLICK","DONE"]]}
+    KitHintRow {"hints":[["JOG","COLOR"],["CLK","DONE"]]}
     NoticeCard {"lines":["BARS 1-16"],"highlight":-1}
     Backdrop {}
 t284
@@ -260,7 +278,7 @@ t284
   draw
     KitHeader {"text":"S1  BARS 1-2  EMPTY","invert":false}
     KitList {"rows":[{"label":"Edit region clips","hdr":true,"chevron":true},{"label":"Split here","hdr":true,"chevron":false},{"label":"Insert...","hdr":true,"chevron":false},{"label":"Merge next","hdr":true,"chevron":false},{"label":"Delete","hdr":true,"chevron":false},{"label":"Make unique","hdr":true,"chevron":false},{"label":"Color","hdr":true,"value":"Deep Red","editing":true}],"sel":6,"opts":{"visible":4}}
-    KitHintRow {"hints":[["JOG","COLOR"],["CLICK","DONE"]]}
+    KitHintRow {"hints":[["JOG","COLOR"],["CLK","DONE"]]}
     NoticeCard {"lines":["BARS 1-16"],"highlight":-1}
     Backdrop {}
 t285
@@ -372,7 +390,7 @@ t388
   draw
     KitHeader {"text":"T1 CLIP IS LINKED","invert":false}
     KitList {"rows":[{"label":"Edit linked clip","hdr":true},{"label":"Make unique first","hdr":true}],"sel":0,"opts":{}}
-    KitHintRow {"hints":[["CLICK","OK"],["BACK","CANCEL"]]}
+    KitHintRow {"hints":[["CLK","OK"],["BACK","OUT"]]}
 t410
   w song_aud=0 32
   w song_edit=0 1

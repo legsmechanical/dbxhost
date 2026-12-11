@@ -22,7 +22,7 @@ globalThis.shadow_get_ui_flags = () => 0;
 globalThis.host_register_primary = () => true;
 globalThis.shadow_get_shift_held = () => 0;
 globalThis.host_seed_module_defaults = () => [0, 0];
-globalThis.host_module_get_param = () => '';
+globalThis.host_module_get_param = (k) => (k === 'song_sr' ? '0|' : '');   /* (song_sr: the engine always answers; no song) */
 globalThis.host_module_set_param = () => {};
 globalThis.host_module_set_params = () => true;
 

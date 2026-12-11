@@ -162,6 +162,28 @@ step('⭐⭐ Delete + an Audio clip the song plays: the sample question, then IN
     clearSent();
 });
 
+step('⭐⭐ song_sr unanswered: unknown is asked (IN SONG?), never taken for no links; answered again: the count', () => {
+    const keep = rig.dsp.song_sr;
+    let reads = 0;
+    const base = globalThis.host_module_get_param;
+    globalThis.host_module_get_param = (k) => { if (k === 'song_sr') { reads++; return ''; } return base(k); };
+    try {
+        clearSent(); S.actionPopupLines = [];
+        cc(DELETE, 127);
+        press(pad(3, 0));                            /* (a clip no region plays: would go at once) */
+        assert(popup() === 'IN SONG?|TAP AGAIN TO CLEAR', 'no answer: ' + popup());
+        assert(S.clipNonEmpty[3][0], 'cleared on an unanswered read');
+        assert(reads >= 3, 'not read again: ' + reads);
+        cc(DELETE, 0); tick();
+    } finally { globalThis.host_module_get_param = base; rig.dsp.song_sr = keep; }
+    tick(200);                                       /* (the ask's window runs out) */
+    clearSent(); S.actionPopupLines = [];
+    cc(DELETE, 127);
+    press(pad(0, 0));
+    assert(popup() === 'IN SONG: 2 REGIONS|TAP AGAIN TO CLEAR', 'answered: ' + popup());
+    cc(DELETE, 0); tick();
+});
+
 finish('song_session_ask');
 }
 main();

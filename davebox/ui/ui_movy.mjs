@@ -2437,7 +2437,10 @@ export const MV_FOOTER_CANON = Object.freeze({
      * TCH: a touch (a knob or the jog) shows the page to edit; PAD: a pad
      * — the track overview's footer, 2026-10-04 (its Shift + pad track pick was
      * retired 2026-10-08; the key stays in the canon). */
-    keys: Object.freeze(['JOG', 'CLK', 'HLD', 'BACK', 'SHFT', 'MUTE', 'KNB', 'KNB+CLK', 'TCH', 'PAD']),
+    /* STEP: a step button (held, tapped or let go); SIDE: a scene button
+     * beside the grid; SHFT+CLK: Shift held and a jog click (the Song menu) —
+     * Song mode's footers, 2026-12-11. */
+    keys: Object.freeze(['JOG', 'CLK', 'HLD', 'BACK', 'SHFT', 'MUTE', 'KNB', 'KNB+CLK', 'SHFT+CLK', 'TCH', 'PAD', 'STEP', 'SIDE']),
     backActions: Object.freeze(['EXIT', 'OUT']),
 });
 

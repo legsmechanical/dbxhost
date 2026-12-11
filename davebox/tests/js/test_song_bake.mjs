@@ -6,7 +6,7 @@
  * track and the region; RENDERING AUDIO with the track and how far (and why
  * in real time when it is); every input held but Back, which cancels; at the
  * take's end the transport stopped and song_au_bake loads the file; the done
- * card. Cancelled, failed or refused, the region stays parts and the card
+ * card. Canceled, failed or refused, the region stays parts and the card
  * says the Audio was not rendered. No composite: nothing is rendered. */
 import { rig, bootSong, step, assert, finish, JOG, JOG_TURN, SHIFT, BACK } from './_song_rig.mjs';
 
@@ -139,7 +139,7 @@ step('⭐⭐ Back cancels: the transport stops, nothing is loaded, the region st
     assert(written('transport').includes('stop'), 'Back did not stop the take');
     S.resampleState = 5; ticks(2);
     assert(!S.songBake && !S.resampleTake && !written('song_au_bake').length, 'cancelled, still baked or held');
-    assert(popup() === 'MERGED|U1|Audio not rendered|Cancelled', 'card ' + popup());
+    assert(popup() === 'MERGED|U1|Audio not rendered|Canceled', 'card ' + popup());
     S.resampleState = 0; ticks();
     reset();
 });
@@ -211,8 +211,40 @@ step('⭐⭐ song_comps never answered: no render, and the input is not held', (
     const t0 = Date.now();
     while (Date.now() - t0 < 3300) ticks();
     assert(!S.songBake && !r.song.songJobLocked() && !written('song_take').length, 'wedged on a missing answer');
+    /* the region stays in parts, and the screen says why (it ended silently) */
+    assert(popup() === 'MERGED|U1|Audio not rendered|No answer', 'said: ' + popup());
     comps = '0 0|';
     rig.dsp.song_comps = comps;
+    reset();
+});
+
+step('⭐⭐ an unanswered sample folder read is No answer, not No project', () => {
+    comps = '0 0|4:9:0:96:0:96;';
+    globalThis.__stubStat = {};
+    reset();
+    const keep = rig.dsp.t4_au_dir;
+    rig.dsp.t4_au_dir = '';                      /* (every read times out) */
+    try {
+        combine(); ticks(4);
+        assert(!S.songBake && !written('song_take').length && popup() === 'MERGED|U1|Audio not rendered|No answer', 'said: ' + popup());
+    } finally { rig.dsp.t4_au_dir = keep; }
+    reset();
+});
+
+step('⭐⭐ a render waiting for the transport: the card from the start of the wait, and Back cancels it', () => {
+    comps = '0 0|4:9:0:96:0:96;';
+    globalThis.__stubStat = {};
+    reset();
+    combine();
+    S.playing = true;                            /* (the take waits for the transport to stop) */
+    ticks(4);
+    try {
+        assert(S.songBake && S.songBake.phase === 'send' && !written('song_take').length, 'setup: not waiting ' + (S.songBake && S.songBake.phase));
+        assert(/^RENDERING AUDIO\|Track 5/.test(popup()) && popup().endsWith('Back cancels'), 'no card while it waits: ' + popup());
+        cc(BACK, 127); cc(BACK, 0); ticks(3);
+        assert(!S.songBake && !written('song_take').length && popup().endsWith('Audio not rendered|Canceled'), 'Back: ' + popup());
+        assert(!r.song.songJobLocked(), 'the input still held');
+    } finally { S.playing = false; ticks(2); }
     reset();
 });
 
@@ -228,7 +260,7 @@ step('⭐⭐ Back between two tracks\' renders: the next is not started', () => 
     assert(S.songBake && S.songBake.phase === 'bake', 'setup: the first loading');
     cc(BACK, 127); cc(BACK, 0);
     land(); ticks(4);
-    assert(written('song_take').length === 1 && !S.songBake && popup().endsWith('Audio not rendered|Cancelled'),
+    assert(written('song_take').length === 1 && !S.songBake && popup().endsWith('Audio not rendered|Canceled'),
            'the second render started after Back: ' + JSON.stringify(written('song_take')) + ' ' + popup());
     reset();
 });

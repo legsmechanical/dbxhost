@@ -99,7 +99,7 @@ step('⭐⭐ the menu\'s Delete with a region after it: the gap prompt, which ou
     assert(headerText() === 'DELETE S1', 'header ' + headerText());
     assert(labels() === 'Close the gap=RIPPLE,Leave the gap', 'rows ' + labels());
     assert(list().sel === 0, 'Close is not the default');
-    assert(hints() === JSON.stringify([['CLICK', 'OK'], ['BACK', 'CANCEL']]), 'hints ' + hints());
+    assert(hints() === JSON.stringify([['CLK', 'OK'], ['BACK', 'OUT']]), 'hints ' + hints());
     cc(BACK, 127); cc(BACK, 0); tick();
     assert(!S.songDlg && !keys().length && S.song.sr.length === 2, 'Back did something');
 });
@@ -216,7 +216,7 @@ step('⭐⭐ the gap prompt deletes the region as the song holds it at the click
     regions([[2, 64, 32, 0, 3, [1, 1, N, N, N, N, N, N]]]); rev++; digest(96); settle();
     click();
     assert(!S.songDlg && !keys().length, 'deleted a region that is gone');
-    assert(S.actionPopupLines[0] === 'NOT DELETED', JSON.stringify(S.actionPopupLines));
+    assert(S.actionPopupLines[0] === 'CAN NOT DELETE', JSON.stringify(S.actionPopupLines));
     reset();
 });
 
@@ -345,7 +345,7 @@ step('⭐⭐ Insert...: a length on the jog in zoom steps, outliving the step; c
     assert(S.songDlg && S.songDlg.kind === 'insert', 'no insert dialog');
     let p = prompt();
     assert(p.title === 'INSERT AT BAR 2' && p.lines[0] === '1 BAR' && p.lines[1] === 'JOG: 1-BAR STEPS', JSON.stringify(p));
-    assert(JSON.stringify(p.hints) === JSON.stringify([['CLICK', 'INSERT'], ['BACK', 'CANCEL']]), JSON.stringify(p.hints));
+    assert(JSON.stringify(p.hints) === JSON.stringify([['CLK', 'INSERT'], ['BACK', 'OUT']]), JSON.stringify(p.hints));
     jog(2);
     assert(prompt().lines[0] === '3 BARS', prompt().lines[0]);
     jog(-5);
@@ -418,7 +418,7 @@ step('a near-full song refuses Insert... with a card', () => {
     reset();
 });
 
-step('⭐⭐ behind an unanswered edit, a resize and a Split wait (TAP AGAIN), then go once it is answered', () => {
+step('⭐⭐ behind an unanswered edit, a resize and a Split wait (TAP AGAIN; a menu verb, CLICK AGAIN), then go once it is answered', () => {
     defer = true;
     stepDown(0); stepDown(2); stepUp(2); stepUp(0);                    /* R1 to 3 bars: unanswered */
     assert(JSON.stringify(keys()) === JSON.stringify(['song_len=0 48']), 'setup: the first resize');
@@ -426,7 +426,7 @@ step('⭐⭐ behind an unanswered edit, a resize and a Split wait (TAP AGAIN), t
     assert(!keys().length && S.actionPopupLines.join('|') === 'CAN NOT RESIZE|TAP AGAIN', 'resize: ' + JSON.stringify(S.actionPopupLines));
     assert(srText() === '0+48 64+32', 'the mirror took it: ' + srText());
     stepDown(5); tickHold(); click(); stepUp(5);                       /* Split R2 at bar 6 */
-    assert(!keys().some((x) => /^song_split/.test(x)) && S.actionPopupLines.join('|') === 'CAN NOT SPLIT|TAP AGAIN', 'split: ' + JSON.stringify(S.actionPopupLines));
+    assert(!keys().some((x) => /^song_split/.test(x)) && S.actionPopupLines.join('|') === 'CAN NOT SPLIT|CLICK AGAIN', 'split: ' + JSON.stringify(S.actionPopupLines));
     defer = false; while (waiting.length) answer(); tick(4); take();
     stepDown(4); stepDown(6); stepUp(6); stepUp(4);
     assert(JSON.stringify(keys()) === JSON.stringify(['song_len=64 48']), 'after the answer: ' + srText());

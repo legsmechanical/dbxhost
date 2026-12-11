@@ -253,7 +253,7 @@ st('⭐⭐ the follow glyph in the song header: on, blinking while paused, none 
 st('⭐⭐ Shift + Record on the song screen does not start Step Record', () => {
     cc(SHIFT, 127); cc(REC, 127); cc(REC, 0); cc(SHIFT, 0); tick(2);
     assert(!S.stepRecActive, 'Step Record started under the song');
-    assert(popup() === 'STEP RECORD|NOT IN SONG MODE', popup());
+    assert(popup() === 'CAN NOT STEP RECORD|OPEN A REGION FIRST', popup());
     S.actionPopupLines = [];
 });
 

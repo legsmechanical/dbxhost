@@ -404,7 +404,7 @@ step('⭐⭐ behind a busy engine: color turns queue in order, an Insert waits (
     hold(4); menuTo('color'); click(); jog(1); stepUp(4);      /* R2 (at 64) one on: queued behind it */
     const r2 = S.song.sr[1].color;
     hold(0); jog(1); click();                         /* Insert... at 0: waits */
-    assert(!S.songDlg && S.actionPopupLines.join('|') === 'CAN NOT INSERT|TAP AGAIN', 'Insert behind the colors: ' + JSON.stringify(S.actionPopupLines));
+    assert(!S.songDlg && S.actionPopupLines.join('|') === 'CAN NOT INSERT|CLICK AGAIN', 'Insert behind the colors: ' + JSON.stringify(S.actionPopupLines));
     stepUp(0);
     const sent = keys();
     defer = false; jobs = 0;

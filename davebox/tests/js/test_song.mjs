@@ -335,7 +335,7 @@ step('⭐⭐ tap a held linked region\'s bright clip: that track is taken out (s
     const w = flush();
     assert(w.some(([k, v]) => k === 'song_out' && v === '0 1'), JSON.stringify(w));
     assert(!w.some(([k]) => /^song_link$/.test(k)), 'linked instead: ' + JSON.stringify(w));
-    assert(p[0] === 'TRACK 2 TAKEN OUT' && p[1] === 'OF S1', 'popup ' + JSON.stringify(p));
+    assert(p[0] === 'T2 TAKEN OUT' && p[1] === 'OF S1', 'popup ' + JSON.stringify(p));
     assert(S.song.sr[0].tracks === 5 && S.song.sr[0].slot[1] === -1, 'the mirror: ' + JSON.stringify(S.song.sr[0]));
     tick(2);
     assert(led(1, 0) === trackDimColor(1), 'its clip still bright: ' + led(1, 0));
@@ -492,7 +492,7 @@ step('⭐⭐ a held unique region\'s lit top pad takes that track out — asked 
     w = flush();
     assert(w.some(([k, v]) => k === 'song_out' && v === '64 0'), JSON.stringify(w));
     assert(S.song.sr.length === 1 && S.song.len === 32, 'the region is still there: ' + JSON.stringify(S.song.sr));
-    assert(p[0] === 'TRACK 1 TAKEN OUT' && p[1] === 'U2 DELETED', 'popup ' + JSON.stringify(p));
+    assert(p[0] === 'T1 TAKEN OUT' && p[1] === 'U2 DELETED', 'popup ' + JSON.stringify(p));
     q = prompt();
     assert(q && q.lines[0] === 'EMPTY STEP', 'the hold is not a new one: ' + JSON.stringify(q));
     stepUp(4); flush();
@@ -575,7 +575,7 @@ step('⭐ a take-out while a link is unanswered: TAP AGAIN, nothing sent', () =>
     tick(12);
     const w = take();
     assert(!w.some(([k]) => k === 'song_out'), 'sent behind a link: ' + JSON.stringify(w));
-    assert(p[0] === 'NOT TAKEN OUT' && p[1] === 'TAP AGAIN', 'popup ' + JSON.stringify(p));
+    assert(p[0] === 'CAN NOT TAKE OUT' && p[1] === 'TAP AGAIN', 'popup ' + JSON.stringify(p));
     defer = false;
     while (waiting.length) answer();
     stepUp(1); flush();
@@ -743,6 +743,14 @@ step('⭐⭐ hold a step + Play plays from that step, loop or not', () => {
 
 step('⭐⭐ playing, hold a step + Play: the jump waits for Launch quantize (song_jump); Shift + Play jumps now', () => {
     S.playing = true; S.launchQuant = 5;
+    /* the transport plays but the song does not run: the engine would start
+     * it at once, so it is song_play, and no JUMP … AT NEXT BAR notice */
+    S.song.run = false; S.actionPopupLines = []; rig.writes.length = 0;
+    stepDown(5); tap(PLAY); stepUp(5);
+    assert(rig.writes.some(([k, v]) => k === 'song_play' && v === '80') && !rig.writes.some(([k]) => k === 'song_jump'),
+           'song not running: ' + JSON.stringify(rig.writes));
+    assert(!/^JUMP/.test((S.actionPopupLines || []).join('|')), 'a jump notice with the song not running');
+    S.song.run = true;
     rig.writes.length = 0;
     stepDown(5); tap(PLAY); stepUp(5);
     assert(rig.writes.some(([k, v]) => k === 'song_jump' && v === '80') && !rig.writes.some(([k]) => k === 'song_play'), JSON.stringify(rig.writes));
@@ -756,7 +764,7 @@ step('⭐⭐ playing, hold a step + Play: the jump waits for Launch quantize (so
     S.launchQuant = 0; rig.writes.length = 0;
     stepDown(5); tap(PLAY); stepUp(5);
     assert(rig.writes.some(([k, v]) => k === 'song_play' && v === '80'), 'Launch Now: at once ' + JSON.stringify(rig.writes));
-    S.playing = false; tick();
+    S.playing = false; S.song.run = false; tick();
 });
 
 step('a plain Play while the song plays is the ordinary Stop', () => {
@@ -781,7 +789,7 @@ step('⭐ Record in the song world records nothing (and says so)', () => {
     rig.writes.length = 0;
     tap(REC);
     assert(!S.recordArmed, 'it armed a record');
-    assert(S.actionPopupLines[0] === 'RECORD', JSON.stringify(S.actionPopupLines));
+    assert(S.actionPopupLines.join('|') === 'CAN NOT RECORD|OPEN A REGION FIRST', JSON.stringify(S.actionPopupLines));
 });
 
 const S4 = [[1, 0, 32, 0, 7, [0, 0, 0, N, N, N, N, N]],

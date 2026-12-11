@@ -16,7 +16,7 @@ import { doUnique } from './ui_song_edit.mjs';
 import { songResetHolds, songReturn } from './ui_song_input.mjs';
 import { repaint } from './ui_song_leds.mjs';
 import { SESSION_ROWS, isUnique, regionLabel, sideRow, songReread, trackHas } from './ui_song_model.mjs';
-import { editPending, linkWrite, lockCard, lockOf } from './ui_song_queue.mjs';
+import { editBusy, editPending, linkWrite, lockCard, lockOf } from './ui_song_queue.mjs';
 import { songSqWaits } from './ui_song_sq.mjs';
 
 /* ---- the region clip editor ------------------------------------------------
@@ -81,7 +81,7 @@ function blankClip(w, name, t) {
     };
     S.song.jseq = -1;                            /* (a fresh answer count: as the editor's switch) */
     linkWrite('song_blank', w.start + ' ' + t,
-              { edit: 'CAN NOT EDIT', then, lock: lockOf('NEW CLIP', 'TRACK ' + (t + 1) + ' NEW CLIP', 'CAN NOT EDIT', 'IN REGION ' + name) });
+              { edit: 'CAN NOT EDIT', then, lock: lockOf('NEW CLIP', 'T' + (t + 1) + ' NEW CLIP', 'CAN NOT EDIT', 'IN REGION ' + name) });
     lockCard();
 }
 
@@ -309,7 +309,8 @@ export function songClipEdAssign(row) {
     /* a unique region takes no Session clip once it is made (Josh,
      * 2026-12-02): its buttons are dark and do nothing (songClipEdSidesOff) */
     if (isUnique(w)) return true;
-    if (S.songDlg || editPending()) return true;   /* (the prompt first; one edit at a time) */
+    if (S.songDlg) return true;                    /* (the prompt first) */
+    if (editBusy('CAN NOT SWITCH')) return true;   /* (one edit at a time) */
     /* (a take, or its count-in, is on the clip it has) */
     if (S.recordArmed || S.recordCountingIn) { showActionPopup('NOT WHILE RECORDING'); return true; }
     if (!w) { showActionPopup('REGION CHANGED'); return true; }
@@ -366,14 +367,14 @@ function assignDo(g) {
      * edit's answer — read afresh first (songFlush waits for it) */
     S.song.jseq = -1;
     linkWrite('song_link', e.start + ' ' + t + ' ' + row + ' 1',      /* (1: an empty clip is linked too) */
-              { edit: 'NOT SWITCHED', then,
-                lock: lockOf('SWITCHING', 'TRACK ' + (t + 1) + ' -> CLIP ' + L, 'NOT SWITCHED', 'IN REGION ' + e.name) });
+              { edit: 'CAN NOT SWITCH', then,
+                lock: lockOf('SWITCHING', 'T' + (t + 1) + ' -> CLIP ' + L, 'CAN NOT SWITCH', 'IN REGION ' + e.name) });
     lockCard();
 }
 
 /* The switch prompt: the header says what changes, the body what it means. */
 export function drawAssignDialog(g) {
-    drawKitPrompt('TRACK ' + (g.t + 1) + ' -> CLIP ' + clipLetter(g.row), ['SHARED WITH SESSION', 'PRESS AGAIN TO SWITCH'], [['BACK', 'CANCEL']]);
+    drawKitPrompt('T' + (g.t + 1) + ' -> CLIP ' + clipLetter(g.row), ['SHARED WITH SESSION', 'PRESS AGAIN TO SWITCH'], [['BACK', 'OUT']]);
 }
 
 /* The side button the prompt is about blinks. */

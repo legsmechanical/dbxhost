@@ -666,7 +666,7 @@ export function drawMacroClearConfirm() {
                                  { label: 'Cancel', sel: S.confirmMacroClearSel === 1 }], { x0: 6, x1: 122 });
 }
 
-/* Song mode's confirms (delete a unique section, clear the song). */
+/* Song mode's confirms (Clear Song, Flatten Song). */
 export function drawSongConfirm(title, lines, sel) {
     clear_screen();
     dlgHeader(title);

@@ -156,7 +156,7 @@ export function deleteRegion(start, len, ripple) {
 /* Insert...: a length on the jog in steps of the zoom, from one step, up to
  * what the song has room for. */
 function openInsert(at) {
-    if (editBusy('CAN NOT INSERT')) return;
+    if (editBusy('CAN NOT INSERT', 'CLICK AGAIN')) return;
     const z = S.songZoom, cap = Math.floor((SONG_MAX_STEPS - S.song.len) / z) * z;
     if (cap < z) { showActionPopup('CAN NOT INSERT', 'SONG FULL', '999 BARS'); return; }
     S.songDlg = { kind: 'insert', at, z, n: z, cap };
@@ -180,7 +180,7 @@ export function doInsert(g) {
 function doSplit(i, pos) {
     const m = S.song, w = m.sr[i], cut = pos - pos % 4;
     if (cut <= w.start || cut >= srEnd(w)) { showActionPopup('CAN NOT SPLIT', 'AT THE START'); return; }
-    if (editBusy('CAN NOT SPLIT')) return;
+    if (editBusy('CAN NOT SPLIT', 'CLICK AGAIN')) return;
     songEdit('CAN NOT SPLIT', 'song_split', String(cut));
     const end = srEnd(w);
     w.len = cut - w.start;
@@ -209,7 +209,7 @@ export function doUnique(i, then) {
  * Only stopped (the menu has no Merge while it plays). The hold ends here. */
 function doMerge(i, j) {
     if (i < 0 || j < 0 || i === j || S.playing) return;
-    if (editBusy('CAN NOT MERGE')) return;
+    if (editBusy('CAN NOT MERGE', 'CLICK AGAIN')) return;
     combineRange(i, j, lockOf('MERGING', 'MERGED', 'CAN NOT MERGE'));
 }
 
@@ -247,7 +247,7 @@ export function flattenRefused() {
 export function flattenSong() {
     const m = S.song, n = m.sr.length;
     if (flattenRefused()) return;
-    if (editBusy('CAN NOT FLATTEN')) return;
+    if (editBusy('CAN NOT FLATTEN', 'CLICK AGAIN')) return;
     if (n === 1) { doUnique(0); return; }
     combineRange(0, n - 1, lockOf('FLATTENING', 'FLATTENED', 'CAN NOT FLATTEN'));
     repaint();
@@ -300,7 +300,7 @@ export const isSongCopy = (c) => !!c && (c.kind === 'song_region' || c.kind === 
 
 export function copyStep(k) {
     const src = S.copySrc;
-    if (src && !isSongCopy(src)) return;                 /* another kind of copy: not mixed */
+    if (src && !isSongCopy(src)) { showActionPopup('CAN NOT COPY', 'ANOTHER COPY HELD'); return; }   /* (not mixed) */
     if (!src) {
         const i = songRegionAt(stepTarget(k));
         if (i < 0) { showActionPopup('COPY', 'NO REGION HERE'); return; }
@@ -316,12 +316,12 @@ export function copyStep(k) {
 function startPaste(src, at) {
     /* where the source is, is the DSP's answer while an edit is on its way:
      * not taken blind, and said so (tap again once it is in) */
-    if (editBusy('NOT PASTED')) return;
+    if (editBusy('CAN NOT PASTE')) return;
     const m = S.song, i = m.sr.findIndex((x) => x.start === src.start);
-    if (i < 0) { S.copySrc = null; showActionPopup('NOT PASTED', 'REGION MOVED'); return; }
+    if (i < 0) { S.copySrc = null; showActionPopup('CAN NOT PASTE', 'REGION MOVED'); return; }
     const w = m.sr[i], cut = src.kind === 'cut_song_region';
     if (at + w.len > SONG_MAX_STEPS) { showActionPopup('CAN NOT PASTE', 'PAST THE END'); return; }
-    if (cut && at === w.start) return;                   /* moved onto itself */
+    if (cut && at === w.start) { showActionPopup('CAN NOT PASTE', 'SAME PLACE'); return; }   /* (moved onto itself) */
     const g = { kind: 'paste', sel: 1, src: w.start, at, len: w.len, cut, name: regionLabel(w, i) };
     if (m.sr.some((x) => !(cut && x === w) && x.start < at + w.len && srEnd(x) > at)) {
         S.songDlg = g;                                   /* Extend is the default (the mockup's) */
@@ -424,7 +424,7 @@ export function takeOut(t) {
     const h = S.songHeld, i = holdRegion(h);
     h.used = true;
     if (i < 0) return;
-    if (editPending() || linkInFlight || linkQ.length) { showActionPopup('NOT TAKEN OUT', 'TAP AGAIN'); return; }
+    if (editPending() || linkInFlight || linkQ.length) { showActionPopup('CAN NOT TAKE OUT', 'TAP AGAIN'); return; }
     const w = S.song.sr[i], name = regionLabel(w, i);
     /* what loses work asks first (Josh, 2026-12-03): a unique region's track
      * (its own copy goes) and a region's last track (the region goes) — a
@@ -449,7 +449,7 @@ export function takeOut(t) {
      * gets its place back */
     const refused = () => { if (S.songHeld === h) { h.rs = was.rs; h.pos = was.pos; h.isNew = was.isNew; h.linked = was.linked; } };
     linkWrite('song_out', w.start + ' ' + t, { edit: 'CAN NOT TAKE OUT', refused });
-    showActionPopup('TRACK ' + (t + 1) + ' TAKEN OUT', gone ? name + ' DELETED' : 'OF ' + name);
+    showActionPopup('T' + (t + 1) + ' TAKEN OUT', gone ? name + ' DELETED' : 'OF ' + name);
     S.screenDirty = true;
 }
 

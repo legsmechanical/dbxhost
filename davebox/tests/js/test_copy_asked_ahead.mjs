@@ -41,6 +41,7 @@ globalThis.host_module_set_params = () => true;
  * and what copy_ready answers (READY: the state for the newest prep). */
 let NEED = new Set(), READY = 0, PREP_SEQ = -1;
 globalThis.host_module_get_param = (k) => {
+    if (k === 'song_sr') return '0|';   /* (the engine always answers: no song, no regions) */
     if (k === 'pa_list') return LIST;
     if (String(k).startsWith('copy_need_')) return NEED.has(k.slice(10)) ? '1' : '0';
     if (k === 'copy_ready') return PREP_SEQ < 0 ? '' : PREP_SEQ + ' ' + READY;

@@ -76,30 +76,30 @@ function drawEditDialog(g) {
     if (g.kind === 'sqrec') {
         drawKitHeader('RECORD CLIPS TO SONG?', false);
         drawKitList([{ label: 'Layer', hdr: true }, { label: 'Overwrite', hdr: true }], g.sel, {});
-        drawKitHintRow(MV_FOOTER_Y, [['CLICK', 'RECORD'], ['BACK', 'CANCEL']]);
+        drawKitHintRow(MV_FOOTER_Y, [['CLK', 'RECORD'], ['BACK', 'OUT']]);
         return;
     }
     if (g.kind === 'insert') {
         drawKitPrompt('INSERT AT ' + posText(g.at), [songLenText(g.n), 'JOG: ' + ZOOM_UNITS[g.z] + ' STEPS'],
-                      [['CLICK', 'INSERT'], ['BACK', 'CANCEL']]);
+                      [['CLK', 'INSERT'], ['BACK', 'OUT']]);
         return;
     }
     if (g.kind === 'paste') {
         drawKitHeader('PASTE ' + g.name + ' AT ' + posText(g.at), false);
         drawKitList([{ label: 'Overwrite', hdr: true }, { label: 'Extend', hdr: true, value: 'RIPPLE' }], g.sel, {});
-        drawKitHintRow(MV_FOOTER_Y, [['CLICK', 'OK'], ['BACK', 'CANCEL']]);
+        drawKitHintRow(MV_FOOTER_Y, [['CLK', 'OK'], ['BACK', 'OUT']]);
         return;
     }
     if (g.kind === 'editlink') {
         drawKitHeader('T' + (g.t + 1) + ' CLIP IS LINKED', false);
         const rows = [{ label: 'Edit linked clip', hdr: true }, { label: 'Make unique first', hdr: true }];
         drawKitList(rows.slice(0, g.n), g.sel, {});
-        drawKitHintRow(MV_FOOTER_Y, [['CLICK', 'OK'], ['BACK', 'CANCEL']]);
+        drawKitHintRow(MV_FOOTER_Y, [['CLK', 'OK'], ['BACK', 'OUT']]);
         return;
     }
     drawKitHeader('DELETE ' + g.name, false);
     drawKitList([{ label: 'Close the gap', hdr: true, value: 'RIPPLE' }, { label: 'Leave the gap', hdr: true }], g.sel, {});
-    drawKitHintRow(MV_FOOTER_Y, [['CLICK', 'OK'], ['BACK', 'CANCEL']]);
+    drawKitHintRow(MV_FOOTER_Y, [['CLK', 'OK'], ['BACK', 'OUT']]);
 }
 
 export function dlgCC(d1, d2) {
@@ -138,7 +138,7 @@ export function dlgCC(d1, d2) {
              * been refused and the song read again), never as it was when
              * the prompt opened */
             const w = S.song.sr.find((x) => x.start === g.start);
-            if (!w) showActionPopup('NOT DELETED', 'REGION MOVED');
+            if (!w) showActionPopup('CAN NOT DELETE', 'REGION MOVED');
             else {
                 deleteRegion(w.start, w.len, g.sel === 0);
                 showActionPopup('DELETED', g.sel === 0 ? 'GAP CLOSED' : g.name);

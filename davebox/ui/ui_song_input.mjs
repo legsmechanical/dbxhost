@@ -20,7 +20,7 @@ import { SESSION_ROWS, SONG_ZOOMS, heldRegion, holdAssigned, isUnique, lastPage,
          songRegionAt, songReread, songStepPos, spanText, srEnd, stepSpan, stepTarget,
          trackHas } from './ui_song_model.mjs';
 import { songPoll } from './ui_song_poll.mjs';
-import { songSqWaits } from './ui_song_sq.mjs';
+import { songSqReset, songSqWaits } from './ui_song_sq.mjs';
 import { linkWrite, songDropQueue, songWrite } from './ui_song_queue.mjs';
 
 /* ---- entering and leaving ------------------------------------------------ */
@@ -75,6 +75,7 @@ export function songProjectReset() {
     host_module_set_param('song_edit', '0 0');
     host_module_set_param('song_aud', '-1');
     songDropQueue();
+    songSqReset();
     S.song = songEmptyMirror();
     S.songPage = 0;
 }
@@ -170,6 +171,7 @@ export function songOnStepPress(k) {
     } else if (S.deleteHeld) {
         const i = songRegionAt(stepTarget(k));
         if (i >= 0) startDelete(i);
+        else showActionPopup('CAN NOT DELETE', 'NO REGION HERE');
     } else if (S.copyHeld) {
         copyStep(k);
     } else {
@@ -209,7 +211,9 @@ export function songOnPlay() {
         h.used = true;
         from = h.pos;
         const lq = S.launchQuant | 0;
-        if (S.playing && !S.shiftHeld && lq > 0) {
+        /* a queued jump only while the song runs (the engine queues it
+         * then, and otherwise starts the song at once, seq8_song_verbs) */
+        if (S.song.run && S.playing && !S.shiftHeld && lq > 0) {
             if (songSqWaits('CAN NOT JUMP')) return true;
             host_module_set_param('song_jump', String(from));
             showActionPopup('JUMP TO ' + posText(from), 'AT ' + (JUMP_AT[lq] || 'NEXT BAR'));
@@ -258,7 +262,7 @@ export function songOnRec() {
     if (!songLive() || songModalUp() || !songAtRest()) return false;
     /* Shift + Record too: Step Record is the clip world's, and would write
      * Session clips from the song's steps */
-    showActionPopup(S.shiftHeld ? 'STEP RECORD' : 'RECORD', 'NOT IN SONG MODE');
+    showActionPopup(S.shiftHeld ? 'CAN NOT STEP RECORD' : 'CAN NOT RECORD', 'OPEN A REGION FIRST');
     return true;
 }
 

@@ -249,7 +249,7 @@ step('⭐⭐ a paste that would land on a region: the prompt (08), Extend the de
     assert(headerText() === 'PASTE S1 AT BAR 6', 'header ' + headerText());
     assert(labels() === 'Overwrite,Extend=RIPPLE', 'rows ' + labels());
     assert(list().sel === 1, 'Extend is not the default');
-    assert(hints() === JSON.stringify([['CLICK', 'OK'], ['BACK', 'CANCEL']]), 'hints ' + hints());
+    assert(hints() === JSON.stringify([['CLK', 'OK'], ['BACK', 'OUT']]), 'hints ' + hints());
     cc(BACK, 127); cc(BACK, 0); tick();
     assert(!S.songDlg && !keys().length, 'Back pasted');
 });
@@ -288,7 +288,7 @@ step('⭐⭐ a paste tapped while an edit is unanswered: not taken blind, a card
     stepDown(8); stepUp(8);                         /* the first paste: unanswered */
     tick(2);
     stepDown(12); stepUp(12);                       /* the second, before the answer */
-    assert(popup() === 'NOT PASTED|TAP AGAIN', popup());
+    assert(popup() === 'CAN NOT PASTE|TAP AGAIN', popup());
     defer = false; while (waiting.length) answer();
     tick(8);
     const k = keys().filter((x) => /^song_paste/.test(x));

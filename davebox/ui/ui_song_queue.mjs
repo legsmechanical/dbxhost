@@ -95,8 +95,7 @@ export function songEdit(title, key, val, refused) {
 }
 
 /* The jobs that run only with the transport stopped and take every input
- * while they run (Josh, 2026-11-30): Merge, Make unique (and Flatten, which
- * has no gesture in this version). A flight's `lock` says what the screen
+ * while they run (Josh, 2026-11-30): Merge, Make unique and Flatten Song. A flight's `lock` says what the screen
  * says: `card` while it runs, `done` (with `name`) when it is in, `fail` when
  * the wait for its answer gives up. */
 export const lockOf = (card, done, fail, name) => ({ card, done, fail, name: name || null });
@@ -159,9 +158,9 @@ export function editPending(but) {
 
 /* An edit not answered yet stands in the way of one that names a region:
  * refused, and said under `title` (tap again once it is in). true: refused. */
-export function editBusy(title) {
+export function editBusy(title, again) {
     if (!editPending()) return false;
-    showActionPopup(title, 'TAP AGAIN');
+    showActionPopup(title, again || 'TAP AGAIN');
     return true;
 }
 
