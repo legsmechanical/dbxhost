@@ -101,6 +101,9 @@ the section into a versioned heading at release time.
 - **LIVE ARP no longer leaves notes hanging** on a track playing a Schwung instrument: letting go
   of the pads just after the arp played a note could leave that note sounding (more often the
   faster the arp), and the same pitch then stayed silent until a panic.
+- **LIVE ARP's notes all keep their Gate**: letting go of the pads cut the note the arp was
+  playing short, and so did lifting one pad of a chord while the arp played that pad's note. Moving
+  from one chord to the next no longer cuts the last note short.
 - **Schwung->Link works, and is saved with each project**: it moved from Host Settings to
   Project Settings, is Off in new projects, and now sends the Schwung channels to Live in every
   set (it sent nothing when no track was routed to a Move instrument, and Live received the

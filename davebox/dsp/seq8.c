@@ -7496,6 +7496,24 @@ static void tarp_silence(seq8_instance_t *inst, seq8_track_t *tr) {
     }
 }
 
+/* The last pad let go (latch off): the arp stops, but the note it is playing
+ * ends at its gate, as every arp note does (ruled 2026-12-11) — tarp_tick
+ * counts the gate and the tail down with nothing held. What else ends one
+ * early still does: the next chord's first note (tarp_fire_step), and every
+ * silence (stop, mute, clip switch, arp off) through tarp_silence. */
+static void tarp_release(seq8_instance_t *inst, seq8_track_t *tr) {
+    arp_engine_t *a = &tr->tarp;
+    const uint8_t  s_on = a->sounding_active, s_p = a->sounding_pitch;
+    const uint32_t s_g  = a->gate_remaining;
+    const uint8_t  t_on = a->tail_active, t_p = a->tail_pitch;
+    const uint32_t t_g  = a->tail_remaining;
+    (void)inst;
+    arp_clear_runtime(a);
+    a->sounding_active = s_on; a->sounding_pitch = s_p; a->gate_remaining = s_g;
+    a->tail_active     = t_on; a->tail_pitch     = t_p; a->tail_remaining = t_g;
+    tr->tarp_physical = 0;
+}
+
 /* Drop latched (non-physical) entries from TARP held buffer. If nothing is
  * physically held afterward, fall through to full silence. Used by both
  * tarp_latch=0 and the explicit tarp_clear_latched user shortcut. */
@@ -8113,7 +8131,7 @@ static void live_note_off(seq8_instance_t *inst, seq8_track_t *tr,
     if (!tr->tarp_latch) {
         arp_remove_note(&tr->tarp, pitch);
         if (tr->tarp.held_count == 0)
-            tarp_silence(inst, tr);
+            tarp_release(inst, tr);
     } else {
         /* Latch on: pad released but buffer keeps the pitch. Mark non-physical
          * so a later latch-off knows to drop this entry. */
@@ -8122,7 +8140,16 @@ static void live_note_off(seq8_instance_t *inst, seq8_track_t *tr,
             if (a->held_pitch[i] == pitch) { a->held_physical[i] = 0; break; }
     }
     /* Safety belt: if pfx chain has this pitch active (e.g., tarp toggled on
-     * while pad was held), release it now. No-op if already inactive. */
+     * while pad was held), release it now. No-op if already inactive.
+     * Not when it is the ARP's note of that pitch: the arp ends it at its
+     * gate (ruled 2026-12-11). The arp's fire took the pitch over — the
+     * retrigger guard in pfx_note_on ended any pad note it found there. */
+    {
+        const arp_engine_t *a = &tr->tarp;
+        if ((a->sounding_active && a->sounding_pitch == pitch) ||
+            (a->tail_active && a->tail_pitch == pitch))
+            return;
+    }
     inst->emit_bypass_swing = 1;
     pfx_note_off_imm(inst, tr, pitch);
     inst->emit_bypass_swing = 0;

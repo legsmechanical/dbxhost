@@ -1348,6 +1348,8 @@ LIVE ARP arpeggiates live pad and external input only, on melodic tracks and Sli
 
 The controls match [SEQ ARP](#134-seq-arp), except that Retrigger defaults to Off. Knob 8 adds Latch (LATCH), which keeps the arp running after you let go of the pads.
 
+Every note the arp plays lasts its Gate, including the last one: letting go of the pads stops the arp, and the note it was playing finishes its length.
+
 - To latch, press [Loop] while holding pads (with a LIVE ARP style set). Press [Loop] again with pads held to unlatch.
 - Press [Loop] with no pads held to clear the latched notes. Latch stays on.
 - Stop, [Delete] + [Play], or switching to Session View unlatches.
