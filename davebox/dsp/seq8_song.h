@@ -179,6 +179,8 @@ typedef struct {
     uint32_t dws, dwl;                   /* the drum window the clip's master-clock automation and pressure read */
     uint32_t pos0, offn, kp;
     uint32_t Rx;                         /* Combine, written in: where a ratchet's hits stop (0: the region's end) */
+    uint32_t Rc;                         /* Combine, kept live: the region stops inside the copy here (0: it does not) —
+                                          * a ratchet whose hits run past it is written as its hits, cut there */
     uint8_t  rneg;                       /* ...and a note before the region plays its hits inside it (carried on into) */
     uint8_t  rmx;                        /* ...a Slicer clip with REMIX on: its remixed notes (ur_rmx_n) */
     uint8_t  fin;                        /* a Combine's region on a finer step than its own: its ratchets carried as Make unique carries them (ur_rx) */

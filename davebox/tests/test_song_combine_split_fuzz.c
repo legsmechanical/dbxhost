@@ -276,11 +276,8 @@ static int fuzz(int s0, int s1, int drum, int verbose) {
  * exactly these — one fixed or one more both go red, so the lists say what
  * is open now (found by this fuzz, 2026-12-04; seq8_flatten.c / the unroll
  * engine, not this test):
- *   ratchet past a seam — a ratchet on a note just before a region the copy
- *     launches no longer: live the launch cuts its hits, the copy's live
- *     ratchet rings on (melodic 100);
- *   (drum: none now; -1 holds an empty list's place). */
-static const int KNOWN_M[] = { 100 };
+ *   (none now: -1 holds an empty list's place). */
+static const int KNOWN_M[] = { -1 };
 static const int KNOWN_D[] = { -1 };
 static int known_check(int drum, int s0, int s1) {
     const int *k = drum ? KNOWN_D : KNOWN_M;

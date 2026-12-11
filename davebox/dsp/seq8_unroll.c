@@ -207,13 +207,109 @@ static void fl_rmx_sound(seq8_instance_t *inst, int t, const clip_t *src, uint16
  * once the copy is written, a note whose step holds another sound is given
  * its own (clip_snd_settle: clip_t.xs). SPI thread, one copy at a time. */
 static uint8_t ur_nsnd[CLIP_NOTE_CAP(CLIP_CAP_MAX)][5];
-static void ur_snd(int ni, const clip_t *src, const note_t *n, uint16_t sidx, int rmx, int t) {
-    if (ni < 0 || (uint32_t)ni >= CLIP_NOTE_CAP(CLIP_CAP_MAX) || !g_inst) return;
-    uint8_t *x = ur_nsnd[ni];
+static void ur_snd_x(uint8_t *x, const clip_t *src, const note_t *n, uint16_t sidx, int rmx, int t) {
     if (!rmx && n->pad[0] && n->pad[0] <= src->xs_n) { memcpy(x, src->xs[n->pad[0] - 1], 5); return; }   /* (a copy's note with its own) */
     x[0] = src->step_xrev[sidx]; x[1] = src->step_xsemi[sidx]; x[2] = src->step_xstart[sidx]; x[3] = src->step_xlen[sidx];
     x[4] = 0;
     if (rmx) { fl_rmx_sound(g_inst, t, src, sidx, n->pitch, &x[0], &x[1]); x[4] = ur_rmx_sv[ur_rmx_ni]; }   /* (a ROLL repeat: its level) */
+}
+static void ur_snd(int ni, const clip_t *src, const note_t *n, uint16_t sidx, int rmx, int t) {
+    if (ni < 0 || (uint32_t)ni >= CLIP_NOTE_CAP(CLIP_CAP_MAX) || !g_inst) return;
+    ur_snd_x(ur_nsnd[ni], src, n, sidx, rmx, t);
+}
+
+/* A Combine's ratchet cut where its region stopped inside the copy
+ * (song_unroll_t.Rc): written as its hits up to there, each its own note —
+ * but a hit note answers to the step it rounds to, and that step's settings
+ * (ratchet, Random, sound) are shared with every other note on it. So the
+ * cut ratchets are held while the copy's other notes are written — each
+ * claiming its own step when it would have, as written whole, so a step's
+ * settings go to the note they went to before (ur_cprov) — then
+ * (ur_cut_flush) each is written as its hits only where no other note
+ * wants any of its hits' steps otherwise; else whole, as before (its hits
+ * ring on: the copy can say no more). SPI thread, one copy at a time. */
+#define UR_CUT_MAX  64
+#define UR_CUT_HITS 8
+typedef struct {
+    uint32_t w[UR_CUT_HITS];          /* each hit's tick in the copy (w[0]: the note's own) */
+    uint16_t d[UR_CUT_HITS];          /* ...and the copy step it answers to */
+    uint64_t key;                     /* its region and source step: notes with one key want the same settings */
+    uint16_t gate, hgate;             /* written whole: its gate; as hits: each hit's */
+    uint8_t  m, r, rnd, pitch, vel, mine, ok;
+    uint8_t  exact;                   /* every hit lands on its tick (the copy's live quantize reaches it) */
+    uint8_t  prov;                    /* 1: it holds its own step (ur_cprov), its settings written as whole;
+                                       * 2: it shares that of `own`, held by one of the same settings */
+    uint8_t  own;
+    uint8_t  contested;               /* another note wanted its step after it held it */
+    uint8_t  sx[4], snd[5];           /* its step's sound settings, its own sound */
+} ur_cut_t;
+static ur_cut_t ur_cut[UR_CUT_MAX];
+static int ur_cutn;
+static uint8_t ur_cprov[CLIP_CAP_MAX];    /* a written step held by a held ratchet: its index + 1, else 0 */
+
+/* A note claims written step d at level `mine` (ur_own): 1 = it takes the
+ * step's settings. A held ratchet that holds the step and loses it, or keeps
+ * it against another note, is told so — unless that note is another held
+ * ratchet of the same settings (`key`: its region and source step; cut,
+ * the two are written as hits together or not at all). */
+static int ur_claim(uint16_t d, uint8_t mine, uint64_t key, int held) {
+    if (ur_own[d] >= mine) {
+        if (ur_cprov[d] && !(held && ur_cut[ur_cprov[d] - 1].key == key)) ur_cut[ur_cprov[d] - 1].contested = 1;
+        return 0;
+    }
+    if (ur_cprov[d]) { ur_cut[ur_cprov[d] - 1].prov = 0; ur_cprov[d] = 0; }
+    ur_own[d] = mine;
+    return 1;
+}
+
+/* The held cut ratchets into copy dst, once its other notes are written. */
+static void ur_cut_flush(clip_t *dst) {
+    int changed = 1;
+    for (int i = 0; i < ur_cutn; i++)                /* (a Random step: its hits would each roll it) */
+        ur_cut[i].ok = ur_cut[i].exact && ur_cut[i].prov && !ur_cut[i].contested
+                       && (ur_cut[i].rnd == 0 || ur_cut[i].rnd >= 100);
+    while (changed) {
+        changed = 0;
+        for (int i = 0; i < ur_cutn; i++) {
+            ur_cut_t *c = &ur_cut[i];
+            if (!c->ok) continue;
+            int ok = 1;
+            if (c->prov == 2 && !ur_cut[c->own].ok) ok = 0;       /* (one step, one way: with the one it shares) */
+            for (int j = 0; j < ur_cutn && ok; j++)
+                if (ur_cut[j].prov == 2 && ur_cut[j].own == i && !ur_cut[j].ok) ok = 0;
+            for (int h = 1; h < c->m && ok; h++) {
+                const uint16_t S = c->d[h];
+                if (S == c->d[0] || !ur_own[S]) continue;
+                /* a step another note holds: only another held ratchet of
+                 * the same settings (its key), written as hits too */
+                const int j = ur_cprov[S] - 1;
+                if (j < 0 || ur_cut[j].key != c->key || !ur_cut[j].ok) ok = 0;
+            }
+            if (!ok) { c->ok = 0; changed = 1; }
+        }
+    }
+    for (int i = 0; i < ur_cutn; i++) {
+        const ur_cut_t *c = &ur_cut[i];
+        const int nh = c->ok ? c->m : 1;
+        for (int h = 0; h < nh; h++) {
+            const int ni = clip_insert_note(dst, c->w[h], c->ok ? c->hgate : c->gate, c->pitch, c->vel);
+            if (ni < 0) continue;
+            if ((uint32_t)ni < CLIP_NOTE_CAP(CLIP_CAP_MAX)) memcpy(ur_nsnd[ni], c->snd, 5);
+            if (!c->ok) continue;                     /* (whole: its step's settings went in when it was held) */
+            const uint16_t d = c->d[h];
+            if (h && ur_own[d]) {                     /* (a step of its own already, or a like one's) */
+                if (d == c->d[0] || ur_cprov[d]) dst->step_ratchet[d] = 0;
+                continue;
+            }
+            ur_own[d] = 2;
+            dst->step_random[d] = h ? 0 : c->rnd;      /* (a later hit is never rolled: its note fired) */
+            dst->step_ratchet[d] = 0;
+            dst->step_xrev[d] = c->sx[0]; dst->step_xsemi[d] = c->sx[1];
+            dst->step_xstart[d] = c->sx[2]; dst->step_xlen[d] = c->sx[3];
+        }
+    }
+    for (int i = 0; i < ur_cutn; i++) ur_cprov[ur_cut[i].d[0]] = 0;
+    ur_cutn = 0;
 }
 /* Every note of copy cl whose step holds another sound than its own
  * (ur_nsnd by note index) given its own in the clip's list. 0 = more
@@ -424,8 +520,7 @@ static int ur_notes(song_unroll_t *u, const clip_t *src, clip_t *dst) {
                             if (rni < 0) continue;
                             ur_snd(rni, src, n, sidx, u->rmx, u->t);
                             const uint16_t d = note_step(w, dst->cap, u->tps_out);
-                            if (ur_own[d] >= 2) continue;
-                            ur_own[d] = 2;
+                            if (!ur_claim(d, 2, 0, 0)) continue;
                             dst->step_random[d] = src->step_random[sidx];
                             dst->step_ratchet[d] = (uint8_t)(rc >= 2 ? rc : 0);
                             dst->step_xrev[d] = src->step_xrev[sidx]; dst->step_xsemi[d] = src->step_xsemi[sidx];
@@ -445,6 +540,57 @@ static int ur_notes(song_unroll_t *u, const clip_t *src, clip_t *dst) {
                         }
                         continue;
                     }
+                    if (u->Rc && src->step_ratchet[sidx] >= 2
+                        && out + (int64_t)(src->step_ratchet[sidx] - 1u) * (u->tps / src->step_ratchet[sidx]) >= (int64_t)u->Rc) {
+                        /* Combine: a ratchet whose hits run past where its
+                         * region stopped inside the copy — live the stop
+                         * cut them, the copy plays on: held, to be written
+                         * as its hits up to there (ur_cut_flush) */
+                        const uint32_t rm = src->step_ratchet[sidx], rsp = u->tps / rm;
+                        uint32_t mh = 0;
+                        while (mh < rm && out + (int64_t)mh * rsp < (int64_t)u->Rc) mh++;
+                        if (!dst) { u->notes += mh; continue; }   /* (counted as hits: the most it can take) */
+                        if (ur_cutn < UR_CUT_MAX && rm <= UR_CUT_HITS) {
+                            ur_cut_t *c = &ur_cut[ur_cutn++];
+                            const int64_t F = (int64_t)u->xo + out;
+                            const uint32_t ct = dst->cap * (uint32_t)u->tps_out;
+                            c->exact = 1;
+                            for (uint32_t h = 0; h < mh; h++) {
+                                const uint32_t Fh = (uint32_t)(F + (int64_t)h * rsp);
+                                c->w[h] = h ? ur_place(u, dst, Fh, 0, 0, 0)
+                                            : ur_place(u, dst, (uint32_t)F, !(m && u->aud), F - ed + dl, dl);
+                                c->d[h] = note_step(c->w[h], dst->cap, u->tps_out);
+                                /* (a hit the quantize cannot put on its tick: written whole instead) */
+                                if (h && ur_eff(c->w[h], dst->cap, u->tps_out, u->qo) != Fh % ct) c->exact = 0;
+                            }
+                            spent += 4u * mh;
+                            c->m = (uint8_t)mh; c->r = (uint8_t)rm; c->rnd = src->step_random[sidx];
+                            c->key = (uint64_t)u->xo << 16 | sidx;
+                            c->gate = u->lenb ? u->lenb : n->gate; c->hgate = (uint16_t)rsp;
+                            c->pitch = n->pitch; c->vel = n->vel;
+                            c->mine = c->w[0] >= (uint32_t)c->d[0] * u->tps_out ? 2 : 1;
+                            c->sx[0] = src->step_xrev[sidx]; c->sx[1] = src->step_xsemi[sidx];
+                            c->sx[2] = src->step_xstart[sidx]; c->sx[3] = src->step_xlen[sidx];
+                            if (u->rmx) fl_rmx_sound(ur_inst, u->t, src, sidx, n->pitch, &c->sx[0], &c->sx[1]);
+                            if (g_inst) ur_snd_x(c->snd, src, n, sidx, u->rmx, u->t);
+                            c->prov = 0;
+                            /* (a note there already — even an early one it would
+                             * outrank — plays by that step's settings too) */
+                            c->contested = ur_own[c->d[0]] && !ur_cprov[c->d[0]];
+                            if (!ur_claim(c->d[0], c->mine, c->key, 1)) {
+                                const int j = ur_cprov[c->d[0]] - 1;
+                                if (j >= 0 && ur_cut[j].key == c->key) { c->prov = 2; c->own = (uint8_t)j; }
+                            } else {   /* its step, as it would have held it written whole */
+                                const uint16_t d = c->d[0];
+                                ur_cprov[d] = (uint8_t)ur_cutn; c->prov = 1;
+                                dst->step_random[d] = c->rnd; dst->step_ratchet[d] = c->r;
+                                dst->step_xrev[d] = c->sx[0]; dst->step_xsemi[d] = c->sx[1];
+                                dst->step_xstart[d] = c->sx[2]; dst->step_xlen[d] = c->sx[3];
+                            }
+                            continue;
+                        }
+                        /* (no room to hold it: written whole, as before) */
+                    }
                     if (!dst) {
                         u->notes += u->wi ? (uint32_t)fl_wi_note(u, src, NULL, (uint32_t)((int64_t)u->xo + out), n, sidx) : 1u;
                         continue;
@@ -460,8 +606,8 @@ static int ur_notes(song_unroll_t *u, const clip_t *src, clip_t *dst) {
                     ur_snd(wni, src, n, sidx, u->rmx, u->t);
                     const uint16_t d = note_step(w, dst->cap, u->tps_out);
                     const uint8_t mine = w >= (uint32_t)d * u->tps_out ? 2 : 1;
-                    if (ur_own[d] >= mine) continue;   /* the step's settings are a note's on its start, or the first early one's */
-                    ur_own[d] = mine;
+                    /* the step's settings are a note's on its start, or the first early one's */
+                    if (!ur_claim(d, mine, 0, 0)) continue;
                     dst->step_random[d] = src->step_random[sidx];
                     dst->step_ratchet[d] = src->step_ratchet[sidx];
                     dst->step_xrev[d] = src->step_xrev[sidx]; dst->step_xsemi[d] = src->step_xsemi[sidx];
@@ -1045,6 +1191,7 @@ static int song_unroll_run(seq8_instance_t *inst, const song_job_t *j) {
             dst->pp_dir_state = +1;
             if (u->qo != u->q) dl->pfx_params.quantize = 0;
             memset(ur_own, 0, sizeof ur_own);
+            memset(ur_cprov, 0, sizeof ur_cprov);
             u->k = u->k0;
             u->phase = UR_WRITE;
             return 0;
@@ -1069,6 +1216,7 @@ static int song_unroll_run(seq8_instance_t *inst, const song_job_t *j) {
         dst->pp_dir_state = +1;                   /* (its quantize stays: the notes keep their micro-timing) */
         if (u->qo != u->q) dst->pfx_params.quantize = 0;   /* ...unless it is in the positions */
         memset(ur_own, 0, sizeof ur_own);
+        memset(ur_cprov, 0, sizeof ur_cprov);
         u->k = u->k0;
         u->phase = UR_WRITE;
         return 0;

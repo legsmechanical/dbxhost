@@ -4,7 +4,11 @@
  *     lane whose ratchet's note quantize fires just BEFORE that offset:
  *     live the launch never fires the note, so none of its hits play. The
  *     copy, on a finer step than the lane's, used to write the later hit
- *     (Make unique of that region alone, and a Combine over it).
+ *     (Make unique of that region alone, and a Combine over it);
+ *   stop — a ratchet on a note just before a region's end, inside a
+ *     Combine's span (a gap after it): live the stop cuts its later hits;
+ *     the combined copy, playing on through, used to let its live ratchet
+ *     ring on (cut, as live: ruled 2026-12-11).
  * Each song plays, is edited, plays again: the note-ons must match. */
 #include "unroll_fuzz.h"
 
@@ -65,9 +69,95 @@ static void launch_combine(void) {
     printf("PASS: launch: Combine writes no ratchet hit of a note fired before a region's launch\n");
 }
 
+/* track 1, clip 1: 96 ticks a step, loop steps 1..2, quantize 76; its note
+ * at 145 fires 85 ticks into each pass, a ratchet of 4 (24 ticks apart).
+ * Linked for 20 steps (480 ticks): its third pass's note fires at 469 and
+ * the region stops at 480 — live, one hit. A gap, then the clip again. */
+static void stop_combine(void) {
+    hx_t *h = hx_create(NULL);
+    seq8_instance_t *inst = (seq8_instance_t *)h->inst;
+    HX_NO_LEAD(h);
+    hx_set_param(h, "bpm", "120");
+    hx_set_param(h, "t1_c1_step_0_toggle", "60 100");
+    clip_t *cl = &inst->tracks[1].clips[1];
+    cl->note_count = 0;
+    cl->ticks_per_step = 96; cl->length = 2; cl->loop_start = 1;
+    clip_insert_note(cl, 145, 40, 50, 100);
+    clip_build_steps_from_notes(cl);
+    cl->step_ratchet[2] = 4;
+    cl->pfx_params.quantize = 76;
+    HX_ASSERT(sv_link_len(h, 0, 1, 1, 20) == SONG_JOB_OK, "setup: the link");
+    HX_ASSERT(sv_link_len(h, 24, 1, 1, 8) == SONG_JOB_OK, "setup: the clip again, after a gap");
+    hx_set_param(h, "t7_c1_step_0_toggle", "40 1");
+    HX_ASSERT(sv_link_len(h, 32, 7, 1, 1) == SONG_JOB_OK, "setup: the song's end");
+    play(h, 32, g_a, &g_an);
+    int hits = 0;
+    for (int i = 0; i < g_an; i++) hits += !g_a[i].kind && g_a[i].a == 50 && g_a[i].tick >= 469 && g_a[i].tick < 576;
+    HX_ASSERT(hits == 1, "stop: live, the region's stop cuts the ratchet to its one hit before it");
+    HX_ASSERT(sv_combine(h, 0, 24) == SONG_JOB_OK, "stop: Combine");
+    play(h, 32, g_b, &g_bn);
+    HX_ASSERT(same("stop, Combine"), "stop: the combined copy cuts the ratchet where its region stopped, as live");
+    hx_destroy(h);
+    printf("PASS: stop: a Combine cuts a ratchet at a region's stop inside its span, as live\n");
+}
+
+/* ...the same, but the region after the gap starts on the copy step the
+ * cut hit rounds into, with a ratchet of its own there: a step holds one
+ * ratchet, so the cut ratchet cannot be written as its hits without taking
+ * that one. KNOWN-OPEN: it is written whole (its hits ring on, as before
+ * the cut was written) — and the other region's ratchet keeps every hit. */
+static void stop_shared_step(void) {
+    hx_t *h = hx_create(NULL);
+    seq8_instance_t *inst = (seq8_instance_t *)h->inst;
+    HX_NO_LEAD(h);
+    hx_set_param(h, "bpm", "120");
+    hx_set_param(h, "t1_c1_step_0_toggle", "60 100");
+    hx_set_param(h, "t1_c0_step_0_toggle", "60 100");
+    clip_t *cl = &inst->tracks[1].clips[1];
+    cl->note_count = 0;
+    cl->ticks_per_step = 96; cl->length = 2; cl->loop_start = 1;
+    clip_insert_note(cl, 145, 40, 50, 100);
+    clip_build_steps_from_notes(cl);
+    cl->step_ratchet[2] = 4;
+    cl->pfx_params.quantize = 76;
+    clip_t *c0 = &inst->tracks[1].clips[0];      /* clip 0: a note on its first step, a ratchet of 2 */
+    c0->note_count = 0;
+    c0->ticks_per_step = 96; c0->length = 2; c0->loop_start = 0;
+    clip_insert_note(c0, 0, 40, 70, 100);
+    clip_build_steps_from_notes(c0);
+    c0->step_ratchet[0] = 2;
+    c0->pfx_params.quantize = 76;
+    HX_ASSERT(sv_link_len(h, 0, 1, 1, 20) == SONG_JOB_OK, "setup: the link");
+    HX_ASSERT(sv_link_len(h, 20, 1, 0, 8) == SONG_JOB_OK, "setup: clip 0 right after it");
+    hx_set_param(h, "t7_c1_step_0_toggle", "40 1");
+    HX_ASSERT(sv_link_len(h, 28, 7, 1, 1) == SONG_JOB_OK, "setup: the song's end");
+    play(h, 28, g_a, &g_an);
+    HX_ASSERT(sv_combine(h, 0, 20) == SONG_JOB_OK, "shared step: Combine");
+    play(h, 28, g_b, &g_bn);
+    int lost = 0, extra = 0;
+    for (int i = 0; i < g_an; i++) {
+        if (g_a[i].kind) continue;
+        int in = 0;
+        for (int j = 0; j < g_bn && !in; j++) in = !g_b[j].kind && g_b[j].tick == g_a[i].tick && g_b[j].a == g_a[i].a && g_b[j].b == g_a[i].b;
+        lost += !in;
+    }
+    for (int j = 0; j < g_bn; j++) {
+        if (g_b[j].kind) continue;
+        int in = 0;
+        for (int i = 0; i < g_an && !in; i++) in = !g_a[i].kind && g_a[i].tick == g_b[j].tick && g_a[i].a == g_b[j].a && g_a[i].b == g_b[j].b;
+        if (!in) { extra++; HX_ASSERT(g_b[j].a == 50 && g_b[j].tick >= 480 && g_b[j].tick < 480 + 96, "shared step: only the cut ratchet's own hits ring on"); }
+    }
+    HX_ASSERT(lost == 0, "shared step: every note live plays is in the combined play (the other region's ratchet keeps its hits)");
+    printf("  shared step: %d hit(s) of the cut ratchet ring on (KNOWN-OPEN: a step holds one ratchet)\n", extra);
+    hx_destroy(h);
+    printf("PASS: stop: a cut ratchet sharing a step with another's is written whole, and costs that one nothing\n");
+}
+
 int main(void) {
     launch_unique();
     launch_combine();
+    stop_combine();
+    stop_shared_step();
     printf("PASS: song ratchet seams\n");
     return 0;
 }

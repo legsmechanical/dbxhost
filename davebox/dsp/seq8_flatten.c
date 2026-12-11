@@ -850,6 +850,15 @@ static int fl_region_setup(seq8_instance_t *inst, int i, int notes) {
     u->Rx = 0;
     if (notes && f->i0 + i + 1 < s->rg_n[f->t] && i + 1 < f->rn && song_link_cont(inst, f->t, f->i0 + i + 1))
         u->Rx = f->span - (sp.start - f->a0) * (uint32_t)TICKS_PER_STEP;
+    /* ...and where the copy keeps them live: the region stopping inside the
+     * copy (what follows launches, or a gap) cut them there live, but the
+     * copy plays on through — so a ratchet running past that point is
+     * written as its hits, up to it (the copy's own end cuts as the region's
+     * did: nothing to do there) */
+    u->Rc = 0;
+    if (notes && !f->wi && !u->Rx && (sp.start - f->a0) * (uint32_t)TICKS_PER_STEP + u->R < f->span
+        && !(i + 1 < f->rn && song_edge_cont(inst, f->t, f->i0 + i + 1, NULL, NULL)))
+        u->Rc = u->R;
     u->kN = (u->pos0 + u->R - 1) / u->cyc + 1;
     u->k = u->k0;
     /* the first region, carried on into from before the span, or a link
@@ -1801,6 +1810,8 @@ static int song_flatten_run(seq8_instance_t *inst, const song_job_t *j) {
         if (r <= 0) return r < 0;
         fl_unit_settings(inst, k, 0);
         memset(ur_own, 0, sizeof ur_own);
+        memset(ur_cprov, 0, sizeof ur_cprov);
+        ur_cutn = 0;
         f->ri = 0; f->rin = 0;
         f->phase = FL_WRITE;
         return 0;
@@ -1817,6 +1828,7 @@ static int song_flatten_run(seq8_instance_t *inst, const song_job_t *j) {
             f->ri++;
             return 0;
         }
+        ur_cut_flush(dst);                        /* (the ratchets cut where a region stopped: once every other note has its step) */
         if (f->ord) {                             /* written in: walked in time order, into the second row */
             f->sorted = 0;
             f->phase = FL_SORT;

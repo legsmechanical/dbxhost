@@ -111,6 +111,10 @@ the section into a versioned heading at release time.
   automation no longer fail with room to spare.
 - **Song Mode: clearing a stretch that reaches into a unique region keeps the region before it**:
   the part of that region before the cleared steps stays, where the whole region could vanish.
+- **Combine cuts a ratchet where its region ended**: a ratchet on a note just before the end of a
+  region inside the combined span (before a gap or another region) rang on in the copy; it is cut
+  there, as it was live. (Where a cut hit would land on a step another note needs with other
+  settings, the copy keeps the ratchet whole, as before.)
 - **Make unique and Combine add no ratchet hit at a region entered partway into its clip**: a
   ratchet note that note quantize moves to just before the region's start never plays there, but
   the copy played its later hit.
