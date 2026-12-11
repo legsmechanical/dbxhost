@@ -2804,7 +2804,7 @@ Play your clips in Session View as you would live, and the song is written as yo
 
 **Undo**
 
-[Undo] takes back the last change to the song's regions: making, resizing, pasting, deleting, splitting or merging a region, Insert, Make unique, a color, a track tapped in or out, a clip copied in. Making a region and tapping its tracks in is one step. [Shift] + [Undo] puts it back. A Merge, Make unique or Flatten Song needs the transport stopped to be undone or put back, as it does to be made (the screen says CAN NOT UNDO, TRANSPORT RUNNING). It is one step deep, as everywhere else, and the last edit wins: after an edit in a region's clip, [Undo] takes back that edit instead. A deleted unique region comes back with its notes. Clear Song and Flatten Song ask first and can't be undone; after either, the song edit before it can't be undone either (the screen says SONG CHANGED).
+[Undo] takes back the last change to the song's regions: making, resizing, pasting, deleting, splitting or merging a region, Insert, Make unique, a color, a track tapped in or out, a clip copied in. Making a region and tapping its tracks in is one step. [Shift] + [Undo] puts it back. A Merge, Make unique or Flatten Song needs the transport stopped to be undone or put back, as it does to be made (the screen says CAN NOT UNDO, TRANSPORT RUNNING). It is one step deep, as everywhere else, and the last edit wins: after an edit in a region's clip, [Undo] takes back that edit instead. A deleted unique region comes back with its notes. Clear Song asks first and can't be undone; after it, the song edit before it can't be undone either (the screen says SONG CHANGED). Flatten Song asks first too, and one [Undo] puts the song's regions back.
 
 **The Song menu**
 

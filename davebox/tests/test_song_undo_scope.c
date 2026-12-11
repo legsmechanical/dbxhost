@@ -3,6 +3,7 @@
  *   track never moves the first track's links on that later step's Undo.
  *   A clip undo step naming a region's copy goes once the song lets go of
  *   that row: Undo never writes the old take over a new region on the row.
+ *   Flatten Song (one Combine over the whole song) is one Undo step.
  *   While playing, song Undo / Redo of a step made by Combine or Make unique
  *   is refused (SONG_JOB_PLAYING); any other step's Undo runs.
  *   A malformed edit answers (no staged step left behind, Undo not BUSY).
@@ -114,6 +115,19 @@ int main(void) {
     HX_ASSERT(has_pitch(1, c1, 74) && !has_pitch(1, c1, 72) && !has_pitch(1, c1, 80), "setup: the new copy's content");
     hx_set_param(H, "undo_restore", "1");
     HX_ASSERT(has_pitch(1, c1, 74) && !has_pitch(1, c1, 72), "Undo wrote an old take's step over the row's new region");
+    hx_set_param(H, "song_clear", "");
+    song_flush(H);
+
+    /* ---- Flatten Song (the whole song, first region to last, through one
+     * Combine — gaps included): one Undo puts every region back, Redo flattens
+     * it again ---- */
+    link1(0, 1, 0);
+    link1(16, 1, 0);
+    link1(48, 1, 0);
+    HX_ASSERT(S->sr_n == 3, "setup: three regions");
+    HX_ASSERT(edit("song_combine", "0 48") == SONG_JOB_OK && S->sr_n == 1, "setup: flattened");
+    HX_ASSERT(edit("song_undo", "") == SONG_JOB_OK && S->sr_n == 3, "Undo of Flatten Song did not put the song's regions back");
+    HX_ASSERT(edit("song_redo", "") == SONG_JOB_OK && S->sr_n == 1, "Redo of Flatten Song did not flatten it again");
     hx_set_param(H, "song_clear", "");
     song_flush(H);
 

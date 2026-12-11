@@ -235,7 +235,7 @@ function combineRange(i, j, w0) {
 /* Flatten Song (Josh, 2026-12-02): the whole song, first region to last, one
  * unique region — a Merge over all of it, so its rules are Merge's (effects
  * live, a track baked only where its regions' settings differ; stopped only).
- * One linked region alone: made unique. Asked first (no undo).
+ * One linked region alone: made unique. Asked first; one Undo step, as a Merge.
  * Its refusals (said; true: refused): the menu asks them before its confirm too. */
 export function flattenRefused() {
     const sr = S.song.sr;
