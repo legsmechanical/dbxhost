@@ -282,10 +282,6 @@ static int fuzz(int s0, int s1, int drum, int verbose) {
  *     chain's launch pass (song_chain_pos's e0) only when the chain's
  *     elapsed position differs from the entry's own offset, and a split's
  *     offset IS that position (melodic 4 7 27 47 57 74 129, drum 107);
- *   Scale — a SETTING lane (a NOTE FX value the regions differ in) written
- *     through the Scale of the cc lane joined before it: fl_scale_pick never
- *     clears sco / sctr, so a target no region automates keeps the last
- *     one's Scale (melodic 114: the second clip's velocity +8 plays +11);
  *   ratchet past a seam — a ratchet on a note just before a region the copy
  *     launches no longer: live the launch cuts its hits, the copy's live
  *     ratchet rings on (melodic 100);
@@ -293,7 +289,7 @@ static int fuzz(int s0, int s1, int drum, int verbose) {
  *     half cleared) on a drum lane with a ratchet and quantize: the written
  *     copy strikes a hit live does not; Make unique of that region alone
  *     writes the same hit (drum 14). */
-static const int KNOWN_M[] = { 4, 7, 27, 47, 57, 74, 100, 114, 129 };
+static const int KNOWN_M[] = { 4, 7, 27, 47, 57, 74, 100, 129 };
 static const int KNOWN_D[] = { 14, 107 };
 static int known_check(int drum, int s0, int s1) {
     const int *k = drum ? KNOWN_D : KNOWN_M;

@@ -111,6 +111,9 @@ the section into a versioned heading at release time.
   automation no longer fail with room to spare.
 - **Song Mode: clearing a stretch that reaches into a unique region keeps the region before it**:
   the part of that region before the cleared steps stays, where the whole region could vanish.
+- **Combine keeps each region's own NOTE FX setting**: where the combined regions differed in a
+  NOTE FX setting and the track also had automation with a Scale, the copy could play a region's
+  setting through that Scale (a velocity +8 played as +11).
 - **LIVE ARP no longer leaves notes hanging** on a track playing a Schwung instrument: letting go
   of the pads just after the arp played a note could leave that note sounding (more often the
   faster the arp), and the same pitch then stayed silent until a panic.

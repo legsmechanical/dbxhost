@@ -1119,6 +1119,7 @@ static void fl_scale_pick(seq8_instance_t *inst) {
     const uint16_t tgt = f->tgt[f->ti];
     int seen = 0;
     f->ksc = 1;
+    f->sco = 0; f->sctr = 0;                    /* not the last target's: one no region automates has none */
     for (int i = 0; i < f->rn && f->ksc; i++) {
         const pa_entry_t *e = fl_entry(inst, i, tgt);
         if (!e) continue;
