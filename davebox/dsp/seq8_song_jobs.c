@@ -140,12 +140,28 @@ static void song_rel_after(seq8_instance_t *inst, int t) {
     }
 }
 
+/* The unique edit's rows, every one locked by the feeder: its swap writes
+ * into them (a Merge's Audio composite, which no copy job waited for). */
+static int song_uq_rows_locked(const seq8_instance_t *inst) {
+    const song_uq_t *q = &inst->song.uq;
+    const uint64_t lk = __atomic_load_n(&inst->hid_locked, __ATOMIC_ACQUIRE);
+    for (int t = 0; t < SONG_TRACKS; t++) {
+        if (!((q->want >> t) & 1u)) continue;
+        if (q->row[t] != SONG_RG_NONE && !((lk >> q->row[t]) & 1u)) return 0;
+    }
+    return 1;
+}
+
 /* One job. 0 = not yet. */
 static int song_job_run(seq8_instance_t *inst, song_job_t *j) {
     song_t *s = &inst->song;
     inst->note_epoch_t[j->t]++;      /* a job rewrites one of this track's hidden clips */
     if (j->kind == SONG_JOB_FLATTEN) return song_flatten_run(inst, j);
-    if (j->kind == SONG_JOB_UQS) { song_uq_swap(inst); return 1; }
+    if (j->kind == SONG_JOB_UQS) {
+        if (!song_uq_rows_locked(inst)) return 0;   /* (the feeder locks them: next block) */
+        song_uq_swap(inst);
+        return 1;
+    }
     if (j->kind == SONG_JOB_UQB) {
         if (s->uq.err && !s->ur.busy) return 1;  /* the edit failed already: nothing more to build */
         if (!j->asis) return song_unroll_run(inst, j);   /* written out as it plays */

@@ -67,11 +67,24 @@ static inline int hid_row_inited(const seq8_instance_t *inst, int c) {
     return c < CLIP_HID0 || ((inst->hid_inited >> (c - CLIP_HID0)) & 1u);
 }
 
-/* SPI thread or a load: row h is in RAM and holds defaults at the very least. */
+#ifdef SEQ8_TESTING
+static unsigned g_hid_self_locks;      /* rows hid_row_ensure had to lock itself (an mlock on its thread) */
+static int g_hid_refill_hold;          /* the feeder locks no song rows while set */
+#endif
+
+/* SPI thread or a load: row h is in RAM and holds defaults at the very least.
+ * On the SPI thread the row is one the feeder has locked already (every
+ * caller waits for it: an mlock there is a syscall and page faults); a load
+ * may lock it here. */
 static void hid_row_ensure(seq8_instance_t *inst, int h) {
     const uint64_t bit = 1ull << h;
     if (inst->hid_inited & bit) return;
-    if (!(__atomic_load_n(&inst->hid_locked, __ATOMIC_ACQUIRE) & bit)) hid_row_lock(inst, h);
+    if (!(__atomic_load_n(&inst->hid_locked, __ATOMIC_ACQUIRE) & bit)) {
+#ifdef SEQ8_TESTING
+        g_hid_self_locks++;
+#endif
+        hid_row_lock(inst, h);
+    }
     for (int t = 0; t < NUM_TRACKS; t++) {
         clip_init(&inst->tracks[t].clips[CLIP_HID0 + h]);
         au_clip_defaults(&inst->au_store[t][CLIP_HID0 + h]);
@@ -95,6 +108,9 @@ static void hid_pool_refill(seq8_instance_t *inst) {
         __atomic_store_n(&inst->dc_ring_head, ph + 1, __ATOMIC_RELEASE);
     }
     if (!song_rows_wanted(inst)) return;
+#ifdef SEQ8_TESTING
+    if (g_hid_refill_hold) return;
+#endif
     locked = __atomic_load_n(&inst->hid_locked, __ATOMIC_ACQUIRE);
     owned = song_hid_mask(&inst->song);
     /* rows a job holds (a placement being built, a source kept for a copy)

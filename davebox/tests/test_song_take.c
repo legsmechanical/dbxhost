@@ -363,6 +363,26 @@ int main(void) {
         HX_ASSERT(!cl->npart && !cl->pspan, "still a composite");
         HX_ASSERT(!((I->song.prows[4] >> p0) & 1u) && !((I->song.prows[4] >> p1) & 1u), "the parts' rows are still the song's");   /* internal: the rows composites name as parts (song.prows) — no read-back */
         HX_ASSERT(p0 != row && p1 != row, "setup: the parts' rows are not the region's own");
+        /* Undo of the Merge after its render: the two regions back as they
+         * were (the step kept their rows, samples and all); Redo: the one
+         * rendered clip again */
+        {
+            hx_set_param(h, "song_undo", "");
+            hx_render(h, 8);
+            song_rb_entry_t u0, u1;                        /* (rg_at's entry is one static: copied) */
+            const int have0 = rg_at(h, 4, 0) != NULL;
+            if (have0) u0 = *rg_at(h, 4, 0);
+            const int have1 = rg_at(h, 4, 24) != NULL;
+            if (have1) u1 = *rg_at(h, 4, 24);
+            HX_ASSERT(have0 && u0.len == 16 && u0.row == p0 && have1 && u1.len == 16 && u1.slot == 1,
+                      "Undo after the render: the unique region and the link, as they were");
+            HX_ASSERT(!strcmp(au_slot(I, 4, CLIP_HID0 + p0)->name, "ramp.wav"), "Undo after the render: the unique region's own sample");
+            hx_set_param(h, "song_redo", "");
+            hx_render(h, 8);
+            const song_rb_entry_t *u = rg_at(h, 4, 0);
+            HX_ASSERT(u && u->len == 40 && u->row == row && !cl->npart && !strcmp(cl->name, "take.wav"),
+                      "Redo after the render: not the one rendered clip");
+        }
         hx_set_param(h, "song_undo_drop", "");          /* (an undo step keeps the rows it names) */
         const uint64_t used = song_track_rows(&I->song, 4);   /* internal: the track's rows in use (song_track_rows) — no read-back */
         const int held = I->song.hold[4];                      /* internal: the track's rows held (song.hold) — no read-back */

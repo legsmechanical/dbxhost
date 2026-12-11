@@ -511,6 +511,38 @@ int main(void) {
         HX_ASSERT(!held && !song_jobs_busy(I), "rows held");
         hx_destroy(h);
     }
+    /* ---- a Merge of Audio regions only (no copy job waits for a row): its
+     * composite's row is locked by the feeder before the swap writes into it,
+     * never by the swap itself — an mlock on the SPI thread ---- */
+    {
+        hx_t *h = rig();
+        seq8_instance_t *I = (seq8_instance_t *)h->inst;
+        for (int r = 0; r < 2; r++) {
+            key(h, "song_link", "%d %d %d", r * 16, 4, 0); hx_set_param(h, "song_link_done", "");
+            key(h, "song_len", "%d %d", r * 16, 16, 0);
+            key(h, "song_unique", "%d", r * 16, 0, 0);
+            wait_jobs(h);
+        }
+        HX_ASSERT(sr_unique(h) == 2, "setup: two unique Audio regions");
+        /* the feeder holds off, and its spare rows (locked, never used) are
+         * not locked yet: the Merge gets a row no one has locked (a burst of
+         * edits used the spares). A row once used stays locked (seq8.c). */
+        g_hid_refill_hold = 1;
+        __atomic_and_fetch(&I->hid_locked, I->hid_inited, __ATOMIC_RELEASE);   /* internal: the row masks (hid_locked / hid_inited) — no read-back */
+        HX_ASSERT(song_shared_row(I, 1u << 4, 0, 0) >= 0
+                  && !((I->hid_locked >> song_shared_row(I, 1u << 4, 0, 0)) & 1u), "setup: the Merge's row is not locked");
+        g_hid_self_locks = 0;
+        key(h, "song_combine", "%d %d", 0, 16, 0);
+        for (int b = 0; b < 16; b++) hx_render(h, 1);
+        snprintf(m, sizeof m, "the swap wrote into a row the feeder had not locked (%u rows locked on the render thread)", g_hid_self_locks);
+        HX_ASSERT(g_hid_self_locks == 0, m);
+        HX_ASSERT(song_jobs_busy(I) && sr_n(h) == 2, "the Merge did not wait for its row");
+        g_hid_refill_hold = 0;                              /* the feeder: the row locked, then the swap */
+        wait_jobs(h);
+        snprintf(m, sizeof m, "merged once the row was locked (answered %d, %d regions, %u self-locks)", song_dg(h).err, sr_n(h), g_hid_self_locks);
+        HX_ASSERT(song_dg(h).err == SONG_JOB_OK && sr_n(h) == 1 && g_hid_self_locks == 0, m);
+        hx_destroy(h);
+    }
     printf("PASS: song combine on an Audio track: a composite of its regions, frame for frame in every play mode "
            "(made longer, split, save / load, deleted; the rows its copies take, at the cap; at the cap on the Audio track itself; 16 parts a track, not song-wide)\n");
     return 0;
