@@ -272,7 +272,7 @@ export function hardResetClip(t, ac, join) {
     noteUndoUnit(); S.undoSeqArpSnapshot = null;
     if (isAudioTrack(t)) { S.auInfo[t][ac] = null; auMarkStale(t, ac); }   /* its sample goes too (a Slicer's stays: the track's) */
     if (S.trackPadMode[t] === PAD_MODE_DRUM) {
-        /* Drum clip reset: clip_init all 32 lanes; midi_note preserved */
+        /* Drum clip reset: clip_init all 32 lanes; lane notes are the track's, untouched */
         S.pendingDefaultSetParams.unshift({ key: 't' + t + '_c' + ac + '_drum_reset', val: '1', _local: true });
         S.clearDrainHold = 1;
         for (let l = 0; l < DRUM_LANES; l++) {
@@ -652,7 +652,7 @@ export function copyPage(t, ctx, where, src, dst, cut) {
     return nlen;
 }
 
-/* Copy active clip's lane srcLane to dstLane (same track, preserves dst midi_note). */
+/* Copy active clip's lane srcLane to dstLane (same track, the lane notes are the track's, untouched). */
 export function copyDrumLane(t, srcLane, dstLane) {
     if (srcLane === dstLane) return;
     if (copyAskedAhead([5, 0, t, S.trackActiveClip[t], srcLane, dstLane], 'COPY', () => copyDrumLane(t, srcLane, dstLane))) return;
@@ -717,7 +717,7 @@ export function captureRow(row, plan) {
     showActionPopup('CAPTURED', 'TO ROW ' + (row + 1));
 }
 
-/* Copy all 32 lanes of drum_clips[srcC] on srcT to drum_clips[dstC] on dstT; preserve dst midi_notes. */
+/* Copy all 32 lanes of drum_clips[srcC] on srcT to drum_clips[dstC] on dstT; they play on dstT's lane notes. */
 export function copyDrumClip(srcT, srcC, dstT, dstC) {
     if (srcT === dstT && srcC === dstC) return;
     if (copyAskedAhead([3, 0, srcT, srcC, dstT, dstC], 'COPY', () => copyDrumClip(srcT, srcC, dstT, dstC))) return;

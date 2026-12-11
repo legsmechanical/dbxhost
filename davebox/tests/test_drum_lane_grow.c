@@ -60,7 +60,7 @@ int main(void) {
         HX_ASSERT(!dl->cb_pending, "the lane's pending flag cleared with its answer");
         /* a step past 256 */
         dl->clip.length = 1024;
-        clip_insert_note(&dl->clip, 900u * dl->clip.ticks_per_step, 12, dl->midi_note, 100);
+        clip_insert_note(&dl->clip, 900u * dl->clip.ticks_per_step, 12, inst->tracks[2].drum_lane_note[5], 100);
         clip_build_steps_from_notes(&dl->clip);
         HX_ASSERT(dl->clip.steps[900], "a note at step 900");
         /* ---- the lane reset key lets the block go; the Undo blocks with it ---- */
@@ -187,7 +187,7 @@ int main(void) {
         hx_set_param(h, "drum_clip_copy", "2 0 2 2");
         const drum_clip_t *dc2 = inst->tracks[2].drum_clips[2];
         HX_ASSERT(!dc2 || !dl_owned(dc2, 5) || dc2->lane_p[5]->clip.length <= dc2->lane_p[5]->clip.cap, "clip copy: refused");
-        clip_insert_note(&dl->clip, 900u * dl->clip.ticks_per_step, 12, dl->midi_note, 100);
+        clip_insert_note(&dl->clip, 900u * dl->clip.ticks_per_step, 12, inst->tracks[2].drum_lane_note[5], 100);
         clip_build_steps_from_notes(&dl->clip);
         {   /* Make unique copies it whole, into a lane grown as far */
             const int c = unique_row(h, 1024);
@@ -224,7 +224,7 @@ int main(void) {
         grow(h, 2, 0, 5, 512);
         HX_ASSERT(dl->clip.ext, "control: the Session lane grown");
         dl->clip.length = 512;
-        clip_insert_note(&dl->clip, 400u * dl->clip.ticks_per_step, 12, dl->midi_note, 100);
+        clip_insert_note(&dl->clip, 400u * dl->clip.ticks_per_step, 12, inst->tracks[2].drum_lane_note[5], 100);
         clip_build_steps_from_notes(&dl->clip);
         const int c = unique_row(h, 512);
         HX_ASSERT(inst->tracks[2].drum_clips[c]->lane_p[5]->clip.ext, "control: the region's lane grown");

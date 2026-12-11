@@ -80,7 +80,7 @@ int main(void) {
         drum_lane_t *dl = I->tracks[2].drum_clips[0]->lane_p[5];
         HX_ASSERT(dl->clip.ext && dl->clip.cap == CAP, "setup: lane 5 grew");
         dl->clip.length = CAP;
-        clip_insert_note(&dl->clip, ST(900), 12, dl->midi_note, 100);
+        clip_insert_note(&dl->clip, ST(900), 12, I->tracks[2].drum_lane_note[5], 100);
         clip_build_steps_from_notes(&dl->clip);
         hx_render(h, 4);
         hx_set_param(h, "t2_audclip", "0 16 -2|L5;a 0 100 12;L9;a 48 100 12");

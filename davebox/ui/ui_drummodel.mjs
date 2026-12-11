@@ -89,7 +89,7 @@ export function computePadNoteMap() {
     } else if (S.trackPadMode[t] === PAD_MODE_DRUM) {
         /* Drum mode: left half (cols 0-3) maps to drum lanes via drumPadToLane;
          * right half (cols 4-7) is velocity zones (no note dispatch).
-         * For each pad we store the corresponding lane's midi_note, or 0xFF
+         * For each pad we store the corresponding lane's note (the track's), or 0xFF
          * for velocity-zone slots so DSP on_midi skips dispatch (JS still
          * handles vel-zone arming as state, independent of note routing). */
         const page = S.drumLanePage[t] | 0;
@@ -179,7 +179,7 @@ export function computePadNoteMap() {
          * so we bake the runtime octave offset into the pushed payload while
          * leaving S.padNoteMap itself unshifted (the stock-Schwung fallback
          * path still adds the offset at dispatch). Drum tracks ignore the
-         * offset (lane midi_notes are fixed). Session View: pads launch
+         * offset (lane notes are the track's). Session View: pads launch
          * clips — emit all-0xFF so DSP on_midi skips dispatch. Track-view
          * re-entry triggers another computePadNoteMap() in tick(). */
         /* PHASE-1: pad dispatch is muted while a modal gesture owns the pad
@@ -265,7 +265,8 @@ export function syncDrumLaneSteps(t, l) {
     }
 }
 
-/** Sync lane notes and hit-presence for all lanes of track t (active clip).
+/** Sync lane notes (the track's, the same on every clip) and hit-presence (the
+ * active clip's) for all lanes of track t.
  * One batched get_param ("tN_drum_meta") instead of 2×32+2 individual calls —
  * each get_param round-trips the SPI RT thread, and this runs on every drum
  * clip switch, so the old 66-call burst hitched playback (density-independent:

@@ -71,7 +71,7 @@ int main(void) {
     drum_lane_t *src = lane(I, 0, 5);
     HX_ASSERT(src->clip.ext && src->clip.cap == CAP, "setup: lane 5 grew");
     src->clip.length = CAP;
-    clip_insert_note(&src->clip, 900u * src->clip.ticks_per_step, 12, src->midi_note, 100);
+    clip_insert_note(&src->clip, 900u * src->clip.ticks_per_step, 12, I->tracks[T].drum_lane_note[5], 100);
     clip_build_steps_from_notes(&src->clip);
     HX_ASSERT(whole(I, 0), "setup: notes at steps 3 and 900 (lane 5), step 1 (lane 9)");
     hx_render(h, 6);                                     /* the drum image's Undo blocks made ahead */
@@ -161,7 +161,7 @@ int main(void) {
         hx_render(h, 6);
         drum_lane_t *l9 = lane(I, 0, 9);
         HX_ASSERT(l9->clip.ext && l9->clip.cap == 512, "control: lane 9 grew");
-        clip_insert_note(&l9->clip, 300u * l9->clip.ticks_per_step, 12, l9->midi_note, 100);
+        clip_insert_note(&l9->clip, 300u * l9->clip.ticks_per_step, 12, I->tracks[T].drum_lane_note[9], 100);
         clip_build_steps_from_notes(&l9->clip);
         HX_ASSERT(l9->clip.steps[300], "control: a note at step 300 since");
         hx_set_param(h, "undo_restore", "1");
@@ -176,7 +176,7 @@ int main(void) {
         HX_ASSERT(prep(h, "5 0 2 0 5 7") == 1, "the lane copy's room is made");
         hx_set_param(h, "t2_l5_copy_to", "7");
         drum_lane_t *l7 = lane(I, 0, 7);
-        HX_ASSERT(l7 && l7->clip.ext && l7->clip.steps[3] && l7->clip.steps[900] && l7->midi_note != src->midi_note
+        HX_ASSERT(l7 && l7->clip.ext && l7->clip.steps[3] && l7->clip.steps[900] && I->tracks[T].drum_lane_note[7] != I->tracks[T].drum_lane_note[5]
                   && whole(I, 0), "lane 5 copied onto lane 7 whole, lane 7 keeping its pitch");
         hx_set_param(h, "undo_restore", "1");
         HX_ASSERT(!l7->clip.steps[3] && !l7->clip.steps[900] && whole(I, 0), "Undo empties lane 7 again");

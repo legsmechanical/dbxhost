@@ -197,7 +197,7 @@ static void song_edge_go_on(seq8_instance_t *inst, int t, int i) {
             const clip_t *lc = &dl_r(cd, l)->clip;
             for (uint16_t k = 0; k < lc->note_count; k++)
                 if (lc->notes[k].active && (lc->notes[k].pad[1] & (FL_PAD_KEY | FL_PAD_OWN))) {
-                    const uint8_t mn = dl_r(cd, l)->midi_note & 0x7F;
+                    const uint8_t mn = tr->drum_lane_note[l] & 0x7F;
                     bkn[mn >> 6] |= 1ull << (mn & 63);
                     break;
                 }

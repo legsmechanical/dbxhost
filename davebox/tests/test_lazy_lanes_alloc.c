@@ -38,7 +38,7 @@ int main(void) {
     }
     HX_ASSERT(owned_lanes(tr) == 0, "a fresh drum track owns 0 lanes");
     HX_ASSERT(inst->lane_owned == 0, "the instance has handed out no lane");
-    HX_ASSERT(dl_r(tr->drum_clips[0], 7)->midi_note == DRUM_BASE_NOTE + 7, "lane 7 reads its own pitch");
+    HX_ASSERT(tr->drum_lane_note[7] == DRUM_BASE_NOTE + 7, "lane 7 reads its own pitch");
     HX_ASSERT(dl_r(tr->drum_clips[0], 7)->clip.length == SEQ_STEPS_DEFAULT, "and the default length");
 
     /* ---- 2. one note on lane 3 ---- */

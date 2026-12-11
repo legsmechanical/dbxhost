@@ -33,7 +33,7 @@ static hx_t *drum_song(void) {
     clip_t *cl = &ln->clip;
     cl->note_count = 0;
     cl->ticks_per_step = 48; cl->length = 7; cl->loop_start = 3;
-    clip_insert_note(cl, 276, 76, ln->midi_note, 80);
+    clip_insert_note(cl, 276, 76, inst->tracks[2].drum_lane_note[8], 80);
     clip_build_steps_from_notes(cl);
     cl->step_ratchet[6] = 2;
     ln->pfx_params.quantize = 48;

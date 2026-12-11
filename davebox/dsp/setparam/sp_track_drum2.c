@@ -710,7 +710,7 @@ static int sp_track_drum2(sp_ctx_t *cx) {
          * JS batches all queued drum note-ons for the recordArmedTrack into
          * one call so a chord-press lands in DSP within a single audio
          * buffer (previously trickled one-per-tick via .shift()).
-         * Each pitch routes to the drum lane whose midi_note matches and
+         * Each pitch routes to the drum lane whose note (the track's) matches and
          * inserts a step hit at that lane's current playback position.
          * Gate initially GATE_TICKS; updated to actual hold time on
          * drum_record_note_off. */
@@ -739,10 +739,10 @@ static int sp_track_drum2(sp_ctx_t *cx) {
                     while (*sp >= '0' && *sp <= '9') { vel = vel * 10 + (*sp++ - '0'); }
                 }
                 vel = clamp_i(vel, 1, 127);
-                /* Find lane by matching midi_note */
+                /* Find lane by matching the track's lane note */
                 int lane = -1;
                 { int l; for (l = 0; l < DRUM_LANES; l++) {
-                    if (dl_r(dc, l)->midi_note == (uint8_t)pitch) { lane = l; break; }
+                    if (tr->drum_lane_note[l] == (uint8_t)pitch) { lane = l; break; }
                 }}
                 drum_lane_t *rwl = lane >= 0 ? dl_w_pool(inst, dc, lane) : NULL;   /* live input: pool only */
                 if (rwl) {
@@ -910,7 +910,7 @@ static int sp_track_drum2(sp_ctx_t *cx) {
                 pitch2 = clamp_i(pitch2, 0, 127);
                 int lane2  = -1;
                 { int l2; for (l2 = 0; l2 < DRUM_LANES; l2++) {
-                    if (dl_r(dc2, l2)->midi_note == (uint8_t)pitch2) { lane2 = l2; break; }
+                    if (tr->drum_lane_note[l2] == (uint8_t)pitch2) { lane2 = l2; break; }
                 }}
                 if (lane2 >= 0 && tr->drum_rec_pending_active[lane2]
                         && tr->drum_rec_pending_clip[lane2] != ac2) {

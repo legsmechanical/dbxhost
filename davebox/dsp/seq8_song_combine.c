@@ -141,7 +141,7 @@ static uint32_t song_clip_sig(const seq8_instance_t *inst, int t, int sc, uint32
     for (int l = 0; dc && l < DRUM_LANES; l++) {
         if (!dl_owned(dc, l)) continue;
         const drum_lane_t *dl = dl_r(dc, l);
-        CBH(l); CBH(dl->midi_note);
+        CBH(l); CBH(tr->drum_lane_note[l]);
         const uint8_t *p = (const uint8_t *)&dl->pfx_params;
         for (size_t k = 0; k < sizeof dl->pfx_params; k++) CBH(p[k]);
         h = song_clip_sig1(&dl->clip, h);
@@ -207,7 +207,7 @@ static uint32_t song_comb_sig(const seq8_instance_t *inst, uint32_t a, uint32_t 
 #undef CBH
 
 /* What one track's copy may take from the song's memory: its two rows grown
- * to the span (a drum track's: a lane each per note its lanes play). */
+ * to the span (a drum track's: one per lane any of its regions plays). */
 static size_t song_comb_cost(const seq8_instance_t *inst, int t, uint32_t a, uint32_t b) {
     const song_t *s = &inst->song;
     const seq8_track_t *tr = &inst->tracks[t];
@@ -215,7 +215,7 @@ static size_t song_comb_cost(const seq8_instance_t *inst, int t, uint32_t a, uin
     size_t one = 0;
     if (cap > SEQ_STEPS) for (int k = 0; k < CB_N; k++) one += cb_have(k, cap > CLIP_CAP_MAX ? CLIP_CAP_MAX : cap);
     if (tr->pad_mode != PAD_MODE_DRUM) return 2 * one;
-    uint8_t seen[128] = { 0 };
+    uint32_t seen = 0;                            /* (a unit per lane any region plays) */
     int units = 0;
     for (int i = 0; i < s->rg_n[t]; i++) {
         const song_rg_t *r = &s->rg[t][i];
@@ -224,7 +224,7 @@ static size_t song_comb_cost(const seq8_instance_t *inst, int t, uint32_t a, uin
         const int sc = SONG_RG_LINKED(r) ? SONG_RG_SLOT(r) : CLIP_HID0 + r->row;
         const drum_clip_t *dc = tr->drum_clips[sc];
         for (int l = 0; dc && l < DRUM_LANES; l++)
-            if (dl_owned(dc, l) && !seen[dl_r(dc, l)->midi_note & 0x7F]++) units++;
+            if (dl_owned(dc, l) && !((seen >> l) & 1u)) { seen |= 1u << l; units++; }
     }
     return 2 * (size_t)(units ? units : 1) * one;
 }

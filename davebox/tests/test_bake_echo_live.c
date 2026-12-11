@@ -190,7 +190,7 @@ static hx_t *setup(int seed, int bake, char *desc, size_t dn) {
         /* wide: near pitches (an echo or harmony copy can land on another
          * note), never the same pitch twice (that is restrikes, kept out) */
         static const int NEAR[] = { 0, 0, 2, 3, 5, 7, 12 };
-        uint8_t p = g_drum ? ln->midi_note : g_wide ? (uint8_t)(60 + NEAR[rnd(7)]) : (uint8_t)(36 + 24 * i);
+        uint8_t p = g_drum ? inst->tracks[2].drum_lane_note[1] : g_wide ? (uint8_t)(60 + NEAR[rnd(7)]) : (uint8_t)(36 + 24 * i);
         if (g_wide) for (int again = 1; again; ) { again = 0; for (int q = 0; q < g_non; q++) if (g_pit[q] == p) { p++; again = 1; } }
         if (g_non < 4) { g_pit[g_non] = p; g_ons[g_non++] = (uint32_t)tk; }
         clip_insert_note(cl, (uint32_t)tk, (uint16_t)g, p, 90);

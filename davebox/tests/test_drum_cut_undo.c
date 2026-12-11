@@ -17,7 +17,7 @@ static void put(seq8_instance_t *I, int t, int c, int l, int step, int vel) {
     HX_ASSERT(dc, "setup: drum clip allocated");
     clip_t *cl = &(*hx_lane_w(dc, l)).clip;
     cl->steps[step] = 1; cl->step_note_count[step] = 1;
-    cl->step_notes[step][0] = (*dl_r(dc, l)).midi_note; cl->step_vel[step] = (uint8_t)vel;
+    cl->step_notes[step][0] = I->tracks[t].drum_lane_note[l]; cl->step_vel[step] = (uint8_t)vel;
     cl->active = 1; clip_migrate_to_notes(cl);
 }
 static int has(seq8_instance_t *I, int t, int c, int l, int step) {

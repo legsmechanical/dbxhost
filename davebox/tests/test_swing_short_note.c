@@ -20,7 +20,7 @@ static void one(int drum, const char *bpm, int kind, int amt, uint32_t at, uint1
         hx_set_param(h, "t2_l0_note_add", "0 100 6");
         drum_lane_t *ln = dl_w(inst, inst->tracks[2].drum_clips[0], 1);
         HX_ASSERT(ln, "control: the lane");
-        cl = &ln->clip; p = ln->midi_note;
+        cl = &ln->clip; p = inst->tracks[2].drum_lane_note[1];
         ln->pfx_params.gate_time = 20;                 /* a short lane gate: the hit is short */
     } else {
         hx_set_param(h, "t1_c0_step_0_toggle", "40 100");
@@ -68,7 +68,7 @@ static int merged_closed(int drum, int amt, uint32_t at, uint16_t gate) {
     if (drum) {
         hx_set_param(h, "t2_l0_note_add", "0 100 6");
         drum_lane_t *ln = dl_w(inst, inst->tracks[2].drum_clips[0], 1);
-        cl = &ln->clip; p = ln->midi_note; ln->pfx_params.gate_time = 20;
+        cl = &ln->clip; p = inst->tracks[2].drum_lane_note[1]; ln->pfx_params.gate_time = 20;
     } else { hx_set_param(h, "t1_c0_step_0_toggle", "40 100"); cl = &inst->tracks[1].clips[0]; p = 40; }
     cl->note_count = 0; cl->ticks_per_step = 24; cl->length = 16; cl->loop_start = 0;
     clip_insert_note(cl, at, gate, p, 100);
@@ -113,7 +113,7 @@ int main(void) {
             if (drum) {
                 hx_set_param(h, "t2_l0_note_add", "0 100 6");
                 drum_lane_t *ln = dl_w(inst, inst->tracks[2].drum_clips[0], 1);
-                cl = &ln->clip; p = ln->midi_note; ln->pfx_params.gate_time = 100;
+                cl = &ln->clip; p = inst->tracks[2].drum_lane_note[1]; ln->pfx_params.gate_time = 100;
             } else {
                 hx_set_param(h, "t1_c0_step_0_toggle", "40 100");
                 cl = &inst->tracks[1].clips[0]; p = 40;

@@ -422,7 +422,7 @@ static void drum_pfx_note_on(seq8_instance_t *inst, seq8_track_t *tr,
      * a pad is held can never strand a note-off that matches nothing.
      *
      * ⚠ Lane LOOKUP is unaffected and must stay that way — drum_pfx_note_off_imm
-     * finds a lane by its own untransposed midi_note. Only emission moves. */
+     * finds a lane by its own untransposed note (tr->drum_lane_note). Only emission moves. */
     pitch = (uint8_t)clamp_i((int)pitch + (int)tr->transpose, 0, 127);
 
     int v = clamp_i((int)vel + px->velocity_offset, 1, 127);
@@ -536,13 +536,14 @@ static void drum_pfx_note_off_imm(seq8_instance_t *inst, seq8_track_t *tr,
     an->active = 0;
 }
 
-/* Find drum lane by midi_note pitch and call drum_pfx_note_off_imm on its per-lane pfx. */
+/* Find the drum lane that plays `pitch` (the track's lane notes) and call
+ * drum_pfx_note_off_imm on its per-lane pfx. */
 static void drum_lane_note_off_imm(seq8_instance_t *inst, seq8_track_t *tr, uint8_t pitch) {
     int l;
     const drum_clip_t *dc = tr->drum_clips[tr->active_clip];
     if (!dc) return;   /* an empty slot (a failed allocation): no lane to release */
     for (l = 0; l < DRUM_LANES; l++) {
-        if (dl_r(dc, l)->midi_note == pitch) {
+        if (tr->drum_lane_note[l] == pitch) {
             drum_pfx_note_off_imm(inst, tr, &tr->drum_lane_pfx[l], pitch);
             return;
         }

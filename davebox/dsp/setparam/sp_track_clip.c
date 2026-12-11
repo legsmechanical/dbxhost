@@ -162,11 +162,11 @@ static int sp_track_clip(sp_ctx_t *cx) {
                     }
                     if (na < 2) continue;
                     for (l = 0; l < DRUM_LANES; l++) {
-                        if (dl_r(dc, l)->midi_note != (uint8_t)a[1]) continue;
+                        if (tr->drum_lane_note[l] != (uint8_t)a[1]) continue;
                         char buf[48];
                         snprintf(buf, sizeof buf, "%ld %ld %ld", a[0], a[2], a[3]);
                         drum_lane_t *wl = dl_w(inst, dc, l);
-                        if (wl && lane_note_apply_op(&wl->clip, wl->midi_note, 'a', buf))
+                        if (wl && lane_note_apply_op(&wl->clip, tr->drum_lane_note[l], 'a', buf))
                             touched |= (1u << l);
                         break;
                     }
@@ -918,7 +918,7 @@ static int sp_track_clip(sp_ctx_t *cx) {
              * Clears all lane step data in clip C AND resets each lane's
              * length/loop_start to the fresh default so the emptied drum clip
              * records adaptively again (JS mirrors via drumLaneLengthManuallySet).
-             * midi_note/tps/pfx preserved. */
+             * tps/pfx preserved (the lane notes are the track's). */
             int keep = my_atoi(val);
             int l, s;
             drum_clip_t *dc = tr->drum_clips[cidx];
@@ -962,7 +962,7 @@ static int sp_track_clip(sp_ctx_t *cx) {
         }
         if (!strncmp(p, "_drum_reset", 11) && p[11] == '\0') {
             /* tN_cC_drum_reset — factory reset all lanes in clip C
-             * clip_init on each lane's clip_t; midi_note preserved (sibling field in drum_lane_t) */
+             * clip_init on each lane's clip_t; pfx kept (the lane notes are the track's) */
             int l;
             drum_clip_t *dc = tr->drum_clips[cidx];
             if (!dc) return 1;

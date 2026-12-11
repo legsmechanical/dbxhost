@@ -274,10 +274,12 @@ static void bake_post_drum_span(drum_lane_t *const *lanes, int loops, uint16_t *
 
 /* FEEDER, step 1, drums: every lane's hits, raw, as the lane's note, each
  * lane looping on its own cycle across the span. From the feeder's copies. */
-static int bake_post_collect_drum(drum_lane_t *const *lanes, int t, uint32_t total, uint16_t ref_tps, bp_list_t *raw) {
+static int bake_post_collect_drum(const seq8_instance_t *inst, drum_lane_t *const *lanes, int t, uint32_t total,
+                                  uint16_t ref_tps, bp_list_t *raw) {
     int l, i;
     for (l = 0; l < DRUM_LANES; l++) {
         const drum_lane_t *dl = lanes[l];
+        const uint8_t lane_note = __atomic_load_n(&inst->tracks[t].drum_lane_note[l], __ATOMIC_RELAXED);
         const clip_t *cl = &dl->clip;
         play_fx_t fx;
         uint16_t tps, length, cycle_steps;
@@ -318,7 +320,7 @@ static int bake_post_collect_drum(drum_lane_t *const *lanes, int t, uint32_t tot
                         const uint32_t at = q + (uint32_t)k * sub_interval;
                         if (at >= cycle_ticks) break;
                         if (loop_off + at >= total) continue;
-                        if (!bp_put(raw, loop_off + at, loop_off + at + final_gate, dl->midi_note, n->vel)) return 0;
+                        if (!bp_put(raw, loop_off + at, loop_off + at + final_gate, lane_note, n->vel)) return 0;
                     }
                 }
             }
@@ -343,9 +345,11 @@ static int bp_finish_drum(seq8_instance_t *inst, bk_res_t *res, const move_midi_
     uint32_t open_at[128];
     uint8_t open_vel[128], is_open[128];
 
+    uint8_t lnote[DRUM_LANES];                       /* the track's lane notes, read once */
+    for (l = 0; l < DRUM_LANES; l++) lnote[l] = __atomic_load_n(&inst->tracks[res->t].drum_lane_note[l], __ATOMIC_RELAXED);
     for (i = 0; i < 128; i++) {
         lane_of[i] = -1;
-        for (l = 0; l < DRUM_LANES; l++) if (res->pl[l]->midi_note == i) { lane_of[i] = (int8_t)l; break; }
+        for (l = 0; l < DRUM_LANES; l++) if (lnote[l] == i) { lane_of[i] = (int8_t)l; break; }
     }
     memset(is_open, 0, sizeof is_open);
     /* pair the module's notes (a pitch no lane plays is dropped) */
@@ -386,8 +390,8 @@ static int bp_finish_drum(seq8_instance_t *inst, bk_res_t *res, const move_midi_
             if (lane_of[got.v[i].pitch] != l) continue;
             g = got.v[i].off - got.v[i].on;
             if (g > 0xFFFF) g = 0xFFFF;
-            la[a++] = (bake_note_t){ got.v[i].on, (uint16_t)g, dl->midi_note,
-                                     (uint8_t)clamp_i((int)got.v[i].vel + fx.velocity_offset, 1, 127), dl->midi_note };
+            la[a++] = (bake_note_t){ got.v[i].on, (uint16_t)g, lnote[l],
+                                     (uint8_t)clamp_i((int)got.v[i].vel + fx.velocity_offset, 1, 127), lnote[l] };
         }
         if (!a) continue;
         in_n = a;
@@ -410,7 +414,7 @@ static int bp_finish_drum(seq8_instance_t *inst, bk_res_t *res, const move_midi_
                 if (!g) { ok = 0; break; }
                 pool = g; pcap = c2;
             }
-            pool[np] = in_buf[i]; pool[np].tick = tk; pool[np].pitch = dl->midi_note;
+            pool[np] = in_buf[i]; pool[np].tick = tk; pool[np].pitch = lnote[l];
             pool[np].prim = (uint8_t)l; pool[np].xrev = (uint8_t)l;          /* (bake_drum_clip_write: the lane) */
             np++;
             lmask |= 1u << l;
@@ -441,10 +445,10 @@ static int bp_collect(seq8_instance_t *inst, bk_res_t *res) {
         uint64_t h = BK_H0;
         if (!dc) return 0;
         for (l = 0; l < DRUM_LANES; l++) if (!(res->pl[l] = bk_lane_snap(dc, l))) return 0;   /* (bk_res_free) */
-        for (l = 0; l < DRUM_LANES; l++) h = bk_lane_hash(h, inst, res->pl[l]);
+        for (l = 0; l < DRUM_LANES; l++) h = bk_lane_hash(h, inst, res->pl[l], res->t, l);
         res->hash = h;
         bake_post_drum_span(res->pl, res->loops, &res->plen, &res->ptotal, &res->ptps);
-        ok = bake_post_collect_drum(res->pl, res->t, res->ptotal, res->ptps, &raw);
+        ok = bake_post_collect_drum(inst, res->pl, res->t, res->ptotal, res->ptps, &raw);
         for (l = 0; l < DRUM_LANES; l++) bp_detach(&res->pl[l]->clip);
     } else {
         if (!(res->ps = bk_clip_snap(&tr->clips[res->c]))) return 0;

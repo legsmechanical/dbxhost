@@ -50,7 +50,7 @@ static clip_t *lane_put(seq8_instance_t *I, int t, int c, int l, int len, const 
     drum_clip_t *dc = I->tracks[t].drum_clips[c];
     clip_t *cl = &hx_lane_w(dc, l)->clip;
     cl->length = (uint16_t)len;
-    for (; *at >= 0; at++) clip_insert_note(cl, ST(*at), 6, dl_r(dc, l)->midi_note, 100);
+    for (; *at >= 0; at++) clip_insert_note(cl, ST(*at), 6, I->tracks[t].drum_lane_note[l], 100);
     clip_build_steps_from_notes(cl);
     cl->active = 1;
     return cl;
@@ -104,7 +104,7 @@ int main(void) {
         clip_t *l5 = &dc->lane_p[5]->clip;
         HX_ASSERT(l5->ext && l5->cap == CAP, "setup: lane 5 grew");
         l5->length = CAP;
-        clip_insert_note(l5, ST(900), 12, dc->lane_p[5]->midi_note, 100);
+        clip_insert_note(l5, ST(900), 12, I->tracks[0].drum_lane_note[5], 100);
         clip_build_steps_from_notes(l5);
         hx_render(h, CB_GRACE_PASSES + 4);
 
@@ -225,7 +225,7 @@ int main(void) {
         {   /* a hit that opens no Undo step of its own lands after that step: the
              * bake takes it, and so does the step Undo restores */
             clip_t *l6 = &hx_lane_w(I->tracks[0].drum_clips[2], 6)->clip;
-            clip_insert_note(l6, ST(20), 6, dl_r(I->tracks[0].drum_clips[2], 6)->midi_note, 100);
+            clip_insert_note(l6, ST(20), 6, I->tracks[0].drum_lane_note[6], 100);
             clip_build_steps_from_notes(l6);
             /* ...and a melodic clip's note and NOTE FX (no step of their own) */
             clip_t *m = &I->tracks[1].clips[2];
@@ -329,7 +329,7 @@ int main(void) {
         HX_ASSERT(lane_grow_request(I, 0, 7, 4, CAP), "setup: a drum lane asked to grow");
         hx_render(h, CB_GRACE_PASSES + 4);
         l4 = &hx_lane_w(I->tracks[0].drum_clips[7], 4)->clip;
-        l4->length = CAP; clip_insert_note(l4, ST(900), 6, dl_r(I->tracks[0].drum_clips[7], 4)->midi_note, 100);
+        l4->length = CAP; clip_insert_note(l4, ST(900), 6, I->tracks[0].drum_lane_note[4], 100);
         clip_build_steps_from_notes(l4);
         hx_set_param(h, "clip_copy", "5 9 5 10");              /* a fresh Undo step holding nothing grown */
         hx_render(h, CB_GRACE_PASSES + 4);

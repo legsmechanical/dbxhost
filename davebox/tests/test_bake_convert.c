@@ -9,7 +9,7 @@
  *   CONVERT (convert_track_melodic_to_drum / _drum_to_melodic, ~9103/9221)
  *           gates Phase 2's seq8_convert.c split. Freezes: pad_mode flip,
  *           drum_clips alloc/free, per-pitch->lane routing (distinct pitches to
- *           ascending lanes, lane midi_note re-tuned to the pitch), source-clip
+ *           ascending lanes, the track's lane note re-tuned to the pitch), source-clip
  *           clear, and the melodic round-trip back.
  *
  * White-box: reads clip_t / note_t fields directly (harness #includes seq8.c).
@@ -70,7 +70,7 @@ static void test_bake(void) {
 /* ---- CONVERT -------------------------------------------------------------- */
 /* Two distinct melodic pitches on t2 c0 (60@tick0, 64@tick96 = step 4 x 24 tps) round-trip
  * through drum and back. M->D routes each pitch to an ascending lane (retuning
- * lane midi_note to the pitch) and clears the source; D->M merges lanes back. */
+ * the track's lane note to the pitch) and clears the source; D->M merges lanes back. */
 static void test_convert(void) {
     hx_t *h = hx_create(NULL);
     HX_ASSERT(h, "convert create failed");
@@ -89,14 +89,14 @@ static void test_convert(void) {
     hx_set_param(h, "t2_convert_to_drum", "1");
     EXPECT(tr->pad_mode == PAD_MODE_DRUM, "M->D: pad_mode did not flip to DRUM");
     EXPECT(tr->drum_clips[0] != NULL,     "M->D: drum_clips[0] not allocated");
-    /* distinct pitches -> ascending lanes; lane midi_note retuned to the pitch. */
+    /* distinct pitches -> ascending lanes; the track's lane note retuned to the pitch. */
     {
         drum_lane_t *l0 = &(*hx_lane_w(tr->drum_clips[0], 0));
         drum_lane_t *l1 = &(*hx_lane_w(tr->drum_clips[0], 1));
-        EXPECT(l0->midi_note == 60, "M->D: lane 0 midi_note not retuned to 60");
+        EXPECT(tr->drum_lane_note[0] == 60, "M->D: the track's lane 0 note not retuned to 60");
         EXPECT(l0->clip.note_count == 1, "M->D: lane 0 expected 1 note");
         expect_note("M->D lane0", &l0->clip.notes[0], 0, 60, 100, 12);
-        EXPECT(l1->midi_note == 64, "M->D: lane 1 midi_note not retuned to 64");
+        EXPECT(tr->drum_lane_note[1] == 64, "M->D: the track's lane 1 note not retuned to 64");
         EXPECT(l1->clip.note_count == 1, "M->D: lane 1 expected 1 note");
         expect_note("M->D lane1", &l1->clip.notes[0], 96, 64, 90, 12);
     }

@@ -64,9 +64,9 @@ static void run(const char *n5, const char *n6, int rl, int r, int written, int 
     seq8_track_t *tr = &inst->tracks[2];
     HX_ASSERT(tr->pad_mode == PAD_MODE_DRUM && tr->drum_clips[0], "setup: track 3 is a drum track");
     drum_lane_t *a = tr->drum_clips[0]->lane_p[5], *b = tr->drum_clips[0]->lane_p[6];
-    b->midi_note = a->midi_note;                              /* one MIDI note */
+    tr->drum_lane_note[6] = tr->drum_lane_note[5];                              /* one MIDI note */
     clip_t *bc = &b->clip;
-    for (int i = 0; i < bc->note_count; i++) bc->notes[i].pitch = a->midi_note;
+    for (int i = 0; i < bc->note_count; i++) bc->notes[i].pitch = tr->drum_lane_note[5];
     if (r > 1) {
         clip_t *rc = &tr->drum_clips[0]->lane_p[rl]->clip;
         rc->step_ratchet[note_step(rc->notes[0].tick, rc->cap, rc->ticks_per_step)] = (uint8_t)r;
@@ -74,15 +74,15 @@ static void run(const char *n5, const char *n6, int rl, int r, int written, int 
     if (written) bc->notes[0].pad[1] = (uint8_t)(FL_PAD_KEY | 6);   /* (lane 6's own note-on: its key) */
     if (fine) { a->pfx_params.gate_time = b->pfx_params.gate_time = 10; b->pfx_params.quantize = 0; }
     clip_build_steps_from_notes(bc);
-    *note_out = a->midi_note;
+    *note_out = tr->drum_lane_note[5];
     g_n = 0; g_base = 0;
     hx_clear_capture(h);
     hx_set_param(h, "t2_launch_clip", "0");
     hx_set_param(h, "transport", "play");
-    for (int k = 0; k < 6; k++) { hx_render(h, 60); collect(h, 60, a->midi_note); }
+    for (int k = 0; k < 6; k++) { hx_render(h, 60); collect(h, 60, tr->drum_lane_note[5]); }
     hx_set_param(h, "transport", "stop");
     hx_render(h, 20);
-    collect(h, 20, a->midi_note);
+    collect(h, 20, tr->drum_lane_note[5]);
     hx_destroy(h);
 }
 

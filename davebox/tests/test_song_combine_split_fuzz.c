@@ -178,8 +178,8 @@ static int fuzz(int s0, int s1, int drum, int verbose) {
                     drum_lane_t *ln = dl_w(inst, dc, l);
                     HX_ASSERT(ln, "setup: a lane");
                     /* the second clip plays some of the first's notes, on other lanes */
-                    if (c && n0 && rnd(2)) ln->midi_note = (uint8_t)notes_in_c0[rnd((uint32_t)n0)];
-                    if (!c && n0 < 4) notes_in_c0[n0++] = ln->midi_note;
+                    if (c && n0 && rnd(2)) inst->tracks[2].drum_lane_note[l] = (uint8_t)notes_in_c0[rnd((uint32_t)n0)];
+                    if (!c && n0 < 4) notes_in_c0[n0++] = inst->tracks[2].drum_lane_note[l];
                     clip_t *cl = &ln->clip;
                     const int tps = TPS[rnd(4)];
                     const int L = 1 + rnd(10), ls = rnd(3) ? 0 : rnd(5);
@@ -192,7 +192,7 @@ static int fuzz(int s0, int s1, int drum, int verbose) {
                     for (int i = 0; i < nn; i++) {
                         const int st = ls + rnd(L), mi = (int)rnd(tps) - tps / 2;
                         int tk = st * tps + mi; if (tk < 0) tk = 0;
-                        clip_insert_note(cl, tk, 1 + rnd(tps * 2), ln->midi_note, 60 + 10 * i);
+                        clip_insert_note(cl, tk, 1 + rnd(tps * 2), inst->tracks[2].drum_lane_note[l], 60 + 10 * i);
                     }
                     clip_build_steps_from_notes(cl);
                     const int qq = (int)rnd(4);
@@ -204,7 +204,7 @@ static int fuzz(int s0, int s1, int drum, int verbose) {
                         ln->pfx_params.gate_time = 30 + (int)rnd(200);
                     }
                     dn += snprintf(desc + dn, sizeof desc - dn, " [c%d l%d n%u tps%d L%d ls%d dir%d aud%d q%d v%d g%d]", c, l,
-                                   ln->midi_note, tps, L, ls, dir, aud, ln->pfx_params.quantize, ln->pfx_params.velocity_offset,
+                                   inst->tracks[2].drum_lane_note[l], tps, L, ls, dir, aud, ln->pfx_params.quantize, ln->pfx_params.velocity_offset,
                                    ln->pfx_params.gate_time);
                 }
             }

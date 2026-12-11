@@ -1262,15 +1262,16 @@ static void bake_clip(seq8_instance_t *inst, int t, int c, int loops, int wrap,
 
 /* Per-lane drum bake: applies vel/gate/timing/arp effects per lane.
  * HARMZ and pitch transforms are discarded — drum lanes play at their
- * fixed midi_note regardless of stored pitch.
+ * track's lane note regardless of stored pitch.
  * Undo restores notes/steps; pfx_params are not saved in drum undo snapshots. */
 /* Drum lane `dl` of track t baked into r, nothing written: its hits through
  * the stages over `loops` passes, at most `max_len` steps. Inline in static
  * room; with g_bake_off (the feeder, a snapshot of the lane) on the heap.
  * 0 = no result (the heap refused room). */
-static int bake_drum_lane_compute(seq8_instance_t *inst, int t, const drum_lane_t *dl, int loops, int wrap,
+static int bake_drum_lane_compute(seq8_instance_t *inst, int t, const drum_lane_t *dl, int lane, int loops, int wrap,
                                   uint32_t max_len, bake_res_t *r) {
     const clip_t *cl = &dl->clip;
+    const uint8_t lane_note = inst->tracks[t].drum_lane_note[lane];   /* the track's note for the lane */
     int ni;
     g_bake_fail = 0;
     memset(r, 0, sizeof *r);
@@ -1365,7 +1366,7 @@ static int bake_drum_lane_compute(seq8_instance_t *inst, int t, const drum_lane_
                     uint32_t _sub_tick = eff_tick + (uint32_t)_k * _sub_interval;
                     if (_sub_tick >= cycle_ticks) break;
                     dl_a[a_count++] = (bake_note_t){ _sub_tick, _final_gate,
-                                                     dl->midi_note, (uint8_t)vel, dl->midi_note };
+                                                     lane_note, (uint8_t)vel, lane_note };
                 }
             }
         }
@@ -1394,7 +1395,7 @@ static int bake_drum_lane_compute(seq8_instance_t *inst, int t, const drum_lane_
             }
             dl_out[total_out].tick  = tick;
             dl_out[total_out].gate  = in_buf[ri].gate;
-            dl_out[total_out].pitch = dl->midi_note;
+            dl_out[total_out].pitch = lane_note;
             dl_out[total_out].vel   = in_buf[ri].vel;
             total_out++;
         }
@@ -1422,7 +1423,7 @@ static void bake_drum_lane_write(seq8_instance_t *inst, int t, int c, int lane, 
     for (int ri = 0; ri < r->n; ri++) {
         const bake_note_t *bn = &r->out[ri];
         if (bn->tick < r->total_ticks)
-            clip_insert_note(cl, bn->tick, bake_drum_gate_for(bn->gate, gate_time), dl->midi_note, bn->vel);
+            clip_insert_note(cl, bn->tick, bake_drum_gate_for(bn->gate, gate_time), tr->drum_lane_note[lane], bn->vel);
     }
     clip_build_steps_from_notes(cl);
     drum_pfx_params_init(&dl->pfx_params);
@@ -1442,7 +1443,7 @@ static void bake_drum_lane(seq8_instance_t *inst, int t, int c, int lane, int lo
 
     undo_begin_drum_clip(inst, t, c);
     bake_res_t r;
-    if (!bake_drum_lane_compute(inst, t, dl_r(tr->drum_clips[c], lane), loops, wrap, SEQ_STEPS, &r)) return;
+    if (!bake_drum_lane_compute(inst, t, dl_r(tr->drum_clips[c], lane), lane, loops, wrap, SEQ_STEPS, &r)) return;
     bake_drum_lane_write(inst, t, c, lane, &r);
 }
 
@@ -1533,7 +1534,7 @@ static uint32_t u32_gcd(uint32_t a, uint32_t b) {
 }
 
 /* Non-destructive single-cycle drum-lane render for Ableton export. MIRROR of
- * the bake_drum_lane compute — KEEP IN SYNC. Emits notes at dl->midi_note (no
+ * the bake_drum_lane compute — KEEP IN SYNC. Emits notes at the lane's note (no
  * pitch/HARMZ), one cycle, into `out`; returns count. *out_lane_ticks = the
  * lane's loop span (length*tps) for LCM tiling. No clip mutation / undo / state. */
 /* `loops` = number of lane cycles to render (>= 1). Output ticks span
@@ -1554,6 +1555,7 @@ static int render_drum_lane_nd(seq8_instance_t *inst, int t, int c, int lane,
     if (out_lane_ticks) *out_lane_ticks = 0;
     const drum_lane_t *dl = src ? src : dl_r(tr->drum_clips[c], lane);
     const clip_t *cl = &dl->clip;
+    const uint8_t lane_note = tr->drum_lane_note[lane];
     if (cl->note_count == 0) return 0;
     if (loops < 1) loops = 1;
 
@@ -1638,7 +1640,7 @@ static int render_drum_lane_nd(seq8_instance_t *inst, int t, int c, int lane,
                     uint32_t _sub_tick = eff_tick + (uint32_t)_k * _sub_interval;
                     if (_sub_tick >= cycle_ticks) break;
                     dnd_a[a_count++] = (bake_note_t){ _sub_tick, _final_gate,
-                                                      dl->midi_note, (uint8_t)vel, dl->midi_note };
+                                                      lane_note, (uint8_t)vel, lane_note };
                 }
             }
         }
@@ -1664,14 +1666,14 @@ static int render_drum_lane_nd(seq8_instance_t *inst, int t, int c, int lane,
             else if (tick >= cycle_ticks) continue;
             if (sink) {
                 if (tick + loop_offset >= lim) continue;
-                fprintf(sink, "%u:%d:%d:%u;", (unsigned)(tick + loop_offset), (int)dl->midi_note,
+                fprintf(sink, "%u:%d:%d:%u;", (unsigned)(tick + loop_offset), (int)lane_note,
                         (int)in_buf[ri].vel, (unsigned)in_buf[ri].gate);
                 n++;
                 continue;
             }
             out[n].tick  = tick + loop_offset;
             out[n].gate  = in_buf[ri].gate;
-            out[n].pitch = dl->midi_note;
+            out[n].pitch = lane_note;
             out[n].vel   = in_buf[ri].vel;
             n++;
         }
@@ -1808,10 +1810,10 @@ static int bake_drum_clip_compute(seq8_instance_t *inst, int t, const drum_lane_
                 if (vel < 1) vel = 1; if (vel > 127) vel = 127;
                 uint8_t gen[MAX_GEN_NOTES];
                 /* Live drum playback ignores stored note pitch and always
-                 * emits the lane's CURRENT midi_note (render_block) — use it
+                 * emits the lane's CURRENT note (render_block) — use it
                  * here too, so notes survive a lane re-tune instead of being
                  * dropped by the stale-pitch route-back below. */
-                int gc = pfx_build_gen_notes(inst, scale_aware, &fx, (int)dl->midi_note, 0 /* not baked */, gen);
+                int gc = pfx_build_gen_notes(inst, scale_aware, &fx, (int)inst->tracks[t].drum_lane_note[l], 0 /* not baked */, gen);
 
                 uint32_t emit_ticks[2];
                 int emit_count = compute_bake_emit_positions(pdir, paud, length, tps,
@@ -1861,7 +1863,7 @@ static int bake_drum_clip_compute(seq8_instance_t *inst, int t, const drum_lane_
                     tick %= new_ticks;
                 }
                 int tl = -1;           /* routed to the lane whose note it is; none: dropped */
-                for (int k = 0; k < DRUM_LANES; k++) if (lanes[k]->midi_note == bn->pitch) { tl = k; break; }
+                for (int k = 0; k < DRUM_LANES; k++) if (inst->tracks[t].drum_lane_note[k] == bn->pitch) { tl = k; break; }
                 if (tl < 0) continue;
                 if (pool_count >= pool_cap) {
                     if (!g_bake_off) break;
@@ -2128,10 +2130,12 @@ static uint64_t bk_clip_hash(uint64_t h, const seq8_instance_t *inst, const clip
     }
     return h;
 }
-static uint64_t bk_lane_hash(uint64_t h, const seq8_instance_t *inst, const drum_lane_t *dl) {
+/* A drum lane, and the note it plays (its track's, for lane `l` of track `t`). */
+static uint64_t bk_lane_hash(uint64_t h, const seq8_instance_t *inst, const drum_lane_t *dl, int t, int l) {
     h = bk_clip_hash(h, inst, &dl->clip);
     h = bk_mix(h, &dl->pfx_params, sizeof dl->pfx_params);
-    return bk_mix(h, &dl->midi_note, 1);
+    const uint8_t note = __atomic_load_n(&inst->tracks[t].drum_lane_note[l], __ATOMIC_RELAXED);
+    return bk_mix(h, &note, 1);
 }
 #define BK_H0 1469598103934665603ull
 /* A scene's source: each track's type, then each melodic clip (mel[t]) or
@@ -2145,7 +2149,7 @@ static uint64_t bk_scene_hash(const seq8_instance_t *inst, const uint8_t *pm, co
     for (int t = 0; t < NUM_TRACKS; t++) {
         if (mel[t]) h = bk_clip_hash(h, inst, mel[t]);
         for (int l = 0; l < DRUM_LANES; l++)
-            if (lanes[t * DRUM_LANES + l]) h = bk_lane_hash(h, inst, lanes[t * DRUM_LANES + l]);
+            if (lanes[t * DRUM_LANES + l]) h = bk_lane_hash(h, inst, lanes[t * DRUM_LANES + l], t, l);
     }
     if (cc) {
         h = bk_clip_hash(h, inst, cc);
@@ -2200,9 +2204,9 @@ static int bk_bake(seq8_instance_t *inst, bk_res_t *res) {
     } else if (res->kind == BK_LANE) {
         drum_lane_t *s = dc ? bk_lane_snap(dc, res->lane) : NULL;
         if (!s) return 0;
-        res->hash = bk_lane_hash(BK_H0, inst, s);
+        res->hash = bk_lane_hash(BK_H0, inst, s, res->t, res->lane);
         g_bake_off = 1;
-        ok = bake_drum_lane_compute(inst, res->t, s, res->loops, res->wrap, res->cap, &res->r);
+        ok = bake_drum_lane_compute(inst, res->t, s, res->lane, res->loops, res->wrap, res->cap, &res->r);
         g_bake_off = 0;
         free(s);
     } else if (res->kind == BK_DCLIP && dc) {
@@ -2211,7 +2215,7 @@ static int bk_bake(seq8_instance_t *inst, bk_res_t *res) {
         int l, got = 1;
         for (l = 0; l < DRUM_LANES; l++) if (!(s[l] = bk_lane_snap(dc, l))) got = 0;
         if (got) {
-            for (l = 0; l < DRUM_LANES; l++) h = bk_lane_hash(h, inst, s[l]);
+            for (l = 0; l < DRUM_LANES; l++) h = bk_lane_hash(h, inst, s[l], res->t, l);
             res->hash = h;
             g_bake_off = 1;
             ok = bake_drum_clip_compute(inst, res->t, (const drum_lane_t *const *)s, res->loops, res->wrap, res->cap, &res->r);
@@ -2540,9 +2544,9 @@ static uint64_t bk_hash_now(const seq8_instance_t *inst) {
     if (inst->bk_kind == BK_MEL) return bk_clip_hash(BK_H0, inst, &inst->tracks[t].clips[c]);
     const drum_clip_t *dc = inst->tracks[t].drum_clips[c];
     if (!dc) return 0;
-    if (inst->bk_kind == BK_LANE) return bk_lane_hash(BK_H0, inst, dl_r(dc, inst->bk_lane));
+    if (inst->bk_kind == BK_LANE) return bk_lane_hash(BK_H0, inst, dl_r(dc, inst->bk_lane), t, inst->bk_lane);
     uint64_t h = BK_H0;
-    for (int l = 0; l < DRUM_LANES; l++) h = bk_lane_hash(h, inst, dl_r(dc, l));
+    for (int l = 0; l < DRUM_LANES; l++) h = bk_lane_hash(h, inst, dl_r(dc, l), t, l);
     return h;
 }
 
@@ -2798,11 +2802,11 @@ static void ex_render_path(char *b, size_t n, int t, int c) {
 /* What a clip's render reads: the track's type, the clip or every lane, and
  * when it folds, the Conductor's clip with its responder settings. The feeder
  * hashes its copies, the SPI thread the live ones. */
-static uint64_t ex_hash(const seq8_instance_t *inst, uint8_t pm, const clip_t *mel,
+static uint64_t ex_hash(const seq8_instance_t *inst, int t, uint8_t pm, const clip_t *mel,
                         const drum_lane_t *const *lanes, const clip_t *cc) {
     uint64_t h = bk_mix(BK_H0, &pm, 1);
     if (mel) h = bk_clip_hash(h, inst, mel);
-    for (int l = 0; lanes && l < DRUM_LANES; l++) h = bk_lane_hash(h, inst, lanes[l]);
+    for (int l = 0; lanes && l < DRUM_LANES; l++) h = bk_lane_hash(h, inst, lanes[l], t, l);
     if (cc) {
         h = bk_mix(h, &inst->conductor_track, sizeof inst->conductor_track);
         h = bk_clip_hash(h, inst, cc);
@@ -2823,9 +2827,9 @@ static uint64_t ex_hash_live(const seq8_instance_t *inst, int t, int c, int cond
         const drum_lane_t *ls[DRUM_LANES];
         if (!dc) return 0;
         for (int l = 0; l < DRUM_LANES; l++) ls[l] = dl_r(dc, l);
-        return ex_hash(inst, pm, NULL, ls, NULL);
+        return ex_hash(inst, t, pm, NULL, ls, NULL);
     }
-    return ex_hash(inst, pm, &inst->tracks[t].clips[c], NULL,
+    return ex_hash(inst, t, pm, &inst->tracks[t].clips[c], NULL,
                    ex_folds(inst, t, cond, pm) ? &inst->tracks[inst->conductor_track].clips[c] : NULL);
 }
 
@@ -2893,7 +2897,7 @@ static int ex_render_one(seq8_instance_t *inst, int t, int c, int cond) {
         if (!dc) return 1;
         for (l = 0; l < DRUM_LANES; l++) if (!(ls[l] = bk_lane_snap(dc, l))) ok = 0;
         if (ok) {
-            inst->ex_hdr[t][c].hash = ex_hash(inst, pm, NULL, (const drum_lane_t *const *)ls, NULL);
+            inst->ex_hdr[t][c].hash = ex_hash(inst, t, pm, NULL, (const drum_lane_t *const *)ls, NULL);
             for (l = 0; l < DRUM_LANES; l++) if (ls[l]->clip.note_count) any = 1;
             if (any) {
                 if ((f = fopen(path, "w"))) {
@@ -2910,7 +2914,7 @@ static int ex_render_one(seq8_instance_t *inst, int t, int c, int cond) {
         clip_t *s = bk_clip_snap(&tr->clips[c]), *cs = NULL;
         if (!s) return 0;
         if (fold && !(cs = bk_clip_snap(&inst->tracks[inst->conductor_track].clips[c]))) { free(s); return 0; }
-        inst->ex_hdr[t][c].hash = ex_hash(inst, pm, s, NULL, cs);
+        inst->ex_hdr[t][c].hash = ex_hash(inst, t, pm, s, NULL, cs);
         if (s->note_count) {
             /* as it plays: randomness -> 8 distinct cycles (NOTE FX Pitch
              * Random, a Rnd/RnO arp, the delay's feedback Pitch Random); a

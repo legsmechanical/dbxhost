@@ -45,7 +45,7 @@ int main(void) {
     clip_t *cl = &a->clip;
     const uint32_t tps = cl->ticks_per_step;
     cl->length = 1000;
-    clip_insert_note(cl, 900u * tps, 12, a->midi_note, 100);
+    clip_insert_note(cl, 900u * tps, 12, inst->tracks[2].drum_lane_note[5], 100);
     clip_build_steps_from_notes(cl);
     cl->step_ratchet[700] = 3;
     cl->step_random[800] = 40;
@@ -120,7 +120,7 @@ int main(void) {
         hx_render(h, 3);
         clip_t *rl = &inst->tracks[2].drum_clips[rc]->lane_p[5]->clip;
         rl->length = 1024;
-        clip_insert_note(rl, 700u * rl->ticks_per_step, 12, inst->tracks[2].drum_clips[rc]->lane_p[5]->midi_note, 100);
+        clip_insert_note(rl, 700u * rl->ticks_per_step, 12, inst->tracks[2].drum_lane_note[5], 100);
         clip_build_steps_from_notes(rl);
         FILE *fp = fmemopen(rowblob, sizeof rowblob, "w"); seq8_do_serialize(inst, fp); long nb = ftell(fp); fclose(fp); rowblob[nb] = 0;
         hx_destroy(h);

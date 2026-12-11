@@ -72,7 +72,9 @@ st = {"v": 36, "playing": 1, "t0_ac": 3, "t0_wr": 1,
       "mute": 3, "solo": 1, "sn0_x": 1,
       # clip A's program (MIDI track 4) and a custom kit map (drum track 0)
       "t4c0_pg": 12, "t4c0_bm": 1, "t4c0_bl": 3, "t4c5_pg": 99,
-      "t0c0l0_mn": 60, "t0c0l1_g": "16:0:24:61:0:0", "t0c0l2_mn": 38}
+      "t0c0l0_mn": 60, "t0c0l1_g": "16:0:24:61:0:0", "t0c0l2_mn": 38,
+      # (a lane note saved per TRACK wins over clip A's)
+      "t0l5mn": 70, "t0c0l5_mn": 72}
 json.dump(st, open(sys.argv[1], "w"))
 PY
 echo 'Source Project' > "$P1/dAVEBOx/name.txt"
@@ -122,7 +124,8 @@ want = {"v": 37, "key": 4, "scale": 2, "lq": 1, "bpm": 97.5, "saw": 0, "mic": 1,
         "t4_ch": 2, "t4_rt": 2, "t4_mt": 1}
 for c in range(16):
     want["t4c%d_pg" % c] = 12; want["t4c%d_bm" % c] = 1; want["t4c%d_bl" % c] = 3
-    want["t0c%dl0_mn" % c] = 60; want["t0c%dl1_mn" % c] = 61
+    want["t0c%dl0_mn" % c] = 60; want["t0c%dl1_mn" % c] = 61; want["t0c%dl5_mn" % c] = 70
+want["t0l0mn"] = 60; want["t0l1mn"] = 61; want["t0l5mn"] = 70
 assert st == want, "extra %s / missing %s / differ %s" % (
     sorted(set(st) - set(want)), sorted(set(want) - set(st)),
     sorted(k for k in st if k in want and st[k] != want[k]))

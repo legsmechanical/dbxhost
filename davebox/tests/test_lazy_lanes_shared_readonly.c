@@ -56,7 +56,7 @@ int main(void) {
         pid_t pid = fork();
         HX_ASSERT(pid >= 0, "fork failed");
         if (pid == 0) {
-            ((volatile drum_lane_t *)&g_drum_empty[0])->midi_note = 1;   /* must fault */
+            ((volatile drum_lane_t *)&g_drum_empty[0])->cb_gen = 1;   /* must fault */
             _exit(0);
         }
         int st = 0;

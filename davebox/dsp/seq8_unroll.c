@@ -1182,7 +1182,6 @@ static int song_unroll_run(seq8_instance_t *inst, const song_job_t *j) {
             clip_t *dst = &dl->clip;
             dl->pfx_params = sl->pfx_params;
             dl->pfx_params.note_length_mode = u->lenm;
-            dl->midi_note = sl->midi_note;
             dst->ticks_per_step = u->tps_out;
             dst->length = u->len_out;
             dst->loop_start = 0;

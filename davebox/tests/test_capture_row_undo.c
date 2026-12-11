@@ -109,7 +109,7 @@ int main(void) {
         drum_lane_t *dl = tr->drum_clips[0]->lane_p[5];
         HX_ASSERT(dl->clip.ext && dl->clip.cap == 1024, "setup: lane 5 grew");
         dl->clip.length = 1024;
-        clip_insert_note(&dl->clip, 900u * dl->clip.ticks_per_step, 12, dl->midi_note, 100);
+        clip_insert_note(&dl->clip, 900u * dl->clip.ticks_per_step, 12, tr->drum_lane_note[5], 100);
         clip_build_steps_from_notes(&dl->clip);
         s8_note(h, 2, 0, 9, 69);
         hx_set_param(h, "copy_prep", "11 6 0 3 3 0 0 3 3 3 3 3");

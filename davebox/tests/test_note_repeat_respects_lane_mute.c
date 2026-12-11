@@ -22,8 +22,8 @@ int main(void) {
     HX_ASSERT(tr->pad_mode == PAD_MODE_DRUM, "control: t0 drum");
     hx_set_param(h, "t0_l9_step_0_toggle", "100");     /* allocates the clip */
     int ac = tr->active_clip;
-    int n0 = (*dl_r(tr->drum_clips[ac], 0)).midi_note;
-    int n1 = (*dl_r(tr->drum_clips[ac], 1)).midi_note;
+    int n0 = tr->drum_lane_note[0];
+    int n1 = tr->drum_lane_note[1];
     hx_set_param(h, "t0_launch_clip", "0");
     hx_set_param(h, "transport", "play");
     hx_render(h, 20);

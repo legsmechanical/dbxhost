@@ -294,7 +294,7 @@ int main(void) {
         clip_t *l5 = &dc->lane_p[5]->clip;
         HX_ASSERT(l5->ext && l5->cap == CAP, "setup: lane 5 grew");
         l5->length = CAP;
-        clip_insert_note(l5, ST(900), 12, dc->lane_p[5]->midi_note, 100);
+        clip_insert_note(l5, ST(900), 12, I->tracks[0].drum_lane_note[5], 100);
         clip_build_steps_from_notes(l5);
         l5->step_ratchet[900] = 2;                            /* found by the step's own index, past 256 */
         hx_set_param(h, "t0_l5_pfx_set", "velocity_offset -20");
@@ -329,7 +329,7 @@ int main(void) {
             clip_t *l12 = &dc->lane_p[12]->clip;
             HX_ASSERT(l12->ext && l12->cap == 512, "setup: lane 12 grew to 512");
             l12->length = 512;
-            clip_insert_note(l12, ST(400), 12, dc->lane_p[12]->midi_note, 100);
+            clip_insert_note(l12, ST(400), 12, I->tracks[0].drum_lane_note[12], 100);
             clip_build_steps_from_notes(l12);
             hx_render(h, 2);
         }

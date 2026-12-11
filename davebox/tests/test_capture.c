@@ -233,7 +233,7 @@ int main(void) {
     {
         int l, found = -1;
         for (l = 0; l < DRUM_LANES; l++)
-            if ((*dl_r(inst->tracks[0].drum_clips[0], l)).midi_note == 60) { found = l; break; }
+            if (inst->tracks[0].drum_lane_note[l] == 60) { found = l; break; }
         HX_ASSERT(found >= 0, "lane for pitch 60 exists");
         HX_ASSERT((*dl_r(inst->tracks[0].drum_clips[0], found)).clip.note_count == 3,
                   "3 notes in drum lane");
@@ -326,7 +326,7 @@ int main(void) {
             HX_ASSERT(inst->tracks[0].drum_clips[0] != NULL, "drum clips allocated");
             int l, found = -1;
             for (l = 0; l < DRUM_LANES; l++)
-                if ((*dl_r(inst->tracks[0].drum_clips[0], l)).midi_note == 60) { found = l; break; }
+                if (inst->tracks[0].drum_lane_note[l] == 60) { found = l; break; }
             HX_ASSERT(found >= 0, "lane for pitch 60");
             HX_ASSERT((*dl_r(inst->tracks[0].drum_clips[0], found)).clip.note_count == 3,
                       "drum capture wrote 3 hits");
@@ -469,7 +469,7 @@ int main(void) {
         HX_ASSERT(inst->tracks[0].drum_clips[0] != NULL, "drum clips allocated");
         int l, found = -1;
         for (l = 0; l < DRUM_LANES; l++)
-            if ((*dl_r(inst->tracks[0].drum_clips[0], l)).midi_note == 60) { found = l; break; }
+            if (inst->tracks[0].drum_lane_note[l] == 60) { found = l; break; }
         HX_ASSERT(found >= 0, "lane for pitch 60");
         clip_t *lc = &(*hx_lane_w(inst->tracks[0].drum_clips[0], found)).clip;
         HX_ASSERT(lc->note_count == 1, "drum first take wrote the hit");
@@ -512,7 +512,7 @@ int main(void) {
             } else {
                 int l, found = -1;
                 for (l = 0; l < DRUM_LANES; l++)
-                    if ((*dl_r(inst->tracks[0].drum_clips[0], l)).midi_note == 60) { found = l; break; }
+                    if (inst->tracks[0].drum_lane_note[l] == 60) { found = l; break; }
                 HX_ASSERT(found >= 0, "lane for pitch 60");
                 HX_ASSERT((*dl_r(inst->tracks[0].drum_clips[0], found)).clip.note_count == 8,
                           "drums: 8 hits captured");

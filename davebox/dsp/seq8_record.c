@@ -683,7 +683,7 @@ static void song_tail_out(seq8_instance_t *inst, int t, const clip_t *cl) {
                 const note_t *n = &lc->notes[i];
                 if (!n->active || n->tick < lend || (n->pad[1] & (uint8_t)~FL_PAD_WAIT) != FL_PAD_TAIL) continue;
                 drum_echo_queue(inst, tr, px, px->sample_counter + (uint64_t)((double)(n->tick - lend) * spt + 0.5),
-                                dl_r(dc, l)->midi_note, n->vel, n->gate, n->pad[1] & FL_PAD_WAIT);
+                                tr->drum_lane_note[l], n->vel, n->gate, n->pad[1] & FL_PAD_WAIT);
             }
         }
         return;

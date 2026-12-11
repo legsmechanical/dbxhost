@@ -69,7 +69,7 @@ int main(void) {
     {
         drum_lane_t *dl = &(*hx_lane_w(inst->tracks[0].drum_clips[0], 3));
         dl->clip.length = 12; dl->clip.loop_start = 16; dl->clip.ticks_per_step = 48;
-        dl->midi_note = 50;
+        inst->tracks[0].drum_lane_note[3] = 50;       /* (the track's note for the lane) */
         dl->pfx_params.delay_level = 0;                      /* init is 127 */
     }
     /* lane 4: empty, own length, effects UNTOUCHED (delay level at its init
@@ -103,7 +103,7 @@ int main(void) {
         HX_ASSERT(dl->clip.length == 12 && dl->clip.loop_start == 16
                   && dl->clip.ticks_per_step == 48,
                   "an empty lane keeps its own length, loop start and step size");
-        HX_ASSERT(dl->midi_note == 50, "an empty lane keeps its pad note");
+        HX_ASSERT(inst->tracks[0].drum_lane_note[3] == 50, "an empty lane keeps its pad note");
         HX_ASSERT(dl->pfx_params.delay_level == 0, "an empty lane keeps its play-effects");
     }
     HX_ASSERT(lane(inst, 0, 0, 4)->length == 20
@@ -130,7 +130,7 @@ int main(void) {
                 dl->clip.length = (uint16_t)(100 + l);       /* 32 distinct lengths */
                 dl->clip.loop_start = (uint16_t)(10 + l);
                 dl->clip.ticks_per_step = 192;
-                dl->midi_note = (uint8_t)(60 + l);
+                inst->tracks[t].drum_lane_note[l] = (uint8_t)(60 + l);
                 dl->clip.playback_dir = 2;
             }
     }
@@ -144,7 +144,7 @@ int main(void) {
     HX_ASSERT(lane(inst, 7, 15, 31)->length == 131 && lane(inst, 7, 15, 31)->loop_start == 41
               && lane(inst, 7, 15, 31)->ticks_per_step == 192,
               "the worst case round-trips (last lane of the last clip)");
-    HX_ASSERT((*dl_r(inst->tracks[7].drum_clips[15], 31)).midi_note == 91
+    HX_ASSERT(inst->tracks[7].drum_lane_note[31] == 91
               && lane(inst, 7, 15, 31)->playback_dir == 2,
               "...with its pad note and direction");
 

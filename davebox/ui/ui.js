@@ -152,7 +152,7 @@ import { setDictationHooks } from '/data/UserData/schwung/shared/dictation.mjs';
 /* Drum mode state */
 /* S.drumLaneSteps[t][l] — '0'/'1'/'2' per step (up to 256), cached from DSP for the active clip */
 /* S.drumLaneHasNotes[t][l] — true if lane l has any programmed hits */
-/* S.drumLaneNote[t][l] — current MIDI note for lane l (JS mirror of lane->midi_note) */
+/* S.drumLaneNote[t][l] — current MIDI note for lane l (JS mirror of the track's drum_lane_note[l]; the same on every clip) */
 /* S.drumLaneFlashTick[t][l] — S.tickCount when this lane last fired a hit (for pad flash) */
 /* Per-track drum lane mute/solo bitmasks (uint32 mirrors of DSP drum_lane_mute/drum_lane_solo) */
 /* Drum Repeat state */

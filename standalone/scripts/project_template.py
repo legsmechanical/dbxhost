@@ -88,12 +88,17 @@ def _write_json(path, obj, indent=None):
 # ---- the DSP state ----------------------------------------------------------
 
 def _lane_notes(state, t):
-    """Clip A's drum lane notes on track t: {lane: note} where not the default."""
+    """Track t's drum lane notes: {lane: note} where not the default. A lane's
+    note is the TRACK's (`t<t>l<l>mn`); a project saved before that carries it
+    per clip, and then clip A's is taken, as the template always has."""
     out = {}
+    ac = 0
     for l in range(DRUM_LANES):
-        mn = state.get("t%dc0l%d_mn" % (t, l))
+        mn = state.get("t%dl%dmn" % (t, l))
         if mn is None:
-            g = state.get("t%dc0l%d_g" % (t, l))
+            mn = state.get("t%dc%dl%d_mn" % (t, ac, l))
+        if mn is None:
+            g = state.get("t%dc%dl%d_g" % (t, ac, l))
             if isinstance(g, str):
                 parts = g.split(":")
                 if len(parts) >= 4 and parts[3].lstrip("-").isdigit():
@@ -104,8 +109,8 @@ def _lane_notes(state, t):
 
 
 def filter_state(state):
-    """The template's DSP state: the whitelist, plus clip A's Program / Bank and
-    drum lane notes on every clip. None when the state is not the running
+    """The template's DSP state: the whitelist, plus clip A's Program / Bank on
+    every clip and each drum track's lane notes. None when the state is not the running
     format (the new project then starts with a blank state)."""
     if not isinstance(state, dict) or state.get("v") not in STATE_V_READS:
         return None
@@ -125,6 +130,9 @@ def filter_state(state):
                     out["t%dc%d%s" % (t, c, suf)] = v
         if state.get("t%d_pm" % t) == 1:
             for l, mn in _lane_notes(state, t).items():
+                out["t%dl%dmn" % (t, l)] = mn
+                # (and per clip, as the DSP itself still writes it, so a
+                # build that reads only the per-clip note plays it too)
                 for c in range(NUM_CLIPS):
                     out["t%dc%dl%d_mn" % (t, c, l)] = mn
         # A Slicer comes with its sample, chops, Tempo and Sync (Josh,

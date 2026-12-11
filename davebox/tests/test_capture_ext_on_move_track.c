@@ -76,9 +76,9 @@ int main(void) {
     {
         drum_clip_t *dc = inst->tracks[0].drum_clips[inst->tracks[0].active_clip];
         HX_ASSERT(dc, "setup: the drum clip exists");
-        int lane_note = (*dl_r(dc, 0)).midi_note, stray = -1, p, l;
+        int lane_note = inst->tracks[0].drum_lane_note[0], stray = -1, p, l;
         for (p = 0; p < 128 && stray < 0; p++) {
-            for (l = 0; l < DRUM_LANES; l++) if ((*dl_r(dc, l)).midi_note == p) break;
+            for (l = 0; l < DRUM_LANES; l++) if (inst->tracks[0].drum_lane_note[l] == p) break;
             if (l == DRUM_LANES) stray = p;
         }
         HX_ASSERT(stray >= 0, "setup: a pitch no lane answers to exists");

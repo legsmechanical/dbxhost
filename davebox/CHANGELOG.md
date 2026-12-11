@@ -69,6 +69,12 @@ the section into a versioned heading at release time.
   (was 160), making room for long songs.
 
 ### Changed
+- **A drum lane's note is set for the whole track, not per clip.** Every clip on the track, and
+  the song, plays a lane on the same note, so retuning a lane in one clip no longer leaves the
+  track's other clips and song regions on the old note. A clip copied from another drum track plays
+  on this track's notes, and changing a melodic track to drum gives each pitch the same lane in
+  every clip. Older projects take each lane's note from the clip that was active when they were
+  saved.
 - **A live print works past 16 bars.** Holding [Shift] on Bake's confirm prints a clip through its
   MIDI FX module by playing it; a clip longer than 16 bars, or a 2x or 4x print that would run past
   16 bars, was refused. Now the whole take is kept, up to 1,024 bars, and [Undo] takes it back in

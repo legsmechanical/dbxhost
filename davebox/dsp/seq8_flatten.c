@@ -63,15 +63,14 @@ static int fl_pfx_same(const clip_pfx_params_t *a, const clip_pfx_params_t *b) {
 
 /* ---- units ---------------------------------------------------------------- */
 
-/* Region i's lane of the unit (a drum track): its n-th lane of the unit's
- * note, in lane order; or NULL. */
+/* Region i's lane of the unit (a drum track): the unit's lane, if the
+ * region's clip has it; or NULL. */
 static const drum_lane_t *fl_dlane(const seq8_instance_t *inst, int i) {
     const song_t *s = &inst->song;
     const song_flat_t *f = &s->fl;
     const drum_clip_t *dc = inst->tracks[f->t].drum_clips[fl_src_slot(s, f->t, i)];
-    for (int l = 0; dc && l < DRUM_LANES; l++)
-        if (l == f->uocc[f->ui] && dl_owned(dc, l) && dl_r(dc, l)->midi_note == f->unote[f->ui]) return dl_r(dc, l);
-    return NULL;
+    const int l = f->ulane[f->ui];
+    return dc && dl_owned(dc, l) ? dl_r(dc, l) : NULL;
 }
 /* Region i's clip of the unit: the region's clip, or its lane of the note. */
 static const clip_t *fl_usrc(const seq8_instance_t *inst, int i) {
@@ -123,10 +122,10 @@ static uint32_t fl_sig(const seq8_instance_t *inst, int t) {
         if (tr->pad_mode == PAD_MODE_DRUM) {
             const drum_clip_t *dc = tr->drum_clips[sc];
             FLH(ur_drum_sig(dc));
-            for (int l = 0; dc && l < DRUM_LANES; l++) {   /* each lane's note and effects too */
+            for (int l = 0; dc && l < DRUM_LANES; l++) {   /* each lane's note (the track's) and effects too */
                 if (!dl_owned(dc, l)) continue;
                 const uint8_t *p = (const uint8_t *)&dl_r(dc, l)->pfx_params;
-                FLH(dl_r(dc, l)->midi_note);
+                FLH(tr->drum_lane_note[l]);
                 for (size_t k = 0; k < sizeof(drum_pfx_params_t); k++) FLH(p[k]);
             }
         }
@@ -456,7 +455,7 @@ static void fl_settle(song_flat_t *f, clip_t *d, uint32_t t) {
 /* a copy p of the clip's note keyed `key`, struck on t for g */
 static void fl_src_on(song_flat_t *f, clip_t *d, uint32_t t, uint8_t key, uint8_t p, uint8_t v, uint32_t g) {
     if (p > 127 || key > 127) return;
-    if (f->drum) { (void)fl_write_k(f, d, t, g, p, v, (uint8_t)(FL_PAD_KEY | f->uocc[f->ui])); return; }   /* a drum lane: each note its own, keyed on the lane it played on */
+    if (f->drum) { (void)fl_write_k(f, d, t, g, p, v, (uint8_t)(FL_PAD_KEY | f->ulane[f->ui])); return; }   /* a drum lane: each note its own, keyed on the lane it played on */
     fl_settle(f, d, t);
     /* the same key again: its copies end first — written whole all the
      * same: played on its key, the copy's strike ends them there itself, as
@@ -1569,7 +1568,6 @@ static void fl_unit_settings(seq8_instance_t *inst, int k, int walked) {
     if (f->drum) {
         drum_lane_t *dl = tr->drum_clips[c]->lane_p[f->ulane[f->ui]];
         const drum_lane_t *sl = fl_dlane(inst, i0);
-        dl->midi_note = f->unote[f->ui];
         if (f->wi || walked || !sl) {
             drum_pfx_params_init(&dl->pfx_params);
             if (walked && f->ugt) dl->pfx_params.gate_time = f->ugt;
@@ -1747,27 +1745,18 @@ static int song_flatten_run(seq8_instance_t *inst, const song_job_t *j) {
         f->drum = tr->pad_mode == PAD_MODE_DRUM;
         f->un = 1;
         if (f->drum) {
-            /* a unit per note and lane any region plays it on (the lane a
-             * region's note sits on is what playback keys it on: a hit there
-             * ends that lane's note; the same note on another lane rings on),
-             * written to that lane in the one clip (else the next free one) */
+            /* a unit per lane any region plays (in lane order), written to
+             * that lane in the one clip. A lane's note is the track's, the
+             * same in every region, so a note keeps the lane playback keys
+             * it on (a hit there ends that lane's note; the same note on
+             * another lane rings on) and no two units share a lane. */
             uint32_t used = 0;
-            f->un = 0;
             for (int i = 0; i < f->rn; i++) {
                 const drum_clip_t *dc = tr->drum_clips[fl_src_slot(s, f->t, i)];
-                for (int l = 0; dc && l < DRUM_LANES; l++) {
-                    if (!dl_owned(dc, l)) continue;
-                    const uint8_t note = dl_r(dc, l)->midi_note & 0x7F, oc = (uint8_t)l;
-                    int seen = 0;
-                    for (int k = 0; k < f->un; k++) seen |= f->unote[k] == note && f->uocc[k] == oc;
-                    if (seen) continue;
-                    if (f->un >= DRUM_LANES) { fl_abandon(inst, SONG_JOB_LANES); return 1; }   /* more notes than a drum clip has lanes */
-                    int ln = l;
-                    if ((used >> ln) & 1u) for (ln = 0; ln < DRUM_LANES && ((used >> ln) & 1u); ln++) {}
-                    used |= 1u << ln;
-                    f->unote[f->un] = note; f->uocc[f->un] = oc; f->ulane[f->un] = (uint8_t)ln; f->un++;
-                }
+                for (int l = 0; dc && l < DRUM_LANES; l++) if (dl_owned(dc, l)) used |= 1u << l;
             }
+            f->un = 0;
+            for (int l = 0; l < DRUM_LANES; l++) if ((used >> l) & 1u) f->ulane[f->un++] = (uint8_t)l;
         }
         /* no lane plays anything: the copy is that silence, an empty drum
          * clip (its lanes still join) */

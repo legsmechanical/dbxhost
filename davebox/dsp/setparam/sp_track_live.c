@@ -161,7 +161,7 @@ static int sp_track_live(sp_ctx_t *cx) {
                 clip_import_frame(st, TPS_VALUES[ridx], (uint16_t)len);
                 a->slanes[cur] = ln;
                 a->sn = (uint8_t)(cur + 1);
-                cur_pitch = ln != 0xFF ? dl_r(tr->drum_clips[c], ln)->midi_note : 0;
+                cur_pitch = ln != 0xFF ? tr->drum_lane_note[ln] : 0;
             }
             while (*ops == ' ' || *ops == ';') ops++;
             if (!*ops) break;
@@ -223,14 +223,14 @@ static int sp_track_live(sp_ctx_t *cx) {
                 else {
                     drum_lane_t *dl = dl_w(inst, dc, ln);   /* owned now: no second allocation */
                     done |= 1u << ln;
-                    drum_pfx_note_off_imm(inst, tr, &tr->drum_lane_pfx[ln], dl->midi_note);
+                    drum_pfx_note_off_imm(inst, tr, &tr->drum_lane_pfx[ln], tr->drum_lane_note[ln]);
                     if (flags & 1) clip_wipe_notes(&dl->clip);
                     clip_import_frame(&dl->clip, TPS_VALUES[ridx], (uint16_t)len);
                     if (inst->playing) drum_lane_anchor_playhead(inst, tr, ln, &dl->clip);
                     else { tr->drum_current_step[ln] = 0; tr->drum_tick_in_step[ln] = 0; }
                 }
             } else if (*ops == 'a' && ln >= 0) {
-                lane_note_apply_op(&dl_w(inst, dc, ln)->clip, dl_r(dc, ln)->midi_note, 'a', ops + 1);
+                lane_note_apply_op(&dl_w(inst, dc, ln)->clip, tr->drum_lane_note[ln], 'a', ops + 1);
             }
             while (*ops && *ops != ';') ops++;
         }
@@ -275,7 +275,7 @@ static int sp_track_live(sp_ctx_t *cx) {
                 if (tr->pad_mode == PAD_MODE_DRUM) {
                     drum_clip_t *dc = tr->drum_clips[mapc];
                     if (!dc) continue;
-                    for (l = 0; l < DRUM_LANES && dl_r(dc, l)->midi_note != (uint8_t)pitch; l++) {}
+                    for (l = 0; l < DRUM_LANES && tr->drum_lane_note[l] != (uint8_t)pitch; l++) {}
                     if (l >= DRUM_LANES) continue;
                 }
                 if (tr->audition_held[pitch >> 3] & (1u << (pitch & 7)))
