@@ -137,7 +137,8 @@ int main(void) {
         long_clip(h, 2);
         long_clip(h, 3);
         HX_ASSERT(sv_link(h, 0, 2, 0) == 0 && sv_link(h, 0, 3, 0) == 0, "setup: one region, two long clips linked");
-        const size_t one = song_uq_cost(inst, 2, 0, 1024, 1), saved = g_cb_budget;
+        const song_uq_plan_t pl = song_uq_p(2, 0, 0, 1024, 0, 0, 2, SONG_UQR_MAIN);   /* (track 2's copy, written out) */
+        const size_t one = song_uq_cost(inst, &pl), saved = g_cb_budget;
         HX_ASSERT(one > 0, "control: a long copy costs");
         g_cb_budget = __atomic_load_n(&g_cb_bytes, __ATOMIC_RELAXED) + one + 4096;   /* room for ONE copy */
         const int err = sv_unique(h, 0);

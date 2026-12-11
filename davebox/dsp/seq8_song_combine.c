@@ -371,7 +371,7 @@ static int song_combine(seq8_instance_t *inst, uint32_t pa, uint32_t pb) {
         if (__builtin_popcountll(use) > SONG_UQ_MAX) return SONG_JOB_UFULL;
     }
     if (n + npp + 1 > song_queue_room(s)) return SONG_JOB_QUEUE;
-    for (int x = 0; x < npp; x++) cost += song_uq_cost(inst, pp[x].t, pp[x].src, pp[x].len, song_uq_plan_unrolls(inst, &pp[x]));
+    for (int x = 0; x < npp; x++) cost += song_uq_cost(inst, &pp[x]);
     if (!song_affords(inst, cost)) return SONG_JOB_FULL;
     {
         song_sr_t w;
@@ -398,7 +398,7 @@ static int song_combine(seq8_instance_t *inst, uint32_t pa, uint32_t pb) {
         j->start = q->start; j->len = q->len; j->off = q->off;
         j->row = q->row; j->asis = (uint8_t)!un; j->role = 0xFF; j->foff = q->foff;
         j->quiet = 1;
-        j->cost = (uint32_t)song_uq_cost(inst, q->t, q->src, q->len, un);
+        j->cost = (uint32_t)song_uq_cost(inst, q);
         s->promised += j->cost;
         s->hold[q->t] |= 1ull << q->row;
         s->uq.need[q->t]++;

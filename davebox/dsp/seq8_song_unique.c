@@ -86,15 +86,10 @@ static int song_uq_unrolls(const seq8_instance_t *inst, int t, int src) {
     if (tr->pad_mode == PAD_MODE_DRUM && !tr->drum_clips[src]) return 0;
     return 1;
 }
-/* What one copy takes from the song's memory. */
-static size_t song_uq_cost(const seq8_instance_t *inst, int t, int src, uint32_t len, int unroll) {
-    if (!unroll) return song_slot_cost(inst, t, src);
-    const uint32_t cap = (len + SEQ_STEPS - 1) / SEQ_STEPS * SEQ_STEPS;   /* (as song_unroll_run sizes it) */
-    size_t cost = 0;
-    if (cap > SEQ_STEPS) for (int k = 0; k < CB_N; k++) cost += cb_have(k, cap > CLIP_CAP_MAX ? CLIP_CAP_MAX : cap);
-    return cost;
-}
-
+/* What one copy takes from the song's memory: what it is copied as (its
+ * blocks), or what the walk that writes it out will grow (ur_copy_cost). */
+static size_t ur_copy_cost(const seq8_instance_t *inst, int t, int src, uint32_t off, uint32_t len,
+                           int staged, int ssrc, uint32_t soff, uint32_t slen);
 /* One copy a unique edit will build: track t's clip src, from `off` for
  * `len` steps, into row `row`, as role. mode 0: written out where it can be
  * (song_uq_unrolls), 1: copied as it is, 2: written out (a stage's row: it
@@ -105,6 +100,12 @@ typedef struct {
     uint32_t foff;                                /* from a Session slot: its region's own entry (song_job_t) */
     uint8_t  fit;                                 /* an empty clip for the region clip editor (song_job_t) */
     uint8_t  blank;                               /* no source: a fresh empty clip (song_job_t) */
+    uint8_t  chain;                               /* a link's passes from its chain's launch (song_job_t) */
+    uint32_t cel, ce0;
+    /* written out from a stage still to be built (a Split's): costed as the
+     * stage will be, slot ssrc from soff for slen steps */
+    uint8_t  staged, ssrc;
+    uint32_t soff, slen;
 } song_uq_plan_t;
 #define SONG_UQ_PLAN (SONG_TRACKS * 2)
 static song_uq_plan_t song_uq_p(int t, int src, uint32_t start, uint32_t len, uint32_t off, int row, int mode, int role) {
@@ -114,14 +115,26 @@ static song_uq_plan_t song_uq_p(int t, int src, uint32_t start, uint32_t len, ui
     p.row = (uint8_t)row; p.mode = (uint8_t)mode; p.role = (uint8_t)role;
     return p;
 }
+/* A copy of linked region i of track t written out: its passes (Iter) count
+ * from where the link's chain launched the clip — a link carried straight on
+ * from the one before it (a split's or an insert's second half) was not
+ * launched at its own start — as the link plays it. */
+static void song_uq_chain(const seq8_instance_t *inst, int t, int i, song_uq_plan_t *p) {
+    song_chain_pos(inst, t, i, &p->cel, &p->ce0);
+    p->chain = 1;
+}
 static int song_uq_plan_unrolls(const seq8_instance_t *inst, const song_uq_plan_t *p) {
     return p->mode == 2 || (p->mode == 0 && song_uq_unrolls(inst, p->t, p->src));
+}
+static size_t song_uq_cost(const seq8_instance_t *inst, const song_uq_plan_t *p) {
+    if (!song_uq_plan_unrolls(inst, p)) return song_slot_cost(inst, p->t, p->src);
+    return ur_copy_cost(inst, p->t, p->src, p->off, p->len, p->staged, p->ssrc, p->soff, p->slen);
 }
 /* The planned copies: queue room and the song's memory, or why not. */
 static int song_uq_room(const seq8_instance_t *inst, const song_uq_plan_t *p, int n) {
     size_t cost = 0;
     if (n + 1 > song_queue_room(&inst->song)) return SONG_JOB_QUEUE;
-    for (int i = 0; i < n; i++) cost += song_uq_cost(inst, p[i].t, p[i].src, p[i].len, song_uq_plan_unrolls(inst, &p[i]));
+    for (int i = 0; i < n; i++) cost += song_uq_cost(inst, &p[i]);
     return song_affords(inst, cost) ? SONG_JOB_OK : SONG_JOB_FULL;
 }
 
@@ -140,8 +153,9 @@ static void song_uq_push(seq8_instance_t *inst, const song_uq_plan_t *p) {
     j->foff = p->foff;
     j->fit = p->fit;
     j->blank = p->blank;
+    j->chain = p->chain; j->cel = p->cel; j->ce0 = p->ce0;
     j->quiet = 1;
-    j->cost = (uint32_t)song_uq_cost(inst, t, p->src, p->len, un);
+    j->cost = (uint32_t)song_uq_cost(inst, p);
     s->promised += j->cost;
     s->hold[t] |= 1ull << p->row;
     s->uq.want |= (uint8_t)(1u << t);
@@ -447,6 +461,7 @@ static int song_uq_edit(seq8_instance_t *inst, int kind, uint32_t a, uint32_t b,
 }
 
 static int song_comb_apply(seq8_instance_t *inst);
+static void song_sr_clear(seq8_instance_t *inst, uint32_t a, uint32_t b);   /* (seq8_song_edit.c) */
 /* The edit under way, applied (its copies all built): SONG_JOB_OK, or why
  * not — nothing changed then. */
 static int song_uq_apply(seq8_instance_t *inst) {
@@ -563,10 +578,10 @@ static int song_uq_apply(seq8_instance_t *inst) {
         for (int t = 0; t < SONG_TRACKS; t++) if (((q->want >> t) & 1u) && s->rg_n[t] >= SONG_ROWS) return SONG_JOB_ROWS;
         if (q->ekind == SONG_UQE_INS && (uint64_t)song_reach(s, q->xa) + q->at > SONG_MAX_STEPS) return SONG_JOB_BARS;
         song_uq_shape(inst, old, &yid);
-        if (q->ekind == SONG_UQE_CLR) {
-            for (int t = 0; t < SONG_TRACKS; t++) (void)song_clear_range_track(inst, t, q->xa, q->xb);
-            song_sr_cut_kept(s, q->xa, q->xb);
-        }
+        /* a clear: as any song-wide clear, the regions cut with their
+         * entries — X's parts end at xa and start at xb, so what it cuts is
+         * the rest (a region across xa is trimmed to what is left of it) */
+        if (q->ekind == SONG_UQE_CLR) song_sr_clear(inst, q->xa, q->xb);
         else if (q->ekind == SONG_UQE_INS) (void)song_shift(inst, -1, q->xa, (int64_t)q->at);
         else (void)song_shift(inst, -1, q->xa, -(int64_t)(q->xb - q->xa));
         song_uq_xafter(inst, was, old, yid);
@@ -637,6 +652,7 @@ static int song_uq_make(seq8_instance_t *inst, uint32_t pos) {
         const int i = song_rg_of(s, t, w.id);
         const song_rg_t *r = &s->rg[t][i];
         p[n] = song_uq_p(t, SONG_RG_SLOT(r), w.start, w.len, r->off, h, 0, SONG_UQR_MAIN);
+        song_uq_chain(inst, t, i, &p[n]);
         /* its entry: where the clip was launched — a link carried straight
          * on from the one before it (a split's or an insert's second half)
          * was entered where that chain began (an Audio clip's sample runs
@@ -746,8 +762,11 @@ static int song_uq_split(seq8_instance_t *inst, uint32_t pos) {
         if (SONG_RG_LINKED(r)) {
             if ((mst >> t) & 1u) {
                 p[n] = song_uq_p(t, SONG_RG_SLOT(r), w.start, w.len, r->off, hs, 2, SONG_UQR_STAGE);
+                song_uq_chain(inst, t, song_rg_of(s, t, w.id), &p[n]);
                 p[n++].foff = r->off;
-                p[n++] = song_uq_p(t, CLIP_HID0 + hs, cut, end - cut, d, h2, 2, SONG_UQR_MAIN);
+                p[n] = song_uq_p(t, CLIP_HID0 + hs, cut, end - cut, d, h2, 2, SONG_UQR_MAIN);
+                p[n].staged = 1; p[n].ssrc = (uint8_t)SONG_RG_SLOT(r); p[n].soff = r->off; p[n].slen = w.len;
+                n++;
             } else                               /* (Audio, or an empty clip: copied, its phase carried on) */
             {
                 p[n] = song_uq_p(t, SONG_RG_SLOT(r), cut, end - cut, r->off + d, h2, 1, SONG_UQR_MAIN);

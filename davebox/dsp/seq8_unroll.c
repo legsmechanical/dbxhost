@@ -60,11 +60,123 @@
  * step is the largest that divides the source's step, the offset and the
  * span — the source's own whenever it can be (then step settings mean what
  * they did), else a finer one with quantize written into the positions. */
-static uint32_t ur_uq_tps(const song_unroll_t *u, uint32_t tps) {
-    const uint32_t E = u->off * (uint32_t)TICKS_PER_STEP, R0 = u->len * (uint32_t)TICKS_PER_STEP;
+static uint32_t ur_uq_tps_at(uint32_t tps, uint32_t off, uint32_t len) {
+    const uint32_t E = off * (uint32_t)TICKS_PER_STEP, R0 = len * (uint32_t)TICKS_PER_STEP;
     for (int i = 5; i >= 0; i--)
         if (tps % TPS_VALUES[i] == 0 && E % TPS_VALUES[i] == 0 && R0 % TPS_VALUES[i] == 0) return TPS_VALUES[i];
     return TPS_VALUES[0];                        /* (12 divides every step count of 24) */
+}
+static uint32_t ur_uq_tps(const song_unroll_t *u, uint32_t tps) { return ur_uq_tps_at(tps, u->off, u->len); }
+
+/* ---- what a copy will take, asked before it is built --------------------
+ *
+ * A unique edit checks the song's memory before it queues its copies
+ * (song_uq_room), so these mirror what the walk below sizes: each clip or
+ * drum lane on its own written step (ur_uq_tps), a step of storage past its
+ * length, room for its notes; each automation lane grown as its points need
+ * (pa_grow_service's doubling). The notes and points are not counted here
+ * (that is a walk, budgeted a block at a time), so each is bounded from
+ * above: a copy that fits the check always fits the budget. */
+
+/* A clip block holding `cap` steps (none at the grid's size). */
+static size_t ur_blk_cost(uint32_t cap) {
+    if (cap <= SEQ_STEPS) return 0;
+    size_t c = 0;
+    for (int k = 0; k < CB_N; k++) c += cb_have(k, cap);
+    return c;
+}
+/* Clip (or drum lane) cl written out from `off` for `len` steps. A copy of a
+ * copy still to be built (a Split's stage: slen steps from soff, written out
+ * first) is sized on the stage's step. */
+static size_t ur_clip_cost(const clip_t *cl, uint32_t off, uint32_t len, int staged, uint32_t soff, uint32_t slen) {
+    uint32_t tps = cl->ticks_per_step ? cl->ticks_per_step : (uint32_t)TICKS_PER_STEP;
+    const uint32_t L = cl->length ? cl->length : 1u;
+    const uint32_t cyc = (uint32_t)playback_cycle_steps(cl->playback_dir, cl->playback_audio_reverse, (uint16_t)L) * tps;
+    if (!cyc || !len) return 0;
+    const uint32_t tin = staged ? ur_uq_tps_at(tps, soff, slen) : tps;
+    const uint32_t tout = ur_uq_tps_at(tin, off, len);
+    const uint32_t R = len * (uint32_t)TICKS_PER_STEP;
+    uint32_t len_out = (R + tout - 1u) / tout;
+    if (len_out < 1) len_out = 1;
+    if (len_out > CLIP_CAP_MAX) return 0;        /* (refused for its size, NOTES: nothing is taken) */
+    const uint32_t need = len_out < CLIP_CAP_MAX ? len_out + 1u : len_out;
+    uint32_t cap = (need + SEQ_STEPS - 1) / SEQ_STEPS * SEQ_STEPS;
+    {   /* its notes, at most: every note on every pass (twice a pass where
+         * pingpong plays a step both ways), a ratchet's hits each a note of
+         * their own where the step is finer than the source's */
+        uint64_t per = 0;
+        for (uint16_t i = 0; i < cl->note_count; i++) {
+            const note_t *n = &cl->notes[i];
+            if (!n->active) continue;
+            const uint16_t st = note_step(n->tick, cl->cap, tps);
+            const uint8_t rk = st < cl->cap ? cl->step_ratchet[st] : 0;
+            per += rk >= 2 && tout != tps ? rk : 1u;
+        }
+        const uint64_t passes = (uint64_t)R / cyc + 2u;
+        const uint64_t notes = per * (cl->playback_dir == 2 || cl->playback_dir == 3 ? 2u : 1u) * passes;
+        const uint64_t by_notes = (notes + MAX_NOTES_PER_CLIP - 1) / MAX_NOTES_PER_CLIP * SEQ_STEPS;
+        if (by_notes > cap) cap = by_notes > CLIP_CAP_MAX ? CLIP_CAP_MAX : (uint32_t)by_notes;
+    }
+    return ur_blk_cost(cap);
+}
+/* Automation lane e of track t's clip cl written out over `len` steps: the
+ * block its points grow into, if more than a lane holds in itself. */
+static size_t ur_lane_cost(const seq8_track_t *tr, int c, const pa_entry_t *e, const clip_t *cl, uint32_t len) {
+    const uint32_t tps = cl->ticks_per_step ? cl->ticks_per_step : (uint32_t)TICKS_PER_STEP;
+    const uint32_t L = cl->length ? cl->length : 1u;
+    uint32_t ws, wl, mul = 1, div = 1;
+    pa_lane_window(tr, e, (uint32_t)cl->loop_start * tps, L * tps, &ws, &wl);
+    if (e->resolution) pa_rate(e->resolution, &mul, &div);
+    /* the ticks it is written over (song_unroll_run's W): one period of its
+     * own, the region's length at most */
+    uint64_t R = (uint64_t)len * TICKS_PER_STEP, w;
+    if (tr->pad_mode == PAD_MODE_DRUM && !pa_lane_cycled(tr, e)) {
+        uint32_t dws, dwl, dtps;
+        pa_drum_window(tr, c, &dws, &dwl, &dtps);
+        w = dwl ? dwl : (uint64_t)SEQ_STEPS_DEFAULT * TICKS_PER_STEP;
+    } else if (pa_lane_cycled(tr, e)) {
+        w = (uint64_t)(e->loop_len % mul ? e->loop_len : e->loop_len / mul) * div;
+    } else {                                     /* (its period: div cycles at most) */
+        w = (uint64_t)div * playback_cycle_steps(cl->playback_dir, cl->playback_audio_reverse, (uint16_t)L) * tps;
+    }
+    if (w && w < R) R = w;
+    uint64_t win = wl;                           /* lane ticks per pass over its points */
+    if (!pa_lane_cycled(tr, e) && !e->resolution && (uint64_t)L * tps < win) win = (uint64_t)L * tps;
+    if (cl->playback_dir == 2 || cl->playback_dir == 3) win /= 2;   /* (pingpong reads it back as well) */
+    if (!win) win = 1;
+    /* every pass over its window writes its points once — twice at another
+     * rate (a point between two output ticks: one each side; a slower
+     * lane's change: the value held, then the new one) — and the walk's end
+     * one more */
+    const uint64_t passes = (R * mul / div + win - 1u) / win + 1u;
+    uint64_t pts = passes * (uint64_t)e->count * (mul > 1 || div > 1 ? 2u : 1u) + 2u;
+    if (pts <= PA_ENTRY_POINTS) return 0;
+    if (pts > PA_POINTS_MAX) pts = PA_POINTS_MAX;
+    uint32_t want = PA_ENTRY_POINTS;
+    while (want < pts) want *= 2;
+    if (want > PA_POINTS_MAX) want = PA_POINTS_MAX;
+    return g_cb_pg + cb_round((size_t)want * sizeof(pa_point_t));
+}
+/* Track t's clip src written out from `off` for `len` steps into a unique
+ * copy (song_unroll_run): every block it will take from the song's budget.
+ * staged: src is a stage still to be built from slot `ssrc` (soff, slen). */
+static size_t ur_copy_cost(const seq8_instance_t *inst, int t, int src, uint32_t off, uint32_t len,
+                           int staged, int ssrc, uint32_t soff, uint32_t slen) {
+    const seq8_track_t *tr = &inst->tracks[t];
+    const int c = staged ? ssrc : src;
+    size_t cost = 0;
+    if (tr->pad_mode == PAD_MODE_DRUM) {
+        const drum_clip_t *dc = tr->drum_clips[c];
+        for (int l = 0; dc && l < DRUM_LANES; l++)
+            if (dl_owned(dc, l)) cost += ur_clip_cost(&dc->lane_p[l]->clip, off, len, staged, soff, slen);
+    } else {
+        cost += ur_clip_cost(&tr->clips[c], off, len, staged, soff, slen);
+    }
+    for (int i = 0; i < PA_MAX_ENTRIES; i++) {
+        const pa_entry_t *e = &inst->pa_entries[i];
+        if (e->used && e->track == t && e->clip == c && e->count) cost += ur_lane_cost(tr, c, e, &tr->clips[c], len);
+    }
+    return cost;
 }
 
 enum { UR_SETUP = 0, UR_COUNT, UR_GROW, UR_WRITE, UR_LANES_COPY, UR_LANES, UR_AT, UR_SWAP, UR_LSETUP };
@@ -739,7 +851,8 @@ static void ur_lane_setup(song_unroll_t *u, const drum_lane_t *ln) {
     u->src_nc = src->note_count;
     ur_map_cycle(u, src);
     u->R = u->Rr;
-    u->k0 = u->el0 / u->cyc; u->kp = (u->el0 + u->pre) / u->cyc;   /* passes count from the launch's cycle (a drum lane's cycle can be shorter than the offset's step) */
+    u->k0 = u->el0 / u->cyc;
+    u->kp = u->chain ? u->ce0 / u->cyc : (u->el0 + u->pre) / u->cyc;   /* passes count from the launch's cycle (a drum lane's cycle can be shorter than the offset's step) */
     u->kN = (u->pos0 + u->R - 1) / u->cyc + 1;
     u->k = u->k0;
     u->tps_out = u->tps;
@@ -760,8 +873,9 @@ static int ur_drum_setup(seq8_instance_t *inst, song_unroll_t *u) {
     const drum_clip_t *sdc = tr->drum_clips[sc];
     const int first = ur_next_dlane(sdc, 0);
     if (first >= DRUM_LANES) { ur_abandon(inst, SONG_JOB_EMPTY); return 1; }
-    /* a unique edit's copy starts at the offset itself */
-    u->el0 = u->pos0 = u->off * (uint32_t)TICKS_PER_STEP; u->pre = 0; u->offn = 0;
+    /* a unique edit's copy starts at the offset itself (a link's: where its
+     * chain has the clip there — the same place, its passes counted on) */
+    u->el0 = u->pos0 = u->chain ? u->cel : u->off * (uint32_t)TICKS_PER_STEP; u->pre = 0; u->offn = 0;
     {
         uint32_t tps;
         pa_drum_window(tr, sc, &u->dws, &u->dwl, &tps);
@@ -789,6 +903,7 @@ static int song_unroll_run(seq8_instance_t *inst, const song_job_t *j) {
         /* any source (a Session slot too), into the row the edit holds for
          * it; it asks nothing of the regions */
         u->uq = 1; u->urow = j->row; u->urole = j->role; u->foff = j->foff;
+        u->chain = j->chain; u->cel = j->cel; u->ce0 = j->ce0;
     }
     seq8_track_t *tr = &inst->tracks[u->t];
     const int sc = u->sc;
@@ -816,8 +931,10 @@ static int song_unroll_run(seq8_instance_t *inst, const song_job_t *j) {
         u->dir = src->playback_dir; u->aud = src->playback_audio_reverse;
         u->cyc = (uint32_t)playback_cycle_steps(u->dir, u->aud, u->L) * u->tps;
         if (!u->cyc) { ur_abandon(inst, SONG_JOB_EMPTY); return 1; }
-        /* the copy starts at the offset itself, on its own step (ur_uq_tps) */
-        u->el0 = u->pos0 = u->off * (uint32_t)TICKS_PER_STEP; u->pre = 0; u->offn = 0;
+        /* the copy starts at the offset itself, on its own step (ur_uq_tps); a
+         * link's where its chain has the clip there (the same place, its
+         * passes counted on) */
+        u->el0 = u->pos0 = u->chain ? u->cel : u->off * (uint32_t)TICKS_PER_STEP; u->pre = 0; u->offn = 0;
         u->src_len = src->length; u->src_ls = src->loop_start; u->src_tps = src->ticks_per_step;
         u->src_nc = src->note_count;
         ur_map_cycle(u, src);
@@ -836,7 +953,8 @@ static int song_unroll_run(seq8_instance_t *inst, const song_job_t *j) {
             u->cyc_decr = d;
         }
         u->R = u->len * (uint32_t)TICKS_PER_STEP + u->pre;
-        u->k0 = u->el0 / u->cyc; u->kp = (u->el0 + u->pre) / u->cyc;   /* passes count from the launch's cycle (a drum lane's cycle can be shorter than the offset's step) */
+        u->k0 = u->el0 / u->cyc;
+        u->kp = u->chain ? u->ce0 / u->cyc : (u->el0 + u->pre) / u->cyc;   /* passes count from the launch's cycle (a drum lane's cycle can be shorter than the offset's step) */
         u->kN = (u->pos0 + u->R - 1) / u->cyc + 1;
         u->k = u->k0;
         /* the clip's own step size: a step's settings (ratchet spacing, Len,

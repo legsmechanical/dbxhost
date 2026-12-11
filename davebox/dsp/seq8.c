@@ -3831,8 +3831,14 @@ static void cb_service(seq8_instance_t *inst) {
             }
             __atomic_store_n(&inst->ub_drop, 0, __ATOMIC_RELEASE);
         }
+        /* none grows while a song edit's copies are being built: the bytes
+         * promised to them (song_promised) were checked against the budget
+         * when the edit was taken, and a block grown here meanwhile would
+         * leave a copy that passed that check short of room (they grow once
+         * the copies are in) */
+        const int wait = song_promised(inst) != 0;
         uint32_t want = 0, lwant = 0, lmost = 0;
-        for (int tr = 0; tr < NUM_TRACKS; tr++)
+        for (int tr = 0; !wait && tr < NUM_TRACKS; tr++)
             for (int c = 0; c < CLIP_SLOTS; c++) {
                 if (!clip_idx_ok(c) || !hid_row_inited(inst, c)) continue;
                 const clip_t *x = &inst->tracks[tr].clips[c];
@@ -3866,7 +3872,7 @@ static void cb_service(seq8_instance_t *inst) {
         {   /* the drum row images' pool: what a prep asked */
             const uint32_t rn = __atomic_load_n(&inst->rub_want_n, __ATOMIC_ACQUIRE);
             const uint32_t rc = __atomic_load_n(&inst->rub_want_cap, __ATOMIC_ACQUIRE);
-            for (int i = 0; i < 2 && rc > SEQ_STEPS; i++)
+            for (int i = 0; i < 2 && rc > SEQ_STEPS && !wait; i++)
                 for (uint32_t k = 0; k < rn && k < RUB_MAX && cb_retry_ok(&g_memo_ub); k++) {
                     if (__atomic_load_n(&inst->rub_cap[i][k], __ATOMIC_RELAXED) >= rc) continue;
                     void *b = inst->rub_blk[i][k];
@@ -3881,7 +3887,7 @@ static void cb_service(seq8_instance_t *inst) {
          * edit's prep asked (ub_want) */
         for (int k = 0; k < UNDO_MAX_CLIPS && cb_retry_ok(&g_memo_ub); k++) {
             const uint32_t w = k ? __atomic_load_n(&inst->ub_want[k], __ATOMIC_ACQUIRE) : want;
-            if (w <= SEQ_STEPS) continue;
+            if (w <= SEQ_STEPS || wait) continue;
             for (int i = 0; i < 2 && cb_retry_ok(&g_memo_ub); i++) {
                 if (__atomic_load_n(&inst->ub_cap[i][k], __ATOMIC_RELAXED) >= w) continue;
                 void *b = inst->ub_blk[i][k];

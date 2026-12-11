@@ -104,6 +104,13 @@ the section into a versioned heading at release time.
   after the editor was opened left it editing the old clip (after a Split, Session clip A). It now
   moves onto the region's new copy, its loop follows the region, and a region that is gone takes
   you back to the song screen.
+- **Song Mode: Make unique of a split region's second half plays what the link played**: a step
+  with an Iter setting played on the wrong passes in the unique copy.
+- **Song Mode: Make unique on a long region is refused at once when there is no room for it**
+  (SONG FULL), instead of building for a while and then failing. Long drum regions and long
+  automation no longer fail with room to spare.
+- **Song Mode: clearing a stretch that reaches into a unique region keeps the region before it**:
+  the part of that region before the cleared steps stays, where the whole region could vanish.
 - **LIVE ARP no longer leaves notes hanging** on a track playing a Schwung instrument: letting go
   of the pads just after the arp played a note could leave that note sounding (more often the
   faster the arp), and the same pitch then stayed silent until a panic.

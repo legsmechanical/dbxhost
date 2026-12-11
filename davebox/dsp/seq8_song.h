@@ -155,6 +155,11 @@ typedef struct {
     uint8_t  fit;                  /* UQB copying an empty clip for the region clip editor: the copy
                                     * takes the region's length (song_fit_empty) */
     uint8_t  blank;                /* UQB: no copy, a fresh empty clip in the row (song_blank) */
+    uint8_t  chain;                /* UQB written out from a linked region: its passes (Iter) count from
+                                    * where its chain launched the clip, as the link plays them
+                                    * (song_chain_pos): cel where the clip is at the region's start,
+                                    * ce0 where it was launched (ticks) */
+    uint32_t cel, ce0;
 } song_job_t;
 
 /* A unique edit's copy being written out (seq8_unroll.c; Combine walks its
@@ -201,6 +206,8 @@ typedef struct {
      * edit's own swap (no region is read or changed) */
     uint8_t  sc, uq, urow, urole;
     uint32_t foff;                  /* (a unique edit's Audio copy: song_job_t's) */
+    uint8_t  chain;                 /* (song_job_t's: the passes counted from the chain's launch) */
+    uint32_t cel, ce0;
     /* written at a finer step: Len (a multiple of the step) given as the
      * mode that is as long there, or (none is) each note's length written in */
     uint8_t  lenm;

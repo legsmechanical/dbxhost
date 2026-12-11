@@ -45,6 +45,13 @@ static inline uint64_t song_rows_held(const seq8_instance_t *inst) {
     return m;
 }
 
+/* Bytes of the budget promised to copies a song edit is building
+ * (song_t.promised): the feeder (any thread) grows nothing of its own into
+ * them meanwhile. */
+static inline size_t song_promised(const seq8_instance_t *inst) {
+    return __atomic_load_n(&inst->song.promised, __ATOMIC_RELAXED);
+}
+
 /* Is this audio result the file a song bake is waiting for (song_bake_land)? */
 static inline int song_bake_awaits(const seq8_instance_t *inst, const au_res_t *r) {
     return inst->song.bk_on && r->track == inst->song.bk_t && r->clip == inst->song.bk_c && r->gen == inst->song.bk_gen;
