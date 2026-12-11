@@ -835,11 +835,11 @@ static int fl_region_setup(seq8_instance_t *inst, int i, int notes) {
          * where the chain was launched */
         uint32_t el, e0;
         song_chain_pos(inst, f->t, f->i0 + i, &el, &e0);
-        if (el != u->el0) {
-            u->el0 = u->pos0 = el;
-            u->kp = e0 / u->cyc;
-            u->k0 = u->pos0 / u->cyc;
-        }
+        /* (a split's right half: el IS its own offset, but its passes still
+         * count from the launch before the split) */
+        u->el0 = u->pos0 = el;
+        u->kp = e0 / u->cyc;
+        u->k0 = u->pos0 / u->cyc;
     }
     /* a ratchet's hits, cut where its region stops — unless the clip carries
      * straight on into the next link inside the span (no launch drops them;

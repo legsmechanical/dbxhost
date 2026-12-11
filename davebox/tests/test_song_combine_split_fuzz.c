@@ -276,12 +276,6 @@ static int fuzz(int s0, int s1, int drum, int verbose) {
  * exactly these — one fixed or one more both go red, so the lists say what
  * is open now (found by this fuzz, 2026-12-04; seq8_flatten.c / the unroll
  * engine, not this test):
- *   Iter — a split's right half, its clip carrying straight on from the
- *     left half (no launch live), walked counting its Iter passes from the
- *     split instead of from the chain's launch: fl_region_setup takes the
- *     chain's launch pass (song_chain_pos's e0) only when the chain's
- *     elapsed position differs from the entry's own offset, and a split's
- *     offset IS that position (melodic 4 7 27 47 57 74 129, drum 107);
  *   ratchet past a seam — a ratchet on a note just before a region the copy
  *     launches no longer: live the launch cuts its hits, the copy's live
  *     ratchet rings on (melodic 100);
@@ -289,8 +283,8 @@ static int fuzz(int s0, int s1, int drum, int verbose) {
  *     half cleared) on a drum lane with a ratchet and quantize: the written
  *     copy strikes a hit live does not; Make unique of that region alone
  *     writes the same hit (drum 14). */
-static const int KNOWN_M[] = { 4, 7, 27, 47, 57, 74, 100, 129 };
-static const int KNOWN_D[] = { 14, 107 };
+static const int KNOWN_M[] = { 100 };
+static const int KNOWN_D[] = { 14 };
 static int known_check(int drum, int s0, int s1) {
     const int *k = drum ? KNOWN_D : KNOWN_M;
     const int nk = drum ? (int)(sizeof KNOWN_D / sizeof *KNOWN_D) : (int)(sizeof KNOWN_M / sizeof *KNOWN_M);
