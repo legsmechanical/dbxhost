@@ -67,6 +67,16 @@ static uint32_t ur_uq_tps_at(uint32_t tps, uint32_t off, uint32_t len) {
     return TPS_VALUES[0];                        /* (12 divides every step count of 24) */
 }
 static uint32_t ur_uq_tps(const song_unroll_t *u, uint32_t tps) { return ur_uq_tps_at(tps, u->off, u->len); }
+/* The finest step a unique copy written over R ticks may take from step T
+ * down (each dividing T, so the span and the offset still fit): its
+ * written length within a clip's most. */
+static uint32_t ur_tps_floor(uint32_t T, uint32_t R) {
+    for (int i = 0; i < 6; i++) {
+        const uint32_t v = TPS_VALUES[i];
+        if (v < T && T % v == 0 && (R + v - 1u) / v <= CLIP_CAP_MAX) return v;
+    }
+    return T;
+}
 
 /* ---- what a copy will take, asked before it is built --------------------
  *
@@ -88,14 +98,17 @@ static size_t ur_blk_cost(uint32_t cap) {
 /* Clip (or drum lane) cl written out from `off` for `len` steps. A copy of a
  * copy still to be built (a Split's stage: slen steps from soff, written out
  * first) is sized on the stage's step. */
-static size_t ur_clip_cost(const clip_t *cl, uint32_t off, uint32_t len, int staged, uint32_t soff, uint32_t slen) {
+static size_t ur_clip_cost(const clip_t *cl, uint32_t off, uint32_t len, int staged, uint32_t soff, uint32_t slen, int rmx) {
     uint32_t tps = cl->ticks_per_step ? cl->ticks_per_step : (uint32_t)TICKS_PER_STEP;
     const uint32_t L = cl->length ? cl->length : 1u;
     const uint32_t cyc = (uint32_t)playback_cycle_steps(cl->playback_dir, cl->playback_audio_reverse, (uint16_t)L) * tps;
     if (!cyc || !len) return 0;
     const uint32_t tin = staged ? ur_uq_tps_at(tps, soff, slen) : tps;
-    const uint32_t tout = ur_uq_tps_at(tin, off, len);
     const uint32_t R = len * (uint32_t)TICKS_PER_STEP;
+    uint32_t tout = ur_uq_tps_at(tin, off, len);
+    /* (a remixed Slicer clip's copy may be written finer, ur_rmx_tps: the
+     * remix is not built here, so the finest it may take is counted) */
+    if (rmx) tout = ur_tps_floor(tout, R);
     uint32_t len_out = (R + tout - 1u) / tout;
     if (len_out < 1) len_out = 1;
     if (len_out > CLIP_CAP_MAX) return 0;        /* (refused for its size, NOTES: nothing is taken) */
@@ -168,9 +181,10 @@ static size_t ur_copy_cost(const seq8_instance_t *inst, int t, int src, uint32_t
     if (tr->pad_mode == PAD_MODE_DRUM) {
         const drum_clip_t *dc = tr->drum_clips[c];
         for (int l = 0; dc && l < DRUM_LANES; l++)
-            if (dl_owned(dc, l)) cost += ur_clip_cost(&dc->lane_p[l]->clip, off, len, staged, soff, slen);
+            if (dl_owned(dc, l)) cost += ur_clip_cost(&dc->lane_p[l]->clip, off, len, staged, soff, slen, 0);
     } else {
-        cost += ur_clip_cost(&tr->clips[c], off, len, staged, soff, slen);
+        cost += ur_clip_cost(&tr->clips[c], off, len, staged, soff, slen,
+                             !staged && tr->pad_mode == PAD_MODE_SLICER && tr->clips[c].pfx_params.rmx_on);
     }
     for (int i = 0; i < PA_MAX_ENTRIES; i++) {
         const pa_entry_t *e = &inst->pa_entries[i];
@@ -202,6 +216,46 @@ enum { URL_COUNT = 0, URL_GROW, URL_WRITE };
 
 static void fl_rmx_sound(seq8_instance_t *inst, int t, const clip_t *src, uint16_t sidx, uint8_t pitch,
                          uint8_t *xrev, uint8_t *xsemi);
+/* A unique copy of a remixed Slicer clip: a remixed note answers to its
+ * source note's step (its ratchet and Random, as playback reads them), but in
+ * the copy to the written step it rounds to, whose settings go to one note.
+ * Two notes rounding to one written step of T ticks from source steps whose
+ * ratchet or Random differ cannot both keep theirs: 1 if any do. (The copy is
+ * then written finer, ur_rmx_tps, where a ratchet is carried as its hits.) */
+#define UR_RMX_HASH 2048
+static uint32_t ur_rh_key[UR_RMX_HASH], ur_rh_gen[UR_RMX_HASH], ur_rh_g;
+static uint16_t ur_rh_src[UR_RMX_HASH];
+static int ur_rmx_clash(const clip_t *src, uint32_t tps, uint32_t T) {
+    const uint32_t steps = (uint32_t)src->cap * tps / T;
+    if (++ur_rh_g == 0) { memset(ur_rh_gen, 0, sizeof ur_rh_gen); ur_rh_g = 1; }
+    for (uint16_t i = 0; i < ur_rmx_nn; i++) {
+        const note_t *n = &ur_rmx_n[i];
+        if (!n->active) continue;
+        const uint16_t id = (uint16_t)(n->pad[0] | (n->pad[1] << 8));
+        if (id >= src->note_count) continue;
+        const uint16_t s = note_step(src->notes[id].tick, src->cap, (uint16_t)tps);
+        const uint32_t d = steps ? ((n->tick + T / 2u) / T) % steps : 0;
+        uint32_t h = (d * 2654435761u) & (UR_RMX_HASH - 1u);
+        while (ur_rh_gen[h] == ur_rh_g && ur_rh_key[h] != d) h = (h + 1u) & (UR_RMX_HASH - 1u);
+        if (ur_rh_gen[h] != ur_rh_g) { ur_rh_gen[h] = ur_rh_g; ur_rh_key[h] = d; ur_rh_src[h] = s; continue; }
+        const uint16_t o = ur_rh_src[h];
+        const uint8_t ra = src->step_ratchet[o] < 2 ? 1 : src->step_ratchet[o];
+        const uint8_t rb = src->step_ratchet[s] < 2 ? 1 : src->step_ratchet[s];
+        if (ra != rb || src->step_random[o] != src->step_random[s]) return 1;
+    }
+    return 0;
+}
+/* ...the largest step from T down at which none clash (ur_tps_floor at most) */
+static uint32_t ur_rmx_tps(const clip_t *src, uint32_t tps, uint32_t T, uint32_t R) {
+    const uint32_t lo = ur_tps_floor(T, R);
+    while (T > lo && ur_rmx_clash(src, tps, T)) {
+        uint32_t nx = lo;
+        for (int i = 5; i >= 0; i--)
+            if (TPS_VALUES[i] < T && T % TPS_VALUES[i] == 0 && TPS_VALUES[i] >= lo) { nx = TPS_VALUES[i]; break; }
+        T = nx;
+    }
+    return T;
+}
 /* A Slicer copy being written: each note's own sound (Dir, semitones, chop
  * start, length) by its index in the copy, as it sounded where it came from;
  * once the copy is written, a note whose step holds another sound is given
@@ -1104,9 +1158,16 @@ static int song_unroll_run(seq8_instance_t *inst, const song_job_t *j) {
         u->kp = u->chain ? u->ce0 / u->cyc : (u->el0 + u->pre) / u->cyc;   /* passes count from the launch's cycle (a drum lane's cycle can be shorter than the offset's step) */
         u->kN = (u->pos0 + u->R - 1) / u->cyc + 1;
         u->k = u->k0;
+        /* a unique copy of a Slicer clip with REMIX on: the remix written into
+         * its notes, REMIX off in the copy (as Combine and Bake write it) — a
+         * live remix is built over its clip's length, which the copy's is not */
+        u->rmx = tr->pad_mode == PAD_MODE_SLICER && src->pfx_params.rmx_on;
+        if (u->rmx) fl_rmx_build(inst, u->t, sc);
         /* the clip's own step size: a step's settings (ratchet spacing, Len,
-         * the grid) mean what they did; the last step may run past the region */
+         * the grid) mean what they did; the last step may run past the region
+         * (a remixed clip: finer where its notes need steps of their own) */
         u->tps_out = (uint16_t)ur_uq_tps(u, u->tps);
+        if (u->rmx) u->tps_out = (uint16_t)ur_rmx_tps(src, u->tps, u->tps_out, u->R);
         u->len_out = (u->R + u->tps_out - 1u) / u->tps_out;
         if (u->len_out > CLIP_CAP_MAX) { ur_abandon(inst, SONG_JOB_NOTES); return 1; }
         {   /* the clip's quantize, as its track plays it */
@@ -1121,11 +1182,6 @@ static int song_unroll_run(seq8_instance_t *inst, const song_job_t *j) {
             if (u->tps_out != u->tps) u->qo = 0;   /* (a finer step: quantize in the positions) */
         }
         ur_len(u, src->pfx_params.note_length_mode);
-        /* a unique copy of a Slicer clip with REMIX on: the remix written into
-         * its notes, REMIX off in the copy (as Combine and Bake write it) — a
-         * live remix is built over its clip's length, which the copy's is not */
-        u->rmx = tr->pad_mode == PAD_MODE_SLICER && src->pfx_params.rmx_on;
-        if (u->rmx) fl_rmx_build(inst, u->t, sc);
         u->phase = UR_COUNT;
         return 0;
     }

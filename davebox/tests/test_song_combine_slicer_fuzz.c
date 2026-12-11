@@ -53,8 +53,10 @@ static char g_root[256];
  * ratchet's later hit or a note early for the next step (read with that
  * step's sound), a written-in REMIX's per-note flip, semitones and ROLL
  * level. Such a note carries its own sound in the copy (clip_t.xs). Seeds
- * 1..300: Combine 52 differed before that, 0 since; Make unique 1 (seed 19:
- * a remixed region after another, still a frame off). */
+ * 1..300: Combine 52 differed before that, 0 since. Make unique keeps the
+ * clip's own step where it can, so a remixed note that rounds to another
+ * source step's ratchet or Random needs the copy written finer (ur_rmx_tps;
+ * seed 19 differed before it, 0 since — test_song_combine_slicer_fuzz_uq_hard.c). */
 static int g_ratch, g_laid, g_roll;
 static long g_heard, g_loaded;
 #define MAXB 9000
