@@ -81,6 +81,10 @@ int main(void) {
         seq8_instance_t *J = (seq8_instance_t *)h->inst;
         snprintf(m, sizeof m, "\"%s\": %d entries (want 2: the bad one dropped), refused %d", BAD[k], entries(h, 1), J->state_version_mismatch);
         HX_ASSERT(J->state_version_mismatch == 0 && entries(h, 1) == 2, m);
+        snprintf(m, sizeof m, "\"%s\": the store holds %d regions on track 1 (want 2)", BAD[k], (int)J->song.rg_n[1]);
+        HX_ASSERT(J->song.rg_n[1] == 2, m);   /* internal: the store itself, not its read-back (song.rg_n) */
+        for (int i = 0; i < J->song.rg_n[1]; i++)
+            HX_ASSERT(SONG_RG_LINKED(&J->song.rg[1][i]) || J->song.rg[1][i].row < SONG_ROWS, "a region names a row past the last");
         hx_destroy(h);
     }
 
