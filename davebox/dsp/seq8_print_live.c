@@ -142,7 +142,7 @@ static int lp_step(seq8_instance_t *inst, bk_res_t *r, int mine) {
         for (p = 0; p < 128; p++) { r->lane_of[p] = -1; inst->lp_open[p] = -1; }
         if (r->kind == BK_DCLIP)
             for (l = DRUM_LANES - 1; l >= 0; l--) {        /* (the first lane a note is on takes it) */
-                const uint8_t mn = dl_r(dc, l)->midi_note;
+                const uint8_t mn = tr->drum_lane_note[l];
                 if (mn < 128) r->lane_of[mn] = (int8_t)l;
             }
         r->r.n = 0; r->r.lmask = 0; r->over = 0;

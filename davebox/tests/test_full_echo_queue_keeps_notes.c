@@ -40,7 +40,7 @@ static int run(int drum, int reps, int dtime, int swing, int *filled) {
     }
     cl->note_count = 0; cl->ticks_per_step = 24; cl->length = 128; cl->loop_start = 0;
     for (int s = 0; s < 32; s++) {
-        if (drum) { clip_insert_note(cl, (uint32_t)s * 24, 12, ln->midi_note, 100); continue; }
+        if (drum) { clip_insert_note(cl, (uint32_t)s * 24, 12, inst->tracks[2].drum_lane_note[1], 100); continue; }
         for (int k = 0; k < 3; k++) clip_insert_note(cl, (uint32_t)s * 24, 12, (uint8_t)(LINE[s % 8] + (k == 0 ? 0 : k == 1 ? 4 : 7)), 100);
     }
     clip_build_steps_from_notes(cl);
@@ -71,7 +71,7 @@ static int run(int drum, int reps, int dtime, int swing, int *filled) {
      * early: a note-on swing holds back must keep its place) */
     int miss = 0;
     for (int s = 0; s < 32; s++) {
-        const uint8_t p = drum ? ln->midi_note : LINE[s % 8];
+        const uint8_t p = drum ? inst->tracks[2].drum_lane_note[1] : LINE[s % 8];
         uint32_t at = UINT32_MAX;
         for (int i = 0; i < g_an && at == UINT32_MAX; i++)
             if (!g_a[i].kind && g_a[i].a == p && g_a[i].tick + 1 >= (uint32_t)s * 24 && g_a[i].tick <= (uint32_t)s * 24 + 14) at = g_a[i].tick;

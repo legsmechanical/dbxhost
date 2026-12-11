@@ -23,7 +23,7 @@ static hx_t *rig(int drum, int fixed) {
     }
     cl->note_count = 0;
     cl->ticks_per_step = 24; cl->length = 16; cl->loop_start = 0;
-    clip_insert_note(cl, 0, 96, drum ? ln->midi_note : 40, 100);
+    clip_insert_note(cl, 0, 96, drum ? inst->tracks[2].drum_lane_note[1] : 40, 100);
     clip_build_steps_from_notes(cl);
     if (drum) {
         ln->pfx_params.delay_level = 127; ln->pfx_params.repeat_times = 2;
@@ -111,7 +111,7 @@ int main(void) {
     {
         hx_t *h = rig(1, 1);
         seq8_instance_t *inst = (seq8_instance_t *)h->inst;
-        const uint8_t p = dl_r(inst->tracks[2].drum_clips[0], 1)->midi_note;
+        const uint8_t p = inst->tracks[2].drum_lane_note[1];
         play(h, 16, g_a, &g_an);
         uint32_t on = 0;
         const int b = len_of(p, 40, &on);
@@ -174,14 +174,14 @@ int main(void) {
         drum_lane_t *ln = dl_w(inst, inst->tracks[2].drum_clips[0], 1);
         clip_t *cl = &ln->clip;
         cl->note_count = 0;
-        clip_insert_note(cl, 58, 6, ln->midi_note, 100);
+        clip_insert_note(cl, 58, 6, inst->tracks[2].drum_lane_note[1], 100);
         clip_build_steps_from_notes(cl);
         ln->pfx_params.delay_time_idx = 7;
         ln->pfx_params.gate_time = 50;
         hx_set_param(h, "groove_kind", "1");
         hx_set_param(h, "groove_amt", "100");
         /* (linked already: the region plays the Session clip as edited) */
-        const uint8_t p = ln->midi_note;
+        const uint8_t p = inst->tracks[2].drum_lane_note[1];
         play(h, 16, g_a, &g_an);
         int open = 0, bad = 0, ons = 0;
         for (int i = 0; i < g_an; i++) {

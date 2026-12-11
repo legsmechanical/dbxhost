@@ -160,7 +160,7 @@ int main(void) {
         hx_render(h, CB_GRACE_PASSES + 4);
         drum_clip_t *dc = inst->tracks[0].drum_clips[0];
         clip_t *l5 = &dc->lane_p[5]->clip;
-        const uint8_t n5 = dc->lane_p[5]->midi_note;
+        const uint8_t n5 = inst->tracks[0].drum_lane_note[5];
         const uint32_t ltps = l5->ticks_per_step;
         HX_ASSERT(l5->ext && l5->cap == 512, "setup: lane 5 grew");
         l5->length = 512;

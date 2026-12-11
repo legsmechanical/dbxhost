@@ -412,7 +412,7 @@ int main(void) {
 
         /* HEAD + drum-alloc trigger: t3 is melodic here; the first tN_lL_* key
          * flips pad_mode to DRUM and allocates all 16 drum clips (each lane's
-         * midi_note defaulting to DRUM_BASE_NOTE+lane). Platform-critical:
+         * lane note defaulting to DRUM_BASE_NOTE+lane). Platform-critical:
          * the only reliable drum-mode entry point on device. */
         HX_ASSERT(dt->pad_mode != PAD_MODE_DRUM, "precondition: t3 melodic before first lane write");
         HX_ASSERT(dt->drum_clips[AC] == NULL, "precondition: t3 drum_clips unallocated");
@@ -421,9 +421,9 @@ int main(void) {
         HX_ASSERT(dt->drum_clips[AC] != NULL, "first lane write allocates drum_clips[active]");
         HX_ASSERT(dt->drum_clips[NUM_CLIPS-1] != NULL, "alloc covers all 16 drum clips");
         /* _lane_note: this lane's base pitch, clamped 0..127. */
-        HX_ASSERT((*dl_r(dt->drum_clips[AC], 4)).midi_note == 50, "_lane_note: lane4 midi_note=50");
-        HX_ASSERT((*dl_r(dt->drum_clips[AC], 5)).midi_note == (uint8_t)(DRUM_BASE_NOTE + 5),
-                  "_lane_note: untouched lane keeps default midi_note");
+        HX_ASSERT(dt->drum_lane_note[4] == 50, "_lane_note: lane4 lane note=50");
+        HX_ASSERT(dt->drum_lane_note[5] == (uint8_t)(DRUM_BASE_NOTE + 5),
+                  "_lane_note: untouched lane keeps default lane note");
 
         /* Remote-UI note ops (monophonic lane; pitch forced to lane_note). */
         {
@@ -454,7 +454,7 @@ int main(void) {
          * copy_to/reassign. Mirror to steps[]/step_notes[]/trig arrays. */
         {
             clip_t *c8 = &(*hx_lane_w(dt->drum_clips[AC], 8)).clip;
-            uint8_t ln8 = (*dl_r(dt->drum_clips[AC], 8)).midi_note;
+            uint8_t ln8 = dt->drum_lane_note[8];
             hx_set_param(h, "t3_l8_step_3_toggle", "90");
             HX_ASSERT(c8->steps[3] == 1 && c8->step_note_count[3] == 1, "_step_toggle: step3 activated");
             HX_ASSERT(c8->step_notes[3][0] == ln8 && c8->step_vel[3] == 90, "_step_toggle: lane note + vel90");
@@ -515,7 +515,7 @@ int main(void) {
         }
 
         /* _clear vs _hard_reset: clear PRESERVES clip geometry + groove; hard_reset
-         * factory-resets clip (clip_init) AND the per-lane repeat groove. Both keep midi_note. */
+         * factory-resets clip (clip_init) AND the per-lane repeat groove. Both keep lane note. */
         {
             clip_t *c14 = &(*hx_lane_w(dt->drum_clips[AC], 14)).clip;
             hx_set_param(h, "t3_l14_step_2_toggle", "80");
@@ -525,8 +525,8 @@ int main(void) {
             HX_ASSERT(c14->steps[2] == 0 && c14->step_note_count[2] == 0 && c14->active == 0, "_clear: steps wiped");
             HX_ASSERT(c14->note_count == 0, "_clear: note_count zeroed");
             HX_ASSERT(c14->length == 9, "_clear: PRESERVES length (vs hard_reset)");
-            HX_ASSERT((*dl_r(dt->drum_clips[AC], 14)).midi_note == (uint8_t)(DRUM_BASE_NOTE + 14),
-                      "_clear: preserves midi_note");
+            HX_ASSERT(dt->drum_lane_note[14] == (uint8_t)(DRUM_BASE_NOTE + 14),
+                      "_clear: preserves lane note");
 
             clip_t *c16 = &(*hx_lane_w(dt->drum_clips[AC], 16)).clip;
             hx_set_param(h, "t3_l16_step_1_toggle", "70");
@@ -538,8 +538,8 @@ int main(void) {
             HX_ASSERT(c16->steps[1] == 0, "_hard_reset: steps wiped");
             HX_ASSERT(dt->drum_repeat_gate[16] == 0xFF && dt->drum_repeat_gate_len[16] == 8,
                       "_hard_reset: repeat groove -> defaults");
-            HX_ASSERT((*dl_r(dt->drum_clips[AC], 16)).midi_note == (uint8_t)(DRUM_BASE_NOTE + 16),
-                      "_hard_reset: preserves midi_note");
+            HX_ASSERT(dt->drum_lane_note[16] == (uint8_t)(DRUM_BASE_NOTE + 16),
+                      "_hard_reset: preserves lane note");
         }
 
         /* _loop_double_fill / _beat_stretch / _clock_shift / _nudge transforms. */
@@ -598,18 +598,18 @@ int main(void) {
             HX_ASSERT(c28->step_gate[0] == 48, "_lgto_apply: step0 gate = gap to next note (48)");
         }
 
-        /* _copy_to: whole-lane copy, preserves DST midi_note, copies repeat groove,
+        /* _copy_to: whole-lane copy, preserves DST lane note, copies repeat groove,
          * leaves SRC intact. _cut_to: same then clears SRC (clip_init) + resets SRC
-         * groove; SRC midi_note preserved. */
+         * groove; SRC lane note preserved. */
         {
             clip_t *csrc = &(*hx_lane_w(dt->drum_clips[AC], 2)).clip;
             hx_set_param(h, "t3_l2_step_5_toggle", "111");
             hx_set_param(h, "t3_l2_repeat_gate_set", "7");
-            hx_set_param(h, "t3_l30_lane_note", "99");   /* DST distinctive midi_note */
+            hx_set_param(h, "t3_l30_lane_note", "99");   /* DST distinctive lane note */
             hx_set_param(h, "t3_l2_copy_to", "30");
             clip_t *cdst = &(*hx_lane_w(dt->drum_clips[AC], 30)).clip;
             HX_ASSERT(cdst->steps[5] == 1 && cdst->step_vel[5] == 111, "_copy_to: DST gets SRC step data");
-            HX_ASSERT((*dl_r(dt->drum_clips[AC], 30)).midi_note == 99, "_copy_to: preserves DST midi_note");
+            HX_ASSERT(dt->drum_lane_note[30] == 99, "_copy_to: preserves DST lane note");
             HX_ASSERT(dt->drum_repeat_gate[30] == 7, "_copy_to: copies repeat-groove gate");
             HX_ASSERT(csrc->steps[5] == 1, "_copy_to: SRC unchanged");
 
@@ -622,14 +622,14 @@ int main(void) {
             HX_ASSERT(ccutdst->steps[6] == 1 && ccutdst->step_vel[6] == 120, "_cut_to: DST gets SRC content");
             HX_ASSERT(dt->drum_repeat_gate[31] == 9, "_cut_to: moves repeat groove to DST");
             HX_ASSERT(ccutsrc->steps[6] == 0 && ccutsrc->active == 0, "_cut_to: SRC clip emptied");
-            HX_ASSERT((*dl_r(dt->drum_clips[AC], 1)).midi_note == 60, "_cut_to: SRC midi_note preserved");
+            HX_ASSERT(dt->drum_lane_note[1] == 60, "_cut_to: SRC lane note preserved");
             HX_ASSERT(dt->drum_repeat_gate[1] == 0xFF, "_cut_to: SRC repeat groove reset");
         }
 
         /* _euclid_stamp: E(k,n) diff. len8, prevN0 newN4 -> positions {0,2,4,6}. */
         {
             clip_t *ceu = &(*hx_lane_w(dt->drum_clips[AC], 10)).clip;
-            uint8_t ln10 = (*dl_r(dt->drum_clips[AC], 10)).midi_note;
+            uint8_t ln10 = dt->drum_lane_note[10];
             hx_set_param(h, "t3_l10_clip_length", "8");
             hx_set_param(h, "t3_l10_euclid_stamp", "0 4 100");
             HX_ASSERT(ceu->steps[0] && ceu->steps[2] && ceu->steps[4] && ceu->steps[6],
@@ -909,11 +909,11 @@ int main(void) {
             HX_ASSERT(dt->drum_clips[7] && dt->drum_clips[8], "precondition: t3 drum_clips[7,8] allocated");
 
             /* _drum_clear "1"(keep): wipes all lane step data in clip C AND resets
-             * each lane's length/loop_start to the adaptive default; midi_note /
+             * each lane's length/loop_start to the adaptive default; lane note /
              * tps preserved. */
             {
                 clip_t *lc = &(*hx_lane_w(dt->drum_clips[7], 3)).clip;
-                uint8_t mn = (*dl_r(dt->drum_clips[7], 3)).midi_note;
+                uint8_t mn = dt->drum_lane_note[3];
                 lc->steps[2] = 1; lc->step_note_count[2] = 1; lc->step_notes[2][0] = mn;
                 lc->active = 1; lc->length = 9; lc->loop_start = 2;
                 hx_set_param(h, "t3_c7_drum_clear", "1");
@@ -921,19 +921,19 @@ int main(void) {
                 HX_ASSERT(lc->active == 0, "_drum_clear: lane deactivated");
                 HX_ASSERT(lc->length == SEQ_STEPS_DEFAULT && lc->loop_start == 0,
                           "_drum_clear: RESETS length/loop_start -> adaptive default");
-                HX_ASSERT((*dl_r(dt->drum_clips[7], 3)).midi_note == mn, "_drum_clear: preserves midi_note");
+                HX_ASSERT(dt->drum_lane_note[3] == mn, "_drum_clear: preserves lane note");
             }
 
             /* _drum_reset: clip_init on each lane's clip_t (factory reset);
-             * midi_note preserved (sibling field). */
+             * lane note preserved (sibling field). */
             {
                 clip_t *lc = &(*hx_lane_w(dt->drum_clips[8], 3)).clip;
-                (*hx_lane_w(dt->drum_clips[8], 3)).midi_note = 99;
+                dt->drum_lane_note[3] = 99;
                 lc->steps[0] = 1; lc->active = 1; lc->length = 9;
                 hx_set_param(h, "t3_c8_drum_reset", "1");
                 HX_ASSERT(lc->steps[0] == 0 && lc->active == 0, "_drum_reset: lane steps wiped");
                 HX_ASSERT(lc->length == SEQ_STEPS_DEFAULT, "_drum_reset: length reset (clip_init)");
-                HX_ASSERT((*dl_r(dt->drum_clips[8], 3)).midi_note == 99, "_drum_reset: preserves midi_note");
+                HX_ASSERT(dt->drum_lane_note[3] == 99, "_drum_reset: preserves lane note");
             }
         }
     }
@@ -1584,7 +1584,7 @@ int main(void) {
                   "drum_repeat2_stop: clears all active/pending/latched");
 
         /* --- drum_record_note_on / _off (stock path: dsp_inbound_enabled==0).
-         * Records onto the active drum clip's lane whose midi_note matches the
+         * Records onto the active drum clip's lane whose note (the track's) matches the
          * pitch, at the lane's drum_current_step. Guarded on tr->recording. Uses
          * the current in-window step (loop_start=2 after all_lanes_loop_set/
          * double_fill; window [2,10)). Gate math is in TICKS_PER_STEP units,
@@ -1592,7 +1592,7 @@ int main(void) {
         {
             const int lane = 4;
             clip_t *rc = &(*hx_lane_w(dc, lane)).clip;
-            uint8_t mn = (*dl_r(dc, lane)).midi_note;   /* DRUM_BASE_NOTE + 4 = 40 */
+            uint8_t mn = dt->drum_lane_note[lane];   /* DRUM_BASE_NOTE + 4 = 40 */
             uint16_t rstep = rc->loop_start;
             char von[32], voff[32];
             snprintf(von,  sizeof(von),  "%d 101", (int)mn);
@@ -2171,7 +2171,7 @@ int main(void) {
         }
 
         /* ---- drum_clip_copy "srcT srcC dstT dstC": copy all 32 lanes,
-         * preserving dst lane midi_notes. Uses t3's allocated drum_clips. ---- */
+         * which play on the destination track's lane notes. Uses t3's allocated drum_clips. ---- */
         {
             drum_clip_t *ds = inst->tracks[3].drum_clips[14];
             drum_clip_t *dd = inst->tracks[3].drum_clips[15];
@@ -2179,16 +2179,15 @@ int main(void) {
             clip_t *dsl = &(*hx_lane_w(ds, 6)).clip;
             clip_init(dsl);
             dsl->steps[2] = 1; dsl->step_note_count[2] = 1;
-            dsl->step_notes[2][0] = (*dl_r(ds, 6)).midi_note; dsl->step_vel[2] = 100;
+            dsl->step_notes[2][0] = inst->tracks[3].drum_lane_note[6]; dsl->step_vel[2] = 100;
             dsl->active = 1; clip_migrate_to_notes(dsl);
-            uint8_t dd_note6 = (*dl_r(dd, 6)).midi_note;
             clip_init(&(*hx_lane_w(dd, 6)).clip);
             hx_set_param(h, "drum_clip_copy", "3 14 3 15");
             clip_t *ddl = &(*hx_lane_w(dd, 6)).clip;
             HX_ASSERT(ddl->steps[2] == 1 && ddl->step_vel[2] == 100,
                       "drum_clip_copy: dst lane6 gets src content");
-            HX_ASSERT((*dl_r(dd, 6)).midi_note == dd_note6,
-                      "drum_clip_copy: preserves dst lane midi_note");
+            HX_ASSERT(inst->tracks[3].drum_lane_note[6] == (uint8_t)(DRUM_BASE_NOTE + 6),
+                      "drum_clip_copy: the lane plays the track's note (untouched by a copy)");
             HX_ASSERT(dsl->steps[2] == 1, "drum_clip_copy: SRC unchanged (copy)");
         }
 
@@ -2200,7 +2199,7 @@ int main(void) {
             clip_t *csl = &(*hx_lane_w(cs, 8)).clip;
             clip_init(csl);
             csl->steps[4] = 1; csl->step_note_count[4] = 1;
-            csl->step_notes[4][0] = (*dl_r(cs, 8)).midi_note; csl->step_vel[4] = 120;
+            csl->step_notes[4][0] = inst->tracks[3].drum_lane_note[8]; csl->step_vel[4] = 120;
             csl->active = 1; clip_migrate_to_notes(csl);
             clip_init(&(*hx_lane_w(cd, 8)).clip);
             hx_set_param(h, "drum_clip_cut", "3 12 3 13");
@@ -2260,7 +2259,7 @@ int main(void) {
             clip_t *usl = &(*hx_lane_w(us, 3)).clip;
             clip_init(usl);
             usl->steps[1] = 1; usl->step_note_count[1] = 1;
-            usl->step_notes[1][0] = (*dl_r(us, 3)).midi_note; usl->step_vel[1] = 100;
+            usl->step_notes[1][0] = inst->tracks[3].drum_lane_note[3]; usl->step_vel[1] = 100;
             usl->active = 1; clip_migrate_to_notes(usl);
             clip_init(&(*hx_lane_w(ud, 3)).clip);
             hx_set_param(h, "drum_clip_copy", "3 10 3 11");

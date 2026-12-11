@@ -32,7 +32,7 @@ static int start_long_hit(hx_t *h, seq8_instance_t *inst, int lane) {
     snprintf(k, sizeof(k), "t0_l%d_step_0_toggle", lane); hx_set_param(h, k, "100");
     snprintf(k, sizeof(k), "t0_l%d_step_0_gate", lane);   hx_set_param(h, k, "360");
     seq8_track_t *tr = &inst->tracks[0];
-    int pitch = (*dl_r(tr->drum_clips[tr->active_clip], lane)).midi_note;
+    int pitch = tr->drum_lane_note[lane];
     hx_stub_reset_capture();
     hx_set_param(h, "t0_launch_clip", "0");
     hx_set_param(h, "transport", "play");

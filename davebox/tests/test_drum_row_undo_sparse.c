@@ -26,7 +26,7 @@ int main(void) {
     drum_lane_t *a = dl_w(I, d->drum_clips[0], 4);
     HX_ASSERT(a, "rig: lane");
     a->clip.steps[3] = 1; a->clip.step_vel[3] = 111; a->clip.step_note_count[3] = 1;
-    a->clip.step_notes[3][0] = a->midi_note; a->clip.length = 12; a->clip.active = 1;
+    a->clip.step_notes[3][0] = d->drum_lane_note[4]; a->clip.length = 12; a->clip.active = 1;
     a->pfx_params.note_length_mode = 37;
 
     drum_row_snap(I, 0, u);
@@ -35,7 +35,7 @@ int main(void) {
     /* Change it and make an empty lane real, then restore. */
     a->clip.step_vel[3] = 5; a->clip.length = 16; a->pfx_params.note_length_mode = 90;
     drum_lane_t *b = dl_w(I, d->drum_clips[0], 9);
-    b->clip.steps[1] = 1; b->clip.step_note_count[1] = 1; b->clip.step_notes[1][0] = b->midi_note;
+    b->clip.steps[1] = 1; b->clip.step_note_count[1] = 1; b->clip.step_notes[1][0] = d->drum_lane_note[9];
 
     drum_row_snap(I, 0, r);
     HX_ASSERT(blocks(r) == 2, "the redo image holds both lanes");

@@ -283,7 +283,8 @@ static int fuzz(int s0, int s1, int verbose) {
                     const int nl = 1 + rnd(3);
                     for (int q = 0; q < nl; q++) {
                         /* (the second clip's lanes: sometimes the first's own lanes,
-                         * playing another note on them — FUZZDRUM=2) */
+                         * retuned — FUZZDRUM=2; a lane's note is the TRACK's, so
+                         * the first clip's lane plays the new note too) */
                         const int same = c && g_drum > 1 && rnd(3) == 0;
                         /* (FUZZBAKE: the second clip's lane the first's own, its
                          * note too, with its own effects — the regions' lane
@@ -293,10 +294,10 @@ static int fuzz(int s0, int s1, int verbose) {
                         const int l = c && !same && !twin ? 6 + 2 * q : 1 + 2 * q;
                         drum_lane_t *ln = dl_w(I, dc, l);
                         HX_ASSERT(ln, "setup: a lane");
-                        if (twin) ln->midi_note = dl_r(dc0, l)->midi_note;
-                        else if (same) ln->midi_note = (uint8_t)(48 + rnd(8));
-                        else if (c && ntn && rnd(2)) ln->midi_note = (uint8_t)nts[rnd((uint32_t)ntn)];
-                        if (!c && ntn < 4) nts[ntn++] = ln->midi_note;
+                        if (twin) { }   /* (its note: the track's, already the first clip's) */
+                        else if (same) I->tracks[2].drum_lane_note[l] = (uint8_t)(48 + rnd(8));
+                        else if (c && ntn && rnd(2)) I->tracks[2].drum_lane_note[l] = (uint8_t)nts[rnd((uint32_t)ntn)];
+                        if (!c && ntn < 4) nts[ntn++] = I->tracks[2].drum_lane_note[l];
                         clip_t *cl = &ln->clip;
                         const int tps = TPS[rnd(4)];
                         const int L = 1 + rnd(tps >= 96 ? 6 : 12), ls = rnd(3) ? 0 : rnd(5);
@@ -309,7 +310,7 @@ static int fuzz(int s0, int s1, int verbose) {
                         for (int i = 0; i < nn; i++) {
                             const int st = ls + rnd(L), mi = (int)rnd(tps) - tps / 2;
                             int tk = st * tps + mi; if (tk < 0) tk = 0;
-                            clip_insert_note(cl, tk, 1 + rnd(tps * 2), ln->midi_note, 60 + 10 * i);
+                            clip_insert_note(cl, tk, 1 + rnd(tps * 2), I->tracks[2].drum_lane_note[l], 60 + 10 * i);
                         }
                         clip_build_steps_from_notes(cl);
                         const int qq = (int)rnd(4);
@@ -322,7 +323,7 @@ static int fuzz(int s0, int s1, int verbose) {
                             ln->pfx_params.delay_time_idx = (int)rnd(10); ln->pfx_params.delay_retrig = (int)rnd(2);
                         }
                         dn += snprintf(desc + dn, sizeof desc - dn, " | t2c%d l%d n%u tps%d L%d ls%d dir%d aud%d q%d v%d g%d d%d", c, l,
-                                       ln->midi_note, tps, L, ls, dir, aud, ln->pfx_params.quantize, ln->pfx_params.velocity_offset,
+                                       I->tracks[2].drum_lane_note[l], tps, L, ls, dir, aud, ln->pfx_params.quantize, ln->pfx_params.velocity_offset,
                                        ln->pfx_params.gate_time, ln->pfx_params.repeat_times);
                     }
                     continue;

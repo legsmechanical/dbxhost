@@ -377,7 +377,7 @@ function _onPadPressTrackView(status, d1, d2) {
 
 
         /* Drum lane RESET: Shift+Delete+lane pad — full factory reset (length,
-         * loop, pfx, Rpt groove all wiped). midi_note is preserved (lane
+         * loop, pfx, Rpt groove all wiped). the lane note (the track's) is untouched (lane
          * identity). */
         if (S.trackPadMode[S.activeTrack] === PAD_MODE_DRUM && S.shiftHeld && S.deleteHeld) {
             const t    = S.activeTrack;
@@ -416,7 +416,7 @@ function _onPadPressTrackView(status, d1, d2) {
         }
 
         /* Drum lane CLEAR: Delete+lane pad (no shift) — notes-only clear,
-         * preserves length, loop window, pfx params, midi_note. Undoable. */
+         * preserves length, loop window, pfx params, the lane note (the track's). Undoable. */
         if (S.trackPadMode[S.activeTrack] === PAD_MODE_DRUM && !S.shiftHeld && S.deleteHeld) {
             const t    = S.activeTrack;
             const lane = drumPadToLane(padIdx);

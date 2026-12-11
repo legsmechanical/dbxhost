@@ -672,7 +672,7 @@ A track cannot change type while the transport is playing. If you press [Play] w
 
 Changing type keeps your notes across all 16 clips. It resets the sequencer effects (NOTE FX, HARMONY, DELAY and SEQ ARP). A track with a lot of notes, or a clip longer than 16 bars, can take a moment to change; the track stays silent until the change is done. If there is no room for it, the screen says CAN NOT CONVERT and the track stays as it was.
 
-From melodic to drum, each pitch becomes its own lane and per-step conditions are dropped. Note that a clip with more than 32 pitches loses the least-used ones.
+From melodic to drum, each pitch becomes its own lane, the same lane in every clip, and per-step conditions are dropped. Note that a track with more than 32 pitches across its clips loses the least-used ones.
 
 From drum to melodic, dAVEBOx does not ask. The lanes merge into one clip, with the length of the first lane that has notes, and per-step conditions are dropped.
 
@@ -959,6 +959,8 @@ To place hits, select a lane, then press the step buttons to add or clear its hi
 The 16 velocity zones, from 8 at the bottom left to 127 at the top right, set the velocity of the hits you place next and play the selected lane at that velocity. With a step held, a zone pad sets that hit's velocity, or places the hit if the step was empty.
 
 A lane's sound is set by its MIDI note, on the [NOTE FX bank](#131-note-fx): knob 1 moves it by an octave and knob 2 by a semitone. A new drum track's bank A plays notes 36–51, so a Move kit lines up pad for pad.
+
+A lane's note is set for the whole track, not per clip: every clip on the track, and the song, plays that lane on the same note. A clip copied from another drum track plays on this track's notes.
 
 Editing a hit works the same as [editing a note](#86-editing-notes), without the pitch knobs: Leng, Vel and Nudg are on knobs 1–3, and Iter, Prob and Ratch on 5–7. Note that on a drum hit, pressing the same later step again does not shorten it.
 

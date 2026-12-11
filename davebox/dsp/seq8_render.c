@@ -759,7 +759,7 @@ static void track_play_tick(seq8_instance_t *inst, int t) {
                 drum_pfx_t  *dpx  = &tr->drum_lane_pfx[l];
                 if (dlc->note_count == 0) continue;
                 if (effective_drum_mute(tr, l)) continue;
-                uint8_t  lane_note = lane->midi_note;
+                uint8_t  lane_note = tr->drum_lane_note[l];
                 if (_gn_t < 0) _gn_t = groove_track_early_n(inst, tr);
                 int _gp, _gn = _gn_t;
                 for (_gp = 0; _gp <= _gn; _gp++) {

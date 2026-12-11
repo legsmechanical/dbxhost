@@ -193,9 +193,9 @@ int main(void) {
         post_track(h, T);
         hx_set_param(h, "t0_launch_clip", "0");
         hx_render(h, 4);
-        const uint8_t n1 = dc->lane_p[1]->midi_note;
+        const uint8_t n1 = inst->tracks[T].drum_lane_note[1];
         int l3 = -1;                                           /* the lane the third plays on */
-        for (int l = 0; l < DRUM_LANES; l++) if (dl_r(dc, l)->midi_note == n1 + 4) { l3 = l; break; }
+        for (int l = 0; l < DRUM_LANES; l++) if (inst->tracks[T].drum_lane_note[l] == n1 + 4) { l3 = l; break; }
         HX_ASSERT(l3 > 1 && active_notes(&dc->lane_p[1]->clip) == 2, "setup: lane 1's two hits, a lane for its third");
 
         const int s = print_run(h, T, 0, 4);
@@ -218,12 +218,12 @@ int main(void) {
         clip_t *l2 = &dc->lane_p[2]->clip;
         HX_ASSERT(l2->ext && l2->cap == 512, "setup: lane 2 grew");
         hx_set_param(h, "t0_l2_clip_length", "256");
-        const uint8_t n2 = dc->lane_p[2]->midi_note;
+        const uint8_t n2 = inst->tracks[T].drum_lane_note[2];
         for (uint32_t st = 0; st < 256; st++)
             for (uint32_t k = 0; k < 3; k++) clip_insert_note(l2, ST(st) + 8 * k, 4, n2, 100);
         clip_build_steps_from_notes(l2);
         int l6 = -1;
-        for (int l = 0; l < DRUM_LANES; l++) if (dl_r(dc, l)->midi_note == n2 + 4) { l6 = l; break; }
+        for (int l = 0; l < DRUM_LANES; l++) if (inst->tracks[T].drum_lane_note[l] == n2 + 4) { l6 = l; break; }
         HX_ASSERT(active_notes(l2) == 768 && l6 > 2, "setup: 768 hits on lane 2, a lane for their thirds");
         const int s2 = print_run(h, T, 0, 1);
         snprintf(m, sizeof m, "the dense drum print did not finish (state %d, print_err %d)", s2, geti(h, "print_err"));

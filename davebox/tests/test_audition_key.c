@@ -96,7 +96,9 @@ static void test_drum_lanes(void) {
     hx_destroy(h);
 }
 
-/* Lane pitches are per CLIP: preview through the import's destination clip. */
+/* Lane pitches are the TRACK's: a lane retuned from clip 0 plays its new
+ * note through the import's destination clip too, and its old note no longer
+ * names a lane on any clip. */
 static void test_drum_destination_clip(void) {
     hx_t *h = hx_create(NULL);
     seq8_instance_t *inst = (seq8_instance_t *)h->inst;
@@ -104,16 +106,18 @@ static void test_drum_destination_clip(void) {
     hx_set_param(h, "t0_route", "schwung");
     hx_set_param(h, "t0_l0_lane_note", "100");          /* active clip 0: lane 0 now plays 100 */
     char ln[256]; hx_get_param(h, "t0_c1_lane_notes", ln, sizeof ln);
-    HX_ASSERT(!strncmp(ln, "36 37 38", 8), "clip 1's lane pitches not readable");
+    HX_ASSERT(!strncmp(ln, "100 37 38", 9), "clip 1's lane pitches are not the track's");
     hx_get_param(h, "t0_c0_lane_notes", ln, sizeof ln);
     HX_ASSERT(!strncmp(ln, "100 37", 6), "clip 0's edited lane pitch not reported");
     hx_clear_capture(h);
     hx_set_param(h, "t0_audition", "on 36 100");
-    HX_ASSERT(!hx_seen_note_on(h, ch, 36), "without a clip, the ACTIVE clip's lanes should decide");
+    HX_ASSERT(!hx_seen_note_on(h, ch, 36), "36 is no lane's note any more (active clip)");
     hx_set_param(h, "t0_audition", "clip 1 on 36 100");
-    HX_ASSERT(hx_seen_note_on(h, ch, 36), "clip 1's lane for 36 did not sound");
+    HX_ASSERT(!hx_seen_note_on(h, ch, 36), "36 is no lane's note on clip 1 either");
+    hx_set_param(h, "t0_audition", "clip 1 on 100 100");
+    HX_ASSERT(hx_seen_note_on(h, ch, 100), "clip 1's lane for 100 did not sound");
     hx_set_param(h, "t0_audition", "alloff");
-    HX_ASSERT(seen_off(ch, 36), "the destination-clip note was not released");
+    HX_ASSERT(seen_off(ch, 100), "the destination-clip note was not released");
     hx_destroy(h);
 }
 

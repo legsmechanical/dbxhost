@@ -45,7 +45,7 @@ int main(void) {
     int pend = capture_pending_for_track(inst, 0);
     HX_ASSERT(pend >= 4, "Rpt1: the repeated hits are pending in Capture");
     {
-        uint8_t want = (*dl_r(tr->drum_clips[tr->active_clip], 0)).midi_note;
+        uint8_t want = tr->drum_lane_note[0];
         int i, on = 0, wrong = 0;
         for (i = 0; i < (int)inst->cap_count; i++) {
             const cap_ev_t *ev = &inst->cap_ring[(inst->cap_head + i) % CAP_MAX_EVENTS];

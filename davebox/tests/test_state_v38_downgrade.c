@@ -11,6 +11,7 @@
  *   - a grown clip, a grown drum lane, a written-in note field (melodic and
  *     drum), a copy's own sounds (_xs), a pressure window (atw), a lane's
  *     give-back (rv) and a song each make it v38
+ *   - a retuned drum lane stays v37: every hit keeps its note in 2.0.1
  *   - the scan that picks the version (it leads the file) foresaw every
  *     writer that marked its key (ser_v38_missed stays 0)
  * (A lane past 512 points: test_long_lanes.c.) */
@@ -71,6 +72,20 @@ static int saved_v(int k, const char *what) {
         HX_ASSERT(have, "setup: the lane loaded");
         break;
     }
+    case 10: case 11: case 12:                                          /* a lane retuned (notes are the track's) */
+        /* All v37. 10: clip 1 active, clip 0's lane 3 empty: 2.0.1 plays
+         * every hit on its note (a lane with hits writes its `_mn` in each
+         * clip); only a live press of that pad on clip 0 would be 36+3.
+         * 11: clip 0's lane 3 has a hit. 12: one clip only. */
+        if (k == 11) hx_set_param(h, "t0_l3_step_4_toggle", "100");
+        if (k != 12) {
+            hx_set_param(h, "t0_launch_clip", "1");
+            hx_set_param(h, "t0_l0_step_2_toggle", "100");
+            HX_ASSERT(I->tracks[0].active_clip == 1 && I->tracks[0].drum_clips[1], "setup: clip 1 made and active");
+        }
+        hx_set_param(h, "t0_l3_lane_note", "50");
+        HX_ASSERT(I->tracks[0].drum_lane_note[3] == 50, "setup: lane 3 retuned");
+        break;
     case 9:                                                             /* a song */
         hx_set_param(h, "song_link", "0 2 0");
         hx_set_param(h, "song_link_done", "");
@@ -89,6 +104,9 @@ static int saved_v(int k, const char *what) {
 int main(void) {
     HX_ASSERT(saved_v(0, "an ordinary project") == 37, "an ordinary project is not v37: 2.0.1 could no longer open it");
     HX_ASSERT(saved_v(7, "a short automation lane") == 37, "a short lane made the project v38");
+    HX_ASSERT(saved_v(10, "a retuned lane empty on a clip not active") == 37, "a retuned lane made the project v38");
+    HX_ASSERT(saved_v(11, "a retuned lane with a hit on the other clip") == 37, "a lane note every clip's key carries made the project v38");
+    HX_ASSERT(saved_v(12, "a retuned lane on one clip") == 37, "a lane note the active clip's key carries made the project v38");
     static const struct { int k; const char *what; } c[] = {
         { 1, "a grown clip" }, { 2, "a grown drum lane" }, { 3, "a written-in note's strike" },
         { 4, "a written-in drum hit" }, { 5, "a copy's own sounds" }, { 6, "a pressure window" },

@@ -39,10 +39,10 @@ int main(void) {
     const uint32_t tps = cl->ticks_per_step;
     cl->length = 1024;
     b->clip.length = 1024;
-    clip_insert_note(cl, 300u * tps, 6, a->midi_note, 100);
-    clip_insert_note(cl, 900u * tps, 6, a->midi_note, 100);
+    clip_insert_note(cl, 300u * tps, 6, tr->drum_lane_note[5], 100);
+    clip_insert_note(cl, 900u * tps, 6, tr->drum_lane_note[5], 100);
     for (int s = 10; s < 1000; s += 1) if (s % 300 && s != 3)   /* filler on the other lane: ~990 notes, past a 256-step lane's 512 */
-        clip_insert_note(&b->clip, (uint32_t)s * tps, 3, b->midi_note, 90);
+        clip_insert_note(&b->clip, (uint32_t)s * tps, 3, tr->drum_lane_note[6], 90);
     clip_build_steps_from_notes(cl);
     clip_build_steps_from_notes(&b->clip);
     const int filler = b->clip.note_count - 1;
@@ -61,9 +61,9 @@ int main(void) {
     collect(h, 20);
     int ba[3], na = 0, nb = 0;
     for (int i = 0; i < g_n; i++) {
-        if (g_on[i].pitch == a->midi_note && na < 3) ba[na++] = g_on[i].block;
-        else if (g_on[i].pitch == a->midi_note) na++;
-        if (g_on[i].pitch == b->midi_note) nb++;
+        if (g_on[i].pitch == tr->drum_lane_note[5] && na < 3) ba[na++] = g_on[i].block;
+        else if (g_on[i].pitch == tr->drum_lane_note[5]) na++;
+        if (g_on[i].pitch == tr->drum_lane_note[6]) nb++;
     }
     char m[160]; snprintf(m, sizeof m, "lane 5 played its 3 notes once each (played %d)", na);
     HX_ASSERT(na == 3, m);

@@ -33,7 +33,7 @@ static int lanes_with_notes(seq8_instance_t *inst, int c, int *pitch_ok) {
         if (!cl->note_count) continue;
         n++;
         for (int i = 0; i < cl->note_count; i++)
-            if (cl->notes[i].pitch != (*dl_r(dc, l)).midi_note) *pitch_ok = 0;
+            if (cl->notes[i].pitch != inst->tracks[0].drum_lane_note[l]) *pitch_ok = 0;
     }
     return n;
 }
@@ -45,7 +45,7 @@ static void setup_drum(hx_t *h, seq8_instance_t *inst, int c) {
         clip_t *cl = &(*hx_lane_w(inst->tracks[0].drum_clips[c], lane)).clip;
         for (int s = 0; s < 16; s += 4)
             clip_insert_note(cl, (uint32_t)(s * 24 + l * 24), 12,
-                             (*dl_r(inst->tracks[0].drum_clips[c], lane)).midi_note, 100);
+                             inst->tracks[0].drum_lane_note[lane], 100);
         clip_build_steps_from_notes(cl);
     }
 }

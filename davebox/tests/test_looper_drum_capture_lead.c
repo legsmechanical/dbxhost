@@ -20,7 +20,7 @@ int main(void) {
     seq8_track_t *dt = &in->tracks[0];
     HX_ASSERT(dt->pad_mode == PAD_MODE_DRUM, "control: t0 drum");
     hx_set_param(h, "t0_l9_step_0_toggle", "100");     /* allocates the clip */
-    int note = (*dl_r(dt->drum_clips[dt->active_clip], 3)).midi_note;
+    int note = dt->drum_lane_note[3];
     hx_set_param(h, "t0_launch_clip", "0");
     hx_set_param(h, "transport", "play");
     hx_render(h, 50);

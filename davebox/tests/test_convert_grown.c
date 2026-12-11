@@ -234,7 +234,7 @@ int main(void) {
         HX_ASSERT(lane_grow_request(I, 5, 0, 0, 512), "setup: grow track 5's lane");
         hx_render(h, 2);
         dl->clip.length = 512;
-        clip_insert_note(&dl->clip, ST(400), 12, dl->midi_note, 100);
+        clip_insert_note(&dl->clip, ST(400), 12, I->tracks[5].drum_lane_note[0], 100);
         clip_build_steps_from_notes(&dl->clip);
         const size_t keep = g_cb_budget;
         g_cb_budget = g_cb_bytes;

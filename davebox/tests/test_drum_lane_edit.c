@@ -26,7 +26,7 @@ int main(void) {
     hx_set_param(h, "t2_l5_clip_length", "5000");
     HX_ASSERT(cl->length == 1024, "...and no further than its size");
     hx_set_param(h, "t2_l5_step_900_toggle", "100");
-    HX_ASSERT(cl->steps[900] && cl->step_notes[900][0] == dc->lane_p[5]->midi_note, "a step past 256 toggles on");
+    HX_ASSERT(cl->steps[900] && cl->step_notes[900][0] == tr->drum_lane_note[5], "a step past 256 toggles on");
     {
         char v[32]; snprintf(v, sizeof v, "%ld", (long)(600L << 16 | 400L));
         hx_set_param(h, "t2_l5_loop_set", v);

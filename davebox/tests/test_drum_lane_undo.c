@@ -28,11 +28,11 @@ int main(void) {
     const uint32_t tps = cl->ticks_per_step;
     hx_set_param(h, "t2_l5_clip_length", "1000");
     hx_set_param(h, "t2_l7_clip_length", "500");
-    clip_insert_note(cl, 300u * tps, 12, dc->lane_p[5]->midi_note, 100);
+    clip_insert_note(cl, 300u * tps, 12, inst->tracks[2].drum_lane_note[5], 100);
     clip_build_steps_from_notes(cl);
     cl->step_ratchet[300] = 3;
     cl->step_iter[300] = 2 << 4 | 1;
-    clip_insert_note(c7, 450u * tps, 12, dc->lane_p[7]->midi_note, 100);
+    clip_insert_note(c7, 450u * tps, 12, inst->tracks[2].drum_lane_note[7], 100);
     clip_build_steps_from_notes(c7);
     hx_render(h, 4);
 
@@ -67,7 +67,7 @@ int main(void) {
     HX_ASSERT(lane_grow_request(inst, 2, 0, 6, 512), "asked");
     hx_render(h, 4);
     HX_ASSERT(sm->ext && sm->cap == 512, "control: lane 6 grown since the image");
-    sm->steps[400] = 1; sm->step_note_count[400] = 1; sm->step_notes[400][0] = dc->lane_p[6]->midi_note; sm->step_vel[400] = 90;
+    sm->steps[400] = 1; sm->step_note_count[400] = 1; sm->step_notes[400][0] = inst->tracks[2].drum_lane_note[6]; sm->step_vel[400] = 90;
     hx_set_param(h, "undo_restore", "1");
     HX_ASSERT(!sm->steps[400] && !sm->step_note_count[400] && !has_note_at(sm, 400), "Undo: lane 6's step 400 cleared (the image held 256 steps)");
 

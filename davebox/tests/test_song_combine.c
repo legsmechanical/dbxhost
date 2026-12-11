@@ -532,7 +532,7 @@ int main(void) {
         else HX_ASSERT(d.err == SONG_JOB_OK && n_sr(h) == n0 - 1, m);
         hx_destroy(h);
     }
-    {   /* the other reasons: the Conductor's responses, too many drum notes, an Audio track */
+    {   /* the other reasons: the Conductor's responses, an Audio track (and every drum lane in two regions: no refusal) */
         hx_t *h = hx_create(NULL);
         seq8_instance_t *I = (seq8_instance_t *)h->inst;
         HX_NO_LEAD(h);
@@ -558,12 +558,14 @@ int main(void) {
         for (int l = 0; l < DRUM_LANES; l++) { snprintf(k, sizeof k, "t2_l%d_note_add", l); hx_set_param(h, k, "0 100 6"); }
         I->tracks[2].active_clip = 1;
         hx_set_param(h, "t2_l0_note_add", "0 100 6");
-        dl_rt(I->tracks[2].drum_clips[1], 0)->midi_note = 120;   /* a 33rd note */
         I->tracks[2].active_clip = 0;
         song_note(h, 7, 2, 0, 40);
         link1(h, 0, 2, 0); link1(h, 32, 2, 1); link1(h, 64, 7, 2);
         const int n0 = n_sr(h);
-        HX_ASSERT(combine(h, 0, 32) == SONG_JOB_LANES && n_sr(h) == n0 && !held(I), "33 drum notes: LANES");
+        /* (a lane's note is the track's, so the regions' lanes are never more
+         * notes than a drum clip has lanes: the LANES refusal cannot happen) */
+        HX_ASSERT(combine(h, 0, 32) == SONG_JOB_OK && n_sr(h) == n0 - 1 && !held(I),
+                  "every lane of the track in two regions: one copy (a note per lane, as the track's)");
         hx_destroy(h);
     }
     for (int full = 0; full < 2; full++) {   /* SONG FULL: 62 unique regions, then a Combine (always possible) */

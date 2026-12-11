@@ -70,7 +70,7 @@ static void drum_clip(hx_t *h, int seed, char *desc, int *len, int *off, int *lo
             const int mi = (int)rnd(tps) - tps / 2;
             int tk = st * tps + mi; if (tk < 0) tk = 0;
             const int gate = 1 + rnd(tps * 2);
-            clip_insert_note(cl, tk, gate, ln->midi_note, 60 + 10 * i);
+            clip_insert_note(cl, tk, gate, inst->tracks[2].drum_lane_note[l], 60 + 10 * i);
             dn += snprintf(desc + dn, 900 - dn, " n@%d(st%d%+d)", tk, st, mi);
         }
         clip_build_steps_from_notes(cl);
@@ -162,11 +162,11 @@ static void master_clock_clip(hx_t *h, int cyc) {
     drum_clip_t *dc = inst->tracks[2].drum_clips[0];
     clip_t *a = &dc->lane_p[1]->clip, *b = &dc->lane_p[3]->clip;
     a->length = 6; a->playback_dir = 1; a->pp_dir_state = initial_pp_dir(1);
-    clip_insert_note(a, 3 * 24, 6, dc->lane_p[1]->midi_note, 90);
+    clip_insert_note(a, 3 * 24, 6, inst->tracks[2].drum_lane_note[1], 90);
     clip_build_steps_from_notes(a);
     a->step_iter[3] = 2 << 4 | 1;
     b->length = 5;
-    dc->lane_p[3]->midi_note = 77;                        /* a lane on a note of its own */
+    inst->tracks[2].drum_lane_note[3] = 77;               /* a lane on a note of its own */
     for (int i = 0; i < b->note_count; i++) b->notes[i].pitch = 77;
     clip_build_steps_from_notes(b);
     hx_set_param(h, "t2_pa_set", "0 cc:20 0 1000");
@@ -194,7 +194,7 @@ int main(void) {
         const drum_clip_t *pd = uniq_drum(h, 0, &err);
         HX_ASSERT(pd && drum_written(pd) && pd->lane_p[1]->clip.length == 72 && pd->lane_p[3]->clip.length == 72,
                   "written out: lane 1 forward, every lane over the region's span");
-        HX_ASSERT(pd->lane_p[3]->midi_note == 77, "...lane 3 still on its own note");
+        HX_ASSERT(((seq8_instance_t *)h->inst)->tracks[2].drum_lane_note[3] == 77, "...lane 3 still on its own note (the track's)");
         play(h, 72, g_b, &g_bn);
         play_pressure(h, 72, 1);
         HX_ASSERT(cmp_notes(1) == 0, cyc ? "notes (automation with its own cycle)" : "notes");
@@ -209,13 +209,13 @@ int main(void) {
         seq8_instance_t *inst = (seq8_instance_t *)h->inst;
         hx_set_param(h, "t2_l3_note_add", "0 100 6");
         drum_lane_t *ln = inst->tracks[2].drum_clips[0]->lane_p[3];
-        ln->midi_note = 77;
+        inst->tracks[2].drum_lane_note[3] = 77;
         for (int i = 0; i < ln->clip.note_count; i++) ln->clip.notes[i].pitch = 77;
         clip_build_steps_from_notes(&ln->clip);
         HX_ASSERT(sv_link_len(h, 0, 2, 0, 16) == 0, "control: linked");
         int err;
         const drum_clip_t *rd = uniq_drum(h, 0, &err);
-        HX_ASSERT(rd && dl_owned(rd, 3) && rd->lane_p[3]->midi_note == 77, "a copy keeps the lane's own note");
+        HX_ASSERT(rd && dl_owned(rd, 3) && inst->tracks[2].drum_lane_note[3] == 77, "a copy plays the lane's own note (the track's)");
         hx_destroy(h);
     }
     int n = 0;

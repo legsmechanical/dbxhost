@@ -757,7 +757,7 @@ static int capture_write_take(seq8_instance_t *inst, int tidx, int clip,
                 int l;
                 for (l = 0; l < DRUM_LANES; l++) {
                     drum_lane_t *ln;
-                    if (dl_r(tr->drum_clips[clip], l)->midi_note != ev->a) continue;
+                    if (tr->drum_lane_note[l] != ev->a) continue;
                     ln = dl_w(inst, tr->drum_clips[clip], l);
                     if (ln) clip_insert_note(&ln->clip, ct, (uint16_t)gate, ev->a, ev->b);
                     wrote = 1;
@@ -953,7 +953,7 @@ static int capture_commit_take(seq8_instance_t *inst, int tidx, int clip) {
                 } else if (tr->drum_clips[clip]) {
                     int l;
                     for (l = 0; l < DRUM_LANES; l++) {
-                        if (dl_r(tr->drum_clips[clip], l)->midi_note != ev->a) continue;
+                        if (tr->drum_lane_note[l] != ev->a) continue;
                         drum_lane_t *ln = dl_w(inst, tr->drum_clips[clip], l);
                         if (!ln) break;
                         uint16_t ltps = ln->clip.ticks_per_step

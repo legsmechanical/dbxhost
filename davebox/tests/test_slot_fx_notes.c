@@ -187,7 +187,7 @@ int main(void) {
     hx_clear_capture(h);
     {
         drum_clip_t *dc = tr->drum_clips[tr->active_clip];
-        uint8_t p0 = (*dl_r(dc, 0)).midi_note, p3 = (*dl_r(dc, 3)).midi_note;
+        uint8_t p0 = tr->drum_lane_note[0], p3 = tr->drum_lane_note[3];
         clip_t *l0 = &(*hx_lane_w(dc, 0)).clip, *l3 = &(*hx_lane_w(dc, 3)).clip;
         int l, others = 0;
         fx(h, 0, 0x90, p0, 110);
@@ -204,7 +204,7 @@ int main(void) {
         /* a pitch no lane plays */
         {
             uint8_t stray = 1;
-            for (l = 0; l < DRUM_LANES; l++) if ((*dl_r(dc, l)).midi_note == stray) stray = 2;
+            for (l = 0; l < DRUM_LANES; l++) if (tr->drum_lane_note[l] == stray) stray = 2;
             fx(h, 0, 0x90, stray, 100);
         }
         for (l = 0; l < DRUM_LANES; l++) if (l != 0 && l != 3) others += (int)(*dl_r(dc, l)).clip.note_count;

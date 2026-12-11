@@ -28,7 +28,7 @@ static int hit_len(int gate_pct, double bpm2) {
     HX_ASSERT(tr->pad_mode == PAD_MODE_DRUM, "setup: track 3 is a drum track");
     hx_set_param(h, "t2_fxpost", "1");
     HX_ASSERT(post_takes(inst, tr), "setup: the track's POST module takes its notes");
-    const uint8_t note = tr->drum_clips[0]->lane_p[5]->midi_note;
+    const uint8_t note = tr->drum_lane_note[5];
     hx_clear_capture(h);
     hx_set_param(h, "t2_launch_clip", "0");
     hx_set_param(h, "transport", "play");

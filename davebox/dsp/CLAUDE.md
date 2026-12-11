@@ -197,6 +197,9 @@ Key prefixes:
 - VelIn — `t%d_tvo` (sparse, missing = 0 = Live)
 - Note Repeat gate — `t%dl%drg` (sparse, default 255); vel scale `t%dl%dvs%d`; nudge `t%dl%dnd%d`
 - Drum lane mute/solo — `t%ddlm` / `t%ddls`
+- Drum lane note (the track's, every clip) — `t%dl%dmn` (sparse, default 36+lane); the per-clip
+  `t%dc%dl%d_mn` / `_g` note still carry the same value for the previous release, and a file
+  without `t%dl%dmn` takes the active clip's
 - Groove — `_gk` kind (0 Off, 1 Swing 1/16, 2 Swing 1/8; written when not 1), `_ga` amount 0–100,
   `_gt` Timing (written when not 100), `_gq` / `_gr` / `_gv` Quantize / Random / Velocity; all
   sparse. `_swa` (0–100) / `_swr` (0 = 1/16, 1 = 1/8) are the two swings under their old keys:

@@ -433,7 +433,7 @@ static int steps_any_nonzero(const uint8_t *arr, uint16_t len) {
     return 0;
 }
 
-static int drum_lane_extras_nondefault(const drum_lane_t *dl, int l) {
+static int drum_lane_extras_nondefault(const drum_lane_t *dl) {
     const clip_t *dlc = &dl->clip;
     clip_view_t cv;
     clip_view(dlc, &cv);                 /* one read: the SPI thread may grow or let go of the lane */
@@ -441,7 +441,6 @@ static int drum_lane_extras_nondefault(const drum_lane_t *dl, int l) {
     drum_pfx_params_init(&d);
     const drum_pfx_params_t *p = &dl->pfx_params;
     return cv.cap > SEQ_STEPS            /* a grown lane: always written (its size) */
-        || dl->midi_note != (uint8_t)(DRUM_BASE_NOTE + l)
         || dlc->playback_dir != 0 || dlc->playback_audio_reverse != 0
         || p->gate_time != d.gate_time || p->velocity_offset != d.velocity_offset
         || p->quantize != d.quantize || p->delay_time_idx != d.delay_time_idx
@@ -834,6 +833,16 @@ static void seq8_serialize_body(seq8_instance_t *inst, FILE *fp, int off_thread)
      * test_drum_lane_geometry_survives_load.c pins the worst case. */
     for (t = 0; t < NUM_TRACKS; t++) {
         if (inst->tracks[t].pad_mode != PAD_MODE_DRUM) continue;
+        /* The note each lane plays — the TRACK's, for every clip (sparse:
+         * only a lane off its default). The per-clip `_mn` and `_g` note
+         * below carry the same value: what the previous release reads. */
+        uint8_t lnote[DRUM_LANES];
+        for (int l = 0; l < DRUM_LANES; l++) {
+            lnote[l] = __atomic_load_n(&inst->tracks[t].drum_lane_note[l], __ATOMIC_RELAXED);
+            if (lnote[l] != (uint8_t)(DRUM_BASE_NOTE + l))
+                fprintf(fp, ",\"t%dl%dmn\":%d", t, l, (int)lnote[l]);
+        }
+        const int lac = (int)__atomic_load_n(&inst->tracks[t].active_clip, __ATOMIC_RELAXED);
         FOR_CLIPS_IN(c, song_save_mask(&inst->song)) {
             int l;
             /* drum_clips[c] is legitimately NULL for empty slots even on a
@@ -863,18 +872,23 @@ static void seq8_serialize_body(seq8_instance_t *inst, FILE *fp, int off_thread)
                 const int geom_differs = dlc->length != bl || dlc->loop_start != bs
                                       || dlc->ticks_per_step != bt;
                 if (!has_active) {
-                    if (!geom_differs && !drum_lane_extras_nondefault(dl, l)) continue;
+                    /* (an empty lane of the ACTIVE clip off its default note
+                     * is written too: the previous release takes the lane's
+                     * note from it, as a file from before per-track notes
+                     * does here — its pads play that clip's lanes) */
+                    if (!geom_differs && !drum_lane_extras_nondefault(dl)
+                        && !(c == lac && lnote[l] != (uint8_t)(DRUM_BASE_NOTE + l))) continue;
                     /* One packed key: "len:ls:tps:mn:pd:par" — a separate key
                      * per field cost twice the bytes, and in the worst case
                      * (every empty lane distinct) that is the difference
                      * between fitting state_buf and a refused save. */
                     fprintf(fp, ",\"t%dc%dl%d_g\":\"%d:%d:%d:%d:%d:%d\"", t, c, l,
                             (int)dlc->length, (int)dlc->loop_start, (int)dlc->ticks_per_step,
-                            (int)dl->midi_note, (int)dlc->playback_dir,
+                            (int)lnote[l], (int)dlc->playback_dir,
                             (int)dlc->playback_audio_reverse);
                 }
-                if (has_active && dl->midi_note != (uint8_t)(DRUM_BASE_NOTE + l))
-                    fprintf(fp, ",\"t%dc%dl%d_mn\":%d", t, c, l, (int)dl->midi_note);
+                if (has_active && lnote[l] != (uint8_t)(DRUM_BASE_NOTE + l))
+                    fprintf(fp, ",\"t%dc%dl%d_mn\":%d", t, c, l, (int)lnote[l]);
                 if (has_active && dlc->length != bl)
                     fprintf(fp, ",\"t%dc%dl%d_len\":%d", t, c, l, (int)dlc->length);
                 if (has_active && dlc->loop_start != bs)
@@ -2146,7 +2160,30 @@ static void seq8_load_state(seq8_instance_t *inst) {
     }
     /* Drum lane data (v=14 only; v=13 files have no drum keys, loops are no-ops) */
     for (t = 0; t < NUM_TRACKS; t++) {
+        drum_lane_notes_default(&inst->tracks[t]);
         if (inst->tracks[t].pad_mode != PAD_MODE_DRUM) continue;
+        /* The track's lane notes: `tNlLmn`; a file from before lane notes
+         * were per track has only per-clip ones, so each lane takes the
+         * ACTIVE clip's (its `_mn` when it has notes, else the note in its
+         * `_g`); nothing saved: the default. */
+        {
+            const int ac = (int)inst->tracks[t].active_clip;
+            for (int l = 0; l < DRUM_LANES; l++) {
+                char nk[48];
+                kb(nk, "t", t, "l", l, "mn", -1, NULL);
+                int v = json_get_int(buf, nk, -1);
+                if (v < 0) {
+                    kb(nk, "t", t, "c", ac, "l", l, "_mn");
+                    v = json_get_int(buf, nk, -1);
+                }
+                if (v < 0) {
+                    kb(nk, "t", t, "c", ac, "l", l, "_g");
+                    const char *g = json_str_at(buf, nk);
+                    if (g) { int gv[4] = { 0, 0, 0, -1 }; drum_parse_ints(g, gv, 4); v = gv[3]; }
+                }
+                if (v >= 0) inst->tracks[t].drum_lane_note[l] = (uint8_t)clamp_i(v, 0, 127);
+            }
+        }
         FOR_LIVE_CLIPS(inst, c) {
             int l;
             if (!inst->tracks[t].drum_clips[c]) continue;  /* empty slot — nullable */
@@ -2214,14 +2251,10 @@ static void seq8_load_state(seq8_instance_t *inst) {
                     }
                 }
                 /* An empty lane (`_g`) carries len:ls:tps:mn:pd:par in one key;
-                 * a lane with notes, its sparse per-field keys as always. */
+                 * a lane with notes, its sparse per-field keys as always.
+                 * (Its note, `mn` / `_mn`, is the track's: read above.) */
                 int gv[6] = { bl, bs, bt, DRUM_BASE_NOTE + l, 0, 0 };
                 if (lane_geom) drum_parse_ints(lane_geom, gv, 6);
-                if (!lane_geom) {
-                    snprintf(key, sizeof(key), "t%dc%dl%d_mn", t, c, l);
-                    gv[3] = json_get_int(buf, key, DRUM_BASE_NOTE + l);
-                }
-                dl->midi_note = (uint8_t)clamp_i(gv[3], 0, 127);
                 {
                     int gl = gv[0], gs = gv[1], gt = gv[2];
                     if (!lane_geom) {

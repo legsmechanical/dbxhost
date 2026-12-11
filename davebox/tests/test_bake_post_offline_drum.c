@@ -30,7 +30,7 @@ int main(void) {
     const int c = tr->active_clip;
     drum_clip_t *dc = tr->drum_clips[c];
     HX_ASSERT(dc, "rig: a drum clip");
-    const uint8_t n0 = (*dl_r(dc, 0)).midi_note, n2 = (*dl_r(dc, 2)).midi_note;
+    const uint8_t n0 = tr->drum_lane_note[0], n2 = tr->drum_lane_note[2];
     const int up = (int)n2 - (int)n0;
     hx_stub_mfo_module(up, 0);
     hx_set_param(h, "t0_l0_note_add", "0 100 12");
@@ -42,9 +42,9 @@ int main(void) {
     const uint8_t stray_in = (uint8_t)(120 - up);
     {
         int l;
-        for (l = 0; l < DRUM_LANES; l++) HX_ASSERT((*dl_r(dc, l)).midi_note != 120, "rig: 120 is a lane's note");
+        for (l = 0; l < DRUM_LANES; l++) HX_ASSERT(tr->drum_lane_note[l] != 120, "rig: 120 is a lane's note");
     }
-    (*hx_lane_w(dc, 1)).midi_note = stray_in;
+    tr->drum_lane_note[1] = stray_in;
     (*hx_lane_w(dc, 2)).pfx_params.velocity_offset = -20;           /* lane 2's own effect */
     (*hx_lane_w(dc, 2)).pfx_params.gate_time = 50;                  /* ...and Gate: reset by the print, not kept */
     (*hx_lane_w(dc, 0)).pfx_params.velocity_offset = 15;            /* lane 0's: must NOT reach the module */

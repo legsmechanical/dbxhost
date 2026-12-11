@@ -53,11 +53,11 @@ All `tN_` keys: N = 0..7. All writes save state unless noted.
 | `tN_cC_clear` | set | any | Atomic wipe all steps + deactivate. |
 | `tN_cC_clear_keep` | set | any | Wipe all steps; preserves clip_playing/will_relaunch. Silences in-flight notes. |
 | `tN_cC_hard_reset` | set | any | `clip_init` (length=16, tps=24, all cleared). Undo snapshot, silence, pfx_sync. |
-| `tN_cC_import` | set | `"<flags> <res_idx> <len>\|a tick pitch vel gate;…"` | Import MIDI: one undo unit. Sets clip C's tps (`TPS_VALUES[res_idx]`), length (1–256) and loop start 0; flags bit0 = replace (wipe notes first). Clears a melodic clip's aftertouch automation (the UI sends `tN_pa_clear C` straight after for parameter automation; both inside the undo unit). Notes via `clip_note_apply_op` (512 cap, ticks clamped). Drum track: each note lands on the lane of clip C whose `midi_note` matches, any clip (not only the active one); unmatched dropped. Refused while recording. Clears the capture buffer. |
-| `tN_lL_import` | set | `"<flags> <res_idx> <len>\|a tick vel gate;…"` | One drum lane of the active clip (no UI caller since the MIDI browser loads several lanes at once; kept), one undo unit (whole drum clip). Sets that lane's tps/length only; hits take the lane's `midi_note`; flags bit0 = replace. Ends any preview on the track first (undo holds the original). In phase with the master clock while playing. Refused while recording. |
+| `tN_cC_import` | set | `"<flags> <res_idx> <len>\|a tick pitch vel gate;…"` | Import MIDI: one undo unit. Sets clip C's tps (`TPS_VALUES[res_idx]`), length (1–256) and loop start 0; flags bit0 = replace (wipe notes first). Clears a melodic clip's aftertouch automation (the UI sends `tN_pa_clear C` straight after for parameter automation; both inside the undo unit). Notes via `clip_note_apply_op` (512 cap, ticks clamped). Drum track: each note lands on the lane of clip C whose note (the track's `drum_lane_note`) matches, any clip (not only the active one); unmatched dropped. Refused while recording. Clears the capture buffer. |
+| `tN_lL_import` | set | `"<flags> <res_idx> <len>\|a tick vel gate;…"` | One drum lane of the active clip (no UI caller since the MIDI browser loads several lanes at once; kept), one undo unit (whole drum clip). Sets that lane's tps/length only; hits take the lane's note (the track's); flags bit0 = replace. Ends any preview on the track first (undo holds the original). In phase with the master clock while playing. Refused while recording. |
 | `tN_lanes_import` | set | `"<flags> <res_idx> <len>\|L7;a tick vel gate;…;L9;a …"` | The MIDI browser's drum load: several drum lanes of the active clip as ONE undo unit; only the named lanes change (each gets the grid/length given); flags bit0 = replace each named lane. Otherwise as `tN_lL_import`. Drum tracks only. |
 | `tN_audclip` | set | `"<res_idx> <len> <lane>\|…"` or `"off"` | The MIDI browser's in-time preview, swapped in on the next beat (at once while stopped). lane `-1`: the track's current clip, `a tick pitch vel gate;…`; lane `L`: one drum lane, `a tick vel gate;…`; lane `-2`: several drum lanes (≤ 8), `L7;a …;L9;a …`. A re-staging's dropped lanes are restored on the same beat; `off` restores all. Never saved (a save writes the originals), never undone, refused while recording; a project load drops it. |
-| `tN_cC_lane_notes` | get | 32 space-sep ints | Drum: the pitch each lane of clip C plays (any clip; `tN_lL_lane_note` sees only the active one). |
+| `tN_cC_lane_notes` | get | 32 space-sep ints | Drum: the pitch each lane plays. A lane's note is the TRACK's (`seq8_track_t.drum_lane_note[]`), so every C answers the same; kept per clip for its callers. |
 | `tN_audition` | set | `"[clip C] on p v … off p … alloff"` | Import MIDI's preview: sounds through the track's play effects and route like a pad, but never reaches Retrospective Capture or the TRACK ARP, is silent while armed/recording, and `alloff` releases only pitches this key started. Drum: the lane for the pitch in clip C (default the active clip), else nothing; a release goes to the lane its start used. |
 | `tN_recording` | set/get | `"0"` or `"1"` | 1=overdub (defers save); 0=disarm+flush. |
 | `tN_pfx_reset` | set | any | Atomically reset NOTE FX + HARMZ + MIDI DLY. |
@@ -228,13 +228,13 @@ distinct parameters project-wide.
 
 All operate on active clip's lane L of track N.
 
-`tN_lL_lane_note` (get/set midi_note) · `tN_lL_clip_length` (set) · `tN_lL_crop` (Crop this lane — see `tN_crop`; touches no automation; one drum-clip undo unit) · `tN_lL_steps` (get: 256-char '0'/'1'/'2'; **active-clip-implicit** — defer JS read 2 ticks after clip switch; step-centric, reads `steps[s]`/`step_note_count[s]` directly) · `tN_lL_note_count` · `tN_lL_length` · `tN_lL_current_step` · `tN_lL_step_S_toggle "vel"` · `tN_lL_step_S_clear` · `tN_lL_step_S_vel` · `tN_lL_step_S_gate` · `tN_lL_step_S_nudge` · `tN_lL_step_S_reassign` (move/merge to dest step) · `tN_lL_copy_to "dstLane"` (copy all step data; preserves dst midi_note; undo snapshots full drum clip) · `tN_lL_cut_to "dstLane"` (copy_to + `clip_init` src + silence src; preserves both midi_notes; undo snapshots full clip) · `tN_lL_mute "0|1"` · `tN_lL_solo "0|1"` · `tN_drum_mute_all_clear` · `tN_drum_lane_mute` (get: uint32 bitmask) · `tN_drum_lane_solo` (get: uint32 bitmask) · `tN_cC_drum_has_content` (get: '1' if any lane has notes) · `tN_drum_active_lanes` (get: bitmask, bit L set if lane has hit at current step) · `tN_drum_lanes_qnt "0–100"` (set quantize on all 32 lanes atomically).
+`tN_lL_lane_note` (get/set the lane's note — the TRACK's, `drum_lane_note[L]`, the same for every clip, Session and song; the set writes no lane. Saved sparse as `t%dl%dmn` when not 36+L; the per-clip `t%dc%dl%d_mn` and `_g`'s note field are still written, with the track's value, for builds that read only those, and a file without `t%dl%dmn` takes the note from the active clip's (`t%d_ac`) `_mn`, else its `_g`, else 36+L) · `tN_lL_clip_length` (set) · `tN_lL_crop` (Crop this lane — see `tN_crop`; touches no automation; one drum-clip undo unit) · `tN_lL_steps` (get: 256-char '0'/'1'/'2'; **active-clip-implicit** — defer JS read 2 ticks after clip switch; step-centric, reads `steps[s]`/`step_note_count[s]` directly) · `tN_lL_note_count` · `tN_lL_length` · `tN_lL_current_step` · `tN_lL_step_S_toggle "vel"` · `tN_lL_step_S_clear` · `tN_lL_step_S_vel` · `tN_lL_step_S_gate` · `tN_lL_step_S_nudge` · `tN_lL_step_S_reassign` (move/merge to dest step) · `tN_lL_copy_to "dstLane"` (copy all step data; the lane notes are the track's, untouched; undo snapshots full drum clip) · `tN_lL_cut_to "dstLane"` (copy_to + `clip_init` src + silence src; the lane notes are the track's, untouched; undo snapshots full clip) · `tN_lL_mute "0|1"` · `tN_lL_solo "0|1"` · `tN_drum_mute_all_clear` · `tN_drum_lane_mute` (get: uint32 bitmask) · `tN_drum_lane_solo` (get: uint32 bitmask) · `tN_cC_drum_has_content` (get: '1' if any lane has notes) · `tN_drum_active_lanes` (get: bitmask, bit L set if lane has hit at current step) · `tN_drum_lanes_qnt "0–100"` (set quantize on all 32 lanes atomically).
 
 **ALL LANES** (`tN_all_lanes_*`): `tN_all_lanes_crop` crops every lane in its own window (one undo unit; automation lanes without their own cycle move with the drum window — the longest lane's — read before the crop; cycled lanes are untouched). `tN_all_lanes_clock_shift`, `tN_all_lanes_nudge` (±1) and `tN_all_lanes_beat_stretch` are refused on EVERY lane while any lane's `loop_start != 0` (`all_lanes_stretch_result` is left alone); `tN_all_lanes_nudge "0"` still resets the counters.
 
 **Loop at step 1**: every clip transform — Clock Shift, Nudge (±1), Beat Stretch (both ways), Legato and Resolution Zoom, melodic (`tN_*`), per lane (`tN_lL_*`) and ALL LANES — needs `loop_start == 0`. Otherwise the DSP ignores the key silently; the device UI sends nothing and shows *LOOP STARTS AFTER STEP 1 / CROP FIRST*. Plain Resolution (`clip_resolution`, which keeps steps) is not affected.
 
-**Global drum clip**: `drum_clip_copy "srcT srcC dstT dstC"` (all 32 lanes; preserves dst midi_notes; undo snapshots dst only) · `drum_clip_cut "srcT srcC dstT dstC"` (copy + silence + `clip_init` each src lane; restores src midi_notes).
+**Global drum clip**: `drum_clip_copy "srcT srcC dstT dstC"` (all 32 lanes; they play on dstT's lane notes; undo snapshots dst only) · `drum_clip_cut "srcT srcC dstT dstC"` (copy + silence + `clip_init` each src lane; lane notes are per track, untouched).
 
 **Drum nudge reassign**: fire `_reassign` when `|stepEditNudge| > tps/2` (strictly; `>= tpsMid+1` for negative to avoid offset=+tps/2 which `note_step()` maps wrong).
 
@@ -269,8 +269,7 @@ typedef struct {
 } clip_t;
 
 typedef struct {
-    clip_t  clip;
-    uint8_t midi_note;           /* DRUM_BASE_NOTE + lane_index */
+    clip_t  clip;                /* (its note: the track's drum_lane_note[lane]) */
 } drum_lane_t;
 
 typedef struct { drum_lane_t lanes[DRUM_LANES]; } drum_clip_t;
@@ -288,6 +287,7 @@ typedef struct {
     uint32_t  current_clip_tick; /* current_step*ticks_per_step + tick_in_step */
     uint8_t   pad_mode;          /* 0=MELODIC_SCALE, 1=DRUM */
     drum_clip_t drum_clips[NUM_CLIPS];
+    uint8_t     drum_lane_note[DRUM_LANES];   /* each lane's note, for every clip (DRUM_BASE_NOTE + lane by default) */
     uint16_t  drum_current_step[DRUM_LANES];
     uint32_t  drum_tick_in_step[DRUM_LANES];
 } seq8_track_t;
@@ -347,7 +347,7 @@ output goes".
 
 | situation | what happens |
 |---|---|
-| owner track recording, or in the last eighth of its count-in | written into the clip (melodic: `clip_insert_note` + step mirror; drum: the lane whose `midi_note` matches, **empty steps only**) |
+| owner track recording, or in the last eighth of its count-in | written into the clip (melodic: `clip_insert_note` + step mirror; drum: the lane whose note (the track's) matches, **empty steps only**) |
 | owner track not recording, and it is the active track | `capture_note_only` (Capture keeps it) |
 | owner track not recording, not active | dropped — one capture ring serves the whole engine |
 | no track owns the slot (`route != schwung`) | dropped |

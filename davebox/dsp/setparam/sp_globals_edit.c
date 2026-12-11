@@ -566,7 +566,7 @@ static int sp_globals_edit(sp_ctx_t *cx) {
                             row_cut's empty-source handling). */
                 if (ddst) {
                     for (l = 0; l < DRUM_LANES; l++)
-                        pfx_note_off_imm(inst, &inst->tracks[t], dl_r(ddst, l)->midi_note);
+                        pfx_note_off_imm(inst, &inst->tracks[t], inst->tracks[t].drum_lane_note[l]);
                     drum_clip_clips_init(inst, ddst);
                 }
                 continue;
@@ -692,7 +692,7 @@ static int sp_globals_edit(sp_ctx_t *cx) {
             if (!dsrc) {
                 /* Nothing to copy; re-init dst lanes (still drum mode) */
                 for (l = 0; l < DRUM_LANES; l++)
-                    pfx_note_off_imm(inst, tr, dl_r(ddst, l)->midi_note);
+                    pfx_note_off_imm(inst, tr, tr->drum_lane_note[l]);
                 drum_clip_clips_init(inst, ddst);
                 continue;
             }
@@ -703,7 +703,7 @@ static int sp_globals_edit(sp_ctx_t *cx) {
             }
             for (l = 0; l < DRUM_LANES; l++) {
                 drum_lane_copy_into(inst, ddst, l, dsrc, l, 0);
-                pfx_note_off_imm(inst, tr, dl_r(dsrc, l)->midi_note);
+                pfx_note_off_imm(inst, tr, tr->drum_lane_note[l]);
             }
             inst->lane_keep = 1;                 /* (a grown lane keeps its block, emptied: the Undo fits) */
             drum_clip_clips_init(inst, dsrc);   /* the source's clips cleared, effects and pitch kept */
@@ -716,7 +716,8 @@ static int sp_globals_edit(sp_ctx_t *cx) {
     }
 
     if (!strcmp(key, "drum_clip_copy")) {
-        /* drum_clip_copy "srcT srcC dstT dstC" — copy all 32 lanes; preserve dst midi_notes */
+        /* drum_clip_copy "srcT srcC dstT dstC" — copy all 32 lanes; they play on the
+         * destination TRACK's lane notes (lane notes are per track) */
         const char *p = val;
         int nums[4], i;
         for (i = 0; i < 4; i++) {
@@ -791,7 +792,7 @@ static int sp_globals_edit(sp_ctx_t *cx) {
               _sc->program = _sc->bank_msb = _sc->bank_lsb = -1; }
             for (l = 0; l < DRUM_LANES; l++) {
                 drum_lane_copy_into(inst, dst, l, src, l, 1);
-                pfx_note_off_imm(inst, srcTr, dl_r(src, l)->midi_note);
+                pfx_note_off_imm(inst, srcTr, srcTr->drum_lane_note[l]);
             }
             /* the source: every lane's clip and effects cleared, pitch kept
              * (a grown lane keeps its block, emptied: the Undo fits) */
@@ -872,7 +873,7 @@ static int sp_globals_edit(sp_ctx_t *cx) {
             int l;
             if (!dc) continue;
             for (l = 0; l < DRUM_LANES; l++)
-                pfx_note_off_imm(inst, tr, dl_r(dc, l)->midi_note);
+                pfx_note_off_imm(inst, tr, tr->drum_lane_note[l]);
             inst->lane_keep = 1;              /* (a grown lane keeps its block, emptied: the Undo fits) */
             drum_clip_clips_init(inst, dc);   /* clips cleared; effects and pitch kept */
             inst->lane_keep = 0;
