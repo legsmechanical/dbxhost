@@ -841,6 +841,9 @@ static int fl_region_setup(seq8_instance_t *inst, int i, int notes) {
         u->kp = e0 / u->cyc;
         u->k0 = u->pos0 / u->cyc;
     }
+    /* launched at its start (no chain carrying on into it): a note fired
+     * before it never played, nor did its ratchet's hits */
+    u->lch = !song_link_cont(inst, f->t, f->i0 + i) && !song_edge_cont(inst, f->t, f->i0 + i, NULL, NULL);
     /* a ratchet's hits, cut where its region stops — unless the clip carries
      * straight on into the next link inside the span (no launch drops them;
      * a combined copy carried on into holds them already) */

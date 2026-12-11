@@ -160,6 +160,8 @@ typedef struct {
                                     * (song_chain_pos): cel where the clip is at the region's start,
                                     * ce0 where it was launched (ticks) */
     uint32_t cel, ce0;
+    uint8_t  lch;                  /* UQB: its region was launched at its start (nothing fired before
+                                    * it played): see song_unroll_t.lch */
 } song_job_t;
 
 /* A unique edit's copy being written out (seq8_unroll.c; Combine walks its
@@ -180,6 +182,8 @@ typedef struct {
     uint8_t  rneg;                       /* ...and a note before the region plays its hits inside it (carried on into) */
     uint8_t  rmx;                        /* ...a Slicer clip with REMIX on: its remixed notes (ur_rmx_n) */
     uint8_t  fin;                        /* a Combine's region on a finer step than its own: its ratchets carried as Make unique carries them (ur_rx) */
+    uint8_t  lch;                        /* its region was LAUNCHED at its start (no chain carrying on into it): a note
+                                          * fired before the start never played, so neither do its ratchet's later hits */
     uint32_t dsig;                       /* a drum clip's lanes as measured (owned, counts, windows): a change mid-job is noticed */                 /* content time the written clip starts at; the region's offset after (steps) */
     uint32_t approx;                     /* notes placed nearest, not exact */
     int8_t   lpp;

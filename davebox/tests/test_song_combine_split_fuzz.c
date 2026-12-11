@@ -279,25 +279,22 @@ static int fuzz(int s0, int s1, int drum, int verbose) {
  *   ratchet past a seam — a ratchet on a note just before a region the copy
  *     launches no longer: live the launch cuts its hits, the copy's live
  *     ratchet rings on (melodic 100);
- *   offset into a drum ratchet — a link launched at an offset (its left
- *     half cleared) on a drum lane with a ratchet and quantize: the written
- *     copy strikes a hit live does not; Make unique of that region alone
- *     writes the same hit (drum 14). */
+ *   (drum: none now; -1 holds an empty list's place). */
 static const int KNOWN_M[] = { 100 };
-static const int KNOWN_D[] = { 14 };
+static const int KNOWN_D[] = { -1 };
 static int known_check(int drum, int s0, int s1) {
     const int *k = drum ? KNOWN_D : KNOWN_M;
     const int nk = drum ? (int)(sizeof KNOWN_D / sizeof *KNOWN_D) : (int)(sizeof KNOWN_M / sizeof *KNOWN_M);
     int odd = 0;
     for (int i = 0; i < g_failn[drum]; i++) {
         int in = 0;
-        for (int q = 0; q < nk; q++) in |= k[q] == g_fail[drum][i];
+        for (int q = 0; q < nk; q++) in |= k[q] >= 0 && k[q] == g_fail[drum][i];
         if (!in) { printf("  %s seed %d: differs, not a known open one\n", drum ? "drum" : "melodic", g_fail[drum][i]); odd++; }
     }
     for (int q = 0; q < nk; q++) {
         int in = 0;
         for (int i = 0; i < g_failn[drum]; i++) in |= k[q] == g_fail[drum][i];
-        if (!in && k[q] >= s0 && k[q] <= s1) { printf("  %s seed %d: sounds the same now — take it off the known-open list\n", drum ? "drum" : "melodic", k[q]); odd++; }
+        if (!in && k[q] >= 0 && k[q] >= s0 && k[q] <= s1) { printf("  %s seed %d: sounds the same now — take it off the known-open list\n", drum ? "drum" : "melodic", k[q]); odd++; }
     }
     return odd;
 }

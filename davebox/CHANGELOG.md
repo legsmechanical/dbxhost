@@ -111,6 +111,9 @@ the section into a versioned heading at release time.
   automation no longer fail with room to spare.
 - **Song Mode: clearing a stretch that reaches into a unique region keeps the region before it**:
   the part of that region before the cleared steps stays, where the whole region could vanish.
+- **Make unique and Combine add no ratchet hit at a region entered partway into its clip**: a
+  ratchet note that note quantize moves to just before the region's start never plays there, but
+  the copy played its later hit.
 - **Combine over a split region keeps its Iter**: a split's second half carries its clip on from
   the first, but the combined copy counted its Iter steps from the split, so they played on the
   wrong passes.

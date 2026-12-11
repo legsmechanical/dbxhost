@@ -106,6 +106,7 @@ typedef struct {
      * stage will be, slot ssrc from soff for slen steps */
     uint8_t  staged, ssrc;
     uint32_t soff, slen;
+    uint8_t  lch;                                 /* its region launched at its start (song_job_t) */
 } song_uq_plan_t;
 #define SONG_UQ_PLAN (SONG_TRACKS * 2)
 static song_uq_plan_t song_uq_p(int t, int src, uint32_t start, uint32_t len, uint32_t off, int row, int mode, int role) {
@@ -154,6 +155,7 @@ static void song_uq_push(seq8_instance_t *inst, const song_uq_plan_t *p) {
     j->fit = p->fit;
     j->blank = p->blank;
     j->chain = p->chain; j->cel = p->cel; j->ce0 = p->ce0;
+    j->lch = p->lch;
     j->quiet = 1;
     j->cost = (uint32_t)song_uq_cost(inst, p);
     s->promised += j->cost;
@@ -659,6 +661,7 @@ static int song_uq_make(seq8_instance_t *inst, uint32_t pos) {
          * from there) */
         int c = i;
         while (song_link_cont(inst, t, c)) c--;
+        p[n].lch = (uint8_t)(c == i && !song_edge_cont(inst, t, i, NULL, NULL));
         p[n++].foff = s->rg[t][c].off;
     }
     {

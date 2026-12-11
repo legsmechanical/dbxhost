@@ -409,6 +409,7 @@ static int ur_notes(song_unroll_t *u, const clip_t *src, clip_t *dst) {
                          * copy's start that fall inside it too, as they played */
                         uint32_t rm, rc, rsp;
                         ur_rx_plan(u->tps, u->tps_out, src->step_ratchet[sidx], &rm, &rc, &rsp);
+                        if (out < 0 && u->lch) continue;    /* fired before a launch: it never played */
                         if (out < 0 && rc >= 2) {           /* cut into: each hit its own note */
                             rc = 1; rm = src->step_ratchet[sidx]; rsp = u->tps / rm;
                         }
@@ -902,7 +903,7 @@ static int song_unroll_run(seq8_instance_t *inst, const song_job_t *j) {
         u->start = j->start; u->len = j->len; u->off = j->off;
         /* any source (a Session slot too), into the row the edit holds for
          * it; it asks nothing of the regions */
-        u->uq = 1; u->urow = j->row; u->urole = j->role; u->foff = j->foff;
+        u->uq = 1; u->urow = j->row; u->urole = j->role; u->foff = j->foff; u->lch = j->lch;
         u->chain = j->chain; u->cel = j->cel; u->ce0 = j->ce0;
     }
     seq8_track_t *tr = &inst->tracks[u->t];
