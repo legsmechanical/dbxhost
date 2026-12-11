@@ -165,10 +165,10 @@ int main(void) {
         HX_ASSERT(sr_read(h) == n, "regions lost");
         for (int k = 0; k < n; k++) expect_color(h, st[k], col[k], "loaded");
         /* a song written without colors: the default */
-        song_load_blob(I, "{\"v\":38,\"sgv\":3,\"sgr\":\"1:0:16:0:1:255:1:7\",\"sgw\":\"7:0:16:0\"}");
+        song_load_blob(I, "{\"v\":38,\"sgv\":4,\"sgr\":\"1:0:16:0:255:1:7\",\"sgw\":\"7:0:16:0\"}");
         HX_ASSERT(sr_read(h) == 1, "a four-field region did not load");
         expect_color(h, 0, 0, "a four-field region");
-        song_load_blob(I, "{\"v\":38,\"sgv\":3,\"sgr\":\"1:0:16:0:1:255:1:7\",\"sgw\":\"7:0:16:0:26\"}");
+        song_load_blob(I, "{\"v\":38,\"sgv\":4,\"sgr\":\"1:0:16:0:255:1:7\",\"sgw\":\"7:0:16:0:26\"}");
         expect_color(h, 0, 26, "a five-field region");
     }
 

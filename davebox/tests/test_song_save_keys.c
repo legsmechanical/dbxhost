@@ -1,9 +1,9 @@
 /* tests/test_song_save_keys.c — the song's save keys and readers.
- *   Lanes save as "sga"; an older file kept them under "sgp", the key a
- *   composite's part rows also use: either kind is read from its own value,
- *   both present or one alone, in either order.
- *   A song saved by a newer format ("sgv" past 3) is refused, not read as an
- *   empty song. A loop past the song's limit is not loaded.
+ *   Lanes save as "sga", a composite's part rows as "sgp": each read from
+ *   its own key, both present or one alone.
+ *   A song in any format but 4 ("sgv" 3, 5, or song keys with no "sgv") is
+ *   refused, not read as an empty song. A loop past the song's limit is not
+ *   loaded.
  *   Numbers: a minus other than "-1", or a number too long, is malformed.
  *   song_src_<t>_<c> answers the clip a hidden row came from.
  *   A row only an undo step keeps is not written to the file. */
@@ -123,23 +123,19 @@ int main(void) {
     hx_destroy(h);                                     /* (the harness drives one instance at a time) */
 
     strcpy(song_blob, saved);
-    /* ---- an older file: "sgp" twice (parts first, then lanes; and the other order), or one alone ---- */
-    for (int form = 0; form < 4; form++) {
-        char parts[64], ins[400];
-        snprintf(parts, sizeof parts, "\"sgp\":\"0.5\"");          /* track 1: rows 0 and 2 */
+    /* ---- parts ("sgp") and lanes ("sga"), both present or one alone ---- */
+    for (int form = 0; form < 3; form++) {
         strcpy(doc, song_blob);
-        cut_key(doc, "sga");
-        if (form == 0) { snprintf(ins, sizeof ins, "%s,\"sgp\":\"%s\"", parts, lanes); put_front(doc, ins); }
-        if (form == 1) { snprintf(ins, sizeof ins, "\"sgp\":\"%s\",%s", lanes, parts); put_front(doc, ins); }
-        if (form == 2) put_front(doc, parts);
-        if (form == 3) { snprintf(ins, sizeof ins, "\"sgp\":\"%s\"", lanes); put_front(doc, ins); }
+        cut_key(doc, "sgp");
+        if (form != 1) put_front(doc, "\"sgp\":\"0.5\"");          /* track 1: rows 0 and 2 */
+        if (form == 2) cut_key(doc, "sga");
         hx_t *h2 = hx_create(NULL);
         seq8_instance_t *J = (seq8_instance_t *)h2->inst;
         song_load_blob(J, doc);
         const int id = pa_target_lookup(J, TG);
-        const int want_lanes = form != 2, want_parts = form != 3;
+        const int want_lanes = form != 2, want_parts = form != 1;
         char m[96];
-        snprintf(m, sizeof m, "an older file (form %d): the lanes", form);
+        snprintf(m, sizeof m, "form %d: the lanes", form);
         {
             const char *pl;
             const int nl = pa_lanes(h2, &pl);
@@ -147,22 +143,26 @@ int main(void) {
             snprintf(want, sizeof want, "%s,2;", TG);
             HX_ASSERT(want_lanes ? (id >= 0 && song_pa_holds(J, id) && nl == 1 && !strcmp(pl, want)) : nl == 0, m);
         }
-        snprintf(m, sizeof m, "an older file (form %d): the parts' rows (%llu)", form, (unsigned long long)J->song.prows[1]);   /* internal: no read-back of the parts' rows */
+        snprintf(m, sizeof m, "form %d: the parts' rows (%llu)", form, (unsigned long long)J->song.prows[1]);   /* internal: no read-back of the parts' rows */
         HX_ASSERT(J->song.prows[0] == 0 && J->song.prows[1] == (want_parts ? 5u : 0u), m);   /* internal: no read-back of the parts' rows */
         hx_destroy(h2);
     }
 
-    /* ---- a newer song format is refused ---- */
-    {
+    /* ---- any song format but 4 is refused: newer, a development one, none ---- */
+    for (int form = 0; form < 3; form++) {
         strcpy(doc, song_blob);
-        char *v = strstr(doc, "\"sgv\":3");
+        char *v = strstr(doc, "\"sgv\":4");
         HX_ASSERT(v, "setup: sgv");
-        v[6] = '4';
+        if (form == 0) v[6] = '5';
+        if (form == 1) v[6] = '3';
+        if (form == 2) memcpy(v + 1, "sgx", 3);          /* song keys, no format */
         hx_t *h2 = hx_create(NULL);
         seq8_instance_t *J = (seq8_instance_t *)h2->inst;
         song_load_blob(J, doc);
         song_rb_region_t w[SONG_RB_MAX];
-        HX_ASSERT(J->state_version_mismatch == 2 && song_regions(h2, w) == 0, "a newer song format was read (as an empty song)");
+        char m[96];
+        snprintf(m, sizeof m, "song format form %d was read (as an empty song)", form);
+        HX_ASSERT(J->state_version_mismatch == 2 && song_regions(h2, w) == 0, m);
         hx_destroy(h2);
     }
 

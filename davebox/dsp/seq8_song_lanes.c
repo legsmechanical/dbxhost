@@ -146,9 +146,8 @@ static int song_pa_has_data(const song_t *s) {
 }
 
 /* `"sga":"<target>|tick:val;…~<target>|…"`. Read once and bounded: the save
- * worker runs this against a live song. (Saved as "sgp" before, the key a
- * composite's part rows also use: song_sgp_find tells an older file's two
- * apart by their text.) */
+ * worker runs this against a live song. Shipped format (frozen with song
+ * format 4): a later change needs a song format bump. */
 static void song_pa_serialize(const seq8_instance_t *inst, FILE *fp) {
     const song_t *s = &inst->song;
     int first = 1;
@@ -166,27 +165,13 @@ static void song_pa_serialize(const seq8_instance_t *inst, FILE *fp) {
     fputc('"', fp);
 }
 
-/* "sgp" in a file: a composite's part rows ("n.n.…", digits and dots), or
- * — written by a build before "sga" — the song lanes (they hold a '|'). A
- * file may hold both under that one key. The value of the first "sgp" of
- * that kind, or NULL. */
-static const char *song_sgp_find(const char *buf, int lanes) {
-    static const char K[] = "\"sgp\":\"";
-    for (const char *p = strstr(buf, K); p; p = strstr(p + 1, K)) {
-        const char *v = p + sizeof K - 1, *e = v;
-        int bar = 0;
-        while (*e && *e != '"') bar |= *e++ == '|';
-        if (bar == lanes) return v;
-    }
-    return NULL;
-}
 static void song_pa_parse(seq8_instance_t *inst, const char *buf) {
     song_t *s = &inst->song;
     const char *p;
     char name[PA_TARGET_LEN];
     const uint8_t dirty = inst->state_dirty;     /* a load is not an edit */
     for (int i = 0; i < SONG_PA_LANES; i++) memset(&s->pa[i], 0, sizeof s->pa[i]);
-    if (!json_str_value(buf, "sga", &p) && !(p = song_sgp_find(buf, 1))) return;
+    if (!json_str_value(buf, "sga", &p)) return;
     while (*p && *p != '"') {
         int n = 0, target;
         while (*p && *p != '|' && *p != '"' && n < PA_TARGET_LEN - 1) name[n++] = *p++;

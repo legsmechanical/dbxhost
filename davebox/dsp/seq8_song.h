@@ -14,6 +14,10 @@
 #include <stdint.h>
 
 #define SONG_TRACKS         8
+/* The song's saved format ("sgv"). 4 is the first that shipped; 1-3 were
+ * development formats and are refused, as is anything newer. */
+#define SONG_SGV            4
+#define SONG_SGV_STR        "4"
 #define SONG_ROWS           64     /* hidden rows: regions per track */
 #define SONG_MAX_BARS       999
 #define SONG_MAX_STEPS      (SONG_MAX_BARS * 16u)

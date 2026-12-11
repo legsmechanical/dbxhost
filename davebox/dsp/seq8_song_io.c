@@ -121,8 +121,7 @@ static void song_serialize(const seq8_instance_t *inst, FILE *fp) {
     const song_t *s = &inst->song;
     int first = 1;
     if (!song_has_data(inst)) return;
-    /* v3: "sgr" entries are t:start:len:off:loop:row:lnk:id (loop: always 1,
-     * retired — every entry loops; lnk = Session
+    /* v4: "sgr" entries are t:start:len:off:row:lnk:id (lnk = Session
      * slot + 1 for a link, 0 for a copy; id its song-wide region, 0 none),
      * then :cin:cq:ca:cb:cout:ce:c0:cat for a combined copy with an edge a
      * linked clip carried on across, or pressure held past its end, or baked
@@ -130,16 +129,15 @@ static void song_serialize(const seq8_instance_t *inst, FILE *fp) {
      * "sgw" holds the song-wide regions, id:start:len:flags[:color] (color
      * only when not the default). A region's tracks
      * and links are not written: its entries say them (song_sr_reconcile). */
-    fputs(",\"sgv\":3,\"sgr\":\"", fp);
+    fputs(",\"sgv\":" SONG_SGV_STR ",\"sgr\":\"", fp);
     /* Read once and bounded: the save worker runs this against a live song. */
     for (int t = 0; t < SONG_TRACKS; t++) {
         const int n = __atomic_load_n(&s->rg_n[t], __ATOMIC_RELAXED);
         for (int i = 0; i < n && i < SONG_ROWS; i++) {
             const song_rg_t *r = &s->rg[t][i];
             const song_span_t sp = song_sp(s, t, i);
-            /* (loop retired: every entry loops; kept so the format does not move) */
-            fprintf(fp, "%s%d:%u:%u:%u:%d:%d:%d:%d", first ? "" : ";", t, (unsigned)sp.start,
-                    (unsigned)sp.len, (unsigned)r->off, 1, r->row, r->lnk, r->id);
+            fprintf(fp, "%s%d:%u:%u:%u:%d:%d:%d", first ? "" : ";", t, (unsigned)sp.start,
+                    (unsigned)sp.len, (unsigned)r->off, r->row, r->lnk, r->id);
             song_edge_save(fp, &r->e);      /* a combined copy's edges, when it has any */
             first = 0;
         }
@@ -183,15 +181,15 @@ static void song_serialize(const seq8_instance_t *inst, FILE *fp) {
     song_pa_serialize(inst, fp);
 }
 
-/* Only a v3 song is read. v1 (sections) and v2 (per-track regions only)
- * never shipped: they load as no song, as does anything newer. */
+/* Only a v4 song is read (the first shipped format). v1-v3 never shipped:
+ * seq8_state refuses a file holding one (song_sgv_ok), as it does a newer one. */
 static void song_parse(seq8_instance_t *inst, const char *buf) {
     song_t *s = &inst->song;
     const char *p;
     song_reset(inst);
     {
         const char *v = strstr(buf, "\"sgv\":");
-        if (!v || my_atoi(v + 6) != 3) return;
+        if (!v || my_atoi(v + 6) != SONG_SGV) return;
     }
     if (json_str_value(buf, "sgw", &p)) {
         /* the song-wide regions: sorted, never overlapping, ids unique */
@@ -225,26 +223,25 @@ static void song_parse(seq8_instance_t *inst, const char *buf) {
     if (json_str_value(buf, "sgr", &p)) {
         uint64_t seen[SONG_TRACKS] = {0};
         while (*p && *p != '"') {
-            int v[8];
-            if (!song_parse_fields(&p, v, 8)) break;
+            int v[7];
+            if (!song_parse_fields(&p, v, 7)) break;
             int ce[8] = { 0, 0, 0, 0, 0, 0, 0, 0 };  /* a combined copy's edges, when written */
             if (*p == ':') {
                 p++;
                 if (!song_parse_fields(&p, ce, 8)) break;
             }
-            const int linked = v[6] > 0;
-            if (v[0] < NUM_TRACKS && v[2] >= 1 && v[7] <= 255
-                && (linked ? v[6] <= NUM_CLIPS : v[5] < SONG_ROWS)
+            const int linked = v[5] > 0;
+            if (v[0] < NUM_TRACKS && v[2] >= 1 && v[6] <= 255
+                && (linked ? v[5] <= NUM_CLIPS : v[4] < SONG_ROWS)
                 && (uint32_t)v[1] + (uint32_t)v[2] <= SONG_MAX_STEPS
-                && (linked || !((seen[v[0]] >> v[5]) & 1u)) && s->rg_n[v[0]] < SONG_ROWS) {
+                && (linked || !((seen[v[0]] >> v[4]) & 1u)) && s->rg_n[v[0]] < SONG_ROWS) {
                 song_rg_t r;
                 const int t = v[0];
                 memset(&r, 0, sizeof r);
                 r.off = (uint32_t)v[3] < SONG_OFF_MAX ? (uint32_t)v[3] : 0;
-                /* (v[4], the retired loop field: ignored — every entry loops) */
-                r.lnk = (uint8_t)(linked ? v[6] : 0);
-                r.row = linked ? SONG_RG_NONE : (uint8_t)v[5];
-                r.id = (uint8_t)v[7];
+                r.lnk = (uint8_t)(linked ? v[5] : 0);
+                r.row = linked ? SONG_RG_NONE : (uint8_t)v[4];
+                r.id = (uint8_t)v[6];
                 if (!linked) song_edge_load(&r.e, ce);   /* a copy's edges (song_edge_load) */
                 /* the store relies on order and no overlap: anything else is dropped */
                 if (!s->rg_n[t] || song_rg_end(s, t, s->rg_n[t] - 1) <= (uint32_t)v[1]) {
@@ -259,7 +256,7 @@ static void song_parse(seq8_instance_t *inst, const char *buf) {
             if (*p == ';') p++;
         }
     }
-    if ((p = song_sgp_find(buf, 0)) != NULL) {
+    if (json_str_value(buf, "sgp", &p)) {
         /* a composite's parts: their rows in use (and loaded) before the
          * clips are read; song_parts_sync settles them once the song changes */
         for (int t = 0; t < SONG_TRACKS && *p && *p != '"'; t++) {

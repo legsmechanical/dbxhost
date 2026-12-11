@@ -201,7 +201,7 @@ int main(void) {
         const int nc6 = I->tracks[6].clips[CLIP_HID0 + row6].note_count;
         HX_ASSERT(nc6 > 0, "setup: the copy holds notes");
         song_save_blob(I, song_blob);
-        HX_ASSERT(strstr(song_blob, "\"sgv\":3") && strstr(song_blob, "\"sgr\""), "the song was not written");
+        HX_ASSERT(strstr(song_blob, "\"sgv\":4") && strstr(song_blob, "\"sgr\""), "the song was not written");
         static char keep[SONG_BLOB_MAX];
         strcpy(keep, song_blob);
         hx_destroy(h);
@@ -229,9 +229,9 @@ int main(void) {
     }
 
     /* ---- a load drops overlap and a doubled row ---- */
-    song_load_blob(I, "{\"v\":38,\"sgv\":3,\"sgr\":\"0:0:32:0:1:1:0:1;0:40:8:0:1:2:0:3\",\"sgw\":\"1:0:32:1;3:40:8:1\"}");
+    song_load_blob(I, "{\"v\":38,\"sgv\":4,\"sgr\":\"0:0:32:0:1:0:1;0:40:8:0:2:0:3\",\"sgw\":\"1:0:32:1;3:40:8:1\"}");
     HX_ASSERT(rg_n(h, 0) == 2, "control: two regions load");
-    song_load_blob(I, "{\"v\":38,\"sgv\":3,\"sgr\":\"0:0:32:0:1:1:0:1;0:16:16:0:1:2:0:2;0:40:8:0:1:1:0:3\","
+    song_load_blob(I, "{\"v\":38,\"sgv\":4,\"sgr\":\"0:0:32:0:1:0:1;0:16:16:0:2:0:2;0:40:8:0:1:0:3\","
                       "\"sgw\":\"1:0:32:1;2:16:16:1;3:40:8:1\"}");
     HX_ASSERT(rg_n(h, 0) == 1, "an overlapping or doubled region loaded");
     { song_rb_region_t l[SONG_RB_MAX]; HX_ASSERT(song_regions(h, l) == 1, "a region with no entry left loaded"); }

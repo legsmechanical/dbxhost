@@ -1518,10 +1518,14 @@ static void seq8_load_state(seq8_instance_t *inst) {
             }
         }
     }
-    /* A song in a newer song format ("sgv" past the 3 song_parse reads): the
+    /* A song in any format but the one song_parse reads (SONG_SGV): a newer
+     * one, a development one, or song keys with no format at all. The
      * project is refused as a newer one is, never loaded without its song —
      * the next save would write the project back with the song gone. */
-    if (json_get_int(buf, "sgv", 0) > 3) {
+    if (json_get_int(buf, "sgv", 0) != SONG_SGV
+        && (strstr(buf, "\"sgv\":") || strstr(buf, "\"sgr\":") || strstr(buf, "\"sgw\":")
+            || strstr(buf, "\"sgl\":") || strstr(buf, "\"sgm\":") || strstr(buf, "\"sga\":")
+            || strstr(buf, "\"sgp\":"))) {
         seq8_load_buf_free(buf);
         pa_reset_all(inst);
         song_reset(inst);

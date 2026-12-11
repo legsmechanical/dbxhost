@@ -178,7 +178,7 @@ int main(void) {
         const int was_srn = song_regions(h, was_sr);
         for (int t = 0; t < SONG_TRACKS; t++) was_n[t] = song_entries(h, t, was_rg[t]);
         song_save_blob(I, song_blob);
-        HX_ASSERT(strstr(song_blob, "\"sgv\":3") && strstr(song_blob, "\"sgw\""), "the v3 song was not written");
+        HX_ASSERT(strstr(song_blob, "\"sgv\":4") && strstr(song_blob, "\"sgw\""), "the v3 song was not written");
         strcpy(keep, song_blob);
         /* (the harness holds one instance at a time: a fresh one, then the
          * song loaded back into it carries the test on) */
@@ -209,14 +209,14 @@ int main(void) {
         song_load_blob(I, "{\"v\":38,\"sgv\":2,\"sgr\":\"1:0:16:0:1:3\"}");
         HX_ASSERT(sr_n(h) == 0 && rg_n(h, 1) == 0, "a v2 song loaded");
         /* ...the version alone decides: v3-shaped content under sgv 2 loads nothing */
-        song_load_blob(I, "{\"v\":38,\"sgv\":2,\"sgr\":\"1:0:16:0:1:255:1:7\",\"sgw\":\"7:0:16:0\"}");
+        song_load_blob(I, "{\"v\":38,\"sgv\":2,\"sgr\":\"1:0:16:0:255:1:7\",\"sgw\":\"7:0:16:0\"}");
         HX_ASSERT(sr_n(h) == 0 && rg_n(h, 1) == 0, "a v2-tagged song loaded");
         /* control: the same content as v3 loads */
-        song_load_blob(I, "{\"v\":38,\"sgv\":3,\"sgr\":\"1:0:16:0:1:255:1:7\",\"sgw\":\"7:0:16:0\"}");
+        song_load_blob(I, "{\"v\":38,\"sgv\":4,\"sgr\":\"1:0:16:0:255:1:7\",\"sgw\":\"7:0:16:0\"}");
         HX_ASSERT(sr_n(h) == 1 && sr_l[0].id == 7 && rg_n(h, 1) == 1, "control: the v3 song loads");
         /* an entry naming a region that is not there ("sgw" missing): the
          * region is made again from it, never left with no id */
-        song_load_blob(I, "{\"v\":38,\"sgv\":3,\"sgr\":\"1:0:16:0:1:255:1:7\"}");
+        song_load_blob(I, "{\"v\":38,\"sgv\":4,\"sgr\":\"1:0:16:0:255:1:7\"}");
         {
             song_rb_entry_t e;
             HX_ASSERT(rg_n(h, 1) == 1 && song_entry_at(h, 1, 0, &e) == 0 && e.id == 7 && e.slot == 0
@@ -226,7 +226,7 @@ int main(void) {
         }
         /* ...and where its region cannot be made again (it would cross one
          * there): the entry goes, never kept with no id */
-        song_load_blob(I, "{\"v\":38,\"sgv\":3,\"sgr\":\"1:0:16:0:1:255:1:7;2:8:16:0:1:255:1:9\",\"sgw\":\"7:0:16:0\"}");
+        song_load_blob(I, "{\"v\":38,\"sgv\":4,\"sgr\":\"1:0:16:0:255:1:7;2:8:16:0:255:1:9\",\"sgw\":\"7:0:16:0\"}");
         {
             song_rb_entry_t e;
             HX_ASSERT(rg_n(h, 1) == 1 && song_entry_at(h, 1, 0, &e) == 0 && e.id == 7 && rg_n(h, 2) == 0 && sr_n(h) == 1,
