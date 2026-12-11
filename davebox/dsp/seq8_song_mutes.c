@@ -63,16 +63,16 @@ static void song_ms_chase(seq8_instance_t *inst, uint32_t pos) {
 }
 
 /* A hand is about to set this mute or solo. Call BEFORE the change: the first
- * event keeps the state it found. Lands on the nearest step. */
+ * event keeps the state it found. Lands on the nearest step. Recorded only
+ * under song record (s->rec) — a track overdubbing in a region's editor
+ * records none (Josh 2026-12-11: "let's leave mute record out for now"). */
 static void song_ms_note(seq8_instance_t *inst, int t, int kind, int val) {
     song_t *s = &inst->song;
     uint32_t step;
     uint8_t bits;
-    int i, armed = s->rec;
-    if (s->run != SONG_RUNNING || s->enter || !inst->playing) return;
+    int i;
+    if (!s->rec || s->run != SONG_RUNNING || s->enter || !inst->playing) return;
     if ((kind ? inst->solo[t] : inst->mute[t]) == (val ? 1 : 0)) return;
-    for (i = 0; i < NUM_TRACKS && !armed; i++) armed = inst->tracks[i].recording;
-    if (!armed) return;
     step = song_pos(inst) + (inst->master_tick_in_step >= TICKS_PER_STEP / 2 ? 1u : 0u);
     bits = (uint8_t)(t << 2 | kind << 1 | (val ? 1 : 0));
     for (i = song_ms_lower(s, step); i < s->ms_n && s->ms[i].step == step; i++) {

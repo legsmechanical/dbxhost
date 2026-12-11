@@ -182,6 +182,16 @@ int main(void) {
     hx_set_param(h, "song_rec", "0");
     hx_set_param(h, "song_ms_clear", "");
     I->mute[1] = 0;
+    /* ...a track recording (not the song) records none */
+    song_cap_reset(h);
+    song_play_from(h, 0);
+    hx_set_param(h, "t1_recording", "1");
+    song_run_to(h, ST(16) + 3);
+    hx_set_param(h, "t1_mute", "1");
+    HX_ASSERT(song_rb_ms(h).n == 0, "a mute pressed while a track recorded went into the song");
+    hx_set_param(h, "t1_recording", "0");
+    hx_set_param(h, "t1_mute", "0");
+    I->mute[1] = 0;
 
     /* ---- a note held across a region edge rings on ---- */
     clear(h);
