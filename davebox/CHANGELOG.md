@@ -109,6 +109,8 @@ the section into a versioned heading at release time.
   clips?" as the Move does, and a Move instrument another track already plays is refused.
 
 ### Fixed
+- **Session mixer moves record on every track**: with [Record] on, a volume, pan or send turned in
+  Session View was kept only on the selected track. The others said ● LANE and recorded nothing.
 - **[Mute] + touch and [Delete] + touch work on MACROS and SOUND + CONFIG without entering the bank
   first**: they did nothing until you had clicked the jog. The knob rings also come back after them.
 - **A macro with several targets**: clearing, switching off or recording its automation is one

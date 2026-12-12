@@ -142,7 +142,7 @@ const T = 0, C = 0, SLOT = 1;
     S.heldStep = -1; tick();
     S.trackPadMode[T] = 0; S.drumLaneTPS[T] = 24;
 
-    reset({ heldStep: 0, playing: true, recordArmed: true });
+    reset({ heldStep: 0, playing: true, recordArmed: true, recordArmedTrack: T });
     automationParamEdit(T, C, SLOT, 'fx1:octave', '2', '0');
     tick();
     check(sets.some(x => x.startsWith('t0_pa_hold_write=0 1:fx1:octave 0 0 24 16383 1 0')),
@@ -215,7 +215,7 @@ const T = 0, C = 0, SLOT = 1;
     check(sets[4] === 't0_pa_rest_move=0 1:fx1:mode 0',
           '⭐ the playing gesture\'s end names where the hand LEFT the knob (its last turn, 0) as the resting value (the engine refuses it if recorded or driven), got ' + sets[4]);
 
-    reset({ playing: true, recordArmed: true });
+    reset({ playing: true, recordArmed: true, recordArmedTrack: T });
     automationParamTouch(T, C, SLOT, 'fx1:cutoff', true);
     automationParamEdit(T, C, SLOT, 'fx1:cutoff', '0.5', '0.25');
     tick();
@@ -243,7 +243,7 @@ const T = 0, C = 0, SLOT = 1;
 
 /* ---- a refused module write is retried whole, in order ----------------- */
 {
-    reset({ playing: true, recordArmed: true });
+    reset({ playing: true, recordArmed: true, recordArmedTrack: T });
     automationParamEdit(T, C, SLOT, 'fx1:cutoff', '0.5', '0.25');
     refuse = 1;
     tick();

@@ -1394,6 +1394,8 @@ There are two ways to make automation: record it, or lock a step.
 
 With the transport playing and [Record] armed, turn a knob. The move is written at the playhead for as long as your hand is on the knob, round the loop as many times as you hold it. See [Recording](#101-recording).
 
+A knob that belongs to another track, on the Session mixer or a global macro, records into that track's playing clip. If that track's clip is stopped, you hear the move but nothing is recorded.
+
 Each time you start, a notice gives the length of the lane you are recording onto, for example ● LANE: 2 BAR, or ● LANE: 13 ST when it isn't whole bars. The move repeats on that cycle.
 
 ### 14.1.2 Locking a Step

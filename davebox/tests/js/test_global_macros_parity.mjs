@@ -119,6 +119,14 @@ const of = (re) => sent.filter(([k]) => re.test(k));
 const str = (a) => JSON.stringify(a);
 function lanes(text) { GET.pa_list = text; auto.automationRefreshPresence(); tick(2); }
 const popup = () => [].concat(S.actionPopupLines || []).join(' ');
+/* Play + Record as the surface leaves it: the ACTIVE track armed, the clips
+ * playing. (Until 2026-12-12 these steps set recordArmed alone, a state no
+ * gesture makes, and so never asked whether an unarmed track records. The
+ * engine's half is tests/test_param_auto_other_track.c.) */
+function record(stopped) {
+    S.playing = true; S.recordArmed = true; S.recordCountingIn = false; S.recordArmedTrack = S.activeTrack;
+    for (let t = 0; t < 8; t++) S.trackClipPlaying[t] = t !== stopped;
+}
 
 step('setup: Session on its MACROS bank', () => {
     tick(2); mapTap(MACROS_PAD);
@@ -127,7 +135,7 @@ step('setup: Session on its MACROS bank', () => {
 
 step('Play + Record: a turn is recorded on the target\'s own track, rest first, one undo step; the release ends it', () => {
     setGlobal(0, knob(cut(2)));
-    S.playing = true; S.recordArmed = true; sent = []; writes = [];
+    record(); sent = []; writes = [];
     touch(0); cc(71, 3); tick(3);
     const live = of(/^t2_pa_live$/);
     assert(live.length === 1 && /^2:synth:cutoff \d+$/.test(live[0][1]), 'live: ' + str(sent));
@@ -140,6 +148,18 @@ step('Play + Record: a turn is recorded on the target\'s own track, rest first, 
     release(0);
     assert(of(/^t2_pa_live_end$/).length === 1, 'the gesture did not end: ' + str(sent));
     assert(!of(/^t[01345678]_pa_/).length, 'another track heard it: ' + str(sent));
+});
+
+step('Record with the target track\'s clip stopped: nothing is recorded, so no LANE notice and no undo step', () => {
+    assert(S.activeTrack !== 2, 'precondition: the target is not the armed track');
+    record(); sent = []; S.actionPopupLines = [];
+    touch(0); cc(71, 3); tick(3); release(0);
+    assert(/LANE/.test(popup()) && of(/undo/).length, 'CONTROL: a playing clip says LANE: ' + popup() + str(of(/undo/)));
+    record(2); sent = []; S.actionPopupLines = [];
+    touch(0); cc(71, 3); tick(3); release(0);
+    assert(of(/^t2_pa_live$/).length === 1, 'the turn is not heard: ' + str(sent));
+    assert(!/LANE/.test(popup()) && !of(/undo/).length, 'it claims a recording: ' + popup() + str(of(/undo/)));
+    for (let t = 0; t < 8; t++) S.trackClipPlaying[t] = true;
 });
 
 step('Play without Record: the turn still goes to the track\'s automation (an override), with no undo step', () => {
@@ -186,7 +206,7 @@ step('Mute + touch switches the automation off, then on; Delete + touch clears i
 
 step('one knob on T3 and T5: each records into its own clip, and ONE undo step holds both', () => {
     setGlobal(0, knob(cut(2), cut(4)));
-    S.playing = true; S.recordArmed = true; sent = [];
+    record(); sent = [];
     touch(0); cc(71, 6); tick(3); cc(71, 6); tick(3); release(0);
     assert(of(/^t2_pa_live$/).length && of(/^t4_pa_live$/).length, str(sent));
     assert(str(of(/undo_checkpoint/)) === str([['undo_checkpoint_clips', '2 3 4 5']]), 'undo: ' + str(of(/undo/)));
@@ -223,7 +243,7 @@ step('a target on the second leg alone marks the knob and paints its ring', () =
 
 step('a Master FX target reaches no track\'s automation', () => {
     setGlobal(1, knob(leg(-1, { kind: 'chain', comp: 'master_fx:fx1', key: 'cutoff' })));
-    S.playing = true; S.recordArmed = true; sent = []; writes = [];
+    record(); sent = []; writes = [];
     touch(1); cc(72, 3); tick(3); release(1);
     assert(writes.some((w) => w.key === 'master_fx:fx1:cutoff'), 'no write: ' + str(writes));
     assert(!of(/^t\d_pa_/).length && !of(/undo/).length, str(sent));
@@ -232,7 +252,7 @@ step('a Master FX target reaches no track\'s automation', () => {
 
 step('two tracks\' pitch bend: both spring back to center, and the return is recorded', () => {
     setGlobal(0, knob(leg(6, { kind: 'midi', target: 'pb' }), leg(7, { kind: 'midi', target: 'pb' })));
-    S.playing = true; S.recordArmed = true; sent = [];
+    record(); sent = [];
     touch(0); cc(71, 60); tick(3);
     assert(S.trackMidiVals[6].pb > 8192 && S.trackMidiVals[7].pb > 8192, 'bent: ' + str(S.trackMidiVals.slice(6)));
     const n6 = of(/^t6_pa_live$/).length;
@@ -276,7 +296,7 @@ step('Levels: T3 > Levels > Volume is offered, named, drawn, turned and recorded
     assert(str(S.globalMacros[2].legs[0]) === str(Object.assign({ lo: 0, hi: 1 }, { kind: 'level', key: 'volume', track: 2 })), str(S.globalMacros[2]));
     assert(drawn(2).text !== '--' && drawn(2).kind === 'vbar', 'cell: ' + str(drawn(2)));
     const was = drawn(2).text;
-    S.playing = true; S.recordArmed = true; sent = []; writes = [];
+    record(); sent = []; writes = [];
     note(2, 127);
     assert(touchedName() === 'T3 VOLUME', 'header: ' + touchedName());
     cc(73, 126); tick(3);
@@ -363,7 +383,7 @@ step('a TRACK macro with two targets: Delete + touch is one undo step, and so is
     cc(119, 127); touch(0); GET.pa_list = ''; release(0); cc(119, 0); tick(2);
     assert(of(/_pa_clear_key$/).length === 2 && of(/undo_checkpoint/).length === 1, str(sent));
     lanes('');
-    S.playing = true; S.recordArmed = true; sent = [];
+    record(); sent = [];
     touch(0); cc(71, 6); tick(3); release(0);
     assert(of(/^t2_pa_live$/).length >= 2 && str(of(/undo_checkpoint/)) === str([['t2_c3_undo_checkpoint', '1']]), str(sent));
     S.playing = false; S.recordArmed = false; tick(2);

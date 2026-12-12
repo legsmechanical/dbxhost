@@ -1748,17 +1748,20 @@ export function automationParamEdit(track, clip, slot, fullKey, wire, prevWire) 
      * must do either way is name the resting value, and — when this is going
      * to be recorded — book the one undo for the gesture. */
     ensureRest(g, target, prevNorm());
-    if (S.recordArmed) ensureCheckpoint(g);
+    /* Another track's parameter (a Session mixer strip, a global macro)
+     * records as long as its clip plays — the DSP's pa_hand_records. */
+    const recs = S.recordArmed && (track === S.recordArmedTrack || !!S.trackClipPlaying[track]);
+    if (recs) ensureCheckpoint(g);
     /* Every recording start says how long the lane it lands on is (Josh,
      * 2026-09-24): lanes at many different lengths are hard to keep track of.
      * Not the parameter — you just turned it. */
-    if (!g.live && S.recordArmed) showActionPopupFor(1000, '\u25CF LANE: ' + recordCycleText(track, clip, target));
+    if (!g.live && recs) showActionPopupFor(1000, '\u25CF LANE: ' + recordCycleText(track, clip, target));
     /* The DSP may be recording whatever our Record mirror says, so the drain
      * gate opens now and is corrected by one presence read when the gesture
      * ends (endGesture) — a wrong "no automation" here would leave a fresh
      * recording silent until the next project sync. */
     automationNoteWrite();
-    if (!g.live) console.log('[auto] live t' + track + ' c' + clip + ' ' + target + ' rec=' + (S.recordArmed ? 1 : 0) + ' playing=' + (S.playing ? 1 : 0));
+    if (!g.live) console.log('[auto] live t' + track + ' c' + clip + ' ' + target + ' rec=' + (recs ? 1 : 0) + ' playing=' + (S.playing ? 1 : 0));
     g.live = true;
     g.liveNorm = norm;
     queueSet('t' + track + '_pa_live', target + ' ' + norm, track + ' ' + target);

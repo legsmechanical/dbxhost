@@ -131,7 +131,7 @@ function gesture() {
 }
 function notice() { return S.actionPopupLines.filter(l => String(l).indexOf('LANE') >= 0); }
 function drawn(text) { printed.length = 0; globalThis.clear_screen(); render.drawUI(); return printed.indexOf(text) >= 0; }
-function arm(playing, armed) { S.playing = playing; S.recordArmed = armed; S.actionPopupLines = []; S.actionPopupEndTick = -1; }
+function arm(playing, armed) { S.playing = playing; S.recordArmed = armed; S.recordArmedTrack = armed ? S.activeTrack : -1; S.actionPopupLines = []; S.actionPopupEndTick = -1; }
 
 step('stopped, Record armed: a turn is a plain turn — no notice', () => {
     arm(false, true); gesture();

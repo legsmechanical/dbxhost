@@ -2867,9 +2867,23 @@ static int pa_live_has(const seq8_instance_t *inst, int track, int target) {
     return 0;
 }
 
+/* Does a hand on one of this track's parameters RECORD? Record on and the
+ * transport running. Record arms ONE track, for its notes, but a hand can turn
+ * another track's parameter without leaving the armed one: a Session mixer
+ * strip, a global macro. That records too, in its own track's clip, as long as
+ * that clip plays (a stopped clip has no playhead to write along). */
+static int pa_hand_records(const seq8_instance_t *inst, const seq8_track_t *tr) {
+    if (!inst->playing) return 0;
+    if (tr->recording) return 1;
+    if (!tr->clip_playing) return 0;
+    for (int t = 0; t < NUM_TRACKS; t++)
+        if (inst->tracks[t].recording) return 1;
+    return 0;
+}
+
 /* SPI thread. A knob turned while touched: the value it now holds, and
- * whether that is being RECORDED (Record on, transport running — the DSP's
- * own flags, which are the authority) or merely overriding. The mode is
+ * whether that is being RECORDED (pa_hand_records — the DSP's own flags, which
+ * are the authority) or merely overriding. The mode is
  * decided on the first turn of a touch and kept until release. */
 static void pa_live_set(seq8_instance_t *inst, seq8_track_t *tr, int track,
                         int target, uint16_t val, int hold_only) {
@@ -2885,7 +2899,7 @@ static void pa_live_set(seq8_instance_t *inst, seq8_track_t *tr, int track,
             /* A HOLD (a step held while the knob turns: a lock being dialled)
              * is never a recording, whatever Record says — the lock is the
              * write. It only keeps playback's hands off the target. */
-            l->mode      = (!hold_only && tr->recording && inst->playing)
+            l->mode      = (!hold_only && pa_hand_records(inst, tr))
                            ? PA_LIVE_RECORD : PA_LIVE_OVERRIDE;
             /* The drum cycle a NEW lane recorded by this hand gets: the pad
              * active NOW, as the hand goes down — switching pads while it
@@ -2906,7 +2920,7 @@ static void pa_live_set(seq8_instance_t *inst, seq8_track_t *tr, int track,
          * and one that began before Record went off kept writing. Re-decide
          * per write; a flip to RECORD restarts the snap so the first cell is
          * written where the hand is now, not back-filled from the old one. */
-        uint8_t want = (tr->recording && inst->playing) ? PA_LIVE_RECORD : PA_LIVE_OVERRIDE;
+        uint8_t want = pa_hand_records(inst, tr) ? PA_LIVE_RECORD : PA_LIVE_OVERRIDE;
         if (want != l->mode) { l->mode = want; l->last_snap = 0xFFFFFFFFu; }
     }
     l->val = val;

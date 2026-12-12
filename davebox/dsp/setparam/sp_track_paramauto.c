@@ -217,7 +217,7 @@ static int sp_track_paramauto(sp_ctx_t *cx) {
          * can only be set during playback if the clip isn't playing back
          * automation of that parameter"). Only for a parameter this track
          * automates somewhere — the others have no resting value to keep. */
-        if (!(tr->recording && inst->playing) && pa_owner_of(inst, id) == tidx) {
+        if (!pa_hand_records(inst, tr) && pa_owner_of(inst, id) == tidx) {
             const pa_entry_t *d = pa_find(inst, tidx, (int)tr->active_clip, id);
             if (!(d && d->count && (d->flags & PA_FLAG_ACTIVE)) &&
                 !(((inst->pa_knob_valid >> id) & 1u) && inst->pa_knob[id] == (uint16_t)v)) {

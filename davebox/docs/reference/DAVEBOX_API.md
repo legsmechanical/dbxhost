@@ -186,7 +186,7 @@ a pair on the tick after it.
 | `tN_pa_active` | `"<clip> <target> <0\|1>"` | Mute + knob: deactivate **without** deleting |
 | `tN_pa_wrap` | `"<clip> <target> <0\|1>"` | Wrap: 0 Carry, 1 Reset (a new lane's default) |
 | `tN_pa_loop` | `"<clip> <target> <len> <off> <res>"` | per-parameter loop window + resolution. **Inert in v1** — nothing writes it; it exists so restoring polymetric automation later is UI work, not a storage change |
-| `tN_pa_live` | `"<target> <val>"` | a knob under a hand moved to `<val>` (the track's ACTIVE clip). **The DSP decides what that means** from its own flags: Record on + transport running = written along the playhead one cell (half a step) at a time, overwriting, until release (the envelope glides between the cells); otherwise an **override** — playback leaves the target alone. Either way playback never pushes a live target (touch wins) |
+| `tN_pa_live` | `"<target> <val>"` | a knob under a hand moved to `<val>` (the track's ACTIVE clip). **The DSP decides what that means** from its own flags: Record on (this track, or any track while this one's clip plays: a Session mixer strip, a global macro) + transport running = written along the playhead one cell (half a step) at a time, overwriting, until release (the envelope glides between the cells); otherwise an **override** — playback leaves the target alone. Either way playback never pushes a live target (touch wins) |
 | `tN_pa_hold` | `"<target>"` | a hand is dialling a LOCK on this target: playback leaves it alone until `pa_live_end`, and nothing is recorded whatever Record says |
 | `tN_pa_live_end` | `"<target>"` | the hand is off: the target returns to playback, which **re-asserts** its value (override-resume) |
 
