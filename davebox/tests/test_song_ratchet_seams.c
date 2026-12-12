@@ -161,8 +161,9 @@ static void stop_shared_step(void) {
  *   late 1: its first hit rounds there too, and loses the step to the plain
  *           note: written whole, it would play by that step — one hit of two
  *   rnd 50: the note there has a Random of its own: the step is not plain, so
- *           the ratchet stays whole (a hit there would be rolled) */
-static void stop_plain_step(int late, int rnd) {
+ *           the ratchet stays whole (a hit there would be rolled)
+ *   rat 2:  ...or a ratchet of its own (a hit there would be struck twice) */
+static void stop_plain_step(int late, int rnd, int rat) {
     hx_t *h = hx_create(NULL);
     seq8_instance_t *inst = (seq8_instance_t *)h->inst;
     HX_NO_LEAD(h);
@@ -181,7 +182,7 @@ static void stop_plain_step(int late, int rnd) {
     c0->ticks_per_step = 96; c0->length = 2; c0->loop_start = 0;
     clip_insert_note(c0, 0, 40, 70, 100);
     clip_build_steps_from_notes(c0);
-    c0->step_random[0] = (uint8_t)rnd;
+    c0->step_random[0] = (uint8_t)rnd; c0->step_ratchet[0] = (uint8_t)rat;
     if (late) {   /* a half step late, still step 5's in the clip: its ratchet there */
         cl->notes[0].tick = 4 * 96 + 50;
         clip_build_steps_from_notes(cl);
@@ -200,15 +201,15 @@ static void stop_plain_step(int late, int rnd) {
     play(h, 28, g_b, &g_bn);
     int comb = 0;
     for (int i = 0; i < g_bn; i++) comb += !g_b[i].kind && g_b[i].a == 50;
-    if (rnd) {
-        snprintf(m, sizeof m, "Random there: the ratchet is written whole, none of its hits rolled (4 hits, got %d)", comb);
+    if (rnd || rat) {
+        snprintf(m, sizeof m, "%s there: the ratchet is written whole (4 hits, got %d)", rnd ? "Random" : "a ratchet", comb);
         HX_ASSERT(comb == 4, m);
     } else {
         snprintf(m, sizeof m, "plain step (late %d), Combine", late);
         HX_ASSERT(same(m), "plain step: the combined copy plays the cut ratchet and the plain note as live");
     }
     hx_destroy(h);
-    printf("PASS: stop: a cut ratchet beside a note on a %s step (late %d)\n", rnd ? "Random" : "plain", late);
+    printf("PASS: stop: a cut ratchet beside a note on a %s step (late %d)\n", rnd ? "Random" : rat ? "ratcheted" : "plain", late);
 }
 
 int main(void) {
@@ -216,9 +217,10 @@ int main(void) {
     launch_combine();
     stop_combine();
     stop_shared_step();
-    stop_plain_step(0, 0);
-    stop_plain_step(1, 0);
-    stop_plain_step(0, 50);
+    stop_plain_step(0, 0, 0);
+    stop_plain_step(1, 0, 0);
+    stop_plain_step(0, 50, 0);
+    stop_plain_step(0, 0, 2);
     printf("PASS: song ratchet seams\n");
     return 0;
 }
