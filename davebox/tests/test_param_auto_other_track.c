@@ -63,6 +63,14 @@ int main(void) {
         turn(h, 2);
         HX_ASSERT(!lane_on(in, 2), "track 3's clip is stopped: there is nowhere to write");
         OK("a track whose clip is stopped records nothing");
+        /* Automated in another of its clips, the same turn is a plain one: it
+         * moves where the parameter rests, as with Record off. */
+        hx_set_param(h, "t2_pa_set", "1 2:slot:volume 24 5000");
+        int id = pa_target_id(in, "2:slot:volume");
+        hx_set_param(h, "t2_pa_live", "2:slot:volume 7777");
+        HX_ASSERT(((in->pa_knob_valid >> id) & 1u) && in->pa_knob[id] == 7777, "the turn is the new resting value");
+        hx_set_param(h, "t2_pa_live_end", "2:slot:volume");
+        OK("...and moves the resting value");
 
         hx_set_param(h, "t0_recording", "0");
         int n = lane_on(in, 1)->count;
