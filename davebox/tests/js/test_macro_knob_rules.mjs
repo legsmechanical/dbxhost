@@ -241,6 +241,13 @@ for (const page of ['track', 'global']) {
         const now = str(store()); assert(store()[5], 'setup: nothing assigned');
         undo();
         assert(str(store()) === now, 'Undo threw the new target away: ' + str(store()));
+        /* ...and Redo of a clear that was undone, likewise */
+        clear(); undo(); assert(str(store()) === now, 'setup: not undone');
+        openLegs(5); snd.soundSetLegRowForTest(1); click(); jog(5); click(); tick(3);
+        for (let i = 0; i < 3; i++) back(); release(5);
+        const ranged = str(store()); assert(ranged !== now, 'setup: the range did not move');
+        cc(49, 127); undo(); cc(49, 0); tick(2);
+        assert(str(store()) === ranged, 'Redo cleared a knob shaped since: ' + str(store()));
         for (let k = 0; k < 8; k++) store()[k] = null;
     });
 

@@ -57,7 +57,8 @@ globalThis.print = () => {}; globalThis.fill_rect = () => {}; globalThis.draw_re
 globalThis.stipple_rect = () => {}; globalThis.draw_line = () => {};
 globalThis.text_width = (t) => Math.max(0, String(t).length * 6 - 1);
 globalThis.set_pixel = () => {};
-globalThis.move_midi_internal_send = (m) => { if ((m[1] & 0xF0) === 0xB0) leds[m[2]] = m[3]; return true; };
+let k1 = [];              /* every color sent to knob 1's ring */
+globalThis.move_midi_internal_send = (m) => { if ((m[1] & 0xF0) === 0xB0) { leds[m[2]] = m[3]; if (m[2] === 71) k1.push(m[3]); } return true; };
 globalThis.move_midi_external_send = () => {}; globalThis.set_led = () => {};
 globalThis.host_ext_midi_remap_clear = () => {}; globalThis.host_ext_midi_remap_set = () => {};
 globalThis.host_ext_midi_remap_enable = () => {};
@@ -163,6 +164,8 @@ step('the cell wears the automation mark and the ring blinks; held Delete paints
     assert(seen.size === 2, 'the ring does not blink: ' + [...seen]);
     cc(119, 127); tick(3);
     const red = leds[71];
+    k1 = []; tick(90);
+    assert(k1.every((c) => c === K.Red), 'the ring is painted by two hands: ' + str([...new Set(k1)]));
     assert(red === K.Red && leds[72] === 0, 'rings under Delete: ' + red + ' / ' + leds[72]);
     cc(119, 0); tick(3);
 });
@@ -236,8 +239,21 @@ step('two tracks\' pitch bend: both spring back to center, and the return is rec
     note(0, 0); tick(60);
     assert(S.trackMidiVals[6].pb === 8192 && S.trackMidiVals[7].pb === 8192, 'after the release: ' + str(S.trackMidiVals.slice(6)));
     assert(of(/^t6_pa_live$/).length > n6 && of(/^t7_pa_live$/).length > 1, 'the return was not recorded: ' + str(of(/_pa_live$/).length));
-    assert(of(/^t6_pa_live_end$/).length && of(/^t7_pa_live_end$/).length, 'a gesture stayed open: ' + str(of(/live_end/)));
+    for (const t of [6, 7]) {
+        const keys = sent.map(([k]) => k), end = 't' + t + '_pa_live_end';
+        assert(keys.filter((k) => k === end).length === 1 && keys.indexOf(end) > keys.lastIndexOf('t' + t + '_pa_live'),
+               'the bend and its return are not one gesture on T' + (t + 1) + ': ' + str(keys.filter((k) => /_pa_live/.test(k))));
+    }
+    assert(of(/undo_checkpoint/).length === 1, 'nor one undo step: ' + str(of(/undo/)));
     S.playing = false; S.recordArmed = false; tick(2);
+});
+for (const held of [true, false]) step('leaving the page with a bend ' + (held ? 'under the hand' : 'on its way back') + ': it lands at center at once', () => {
+    touch(0); cc(71, 60); tick(3); if (!held) { note(0, 0); tick(12); }
+    assert(S.trackMidiVals[6].pb > 8192 && !!S.pbSpring[6] === !held, 'setup: ' + str([S.trackMidiVals[6], S.pbSpring[6]]));
+    snd.soundExit(); if (held) { note(0, 0); tick(20); }
+    assert(S.trackMidiVals[6].pb === 8192 && S.trackMidiVals[7].pb === 8192, 'left bent: ' + str(S.trackMidiVals.slice(6)));
+    S.sessMacros = false; mapTap(MACROS_PAD); tick(20);
+    assert(snd.soundGlobalMacros(), 'setup: not back on the page');
 });
 
 /* ---- Levels and Sample ---- */

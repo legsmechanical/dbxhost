@@ -1927,6 +1927,9 @@ export function soundExit() {
      * name who closed sound mode. debug.log only; exits are rare. */
     log('exit: view ' + S.view + ' track ' + S.track + ' from ' +
         String(new Error().stack || '').split('\n').slice(2, 5).map((l) => l.trim()).join(' | '));
+    /* A macro knob still under the hand: its release will not reach us, so it
+     * is let go here - its gesture ends, and a bend goes back to center. */
+    if (macrosActive() && S.touchedIdx >= 0) macroTouch(S.touchedIdx, false);
     pbSpringFinish();
     wavEditCloseIfOpen();
     canvasCloseIfOpen();      /* nothing may outlive sound mode itself */
