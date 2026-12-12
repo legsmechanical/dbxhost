@@ -280,8 +280,10 @@ static void ur_snd(int ni, const clip_t *src, const note_t *n, uint16_t sidx, in
  * claiming its own step when it would have, as written whole, so a step's
  * settings go to the note they went to before (ur_cprov) — then
  * (ur_cut_flush) each is written as its hits only where no other note
- * wants any of its hits' steps otherwise; else whole, as before (its hits
- * ring on: the copy can say no more). SPI thread, one copy at a time. */
+ * wants any of its hits' steps otherwise: a plain note (no ratchet, no
+ * Random: ur_plain) asks nothing a hit does not, so the two share a step.
+ * Else whole, as before (its hits ring on: the copy can say no more). SPI
+ * thread, one copy at a time. */
 #define UR_CUT_MAX  64
 #define UR_CUT_HITS 8
 typedef struct {
@@ -300,6 +302,10 @@ typedef struct {
 static ur_cut_t ur_cut[UR_CUT_MAX];
 static int ur_cutn;
 static uint8_t ur_cprov[CLIP_CAP_MAX];    /* a written step held by a held ratchet: its index + 1, else 0 */
+/* Step s of c plays a note once, always: what a ratchet's written hit wants. */
+static int ur_plain(const clip_t *c, uint16_t s) {
+    return c->step_ratchet[s] < 2 && (c->step_random[s] == 0 || c->step_random[s] >= 100);
+}
 
 /* A note claims written step d at level `mine` (ur_own): 1 = it takes the
  * step's settings. A held ratchet that holds the step and loses it, or keeps
@@ -320,7 +326,7 @@ static int ur_claim(uint16_t d, uint8_t mine, uint64_t key, int held) {
 static void ur_cut_flush(clip_t *dst) {
     int changed = 1;
     for (int i = 0; i < ur_cutn; i++)                /* (a Random step: its hits would each roll it) */
-        ur_cut[i].ok = ur_cut[i].exact && ur_cut[i].prov && !ur_cut[i].contested
+        ur_cut[i].ok = ur_cut[i].exact && !(ur_cut[i].prov && ur_cut[i].contested)
                        && (ur_cut[i].rnd == 0 || ur_cut[i].rnd >= 100);
     while (changed) {
         changed = 0;
@@ -331,13 +337,14 @@ static void ur_cut_flush(clip_t *dst) {
             if (c->prov == 2 && !ur_cut[c->own].ok) ok = 0;       /* (one step, one way: with the one it shares) */
             for (int j = 0; j < ur_cutn && ok; j++)
                 if (ur_cut[j].prov == 2 && ur_cut[j].own == i && !ur_cut[j].ok) ok = 0;
-            for (int h = 1; h < c->m && ok; h++) {
+            for (int h = c->prov ? 1 : 0; h < c->m && ok; h++) {
                 const uint16_t S = c->d[h];
-                if (S == c->d[0] || !ur_own[S]) continue;
-                /* a step another note holds: only another held ratchet of
-                 * the same settings (its key), written as hits too */
+                if ((c->prov && S == c->d[0]) || !ur_own[S]) continue;
+                /* a step another note holds: a plain one, or that of another
+                 * held ratchet of the same settings (its key), written as
+                 * hits too */
                 const int j = ur_cprov[S] - 1;
-                if (j < 0 || ur_cut[j].key != c->key || !ur_cut[j].ok) ok = 0;
+                if (j < 0 ? !ur_plain(dst, S) : (ur_cut[j].key != c->key || !ur_cut[j].ok)) ok = 0;
             }
             if (!ok) { c->ok = 0; changed = 1; }
         }
@@ -351,8 +358,8 @@ static void ur_cut_flush(clip_t *dst) {
             if ((uint32_t)ni < CLIP_NOTE_CAP(CLIP_CAP_MAX)) memcpy(ur_nsnd[ni], c->snd, 5);
             if (!c->ok) continue;                     /* (whole: its step's settings went in when it was held) */
             const uint16_t d = c->d[h];
-            if (h && ur_own[d]) {                     /* (a step of its own already, or a like one's) */
-                if (d == c->d[0] || ur_cprov[d]) dst->step_ratchet[d] = 0;
+            if ((h || !c->prov) && ur_own[d]) {       /* (a step of its own already, a like one's, or a plain one) */
+                if ((c->prov && d == c->d[0]) || ur_cprov[d]) dst->step_ratchet[d] = 0;
                 continue;
             }
             ur_own[d] = 2;

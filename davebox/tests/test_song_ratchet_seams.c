@@ -153,11 +153,72 @@ static void stop_shared_step(void) {
     printf("PASS: stop: a cut ratchet sharing a step with another's is written whole, and costs that one nothing\n");
 }
 
+/* ...and where the region after it starts on a PLAIN note (no ratchet, no
+ * Random) on the copy step the cut ratchet's hits round into: a hit asks
+ * nothing else of a step, so the two share it and the copy plays as live.
+ *   late 0: the ratchet keeps its own step; its 2nd and 3rd hit round into
+ *           the plain one's (the 4th is past the stop)
+ *   late 1: its first hit rounds there too, and loses the step to the plain
+ *           note: written whole, it would play by that step — one hit of two
+ *   rnd 50: the note there has a Random of its own: the step is not plain, so
+ *           the ratchet stays whole (a hit there would be rolled) */
+static void stop_plain_step(int late, int rnd) {
+    hx_t *h = hx_create(NULL);
+    seq8_instance_t *inst = (seq8_instance_t *)h->inst;
+    HX_NO_LEAD(h);
+    char m[160];
+    hx_set_param(h, "bpm", "120");
+    hx_set_param(h, "t1_c1_step_0_toggle", "60 100");
+    hx_set_param(h, "t1_c0_step_0_toggle", "60 100");
+    clip_t *cl = &inst->tracks[1].clips[1];
+    cl->note_count = 0;
+    cl->ticks_per_step = 96; cl->length = 8; cl->loop_start = 0;
+    clip_insert_note(cl, 4 * 96 + (late ? 0 : 30), 40, 50, 100);   /* step 4: 384..480, the region stops at 480 */
+    clip_build_steps_from_notes(cl);
+    cl->step_ratchet[4] = 4;
+    clip_t *c0 = &inst->tracks[1].clips[0];      /* clip 0: one note, on its first step */
+    c0->note_count = 0;
+    c0->ticks_per_step = 96; c0->length = 2; c0->loop_start = 0;
+    clip_insert_note(c0, 0, 40, 70, 100);
+    clip_build_steps_from_notes(c0);
+    c0->step_random[0] = (uint8_t)rnd;
+    if (late) {   /* a half step late, still step 5's in the clip: its ratchet there */
+        cl->notes[0].tick = 4 * 96 + 50;
+        clip_build_steps_from_notes(cl);
+        cl->step_ratchet[4] = 0; cl->step_ratchet[5] = 4;
+    }
+    HX_ASSERT(sv_link_len(h, 0, 1, 1, 20) == SONG_JOB_OK, "setup: the link");
+    HX_ASSERT(sv_link_len(h, 20, 1, 0, 8) == SONG_JOB_OK, "setup: clip 0 right after it");
+    hx_set_param(h, "t7_c1_step_0_toggle", "40 1");
+    HX_ASSERT(sv_link_len(h, 28, 7, 1, 1) == SONG_JOB_OK, "setup: the song's end");
+    play(h, 28, g_a, &g_an);
+    int live = 0;
+    for (int i = 0; i < g_an; i++) live += !g_a[i].kind && g_a[i].a == 50;
+    snprintf(m, sizeof m, "plain step (late %d): live, the stop cuts the ratchet to %d hits (got %d)", late, late ? 2 : 3, live);
+    HX_ASSERT(live == (late ? 2 : 3), m);
+    HX_ASSERT(sv_combine(h, 0, 20) == SONG_JOB_OK, "plain step: Combine");
+    play(h, 28, g_b, &g_bn);
+    int comb = 0;
+    for (int i = 0; i < g_bn; i++) comb += !g_b[i].kind && g_b[i].a == 50;
+    if (rnd) {
+        snprintf(m, sizeof m, "Random there: the ratchet is written whole, none of its hits rolled (4 hits, got %d)", comb);
+        HX_ASSERT(comb == 4, m);
+    } else {
+        snprintf(m, sizeof m, "plain step (late %d), Combine", late);
+        HX_ASSERT(same(m), "plain step: the combined copy plays the cut ratchet and the plain note as live");
+    }
+    hx_destroy(h);
+    printf("PASS: stop: a cut ratchet beside a note on a %s step (late %d)\n", rnd ? "Random" : "plain", late);
+}
+
 int main(void) {
     launch_unique();
     launch_combine();
     stop_combine();
     stop_shared_step();
+    stop_plain_step(0, 0);
+    stop_plain_step(1, 0);
+    stop_plain_step(0, 50);
     printf("PASS: song ratchet seams\n");
     return 0;
 }
