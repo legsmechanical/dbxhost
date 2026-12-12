@@ -911,6 +911,10 @@ static pa_entry_t *pa_evict_zombie(seq8_instance_t *inst, int keep) {
 
 static pa_entry_t *pa_get(seq8_instance_t *inst, int track, int clip, int target) {
     pa_entry_t *e = pa_find(inst, track, clip, target);
+    /* A DELETED lane (pa_entry_retire) is held for its resting value, not its
+     * "off": nothing lists it, so a write into one starts a lane that plays.
+     * Left off, a recording after Mute + touch and Delete + touch was silent. */
+    if (e && !pa_entry_live(e)) e->flags |= PA_FLAG_ACTIVE;
     if (e) return e;
     if (target < 0) return NULL;
     for (int pass = 0; pass < 2; pass++) {
