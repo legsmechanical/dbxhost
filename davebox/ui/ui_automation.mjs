@@ -213,7 +213,8 @@ export function automationFxMoved(scope, from, to) {
     const tailRename = (k) => { const i = k.lastIndexOf(' '); return i < 0 ? rn(k) : k.slice(0, i + 1) + rn(k.slice(i + 1)); };
     stateByKey = remap(stateByKey, tailRename);
     pending = remap(pending, rn);
-    gestures = remap(gestures, rn);
+    for (const g of gestures.values()) g.target = rn(g.target);
+    gestures = remap(gestures, tailRename);
     /* NOT moduleWrites / liveSlot: a write already queued carries the OLD name
      * and reaches the DSP BEFORE pa_fx_move (queued after it), which renames it
      * with everything else; liveSlot is rebuilt at every flush. */
@@ -1041,7 +1042,7 @@ function seqMirrorApply(raw) {
         if (m.length !== 3) continue;
         const track = parseInt(m[0], 10), val = parseInt(m[2], 10);
         if (isNaN(track) || isNaN(val)) continue;
-        if (gestures.has('seq:' + track + ':' + m[1])) continue;        /* touch wins */
+        if (gestures.has(gestureKey(track, 'seq:' + track + ':' + m[1]))) continue;        /* touch wins */
         seqApplier(track, m[1], val);
     }
 }
@@ -1139,7 +1140,7 @@ function pushPending() {
     if (!pending.size) return;
     const bySlot = new Map();               /* slot -> [[key,val,target,norm]...] */
     for (const [target, norm] of pending) {
-        if (gestures.has(target)) { pending.delete(target); continue; }   /* touch wins */
+        if (gestureOn(target)) { pending.delete(target); continue; }   /* touch wins */
         const p = pushPair(target, norm);
         if (!p) { pending.delete(target); continue; }
         if (p.seq) {
@@ -1390,13 +1391,40 @@ function splitFullKey(fullKey) {
     return i < 0 ? [fullKey, ''] : [fullKey.slice(0, i), fullKey.slice(i + 1)];
 }
 
+/* A gesture is one parameter of ONE TRACK: a MIDI target is bare (`cc:7`,
+ * `pb`), so two tracks' share its name and a hand can be on both at once (two
+ * Session strips, a global macro's two legs). */
+const gestureKey = (track, target) => track + ' ' + target;
+function gestureOn(target) {
+    for (const g of gestures.values()) if (g.target === target) return true;
+    return false;
+}
 function gestureFor(target, track, clip, synthetic) {
-    let g = gestures.get(target);
+    const k = gestureKey(track, target);
+    let g = gestures.get(k);
     if (!g) {
-        g = { track, clip, rest: false, ckpt: false, live: false, lock: false, norm: null, tps: 0, synthetic, idle: 0, lastEditMs: S.clockMs };
-        gestures.set(target, g);
+        g = { target, track, clip, rest: false, ckpt: false, live: false, lock: false, norm: null, tps: 0, synthetic, idle: 0, lastEditMs: S.clockMs, group: null };
+        gestures.set(k, g);
     }
+    if (editGroup) g.group = editGroup;
     return g;
+}
+
+/* ONE KNOB, SEVERAL PARAMETERS (a macro's legs, on one track or several): the
+ * turn is one undo unit, taken over every clip its legs write in. Without the
+ * group each leg booked its own checkpoint, the next replacing the last, and
+ * Undo brought back one leg of a turn that had moved them all.
+ * `id` names the knob; `clips` is [[track, clip], ...]. Edits and touches made
+ * inside `fn` belong to it. */
+let editGroup = null;
+export function automationGrouped(id, clips, fn) {
+    const was = editGroup;
+    editGroup = { key: id + '|' + clips.map((c) => c.join(' ')).join(','), clips };
+    try { return fn(); } finally { editGroup = was; }
+}
+function groupBooked(g) {
+    for (const o of gestures.values()) if (o !== g && o.ckpt && o.group && o.group.key === g.group.key) return true;
+    return false;
 }
 
 /* Once per gesture: the resting value is what the parameter held BEFORE the
@@ -1417,6 +1445,15 @@ function bookUndoCheckpoint(track, clip) {
     queueSet('t' + track + '_c' + clip + '_undo_checkpoint', '1');
     noteUndoUnit();
 }
+/* ...and over several tracks' clips at once, [[track, clip], ...]. */
+export function automationCheckpointClips(clips) {
+    const u = [];
+    for (const c of clips) if (!u.some((x) => x[0] === c[0] && x[1] === c[1])) u.push(c);
+    if (!u.length) return;
+    if (u.length === 1) { bookUndoCheckpoint(u[0][0], u[0][1]); return; }
+    queueSet('undo_checkpoint_clips', u.map((c) => c[0] + ' ' + c[1]).join(' '));
+    noteUndoUnit();
+}
 
 /* Once per gesture: the undo unit, same shape as step record's session. */
 function ensureCheckpoint(g) {
@@ -1428,7 +1465,8 @@ function ensureCheckpoint(g) {
         if (S.stepHoldCkpt) return;
         S.stepHoldCkpt = true;
     }
-    bookUndoCheckpoint(g.track, g.clip);
+    if (!g.group) { bookUndoCheckpoint(g.track, g.clip); return; }
+    if (!groupBooked(g)) automationCheckpointClips(g.group.clips);
 }
 
 /* EXTEND (Josh, 2026-10-20): "holding a step with an automation point and
@@ -1471,7 +1509,7 @@ export function automationExtendPress(track, clip, target, abs, off, len, tps) {
 }
 
 export function automationExtendLock(track, clip, target, fromStep, toStep, tps, rebase) {
-    const g = gestures.get(target);
+    const g = gestures.get(gestureKey(track, target));
     if (!(S.heldStepAuto && S.stepHoldCkpt) && !(g && g.ckpt && g.lock)) {
         bookUndoCheckpoint(track, clip);
         if (S.heldStepAuto) S.stepHoldCkpt = true;
@@ -1516,7 +1554,8 @@ export function automationShiftTap() {
     showActionPopupFor(700, type ? 'PUNCH' : 'POINT');
     const x = S.heldExtend;
     let xDone = false;
-    for (const [target, g] of gestures) {
+    for (const g of gestures.values()) {
+        const target = g.target;
         if (!g.lock || g.norm == null) continue;
         const stretched = !!(x && x.step === S.heldStep && x.track === g.track && x.target === target);
         if (stretched) xDone = true;
@@ -1586,13 +1625,14 @@ export function automationCaptureClear(track) {
 export function automationParamTouch(track, clip, slot, fullKey, down) {
     const target = targetOf(slot, fullKey);
     if (down) { gestureFor(target, track, clip, false); return; }
-    const g = gestures.get(target);
+    const g = gestures.get(gestureKey(track, target));
     if (!g) return;
     if (g.lock && S.heldStep >= 0) return;      /* the step holds it, not the touch */
-    endGesture(target, g);
+    endGesture(g);
 }
 
-function endGesture(target, g) {
+function endGesture(g) {
+    const target = g.target;
     if (g.live) { queueSet('t' + g.track + '_pa_live_end', target); presenceStale = true; }
     /* A turn while playing that recorded nothing and overrode nothing is a
      * plain turn: where the hand left the knob is the new RESTING value, as a
@@ -1603,7 +1643,7 @@ function endGesture(target, g) {
      * Stop after a later take put the knob back there. */
     if (g.live && !g.lock && g.liveNorm != null)
         queueSet('t' + g.track + '_pa_rest_move', g.clip + ' ' + target + ' ' + g.liveNorm);
-    gestures.delete(target);
+    gestures.delete(gestureKey(g.track, target));
 }
 
 /* Whether automationParamEdit, called now for this parameter, would read its
@@ -1612,8 +1652,9 @@ function endGesture(target, g) {
  * read it would take to supply it. */
 export function automationNeedsPrev(slot, fullKey) {
     if (S.heldStep < 0 && !S.playing) return false;
-    const g = gestures.get(targetOf(slot, fullKey));
-    return !(g && g.rest);
+    const target = targetOf(slot, fullKey);
+    for (const g of gestures.values()) if (g.target === target && g.rest) return false;
+    return true;
 }
 
 /* SONG LANES: a parameter no track owns — a bus's (Master / Send FX, a Move
@@ -1728,11 +1769,11 @@ export function automationParamEdit(track, clip, slot, fullKey, wire, prevWire) 
 /* Mute + knob: keep the automation, stop playing it (the parameter goes back
  * to rest), or the reverse. Returns the new state, or null if nothing is
  * automated there. */
-export function automationToggleActive(track, clip, target) {
+export function automationToggleActive(track, clip, target, checkpoint) {
     const s = automationStateFor(track, clip, target);
     if (!s) return null;
     const on = !s.active;
-    bookUndoCheckpoint(track, clip);   /* every edit is an undo unit */
+    if (checkpoint !== false) bookUndoCheckpoint(track, clip);   /* every edit is an undo unit */
     queueSet('t' + track + '_pa_active', clip + ' ' + target + ' ' + (on ? 1 : 0));
     const cur = stateByKey.get(stateKey(track, clip, target));
     if (cur) cur.flags = on ? (cur.flags | FLAG_ACTIVE) : (cur.flags & ~FLAG_ACTIVE);
@@ -2039,17 +2080,17 @@ export function automationClearBanksQueued(queue, track, clip, banks) {
  * have gone quiet. */
 function gesturesTick() {
     if (!gestures.size) return;
-    for (const [target, g] of gestures) {
+    for (const g of gestures.values()) {
         /* A lock gesture is held by the STEP: alive while it is down, over the
          * tick it comes up — whatever the touch sensor said. */
         if (g.lock) {
             if (S.heldStep >= 0) { g.idle = 0; continue; }
-            endGesture(target, g);
+            endGesture(g);
             continue;
         }
         if (!g.synthetic) continue;
         if ((S.clockMs - (g.lastEditMs || 0)) < SYNTHETIC_GESTURE_IDLE_MS) continue;
-        endGesture(target, g);
+        endGesture(g);
     }
 }
 

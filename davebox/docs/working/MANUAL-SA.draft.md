@@ -2509,7 +2509,8 @@ In a module editor, on MACROS, and for pan and the sends on MIX and in the sessi
 ### 20.6.1 Chain Presets
 
 Presets saves and loads the track's whole chain: instrument, effects and
-[macros](#241-the-macros-bank). To delete a preset, hold [Shift] and click the jog on it.
+[macros](#241-the-macros-bank). Loading one that changes a module asks first when macros or automation on the old module would be
+cleared. To delete a preset, hold [Shift] and click the jog on it.
 
 ### 20.6.2 LFOs
 
@@ -2892,8 +2893,8 @@ Ctff          Syn>cutoff
 + Add target
 ```
 
-To put another parameter on the same knob, choose + Add target. To point an entry somewhere else,
-click the jog on it; it keeps its range. To remove an entry, hold [Shift] and click the jog on it.
+To put another parameter on the same knob, choose + Add target (up to 16 on a knob). To point an entry somewhere else,
+click the jog on it; it keeps its range and travel. To remove an entry, hold [Shift] and click the jog on it.
 
 Lo and Hi set how far the parameter travels across the knob's turn. If you set Hi below Lo, the
 parameter runs backwards, so one knob can open a filter while it closes a reverb.
@@ -2921,7 +2922,7 @@ LIVE ARP setting moves it but is never recorded.
 Any track can point a macro at Aftertouch or Pitch Bend under MIDI. A MIDI track can also point one
 at any MIDI CC.
 
-Pitch bend springs back to centre when you let go of the knob. To latch it, hold [Shift] while you
+Pitch bend springs back to center when you let go of the knob. To latch it, hold [Shift] while you
 turn.
 
 ### 24.1.4 Global Macros
@@ -2933,20 +2934,25 @@ the mixer.
 
 To assign a global macro, touch its knob and click the jog. Choose a track (T1 to T8, each with its
 instrument), Master FX, Send FX A or Send FX B, then a module and a parameter, as on a track's
-MACROS. A Send also offers its Return level. A track offers its modules, MIDI and its banks, but not
-Levels, SnapMorph or Sample.
+MACROS. A Send also offers its Return level. A track offers everything its own MACROS does except
+SnapMorph.
 
 The touched knob's header always says where its parameter lives: `T3 CUTOFF`, `T3 FX1 MIX`,
 `MST FX1 MIX`, `SNA RETURN`. One knob can drive parameters on several tracks, with Lo, Hi and
 Travel as in [One Knob, Several Parameters](#2411-one-knob-several-parameters).
 
-Global macros play live and are never recorded. A parameter a lane plays back takes over again at
-its next point. A global macro can drive a parameter a track macro also drives; the last one turned
-wins.
+A global macro records and behaves as a track macro does, on the track its parameter belongs to: a
+turn while recording goes into that track's playing clip, [Delete] + touch clears its lanes and
+[Mute] + touch switches them off or on. A knob that reaches several tracks records into each one's
+clip, and one [Undo] takes it all back. Parameters on the Master and Send FX play live and are not
+recorded.
+
+A global macro can drive a parameter a track macro also drives; the last one turned wins.
 
 To unassign all eight, hold [Delete] and click the jog on the page, then confirm. [Undo] takes it
 back. Changing a track's instrument type, swapping a module or moving an effect asks first and
-carries the global macros along exactly as it does the track's own.
+carries the global macros along exactly as it does the track's own. So does loading a chain preset
+that changes a module, and moving a track from one Move instrument to another.
 
 ## 24.2 Sound Snapshots
 

@@ -91,7 +91,7 @@ import { applyBankPick, heldStepJog, bankMapArmable, bankMapScreenNow, bankMapBe
 import { standDownBankDisplay } from './ui_state.mjs';
 import { _onCCMsg, syncCoRunShift } from './ui_input_cc.mjs';
 import { songJobLock, songAnyViewInput } from './ui_song.mjs';
-import { soundChainTakesPad, soundSetChainPadReplay, soundActive, soundOpen, soundResting, soundExit, soundOnCC, soundOnNote, soundOnMidiRaw,
+import { soundChainTakesPad, soundSetChainPadReplay, soundActive, soundOpen, soundResting, soundExit, soundOnCC, soundTrackModifier, soundOnNote, soundOnMidiRaw,
          installGateMemoInvalidation, soundSeqMirror } from './ui_sound.mjs';
 import { soundModeCovered } from './ui_render.mjs';
 import { armCardHold } from './ui_prefs.mjs';
@@ -1022,6 +1022,9 @@ function _dispatchBelowJogRouter(data, status, d1, d2) {
     }
     if (_soundSteers && soundOnMidiRaw(data)) return;
     if (_soundSteers && soundOnNote(status, d1, d2)) return;
+    /* ...and the modifiers a knob touch is read with (a release always: the page
+     * may have gone to rest, or under a dialog, while one was held). */
+    if (status === 0xB0 && !_soundSteers && (_restKnob || (d2 < 64 && soundOpen()))) soundTrackModifier(d1, d2);
     if (_restKnob && ((status & 0xF0) === 0x90 || (status & 0xF0) === 0x80) && d1 <= 7) soundOnNote(status, d1, d2);
     if (status === 0xB0 && (_soundSteers || (_restKnob && d1 >= 71 && d1 <= 78)) &&
             !(d1 === MoveBack && S.shiftHeld) && soundOnCC(d1, d2, decodeDelta)) return;

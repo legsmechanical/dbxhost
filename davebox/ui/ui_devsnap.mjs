@@ -229,6 +229,7 @@ function mixerApply(tracks) {
         }
     }
     S.sessVolLevel.fill(-1);                              /* the strips re-read on the next poll */
+    S.macrosRev++;                                        /* ...and so do the macros */
     return n;
 }
 

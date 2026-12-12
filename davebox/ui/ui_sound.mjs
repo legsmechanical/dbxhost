@@ -56,9 +56,9 @@ import { instrValueFor, applyInstrChoice } from './ui_dsp_bridge.mjs';
 import { instrOptions, instrPickerRows, moveInstrOwner, fmtInstr, INSTR_SCHWUNG, INSTR_NONE, INSTR_MIDI_CH, INSTR_CONDUCT, INSTR_ROW_LABEL, NUM_CLIPS, fmtVelOverride, BANK_SOUND, BANK_MACROS, BANK_AUTOMATION, BANK_CONFIG, isSoundBank, BANKS, fmtPlayDir, fmtSign,
          BANK_MACRO_ALLOW, BANK_SHORT, seqAutoKeyFor, SEQ_AUTO_TARGETS, AU_AUTO_BANK, AU_SLICES_BANK, auAutoBank,
          midiTargetIsMidi, midiTargetCC, midiTargetName, midiTargetShort, midiTargetMax, midiTargetDefault, midiTargetTo14, PB_CENTRE,
-         PAD_MODE_CONDUCT as PMC, PAD_MODE_DRUM as PMD, PAD_MODE_AUDIO as PMA, PAD_MODE_SLICER as PMS, padSampled, INSTR_AUDIO, INSTR_SLICER, TRACK_PAD_BASE, NUM_TRACKS } from './ui_constants.mjs';
+         PAD_MODE_CONDUCT as PMC, PAD_MODE_DRUM as PMD, PAD_MODE_AUDIO as PMA, PAD_MODE_SLICER as PMS, padSampled, INSTR_AUDIO, INSTR_SLICER, TRACK_PAD_BASE, NUM_TRACKS, MACRO_LEGS_MAX } from './ui_constants.mjs';
 import { openWave } from './ui_audio_editor.mjs';
-import { auAutoMirror, auSlicesAutoMirror, auMacroValue, auMacroWrite, auInfo } from './ui_audio.mjs';
+import { auAutoMirror, auSlicesAutoMirror, auMacroValue, auMacroWrite, auInfo, AU_SLC } from './ui_audio.mjs';
 import { applyTrackConfig, applyBankParam, readBankParams, syncTrackMidiFx, midiFxResyncAfterPatch } from './ui_dsp_bridge.mjs';
 import { registerRingCells, registerSessionRingCells } from './ui_knob_leds.mjs';
 import { moduleParallelDefault, setModuleParallelDefault, reconcileParallelSlot } from './ui_parallel.mjs';
@@ -66,7 +66,7 @@ import { computePadNoteMap } from './ui_drummodel.mjs';
 import { forceRedraw, effectiveClip } from './ui_leds.mjs';
 import { automationParamEdit, automationNeedsPrev, automationParamTouch, automationStateFor, automationToggleActive,
          automationClearKey, automationEntriesFor, automationFxMoved, automationAddLane,
-         automationIsParam, autoShiftHint, heldStepHints, automationTargetLabel, automationSongLaneEdit } from './ui_automation.mjs';
+         automationIsParam, autoShiftHint, heldStepHints, automationTargetLabel, automationGrouped, automationCheckpointClips } from './ui_automation.mjs';
 import { fontPrint4x5 } from './ui_fonts_pp.mjs';
 import { autoBankRestoreMenu, autoBankOpenLane, autoLaneFocus, autoHeldValue, autoHoldJumpActive, autoLanePinActive } from './ui_automation_bank.mjs';
 import { setButtonLED } from '/data/UserData/schwung/shared/input_filter.mjs';
@@ -965,7 +965,11 @@ const S = {
     macMigrateK: 0,
     macMigrateTmp: null,
     macMergeWanted: false,      /* re-run the chain-store merge (a patch loaded) */
-    macBanksRead: false,        /* bank targets' values re-read this seed */
+    macBankTodo: [],            /* bank targets' values still to re-read this seed: [track, bank] */
+    macSilent: {},              /* parameters that do not answer: read key -> { n empty reads, at: next try } */
+    gLevels: new Map(),         /* the GLOBAL page's Levels, by address (legLevelCtx) */
+    gLevelPending: new Map(),   /* ...written this tick: address -> { t, c } */
+    gLevelDirty: false,         /* ...changed since the last save */
     macTurnMs: [0, 0, 0, 0, 0, 0, 0, 0],   /* last turn per knob, for the poll's hand rule */
     /* The LEG list (VIEW_KNOBLEGS): the cursor over its rows, which leg the
      * target picker is about to write (-1 = APPEND a new one), and whether a
@@ -1923,6 +1927,7 @@ export function soundExit() {
      * name who closed sound mode. debug.log only; exits are rare. */
     log('exit: view ' + S.view + ' track ' + S.track + ' from ' +
         String(new Error().stack || '').split('\n').slice(2, 5).map((l) => l.trim()).join(' | '));
+    pbSpringFinish();
     wavEditCloseIfOpen();
     canvasCloseIfOpen();      /* nothing may outlive sound mode itself */
     chainCloseIfOpen();
@@ -2263,6 +2268,7 @@ function levelFullKey(idx) { return levelComp() + ':' + LEVEL_KNOB_SPECS[idx].ke
 function levelSeedKey() { return S.slot + '/' + (S.bus ? S.bus.id : 'slot'); }
 /* Tick only: reads the engine. Once per context. */
 function levelSeedIfNeeded() {
+    if (S.gmac) return;                               /* its levels are its legs' (S.gLevels) */
     if (!levelsActive() && !macrosActive()) return;   /* a level MACRO shares the cache */
     const k = levelSeedKey();
     if (S.levelSeededFor === k) return;
@@ -2290,7 +2296,7 @@ function levelSeedIfNeeded() {
  * the wrong slot's levels. An undo after navigating away restores nothing rather
  * than something wrong; stated so the limit is deliberate. */
 function levelApplyValues(slot, vals) {
-    if (slot !== S.slot) return;
+    if (slot !== S.slot || S.gmac) return;
     for (let i = 0; i < LEVEL_KNOB_SPECS.length; i++) {
         if (!levelPageSpec(i)) continue;
         if (S.levelVals[i] === vals[i]) continue;
@@ -2301,11 +2307,9 @@ function levelApplyValues(slot, vals) {
     S.dirty = true;
 }
 
-/* MIDI handler: cache + queue + the automation owner. */
-function onLevelTurn(idx, delta, bounds) {
-    const m = levelKnobSpec(idx);
-    if (!m) return;
-    const prev = S.levelVals[idx];
+/* One turn of a level: its next value from `prev`, within `bounds` when a
+ * macro leg's range sets them. */
+function levelStep(m, prev, delta, bounds) {
     /* ⭑ Volume steps on the FADER LAW, keeping its 200-unit throw. Pan and the
      * sends step on THE PAGE LAW (Josh, 2026-09-13: the mixer elements besides
      * volume feel like the module editor's knobs) — 0.5 % of the range a
@@ -2319,10 +2323,16 @@ function onLevelTurn(idx, delta, bounds) {
     if (v > m.max) v = m.max;
     /* A macro leg's range, when one is set (ui_sound's legBounds). */
     if (bounds) v = Math.max(bounds[0], Math.min(bounds[1], v));
-    if (m.strip && isStripEqKey(m.key)) { S.stripTurnAt = nowMs(); S.stripTurnKey = m.key; }
     /* ⚠ A fader value is NOT rounded to three decimals — faderTravelToGain has
      * already snapped it to 0.1 dB, and 0.001 of gain is 6 dB at the bottom. */
-    if (!m.fader) v = Math.round(v * 1000) / 1000;
+    return m.fader ? v : Math.round(v * 1000) / 1000;
+}
+/* MIDI handler: cache + queue + the automation owner. */
+function onLevelTurn(idx, delta, bounds) {
+    const m = levelKnobSpec(idx);
+    if (!m) return;
+    const prev = S.levelVals[idx], v = levelStep(m, prev, delta, bounds);
+    if (m.strip && isStripEqKey(m.key)) { S.stripTurnAt = nowMs(); S.stripTurnKey = m.key; }
     if (v === prev) return;
     S.levelVals[idx] = v;
     if (m.key === 'volume') volumeMirror(v, 'level');
@@ -2361,6 +2371,7 @@ function levelPollTick() {
 }
 /* Tick: the writes, then keep any on-screen level row in step. */
 function drainLevelWrites() {
+    if (S.gLevelPending.size) drainGlobalLevels();
     if (!S.levelPending) return;
     const comp = levelComp();
     for (let i = 0; i < LEVEL_KNOB_SPECS.length; i++) {
@@ -3024,8 +3035,38 @@ function openChainPatches() {
     log('chain patches: ' + S.patchNames.length + ' in store');
 }
 
-function doChainPatchLoad(index) {
+/* What loading patch `index` would strand: the lanes, and the macro targets of
+ * both stores, on every component whose MODULE it changes (the same rule as a
+ * module swap, moduleChangeImpact). A component keeping its module keeps
+ * everything. Not counted: the track knobs' first chain targets, which the
+ * preset's own knob assignments replace (macroMergeAfterPatch). */
+function patchLoadImpact(index) {
+    const out = { legs: [], lanes: [] };
+    if (S.bus || S.track < 0) return out;
+    const next = host_patch_modules(index);
+    for (const comp of ['synth', 'midi_fx1', 'fx1', 'fx2', 'fx3', 'fx4']) {
+        /* (null: the file cannot be read - every module may change) */
+        if (next && (next[comp] || '') === moduleIdOf(engineLoadedModule(S.slot, comp))) continue;
+        const im = moduleChangeImpact(S.track, S.slot, comp);
+        for (const [i, l, owner] of im.legs)
+            if (owner !== S.track || l !== macroChainLegIdx(macroStoreOf(owner)[i])) out.legs.push([i, l, owner]);
+        out.lanes.push(...im.lanes);
+    }
+    return out;
+}
+/* Loads it, or ASKS first when something would be stranded (the module swap's
+ * confirm; its Yes comes back here as `confirmed`, on the tick). */
+function doChainPatchLoad(index, confirmed) {
+    const impact = patchLoadImpact(index);
+    if (!confirmed && (impact.legs.length || impact.lanes.length)) {
+        GS.confirmModuleChange = { patch: index, macros: impact.legs.length, lanes: impact.lanes.length,
+                                   name: String(S.patchNames[index] || 'PRESET') };
+        GS.confirmModuleChangeSel = 1;                  /* opens on No */
+        S.dirty = true;
+        return;
+    }
     if (!host_patch_load(S.slot, index)) { S.patchMsg = 'LOAD FAILED'; return; }
+    pruneForModuleChange(S.track, impact, true);
     S.patchCur = S.patchNames[index] || '';
     S.patchMsg = '';
     macroMergeAfterPatch();       /* the patch's knob mappings become the macros */
@@ -4535,7 +4576,7 @@ function knobLegRows() {
         const leg = legs[j];
         const a = asnFromMacro(leg);
         /* the global page says which track or bus each leg lives on */
-        rows.push({ kind: 'leg', leg: j, label: (S.gmac ? gmacScope(leg).split(' ')[0] + ' ' : '') + legShortName(leg), hdr: true, value: knobAsnLabel(a) });
+        rows.push({ kind: 'leg', leg: j, label: (S.gmac ? gmacScope(leg).split(' ')[0] + ' ' : '') + legShortName(leg), hdr: true, value: knobAsnLabel(a, leg) });
         rows.push({ kind: 'lo', leg: j, label: ' Lo', value: legBoundText(leg, leg.lo) });
         rows.push({ kind: 'hi', leg: j, label: ' Hi', value: legBoundText(leg, leg.hi) });
         /* TRAVEL, under the two bounds it qualifies (Josh, 2026-09-10). Two
@@ -4547,7 +4588,7 @@ function knobLegRows() {
             rows.push({ kind: 'travel', leg: j, label: ' Travel',
                         value: legFullTravel(leg) ? 'Full' : 'Bounded' });
     }
-    rows.push({ kind: 'add', label: '+ Add target...', value: '' });   /* asks which (a picker) */
+    if (legs.length < MACRO_LEGS_MAX) rows.push({ kind: 'add', label: '+ Add target...', value: '' });   /* asks which (a picker) */
     return rows;
 }
 export function soundKnobLegRowsForTest() { return knobLegRows(); }
@@ -4572,6 +4613,7 @@ function knobLegTravelToggle(row) {
     if (!leg) return;
     if (legFullTravel(leg)) delete leg.travel; else leg.travel = 'full';
     if (mp) mp.v = null;
+    macroUndoRetire(S.gmac ? 'g' : S.track);
     S.macCells[S.knobIdx] = null; S.macVals[S.knobIdx] = null;
     S.macLegCells[S.knobIdx] = null; S.macLegVals[S.knobIdx] = null;
     S.macAnchorVal[S.knobIdx] = null;
@@ -4585,7 +4627,7 @@ const LEG_RANGE_STEP = 0.01;
  * 0.1..999.9 BPM is 10 BPM). Its descriptor, else null: a module parameter's
  * range stays a percentage. */
 function legUnitMeta(leg) {
-    if (leg.kind === AU_KIND) return auMacroMeta(leg);
+    if (leg.kind === AU_KIND) return auMacroMeta(leg, legT(leg));
     if (leg.kind === 'bank') return bankMacroMeta(leg, legT(leg));
     return null;
 }
@@ -4624,6 +4666,7 @@ function knobLegRangeTurn(row, delta) {
     } else nv = Math.max(0, Math.min(1, Math.round((was + delta * LEG_RANGE_STEP) * 100) / 100));
     if (nv === was) return;
     leg[row.kind] = nv;
+    macroUndoRetire(S.gmac ? 'g' : S.track);
     /* ⭑ The caches are NOT dropped: a cell is the target's metadata and a val
      * its last known value, and a range edit changes neither — only what `v`
      * means. Dropping them here (and folding lo/hi into the shape signature,
@@ -4636,6 +4679,14 @@ function knobLegRangeTurn(row, delta) {
     writeSidecar();
     S.dirty = true;
 }
+/* UNDO puts back a cleared set of eight WHOLE, so once its knobs have been
+ * assigned or shaped again it would throw that work away: the first such edit
+ * retires it. `owner` is the store edited - a track, or 'g' - and only that
+ * store's clear goes. */
+function macroUndoRetire(owner) {
+    if (GS.undoJs && GS.undoJs.kind === 'macros' && GS.undoJs.owner === owner) { GS.undoJs = null; GS.undoAvailable = false; }
+    if (GS.redoJs && GS.redoJs.kind === 'macros' && GS.redoJs.owner === owner) { GS.redoJs = null; GS.redoAvailable = false; }
+}
 /* Drop one leg. An empty mapping is null — the knob reads UNASSIGNED again. */
 function knobLegRemove(j) {
     const t = S.track, mp = macroMapping(S.knobIdx);
@@ -4644,6 +4695,7 @@ function knobLegRemove(j) {
     legs.splice(j, 1);
     const store = S.gmac ? GS.globalMacros : GS.trackMacros[t];
     store[S.knobIdx] = legs.length ? { v: mp.v, legs } : null;
+    macroUndoRetire(S.gmac ? 'g' : t);
     S.knobAsn[S.knobIdx] = asnFromMacro(macroLeg0(store[S.knobIdx]));
     if (!S.gmac) macroMirrorToChain(S.knobIdx, store[S.knobIdx]);
     S.macCells[S.knobIdx] = null; S.macVals[S.knobIdx] = null;
@@ -4750,12 +4802,11 @@ function withPick(fn) {
     try { return fn(); }
     finally { S.track = sv.track; S.slot = sv.slot; S.bus = sv.bus; }
 }
-/* The global target list leaves out what the global page cannot drive: no
- * SnapMorph (a global morph is device snapshots, a later slice), no Levels
- * (a track's levels are its own screen's cache) and no Sample / All Slices
- * (their write records automation, and the global macros are live only). */
+/* The global target list is the track's own, less SnapMorph (a global morph is
+ * device snapshots, not built yet) and, on a session bus, the Levels: those
+ * are a track's strip. Run inside withPick, so S.track is the picked scope. */
 function gmacTargetAllowed(t) {
-    return !(t.id === MORPH_TARGET || t.id === LEVEL_TARGET || (t.id && t.id.indexOf(AU_TARGET) === 0));
+    return t.id !== MORPH_TARGET && !(t.id === LEVEL_TARGET && S.track < 0);
 }
 
 /* Components with a module loaded — the assignable targets. Ported from the
@@ -4995,7 +5046,9 @@ function openKnobParams(target) { return withPick(() => openKnobParamsHere(targe
 function openKnobParamsHere(target) {
     S.knobTarget = target;
     S.knobParams = knobParamList(target);
-    const cur = S.knobPickFor ? null : S.knobAsn[S.knobIdx];
+    const legs = macroLegs(macroMapping(S.knobIdx));
+    /* the leg being re-pointed, as the target list's cursor; none for a new one */
+    const cur = (S.knobPickFor || !(S.knobLegIdx >= 0 && S.knobLegIdx < legs.length)) ? null : asnFromMacro(legs[S.knobLegIdx]);
     const at = (cur && cur.target === target)
         ? S.knobParams.findIndex(p => p.key === cur.param) : -1;
     S.knobParamIdx = at >= 0 ? at : 0;
@@ -5072,7 +5125,8 @@ function knobTargetCrumb() {
     const row = (S.knobTargets || []).find(t => t.id === S.knobTarget);
     return row ? row.name : compShort(S.knobTarget);
 }
-function compParamLabel(target, param) {
+/* `leg`: whose track a bank knob is named on, where the label is a macro's. */
+function compParamLabel(target, param, leg) {
     if (!target || !param) return '';
     if (target === LEVEL_TARGET) {
         const m = LEVEL_KNOB_SPECS.find(x => x.key === param);
@@ -5080,7 +5134,7 @@ function compParamLabel(target, param) {
     }
     if (target.indexOf('bank:') === 0) {
         const m = bankMacroFromAsn(target, param);
-        const meta = m ? bankMacroMeta(m) : null;
+        const meta = m ? bankMacroMeta(m, leg ? legT(leg) : S.track) : null;
         return (BANK_SHORT[m ? m.bank : -1] || 'Bank') + '>' + (meta ? meta.full : param);
     }
     if (target === 'midicc' || target === 'midi') return 'MIDI>' + midiTargetName(param);
@@ -5092,8 +5146,8 @@ function compParamLabel(target, param) {
     return compShort(target) + '>' + param;
 }
 
-function knobAsnLabel(a) {
-    return (a && a.target && a.param) ? compParamLabel(a.target, a.param) : '(None)';
+function knobAsnLabel(a, leg) {
+    return (a && a.target && a.param) ? compParamLabel(a.target, a.param, leg) : '(None)';
 }
 /* What K<n> reads on the assign list. One whole-range leg is its target's own
  * name, exactly as before; anything else says the shape instead — the first
@@ -5103,10 +5157,10 @@ function knobRowLabel(i, a) {
     const legs = macroLegs(mp);
     const ranged = legs.some(legRanged) ? '~' : '';
     /* One target at whole range is exactly what it always was. */
-    if (legs.length <= 1 && !ranged) return knobAsnLabel(a);
+    if (legs.length <= 1 && !ranged) return knobAsnLabel(a, legs[0]);
     /* One RANGED target still names its target — it IS that parameter, just
      * with less travel — and only adds the `~`. */
-    if (legs.length <= 1) return knobAsnLabel(a) + ranged;
+    if (legs.length <= 1) return knobAsnLabel(a, legs[0]) + ranged;
     /* A multi knob: its identifier, then what it drives. This row is the one
      * you scan to find a knob, and it is wide enough for both. */
     return macroMultiLabel(S.track, i) + ' ' + legShortName(legs[0]) + '+' + (legs.length - 1) + ranged;
@@ -5149,6 +5203,7 @@ function commitMorphPick(param) {
         else { legs.splice(j, 1); j = -1; }
     }
     store[i] = legs.length ? { v: store[i] ? store[i].v : null, legs } : null;
+    macroUndoRetire(t);
     S.knobAsn[i] = asnFromMacro(macroLeg0(store[i]));
     S.knobLegIdx = j;
     /* The shape changed: the caches belong to the old leg list (macroShapeSync
@@ -5188,15 +5243,23 @@ function commitKnobAssignmentHere(target, param) {
 
     const legs = macroLegs(store[i]).slice();
     const j = S.knobLegIdx;
-    if (!m) {
-        if (j >= 0 && j < legs.length) legs.splice(j, 1);      /* (None) on a leg: remove it */
-        else legs.length = 0;                                  /* (None) on the whole knob */
-    } else if (j >= 0 && j < legs.length) {
-        legs[j] = Object.assign({}, m, { lo: legs[j].lo, hi: legs[j].hi });
+    if (!m && target) return;                                  /* not a target this knob can take */
+    if (!m && !(j >= 0 && j < legs.length)) {
+        /* (None) for a NEW target: none is added, and the ones the knob has
+         * stay. Back to its list, or to the page when it has none. */
+        S.knobLegIdx = -1;
+        S.view = legs.length ? VIEW_KNOBLEGS : VIEW_MACROS;
+        S.dirty = true;
+        return;
+    }
+    if (!m) legs.splice(j, 1);                                 /* (None) on a leg: remove it */
+    else if (j >= 0 && j < legs.length) {
+        legs[j] = Object.assign({}, m, legShapeOf(legs[j]));
     } else {
         legs.push(Object.assign({ lo: 0, hi: 1 }, m, legDefaultRange(m)));
     }
     store[i] = legs.length ? { v: store[i] ? store[i].v : null, legs } : null;
+    macroUndoRetire(S.gmac ? 'g' : t);
     S.knobAsn[i] = asnFromMacro(macroLeg0(store[i]));
     if (!S.gmac) macroMirrorToChain(i, store[i]);    /* the global store is mirrored nowhere */
     /* The cell and the value belonged to the OLD target — a number from a
@@ -6027,8 +6090,9 @@ function macroStoreOf(owner) { return owner === 'g' ? GS.globalMacros : (GS.trac
 /* Drop the legs `entries` names ([knobIdx, legIdx, owner]); an empty mapping
  * becomes null. A track store on screen re-mirrors to its chain (a leg pruned
  * only in JS would leave the ENGINE driving the old target); the global store
- * is mirrored nowhere and only its screen caches go. Returns true if any. */
-function dropMacroLegs(entries) {
+ * is mirrored nowhere and only its screen caches go. `noMirror`: the chain's
+ * own mapping is about to be a preset's, and must stay it. True if any. */
+function dropMacroLegs(entries, noMirror) {
     if (!entries || !entries.length) return false;
     const by = new Map();
     for (const [i, l, owner] of entries) {
@@ -6048,23 +6112,34 @@ function dropMacroLegs(entries) {
             if (owner === 'g') continue;
             if (!S.gmac && S.track === owner) {
                 S.knobAsn[i] = asnFromMacro(macroLeg0(store[i]));
-                macroMirrorToChain(i, store[i]);
+                if (!noMirror) macroMirrorToChain(i, store[i]);
             }
         }
+        macroUndoRetire(owner);
         if (owner === 'g') globalMacroDropCaches();
     }
     return true;
 }
 /* What a change of `track` to `newRoute` would clear — from JS state only.
  * Both stores: the track's own macros and the global legs on that track. */
-export function typeChangeImpact(track, newRoute) {
+/* ...and, when a Move track takes ANOTHER Move instrument, what it leaves on
+ * the old one's bus (`oldBus`, "move_fx:N:"): the effects are that
+ * instrument's and stay with it, so a leg or a lane on them would go on
+ * driving a sound that is no longer this track's - another track's, once one
+ * takes that instrument. A Levels leg names no bus and follows the track. */
+export function typeChangeImpact(track, newRoute, oldBus) {
     const legs = [];                                    /* [knobIdx, legIdx, owner] */
+    const left = (comp) => !!oldBus && (String(comp || '') + ':').indexOf(oldBus) === 0;
+    /* Within the type, only the old bus counts: everything else keeps whatever
+     * standing it had. */
+    const sameType = !!oldBus;
     forEachMacroLeg((leg, at) => {
-        if (legOwnerTrack(leg, at) === track && !legCompatible(leg, newRoute)) legs.push([at.i, at.l, at.owner]);
+        if (legOwnerTrack(leg, at) === track && (sameType ? leg.kind === 'chain' && left(leg.comp) : !legCompatible(leg, newRoute))) legs.push([at.i, at.l, at.owner]);
     });
     const lanes = [];                                   /* [clip, target] */
     for (let c = 0; c < NUM_CLIPS; c++)
-        for (const e of automationEntriesFor(track, c)) if (!targetCompatible(e.target, newRoute)) lanes.push([c, e.target]);
+        for (const e of automationEntriesFor(track, c))
+            if (sameType ? left(String(e.target).replace(/^\d+:/, '')) : !targetCompatible(e.target, newRoute)) lanes.push([c, e.target]);
     return { legs, lanes, macros: legs.length, lanesN: lanes.length };
 }
 /* The picker's commit: a same-type change or a cost-free one applies at once;
@@ -6090,11 +6165,15 @@ export function requestInstrChange(track, v) {
         const owner = moveInstrOwner(GS.trackRoute, GS.trackChannel, v | 0, track);
         if (owner >= 0) { showActionPopup('MOVE ' + ((v | 0) + 1), 'Track ' + (owner + 1) + ' has it'); return false; }
     }
-    if (newRoute !== (GS.trackRoute[track] | 0)) {
-        const im = typeChangeImpact(track, newRoute);
+    const wasRoute = GS.trackRoute[track] | 0;
+    const wasBus = moveBusForChannel(GS.trackChannel[track]);
+    const newMove = wasRoute === 1 && newRoute === 1 && moveBusForChannel((v | 0) + 1) !== wasBus;
+    if (newRoute !== wasRoute || newMove) {
+        const oldBus = newMove ? moveBusPrefix(wasBus) : '';
+        const im = typeChangeImpact(track, newRoute, oldBus);
         if (im.macros || im.lanesN) {
-            GS.confirmTypeChange = { track, v, route: newRoute, macros: im.macros, lanes: im.lanesN,
-                                     typeName: ROUTE_TYPE_NAMES[newRoute] || '?' };
+            GS.confirmTypeChange = { track, v, route: newRoute, oldBus, macros: im.macros, lanes: im.lanesN,
+                                     typeName: newMove ? 'MOVE ' + ((v | 0) + 1) : ROUTE_TYPE_NAMES[newRoute] || '?' };
             GS.confirmTypeChangeSel = 1;                /* opens on No */
             S.dirty = true;
             return false;
@@ -6126,7 +6205,7 @@ function applyInstrChangeNow(track, v) {
  * store is per clip). One sidecar write. */
 export function performTypeChange(c) {
     if (!c) return;
-    const im = typeChangeImpact(c.track, c.route);     /* recomputed: state may have moved */
+    const im = typeChangeImpact(c.track, c.route, c.oldBus);     /* recomputed: state may have moved */
     applyInstrChangeNow(c.track, c.v);
     if (dropMacroLegs(im.legs)) writeSidecar();
     for (const [clip, target] of im.lanes) automationClearKey(c.track, clip, target);
@@ -6503,18 +6582,136 @@ function legSlot(leg) {
     if (!S.gmac) return S.slot;
     /* a bus component (Master / Send FX, a Move bus insert) ignores the slot */
     if (leg && /^(move_fx:|master_fx|send_fx:)/.test(leg.comp || '')) return 0;
+    if (leg && leg.kind === 'level') { const c = legLevelCtx(leg); return c ? c.slot : 0; }
     const t = legT(leg);
     return t >= 0 ? slotIndex(t) : 0;
 }
 /* S.knobMeta's key for a leg: the component alone on a track's page (one
  * slot), slot + component on the global page (eight slots and the buses). */
 function kmKey(leg) { return S.gmac ? legSlot(leg) + '/' + leg.comp : leg.comp; }
-/* LIVE ONLY: the global macros record nothing (2026-11-22) — every
- * automation edit on the macro path goes through here. */
-function macAutoEdit(t, clip, slot, fullKey, wire, prevWire) {
-    /* the global page: a leg on a bus records into the song (no track owns it) */
-    if (S.gmac) { automationSongLaneEdit(slot, fullKey, wire, prevWire); return; }
-    automationParamEdit(t, clip, slot, fullKey, wire, prevWire);
+/* Every automation edit on the macro path. A leg is its track's parameter,
+ * whichever page turned it, so a GLOBAL macro records, overrides and moves the
+ * resting value in ITS track's clip exactly as that track's own macro does
+ * (Josh, 2026-12-12: "make sure global macros behave consistent with track
+ * macros"). No track: a Master / Send FX, whose automation is the song's. */
+function macAutoEdit(t, slot, fullKey, wire, prevWire) {
+    automationParamEdit(t, t >= 0 ? effectiveClip(t) : -1, slot, fullKey, wire, prevWire);
+}
+/* Knob i's live legs that a track's clip can automate, each with its lane:
+ * { leg, t, c, slot, fullKey, target }. A bus leg has none. */
+function macroLanes(i, mp) {
+    const out = [];
+    for (const leg of macroLegs(mp)) {
+        const t = legT(leg);
+        if (t < 0 || !macroLive(leg)) continue;
+        const ref = macroAutoRef(leg, t, i);
+        if (!ref) continue;
+        out.push({ leg, t, c: effectiveClip(t), slot: ref.slot, fullKey: ref.fullKey,
+                   target: ref.slot === 'midi' ? ref.fullKey : ref.slot + ':' + ref.fullKey });
+    }
+    return out;
+}
+/* The knob's automation in the clips its legs play, every leg counted: 'auto'
+ * when any lane is active, 'auto-off' when all that exist are off, else ''. */
+function macroAutoMark(i, mp) {
+    let any = false;
+    for (const l of macroLanes(i, mp)) {
+        const st = automationStateFor(l.t, l.c, l.target);
+        if (st && st.active) return 'auto';
+        if (st) any = true;
+    }
+    return any ? 'auto-off' : '';
+}
+/* Run `fn` as ONE undo unit for a knob that writes more than one lane. */
+function macroGrouped(i, mp, fn) {
+    const lanes = macroLanes(i, mp);
+    if (lanes.length < 2) return fn();
+    const clips = [];
+    for (const l of lanes) if (!clips.some(c => c[0] === l.t && c[1] === l.c)) clips.push([l.t, l.c]);
+    return automationGrouped('mac ' + (S.gmac ? 'g' : S.track) + ' ' + i, clips, fn);
+}
+
+/* ── A LEVEL LEG'S MIXER ───────────────────────────────────────────────────
+ * On a track's page the levels are the screen's own cache (S.levelVals). A
+ * GLOBAL leg names its track, so its level is addressed here and kept in
+ * S.gLevels, by address: two knobs on one level agree. A MIDI track has none,
+ * and Module Level is a Schwung chain's only. */
+function legLevelCtx(leg) {
+    const li = macroLevelIdx(leg), spec = LEVEL_KNOB_SPECS[li];
+    if (!spec) return null;
+    if (!S.gmac) return levelKnobSpec(li) ? { li, spec, slot: S.slot, comp: levelComp() } : null;
+    const t = legT(leg), route = t < 0 ? -1 : GS.trackRoute[t] | 0;
+    if (route === 0) return { li, spec, slot: slotIndex(t), comp: 'slot' };
+    if (route === 1 && !spec.slotOnly) return { li, spec, slot: 0, comp: moveBusComp(moveBusForChannel(GS.trackChannel[t])) };
+    return null;
+}
+const levelAddr = (c) => c.slot + '|' + c.comp + ':' + c.spec.key;
+/* Its last known value, or null while it has not been read. */
+function legLevelVal(c) {
+    if (S.gmac) { const v = S.gLevels.get(levelAddr(c)); return v === undefined ? null : v; }
+    return S.levelSeededFor === levelSeedKey() ? S.levelVals[c.li] : null;
+}
+/* Tick only: one read. */
+function legLevelRead(c) {
+    const raw = parseFloat(c.comp === 'slot' ? engineGetSlotParam(c.slot, c.spec.key) : engineGet(c.slot, c.comp, c.spec.key));
+    if (!isFinite(raw) || raw < levelMin(c.spec)) return null;
+    return c.spec.fader ? raw : Math.round(raw * 1000) / 1000;
+}
+function legLevelWrite(t, c, nv, was) {
+    if (S.gmac) { S.gLevels.set(levelAddr(c), nv); S.gLevelPending.set(levelAddr(c), { t, c }); S.gLevelDirty = true; }
+    else {
+        S.levelVals[c.li] = nv;
+        if (c.spec.key === 'volume') volumeMirror(nv, 'level');
+        S.levelPending |= (1 << c.li);
+        S.levelDirtySave = true;
+    }
+    const fk = c.comp + ':' + c.spec.key;
+    macAutoEdit(t, c.slot, fk, lvWire(fk, nv), lvWire(fk, was));
+}
+/* Tick: the global legs' levels to their engines. Session's mixer keeps its
+ * own copy of the strip it shows, so that one re-reads. */
+function drainGlobalLevels() {
+    for (const [addr, p] of S.gLevelPending) {
+        const c = p.c, v = lvWire(c.spec.key, S.gLevels.get(addr));
+        if (c.comp === 'slot') engineSetSlotParam(c.slot, c.spec.key, v);
+        else engineSet(c.slot, c.comp, c.spec.key, v);
+        if (p.t >= 0) GS.sessVolLevel[p.t] = -1;
+        S.dirty = true;
+    }
+    S.gLevelPending.clear();
+}
+
+/* ── A PARAMETER THAT DOES NOT ANSWER ──────────────────────────────────────
+ * A module may never answer a key it declares. Read every tick, it spent the
+ * page's whole read budget (no knob after it ever seeded) and held up every
+ * other leg on its own knob, whose detents piled up and landed at once when
+ * the reading finally came. So: after a few empty reads the leg is SILENT -
+ * it is asked again once a second, the turns meant for it are dropped, and
+ * the knob's other legs go on without it. */
+const LEG_SILENT_READS = 3;
+const LEG_RETRY_MS = 1000;
+function legReadKey(leg) {
+    if (leg.kind === AU_KIND) return AU_KIND + ':' + legT(leg) + ':' + leg.key;
+    if (leg.kind !== 'level') return kmKey(leg) + ':' + leg.key;
+    const c = legLevelCtx(leg);
+    return c ? levelAddr(c) : 'level:' + leg.key;
+}
+function legSilent(leg) {
+    if (leg.kind !== 'chain' && leg.kind !== 'level' && leg.kind !== AU_KIND) return false;
+    const r = S.macSilent[legReadKey(leg)];
+    return !!r && r.n >= LEG_SILENT_READS;
+}
+function legReadDue(leg) {
+    const r = S.macSilent[legReadKey(leg)];
+    return !r || r.n < LEG_SILENT_READS || GS.clockMs >= r.at;
+}
+/* Note what a seeding read answered; returns it. */
+function legHeard(leg, v) {
+    const k = legReadKey(leg);
+    if (v != null) { delete S.macSilent[k]; return v; }
+    const r = S.macSilent[k] || (S.macSilent[k] = { n: 0, at: 0 });
+    r.n++; r.at = GS.clockMs + LEG_RETRY_MS;
+    return null;
 }
 /* The track's eight targets; an unseeded track reads as empty (tick migrates). */
 function macroStore(track) {
@@ -6544,6 +6741,13 @@ function macroMapping(i, track) { return macroStore(track)[i] || null; }
 function macroLeg0(mp) { return (mp && mp.legs && mp.legs[0]) || null; }
 function macroLegs(mp) { return (mp && mp.legs) || EMPTY_LEGS; }
 /* Wrap a bare typed target as a whole-range one-leg mapping. */
+/* What a leg keeps when its target changes: how far the knob pushes it, and
+ * how it travels. */
+function legShapeOf(leg) {
+    const k = { lo: leg.lo, hi: leg.hi };
+    if (legFullTravel(leg)) k.travel = 'full';
+    return k;
+}
 function makeMapping(leg) {
     return leg ? { v: null, legs: [Object.assign({ lo: 0, hi: 1 }, leg)] } : null;
 }
@@ -6627,9 +6831,10 @@ function legClamp(v, leg, min, max, cell) {
 function legSteps(leg, steps) { return (leg.lo > leg.hi) ? -steps : steps; }
 /* Any leg addressable here — the mapped equivalent of macroLive. */
 function macroMappingLive(mp) { return macroLegs(mp).some(l => macroLive(l)); }
-/* True while any addressable CHAIN leg's previous value is still unread — the
- * mapped turn must not run before then (its prev goes to the automation owner
- * as the lane's rest point). */
+/* True while any addressable leg that is READ (a chain param, a level) has no
+ * previous value yet — the mapped turn must not run before then (its prev goes
+ * to the automation owner as the lane's rest point). A silent leg is not
+ * waited for: the turn goes on without it. */
 function macroLegsUnseeded(i, mp) {
     const legs = macroLegs(mp), cells = S.macLegCells[i], vals = S.macLegVals[i];
     if (!cells || !vals) return true;
@@ -6637,13 +6842,23 @@ function macroLegsUnseeded(i, mp) {
         /* A SnapMorph leg is seeded once its snapshots and their modules'
          * metadata are in (ui_snapmorph's own cache, filled by the tick). */
         if (legs[j].kind === MORPH_KIND) { if (!morphReady(S.track, i, legs[j])) return true; continue; }
-        if (legs[j].kind !== 'chain') continue;
-        const c = cells[j];
-        if (!c) return true;                       /* metadata not in yet */
-        if (c.vanished || MACRO_UNTURNABLE[c.kind]) continue;   /* never written anyway */
-        if (vals[j] == null) return true;
+        if (legUnread(legs[j], cells[j], vals[j])) return true;
     }
     return false;
+}
+/* This leg's value is on its way: it is one that is read, it can be turned,
+ * and it has neither answered nor gone silent. */
+function legUnread(leg, cell, val) {
+    if (leg.kind === 'level') { const c = legLevelCtx(leg); return !!c && legLevelVal(c) == null && !legSilent(leg); }
+    if (leg.kind === AU_KIND) {                        /* All Slices: the others are the clip's, always in */
+        const t = legT(leg), st = SEQ_AUTO_TARGETS[leg.key];
+        return !!st && st.bank === AU_SLICES_BANK && !!auMacroMeta(leg, t) && auInfo(t, AU_SLC).state === 2
+            && auMacroValue(t, leg.key, false) == null && !legSilent(leg);
+    }
+    if (leg.kind !== 'chain') return false;
+    if (!cell) return true;                            /* metadata not in yet */
+    if (cell.vanished || MACRO_UNTURNABLE[cell.kind]) return false;   /* never written anyway */
+    return val == null && !legSilent(leg);
 }
 /* A leg's chain cell, or null: only chain legs have one. Kept per LEG (not
  * per knob) because two legs on one knob can be different components. */
@@ -6671,20 +6886,15 @@ function legWriteNorm(t, leg, f, cell, prev, knob) {
         const v = legNormToV(leg, f);
         const wire = String(Math.round(v * 10000) / 10000);
         const prevWire = prev == null ? wire : String(Math.round(prev * 10000) / 10000);
-        macAutoEdit(t, effectiveClip(t), 'mac', t + ':' + knob, wire, prevWire);
+        macAutoEdit(t, 'mac', t + ':' + knob, wire, prevWire);
         return v;
     }
     if (leg.kind === 'level') {
-        if (S.gmac) return null;                     /* not a global target (a screen's cache) */
-        const li = macroLevelIdx(leg);
-        if (li < 0 || !levelKnobSpec(li)) return null;
-        const spec = levelKnobSpec(li), was = S.levelVals[li];
-        const nv = Math.round((levelMin(spec) + f * (spec.max - levelMin(spec))) * 1000) / 1000;
-        if (nv === was) return nv;
-        S.levelVals[li] = nv;
-        S.levelPending |= (1 << li);
-        S.levelDirtySave = true;
-        automationParamEdit(t, effectiveClip(t), S.slot, levelFullKey(li), lvWire(levelFullKey(li), nv), lvWire(levelFullKey(li), was));
+        const c = legLevelCtx(leg), was = c ? legLevelVal(c) : null;
+        if (was == null) return null;
+        const min = levelMin(c.spec);
+        const nv = Math.round((min + f * (c.spec.max - min)) * 1000) / 1000;
+        if (nv !== was) legLevelWrite(t, c, nv, was);
         return nv;
     }
     if (leg.kind === 'bank') {
@@ -6695,11 +6905,10 @@ function legWriteNorm(t, leg, f, cell, prev, knob) {
         if (nv === was) return nv;
         bankMacroWriteFor(t, leg, nv);
         const ref = macroAutoRef(leg, t);
-        if (ref) macAutoEdit(t, effectiveClip(t), ref.slot, ref.fullKey, String(nv), String(was));
+        if (ref) macAutoEdit(t, ref.slot, ref.fullKey, String(nv), String(was));
         return nv;
     }
     if (leg.kind === AU_KIND) {
-        if (S.gmac) return null;                     /* its write records (auMacroWrite): not a global target */
         const meta = auMacroMeta(leg, t), was = meta ? auMacroValue(t, leg.key, false) : null;
         if (was == null) return null;
         const nv = Math.round(meta.min + f * (meta.max - meta.min));
@@ -6710,7 +6919,8 @@ function legWriteNorm(t, leg, f, cell, prev, knob) {
         if (!midiTargetOnRoute(leg.target, t)) return null;
         const was = midiVal(t, leg.target);
         const nv = Math.round(f * midiTargetMax(leg.target));
-        if (nv !== was) midiSendValue(t, leg.target, nv, was, !S.gmac);
+        if (leg.target === 'pb') GS.pbSpring[t] = null;      /* the hand owns it again */
+        if (nv !== was) midiSendValue(t, leg.target, nv, was, true);
         return nv;
     }
     /* A chain leg. ⭑ clampValue quantises to the cell's own grid, which is
@@ -6718,10 +6928,10 @@ function legWriteNorm(t, leg, f, cell, prev, knob) {
      * free: the options ARE the grid, so a fraction lands on one of them. */
     if (!cell || cell.vanished || MACRO_UNTURNABLE[cell.kind]) return null;
     const nv = clampValue(cell, cell.min + f * (cell.max - cell.min));
+    if (prev == null) return null;                     /* never read (silent): nothing to rest on */
     if (nv == null || nv === prev) return nv;
     queueWrite(leg.key, commitString(cell, nv), leg.comp, legSlot(leg));
-    macAutoEdit(t, effectiveClip(t), legSlot(leg), macroFullKey(leg),
-                commitString(cell, nv), prev == null ? '' : commitString(cell, prev));
+    macAutoEdit(t, legSlot(leg), macroFullKey(leg), commitString(cell, nv), commitString(cell, prev));
     return nv;
 }
 /* READ a leg's current value back as a 0..1 fraction of its own range — how
@@ -6732,9 +6942,9 @@ function legReadRaw(t, leg, cell) {
      * position, and a fresh leg starts at the first snapshot. It never
      * anchors (macroAnchorIdx), so this only ever seeds a morph-only knob. */
     if (leg.kind === MORPH_KIND) return 0;
-    if (leg.kind === 'level') { const li = macroLevelIdx(leg); return (li >= 0 && levelKnobSpec(li)) ? S.levelVals[li] : null; }
+    if (leg.kind === 'level') { const c = legLevelCtx(leg); return c ? legLevelVal(c) : null; }
     if (leg.kind === 'bank') return bankMacroMeta(leg, t) ? bankMacroValue(leg, t) : null;
-    if (leg.kind === AU_KIND) return auMacroMeta(leg, t) ? auMacroValue(t, leg.key, true) : null;
+    if (leg.kind === AU_KIND) return auMacroMeta(leg, t) ? auMacroValue(t, leg.key, false) : null;
     if (leg.kind === 'midi') return midiTargetOnRoute(leg.target, t) ? midiVal(t, leg.target) : null;
     if (!cell || cell.vanished) return null;
     return parseValue(cell, engineGet(legSlot(leg), leg.comp, leg.key));   /* ⚠ a round trip */
@@ -6744,7 +6954,7 @@ function legRawToNorm(t, leg, cell, raw) {
     if (raw == null) return null;
     let min = 0, max = 1;
     if (leg.kind === MORPH_KIND) { /* already a 0..1 position */ }
-    else if (leg.kind === 'level') { const s2 = levelKnobSpec(macroLevelIdx(leg)); if (!s2) return null; min = levelMin(s2); max = s2.max; }
+    else if (leg.kind === 'level') { const c = legLevelCtx(leg); if (!c) return null; min = levelMin(c.spec); max = c.spec.max; }
     else if (leg.kind === 'bank') { const m2 = bankMacroMeta(leg, t); if (!m2) return null; min = m2.min; max = m2.max; }
     else if (leg.kind === AU_KIND) { const m2 = auMacroMeta(leg, t); if (!m2) return null; min = m2.min; max = m2.max; }
     else if (leg.kind === 'midi') { max = midiTargetMax(leg.target); }
@@ -6752,15 +6962,12 @@ function legRawToNorm(t, leg, cell, raw) {
     if (max === min) return null;
     return Math.max(0, Math.min(1, (raw - min) / (max - min)));
 }
-function legReadNorm(t, leg, cell) {
-    return legRawToNorm(t, leg, cell, legReadRaw(t, leg, cell));
-}
 /* A MULTI knob's ANCHOR: the first leg it can actually address. `v` follows
  * this leg, and a turn then imposes `v` on all of them. */
 /* ⚠ Never a SnapMorph leg: it has no value to read back, so it cannot tell the
  * poll whether anything moved — anchoring on it would re-seed `v` to 0 on
  * every poll and drag the whole knob to the first snapshot. */
-function macroAnchorIdx(mp) { return macroLegs(mp).findIndex(l => l.kind !== MORPH_KIND && macroLive(l)); }
+function macroAnchorIdx(mp) { return macroLegs(mp).findIndex(l => l.kind !== MORPH_KIND && macroLive(l) && !legSilent(l)); }
 /* Invert a leg's own fraction back through its range to the KNOB's position —
  * the seed of `v` from leg 0. A whole-range leg is the identity; an inverted
  * leg (lo > hi) inverts here too, which is what keeps "adding a range does not
@@ -6805,7 +7012,7 @@ function macroMultiName(mp) {
 function legShortName(leg) {
     if (leg.kind === MORPH_KIND) return 'Morph';
     if (leg.kind === 'level') { const s = LEVEL_KNOB_SPECS[macroLevelIdx(leg)]; return s ? s.label : 'Lvl'; }
-    if (leg.kind === 'bank') { const m = bankMacroMeta(leg); return m ? m.abbrev : 'Bank'; }
+    if (leg.kind === 'bank') { const m = bankMacroMeta(leg, legT(leg)); return m ? m.abbrev : 'Bank'; }
     if (leg.kind === AU_KIND) { const st = SEQ_AUTO_TARGETS[leg.key]; return st ? st.label : 'Smp'; }
     if (leg.kind === 'midi') return midiTargetName(leg.target).split(' ')[0];
     const km = S.knobMeta[kmKey(leg)];
@@ -6813,14 +7020,9 @@ function legShortName(leg) {
     return c ? shortLabel(String(c.name || c.label || leg.key)) : leg.key;
 }
 function macroLevelIdx(m) { return LEVEL_KNOB_SPECS.findIndex(x => x.key === m.key); }
-/* A level target that exists on this route (Module Level is chain-only). */
-function macroLevelSpec(m) {
-    const li = macroLevelIdx(m);
-    return li >= 0 ? levelKnobSpec(li) : null;
-}
 /* `<comp>:<key>` — the automation owner's fullKey, and the editor's. */
 function macroFullKey(m) {
-    if (m.kind === 'level') return levelComp() + ':' + m.key;
+    if (m.kind === 'level') { const c = legLevelCtx(m); return (c ? c.comp : levelComp()) + ':' + m.key; }
     return m.comp + ':' + m.key;
 }
 /* ── THE MIDI KIND (spec §2b, 2026-09-03): `{kind:'midi', target}` with target
@@ -6854,21 +7056,35 @@ const PB_SPRING_MS = 200;
  * cubic, sent at tick rate — and recorded if Record is on, as a wheel's
  * return would be. Shift + turn LATCHES (pbLatched): no spring until the next
  * plain touch-release. Runs from soundTick, resting included. */
+/* One per TRACK: a knob can bend several, and each must come back. The return
+ * is the same gesture as the bend (one recorded pass, one undo unit): it stays
+ * open until the spring lands, which ends it. */
 function pbSpringTick() {
-    const sp = GS.pbSpring;
-    if (!sp) return;
-    const k = Math.min(1, (GS.clockMs - sp.t0) / PB_SPRING_MS);
+    for (let t = 0; t < NUM_TRACKS; t++) {
+        const sp = GS.pbSpring[t];
+        if (!sp) continue;
+        pbSpringTo(t, sp, Math.min(1, (GS.clockMs - sp.t0) / PB_SPRING_MS));
+    }
+}
+function pbSpringTo(t, sp, k) {
     const e = 1 - Math.pow(1 - k, 3);
     const nv = Math.round(sp.from + (PB_CENTRE - sp.from) * e);
-    const cur = midiVal(sp.track, 'pb');
-    if (nv !== cur) midiSendValue(sp.track, 'pb', nv, cur, !sp.live);
-    if (k >= 1) GS.pbSpring = null;
-}
-function pbRelease(t) {
-    if (S.pbShiftTurned) { GS.pbLatched[t] = true; S.pbShiftTurned = false; return; }
-    GS.pbLatched[t] = false;
     const cur = midiVal(t, 'pb');
-    if (cur !== PB_CENTRE) GS.pbSpring = { track: t, from: cur, t0: GS.clockMs, live: !!S.gmac };   /* live: a global macro's spring records nothing */
+    if (nv !== cur) midiSendValue(t, 'pb', nv, cur, true);
+    if (k >= 1) { GS.pbSpring[t] = null; automationParamTouch(t, effectiveClip(t), 'midi', 'pb', false); }
+}
+/* Leaving sound mode: nothing ticks the spring any more, so it lands now. */
+function pbSpringFinish() {
+    for (let t = 0; t < NUM_TRACKS; t++) if (GS.pbSpring[t]) pbSpringTo(t, GS.pbSpring[t], 1);
+}
+/* The hand let go of track t's bend. True when a spring took it over (it ends
+ * the gesture); `latch` keeps the bend where it is. */
+function pbRelease(t, latch) {
+    GS.pbLatched[t] = !!latch;
+    const cur = midiVal(t, 'pb');
+    if (latch || cur === PB_CENTRE) return false;
+    GS.pbSpring[t] = { from: cur, t0: GS.clockMs };
+    return true;
 }
 
 /* A macro's AUTOMATION target string — the store's own key. A chain or level
@@ -6878,34 +7094,36 @@ function pbRelease(t) {
  * own position (`mac:<track>:<knob>`) — it is the one kind whose identity is
  * not in the leg itself. Callers that know the knob pass it; null → no lane. */
 function macroAutoTarget(m, track, knob) {
-    const t = (track == null) ? S.track : track;
+    const t = S.gmac ? legT(m) : (track == null) ? S.track : track;
+    if (S.gmac && t < 0) return null;                  /* a bus: no track's clip holds it */
     if (m.kind === MORPH_KIND) return (knob == null) ? null : 'mac:' + t + ':' + knob;
     if (m.kind === 'bank') { const key = seqAutoKeyFor(m.bank, m.k, m.alt); return key ? 'seq:' + t + ':' + key : null; }
     if (m.kind === AU_KIND) return 'seq:' + t + ':' + m.key;
     if (m.kind === 'midi') return m.target;
-    return S.slot + ':' + macroFullKey(m);
+    return legSlot(m) + ':' + macroFullKey(m);
 }
 /* ...and the (slot, fullKey) pair the owner's gesture API takes for it. */
 function macroAutoRef(m, track, knob) {
-    const t = (track == null) ? S.track : track;
+    const t = S.gmac ? legT(m) : (track == null) ? S.track : track;
+    if (S.gmac && t < 0) return null;
     if (m.kind === MORPH_KIND) return (knob == null) ? null : { slot: 'mac', fullKey: t + ':' + knob };
     if (m.kind === 'bank') { const key = seqAutoKeyFor(m.bank, m.k, m.alt); return key ? { slot: 'seq', fullKey: t + ':' + key } : null; }
     if (m.kind === AU_KIND) return { slot: 'seq', fullKey: t + ':' + m.key };
     if (m.kind === 'midi') return { slot: 'midi', fullKey: m.target };
-    return { slot: S.slot, fullKey: macroFullKey(m) };
+    return { slot: legSlot(m), fullKey: macroFullKey(m) };
 }
 /* A knob the page can address: assigned, and present on this route / pad mode. */
 function macroLive(m) {
     if (!m) return false;
     /* A chain track, or a Move track on ITS OWN bus screen (S.bus is set there
      * with S.track ≥ 0; a session bus has no track). */
-    /* The global page drives no SnapMorph, Levels or Sample leg (live only;
-     * a global morph is device snapshots, not built yet). */
-    if (S.gmac && (m.kind === MORPH_KIND || m.kind === 'level' || m.kind === AU_KIND)) return false;
+    /* No SnapMorph on the global page: a global morph is device snapshots,
+     * not built yet. */
+    if (S.gmac && m.kind === MORPH_KIND) return false;
     if (m.kind === MORPH_KIND) return morphLegValid(m) && S.track >= 0 && ((GS.trackRoute[S.track] | 0) === 0 || (GS.trackRoute[S.track] | 0) === 1);
-    if (m.kind === 'level') return !!macroLevelSpec(m);
+    if (m.kind === 'level') return !!legLevelCtx(m);
     if (m.kind === 'bank') return !!bankMacroMeta(m, legT(m));
-    if (m.kind === AU_KIND) return !!auMacroMeta(m);
+    if (m.kind === AU_KIND) return !!auMacroMeta(m, legT(m));
     if (m.kind === 'midi') return midiTargetOnRoute(m.target, legT(m));
     return true;
 }
@@ -7149,7 +7367,7 @@ function macroDropChainLeg(mp) {
 function macroSetChainLeg(mp, leg) {
     if (!mp || !macroLegs(mp).length) return makeMapping(leg);
     const legs = mp.legs.slice(), ci = macroChainLegIdx(mp);
-    if (ci >= 0) legs[ci] = Object.assign({}, leg, { lo: legs[ci].lo, hi: legs[ci].hi });
+    if (ci >= 0) legs[ci] = Object.assign({}, leg, legShapeOf(legs[ci]));
     else legs.unshift(Object.assign({ lo: 0, hi: 1 }, leg));
     return { v: mp.v, legs };
 }
@@ -7177,6 +7395,7 @@ function macroMigrateTick() {
     }
     if (S.macMigrateK < 8) return true;
     GS.trackMacros[t] = S.macMigrateTmp;
+    macroUndoRetire(t);
     S.macMigrateFor = -1; S.macMigrateTmp = null; S.macMergeWanted = false;
     S.macSeededFor = '';                                /* cells and values re-seed */
     writeSidecar();
@@ -7312,8 +7531,11 @@ function macroTurn(idx, delta) {
     const m = macroTarget(idx);
     if (!m) return;
     S.macTurnMs[idx] = nowMs();
-    if (m.kind === 'midi' && m.target === 'pb' && S.shiftHeld) S.pbShiftTurned = true;
-    if (m.kind === 'level') {
+    const mp = macroMapping(idx);
+    if (S.shiftHeld && macroLegs(mp).some(l => l.kind === 'midi' && l.target === 'pb')) S.pbShiftTurned = true;
+    /* (Alone on the knob: with a second target, or Full travel, the knob's own
+     * position drives them all and the tick drains it.) */
+    if (m.kind === 'level' && !S.gmac && !macroVDriven(mp)) {
         const li = macroLevelIdx(m);
         const spec = li >= 0 ? levelKnobSpec(li) : null;
         /* A LEVEL macro is the level's own knob — its feel, its step. A range
@@ -7338,7 +7560,7 @@ function macroTurn(idx, delta) {
  * tracked by macroRangeSync below instead. */
 function macroShapeOf(mp) {
     return macroLegs(mp).map(l =>
-        l.kind + '|' + (l.comp || '') + '|' + (l.kind === MORPH_KIND ? (l.snaps || []).join('+')
+        (S.gmac ? legT(l) : '') + '|' + l.kind + '|' + (l.comp || '') + '|' + (l.kind === MORPH_KIND ? (l.snaps || []).join('+')
                                                : (l.key || l.target || (l.bank + ':' + l.k)))).join(',');
 }
 /* The ranges alone. */
@@ -7380,18 +7602,50 @@ function macroShapeSync(i, mp) {
 }
 
 const MACRO_READS_PER_TICK = 2;
+
 const MACRO_HAND_MS = 300;             /* a turned knob owns its value this long */
 const MACRO_POLL_EVERY_STOPPED = 8;
+/* The [track, bank] pairs the page's bank legs show, each once. */
+function macroBankReads(store) {
+    const out = [];
+    for (const mp of store) for (const leg of macroLegs(mp)) {
+        const t = legT(leg);
+        if (leg.kind !== 'bank' || !bankMacroMeta(leg, t) || out.some(r => r[0] === t && r[1] === leg.bank)) continue;
+        out.push([t, leg.bank]);
+    }
+    return out;
+}
+/* Tick only: one read of a leg that is not a chain param, if its value is not
+ * in yet - a global leg's level, or All Slices (which nothing else reads while
+ * its track's own editor is closed). Returns the reads spent. */
+function macroLegSeed(leg) {
+    if (leg.kind === AU_KIND) {
+        const t = legT(leg), st = SEQ_AUTO_TARGETS[leg.key];
+        if (!st || st.bank !== AU_SLICES_BANK || !auMacroMeta(leg, t) || auMacroValue(t, leg.key, false) != null || !legReadDue(leg)) return 0;
+        if (legHeard(leg, auMacroValue(t, leg.key, true)) != null) S.dirty = true;
+        return 1;
+    }
+    const c = S.gmac && leg.kind === 'level' ? legLevelCtx(leg) : null;
+    if (!c || legLevelVal(c) != null || !legReadDue(leg)) return 0;
+    const v = legHeard(leg, legLevelRead(c));
+    if (v != null) { S.gLevels.set(levelAddr(c), v); S.dirty = true; }
+    return 1;
+}
 /* Tick only: the migration, the seed (metadata then value, in knob order, two
  * round trips a tick), the turn law's drain, and the re-read. */
 function macroTick() {
     if (!macrosActive()) return;
     if (macroMigrateTick()) return;                   /* first visit, or a patch just loaded */
     const store = macroStore();
-    const seedKey = S.gmac ? 'gmac' : S.slot + '/' + (S.bus ? S.bus.id : 'slot') + '/' + S.track;
+    /* `macrosRev`: a project load replaces the stores, and its modules, under a
+     * page that may be resting open. */
+    const seedKey = (S.gmac ? 'gmac' : S.slot + '/' + (S.bus ? S.bus.id : 'slot') + '/' + S.track) + '/' + GS.macrosRev;
     if (S.macSeededFor !== seedKey) {
+        if (S.macSeededFor) S.knobMeta = {};
         S.macSeededFor = seedKey;
-        S.macBanksRead = false;
+        S.macSilent = {};
+        S.gLevels.clear();
+        S.macBankTodo = macroBankReads(store);
         for (let i = 0; i < 8; i++) { S.macVals[i] = null; S.macCells[i] = null; S.macLegCells[i] = null; S.macLegVals[i] = null; S.knobAccum[i] = 0; S.macLastDir[i] = 0; S.macRange[i] = null; S.macApplyRange[i] = null; }
     }
     let reads = 0;
@@ -7403,19 +7657,13 @@ function macroTick() {
     }
     /* Bank targets: the bank's values re-read once per seed (readBankParams
      * is a round trip per bank), then live off davebox's own mirrors. */
-    if (!S.macBanksRead) {
-        S.macBanksRead = true;
-        const done = {};
-        for (const mp of store) {
-            const m = macroLeg0(mp);
-            if (!m || m.kind !== 'bank' || done[legT(m) + ':' + m.bank] || !bankMacroMeta(m, legT(m))) continue;
-            done[legT(m) + ':' + m.bank] = true;
-            readBankParams(legT(m), m.bank);
-        }
+    while (S.macBankTodo.length && reads < MACRO_READS_PER_TICK) {
+        const [bt, bank] = S.macBankTodo.shift();
+        readBankParams(bt, bank);
+        reads++; S.dirty = true;
     }
     /* MAPPED knobs seed first: each chain leg needs its component's metadata
-     * and its cell, and `v` needs ONE read of leg 0 (legReadNorm) the first
-     * time — after that `v` is the authority and nothing here reads again. */
+     * and its cell, and `v` comes from the first one that answers — after that `v` is the authority and nothing here reads again. */
     for (let i = 0; i < 8 && reads < MACRO_READS_PER_TICK; i++) {
         const mp = store[i];
         if (!macroVDriven(mp)) continue;
@@ -7437,7 +7685,7 @@ function macroTick() {
                 if (r.ready && S.macLegVals[i][j] == null && mp.v != null) S.macLegVals[i][j] = mp.v;
                 continue;
             }
-            if (leg.kind !== 'chain') continue;
+            if (leg.kind !== 'chain') { reads += macroLegSeed(leg); continue; }
             if (!S.knobMeta[kmKey(leg)]) {
                 S.knobMeta[kmKey(leg)] = macroMetaRead(leg);
                 reads++; S.dirty = true;
@@ -7449,24 +7697,28 @@ function macroTick() {
              * 0, i.e. the parameter's MINIMUM, silently. A lane would then rest
              * at 0.5 for a 0.5..20 reverb instead of where it actually was. */
             const c = S.macLegCells[i][j];
-            if (c && !c.vanished && S.macLegVals[i][j] == null && reads < MACRO_READS_PER_TICK) {
-                S.macLegVals[i][j] = parseValue(c, engineGet(legSlot(leg), leg.comp, leg.key));
+            if (c && !c.vanished && S.macLegVals[i][j] == null && reads < MACRO_READS_PER_TICK && legReadDue(leg)) {
+                S.macLegVals[i][j] = legHeard(leg, parseValue(c, engineGet(legSlot(leg), leg.comp, leg.key)));
                 reads++; S.dirty = true;
             }
         }
         /* `v` is seeded from the first ADDRESSABLE leg — leg 0 may be a
          * vanished module or an off-route target, and forcing v to 0 there
          * would move every other leg to the bottom on the next turn. With
-         * none addressable, v stays null and the detents wait. */
-        if (mp.v == null && reads < MACRO_READS_PER_TICK) {
+         * none addressable, v stays null and the detents wait. A leg whose
+         * value is still on its way is waited for; a silent one is passed
+         * over. The values are the ones just read: nothing is read twice. */
+        if (mp.v == null) {
             /* A SnapMorph leg seeds LAST (it reads as 0 — the first snapshot):
              * a real target's position is the truth when there is one. */
             const order = legs.map((l, j) => j).sort((a, b) => (legs[a].kind === MORPH_KIND) - (legs[b].kind === MORPH_KIND));
             for (const j of order) {
                 if (!macroLive(legs[j])) continue;
-                const n = legReadNorm(legT(legs[j]), legs[j], S.macLegCells[i][j]);
+                const c = S.macLegCells[i][j];
+                if (legUnread(legs[j], c, S.macLegVals[i][j])) break;
+                const raw = legs[j].kind === 'chain' ? S.macLegVals[i][j] : legReadRaw(legT(legs[j]), legs[j], c);
+                const n = legRawToNorm(legT(legs[j]), legs[j], c, raw);
                 if (n == null) continue;
-                if (legs[j].kind === 'chain') reads++;
                 mp.v = legNormToV(legs[j], n);
                 S.dirty = true;
                 break;
@@ -7475,15 +7727,16 @@ function macroTick() {
     }
     for (let i = 0; i < 8 && reads < MACRO_READS_PER_TICK; i++) {
         const m = macroLeg0(store[i]);
-        if (!m || m.kind !== 'chain' || macroVDriven(store[i])) continue;
+        if (!m || macroVDriven(store[i])) continue;
+        if (m.kind !== 'chain') { reads += macroLegSeed(m); continue; }
         if (!S.knobMeta[kmKey(m)]) {
             S.knobMeta[kmKey(m)] = macroMetaRead(m);
             reads++; S.dirty = true;
         }
         if (!S.macCells[i]) S.macCells[i] = macroCellFor(m);
         const cell = S.macCells[i];
-        if (cell && !cell.vanished && S.macVals[i] == null && reads < MACRO_READS_PER_TICK) {
-            S.macVals[i] = parseValue(cell, engineGet(legSlot(m), m.comp, m.key));
+        if (cell && !cell.vanished && S.macVals[i] == null && reads < MACRO_READS_PER_TICK && legReadDue(m)) {
+            S.macVals[i] = legHeard(m, parseValue(cell, engineGet(legSlot(m), m.comp, m.key)));
             reads++; S.dirty = true;
         }
     }
@@ -7516,23 +7769,16 @@ function macroTick() {
         if (macroVDriven(mp)) {
             if (mp.v == null || macroLegsUnseeded(i, mp)) continue;     /* wait for the seed */
             const legs = mp.legs, cells = S.macLegCells[i] || [];
-            for (const j of S.macApplyRange[i]) {
-                const leg = legs[j];
-                if (!leg) continue;
-                const got = legWriteNorm(legT(leg), leg, leg.lo + mp.v * (leg.hi - leg.lo), cells[j],
-                                         S.macLegVals[i] ? S.macLegVals[i][j] : null, i);
-                if (got != null && S.macLegVals[i]) S.macLegVals[i][j] = got;
-            }
+            const due = S.macApplyRange[i];
+            macroGrouped(i, mp, () => { for (const j of due) if (legs[j]) macroLegApply(i, j, legs[j], mp.v, cells[j]); });
             const aj = macroAnchorIdx(mp);
             if (aj >= 0 && S.macLegVals[i]) S.macAnchorVal[i] = S.macLegVals[i][aj];
         } else {
             const leg = macroLeg0(mp);
             if (!leg || !macroLive(leg)) { S.macApplyRange[i] = null; continue; }
             const cell = leg.kind === 'chain' ? S.macCells[i] : null;
-            if (leg.kind === 'chain') {
-                if (!cell || cell.vanished || MACRO_UNTURNABLE[cell.kind]) { S.macApplyRange[i] = null; continue; }
-                if (S.macVals[i] == null) continue;                     /* wait for the seed */
-            }
+            if (leg.kind === 'chain' && (!cell || cell.vanished || MACRO_UNTURNABLE[cell.kind])) { S.macApplyRange[i] = null; continue; }
+            if (legUnread(leg, cell, S.macVals[i])) continue;           /* wait for the seed */
             const raw = leg.kind === 'chain' ? S.macVals[i] : legReadRaw(legT(leg), leg, cell);
             const n = legRawToNorm(legT(leg), leg, cell, raw);
             if (n != null) {
@@ -7567,17 +7813,13 @@ function macroTick() {
              * are known — the detents ACCUMULATE meanwhile, exactly as the
              * plain path's do while its reads are in flight. Turning early
              * would record a rest point of `''` (see the seed above). */
+            if (mp.v == null && macroLegs(mp).every(l => !macroLive(l) || legSilent(l))) continue;   /* nothing here answers */
             if (mp.v == null || macroLegsUnseeded(i, mp)) { S.knobAccum[i] += steps * tr.sens; continue; }
             const nv = Math.max(0, Math.min(1, mp.v + steps / tr.positions));
             if (nv === mp.v) continue;
             mp.v = nv;
             const legs = mp.legs, cells = S.macLegCells[i] || [];
-            for (let j = 0; j < legs.length; j++) {
-                const leg = legs[j];
-                const got = legWriteNorm(legT(leg), leg, leg.lo + nv * (leg.hi - leg.lo), cells[j],
-                                         S.macLegVals[i] ? S.macLegVals[i][j] : null, i);
-                if (got != null && S.macLegVals[i]) S.macLegVals[i][j] = got;
-            }
+            macroGrouped(i, mp, () => { for (let j = 0; j < legs.length; j++) macroLegApply(i, j, legs[j], nv, cells[j]); });
             /* Remember the anchor's new value so the poll can tell our own
              * write from someone else's. */
             const aj = macroAnchorIdx(mp);
@@ -7597,18 +7839,17 @@ function macroTick() {
             while (S.knobAccum[i] >= sens) { steps++; S.knobAccum[i] -= sens; }
             while (S.knobAccum[i] <= -sens) { steps--; S.knobAccum[i] += sens; }
             if (!steps) continue;
-            if (m.target === 'pb') GS.pbSpring = null;        /* the hand owns it again */
+            if (m.target === 'pb') GS.pbSpring[mt] = null;    /* the hand owns it again */
             const cur = midiVal(mt, m.target);
             const mx = midiTargetMax(m.target);
             let nv = Math.max(0, Math.min(mx, cur + legSteps(m, steps) * step));
             nv = Math.round(legClamp(nv, m, 0, mx));
-            if (nv !== cur) { midiSendValue(mt, m.target, nv, cur, !S.gmac); S.dirty = true; }
+            if (nv !== cur) { midiSendValue(mt, m.target, nv, cur, true); S.dirty = true; }
             continue;
         }
         if (m && m.kind === AU_KIND) {
-            if (S.gmac) { S.knobAccum[i] = 0; continue; }   /* not a global target */
-            const meta = auMacroMeta(m);
-            const cur = meta ? auMacroValue(S.track, m.key, false) : null;
+            const meta = auMacroMeta(m, mt);
+            const cur = meta ? auMacroValue(mt, m.key, false) : null;
             if (cur == null) { S.knobAccum[i] = 0; continue; }
             const tr = legIntTravel(m, meta);
             let steps = 0;
@@ -7617,7 +7858,7 @@ function macroTick() {
             if (!steps) continue;
             let nv = Math.max(meta.min, Math.min(meta.max, cur + legSteps(m, steps) * tr.step));
             nv = Math.round(legClamp(nv, m, meta.min, meta.max));
-            if (auMacroWrite(S.track, m.key, nv)) S.dirty = true;   /* records as the editor's knob does */
+            if (auMacroWrite(mt, m.key, nv)) S.dirty = true;   /* records as the editor's knob does */
             continue;
         }
         if (m && m.kind === 'bank') {
@@ -7636,12 +7877,24 @@ function macroTick() {
                 /* A bank param is an automation target too (seq:<t>:<key>):
                  * the owner decides lock / take / plain, as for a chain knob. */
                 const ref = macroAutoRef(m);
-                if (ref) macAutoEdit(S.track, effectiveClip(S.track), ref.slot, ref.fullKey, String(nv), String(cur));
+                if (ref) macAutoEdit(mt, ref.slot, ref.fullKey, String(nv), String(cur));
                 S.dirty = true;
             }
             continue;
         }
-        if (!m || m.kind !== 'chain' || !cell || cell.vanished || S.macVals[i] == null) continue;
+        if (m && m.kind === 'level') {
+            /* A GLOBAL level (a track's own turns at once: macroTurn): the
+             * level's step and feel, on the mixer its leg names. */
+            const c = legLevelCtx(m), cur = c ? legLevelVal(c) : null;
+            if (cur == null) { if (!c || legSilent(m)) S.knobAccum[i] = 0; continue; }
+            const nv = levelStep(c.spec, cur, legSteps(m, S.knobAccum[i]),
+                                 legRanged(m) ? legBounds(m, levelMin(c.spec), c.spec.max) : null);
+            S.knobAccum[i] = 0;
+            if (nv !== cur) { legLevelWrite(mt, c, nv, cur); S.dirty = true; }
+            continue;
+        }
+        if (!m || m.kind !== 'chain' || !cell || cell.vanished) continue;
+        if (S.macVals[i] == null) { if (legSilent(m)) S.knobAccum[i] = 0; continue; }
         if (MACRO_UNTURNABLE[cell.kind]) { S.knobAccum[i] = 0; continue; }
         /* Shift = FINE (the page law): the gate lifts and the step shrinks. */
         const fine = !!S.shiftHeld;   /* sound mode's own mirror of Shift */
@@ -7666,16 +7919,31 @@ function macroTick() {
         /* The ONE owner of what a knob edit means — record, lock, override —
          * is ui_automation; a macro is its target, so it goes there exactly as
          * an editor knob does (held step = a lock, Record = a take). */
-        macAutoEdit(S.track, effectiveClip(S.track), legSlot(m), macroFullKey(m), wire, prevWire);
+        macAutoEdit(mt, legSlot(m), macroFullKey(m), wire, prevWire);
         S.dirty = true;
     }
     S.macReadsThisTick = reads;
+}
+/* Leg j of knob i to the knob's position `v`, through the leg's own range. */
+function macroLegApply(i, j, leg, v, cell) {
+    const vals = S.macLegVals[i];
+    const got = legWriteNorm(legT(leg), leg, leg.lo + v * (leg.hi - leg.lo), cell, vals ? vals[j] : null, i);
+    if (got != null && vals) vals[j] = got;
 }
 /* One round-robin re-read while the page is up: every tick when the transport
  * runs (automation moves values), every 8th at rest. AFTER the write drain, so
  * a read never overtakes the turn it is reading back; the touched knob and any
  * knob with detents in flight keep their own value — a read-back mid-sweep
  * would stutter the knob backwards under the hand. */
+/* Re-read one GLOBAL leg's level; true when it moved. */
+function macroLevelPoll(leg) {
+    const c = S.gmac && leg.kind === 'level' ? legLevelCtx(leg) : null;
+    if (!c || legLevelVal(c) == null) return false;
+    const v = legLevelRead(c);
+    if (v == null || v === legLevelVal(c)) return false;
+    S.gLevels.set(levelAddr(c), v);
+    return true;
+}
 function macroPollTick() {
     if (!macrosActive() || S.view !== VIEW_MACROS) return;
     const store = macroStore();
@@ -7700,9 +7968,12 @@ function macroPollTick() {
             const j = macroAnchorIdx(mp);
             if (j < 0 || !S.macLegCells[i]) continue;
             const leg = mp.legs[j], c = S.macLegCells[i][j];
+            if (macroLevelPoll(leg)) S.dirty = true;
             const raw = legReadRaw(legT(leg), leg, c);
-            if (raw == null) continue;
+            /* Empty is UNKNOWN, not a value, and it was this tick's read. */
+            if (raw == null && leg.kind !== 'chain') continue;
             S.macPoll = i + 1;
+            if (raw == null) break;
             if (raw === S.macAnchorVal[i]) break;              /* our own write, or nothing moved */
             S.macAnchorVal[i] = raw;
             if (S.macLegVals[i]) S.macLegVals[i][j] = raw;
@@ -7716,7 +7987,7 @@ function macroPollTick() {
          * — the levels were seeded once and never re-read). */
         if (m && m.kind === 'level') {
             if (i === S.touchedIdx || (GS.clockMs - (S.macTurnMs[i] || 0)) < MACRO_HAND_MS) continue;
-            if (levelPollOne(macroLevelIdx(m))) S.dirty = true;
+            if (S.gmac ? macroLevelPoll(m) : levelPollOne(macroLevelIdx(m))) S.dirty = true;
             S.macPoll = i + 1;
             break;
         }
@@ -7728,20 +7999,22 @@ function macroPollTick() {
          * 2026-09-03: "only the 1st macro widget is visualizing"). */
         if (i === S.touchedIdx || (GS.clockMs - (S.macTurnMs[i] || 0)) < MACRO_HAND_MS) continue;
         const v = parseValue(cell, engineGet(legSlot(m), m.comp, m.key));
-        if (v !== S.macVals[i]) { S.macVals[i] = v; S.dirty = true; }
+        if (v != null && v !== S.macVals[i]) { S.macVals[i] = v; S.dirty = true; }   /* empty: keep what is known */
         S.macPoll = i + 1;
         break;
     }
 }
 
-/* The knob's automation target on the current non-editor page — a level on
- * SOUND + CONFIG, a macro on MACROS — for the ring paint under Mute/Delete. */
-function pageKnobTarget(k) {
-    if (S.gmac) return null;                         /* live only: no lane to paint */
-    if (macrosActive()) { const m = macroTarget(k); return macroLive(m) ? macroAutoTarget(m, null, k) : null; }
-    if (midiMixActive()) return (MIDI_MIX_SPECS[k] && MIDI_MIX_SPECS[k].target) || null;
-    const li = levelIdxForKnob(k);
-    return (li >= 0 && levelPageSpec(li)) ? S.slot + ':' + levelFullKey(li) : null;
+/* Knob k's automation on the current non-editor page - a level on SOUND +
+ * CONFIG, a macro (any of its legs) on MACROS - for the ring paint under
+ * Mute / Delete: 'auto', 'auto-off' or ''. */
+function pageKnobAuto(k) {
+    if (macrosActive()) return macroAutoMark(k, macroMapping(k));
+    const li = midiMixActive() ? -1 : levelIdxForKnob(k);
+    const tg = midiMixActive() ? ((MIDI_MIX_SPECS[k] && MIDI_MIX_SPECS[k].target) || null)
+             : (li >= 0 && levelPageSpec(li)) ? S.slot + ':' + levelFullKey(li) : null;
+    const st = tg ? automationStateFor(S.track, effectiveClip(S.track), tg) : null;
+    return st ? (st.active ? 'auto' : 'auto-off') : '';
 }
 
 const upper = (x) => String(x == null ? '' : x).toUpperCase();
@@ -7750,8 +8023,8 @@ const upper = (x) => String(x == null ? '' : x).toUpperCase();
  * unassigned or vanished macro reads UNASSIGNED in the touched header and `--`
  * in the cell — a labelled cell, never a blank knob (spec §2). */
 function macroCells(track, live) {
-    /* t is -1 on the GLOBAL page: no clip, no automation (live only). */
-    const t = track, c = t >= 0 ? effectiveClip(t) : -1;
+    /* t is -1 on the GLOBAL page: each leg answers for its own track. */
+    const t = track;
     const store = macroStore(t);
     const cells = [];
     cells.focusIdx = -1;
@@ -7773,19 +8046,15 @@ function macroCells(track, live) {
             const v = live ? mp.v : null;
             const cellM = { kind: 'arc', label: upper(macroMultiLabel(t, i)), name: upper(macroMultiName(mp)),
                             text: v == null ? '--' : Math.round(v * 100) + '%', norm: v == null ? 0 : v };
-            if (live && !S.gmac) {
-                for (const leg of mp.legs) {
-                    if (!macroLive(leg)) continue;
-                    const tg = macroAutoTarget(leg, t, i);
-                    if (focus && tg === focus.target) {
-                        /* A leg is the lane: marked and highlighted — a mapped
-                         * knob has no one value to show for it. */
-                        cellM.lock = true;
-                        if (focus.step >= 0) cells.focusIdx = i;
-                    }
-                    const st = tg ? automationStateFor(t, c, tg) : null;
-                    if (st) { cellM.auto = st.active ? 'auto' : 'auto-off'; if (st.active && !focus) break; }
+            if (live) {
+                /* A leg is the lane: marked and highlighted — a mapped knob
+                 * has no one value to show for it. */
+                if (focus && mp.legs.some(l => macroLive(l) && macroAutoTarget(l, t, i) === focus.target)) {
+                    cellM.lock = true;
+                    if (focus.step >= 0) cells.focusIdx = i;
                 }
+                const mark = macroAutoMark(i, mp);
+                if (mark) cellM.auto = mark;
             }
             /* The global page's header names where the FIRST leg lives. */
             if (S.gmac) cellM.name = gmacScope(m) + ' ' + cellM.name;
@@ -7793,7 +8062,7 @@ function macroCells(track, live) {
             continue;
         }
         let cell;
-        if (S.gmac && !macroLive(m)) { cells.push(unassigned()); continue; }   /* a kind the global page does not drive */
+        if (S.gmac && !macroLive(m)) { cells.push(unassigned()); continue; }
         if (m.kind === MORPH_KIND) {
             /* A SNAPMORPH knob: like a mapped knob, an arc of its own position
              * — its "value" is where it sits between the snapshots. */
@@ -7806,11 +8075,12 @@ function macroCells(track, live) {
                      text: v == null ? '--' : Math.round(v * 100) + '%', norm: v == null ? 0 : v };
         } else if (m.kind === 'level') {
             const li = macroLevelIdx(m);
-            const spec = li >= 0 ? (live ? levelKnobSpec(li) : LEVEL_KNOB_SPECS[li]) : null;
+            const lc = live ? legLevelCtx(m) : null;
+            const spec = live ? (lc && lc.spec) : (li >= 0 ? LEVEL_KNOB_SPECS[li] : null);
             if (!spec) { cells.push(unassigned()); continue; }
             const hv = (live && t === GS.activeTrack) ? autoHeldValue(macroAutoTarget(m, t, i)) : null;
             const hf = hv ? parseFloat(hv.wire) : NaN;
-            const v = live ? (isFinite(hf) ? hf : S.levelVals[li]) : null;
+            const v = live ? (isFinite(hf) ? hf : S.gmac ? legLevelVal(lc) : S.levelVals[li]) : null;
             if (spec.strip) {
                 cell = stripCell(spec, v == null ? spec.def : v, NaN);
                 if (v == null) cell.text = '--';
@@ -7826,10 +8096,10 @@ function macroCells(track, live) {
             const hv = tg ? autoHeldValue(tg) : null;
             cell = bankMacroCell(m, meta, hv ? (Number(hv.wire) | 0) : bankMacroValue(m, lt));
         } else if (m.kind === AU_KIND) {
-            const meta = S.gmac ? null : auMacroMeta(m, t);
+            const meta = auMacroMeta(m, lt);
             if (!meta) { cells.push(unassigned()); continue; }
             const hv = (live && t === GS.activeTrack) ? autoHeldValue(macroAutoTarget(m, t, i)) : null;
-            const v = hv ? (Number(hv.wire) | 0) : auMacroValue(t, m.key, false);
+            const v = hv ? (Number(hv.wire) | 0) : auMacroValue(lt, m.key, false);
             /* no sample yet (or ALL SLICES on a Loop clip): nothing to drive */
             cell = v == null ? Object.assign(bankMacroCell(m, meta, meta.min), { text: '--' }) : bankMacroCell(m, meta, v);
         } else if (m.kind === 'midi') {
@@ -7905,11 +8175,10 @@ function macroCells(track, live) {
          * abbreviated so the tail truncation only ever eats the param name:
          * `T3 CUTOFF`, `T3 FX1 MIX`, `MST FX1 MIX`, `SNA RETURN`. */
         if (S.gmac && cell) cell.name = gmacScope(m) + ' ' + (cell.name || '');
-        if (live && !S.gmac && macroLive(m)) {
-            const tg = macroAutoTarget(m, t, i);
-            const st = tg ? automationStateFor(t, c, tg) : null;
-            if (st) cell.auto = st.active ? 'auto' : 'auto-off';
-            if (focus && tg === focus.target) { cell.lock = true; if (focus.step >= 0) cells.focusIdx = i; }
+        if (live && macroLive(m)) {
+            const mark = macroAutoMark(i, mp);
+            if (mark) cell.auto = mark;
+            if (focus && macroAutoTarget(m, t, i) === focus.target) { cell.lock = true; if (focus.step >= 0) cells.focusIdx = i; }
         }
         cells.push(cell);
     }
@@ -8772,7 +9041,7 @@ function runActionBody(a) {
     else if (a.t === 'lfoparam')  openLfoParams(a.comp);
     else if (a.t === 'slotsave') engineSaveState();
     else if (a.t === 'patchlist')   openChainPatches();
-    else if (a.t === 'patchload')   doChainPatchLoad(a.index);
+    else if (a.t === 'patchload')   doChainPatchLoad(a.index, a.confirmed);
     else if (a.t === 'patchsave')   startPatchSave();
     else if (a.t === 'patchsaveas') startPatchSaveAs(S.patchCur || 'Chain');
     else if (a.t === 'patchsavedo') doChainPatchSave(a.name, a.overwrite);
@@ -9296,6 +9565,7 @@ function insertFxFollow(c, from, to) {
                 return Object.assign({}, leg, { comp: leg.comp.slice(0, -1) + map[+m[1]] });
             });
             if (changed) {
+                macroUndoRetire(owner);
                 store[i] = Object.assign({}, mp, { legs });
                 if (owner === 'g') { if (S.gmac) { S.knobAsn[i] = asnFromMacro(macroLeg0(store[i])); S.macCells[i] = null; S.macLegCells[i] = null; } }
                 else if (!S.gmac && S.track === owner) S.knobAsn[i] = asnFromMacro(macroLeg0(store[i]));
@@ -9329,12 +9599,12 @@ function insertFxFollow(c, from, to) {
 
 /* Drop what the swap invalidates, then let the caller load. Same two halves,
  * same order and the same single sidecar write as performTypeChange. */
-function pruneForModuleChange(track, impact) {
+function pruneForModuleChange(track, impact, noMirror) {
     if (!impact) return;
     /* ⚠ The mirror matters as much as the store (dropMacroLegs re-mirrors a
      * track store on screen): a leg pruned only in JS would leave the ENGINE
      * still driving the old target. */
-    if (dropMacroLegs(impact.legs)) writeSidecar();
+    if (dropMacroLegs(impact.legs, noMirror)) writeSidecar();
     for (const [clip, target] of impact.lanes) automationClearKey(track, clip, target);
     S.dirty = true;
 }
@@ -9342,6 +9612,7 @@ function pruneForModuleChange(track, impact) {
 /* Yes: prune, then do the pick that was held. */
 export function performModuleChange(c) {
     if (!c) return;
+    if (c.patch !== undefined) { S.pendingAction = { t: 'patchload', index: c.patch, confirmed: true }; S.dirty = true; return; }
     /* Recomputed rather than trusted: the dialog may have been up while a tick
      * moved something. Same reason performTypeChange recomputes its own. */
     pruneForModuleChange(c.track, moduleChangeImpact(c.track, c.slot, c.comp));
@@ -10188,7 +10459,7 @@ export function macroClearConfirmAnswer(ok) {
         if (n) {
             markJsUndo('macros',
                 function () { globalMacroRestore(before); },
-                function () { globalMacroClearAll(); });
+                function () { globalMacroClearAll(); }, 'g');
         }
         showActionPopup('GLOBAL MACROS', n ? 'CLEARED' : 'NONE SET');
         return;
@@ -10204,7 +10475,7 @@ export function macroClearConfirmAnswer(ok) {
     if (n) {
         markJsUndo('macros',
             function () { macroRestoreForTrack(t, slot, before); },
-            function () { macroClearAllForTrack(t, slot); });
+            function () { macroClearAllForTrack(t, slot); }, t);
     }
     showActionPopup('MACROS', n ? 'CLEARED' : 'NONE SET');
 }
@@ -10273,6 +10544,78 @@ export function macroClearConfirmReset() {
     GS.confirmMacroClearSel = 1;   /* Cancel is the default — destructive */
     GS.confirmMacroClearTrack = -1;
     GS.confirmMacroClearSlot = -1;
+}
+
+/* A MACRO's touch is an automation gesture, exactly as an editor knob's:
+ * Delete + touch clears, Mute + touch switches off and on (and marks the Mute a
+ * modifier), and the touch itself opens and closes the gesture the drain and
+ * the override-resume ride on. A TRACK macro and a GLOBAL one alike: each leg
+ * on its own track's playing clip.
+ *
+ * ⭑ EVERY LEG, not just the target: a mapped knob's automation IS its legs'
+ * lanes (Josh's ruling A, 2026-09-05), and a gesture that reached only leg 0
+ * would look like the clear had half-failed. One undo unit and one popup,
+ * however many lanes and tracks it reached. */
+function macroTouch(k, on) {
+    const mp = macroMapping(k);
+    const lanes = macroLanes(k, mp);
+    const latch = S.pbShiftTurned;                     /* Shift + turn keeps the bend */
+    S.pbShiftTurned = false;
+    const had = on ? lanes.filter(l => automationStateFor(l.t, l.c, l.target)) : EMPTY_LEGS;
+    if (had.length && S.deleteHeld) {
+        automationCheckpointClips(had.map(l => [l.t, l.c]));
+        for (const l of had) automationClearKey(l.t, l.c, l.target, false);
+        showActionPopup('AUTOMATION', 'CLEARED');
+    } else if (on && S.muteHeld && !S.deleteHeld) {
+        GS.muteUsedAsModifier = true;
+        /* One reading for the whole knob: any active lane makes it "off", and
+         * only when none is does it turn them all back on. Toggling each would
+         * swap legs that disagree. */
+        const active = had.filter(l => automationStateFor(l.t, l.c, l.target).active);
+        const turn = active.length ? active : had;
+        if (turn.length) {
+            automationCheckpointClips(turn.map(l => [l.t, l.c]));
+            for (const l of turn) automationToggleActive(l.t, l.c, l.target, false);
+            showActionPopup('AUTOMATION', active.length ? 'OFF' : 'ON');
+        }
+    }
+    macroGrouped(k, mp, () => {
+        for (const l of lanes) {
+            const pb = l.leg.kind === 'midi' && l.leg.target === 'pb';
+            if (pb && on) GS.pbSpring[l.t] = null;      /* the hand takes over */
+            if (pb && !on && pbRelease(l.t, latch)) continue;   /* the spring ends the gesture */
+            automationParamTouch(l.t, l.c, l.slot, l.fullKey, on);
+        }
+    });
+    if (on) return;
+    if (S.gLevelDirty) { S.gLevelDirty = false; host_autosave_kick(); }   /* as the Session mixer saves its strips */
+    if (macroLegs(mp).some(l => l.kind === 'level')) flushLevelSave();
+    if (S.midiValsDirty || S.macDirty) { S.midiValsDirty = false; S.macDirty = false; writeSidecar(); }
+}
+
+/* Shift, Mute and Delete, tracked HERE and not read off davebox's state: the
+ * `S` in this file is sound mode's own object, so `S.muteHeld` was silently
+ * undefined and the bypass gesture never fired. Never consumed: davebox keeps
+ * its own copy for everything outside sound mode. Mute and Delete paint the
+ * rings (what Mute / Delete + touch would act on), so the last one's release
+ * hands them back.
+ *
+ * ⭑ ui.js calls this for a page AT REST too (soundResting): there only the
+ * knobs and their touches are sound mode's, and without the modifiers a
+ * Mute + touch or Delete + touch on a resting MACROS page did nothing. */
+export function soundTrackModifier(d1, d2) {
+    const held = d2 >= 64;
+    if (d1 === 49) {
+        if (held !== S.shiftHeld) { S.shiftHeld = held; S.dirty = true; }
+        return true;
+    }
+    if (d1 === 88) {
+        S.muteHeld = held;
+        if (!S.muteHeld && !S.deleteHeld && S.autoLedPaint) { S.autoLedPaint = false; paramPagesRepaintKnobs(); }
+        return true;
+    }
+    if (d1 === 119) { ppTrackDeleteLatch(held); return true; }
+    return false;
 }
 
 export function soundOnCC(d1, d2, decodeDelta) {
@@ -10492,28 +10835,7 @@ export function soundOnCC(d1, d2, decodeDelta) {
         }
     }
 
-    if (d1 === 49) {                                   /* shift */
-        const held = d2 >= 64;
-        if (held !== S.shiftHeld) { S.shiftHeld = held; S.dirty = true; }
-        return false;                                  /* davebox also tracks it */
-    }
-
-    /* Mute, tracked HERE and not read off davebox's state: the `S` in this file
-     * is sound mode's own object, so `S.muteHeld` was silently undefined and
-     * the bypass gesture never fired. Passed through like shift, so davebox
-     * keeps its own copy for everything outside sound mode. */
-    if (d1 === 88) {
-        S.muteHeld = d2 >= 64;
-        if (!S.muteHeld && !S.deleteHeld && S.autoLedPaint) { S.autoLedPaint = false; paramPagesRepaintKnobs(); }
-        return false;
-    }
-    /* Delete, tracked here for the same reason as Mute. Passed through. It
-     * paints the rings too (what Delete+touch would clear), so the release
-     * hands them back the same way. */
-    if (d1 === 119) {
-        ppTrackDeleteLatch(d2 >= 64);
-        return false;
-    }
+    if (soundTrackModifier(d1, d2)) return false;      /* davebox also tracks it */
 
     if (d1 === 79) {                                   /* master knob */
         /* SHIFT+volume only (2026-08-24): plain turns never arrive — ui.js
@@ -11869,74 +12191,8 @@ export function soundOnNote(status, d1, d2) {
      * ranges and labels will live. Shift is free on a macro touch again; do
      * not re-hang an assign flow on it. (Shift + TURN on a pitch-bend macro
      * still LATCHES the bend: that is a VALUE gesture, not an assign one.) */
-    if (macrosActive() && S.gmac) {
-        /* THE GLOBAL PAGE is live only (2026-11-22): a touch opens no
-         * automation gesture, and Delete / Mute + touch clear or toggle no
-         * lane. Only a pitch-bend leg's hand-off survives (its spring), and
-         * the release persists what the hand changed. */
-        for (const m of macroLegs(macroMapping(d1))) {
-            if (m.kind !== 'midi' || m.target !== 'pb' || !macroLive(m)) continue;
-            if (on) { GS.pbSpring = null; S.pbShiftTurned = false; }
-            else pbRelease(legT(m));
-        }
-        if (!on && (S.midiValsDirty || S.macDirty)) { S.midiValsDirty = false; S.macDirty = false; writeSidecar(); }
-        S.dirty = true;
-    } else if (macrosActive()) {
-        /* A MACRO's touch is an automation gesture, exactly as an editor
-         * knob's: Delete+touch clears, Mute+touch deactivates/reactivates
-         * (and marks the Mute a modifier), and the touch itself opens/closes
-         * the gesture the drain and the override-resume ride on. */
-        /* ⭑ EVERY LEG, not just the target: Josh ruled A (2026-09-05), so a
-         * mapped knob's automation IS its legs' lanes and a gesture that
-         * reached only leg 0 would clear one lane of three and look like the
-         * clear had half-failed. A plain macro has exactly one leg, so this
-         * loop is the old single-target path for it, unchanged. */
-        const t = S.track, c = effectiveClip(t);
-        let cleared = false, toggled = null;
-        /* One reading of the gesture for the whole knob, taken BEFORE any leg
-         * moves: if nothing is active, Mute+touch turns them all ON; otherwise
-         * it turns them all OFF. (Mirrors the shared-exclusive-group rule:
-         * recompute, never assign per member.) */
-        const wantActive = !macroLegs(macroMapping(d1)).some(l => {
-            if (!macroLive(l)) return false;
-            const r = macroAutoRef(l, t, d1); if (!r) return false;
-            const st = automationStateFor(t, c, r.slot === 'midi' ? r.fullKey : r.slot + ':' + r.fullKey);
-            return !!(st && st.active);
-        });
-        for (const m of macroLegs(macroMapping(d1))) {
-            const ref = macroLive(m) ? macroAutoRef(m, t, d1) : null;
-            if (!ref) continue;
-            const fk = ref.fullKey, target = ref.slot === 'midi' ? fk : ref.slot + ':' + fk;
-            if (m.kind === 'midi' && m.target === 'pb') {
-                if (on) { GS.pbSpring = null; S.pbShiftTurned = false; }   /* the hand takes over */
-                else pbRelease(t);
-            }
-            if (on) {
-                if (S.deleteHeld) {
-                    if (automationClearKey(t, c, target)) cleared = true;
-                } else if (S.muteHeld) {
-                    GS.muteUsedAsModifier = true;
-                    /* ⚠ RECOUNT, never toggle each leg on its own: a mapped
-                     * knob whose legs disagree would otherwise SWAP them and
-                     * the popup would name whichever came first. The gesture
-                     * means one thing — "this knob's automation off" — so any
-                     * active leg makes it a deactivate, and only when none is
-                     * active does it turn them all back on. */
-                    const st = automationStateFor(t, c, target);
-                    if (st && st.active !== wantActive) {
-                        const r = automationToggleActive(t, c, target);
-                        if (r !== null) toggled = r;
-                    } else if (st && toggled === null) toggled = st.active;
-                }
-            } else if (m.kind === 'level') {
-                flushLevelSave();
-            }
-            automationParamTouch(t, c, ref.slot, fk, on);
-        }
-        /* ONE popup for the gesture, however many lanes it reached. */
-        if (cleared) showActionPopup('AUTOMATION', 'CLEARED');
-        else if (toggled !== null) showActionPopup('AUTOMATION', toggled ? 'ON' : 'OFF');
-        if (!on && (S.midiValsDirty || S.macDirty)) { S.midiValsDirty = false; S.macDirty = false; writeSidecar(); }
+    if (macrosActive()) {
+        macroTouch(d1, on);
         S.dirty = true;
     }
     /* A LEVEL knob's touch is an automation gesture, exactly as an editor
@@ -12179,13 +12435,11 @@ export function soundTick() {
      * the five that exist here, unlit where nothing is automated; K6-K8 unlit.
      * On release the rings go back to unlit — nothing else paints them on
      * these screens (the editor's own repaint runs in its block below). */
-    if ((S.muteHeld || S.deleteHeld) && !S.gmac && (levelsActive() || macrosActive() || midiMixActive())) {   /* the global macros record nothing: no lane to paint */
+    if ((S.muteHeld || S.deleteHeld) && (levelsActive() || macrosActive() || midiMixActive())) {
         S.autoLedPaint = true;
-        const t = S.track, c = effectiveClip(t);
         for (let k = 0; k < 8; k++) {
-            const tg = pageKnobTarget(k);
-            const st = tg ? automationStateFor(t, c, tg) : null;
-            setButtonLED(MoveKnob1 + k, st ? (st.active ? Red : White) : 0, true);
+            const mark = pageKnobAuto(k);
+            setButtonLED(MoveKnob1 + k, mark ? (mark === 'auto' ? Red : White) : 0, true);
         }
     } else if (S.autoLedPaint && !ppOn) {
         S.autoLedPaint = false;

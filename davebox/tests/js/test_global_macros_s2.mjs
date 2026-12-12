@@ -6,9 +6,7 @@ import './_bulk_get_stub.mjs';
  *   - Session map, MACROS, touch K1 + click: the SCOPE list (T1..T8); jog to
  *     T3, click, the track's target list, Synth, Cutoff
  *   - touch K1: the header names the track, `T3 CUTOFF`; a turn writes exactly
- *     ONE `synth:cutoff` on slot 2, and NO automation reaches the DSP even with
- *     the transport playing and Record armed (a positive control proves the
- *     probe would see one)
+ *     ONE `synth:cutoff` on slot 2, and it is recorded on T3's clip
  *   - T3's type change asks, counting the global leg; Yes leaves K1 UNASSIGNED
  *   - a module swap on T3's synth asks, counting it; Yes leaves it UNASSIGNED
  *   - a second leg on T5: the cell reads MAC1 and a %, the header keeps the
@@ -135,7 +133,7 @@ function assignVia(k, track, param, addRow) {
     const tg = snd.soundKnobPickRowsForTest();
     const si = tg.indexOf('synth');
     assert(si >= 0, 'no Synth on T' + (track + 1) + "'s target list: " + tg);
-    assert(tg.indexOf('levels') < 0 && !tg.some((id) => /morph|^au/.test(id)), 'the global list offers Levels / SnapMorph / Sample: ' + tg);
+    assert(!tg.some((id) => /morph/.test(id)), 'the global list offers SnapMorph: ' + tg);
     jog(si - snd.soundKnobTargetIdxForTest()); click(); tick(3);
     lastParamRows = snd.soundKnobParamsForTest();
     const pl = lastParamRows.map((p) => p.key);
@@ -172,7 +170,7 @@ step('⭐⭐ touch K1 + click: the SCOPE list names T1..T8 by instrument; T3 > S
     assert(snd.soundResting(), 'the commit did not land back on the resting page');
 });
 
-step('⭐⭐ touch K1: the header reads T3 CUTOFF; a turn writes ONE synth:cutoff on slot 2 — and no automation, even playing + Record', () => {
+step('⭐⭐ touch K1: the header reads T3 CUTOFF; a turn writes ONE synth:cutoff on slot 2, recorded on T3 alone', () => {
     S.playing = true; S.recordArmed = true;
     note(0, 127);
     assert(touchedName() === 'T3 CUTOFF', 'touched header: ' + touchedName());
@@ -182,15 +180,9 @@ step('⭐⭐ touch K1: the header reads T3 CUTOFF; a turn writes ONE synth:cutof
     assert(w.length === 1 && w[0].slot === 2 && w[0].key === 'synth:cutoff', 'writes: ' + JSON.stringify(writes));
     assert(Number(w[0].val) > 0.5, 'the turn did not raise it: ' + w[0].val);
     release(0); auto.automationTick(); tick(4);
-    const pa = hostSets.filter((k) => /_pa_|^pa_/.test(k));
-    assert(pa.length === 0, 'a global macro reached the automation owner: ' + pa);
-    /* ⭑ POSITIVE CONTROL: the probe sees an automation edit when one is made. */
-    hostSets = [];
-    auto.automationParamEdit(2, 0, 2, 'synth:cutoff', '0.7', '0.6');
-    auto.automationTick(); tick(4);
-    auto.automationParamTouch(2, 0, 2, 'synth:cutoff', false);
-    auto.automationTick(); tick(30); auto.automationTick();
-    assert(hostSets.some((k) => /_pa_/.test(k)), 'control: a real automation edit reached no _pa_ key — the probe is blind');
+    /* (the whole of it: test_global_macros_parity) */
+    const pa = hostSets.filter((k) => /_pa_live/.test(k));
+    assert(pa.length && pa.every((k) => /^t2_/.test(k)), 'recorded on T3, and nowhere else: ' + pa);
     S.playing = false; S.recordArmed = false; tick(4);
 });
 

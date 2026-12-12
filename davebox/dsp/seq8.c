@@ -12011,6 +12011,20 @@ static void undo_begin_track_clips(seq8_instance_t *inst, int t, const uint8_t *
     inst->drum_row_redo_valid = 0;
 }
 
+/* Snapshot clips (ts[k], cs[k]) of any tracks as one undo step: a knob that
+ * drives several tracks writes automation in each one's clip. */
+static void undo_begin_clips(seq8_instance_t *inst, const uint8_t *ts, const uint8_t *cs, int n) {
+    if (inst->undo_locked || n < 1) return;
+    song_undo_opened(inst);          /* (a cut's moved links: not this step's) */
+    undo_clip_step_fresh(inst);
+    if (n > UNDO_MAX_CLIPS) n = UNDO_MAX_CLIPS;
+    inst->undo_clip_count = (uint8_t)n;
+    for (int i = 0; i < n; i++) undo_take_clip(inst, i, ts[i], cs[i]);
+    undo_clip_step_open(inst, 1);
+    inst->drum_row_undo_valid = 0;
+    inst->drum_row_redo_valid = 0;
+}
+
 /* A Slicer's step: every clip of track t (their steps play its chops, which
  * an edit renumbers) — the Session rows and the song's region copies — and
  * its slot, as one undo step: a chop-editor visit, a sample picked / removed

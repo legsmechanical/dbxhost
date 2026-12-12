@@ -15,8 +15,9 @@ the section into a versioned heading at release time.
   count-in; [Shift] + [Record] again or stopping the transport ends it (one pass with the song loop on). One [Undo]
   takes it back. In Track View, [Shift] + [Record] is still Step Record.
 - **Global macros**: Session View's bank map has a MACROS pad. Its eight knobs can drive
-  parameters on any track, on the Master FX and on the Send FX (and a Send's Return), live and
-  unrecorded; the screen names the track or bus of the parameter you touch.
+  parameters on any track, on the Master FX and on the Send FX (and a Send's Return). A track's
+  parameters record into that track's clip, as its own macros do, and one knob can record on several
+  tracks with one [Undo]; the screen names the track or bus of the parameter you touch.
 - **Song Mode**: [Shift] + [Note/Session] opens a song arranged on a timeline. The steps are the
   timeline, zoomed from a quarter note to 8 bars a step, and the screen draws the page they show,
   paging and zooming with them: each region's name, a row per track, the selected track marked
@@ -108,6 +109,17 @@ the section into a versioned heading at release time.
   clips?" as the Move does, and a Move instrument another track already plays is refused.
 
 ### Fixed
+- **[Mute] + touch and [Delete] + touch work on MACROS and SOUND + CONFIG without entering the bank
+  first**: they did nothing until you had clicked the jog. The knob rings also come back after them.
+- **A macro with several targets**: clearing, switching off or recording its automation is one
+  [Undo] (each target was its own), and a knob whose first target is a Level moves the others too.
+- **Choosing (None) under + Add target** no longer removes every target the knob had, and pointing a
+  target at another parameter keeps its Travel.
+- **A module parameter that gives no value no longer freezes the MACROS page**: it held up the other
+  knobs, and its turns piled up and landed at once.
+- **[Undo] after clearing the macros** no longer throws away macros assigned since.
+- **Moving a track to another Move instrument, or loading a chain preset that changes a module, asks
+  first** when macros or automation would be left on the old sound. They stayed, and went on driving it.
 - **A project the last release cannot read safely no longer opens in it**: a clip grown past 256
   steps (by Bake, Drum → Melodic, Print or a paste), a long automation lane, and a few other new
   kinds of content were saved in a form 2.0.1 still opened, where it cut them short and its next

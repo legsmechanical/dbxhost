@@ -45,7 +45,7 @@ import {
     INSTR_MOVE_MAX, INSTR_SCHWUNG, INSTR_MIDI_CH, INSTR_TRACK, moveInstrOwner, moveInstrDuplicates,
     MoveRec, LED_OFF, parseActionRaw, INSTR_NONE, ROUTE_NONE,
     INSTR_CONDUCT, PAD_MODE_CONDUCT, PAD_MODE_MELODIC_SCALE, DEFAULT_TRACK_OCTAVE,
-    INSTR_AUDIO, INSTR_SLICER, PAD_MODE_AUDIO, PAD_MODE_SLICER, padSampled, SEQ_AUTO_TARGETS, auAutoBank } from './ui_constants.mjs';
+    INSTR_AUDIO, INSTR_SLICER, PAD_MODE_AUDIO, PAD_MODE_SLICER, padSampled, SEQ_AUTO_TARGETS, auAutoBank, MACRO_LEGS_MAX } from './ui_constants.mjs';
 import { auReadTrack, auForgetTrack, isSampledTrack, isAudioTrack, isSlicerTrack, AU_SLC, auRead } from './ui_audio.mjs';
 import { mergeStemsSettle, mergeStemsWriting } from './ui_resample.mjs';
 import { printActive } from './ui_print.mjs';
@@ -1988,7 +1988,8 @@ export function restoreUiSidecar(applyDefaultsNow) {
                 _l = { kind: 'bank', bank: _e.bank | 0, k: _e.k | 0 };
                 if (typeof _e.alt === 'string' && _e.alt) _l.alt = _e.alt;
             }
-            else if (_e.kind === 'midi' && typeof _e.target === 'string' && /^(cc:\d+|at|pb)$/.test(_e.target))
+            else if (_e.kind === 'midi' && typeof _e.target === 'string' && /^(cc:\d+|at|pb)$/.test(_e.target)
+                     && !(parseInt(_e.target.slice(3), 10) > 127))
                 _l = { kind: 'midi', target: _e.target };
             else if (_e.kind === 'au' && SEQ_AUTO_TARGETS[_e.key] && auAutoBank(SEQ_AUTO_TARGETS[_e.key].bank))
                 _l = { kind: 'au', key: _e.key };       /* an Audio clip's sound (ui_sound AU_KIND) */
@@ -2029,18 +2030,18 @@ export function restoreUiSidecar(applyDefaultsNow) {
          * its `track` — an integer 0..7, or -1 for a session bus, where only
          * a CHAIN leg on Master / Send FX (`master_fx`, `send_fx:a|b`, with
          * an optional `:fxN`) is a target. No SnapMorph leg (a global morph
-         * is device snapshots, not built yet) and no Levels leg (a track's
-         * levels are its own screen's cache). A bad leg is DROPPED and its
+         * is device snapshots, not built yet). A bad leg is DROPPED and its
          * siblings survive; a mapping with none left is null. Absent means
          * eight nulls — there is no chain store to migrate from. Reset FIRST,
          * as the track store is. */
+        S.macrosRev++;                       /* an open MACROS page reads its sound again */
         for (let _k = 0; _k < 8; _k++) S.globalMacros[_k] = null;
         if (Array.isArray(us.gmac)) {
             const _gleg = function(_e) {
                 if (!_e || typeof _e !== 'object') return null;
                 const _tr = _e.track;
                 if (typeof _tr !== 'number' || !isFinite(_tr) || (_tr | 0) !== _tr || _tr < -1 || _tr >= NUM_TRACKS) return null;
-                if (_e.kind === 'morph' || _e.kind === 'level') return null;
+                if (_e.kind === 'morph') return null;
                 const _l = _leg(_e);
                 if (!_l) return null;
                 if (_tr < 0 && !(_l.kind === 'chain' && /^(master_fx|send_fx:[ab])(:fx[1-4])?$/.test(_l.comp))) return null;
@@ -2050,7 +2051,7 @@ export function restoreUiSidecar(applyDefaultsNow) {
             for (let _k = 0; _k < 8; _k++) {
                 const _e = us.gmac[_k];
                 if (!_e || typeof _e !== 'object' || !Array.isArray(_e.legs)) continue;
-                const _legs = _e.legs.map(_gleg).filter(Boolean);
+                const _legs = _e.legs.map(_gleg).filter(Boolean).slice(0, MACRO_LEGS_MAX);
                 if (!_legs.length) continue;
                 const _v = (typeof _e.v === 'number' && isFinite(_e.v)) ? Math.max(0, Math.min(1, _e.v)) : null;
                 S.globalMacros[_k] = { v: _v, legs: _legs };

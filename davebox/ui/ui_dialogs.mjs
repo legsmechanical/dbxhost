@@ -379,15 +379,21 @@ export function drawExitConfirm() {
     drawYesNoRow(S.confirmExitSel);
 }
 
+/* What a change of sound clears: a macro is counted by its TARGETS on that
+ * sound (one knob can lose two and keep a third). */
+function clearedLine(c) {
+    const parts = [];
+    if (c && c.macros) parts.push(c.macros + (c.macros === 1 ? ' macro target' : ' macro targets'));
+    if (c && c.lanes)  parts.push(c.lanes + (c.lanes === 1 ? ' automation lane' : ' automation lanes'));
+    return parts.join(' and ') + ' will be cleared.';
+}
+
 /* Item 16: the instrument TYPE change is destructive — say what goes. */
 export function drawTypeChangeConfirm() {
     clear_screen();
     const c = S.confirmTypeChange;
     dlgHeader('CHANGE TO ' + (c ? String(c.typeName).toUpperCase() : '') + '?');
-    const parts = [];
-    if (c && c.macros) parts.push(c.macros + (c.macros === 1 ? ' macro' : ' macros'));
-    if (c && c.lanes)  parts.push(c.lanes + (c.lanes === 1 ? ' lane' : ' lanes'));
-    dlgLines([parts.join(', '), 'of automation will be cleared.']);
+    dlgLines([clearedLine(c)]);
     drawYesNoRow(S.confirmTypeChangeSel);
 }
 
@@ -396,11 +402,8 @@ export function drawModuleSwapConfirm() {
     const c = S.confirmModuleChange;
     /* Remove and swap are the same operation with a different destination, so
      * they are the same dialog with a different verb. */
-    dlgHeader(c && c.removing ? 'REMOVE MODULE?' : 'SWAP TO ' + (c ? String(c.name).toUpperCase() : '') + '?');
-    const parts = [];
-    if (c && c.macros) parts.push(c.macros + (c.macros === 1 ? ' macro' : ' macros'));
-    if (c && c.lanes)  parts.push(c.lanes + (c.lanes === 1 ? ' lane' : ' lanes'));
-    dlgLines([parts.join(', '), 'of automation will be cleared.']);
+    dlgHeader(c && c.removing ? 'REMOVE MODULE?' : (c && c.patch !== undefined ? 'LOAD ' : 'SWAP TO ') + (c ? String(c.name).toUpperCase() : '') + '?');
+    dlgLines([clearedLine(c)]);
     drawYesNoRow(S.confirmModuleChangeSel);
 }
 

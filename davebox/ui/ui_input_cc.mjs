@@ -3510,7 +3510,7 @@ function _onCC_transport(d1, d2) {
             const u = S.redoJs;
             S.redoJs = null;
             if (u.redo) u.redo();
-            S.undoJs = { kind: u.kind, undo: u.undo, redo: u.redo };
+            S.undoJs = u;
             S.undoAvailable = true; S.redoAvailable = false;
             showActionPopup('REDO', u.kind.toUpperCase());
             S.screenDirty = true; forceRedraw(); return;
@@ -3519,7 +3519,7 @@ function _onCC_transport(d1, d2) {
             const u = S.undoJs;
             S.undoJs = null;
             if (u.undo) u.undo();
-            S.redoJs = { kind: u.kind, undo: u.undo, redo: u.redo };
+            S.redoJs = u;
             S.redoAvailable = true; S.undoAvailable = false;
             showActionPopup('UNDO', u.kind.toUpperCase());
             S.screenDirty = true; forceRedraw(); return;

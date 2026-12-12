@@ -162,7 +162,7 @@ step('⭑ the KNOBS rows are K1..K8 and carry the assignment as their value', ()
     const ka = src.indexOf('function knobRowLabel');
     if (ka < 0) throw new Error('knobRowLabel is gone — re-anchor this pin');
     const kbody = src.slice(ka, src.indexOf('\n}', ka));
-    if (!/return knobAsnLabel\(a\);/.test(kbody))
+    if (!/return knobAsnLabel\(a, legs\[0\]\);/.test(kbody))
         throw new Error('a PLAIN macro no longer falls through to knobAsnLabel — the formatter is unreachable');
 });
 

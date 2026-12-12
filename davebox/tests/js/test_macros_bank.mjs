@@ -640,9 +640,9 @@ step('⭑ PITCH BEND springs back to centre on release (ease-out, sent at tick r
     touch(1, true); turnBy(1, 20); ticks(2);           /* +10 steps of 64 */
     assert(GS.trackMidiVals[6]['pb'] === 8192 + 640, 'bent, got ' + GS.trackMidiVals[6]['pb']);
     touch(1, false);
-    assert(GS.pbSpring && GS.pbSpring.from === 8192 + 640, 'the spring is armed on release');
+    assert(GS.pbSpring[6] && GS.pbSpring[6].from === 8192 + 640, 'the spring is armed on release');
     ticks(30);                                          /* > 200 ms at the test cadence */
-    assert(GS.trackMidiVals[6]['pb'] === 8192 && !GS.pbSpring, 'back at centre, got ' + GS.trackMidiVals[6]['pb']);
+    assert(GS.trackMidiVals[6]['pb'] === 8192 && !GS.pbSpring[6], 'back at centre, got ' + GS.trackMidiVals[6]['pb']);
     assert(hostSets.filter(x => x.startsWith('t6_pa_midi_out=pb ')).length >= 3, 'the return was sent along a curve, not jumped');
     /* Shift + turn: latched */
     shift(true); touch(1, true); turnBy(1, 20); ticks(2); touch(1, false); shift(false); ticks(30);
@@ -956,6 +956,7 @@ step('⭑⭑ a MULTI knob FOLLOWS ITS ANCHOR — and a SLOW turn on a coarse anc
            '), got ' + moved.toFixed(4) + ' — a v reset each poll would stall here');
 });
 step('⭑ a MULTI knob draws as its own arc, slugged MAC<n> by position on the bank, header says what it drives', () => {
+    ASSIGN['synth:cutoff'] = '0.5000';                  /* where v = 0.5 puts it: the knob follows its anchor */
     GS.trackMacros[2][0] = { v: 0.5, legs: [
         { kind: 'chain', comp: 'synth', key: 'cutoff', lo: 0.2, hi: 0.8 },
         { kind: 'level', key: 'volume', lo: 0, hi: 1 },

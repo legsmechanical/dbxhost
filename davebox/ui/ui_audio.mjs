@@ -795,7 +795,8 @@ export function auMacroValue(t, key, read) {
     if (!auIsSlice(i)) return null;
     let a = auAll(t, c);
     if (!a && read) a = auReadAll(t, c);
-    let v = a ? a[ALL_FIELDS.indexOf(st.field)] : null;
+    if (!a) return null;                            /* not read yet: unknown, never a default to turn from */
+    let v = a[ALL_FIELDS.indexOf(st.field)];        /* null: the slices differ */
     if (v == null) { const s1 = auSlice(t, c, 0); v = s1 ? s1[st.field] : DEFAULT_SLICE[st.field]; }
     return auDecWire(st.field, v);
 }

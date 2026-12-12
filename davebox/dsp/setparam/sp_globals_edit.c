@@ -885,6 +885,32 @@ static int sp_globals_edit(sp_ctx_t *cx) {
         return 1;
     }
 
+    /* undo_checkpoint_clips "<t> <c> [<t> <c> ...]" - tN_cC_undo_checkpoint
+     * over several tracks' clips: one undo step holding them all. A pair that
+     * names no clip is skipped, a repeated one taken once. */
+    if (!strcmp(key, "undo_checkpoint_clips")) {
+        uint8_t ts[UNDO_MAX_CLIPS], cs[UNDO_MAX_CLIPS];
+        int n = 0;
+        const char *s = val ? val : "";
+        while (*s && n < UNDO_MAX_CLIPS) {
+            int v[2], k, dup = 0;
+            for (k = 0; k < 2; k++) {
+                while (*s == ' ') s++;
+                if (*s < '0' || *s > '9') { s = ""; break; }
+                v[k] = my_atoi(s);
+                while (*s >= '0' && *s <= '9') s++;
+            }
+            if (k < 2) break;
+            if (v[0] >= NUM_TRACKS || v[1] >= CLIP_SLOTS) continue;
+            for (k = 0; k < n; k++) if (ts[k] == v[0] && cs[k] == v[1]) dup = 1;
+            if (dup) continue;
+            if (v[1] >= CLIP_HID0) hid_row_ensure(inst, v[1] - CLIP_HID0);
+            ts[n] = (uint8_t)v[0]; cs[n++] = (uint8_t)v[1];
+        }
+        undo_begin_clips(inst, ts, cs, n);
+        return 1;
+    }
+
     if (!strcmp(key, "undo_restore")) {
         int i;
         if (inst->drum_undo_valid && !pa_undo_long_ok(inst, inst->dundo_pa_long, inst->dundo_pa_seq, &inst->drum_undo_track, &inst->drum_undo_clip, 1)) {

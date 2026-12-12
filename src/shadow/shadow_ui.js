@@ -737,6 +737,33 @@ globalThis.host_patch_current = function(slot) {
     return (n && n !== "Untitled") ? String(n) : "";
 };
 
+/* What patch `index` loads where, without loading it: component -> module id
+ * (`synth`, `midi_fx1`.., `fx1`..`fx4`), an empty position absent. The FX
+ * positions follow the loader's rule (chain_patch.c): the saved `slot`, else
+ * the next one. Null when there is no such patch or its file cannot be read,
+ * so a caller never takes "could not tell" for "loads nothing". */
+globalThis.host_patch_modules = function(index) {
+    loadPatchList();
+    const entry = (index | 0) < 0 ? null : patches[(index | 0) + 1];
+    if (!entry || !entry.file) return null;
+    let p = null;
+    try { p = JSON.parse(std.loadFile(PATCH_DIR + "/" + entry.file) || ""); } catch (e) { return null; }
+    if (!p || typeof p !== "object") return null;
+    if (p.chain && typeof p.chain === "object") p = p.chain;    /* the saved file's shape */
+    const out = {};
+    if (p.synth && p.synth.module) out.synth = String(p.synth.module);
+    if (Array.isArray(p.midi_fx))
+        p.midi_fx.forEach(function(f, i) { if (f && f.type) out["midi_fx" + (i + 1)] = String(f.type); });
+    let n = 0;
+    if (Array.isArray(p.audio_fx)) for (const f of p.audio_fx) {
+        if (!f || !f.type) continue;
+        const at = (Number.isInteger(f.slot) && f.slot >= 0 && f.slot < 4 && !out["fx" + (f.slot + 1)]) ? f.slot : n;
+        if (at < 4) out["fx" + (at + 1)] = String(f.type);
+        n++;
+    }
+    return out;
+};
+
 /* Load patch `index` into `slot`; -1 clears the slot. Carries the same
  * bookkeeping as the host browser's apply: slot name registry, knob-mapping
  * refresh, knob-context invalidation. */

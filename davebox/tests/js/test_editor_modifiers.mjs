@@ -26,8 +26,8 @@ check(src.indexOf('if (!S.muteHeld && !S.deleteHeld && S.autoLedPaint)', muteRel
 /* The Delete latch lives in ONE helper, called from both routes: the plain
  * press and a press the module's page claimed (its Delete+touch must still
  * clear automation). */
-const delRel = src.indexOf('if (d1 === 119) {');
-check(src.indexOf('ppTrackDeleteLatch(d2 >= 64)', delRel) - delRel < 100,
+check(src.includes('if (d1 === 119) { ppTrackDeleteLatch(held); return true; }') &&
+      src.includes('if (d1 === 119) ppTrackDeleteLatch(d2 >= 64);'),
       'the Delete press/release goes through the one latch helper');
 const latch = src.indexOf('function ppTrackDeleteLatch(held) {');
 check(latch >= 0 && src.indexOf('if (!S.deleteHeld && !S.muteHeld && S.autoLedPaint)', latch) - latch < 200,

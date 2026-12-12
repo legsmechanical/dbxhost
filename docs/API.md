@@ -518,6 +518,8 @@ Thin wrappers over the host's whole-chain patch machinery (`/data/UserData/schwu
 
 `host_patch_current(slot)` — the slot's current patch name, `""` when untitled.
 
+`host_patch_modules(index)` — what patch `index` loads where, without loading it: `{synth, midi_fx1, fx1..fx4}` as module ids, an empty position absent. `null` when the file cannot be read.
+
 `host_patch_load(slot, index)` — load patch `index` into `slot`; `-1` clears the slot. Carries the host browser's bookkeeping (slot name registry, knob-mapping refresh). Returns `false` on a bad index or load failure.
 
 `host_patch_save(slot, name, overwriteIndex)` — save the slot's live chain. `overwriteIndex >= 0` replaces that patch; otherwise a new file is written. Returns `false` (writing nothing) when the chain state cannot be read. The file write is DSP-side and asynchronous — re-list after a beat rather than immediately.

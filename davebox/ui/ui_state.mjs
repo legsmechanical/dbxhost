@@ -111,6 +111,7 @@ export function forgetProjectJs() {
         S.drumLaneLengthManuallySet[t] = false;
         S.drumLastVelZone[t]           = 12;
     }
+    S.sessMacros = false;                     /* Session opens on its mixer */
     S.followPaused = false;
     /* The engine's edit revision is the last project's: the next poll adopts
      * the new one instead of reading a change as an edit to re-sync. */
@@ -200,9 +201,10 @@ export function markJsUndoPatch(kind, undo, redo) {
     S.redoJsPatch = null;
 }
 
-export function markJsUndo(kind, undo, redo) {
+/* `owner`: which store a 'macros' unit puts back (macroUndoRetire). */
+export function markJsUndo(kind, undo, redo, owner) {
     if (kind !== 'song') dropSongUndo();
-    S.undoJs = { kind: kind, undo: undo, redo: redo };
+    S.undoJs = { kind: kind, undo: undo, redo: redo, owner: owner };
     S.redoJs = null;
     /* ⚠⚠ AND IT RETIRES A PENDING PATCH — the mirror of noteUndoUnit clearing a
      * pending unit. The three are alternatives for ONE press: the handler takes the
@@ -1212,6 +1214,7 @@ export const S = {
      * Sidecar `gmac`; absent reads as eight nulls (no unseeded state — there
      * is no chain store to migrate from). */
     globalMacros: new Array(8).fill(null),
+    macrosRev: 0,               /* bumped when a project load (or a recall) replaces what the macros drive */
     /* The AUTOMATION bank's menu state (ui_automation_bank owns it; null = the plain card). */
     autoBank: null,
     /* The steps the AUTOMATION menu's selected lane holds points on, as a
@@ -1261,7 +1264,7 @@ export const S = {
     /* Pitch bend: latched (Shift + turn) per track — no spring on release; and
      * the spring in flight { track, from, t0 } or null. */
     pbLatched: new Array(8).fill(false),
-    pbSpring: null,
+    pbSpring: new Array(8).fill(null),   /* per track: { from, t0 } while its bend returns */
     /* Bank picker (Shift+jog in track view, 2026-08-25). Shift+jog used to step
      * the active TRACK; that meaning moved to Shift + the bottom pad row, and
      * the jog now browses the current track's banks in the kit's list overlay.

@@ -7,7 +7,7 @@ import {
     TRACK_COLORS, TRACK_DIM_COLORS, TRACK_PAD_BASE, SCENE_BTN_FLASH_MS,
     PAD_MODE_DRUM, BANKS, knobMetaFor, LED_PULSE_24TH, LED_PULSE_4TH, LED_BLINK_8TH,
     POLL_INTERVAL, TAP_TEMPO_FLASH_MS, PARAM_LED_BANKS, CONDUCT_LED_BANKS,
-    SEQ8_NAV_FLAGS, MoveNoteSession, BANK_CONFIG, BANK_SOUND
+    SEQ8_NAV_FLAGS, MoveNoteSession, BANK_CONFIG, BANK_SOUND, BANK_MACROS
 } from './ui_constants.mjs';
 import { trackClipHasContent, updateSceneMapLEDs } from './ui_scene.mjs';
 import { PROJECT_COLORS, projectColorLED } from './ui_dialogs.mjs';
@@ -863,6 +863,16 @@ export function paintSessionGrid() {
     }
 }
 
+/* A ring on MACROS (a track's or the global one) or SOUND + CONFIG: the cell's
+ * value, blinking where an automation is active; under Mute or Delete, the
+ * automation's STATE (red active / white off / unlit none), as on every page. */
+function soundRingColor(k, cell) {
+    const mark = cell ? cell.auto : null;
+    if (S.muteHeld || S.deleteHeld) return mark === 'auto' ? Red : mark ? White : LED_OFF;
+    if (mark === 'auto' && (Math.floor(S.clockMs / 440) % 2)) return LED_OFF;
+    return knobRingColor(k, ringNormOfCell(cell));
+}
+
 export function updateTrackLEDs() {
     if (!S.ledInitComplete) return;
 
@@ -1367,11 +1377,11 @@ export function updateTrackLEDs() {
             ledVal = S.trackLooper[k] !== 0 ? trackColor(k) : LED_OFF;
         } else if (S.sessionView && S.sessMacros) {
             /* Session's MACROS bank: the rings ride the global macros' cells,
-             * the kit-page rule (dark where nothing is assigned). Live only,
-             * so nothing blinks for automation. */
+             * the kit-page rule (dark where nothing is assigned, blinking
+             * where an automation is active). */
             if (k === 0) S._ringCells = sessionRingCells();
             const cell = S._ringCells ? S._ringCells[k] : null;
-            ledVal = knobRingColor(k, ringNormOfCell(cell));
+            ledVal = soundRingColor(k, cell);
         } else if (S.sessionView) {
             const _tc = trackColor(k);
             const _isMuted = S.trackMuted[k];
@@ -1433,9 +1443,11 @@ export function updateTrackLEDs() {
              * treatment as the others"). Computed once per frame. */
             if (k === 0) S._ringCells = ringCellsFor(S.activeBank);
             const cell = S._ringCells ? S._ringCells[k] : null;
-            const nv = ringNormOfCell(cell);
-            ledVal = knobRingColor(k, nv);
-            if (cell && cell.auto === 'auto' && (Math.floor(S.clockMs / 440) % 2)) ledVal = LED_OFF;
+            if (S.activeBank === BANK_MACROS || S.activeBank === BANK_SOUND) ledVal = soundRingColor(k, cell);
+            else {
+                ledVal = knobRingColor(k, ringNormOfCell(cell));
+                if (cell && cell.auto === 'auto' && (Math.floor(S.clockMs / 440) % 2)) ledVal = LED_OFF;
+            }
         } else if (PARAM_LED_BANKS.indexOf(S.activeBank) >= 0) {
             /* ⭑ THE RING RIDES THE VALUE (2026-08-29, ported from upstream's
              * param-pages knob grid — see ui_knob_leds.mjs for the ramps and

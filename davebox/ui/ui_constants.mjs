@@ -756,6 +756,9 @@ export const PARAM_LED_BANKS = [0, 1, 2, 3, 4, 5, 7];
  * banks would cut across tracks 4 and 5 and say nothing. Handled in ui_leds. */
 export const CONDUCT_LED_BANKS = [BANK_RESPONDER, BANK_OCTAVE, BANK_WHEN];
 
+/* Targets on one macro knob, at most: every one is a value to read and a write
+ * per turn. */
+export const MACRO_LEGS_MAX = 16;
 /* ---- davebox's own bank knobs as MACRO targets and AUTOMATION targets -----
  *
  * The allow-list IS the ruling (Josh's numbered keep-list, 2026-09-03). A bank
