@@ -111,6 +111,9 @@ the section into a versioned heading at release time.
 ### Fixed
 - **Session mixer moves record on every track**: with [Record] on, a volume, pan or send turned in
   Session View was kept only on the selected track. The others said ● LANE and recorded nothing.
+- **Letting go of a knob always ends its recording**: changing page with a finger on a knob, or touching and
+  clicking to its second parameter, could leave the first one recording itself again in every later
+  take, until you relaunched.
 - **Automation recorded after a switched-off lane was cleared plays**: [Mute] + touch, then [Delete] +
   touch, left the next recording of that knob switched off.
 - **[Mute] + touch and [Delete] + touch work on MACROS and SOUND + CONFIG without entering the bank

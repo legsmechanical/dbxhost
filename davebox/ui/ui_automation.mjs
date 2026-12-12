@@ -1403,7 +1403,7 @@ function gestureFor(target, track, clip, synthetic) {
     const k = gestureKey(track, target);
     let g = gestures.get(k);
     if (!g) {
-        g = { target, track, clip, rest: false, ckpt: false, live: false, lock: false, norm: null, tps: 0, synthetic, idle: 0, lastEditMs: S.clockMs, group: null };
+        g = { target, track, clip, rest: false, ckpt: false, live: false, lock: false, norm: null, tps: 0, synthetic, idle: 0, lastEditMs: S.clockMs, group: null, knob: -1 };
         gestures.set(k, g);
     }
     if (editGroup) g.group = editGroup;
@@ -1624,11 +1624,31 @@ export function automationCaptureClear(track) {
 
 export function automationParamTouch(track, clip, slot, fullKey, down) {
     const target = targetOf(slot, fullKey);
-    if (down) { gestureFor(target, track, clip, false); return; }
+    if (down) { gestureFor(target, track, clip, false).knob = handKnob; return; }
     const g = gestures.get(gestureKey(track, target));
     if (!g) return;
     if (g.lock && S.heldStep >= 0) return;      /* the step holds it, not the touch */
     endGesture(g);
+}
+
+/* WHICH KNOB opened a gesture, so letting go of it ends it.
+ *
+ * Every screen ends a touch by asking what the knob controls NOW. A page, a
+ * track or a knob's second parameter (touch + click) changed under the finger
+ * answers with another parameter, and the one that was touched was never let
+ * go: the engine went on writing it, lap after lap and take after take, at the
+ * value the hand had left. The entry file names the knob around the dispatch
+ * of its touch and reports its release after everyone else has had it. */
+let handKnob = -1;
+export function automationKnobDispatch(k) { handKnob = k; }
+export function automationKnobReleased(k) {
+    for (const g of Array.from(gestures.values())) {
+        if (g.knob !== k) continue;
+        g.knob = -1;
+        if (g.lock && S.heldStep >= 0) continue;                       /* the step holds it */
+        if (g.target === 'pb' && S.pbSpring && S.pbSpring[g.track]) continue;   /* its return ends it */
+        endGesture(g);
+    }
 }
 
 function endGesture(g) {

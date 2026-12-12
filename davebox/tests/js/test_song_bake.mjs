@@ -65,6 +65,10 @@ const combine = () => {
     stepUp(0);
 };
 const ticks = (n) => tick(n || 1);
+/* The clock follows the ticks: on the wall clock a busy machine stretched a step
+ * past a hold or an answer's time limit, and the suite failed now and then. */
+const { TICK_MS_FOR_TESTS } = await import('../../ui/ui_clock.mjs');
+S.clockFollowTicks = true;
 /* the take wrote its file (the last song_take's path) */
 const fileIn = () => { const w = written('song_take'); const v = w[w.length - 1] || ''; globalThis.__stubStat[v.slice(v.indexOf('|') + 1)] = { size: 1, mode: 0o100644 }; };
 
@@ -208,8 +212,7 @@ step('⭐⭐ song_comps never answered: no render, and the input is not held', (
     delete rig.dsp.song_comps;
     comps = null;
     combine();
-    const t0 = Date.now();
-    while (Date.now() - t0 < 3300) ticks();
+    ticks(Math.ceil(3300 / TICK_MS_FOR_TESTS));
     assert(!S.songBake && !r.song.songJobLocked() && !written('song_take').length, 'wedged on a missing answer');
     /* the region stays in parts, and the screen says why (it ended silently) */
     assert(popup() === 'MERGED|U1|Audio not rendered|No answer', 'said: ' + popup());
@@ -235,8 +238,12 @@ step('⭐⭐ a render waiting for the transport: the card from the start of the 
     comps = '0 0|4:9:0:96:0:96;';
     globalThis.__stubStat = {};
     reset();
+    /* the engine answers the Merge only once the transport runs, so the take
+     * has to wait for it to stop */
+    const answer = comps; comps = null;
     combine();
-    S.playing = true;                            /* (the take waits for the transport to stop) */
+    S.playing = true;
+    comps = rig.dsp.song_comps = answer;
     ticks(4);
     try {
         assert(S.songBake && S.songBake.phase === 'send' && !written('song_take').length, 'setup: not waiting ' + (S.songBake && S.songBake.phase));

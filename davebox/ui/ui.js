@@ -40,7 +40,7 @@ import { clipHasContent, effectiveVelocity } from './ui_pure.mjs';
 import { showActionPopup, hostIdentity, projectDisplayName, resolveSetLoadDecision } from './ui_persistence.mjs';
 import { checkProjectOpened, projectOpenFailedMidi,
          projectListFailedMidi } from './ui_dialogs.mjs';
-import { automationParamTouch, automationClearKey, automationToggleActive,
+import { automationParamTouch, automationKnobDispatch, automationKnobReleased, automationClearKey, automationToggleActive,
          automationRegisterSeqApply, automationRegisterMacApply } from './ui_automation.mjs';
 import { snapMorphApply } from './ui_snapmorph.mjs';
 import { seqAutoTargetForKnob, MoveLoop } from './ui_constants.mjs';
@@ -476,7 +476,7 @@ globalThis.tick = function () {
         readMeterReset();
     }
     /* Touch releases whose hold has run out (ui_touch_hold.mjs). */
-    try { touchHoldFlush(_onMidiInternalImpl); } catch (e) { captureError('onMidiInternal', e); }
+    try { touchHoldFlush(_onMidiInternal); } catch (e) { captureError('onMidiInternal', e); }
     try { _tickImpl(); } catch (e) { captureError('tick', e); }
 };
 
@@ -504,7 +504,21 @@ globalThis.onPowerReport = function (flags, value) {
 /* MIDI input                                                           */
 /* ------------------------------------------------------------------ */
 
-globalThis.onMidiMessageInternal = function (data) { try { if (!touchHoldTake(data, _onMidiInternalImpl)) _onMidiInternalImpl(data); } catch (e) { captureError('onMidiInternal', e); } };
+/* Every message, handled. A knob's touch is dispatched under its number and its
+ * release reported last: whatever took either of them, the gesture the touch
+ * opened ends with the hand (ui_automation.mjs automationKnobReleased). */
+function _onMidiInternal(data) {
+    const kind = (data[0] | 0) & 0xF0, n = (data[1] ?? 0) | 0, v = (data[2] ?? 0) | 0;
+    if ((kind !== 0x90 && kind !== 0x80) || n > 7) { _onMidiInternalImpl(data); return; }
+    const on = kind === 0x90 && v === 127;
+    if (on) automationKnobDispatch(n);
+    try { _onMidiInternalImpl(data); }
+    finally {
+        automationKnobDispatch(-1);
+        if (!on && (kind === 0x80 || v < 64)) automationKnobReleased(n);
+    }
+}
+globalThis.onMidiMessageInternal = function (data) { try { if (!touchHoldTake(data, _onMidiInternal)) _onMidiInternal(data); } catch (e) { captureError('onMidiInternal', e); } };
 /* Letting go of the jog wheel.
  *
  * ⭑ This is where the bank picker COMMITS (Josh, 2026-08-25): you have to be
