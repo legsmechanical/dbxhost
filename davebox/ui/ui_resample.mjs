@@ -22,10 +22,12 @@
 import * as os from 'os';
 import { S } from './ui_state.mjs';
 import { showActionPopupFor } from './ui_persistence.mjs';
-import { SCENE_LETTERS, clipLetter, PAD_MODE_AUDIO, rtLines } from './ui_constants.mjs';
+import { CLIP_HID0, SCENE_LETTERS, clipLetter, PAD_MODE_AUDIO, rtLines } from './ui_constants.mjs';
 import { auPick, auUndoClips, dspAnswer } from './ui_audio.mjs';
 /* a cycle through ui_sound: used only inside function bodies */
 import { flattenStart } from './ui_audio_convert.mjs';
+import { songBakeClip } from './ui_song_bake.mjs';
+import { songClipEdLabel, songClipEdRegionId } from './ui_song.mjs';
 import { hardResetClip } from './ui_editops.mjs';
 import { sanitizeName } from './ui_export.mjs';
 import { nowMs } from './ui_clock.mjs';
@@ -131,12 +133,13 @@ export function drawSampleMenu() {
 /* ---- the options ------------------------------------------------------- */
 
 /* A scene's rows: Length, Warm-up, Tail, Start. A clip's add Source (Wet /
- * Dry) after Length, and an Audio clip's In place after that. `rows(r)` names
- * them in order. */
+ * Dry) after Length, and an Audio clip's In place after that. A unique
+ * region's own copy (the region clip editor's; `region`: U2) has no Length:
+ * the take is the region. `rows(r)` names them in order. */
 function rows(r) {
     if (r.flatten) return ['fx', 'warm', 'start'];   /* Flatten track's (ui_audio_convert) */
     if (r.track < 0) return ['bars', 'warm', 'tail', 'start'];
-    return r.audio ? ['bars', 'src', 'place', 'warm', 'tail', 'start'] : ['bars', 'src', 'warm', 'tail', 'start'];
+    return (r.region ? [] : ['bars']).concat(r.audio ? ['src', 'place', 'warm', 'tail', 'start'] : ['src', 'warm', 'tail', 'start']);
 }
 const rowAt = (r) => rows(r)[r.sel];
 
@@ -169,7 +172,9 @@ function clipInstrument(t) {
     return r === 0 ? 'schwung' : r === 1 ? 'move' : null;
 }
 
-function clipName(t, c) { return (t + 1) + clipLetter(c); }
+/* 3B; a unique region's copy by its region, 3 U2 (only the region clip
+ * editor has one up) */
+function clipName(t, c) { return (t + 1) + (c >= CLIP_HID0 ? ' ' + (songClipEdLabel() || 'U') : clipLetter(c)); }
 
 /* Track t's clip c, from Track View (its active clip) or the Session View clip
  * picker (`from`: 'menu' / 'picker' — where Back returns). Refusals up front. */
@@ -182,9 +187,13 @@ export function openClipResampleOptions(t, c, from) {
     if (S.trackMuted[t] || (anySolo && !S.trackSoloed[t])) {
         closeSampleFlow(); showActionPopupFor(2500, 'NOTHING TO', 'RESAMPLE', 'Track ' + (t + 1) + ' is muted'); return;
     }
-    const barsRaw = dspAnswer('resample_bars_t' + t + '_c' + c);
+    /* a region's own copy: the song steps its region covers, "a b" */
+    const copy = c >= CLIP_HID0;
+    const barsRaw = dspAnswer((copy ? 'resample_span_t' : 'resample_bars_t') + t + '_c' + c);
     if (barsRaw === null) { closeSampleFlow(); showActionPopupFor(2500, 'RESAMPLE FAILED', 'No response', 'Try again'); return; }
-    const bars = parseInt(barsRaw, 10) | 0;
+    const span = copy ? barsRaw.split(' ').map((v) => parseInt(v, 10) | 0) : [0, 0];
+    const steps = span[1] - span[0];
+    const bars = copy ? Math.ceil(steps / 16) : parseInt(barsRaw, 10) | 0;
     if (bars <= 0) { closeSampleFlow(); showActionPopupFor(2500, 'NOTHING TO', 'RESAMPLE', 'Clip ' + clipName(t, c) + ' is empty'); return; }
     /* A Move instrument comes back late (it plays out to Move and returns), so
      * its takes start with Warm-up on: the late tail wraps into the loop. */
@@ -193,8 +202,10 @@ export function openClipResampleOptions(t, c, from) {
      * the current clip with the new sample at default settings"). */
     const audio = S.trackPadMode[t] === PAD_MODE_AUDIO;
     S.confirmResample = { track: t, clip: c, bars, warm: inst === 'move', tail: 0, src: 0,
-                          dryOk: inst !== null, from: from || 'menu', audio, inPlace: false,
-                          sel: audio ? 5 : 4, editing: false };
+                          dryOk: inst !== null, from: from || 'menu', audio, inPlace: false, editing: false };
+    if (copy) Object.assign(S.confirmResample, { region: songClipEdLabel() || 'U', id: songClipEdRegionId(),
+                                                 start: span[0], steps });
+    S.confirmResample.sel = rows(S.confirmResample).length - 1;
     S.screenDirty = true;
 }
 
@@ -223,6 +234,7 @@ export function resampleOptionsClick() {
     if (row === 'place') { r.inPlace = !r.inPlace; S.screenDirty = true; return false; }
     if (row === 'fx') { r.post = !r.post; S.screenDirty = true; return false; }
     if (r.flatten) { S.confirmResample = null; flattenStart(r); S.screenDirty = true; return true; }
+    if (row === 'tail' && r.region && r.inPlace) return false;      /* (the clip stays as long as its region) */
     if (row === 'bars' || row === 'tail') { r.editing = !r.editing; S.screenDirty = true; return false; }
     return startResample();
 }
@@ -245,6 +257,14 @@ export function resampleOptionsBack() {
 }
 
 function barsLabel(n) { return n + (n === 1 ? ' bar' : ' bars'); }
+/* "Clip 3B, 4 bars", on a card: 19 characters fit, so a region's copy with a
+ * long name or length goes without the word ("3 U12, 200 steps") */
+function cardLine(what, tail) {
+    const s = what + ', ' + tail;
+    return s.length > 19 && what.startsWith('Clip ') ? s.slice(5) : s;
+}
+/* a region's length: whole bars, or steps */
+function stepsLabel(n) { return n % 16 ? n + (n === 1 ? ' step' : ' steps') : barsLabel(n / 16); }
 
 export function drawResampleOptions() {
     clear_screen();
@@ -260,7 +280,7 @@ export function drawResampleOptions() {
         place: { label: 'In place', value: r.inPlace ? 'On' : 'Off' },
         fx:    { label: 'Effects', value: r.post ? 'Post' : 'Pre' },
         warm:  { label: 'Warm-up', value: r.warm ? 'On' : 'Off' },
-        tail:  { label: 'Tail',    value: r.tail ? barsLabel(r.tail) : 'Off', editing: editing('tail') },
+        tail:  { label: 'Tail',    value: r.region && r.inPlace ? '-' : r.tail ? barsLabel(r.tail) : 'Off', editing: editing('tail') },
         start: { label: r.flatten ? 'Flatten' : 'Start', hdr: true },
     };
     drawKitHeader(r.flatten ? 'FLATTEN TRACK ' + (r.track + 1)
@@ -363,7 +383,9 @@ function startResample() {
     const clip = r.track >= 0;
     /* A clip is named as the MIDI export names it (`mngk 3B`); a scene says so. */
     const what = clip ? clipName(r.track, r.clip) : 'Scene ' + clipLetter(r.clip);
-    const base = sanitizeName(S.currentSetName) + ' ' + what + ' ' + r.bars + 'bar ' + Math.round(bpm) + 'bpm';
+    const len = r.region ? stepsLabel(r.steps) : barsLabel(r.bars);
+    const base = sanitizeName(S.currentSetName) + ' ' + what + ' ' +
+                 (r.region && r.steps % 16 ? r.steps + 'step ' : r.bars + 'bar ') + Math.round(bpm) + 'bpm';
     /* The directory is the HOST's to create: it hands every level it makes to
      * the user Move runs as. Made here, it would be root's. */
     /* In place: into the project's samples/, where the clip's own sample lives */
@@ -372,6 +394,15 @@ function startResample() {
     if (inPlace && !dir) { closeSampleFlow(); showActionPopupFor(2500, 'RESAMPLE FAILED', 'No project'); return false; }
     const path = freePath(base, dir);
     if (!path) { closeSampleFlow(); showActionPopupFor(2500, 'RESAMPLE FAILED', 'No free file name'); return false; }
+    if (inPlace && r.region) {
+        /* the region's clip takes the file only once it is in (song_au_bake),
+         * which needs the region the options were opened on */
+        closeSampleFlow();
+        if (!(r.id > 0)) { showActionPopupFor(2500, 'RESAMPLE FAILED', 'No region'); return false; }
+        songBakeClip({ t: r.track, c: r.clip, id: r.id, start: r.start, span: r.steps, path, warm: r.warm,
+                       what: cardLine('Clip ' + what, len), bake: !!r.bake });
+        return true;
+    }
     const common = r.bars + ' ' + (r.warm ? 1 : 0) + ' ' + r.tail;
     /* IN PLACE records the clip BEFORE the track's effects (resample_clip src
      * 2), as Flatten's Pre does: the clip goes on playing through those same
@@ -386,7 +417,7 @@ function startResample() {
         S.pendingDefaultSetParams.push({ key: 'resample_scene', val: r.clip + ' ' + common + ' |' + path });
     S.resampleTake = { path, file: path.slice(RESAMPLE_DIR.length + 1),
                        what: clip ? 'Clip ' + what : what,
-                       bars: r.bars + r.tail, loopBars: r.bars, warm: r.warm, at: nowMs(), seen: false,
+                       bars: r.bars + r.tail, len, warm: r.warm, at: nowMs(), seen: false,
                        stopSent: false, shownBar: -1,
                        inPlace: inPlace ? { t: r.track, c: r.clip } : null };
     closeSampleFlow();
@@ -398,7 +429,7 @@ function startResample() {
 function showRunning(t, where) {
     t.where = where;
     t.shownWhy = S.resampleRtWhy | 0;
-    showActionPopupFor(60000, 'RESAMPLING', t.what + ', ' + where, ...rtLines(t.shownWhy), 'Back cancels');
+    showActionPopupFor(60000, 'RESAMPLING', cardLine(t.what, where), ...rtLines(t.shownWhy), 'Back cancels');
 }
 
 /* Back while a take runs: the transport stop is the cancel. */
@@ -477,9 +508,9 @@ export function resampleTick() {
             /* In place: the clip starts over (its sample, steps and every
              * setting go, as Shift + Delete takes them), then picks the take */
             takeIntoClip(t.inPlace.t, t.inPlace.c, t.path);
-            finish(2500, 'RESAMPLED', t.what + ', ' + barsLabel(t.loopBars), 'In place');
+            finish(2500, 'RESAMPLED', cardLine(t.what, t.len), 'In place');
         }
-        else if (s) finish(2500, 'RESAMPLED', t.what + ', ' + barsLabel(t.loopBars), 'In Samples/dAVEBOx');
+        else if (s) finish(2500, 'RESAMPLED', cardLine(t.what, t.len), 'In Samples/dAVEBOx');
         else   finish(2500, 'RESAMPLE FAILED', 'Not saved');
         return;
     }

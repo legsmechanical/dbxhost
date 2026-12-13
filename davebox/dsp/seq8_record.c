@@ -275,6 +275,10 @@ static int rec_needed(seq8_instance_t *inst) {
         if (!fl_usrc(inst, i)) continue;
         fl_upfx(inst, i, &p);
         if ((p.repeat_times > 0 && p.delay_level > 0) || p.seq_arp_style != 0) return 1;
+        /* (or holds what a Bake or a Merge wrote in: strikes of no key, a tail) */
+        const clip_t *cl = fl_usrc(inst, i);
+        for (uint16_t k = 0; k < cl->note_count; k++)
+            if (cl->notes[k].active && (cl->notes[k].pad[1] & FL_PAD_OWN) && !(cl->notes[k].pad[1] & FL_PAD_KEY)) return 1;
     }
     return 0;
 }

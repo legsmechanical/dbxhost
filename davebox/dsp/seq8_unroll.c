@@ -524,6 +524,51 @@ static int ur_rx(const song_unroll_t *u, const clip_t *src, uint16_t sidx) {
     return (u->uq || u->fin) && u->tps_out != u->tps && src->step_ratchet[sidx] >= 2;
 }
 
+/* A written-in copy's note (Bake, Merge) keeps how it is struck (note_t
+ * pad[1], FL_PAD_*: the key it was struck by, an echo's or an arpeggio's own)
+ * — and, of no strike, its place among the tick's (pad[0]; a Slicer's is its
+ * sound, clip_snd_settle). */
+static void ur_mark(note_t *d, const note_t *n, const song_unroll_t *u) {
+    if (u->rmx || !n->pad[1]) return;
+    d->pad[1] = n->pad[1];
+    if (ur_inst->tracks[u->t].pad_mode != PAD_MODE_SLICER) d->pad[0] = n->pad[0];
+}
+/* ...and is as long as it says, whatever the clip's Len: one of no strike, a
+ * drum lane's (seq8_render.c). */
+static int ur_gate_own(const note_t *n, const song_unroll_t *u) {
+    return !u->rmx && n->pad[1] && (!(n->pad[1] & FL_PAD_KEY) || ur_inst->tracks[u->t].pad_mode == PAD_MODE_DRUM);
+}
+/* The region's tick its copy's TAIL is handed on at (song_tail_at_end) as
+ * the pass whose content ends at tick pe of it ends; -1: it is not. */
+static int64_t ur_tail_at(int64_t pe, uint32_t R, uint32_t tps) {
+    if (pe <= 0) return -1;
+    if (pe <= (int64_t)R) return pe;
+    return pe - (int64_t)R < (int64_t)tps ? (int64_t)R : -1;
+}
+/* A written-in copy's TAIL, as one pass of it ends at region tick `pe`: past
+ * the written clip's end it is that clip's TAIL, and before it (the copy
+ * going round, or a Combine's region ending inside the one clip) the echoes
+ * where they sound. */
+static void ur_tail(song_unroll_t *u, const clip_t *src, clip_t *dst, int64_t pe) {
+    const uint32_t lend = (uint32_t)src->length * u->tps;
+    const uint32_t span = u->uq ? u->R : ur_inst->song.fl.span;
+    const uint32_t lout = (u->uq ? u->len_out : ur_inst->song.fl.len_out) * u->tps_out;
+    if (pad_mode_sampled(ur_inst->tracks[u->t].pad_mode) || u->sc < CLIP_HID0 || (pe = ur_tail_at(pe, u->R, u->tps)) < 0) return;
+    for (uint16_t i = 0; i < src->note_count; i++) {
+        const note_t *n = &src->notes[i];
+        if (!n->active || n->tick < lend || (n->pad[1] & FL_PAD_TAIL) != FL_PAD_TAIL || (n->pad[1] & FL_PAD_KEY)) continue;
+        uint32_t at = u->xo + (uint32_t)pe + (n->tick - lend);
+        const int out = at >= span;
+        if (out) at = lout + (at - span);
+        if (at + 1u > u->tend) u->tend = at + 1u;
+        if (!dst) { u->notes++; continue; }
+        const int ni = clip_insert_note(dst, at, n->gate, n->pitch, n->vel);
+        if (ni < 0) continue;
+        dst->notes[ni].pad[1] = out ? n->pad[1]
+                              : (uint8_t)(FL_PAD_OWN | (ur_inst->tracks[u->t].pad_mode == PAD_MODE_DRUM ? n->pad[1] & FL_PAD_WAIT : 0));
+    }
+}
+
 /* Passes [u->k, ...) until the budget runs out: count the notes (dst NULL) or
  * write them. 1 = every pass done. */
 static int ur_notes(song_unroll_t *u, const clip_t *src, clip_t *dst) {
@@ -580,6 +625,7 @@ static int ur_notes(song_unroll_t *u, const clip_t *src, clip_t *dst) {
                             const int rni = clip_insert_note(dst, w, rc >= 2 ? n->gate : (uint16_t)rsp, n->pitch, n->vel);
                             if (rni < 0) continue;
                             ur_snd(rni, src, n, sidx, u->rmx, u->t);
+                            ur_mark(&dst->notes[rni], n, u);
                             const uint16_t d = note_step(w, dst->cap, u->tps_out);
                             if (!ur_claim(d, 2, 0, 0)) continue;
                             dst->step_random[d] = src->step_random[sidx];
@@ -662,9 +708,10 @@ static int ur_notes(song_unroll_t *u, const clip_t *src, clip_t *dst) {
                     const uint32_t w = ur_place(u, dst, (uint32_t)F, !(m && u->aud), F - ed + dl, dl);
                     spent += 4u;
                     if (u->wi) { (void)fl_wi_note(u, src, dst, w, n, sidx); continue; }   /* Flatten: its effects written in */
-                    const int wni = clip_insert_note(dst, w, u->lenb ? u->lenb : n->gate, n->pitch, n->vel);
+                    const int wni = clip_insert_note(dst, w, u->lenb && !ur_gate_own(n, u) ? u->lenb : n->gate, n->pitch, n->vel);
                     if (wni < 0) continue;
                     ur_snd(wni, src, n, sidx, u->rmx, u->t);
+                    ur_mark(&dst->notes[wni], n, u);
                     const uint16_t d = note_step(w, dst->cap, u->tps_out);
                     const uint8_t mine = w >= (uint32_t)d * u->tps_out ? 2 : 1;
                     /* the step's settings are a note's on its start, or the first early one's */
@@ -677,6 +724,7 @@ static int ur_notes(song_unroll_t *u, const clip_t *src, clip_t *dst) {
                 }
             }
         }
+        if (!u->wi && u->k >= u->kp) ur_tail(u, src, dst, base + (int64_t)u->cyc);   /* (written in: the walk's, fl_tail_push) */
         spent += src->note_count + 1u;
         u->k++;
         if (spent >= UR_NOTE_BUDGET) break;
@@ -1071,7 +1119,7 @@ static void ur_lane_setup(song_unroll_t *u, const drum_lane_t *ln) {
     ur_len(u, ln->pfx_params.note_length_mode);
     u->len_out = (u->R + u->tps_out - 1u) / u->tps_out;
     if (u->len_out < 1) u->len_out = 1;
-    u->notes = 0;
+    u->notes = 0; u->tend = 0;
 }
 
 /* Region setup for a drum region. 0 = carry on; 1 = ended (abandoned). */
@@ -1204,7 +1252,11 @@ static int song_unroll_run(seq8_instance_t *inst, const song_job_t *j) {
              * the step after the last is stored on a step of its own (at the
              * storage's end it would round to step 0, and a partial quantize
              * would fire it mid-clip) */
-            const uint32_t need = u->len_out < CLIP_CAP_MAX ? u->len_out + 1u : u->len_out;
+            uint32_t need = u->len_out < CLIP_CAP_MAX ? u->len_out + 1u : u->len_out;
+            if (u->tend) {                        /* (and its tail past the end, as Bake stores it) */
+                const uint32_t tn = (u->tend + u->tps_out - 1u) / u->tps_out + 1u;
+                if (tn > need) need = tn;
+            }
             const uint32_t by_len = (need + SEQ_STEPS - 1) / SEQ_STEPS * SEQ_STEPS;
             const uint32_t by_notes = (u->notes + MAX_NOTES_PER_CLIP - 1) / MAX_NOTES_PER_CLIP * SEQ_STEPS;
             u->cap = by_len > by_notes ? by_len : by_notes;

@@ -7,7 +7,7 @@
  */
 
 import { songEnter, songReturn, songLeave, songOnCC, songOnPlay, songOnRec, songModalUp, songCloseOpen, songBackChord, songOwnsClick, songUndoRefused,
-         songClipEdPlay, songClipEdExit, songClipEdUp, songClipEdAssign, songClipEdSidesOff, songCopyRefused,
+         songClipEdPlay, songClipEdExit, songClipEdUp, songClipEdAssign, songClipEdSidesOff,
          songSessionAsk, songPasteAsk, rowSlots, songSqPress } from './ui_song.mjs';
 import { inputBankKnob, inputBankReset } from './ui_audio_input.mjs';
 import { auRecPress } from './ui_audio_rec.mjs';
@@ -66,11 +66,12 @@ import { autoBankClick, autoBankJog, autoBankBack, autoBankDeleteClick, autoBank
          autoBankJumpTarget, autoBankRestoreMenu, autoCyclePageStep,
          autoLanePinJump, autoLanePinClear, laneHome } from './ui_automation_bank.mjs';
 import { automationParamEdit, automationCaptureCommit, automationCaptureCommitAfterNotes,
-         automationCaptureClear, automationClearBanksQueued, automationShiftTap } from './ui_automation.mjs';
+         automationCaptureClear, automationClearBanksQueued, automationShiftTap,
+         automationNoteListChangedElsewhere } from './ui_automation.mjs';
 import { sessStripTargets, engineLoadedModule, engineModuleName, slotIndex,
          moveBusForChannel, moveBusPrefix } from './ui_engine.mjs';
 import { moduleIdOf } from './ui_discover.mjs';
-import { BANK_MAP_TRACK_POPUP_MS, SEQ_PAGE_POPUP_MS, seqAutoTargetForKnob, SEQ_AUTO_TARGETS, AU_AUTO_BANK, auAutoBank, midiTargetIsMidi, DEFAULT_TRACK_OCTAVE, BANK_REMIX, BANK_INPUT } from './ui_constants.mjs';
+import { CLIP_HID0, BANK_MAP_TRACK_POPUP_MS, SEQ_PAGE_POPUP_MS, seqAutoTargetForKnob, SEQ_AUTO_TARGETS, AU_AUTO_BANK, auAutoBank, midiTargetIsMidi, DEFAULT_TRACK_OCTAVE, BANK_REMIX, BANK_INPUT } from './ui_constants.mjs';
 import { bankKnobLockTurn, performTypeChange, cancelTypeChange,
          performModuleChange, cancelModuleChange, soundJumpToParam, soundOpenModule, instrPickResume } from './ui_sound.mjs';
 import { auPurgeRun, closeAudioChooser, askClearAudioClip } from './ui_audio_chooser.mjs';
@@ -497,21 +498,10 @@ function _onCC_jog(d1, d2) {
     if (d1 === 3 && d2 === 127 && S.recordBlockedDialog) {
         const _sel = S.recordBlockedDialogSel | 0;
         S.recordBlockedDialog = false;
-        if (_sel === 1 && songCopyRefused('BAKE')) {
-            /* (a unique region's copy: nothing to bake there) */
-        } else if (_sel === 1) {
+        if (_sel === 1) {
             /* Open bake confirm at active clip — same path as Capture-bare-tap. */
             S.sampleFlow = false;          /* not from the Sample menu: Back closes it */
-            const _bt = S.activeTrack, _bc = S.trackActiveClip[_bt];
-            const _isDrum = S.trackPadMode[_bt] === PAD_MODE_DRUM;
-            S.confirmBake             = true;
-            S.confirmBakeIsDrum       = _isDrum;
-            S.confirmBakeIsMultiLoop  = !_isDrum;
-            S.confirmBakeSel          = _isDrum ? 2 : 1;
-            S.confirmBakeTrack        = _bt;
-            S.confirmBakeClip         = _bc;
-            S.confirmBakeDrumLoopOpen = false;
-            S.confirmBakeWrapPhase    = false;
+            _openBakeConfirm();
         }
         S.screenDirty = true;
         forceRedraw();
@@ -582,17 +572,7 @@ function _onCC_jog(d1, d2) {
                 return;
             }
         } else if (!S.confirmBakeIsDrum) {
-            if (S.confirmBakeSel === 0) {
-                const _bt = S.confirmBakeTrack, _bc = S.confirmBakeClip;
-                bakeSend(_bt + ' ' + _bc + ' 0 1 0 0', true, () => {
-                    noteUndoUnit(); S.undoSeqArpSnapshot = null;
-                    showActionPopup('BAKED');
-                    S.pendingBankRefresh = _bt;
-                    S.pendingStepsReread      = 2;
-                    S.pendingStepsRereadTrack = _bt;
-                    S.pendingStepsRereadClip  = _bc;
-                });
-            }
+            if (S.confirmBakeSel === 0) _bakeCopy(S.confirmBakeTrack, S.confirmBakeClip, 0);
         } else if (S.confirmBakeDrumLoopOpen) {
             /* drum step 2: loop count — 0=CANCEL, 1-3 = 1x/2x/4x → wrap dialog */
             if (S.confirmBakeDrumLoopSel > 0 && S.confirmBakeDrumMode === 2 &&
@@ -617,7 +597,9 @@ function _onCC_jog(d1, d2) {
             return;
         } else {
             /* drum step 1: 0=CLIP, 1=LANE, 2=CANCEL */
-            if (S.confirmBakeSel < 2) {
+            if (S.confirmBakeSel < 2 && S.confirmBakeClip >= CLIP_HID0) {
+                _bakeCopy(S.confirmBakeTrack, S.confirmBakeClip, S.confirmBakeSel === 0 ? 2 : 1);
+            } else if (S.confirmBakeSel < 2) {
                 S.confirmBakeDrumMode     = S.confirmBakeSel === 0 ? 2 : 1;
                 S.confirmBakeDrumLoopOpen = true;
                 S.confirmBakeDrumLoopSel  = 1;
@@ -4072,12 +4054,6 @@ function _onCC_transport(d1, d2) {
 /* The Sample menu's pick (ui_resample.mjs holds the menu itself). */
 function _sampleMenuPick() {
     const id = sampleMenuPick();
-    /* (a unique region's copy: Session clips only — ui_song songCopyRefused) */
-    if ((id === 'bake' || id === 'resample_clip') && songCopyRefused(id === 'bake' ? 'BAKE' : 'RESAMPLE')) {
-        closeSampleFlow();
-        forceRedraw();
-        return;
-    }
     if (id === 'bake') {
         if (S.sessionView) { S.scenePickFor = 'bake'; S.pendingSceneBakePicker = true; }
         else _openClipBake();
@@ -4110,16 +4086,39 @@ function _openClipBake() {
         if (S.confirmResample) { S.confirmResample.inPlace = true; S.confirmResample.bake = true; }
         return;
     }
-    const _isDrum = S.trackPadMode[_bt] === PAD_MODE_DRUM;
+    _openBakeConfirm();
+}
+
+/* The bake confirm for the active track's clip. A unique region's own copy
+ * (a row past the Session's, in the region clip editor) bakes as the region
+ * plays it: no loop count and no wrap to ask, its echoes past the end ringing
+ * on into what follows. */
+function _openBakeConfirm() {
+    const _bt = S.activeTrack, _bc = S.trackActiveClip[_bt];
+    const _isDrum = S.trackPadMode[_bt] === PAD_MODE_DRUM, _copy = _bc >= CLIP_HID0;
     S.confirmBake             = true;
     S.confirmBakeIsDrum       = _isDrum;
-    S.confirmBakeIsMultiLoop  = !_isDrum;
-    S.confirmBakeSel          = _isDrum ? 2 : 1;
+    S.confirmBakeIsMultiLoop  = !_isDrum && !_copy;
+    S.confirmBakeSel          = _isDrum ? 2 : _copy ? 0 : 1;
     S.confirmBakeTrack        = _bt;
     S.confirmBakeClip         = _bc;
     S.confirmBakeDrumLoopOpen = false;
     S.confirmBakeWrapPhase    = false;
     S.screenDirty             = true;
+}
+
+/* A unique region's copy baked: mode 0 its clip, 1 the active drum lane, 2
+ * every drum lane (through the track's MIDI FX module where one is in play). */
+function _bakeCopy(t, c, mode) {
+    if (mode !== 1 && bakeNeedsPrint(t)) { printStart(t, c, 1); return; }
+    bakeSend(t + ' ' + c + ' ' + mode + ' 1 ' + (mode === 1 ? S.activeDrumLane[t] : 0) + ' 0', false, () => {
+        noteUndoUnit(); S.undoSeqArpSnapshot = null;
+        showActionPopup('BAKED');
+        automationNoteListChangedElsewhere();        /* (its effects' automation went into the notes) */
+        S.pendingBankRefresh      = t;
+        if (mode) { S.pendingDrumResync = 2; S.pendingDrumResyncTrack = t; }
+        else { S.pendingStepsReread = 2; S.pendingStepsRereadTrack = t; S.pendingStepsRereadClip = c; }
+    });
 }
 
 /* Live merge, from the Sample menu (it was Shift+Sample until 2026-10-25).

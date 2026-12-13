@@ -131,6 +131,19 @@ static int resample_scene_bars(const seq8_instance_t *inst, int c) {
     return rs_bars(lcm, longest, over);
 }
 
+/* resample_span_tT_cC: the song steps the region playing hidden row C of
+ * track T covers, or 0 0 — none does, or nothing in the row sounds. */
+static void resample_region_span(const seq8_instance_t *inst, int t, int c, uint32_t *a, uint32_t *b) {
+    uint32_t lcm = 1, longest = 0;
+    int over = 0;
+    if (song_copy_at(inst, t, c, a, b)) {
+        const au_clip_t *ac = &inst->au_store[t][c];
+        rs_fold_track(inst, t, c, &lcm, &longest, &over);
+        if (longest || (inst->tracks[t].pad_mode == PAD_MODE_AUDIO && ac->npart)) return;
+    }
+    *a = *b = 0;
+}
+
 /* One track's clip C: its own length in whole bars — a drum clip's lanes may
  * differ, so where they line up (the same 32-bar cap). 0 = no notes. */
 static int resample_clip_bars(const seq8_instance_t *inst, int t, int c) {
@@ -592,11 +605,13 @@ static void resample_tick(seq8_instance_t *inst) {
     if (inst->resample_state == RS_ARMED && abs >= inst->resample_start_tick) {
         inst->resample_state     = RS_STARTING;
         inst->resample_lead_wait = LEAD_BLOCKS;
-        if (inst->resample_start_tick) rs_relaunch_once(inst);
+        if (inst->resample_start_tick && !song_takes(inst)) rs_relaunch_once(inst);   /* (the song's loop has launched its own) */
     }
     /* The pass is over: every clip stops at this bar line, before any track
      * plays it, so the tail is ring-out. */
-    if (abs == inst->resample_end_tick) {
+    if (abs == inst->resample_end_tick && song_takes(inst)) {
+        song_take_over(inst);
+    } else if (abs == inst->resample_end_tick) {
         for (t = 0; t < NUM_TRACKS; t++) {
             inst->tracks[t].queued_clip       = -1;
             if (inst->tracks[t].clip_playing) inst->tracks[t].pending_page_stop = 1;
@@ -657,10 +672,38 @@ static void resample_scene_start(seq8_instance_t *inst, const char *val) {
     rs_launch(inst, bars, warm, tail, path);
 }
 
+/* Track t's instrument for a take of it at point `src` (*src set right):
+ * what it plays, or refused (0) — no instrument, or muted. */
+static int rs_clip_dest(seq8_instance_t *inst, int t, int *src, midi_dest_t *dst) {
+    const play_fx_t *fx = &inst->tracks[t].pfx;
+    *dst = midi_dest_resolve(fx->route, fx->slot, fx->midi_to);
+    if (*src < RS_SRC_WET || *src > RS_SRC_FX) *src = RS_SRC_WET;
+    if (!dst->emit || (dst->route != ROUTE_SCHWUNG && dst->route != ROUTE_MOVE)
+            || (*src != RS_SRC_WET && !g_ext->capture_start_src))
+        inst->resample_err = RS_ERR_ROUTE;
+    else if (effective_mute(inst, t))
+        inst->resample_err = RS_ERR_MUTED;
+    if (inst->resample_err) { inst->resample_state = RS_FAILED; return 0; }
+    return 1;
+}
+/* ...recorded in real time: where from. */
+static void rs_clip_source(seq8_instance_t *inst, int t, int src, const midi_dest_t *dst) {
+    inst->resample_src  = (uint8_t)src;
+    inst->resample_move = dst->route == ROUTE_MOVE;
+    if (inst->resample_move) {
+        /* the Move track it plays: its channel (a follower's, the followed track's) */
+        const int ch = dst->channel != MIDI_DEST_KEEP_CH ? dst->channel : (inst->tracks[t].channel & 0x0F);
+        inst->resample_slot = (uint8_t)(ch > 3 ? 3 : ch);
+    } else {
+        inst->resample_slot = dst->slot;
+    }
+}
+
 /* set_param "resample_clip" = "T C bars warmup tail src |path": track T's clip
  * C ALONE (no other track plays), Wet (the mix) or one point on the track (Dry,
  * Pre, FX — its chain slot, or a Move instrument's Move FX bus). A MIDI track
- * that follows another records that track's instrument. */
+ * that follows another records that track's instrument. C a hidden row: a
+ * unique region's own copy, played over its region by the song. */
 static void resample_clip_launch(seq8_instance_t *inst, const char *val, int offline_ok) {
     int tr_i = -1, c = -1, bars = 0, warm = 0, tail = 0, src = 0, t;
     const char *path = strchr(val, '|');
@@ -669,31 +712,25 @@ static void resample_clip_launch(seq8_instance_t *inst, const char *val, int off
     if (tr_i < 0 || tr_i >= NUM_TRACKS) {
         inst->resample_err = RS_ERR_ARGS; inst->resample_state = RS_FAILED; return;
     }
-    if (rs_refuse(inst, c, bars, tail, path)) return;
-    {
-        const play_fx_t *fx = &inst->tracks[tr_i].pfx;
-        dst = midi_dest_resolve(fx->route, fx->slot, fx->midi_to);
+    if (c >= CLIP_HID0) {
+        /* a unique region's own copy: its region, as the song plays it
+         * (song_take), exactly that long (`bars` not read) */
+        char v[sizeof inst->resample_path + 64];
+        uint32_t a, b;
+        if (!path || !song_copy_at(inst, tr_i, c, &a, &b)
+                || snprintf(v, sizeof v, "%d %u %u %d %d %d %s", tr_i, (unsigned)a, (unsigned)b, warm ? 1 : 0, tail, src, path) >= (int)sizeof v) {
+            inst->resample_err = RS_ERR_ARGS; inst->resample_state = RS_FAILED; return;
+        }
+        song_take_launch(inst, v, offline_ok);
+        return;
     }
-    if (src < RS_SRC_WET || src > RS_SRC_FX) src = RS_SRC_WET;
-    if (!dst.emit || (dst.route != ROUTE_SCHWUNG && dst.route != ROUTE_MOVE)
-            || (src != RS_SRC_WET && !g_ext->capture_start_src))
-        inst->resample_err = RS_ERR_ROUTE;
-    else if (effective_mute(inst, tr_i))
-        inst->resample_err = RS_ERR_MUTED;
-    if (inst->resample_err) { inst->resample_state = RS_FAILED; return; }
+    if (rs_refuse(inst, c, bars, tail, path)) return;
+    if (!rs_clip_dest(inst, tr_i, &src, &dst)) return;
     /* faster than real time when the host can (rs_offline_try) */
     inst->resample_rt_why = dst.route == ROUTE_SCHWUNG ? RS_RT_NONE : RS_RT_MOVE;
     if (offline_ok && dst.route == ROUTE_SCHWUNG && rs_offline_try(inst, bars, tail, src, dst.slot, val, path)) return;
     rs_remember_armed(inst);
-    inst->resample_src  = (uint8_t)src;
-    inst->resample_move = dst.route == ROUTE_MOVE;
-    if (inst->resample_move) {
-        /* the Move track it plays: its channel (a follower's, the followed track's) */
-        const int ch = dst.channel != MIDI_DEST_KEEP_CH ? dst.channel : (inst->tracks[tr_i].channel & 0x0F);
-        inst->resample_slot = (uint8_t)(ch > 3 ? 3 : ch);
-    } else {
-        inst->resample_slot = dst.slot;
-    }
+    rs_clip_source(inst, tr_i, src, &dst);
     for (t = 0; t < NUM_TRACKS; t++) {
         inst->tracks[t].queued_clip       = -1;
         inst->tracks[t].will_relaunch     = 0;

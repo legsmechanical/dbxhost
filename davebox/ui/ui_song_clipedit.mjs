@@ -117,16 +117,6 @@ function clipEdEnter(w, name, t) {
 
 export function songClipEdUp() { return !!S.songClipEd; }
 
-/* Bake, Print and Resample take Session clips only: on a unique region's own
- * copy (the editor's clip, a row past the Session's) the engine does nothing,
- * so the Sample menu's Bake clip... and Resample clip... say so instead.
- * true: refused. */
-export function songCopyRefused(verb) {
-    if (S.sessionView || !(S.trackActiveClip[S.activeTrack] >= SESSION_ROWS)) return false;
-    showActionPopup('CAN NOT ' + verb, 'IN A UNIQUE REGION');
-    return true;
-}
-
 /* The editor's region, live (an edit elsewhere can renumber it), and its index. */
 function clipEdRegion() {
     const e = S.songClipEd;
@@ -145,6 +135,9 @@ export function songClipEdLabel() {
     if (!r) return e.name;
     return regionLabel(r.w, r.i) + (isUnique(r.w) ? '' : ' LINKED');
 }
+
+/* ...and its id, as the engine names it (0: no editor up). */
+export function songClipEdRegionId() { return S.songClipEd ? S.songClipEd.id : 0; }
 
 /* The editor's track row: what track t plays in the region — its Session
  * clip's letter when linked, the region's letter (U) for a

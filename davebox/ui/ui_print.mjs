@@ -21,7 +21,8 @@ import { slotIndex, engineLoadedModule, engineGet, engineSet, engineSetChainPara
          engineSaveState } from './ui_engine.mjs';
 import { showActionPopupFor } from './ui_persistence.mjs';
 import { noteUndoUnit } from './ui_state.mjs';
-import { PAD_MODE_DRUM } from './ui_constants.mjs';
+import { CLIP_HID0, PAD_MODE_DRUM } from './ui_constants.mjs';
+import { automationNoteListChangedElsewhere } from './ui_automation.mjs';
 import { MoveBack, MoveShift } from '/data/UserData/schwung/shared/constants.mjs';
 
 /* { t, c, loops, slot, polled } while a print runs; null otherwise. */
@@ -53,10 +54,11 @@ export function midiFxLeftOut() {
  * (and a notice) when it cannot start. */
 export function printStart(t, c, loops) {
     const slot = slotIndex(t);
-    if (!S.shiftHeld) {
+    const copy = c >= CLIP_HID0;            /* (a unique region's copy: once over, as the region plays it; never live) */
+    if (!S.shiftHeld || copy) {
         host_module_set_param('print_offline', t + ' ' + c + ' ' + loops + ' 0');
-        printing = { t, c, loops, slot, polled: 0, offline: true };
-        showActionPopupFor(60000, 'BAKING ' + loops + 'x', 'MIDI FX', 'Back cancels');
+        printing = { t, c, loops, slot, polled: 0, offline: true, copy };
+        showActionPopupFor(60000, copy ? 'BAKING' : 'BAKING ' + loops + 'x', 'MIDI FX', 'Back cancels');
         return true;
     }
     if (S.playing) {
@@ -97,7 +99,8 @@ export function printTick() {
         host_module_set_param('print_done', '1');
         engineSaveState();
         noteUndoUnit(); S.undoSeqArpSnapshot = null;
-        showActionPopupFor(2500, 'BAKED', p.loops + 'x', 'MIDI FX bypassed');
+        if (p.copy) { showActionPopupFor(2500, 'BAKED', 'MIDI FX bypassed'); automationNoteListChangedElsewhere(); }
+        else showActionPopupFor(2500, 'BAKED', p.loops + 'x', 'MIDI FX bypassed');
         S.pendingBankRefresh      = p.t;
         S.pendingStepsReread      = 2;
         S.pendingStepsRereadTrack = p.t;
@@ -119,7 +122,8 @@ export function printTick() {
         else if (err === 7) showActionPopupFor(2500, 'CAN NOT BAKE', 'CLIP CHANGING');
         else if (err === 3) showActionPopupFor(2500, 'CAN NOT BAKE', 'TAKE TOO LONG');
         else if (err === 8) showActionPopupFor(2500, 'CAN NOT BAKE', 'TOO MANY NOTES');
-        else if (p.offline) showActionPopupFor(2500, 'BAKE FAILED', 'MIDI FX would not run', 'Shift+bake prints it live');
+        else if (p.copy)    showActionPopupFor(2500, 'BAKE FAILED', 'MIDI FX did not run');
+        else if (p.offline) showActionPopupFor(2500, 'BAKE FAILED', 'MIDI FX did not run', 'Shift+bake: play it');
         else                showActionPopupFor(2000, 'BAKE STOPPED');
     } else if (!printing.offline && printing.polled % 50 === 0) {
         showActionPopupFor(60000, 'PRINTING ' + printing.loops + 'x', 'MIDI FX, live', 'Back cancels');

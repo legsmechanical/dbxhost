@@ -232,15 +232,19 @@ static int fl_wi_note(song_unroll_t *u, const clip_t *src, clip_t *dst, int64_t 
     const int vel = clamp_i((int)n->vel + fx->velocity_offset, 1, 127);
     const int sa = inst->scale_aware && (tr->pad_mode == PAD_MODE_MELODIC_SCALE || tr->pad_mode == PAD_MODE_CONDUCT);
     uint8_t gen[MAX_GEN_NOTES];
-    const int gc = pfx_build_gen_notes(inst, sa, fx, (int)n->pitch, 0 /* the track's transpose stays live */, gen);
-    const uint32_t r = src->step_ratchet[sidx] < 2 ? 1u : src->step_ratchet[sidx];
+    int gc = pfx_build_gen_notes(inst, sa, fx, (int)n->pitch, 0 /* the track's transpose stays live */, gen);
+    /* a written-in copy's echo (a strike of no key): out as it is, its first
+     * note alone (seq8_render.c) */
+    const int own = !u->rmx && (n->pad[1] & (uint8_t)~FL_PAD_WAIT) == FL_PAD_OWN;
+    if (own && gc > 1) gc = 1;
+    const uint32_t r = own || src->step_ratchet[sidx] < 2 ? 1u : src->step_ratchet[sidx];
     const uint32_t sub = r > 1 ? u->tps / r : 0;
-    uint32_t g = r > 1 ? (sub ? sub : 1u) : gate;
+    uint32_t g = r > 1 ? (sub ? sub : 1u) : own || (inst->song.fl.drum && n->pad[1]) ? n->gate : gate;
     /* a drum lane's hit sounds at least its lane's own GATE_TICKS x Gate
      * (drum_pfx_note_off): the one clip's lane plays that floor at its own
      * Gate (f->ugt) — the regions' own where they share it, else their
      * lowest, and this region's floor written into the hit (a ratchet's too) */
-    if (inst->song.fl.drum && (uint32_t)fx->gate_time != inst->song.fl.ugt) {
+    if (inst->song.fl.drum && !own && (uint32_t)fx->gate_time != inst->song.fl.ugt) {
         const uint32_t lg = (GATE_TICKS * (uint32_t)fx->gate_time + 50u) / 100u;
         if (lg > g) g = lg;
     }
@@ -255,7 +259,7 @@ static int fl_wi_note(song_unroll_t *u, const clip_t *src, clip_t *dst, int64_t 
         for (int gi = 0; gi < gc; gi++) {
             made++;
             int ni;
-            if (!dst || (ni = clip_insert_note(dst, tk, (uint16_t)g, gen[gi], (uint8_t)vel)) < 0) continue;
+            if (!dst || (ni = clip_insert_note(dst, tk, (uint16_t)g, gen[gi], own ? n->vel : (uint8_t)vel)) < 0) continue;
             dst->notes[ni].pad[0] = gen[0];        /* its primary: a scale-aware echo moves every copy by the primary's degrees */
             ur_snd(ni, src, n, sidx, u->rmx, u->t);   /* (a Slicer's: its own sound) */
             dst->notes[ni].suppress_until_wrap = k ? 1 : 0;   /* (a ratchet's later hit: fl_after; this row is never played) */
@@ -530,7 +534,7 @@ static void fl_echo_drop(song_flat_t *f, clip_t *d, uint32_t t) {
 static void fl_echoes(seq8_instance_t *inst, song_flat_t *f, clip_t *d, const clip_t *T, uint32_t q, int to_arp) {
     play_fx_t *fx = &fl_fx;
     const note_t *n = &T->notes[fl_ix[q]];
-    if (fx->repeat_times <= 0 || fx->delay_level <= 0) return;
+    if (fx->repeat_times <= 0 || fx->delay_level <= 0 || pad_mode_sampled(inst->tracks[f->t].pad_mode)) return;   /* (no echo on Audio: bake_no_echo) */
     const int dclk = CLOCK_VALUES[fx->delay_time_idx] / 5;   /* 480 -> 96 PPQN */
     if (dclk <= 0) return;
     /* queued as playback queues them: whether a later note-on drops them is
@@ -640,6 +644,22 @@ static int fl_walk_begin(seq8_instance_t *inst, const clip_t *T) {
  * such tie (echoes due on a tick before its notes, offs before ons) and is
  * exact everywhere else; Bake takes the same. A test
  * comparing a bake with live playback keeps its echoes off its notes' ticks. */
+static uint32_t fl_tail_of(const seq8_instance_t *inst, int i, uint32_t *end);
+/* Region i's walk ended: its copy's TAIL (written in by a Bake or a Merge
+ * before) queued as its echoes were, to ring on into what comes next. */
+static void fl_tail_push(const seq8_instance_t *inst, int i) {
+    uint32_t end = 0;
+    if (!fl_tail_of(inst, i, &end)) return;
+    const clip_t *cl = fl_usrc(inst, i);
+    const uint32_t lend = (uint32_t)cl->length * (cl->ticks_per_step ? cl->ticks_per_step : TICKS_PER_STEP);
+    for (uint16_t k = 0; k < cl->note_count; k++) {
+        const note_t *n = &cl->notes[k];
+        if (!n->active || n->tick < lend || (n->pad[1] & FL_PAD_TAIL) != FL_PAD_TAIL || (n->pad[1] & FL_PAD_KEY)) continue;
+        fl_ev_src = inst->song.fl.drum && (n->pad[1] & FL_PAD_WAIT) && fl_last_t != UINT32_MAX ? fl_last_t + 1u : 0;
+        fl_ev_push_g(end + (n->tick - lend), 1, n->pitch, n->vel, n->gate);
+    }
+    fl_ev_src = 0;
+}
 /* Every region, in order, from f->ri: its notes, echoes and arpeggio into d
  * (NULL: counted). 1 = done. */
 static int fl_walk(seq8_instance_t *inst, const clip_t *T, clip_t *d) {
@@ -675,13 +695,14 @@ static int fl_walk(seq8_instance_t *inst, const clip_t *T, clip_t *d) {
                 const note_t *n = &T->notes[fl_ix[f->p2]];
                 /* this region's Retrig, as a source strikes (once: its copies on
                  * this tick are the same strike) */
-                if (fl_fx.delay_retrig && (f->drum || !(nt == fl_last_t && n->pad[1] == fl_last_k))) fl_echo_drop(f, d, nt);
-                fl_last_t = nt; fl_last_k = n->pad[1];
+                const int own = n->pad[1] >= 0xFE;     /* (an echo written in before: no strike, so it drops and makes none) */
+                if (!own && fl_fx.delay_retrig && (f->drum || !(nt == fl_last_t && n->pad[1] == fl_last_k))) fl_echo_drop(f, d, nt);
+                if (!own) { fl_last_t = nt; fl_last_k = n->pad[1]; }
                 fl_wsrc = fl_ix[f->p2];
-                if (n->pad[1] >= 0xFE) { fl_keep_wait = n->pad[1] == 0xFE; fl_out(f, d, n->tick, n->gate, n->pitch, n->vel); fl_keep_wait = 0; }
+                if (own) { fl_keep_wait = n->pad[1] == 0xFE; fl_out(f, d, n->tick, n->gate, n->pitch, n->vel); fl_keep_wait = 0; }
                 else fl_src_on(f, d, n->tick, n->pad[1], n->pitch, n->vel, n->gate);
                 fl_wsrc = -1;
-                fl_echoes(inst, f, d, T, f->p2, 0);
+                if (!own) fl_echoes(inst, f, d, T, f->p2, 0);
                 f->p2++;
             }
         } else {
@@ -761,6 +782,7 @@ static int fl_walk(seq8_instance_t *inst, const clip_t *T, clip_t *d) {
             fl_pend_flush(f, d);
             fl_evn = 0;                           /* its own held notes end with it (the arp restarts with a section) */
         }
+        fl_tail_push(inst, f->ri);
         f->rin = 0;
         f->ri++;
     }
@@ -903,7 +925,8 @@ static int fl_region_setup(seq8_instance_t *inst, int i, int notes) {
     if (notes) ur_map_cycle(u, src);
     /* a Combine over a Slicer clip with REMIX on: what it plays is the remix */
     u->rmx = notes && tr->pad_mode == PAD_MODE_SLICER && src->pfx_params.rmx_on;
-    if (u->rmx) { ur_inst = inst; fl_rmx_build(inst, f->t, sc); }   /* (its slices read through the instance, as Make unique reads them) */
+    ur_inst = inst;
+    if (u->rmx) fl_rmx_build(inst, f->t, sc);   /* (its slices read through the instance, as Make unique reads them) */
     return 1;
 }
 
@@ -1048,6 +1071,53 @@ static int fl_comb_refuse_drum(const seq8_instance_t *inst) {
         fl_upfx(inst, i, &p);
         p.quantize = 0; p.note_length_mode = 0;
         if (!seen) { p0 = p; seen = 1; } else if (!fl_pfx_same(&p, &p0)) return 1;
+    }
+    return 0;
+}
+
+/* Region i's TAIL (a written-in copy's echoes past its end: ur_tail), where
+ * its region ends at its content's end: the region's end in the span, and how
+ * far past it the last one sounds. 0 = none handed on. */
+static uint32_t fl_tail_of(const seq8_instance_t *inst, int i, uint32_t *end) {
+    const song_t *s = &inst->song;
+    const song_rg_t *r = fl_rg(s, i);
+    const clip_t *cl = fl_usrc(inst, i);
+    if (!cl || SONG_RG_LINKED(r) || pad_mode_sampled(inst->tracks[s->fl.t].pad_mode)) return 0;   /* (no echoes on Audio) */
+    const song_span_t sp = fl_sp(s, i);
+    const uint32_t tps = cl->ticks_per_step ? cl->ticks_per_step : TICKS_PER_STEP;
+    const uint32_t lend = (uint32_t)cl->length * tps, R = sp.len * (uint32_t)TICKS_PER_STEP;
+    const uint32_t cyc = (uint32_t)playback_cycle_steps(cl->playback_dir, cl->playback_audio_reverse, cl->length) * tps;
+    if (!cyc) return 0;
+    const uint32_t rem = (r->off * (uint32_t)TICKS_PER_STEP + R) % cyc;
+    if (rem && cyc - rem >= tps) return 0;
+    uint32_t far = 0;
+    for (uint16_t k = 0; k < cl->note_count; k++) {
+        const note_t *n = &cl->notes[k];
+        if (!n->active || n->tick < lend || (n->pad[1] & FL_PAD_TAIL) != FL_PAD_TAIL || (n->pad[1] & FL_PAD_KEY)) continue;
+        const uint32_t e = n->tick - lend + (n->gate ? n->gate : 1u);
+        if (e > far) far = e;
+    }
+    *end = (sp.start - s->fl.a0) * (uint32_t)TICKS_PER_STEP + R;
+    return far;
+}
+/* Does a region's TAIL ring into a later one whose effects would take it (a
+ * SEQ ARP) or drop it (a note's Retrig)? Then the copy is written in, as the
+ * song plays it: kept live, those echoes are the copy's own notes, which no
+ * effect touches. */
+static int fl_tail_heard(const seq8_instance_t *inst) {
+    const song_t *s = &inst->song;
+    const song_flat_t *f = &s->fl;
+    for (int i = 0; i + 1 < f->rn; i++) {
+        uint32_t end = 0;
+        const uint32_t far = fl_tail_of(inst, i, &end);
+        if (!far) continue;
+        for (int j = i + 1; j < f->rn && (fl_sp(s, j).start - f->a0) * (uint32_t)TICKS_PER_STEP < end + far; j++) {
+            const clip_t *cl = fl_usrc(inst, j);
+            if (!cl || !cl->note_count) continue;
+            clip_pfx_params_t p;
+            fl_upfx(inst, j, &p);
+            if (p.delay_retrig || (p.seq_arp_style && !f->drum)) return 1;
+        }
     }
     return 0;
 }
@@ -1640,14 +1710,14 @@ static void fl_drum_ugt(seq8_instance_t *inst) {
  * Past the last: the rows are settled (FL_UDONE). 0 = abandoned. */
 static int fl_unit_begin(seq8_instance_t *inst) {
     song_flat_t *f = &inst->song.fl;
-    f->wi = 0; f->ord = 0; f->notes = 0; f->cap = 0; f->fcap = 0; f->ugt = 0; f->rec = 0;
+    f->wi = 0; f->ord = 0; f->notes = 0; f->cap = 0; f->fcap = 0; f->ugt = 0; f->rec = 0; f->tend = 0;
     f->ri = 0; f->rin = 0;
     if (f->ui >= f->un) { f->phase = FL_UDONE; return 1; }
     const clip_t *c0 = NULL;
     for (int i = 0; i < f->rn && !c0; i++) c0 = fl_usrc(inst, i);
     f->tps_out = c0 && c0->ticks_per_step ? c0->ticks_per_step : TICKS_PER_STEP;
     f->len_out = (f->span + f->tps_out - 1u) / f->tps_out;
-    if (!(f->drum ? fl_comb_refuse_drum(inst) : fl_comb_refuse(inst))) {
+    if (!(f->drum ? fl_comb_refuse_drum(inst) : fl_comb_refuse(inst)) && !fl_tail_heard(inst)) {
         /* a Combine keeps the regions' effects LIVE, as any unique region
          * does: its copy ends like any region, the engine carrying on as it
          * was. (Regions that differ in a setting automation cannot carry —
@@ -1774,12 +1844,17 @@ static int song_flatten_run(seq8_instance_t *inst, const song_job_t *j) {
             }
             if (!ur_notes(u, fl_usrc(inst, f->ri), NULL)) return 0;
             f->notes += u->notes;
+            if (u->tend > f->tend) f->tend = u->tend;
             f->rin = 0;
             f->ri++;
             return 0;
         }
         {   /* a step of storage past the length: a note early for the step after the last */
-            const uint32_t need = f->len_out < CLIP_CAP_MAX ? f->len_out + 1u : f->len_out;
+            uint32_t need = f->len_out < CLIP_CAP_MAX ? f->len_out + 1u : f->len_out;
+            if (f->tend) {                        /* (and its regions' tail past the end, kept: ur_tail) */
+                const uint32_t tn = (f->tend + f->tps_out - 1u) / f->tps_out + 1u;
+                if (tn > need) need = tn;
+            }
             const uint32_t by_len = (need + SEQ_STEPS - 1) / SEQ_STEPS * SEQ_STEPS;
             const uint32_t by_notes = (f->notes + MAX_NOTES_PER_CLIP - 1) / MAX_NOTES_PER_CLIP * SEQ_STEPS;
             f->cap = by_len > by_notes ? by_len : by_notes;
@@ -1832,7 +1907,7 @@ static int song_flatten_run(seq8_instance_t *inst, const song_job_t *j) {
     }
     case FL_SORT: {
         if (!fl_sort_step(f, fl_udst(inst, f->dst_row))) return 0;
-        f->ri = 0; f->rin = 0; f->made = 0; fl_evlost = 0;
+        f->ri = 0; f->rin = 0; f->made = 0; fl_evlost = 0; fl_tend = 0;
         f->rec = 0;                               /* (no echo, no arpeggio: the walk's copy is exact) */
         f->phase = FL_FXC;
         return 0;

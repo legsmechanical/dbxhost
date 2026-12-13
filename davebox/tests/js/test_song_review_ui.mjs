@@ -16,12 +16,11 @@
  *   - the copy source step blinks White / off;
  *   - stopped, a track on a hidden row costs no read of its own per poll;
  *   - a fired Loop hold whose loop went draws NO LOOP (it threw);
- *   - Bake clip / Resample clip on a unique region's copy say they can not;
  *   - the engine's word on a take or Capture (TAKE ENDED, CAN NOT RECORD /
  *     CAPTURE) is shown, and Record left off. */
 import { rig, bootSong, step, assert, finish, SHIFT, DELETE, COPY, LEFT, RIGHT, JOG, JOG_TURN, LOOP, BACK, NOTE_SESSION } from './_song_rig.mjs';
 
-const UNDO = 56, REC = 86, PLAY = 85, SAMPLE = 118;
+const UNDO = 56, REC = 86, PLAY = 85;
 
 async function main() {
 const r = await bootSong();
@@ -408,38 +407,6 @@ st('⭐⭐ a fired Loop hold whose loop the engine dropped draws NO LOOP, no thr
     assert(!rig.jsErr, 'threw: ' + rig.jsErr.split('\n')[0]);
     assert(p && p.lines[0] === 'NO LOOP', JSON.stringify(p));
     cc(LOOP, 0); tick(); take();
-    reset();
-});
-
-/* The engine's clip on track t as both of its answers carry it: its own key
- * and the poll's snapshot (stopped; the region clip editor reads the
- * snapshot, which rides the poll's one read). */
-const engineClip = (t, c) => {
-    rig.dsp['t' + t + '_active_clip'] = String(c);
-    const v = new Array(65).fill('0');
-    for (let i = 0; i < 8; i++) v[9 + i] = String(i === t ? c : S.trackActiveClip[i] | 0);
-    rig.dsp.state_snapshot = v.join(' ');
-};
-
-/* ---- Bake and Resample on a region's copy ------------------------------ */
-
-st('⭐⭐ the region clip editor on a unique region\'s copy: Bake clip... and Resample clip... say they can not', () => {
-    reset([[1, 0, 32, 1, 1, [N, N, N, N, N, N, N, N]]]);
-    S.song.sr[0].id = 1;
-    engineClip(0, 17);
-    menu(0); menuTo('edit'); click(); stepUp(0); tick(12);
-    assert(S.songClipEd && S.trackActiveClip[0] === 17, 'setup: the editor on the copy ' + S.trackActiveClip[0]);
-    for (const [at, verb] of [[0, 'BAKE'], [1, 'RESAMPLE']]) {
-        tap(SAMPLE); tick();
-        assert(S.sampleMenu, 'setup: the Sample menu');
-        jog(at); S.actionPopupLines = [];
-        click();
-        assert(!S.confirmBake && !S.confirmResample && !S.sampleMenu, verb + ': opened ' + JSON.stringify([S.confirmBake, S.confirmResample]));
-        assert(popup() === 'CAN NOT ' + verb + '|IN A UNIQUE REGION', verb + ': ' + popup());
-    }
-    tap(BACK); tick(4);
-    if (!S.songView) chord();
-    delete rig.dsp.t0_active_clip; delete rig.dsp.state_snapshot;
     reset();
 });
 

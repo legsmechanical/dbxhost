@@ -17,7 +17,13 @@
  * track's slot before its effects (Pre: they stay on the track and go on
  * sounding), muted or not. Refusals as resample_clip's (resample_err); faster
  * than real time where the host can (rs_offline_try_ex: the copy runs this
- * same key), else as it plays — the UI reads the same states either way. */
+ * same key), else as it plays — the UI reads the same states either way.
+ *
+ * "T a b warm tail src |path": Resample clip on a unique region's own copy
+ * (resample_clip sends it) — any track with an instrument, refused when it is
+ * muted, from `src` (RS_SRC_*), after a pass of the region with `warm` (what
+ * rings past its end then sounds at the take's start), `tail` bars of
+ * ring-out after it. */
 #define SONG_TAKE_MAX_STEPS ((uint32_t)RS_EXPORT_CAP_BARS * 16u)
 /* The resolution a clip exactly `span` steps long plays at (the finest that
  * holds it), 0 = none can. */
@@ -48,39 +54,41 @@ static int song_span_loaded(const seq8_instance_t *inst, int t, uint32_t a, uint
 }
 static void song_take_launch(seq8_instance_t *inst, const char *val, int offline_ok) {
     song_t *s = &inst->song;
-    int tr_i = -1, t;
+    int tr_i = -1, t, warm = 0, tail = 0, src = RS_SRC_PRE;
     unsigned a = 0, b = 0;
     const char *path = strchr(val, '|');
     midi_dest_t dst;
-    sscanf(val, "%d %u %u", &tr_i, &a, &b);
+    const int clip = sscanf(val, "%d %u %u %d %d %d", &tr_i, &a, &b, &warm, &tail, &src) == 6;
     if (tr_i < 0 || tr_i >= NUM_TRACKS || b <= a || b - a > SONG_TAKE_MAX_STEPS || b > song_length(s)) {
         inst->resample_err = RS_ERR_ARGS; inst->resample_state = RS_FAILED; return;
     }
-    if (rs_refuse(inst, 0, 1, 0, path)) return;
+    if (rs_refuse(inst, 0, 1, tail, path)) return;
     if (s->run != SONG_OFF || s->uq.op || s->job_head != s->job_tail) {
         inst->resample_err = RS_ERR_BUSY; inst->resample_state = RS_FAILED; return;
     }
-    {
+    if (clip) {
+        if (!rs_clip_dest(inst, tr_i, &src, &dst)) return;
+    } else {
         const play_fx_t *fx = &inst->tracks[tr_i].pfx;
         dst = midi_dest_resolve(fx->route, fx->slot, fx->midi_to);
+        if (inst->tracks[tr_i].pad_mode != PAD_MODE_AUDIO || !dst.emit || dst.route != ROUTE_SCHWUNG
+                || !g_ext->capture_start_src) {
+            inst->resample_err = RS_ERR_ROUTE; inst->resample_state = RS_FAILED; return;
+        }
     }
-    if (inst->tracks[tr_i].pad_mode != PAD_MODE_AUDIO || !dst.emit || dst.route != ROUTE_SCHWUNG
-            || !g_ext->capture_start_src) {
-        inst->resample_err = RS_ERR_ROUTE; inst->resample_state = RS_FAILED; return;
-    }
-    if (!song_bake_tps(b - a)) { inst->resample_err = RS_ERR_SPAN; inst->resample_state = RS_FAILED; return; }
+    /* (one to be loaded back into the region: a clip can be as long) */
+    if (src == RS_SRC_PRE && inst->tracks[tr_i].pad_mode == PAD_MODE_AUDIO && !song_bake_tps(b - a)) { inst->resample_err = RS_ERR_SPAN; inst->resample_state = RS_FAILED; return; }
     /* (the host's copy loads its samples by hand before its first tick:
      * au_offline_pump; the live engine is the one that knows) */
-    if (!inst->offline && !song_span_loaded(inst, tr_i, a, b)) { inst->resample_err = RS_ERR_LOADING; inst->resample_state = RS_FAILED; return; }
+    if (!inst->offline && inst->tracks[tr_i].pad_mode == PAD_MODE_AUDIO && !song_span_loaded(inst, tr_i, a, b)) { inst->resample_err = RS_ERR_LOADING; inst->resample_state = RS_FAILED; return; }
     const uint32_t ticks = (b - a) * (uint32_t)TICKS_PER_STEP;
-    inst->resample_rt_why = RS_RT_NONE;
-    if (offline_ok && rs_offline_try_ex(inst, rs_ticks_to_frames(inst, ticks), RS_SRC_PRE, tr_i, dst.slot,
-                                        "song_take", val, path))
+    inst->resample_rt_why = dst.route == ROUTE_SCHWUNG ? RS_RT_NONE : RS_RT_MOVE;
+    if (offline_ok && dst.route == ROUTE_SCHWUNG
+        && rs_offline_try_ex(inst, rs_ticks_to_frames(inst, ticks + (uint32_t)tail * RS_BAR_TICKS), src, tr_i, dst.slot,
+                             "song_take", val, path))
         return;
     rs_remember_armed(inst);
-    inst->resample_src  = RS_SRC_PRE;
-    inst->resample_move = 0;
-    inst->resample_slot = dst.slot;
+    rs_clip_source(inst, tr_i, src, &dst);
     for (t = 0; t < NUM_TRACKS; t++) {
         inst->tracks[t].queued_clip       = -1;
         inst->tracks[t].will_relaunch     = 0;
@@ -95,7 +103,32 @@ static void song_take_launch(seq8_instance_t *inst, const char *val, int offline
     s->aud = 1; s->aud_a = a; s->aud_b = b;
     song_start_at(inst, a);
     s->off = (uint8_t)(((1u << NUM_TRACKS) - 1) & ~(1u << tr_i));
-    rs_launch_ticks(inst, ticks, 0, 0, path);
+    rs_launch_ticks(inst, ticks, warm, tail, path);
+}
+/* The take's pass is over, before any track plays the tick: its track stops
+ * here, whatever its place in the bar — what its copy rings past its end
+ * handed on, as into a gap — and the song plays on with nothing in it. */
+static void song_take_over(seq8_instance_t *inst) {
+    song_t *s = &inst->song;
+    for (int t = 0; t < NUM_TRACKS; t++) {
+        seq8_track_t *tr = &inst->tracks[t];
+        if (!((inst->resample_tracks >> t) & 1u) || ((s->off >> t) & 1u)) continue;
+        song_tail_at_end(inst, t, s->aud_b);
+        song_carry_hand_off(inst, tr);
+        song_trk_halt(tr);
+        song_take_tracks(inst, (uint8_t)(1u << t));
+    }
+}
+/* The song steps [*a, *b) of the region that plays hidden row c of track t.
+ * 0 = none does. */
+static int song_copy_at(const seq8_instance_t *inst, int t, int c, uint32_t *a, uint32_t *b) {
+    const song_t *s = &inst->song;
+    *a = *b = 0;
+    if (t < 0 || t >= SONG_TRACKS || c < CLIP_HID0 || c >= CLIP_SLOTS) return 0;
+    const int i = song_rg_on_clip(s, t, c);
+    if (i < 0) return 0;
+    *a = song_st(s, t, i); *b = song_rg_end(s, t, i);
+    return *b > *a;
 }
 /* At the transport's stop (after a take's clips come back): the loop the
  * take replaced is back. */
@@ -112,8 +145,11 @@ static void song_take_end(seq8_instance_t *inst) {
  * exactly `span` steps long at the tempo it was taken at, its other settings
  * at their defaults. The file is loaded first; the composite (and its parts'
  * rows) goes only once it is in (song_bake_land), so a file that does not
- * load leaves the region as it was. Refused (nothing changes) unless that
- * region is still that composite and the transport is stopped. 1 = asked. */
+ * load leaves the region as it was. A region with one clip of its own (Bake
+ * clip and Resample clip In place, in the region clip editor) takes the file
+ * the same way, as one clip undo step. Refused (nothing changes) unless that
+ * region is still that composite, or that long, and the transport is
+ * stopped. 1 = asked. */
 static int song_au_bake(seq8_instance_t *inst, const char *val) {
     song_t *s = &inst->song;
     int t = -1, id = -1;
@@ -128,7 +164,8 @@ static int song_au_bake(seq8_instance_t *inst, const char *val) {
     if (i < 0) return 0;
     const song_rg_t *r = &s->rg[t][i];
     const au_clip_t *ca = song_comp(inst, t, r);
-    if (!ca || ca->pspan != span || r->off || song_ln(s, t, i) < span) return 0;
+    if (r->off || (ca ? ca->pspan != span || song_ln(s, t, i) < span : song_ln(s, t, i) != span)) return 0;
+    s->bk_comp = ca != NULL;
     const uint16_t tps = song_bake_tps(span);
     if (!tps) return 0;
     char dir[256];
@@ -164,11 +201,21 @@ static int song_bake_land(seq8_instance_t *inst, const au_res_t *r) {
     au_clip_t *ac = au_slot(inst, t, c);
     s->bk_on = 0;
     s->bake_seq++;
-    if (!r->smp || !ac->npart) { s->bake_ok = 3; return 0; }
+    if (!r->smp || (ac->npart != 0) != (s->bk_comp != 0)) { s->bake_ok = 3; return 0; }
     const uint32_t gen = ac->gen;
+    if (!s->bk_comp) {
+        /* its clip as it was, one Undo step; then the clip starts over, as a
+         * Session clip's does (its effects' lanes stay: the take is from
+         * before them) */
+        undo_begin_single(inst, t, c);
+        silence_track_notes_v2(inst, &inst->tracks[t]);
+        clip_init(&inst->tracks[t].clips[c]);
+        at_clear(&inst->tracks[t], c);
+        bkr_lanes_clear(inst, t, c);
+    }
     /* the count first, released: the save worker reads it (acquire) before the parts */
     __atomic_store_n(&ac->npart, 0, __ATOMIC_RELEASE);
-    au_clip_reset(inst, t, c);                     /* (no sample of its own to let go) */
+    au_clip_reset(inst, t, c);
     ac->gen = gen;                                 /* (the result is this gen's) */
     clip_t *cl = &inst->tracks[t].clips[c];
     inst->note_epoch_t[t]++;

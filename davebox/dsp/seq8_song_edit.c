@@ -13,6 +13,21 @@ static int song_rg_on_clip(const song_t *s, int t, int c) {
     return -1;
 }
 
+/* Clip slot c of track t is a unique region's copy: the ticks of it the region
+ * plays, [*from, the answer), and the song's tick it starts on (*at). 0 = no region plays it, or it is a combined
+ * Audio region's parts (one clip does not hold what it plays). */
+static uint32_t song_copy_span(const seq8_instance_t *inst, int t, int c, uint32_t *from, uint32_t *at) {
+    const song_t *s = &inst->song;
+    if (from) *from = 0;
+    if (at) *at = 0;
+    if (t < 0 || t >= SONG_TRACKS || c < CLIP_HID0 || c >= CLIP_SLOTS) return 0;
+    const int i = song_rg_on_clip(s, t, c);
+    if (i < 0 || song_comp(inst, t, &s->rg[t][i])) return 0;
+    if (from) *from = s->rg[t][i].off * (uint32_t)TICKS_PER_STEP;
+    if (at) *at = song_st(s, t, i) * (uint32_t)TICKS_PER_STEP;
+    return (s->rg[t][i].off + song_ln(s, t, i)) * (uint32_t)TICKS_PER_STEP;
+}
+
 /* Clear steps [a, b) of track t: regions inside go, regions across an edge are
  * trimmed, a link across the whole range is split (song_split_at). 0: the
  * split found no room. */

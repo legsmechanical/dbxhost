@@ -388,7 +388,7 @@ export function bakeWaitTick() {
     if (state < 0 || nowMs() - w.ms > COPY_WAIT_MS) {
         S.bakeWait = null;
         if (state === 0) host_module_set_param('bake_cancel', '1');
-        showActionPopupFor(2500, 'CAN NOT BAKE', state === -2 ? 'CLIP CHANGING' : 'NOT ENOUGH MEMORY');
+        showActionPopupFor(2500, 'CAN NOT BAKE', state === -2 ? 'CLIP CHANGING' : state === -3 ? 'TOO MANY NOTES' : 'NOT ENOUGH MEMORY');
     }
 }
 

@@ -297,7 +297,8 @@ static int sp_globals_misc(sp_ctx_t *cx) {
     }
     if (!strcmp(key, "bake")) {
         /* val = "T C [M] [N] [L] [W] [S]" — M: 0=melodic, 1=drum lane, 2=drum clip; N: loops 1/2/4; L: lane (mode 1); W: 1=wrap tails;
-         * S: the sequence number bake_ready answers with. A grown clip's bake is a job (seq8_bake.c, "The bake job"). */
+         * S: the sequence number bake_ready answers with. A grown clip's bake is a job (seq8_bake.c, "The bake job").
+         * C a hidden row: a unique region's own copy, baked over the region (seq8_bake_region.c; N and W not read). */
         int bt = 0, bc = 0, bm = 0, bn = 1, bl = 0, bw = 0;
         unsigned bs = 0;
         sscanf(val, "%d %d %d %d %d %d %u", &bt, &bc, &bm, &bn, &bl, &bw, &bs);
@@ -309,6 +310,15 @@ static int sp_globals_misc(sp_ctx_t *cx) {
             if (kind == BK_LANE)       bake_drum_lane(inst, bt, bc, lane, loops, wrap);
             else if (kind == BK_DCLIP) bake_drum_clip(inst, bt, bc, loops, wrap);
             else                       bake_clip(inst, bt, bc, loops, wrap, 0); /* clip bake: never folds conductor */
+        }
+        if (bc >= NUM_CLIPS) {
+            if (bt < 0 || bt >= NUM_TRACKS || inst->tracks[bt].pad_mode == PAD_MODE_CONDUCT
+                || (inst->tracks[bt].pad_mode == PAD_MODE_DRUM) != (bm == 1 || bm == 2)
+                || !bkr_start(inst, bm == 1 ? BK_LANE : bm == 2 ? BK_DCLIP : BK_MEL, bt, bc, clamp_i(bl, 0, DRUM_LANES-1), bs)) {
+                bk_stop(inst);
+                bk_answer(inst, bs, BK_BUSY);               /* (no region plays it: nothing baked) */
+            }
+            return 1;
         }
         bk_answer(inst, bs, BK_DONE);
         return 1;

@@ -747,6 +747,8 @@ static void song_tick(seq8_instance_t *inst) {
                 song_end(inst);
                 return;
             }
+            for (int t = 0; t < NUM_TRACKS; t++)            /* (a copy ending here: what it rings past its end) */
+                if (!((s->off >> t) & 1u)) song_tail_at_end(inst, t, lb);
             s->origin += lb - la;
             pos = song_pos(inst);
             song_place_all(inst, pos, 1);

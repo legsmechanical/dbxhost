@@ -18,6 +18,11 @@ the section into a versioned heading at release time.
   parameters on any track, on the Master FX and on the Send FX (and a Send's Return). A track's
   parameters record into that track's clip, as its own macros do, and one knob can record on several
   tracks with one [Undo]; the screen names the track or bus of the parameter you touch.
+- **Bake clip and Resample clip work on a region's own copy**: in the region clip editor, [Sample]
+  bakes or resamples a unique region's clip as the song plays it, exactly as long as the region.
+  Echoes past the region's end are kept and play on into what follows. On an Audio track, Bake clip
+  records the copy into a new sample in its place. No other region changes, and [Undo] takes it
+  back.
 - **SnapMorph for the whole set**: a global macro can travel between two or more of Session View's
   sound snapshots, moving every track's instrument, effects and levels, the Master and Send effects
   and the Sends' Returns together. Save a snapshot again for its Master and Send effects to take
@@ -187,6 +192,14 @@ the section into a versioned heading at release time.
   track holding a clip longer than 16 bars, a drum lane as long, or densely recorded automation
   keeps its one [Undo], which brings every clip back whole. If the song's memory cannot hold it,
   the screen says CAN NOT CONVERT / NOT ENOUGH MEMORY and the track stays as it was.
+- **[Undo] and [Redo] put back every note as it was**: a chord whose notes had their own velocities
+  and lengths came back with one of each, and a step holding more than 8 notes lost the rest.
+- **Editing one step no longer levels the chords on other steps**: changing a step's note, velocity
+  or length could give every chord elsewhere in the clip one velocity and one length.
+- **[Undo] and [Redo] after a newer edit** no longer bring back a drum clip from an older one.
+- **Bake follows SEQ ARP as it plays**: the bake always restarted the arp's pattern on a new note,
+  even with Retrig off, and some notes landed or ended a little away from where you heard them.
+- **Bake on a Slicer** no longer writes in echoes from delay settings the Slicer never plays.
 - **Bake works on a clip longer than 16 bars, and a 2× or 4× bake keeps every pass**: such a
   clip bakes whole (it can take a moment), a Slicer's REMIX included, and so do a drum lane that
   long and its whole drum clip. Baking 2× or 4× makes the clip as long as all its passes: a 16-bar

@@ -458,6 +458,10 @@ static int sp_track_clip(sp_ctx_t *cx) {
                 else if (!strcmp(q, "_xsemi")) cl->step_xsemi[sidx] = (uint8_t)(int8_t)clamp_i(my_atoi(val), -24, 24);
                 else if (!strcmp(q, "_xstart")) cl->step_xstart[sidx] = (uint8_t)clamp_i(my_atoi(val), 0, 99);
                 else { int v = clamp_i(my_atoi(val), 1, 100); cl->step_xlen[sidx] = (uint8_t)(v >= 100 ? 0 : v); }
+                if (cl->xs_n)
+                    clip_xs_step_set(cl, (uint16_t)sidx, !strcmp(q, "_xrev") ? 0 : !strcmp(q, "_xsemi") ? 1 : !strcmp(q, "_xstart") ? 2 : 3,
+                                     !strcmp(q, "_xrev") ? cl->step_xrev[sidx] : !strcmp(q, "_xsemi") ? cl->step_xsemi[sidx]
+                                     : !strcmp(q, "_xstart") ? cl->step_xstart[sidx] : cl->step_xlen[sidx]);
                 rui_mark(inst, tidx, cidx);
                 if (!tr->recording) inst->state_dirty = 1;
                 return 1;

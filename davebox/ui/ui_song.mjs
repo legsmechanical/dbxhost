@@ -83,6 +83,6 @@ export { songStepColor, songLoopButtonColor, songStepsOwned, paintSongSteps, son
 export { songModalUp, songOwnsClick, drawSongModal, songDlgShown, songAnyViewInput } from './ui_song_dialog.mjs';
 export { SONG_STRIP_Y, SONG_LANE_Y, SONG_LANE_H, drawSongScreen, songScreenOver } from './ui_song_draw.mjs';
 export { songRegionMenuRows } from './ui_song_edit.mjs';
-export { songClipEdUp, songCopyRefused, songClipEdLabel, songClipEdTrackMark, songClipEdSidesOff,
+export { songClipEdUp, songClipEdLabel, songClipEdRegionId, songClipEdTrackMark, songClipEdSidesOff,
          songClipEdExit, songClipEdPlay, songClipEdAssign, songAssignRow } from './ui_song_clipedit.mjs';
 export { songSessionAsk, rowSlots, pasteSlots, songPasteAsk } from './ui_song_session.mjs';

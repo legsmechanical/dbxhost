@@ -17,12 +17,18 @@
  * The surface is held as for any take (ui_resample resampleModalCC, through
  * S.resampleTake `convert`): Back cancels. Canceled or failed, the region
  * stays a composite — it still plays as it did — and the card says the
- * Audio was not rendered. */
+ * Audio was not rendered.
+ *
+ * Bake clip, and Resample clip In place, on an Audio track's copy in the
+ * region clip editor (songBakeClip) run the same way, for that one clip: one
+ * undo step, its cards a Resample's. */
 
 import * as os from 'os';
 import { S } from './ui_state.mjs';
 import { rtLines } from './ui_constants.mjs';
-import { dspAnswer } from './ui_audio.mjs';
+import { auMarkStale, dspAnswer } from './ui_audio.mjs';
+import { automationNoteListChangedElsewhere } from './ui_automation.mjs';
+import { noteUndoUnit } from './ui_state.mjs';
 import { sanitizeName } from './ui_export.mjs';
 import { RS_ERR_TEXT } from './ui_resample.mjs';
 import { showActionPopupFor } from './ui_persistence.mjs';
@@ -59,6 +65,15 @@ export function songBakeStart(a, b, title, name) {
                    stopSent: false, seq: -1, shown: '', lines: null };
 }
 
+/* One clip of its own in a region, recorded and loaded back as the region's
+ * clip: k = { t, c, id, start, span, path, warm, what, bake } (ui_resample). */
+export function songBakeClip(k) {
+    S.songBake = { phase: 'send', a: k.start, b: k.start + k.span, title: '', name: '', clip: k,
+                   list: [Object.assign({ baked: false }, k)], i: 0, at: nowMs(), seen: false, stopSent: false,
+                   seq: -1, shown: '', lines: null };
+    S.resampleTake = { convert: true, songBake: true };
+}
+
 function sampling() {
     try { return !!host_sampler_is_recording(); } catch (e) { return false; }
 }
@@ -69,10 +84,11 @@ function card(g, pct) {
     const head = 'Track ' + (k.t + 1) + (g.list.length > 1 ? ', ' + (g.i + 1) + '/' + g.list.length : '')
                + (pct >= 0 ? '  ' + pct + '%' : '');
     const why = S.resampleRtWhy | 0;
+    const verb = !g.clip ? 'RENDERING AUDIO' : g.clip.bake ? 'BAKING' : 'RESAMPLING';
     const key = head + '|' + why;
     if (key === g.shown) return;
     g.shown = key;
-    g.lines = ['RENDERING AUDIO', head, ...rtLines(why), 'Back cancels'];
+    g.lines = [verb, g.clip ? 'Clip ' + (k.t + 1) + (pct >= 0 ? '  ' + pct + '%' : '') : head, ...rtLines(why), 'Back cancels'];
     showActionPopupFor(60000, ...g.lines);
 }
 /* (the song's input lock redraws it: songJobLock) */
@@ -92,7 +108,9 @@ function end(g, ms, ...lines) {
 function fail(g, ...why) {
     const k = g.list[g.i];
     if (k && !k.baked) { try { os.remove(k.path); } catch (e) { /* never written */ } }
-    end(g, 4000, g.title, g.name, 'Audio not rendered', ...why);
+    if (g.clip && why[0] === 'Canceled') end(g, 1500, g.clip.bake ? 'BAKE CANCELLED' : 'RESAMPLE CANCELLED');
+    else if (g.clip) end(g, 2500, g.clip.bake ? 'BAKE FAILED' : 'RESAMPLE FAILED', ...why);
+    else end(g, 4000, g.title, g.name, 'Audio not rendered', ...why);
 }
 
 /* The file each render writes: in the project's samples folder, named for
@@ -147,7 +165,8 @@ export function songBakeTick() {
          * start of the wait, and Back cancels it (resampleModalCC) — the
          * input is held all the while (songJobLock) */
         if (st !== RS_IDLE || sampling() || S.playing) { card(g, -1); return; }
-        S.pendingDefaultSetParams.push({ key: 'song_take', val: k.t + ' ' + k.start + ' ' + (k.start + k.span) + ' |' + k.path });
+        S.pendingDefaultSetParams.push({ key: 'song_take', val: k.t + ' ' + k.start + ' ' + (k.start + k.span) +
+            (g.clip ? ' ' + (k.warm ? 1 : 0) + ' 0 2' : '') + ' |' + k.path });     /* (a clip's: warm-up, no tail, before the effects) */
         Object.assign(g, { phase: 'run', at: nowMs(), seen: false, stopSent: false, shown: '' });
         card(g, -1);
         return;
@@ -165,6 +184,17 @@ export function songBakeTick() {
         if (r.ok === 0) { fail(g, 'Region changed'); return; }
         if (r.ok !== 2) { fail(g, 'The render did not load'); return; }
         k.baked = true;
+        if (g.clip) {
+            /* one clip undo step, taken as the file landed (song_bake_land) */
+            noteUndoUnit(); S.undoSeqArpSnapshot = null;
+            S.auInfo[k.t][k.c] = null;
+            auMarkStale(k.t, k.c);
+            automationNoteListChangedElsewhere();
+            S.pendingBankRefresh = k.t;
+            S.pendingStepsReread = 2; S.pendingStepsRereadTrack = k.t; S.pendingStepsRereadClip = k.c;
+            end(g, 2500, g.clip.bake ? 'BAKED' : 'RESAMPLED', g.clip.what, 'In place');
+            return;
+        }
         g.i++;
         if (g.i < g.list.length) { g.phase = 'send'; return; }
         end(g, 2500, g.title, g.name, g.list.length > 1 ? g.list.length + ' Audio tracks rendered' : 'Audio rendered');
@@ -187,6 +217,17 @@ export function songBakeTick() {
         if (sampling() || S.playing) return;         /* the file is still being written; the stop lands */
         const [s] = os.stat(k.path);
         if (!s) { fail(g, 'Track ' + (k.t + 1) + ' not saved'); return; }
+        if (g.clip && g.seq < 0) {
+            /* the last bake's answer, before this one is asked for: what
+             * follows it is this one's (a Merge has it from its list) */
+            const r = parseSongComps(dspAnswer('song_comps'));
+            if (!r) {
+                if (!g.ansAt) g.ansAt = nowMs();
+                if (nowMs() - g.ansAt > ANSWER_MS) fail(g, 'No response');
+                return;
+            }
+            g.seq = r.seq;
+        }
         S.pendingDefaultSetParams.push({ key: 'resample_clear', val: '1' });
         S.pendingDefaultSetParams.push({ key: 'song_au_bake', val: k.t + ' ' + k.id + ' ' + k.span + ' |' + k.path });
         Object.assign(g, { phase: 'bake', at: nowMs() });

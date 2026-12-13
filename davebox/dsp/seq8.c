@@ -856,6 +856,7 @@ typedef struct {
  * it is struck — pad[1]: FL_PAD_KEY | the clip key it was struck by live, or
  * FL_PAD_OWN, a strike of no key (an echo's or an arpeggio's note); 0, an
  * ordinary note (keyed on its own pitch). Saved as the note's fifth field. */
+#define CLIP_MIG_MARKS 64             /* marked notes an edited step may carry over (clip_migrate_to_notes) */
 #define CLIP_XS    32                 /* a clip's note sounds (clip_t.xs) */
 #define OWN_PENDING_MAX 128
 #define FL_PAD_KEY 0x80
@@ -1655,8 +1656,9 @@ typedef struct lane_blk {
 #define LANE_RING          128         /* feeder -> SPI ring, power of two */
 #define LANE_SPARE_TARGET  96          /* spares the feeder keeps ready (~1.5 MB) */
 
-/* Step-data-only snapshot of one drum lane — used for live recording undo/redo.
- * No notes[] array; clip_migrate_to_notes() rebuilds it from step arrays on restore. */
+/* One drum lane's Undo / Redo image: its first 256 steps, its settings and,
+ * of a lane no longer than that, its notes (a grown one's are in its block
+ * with the rest of it: dsnap_blk_put). */
 typedef struct {
     uint8_t  steps[SEQ_STEPS];
     uint8_t  step_notes[SEQ_STEPS][8];
@@ -1678,6 +1680,8 @@ typedef struct {
     uint8_t  playback_dir;
     uint8_t  playback_audio_reverse;
     drum_pfx_params_t pfx_params;
+    uint16_t note_count;
+    note_t   notes[MAX_NOTES_PER_CLIP];    /* the first note_count of them written */
 } drum_rec_snap_lane_t;
 
 /* A drum row's undo image. Only lanes that own data take a block: NULL in a
@@ -2645,6 +2649,7 @@ typedef struct {
                                                (seq8_bake_post.c); 2 live, its take (seq8_print_live.c) */
     uint32_t bk_seq;                        /* the bake the UI waits for (bake_ready) */
     uint32_t bk_cap;                        /* steps the clip grows to for the result */
+    uint32_t bk_span, bk_from, bk_at;       /* a unique region's copy: the ticks of it the region plays, [from, span), and the song's tick it starts on (seq8_bake_region.c); span 0 a Session clip */
     uint32_t bk_uopen;                      /* undo_opens when a Slicer's REMIX took its step */
     void    *bk_res;                        /* feeder -> SPI: a result (bk_res_t) */
     void    *bk_free;                       /* SPI -> feeder: a result to free */
@@ -9982,28 +9987,95 @@ static void clip_build_steps_from_notes(clip_t *cl) {
     clip_place_notes(cl, 0, cl->note_count);
 }
 
-/* Derive notes[] from step arrays. Called after state load so both representations exist. */
+/* notes[] made to agree with the step arrays, which an edit (or a load) has
+ * just written. A step the edit left as its notes already are keeps those
+ * notes: the step holds one velocity and one length for all of them, and at
+ * most 8, so rebuilding it would level a chord's own velocities and drop what
+ * did not fit. A step that changed is rebuilt from the arrays, each note still
+ * where it was and of its pitch keeping its marks (note_t pad: how a written-in
+ * copy strikes it, its own Slicer sound). */
+typedef struct { uint8_t hit, un; } clip_mig_t;         /* a step's listed notes found (a bit each); bit 0 others, 1 a note of its velocity, 2 of its length */
 static void clip_migrate_to_notes(clip_t *cl) {
-    int s, ni;
-    cl->note_count = 0;
-    memset(cl->notes, 0, (size_t)cl->note_cap * sizeof(note_t));
-    cl->occ_dirty = 1;
-    int tps = (int)cl->ticks_per_step;
+    const int tps = (int)cl->ticks_per_step, cap = (int)cl->cap;
     /* Iterate full storage extent, not just the loop window: with a non-zero
      * loop_start the window is a playback subset and step_notes[] outside it
      * must still rebuild into cl->notes[] to preserve out-of-window content. */
-    int clip_ticks = (int)cl->cap * tps;
-    for (s = 0; s < (int)cl->cap; s++) {
-        if (cl->step_note_count[s] == 0) continue;
+    const int clip_ticks = cap * tps;
+    clip_mig_t st[cap > 0 ? cap : 1];
+    note_t marked[CLIP_MIG_MARKS];
+    int s, ni, k, kept = 0, nm = 0;
+    memset(st, 0, sizeof st);
+    if (cl->note_count > cl->note_cap) cl->note_count = cl->note_cap;
+    for (ni = 0; tps > 0 && ni < (int)cl->note_count; ni++) {
+        const note_t *n = &cl->notes[ni];
+        if (!n->active) continue;
+        s = note_step(n->tick, cl->cap, cl->ticks_per_step);
+        if (s >= cap) continue;
+        const int off = note_step_off(n->tick, (uint16_t)s, cl->ticks_per_step, cl->cap), cnt = cl->step_note_count[s];
+        for (k = 0; k < cnt && k < 8; k++)
+            if (!((st[s].hit >> k) & 1u) && cl->step_notes[s][k] == n->pitch && cl->note_tick_offset[s][k] == off) break;
+        if (k < cnt && k < 8) st[s].hit |= (uint8_t)(1u << k);
+        else st[s].un |= 1;
+        if (n->vel == cl->step_vel[s]) st[s].un |= 2;
+        if (n->gate == cl->step_gate[s]) st[s].un |= 4;
+    }
+    for (s = 0; s < cap; s++) {                /* hit: 1 = the step as its notes are */
+        const int cnt = cl->step_note_count[s];
+        st[s].hit = cnt > 0 && st[s].hit == (uint8_t)((1u << (cnt < 8 ? cnt : 8)) - 1u)
+                 && (st[s].un & 6) == 6 && (cnt >= 8 || !(st[s].un & 1));
+    }
+    for (ni = 0; tps > 0 && ni < (int)cl->note_count; ni++) {
+        const note_t n = cl->notes[ni];
+        if (!n.active) continue;
+        s = note_step(n.tick, cl->cap, cl->ticks_per_step);
+        if (s < cap && st[s].hit) { cl->notes[kept] = n; cl->notes[kept++].suppress_until_wrap = 0; }
+        else if ((n.pad[0] || n.pad[1]) && nm < CLIP_MIG_MARKS) marked[nm++] = n;
+    }
+    cl->note_count = (uint16_t)kept;
+    memset(cl->notes + kept, 0, (size_t)(cl->note_cap - kept) * sizeof(note_t));
+    cl->occ_dirty = 1;
+    for (s = 0; s < cap; s++) {
+        if (cl->step_note_count[s] == 0 || st[s].hit) continue;
         for (ni = 0; ni < (int)cl->step_note_count[s]; ni++) {
             int32_t abs_tick = (int32_t)s * tps
                                + (int32_t)cl->note_tick_offset[s][ni];
             if (abs_tick < 0) abs_tick += clip_ticks;
             if (abs_tick >= clip_ticks) abs_tick = clip_ticks - 1;
-            clip_insert_note(cl, (uint32_t)abs_tick, cl->step_gate[s],
-                             cl->step_notes[s][ni], cl->step_vel[s]);
+            const int at = clip_insert_note(cl, (uint32_t)abs_tick, cl->step_gate[s],
+                                            cl->step_notes[s][ni], cl->step_vel[s]);
+            for (k = 0; at >= 0 && k < nm; k++)
+                if (marked[k].active && marked[k].tick == (uint32_t)abs_tick && marked[k].pitch == cl->step_notes[s][ni]) {
+                    cl->notes[at].pad[0] = marked[k].pad[0];
+                    cl->notes[at].pad[1] = marked[k].pad[1];
+                    marked[k].active = 0;
+                    break;
+                }
             if (cl->note_count >= cl->note_cap) return;
         }
+    }
+}
+
+/* A Slicer step's sound set (f: clip_t.xs's field, 0 Dir, 1 pitch, 2 start,
+ * 3 length): its notes with a sound of their own (a written-in copy's) take it
+ * too, or they would go on playing the old one. */
+static void clip_xs_step_set(clip_t *cl, uint16_t s, int f, uint8_t v) {
+    for (int i = 0; i < cl->note_count; i++) {
+        note_t *n = &cl->notes[i];
+        if (!n->active || !n->pad[0] || n->pad[0] > cl->xs_n || n->pad[1] || note_step(n->tick, cl->cap, cl->ticks_per_step) != s) continue;
+        const int was = n->pad[0] - 1;
+        uint8_t x[5];
+        int q = 0, others = 0;
+        memcpy(x, cl->xs[was], 5);
+        x[f] = v;
+        for (int k = 0; k < cl->note_count; k++) others |= k != i && cl->notes[k].active && cl->notes[k].pad[0] == was + 1;
+        while (q < cl->xs_n && memcmp(cl->xs[q], x, 5)) q++;
+        if (q == cl->xs_n) {
+            if (!others) q = was;                      /* its own alone: changed in place */
+            else if (cl->xs_n < CLIP_XS) cl->xs_n++;
+            else { n->pad[0] = 0; continue; }          /* no room: it plays the step's */
+            memcpy(cl->xs[q], x, 5);
+        }
+        n->pad[0] = (uint8_t)(q + 1);
     }
 }
 
@@ -11628,6 +11700,9 @@ static void undo_clip_step_open(seq8_instance_t *inst, int clear_stopped) {
     inst->undo_slc_t = -1;           /* ...and a Slicer's slot, unless this step takes it */
     inst->redo_valid = 0;
     inst->drum_undo_valid = 0;
+    inst->drum_row_undo_valid = 0;   /* an earlier step's drum rows are not this one's */
+    inst->drum_row_redo_valid = 0;
+    inst->drum_redo_valid = 0;       /* (Redo takes a drum clip's first: an older step's would go on over this one) */
 }
 
 static void undo_begin_single(seq8_instance_t *inst, int t, int c) {
@@ -11657,15 +11732,32 @@ static void drum_snap_from_lane(drum_rec_snap_lane_t *d, const drum_lane_t *lane
     d->playback_dir = src->playback_dir;
     d->playback_audio_reverse = src->playback_audio_reverse;
     d->pfx_params = lane->pfx_params;
+    d->note_count = src->note_count;
+    if (!src->ext) memcpy(d->notes, src->notes, (size_t)src->note_count * sizeof(note_t));
+}
+
+/* A restored clip's notes as its image held them — n of them, from src (NULL:
+ * already in place). They are the image's own, never rebuilt from the step
+ * grid: that holds one velocity and one length a step, 8 notes of it, and no
+ * mark of a written-in copy's note. (What a recording held back till the
+ * wrap — suppress_until_wrap — belonged to that pass.) */
+static void clip_notes_restored(clip_t *cl, const note_t *src, uint32_t n) {
+    if (n > cl->note_cap) n = cl->note_cap;
+    if (src && n) memcpy(cl->notes, src, (size_t)n * sizeof(note_t));
+    for (uint32_t i = 0; i < n; i++) cl->notes[i].suppress_until_wrap = 0;
+    if (n < cl->note_cap) memset(cl->notes + n, 0, (size_t)(cl->note_cap - n) * sizeof(note_t));
+    cl->note_count = (uint16_t)n;
+    cl->occ_dirty  = 1;
 }
 
 static int drum_snap_lane_is_empty(const drum_rec_snap_lane_t *s, int l);
 
-/* A grown lane's step arrays, whole, into or out of an Undo block (laid out
- * as a clip's storage; `cap` steps). */
+/* A grown lane's step arrays and notes, whole, into or out of an Undo block
+ * (laid out as a clip's storage; `cap` steps; its note count in the image). */
 static void dsnap_blk_put(void *blk, const clip_t *src) {
     char *b = (char *)blk;
     const size_t n = src->cap;
+    memcpy(b + g_cb_off[CB_NOTES], src->notes, (size_t)src->note_count * sizeof(note_t));
     memcpy(b + g_cb_off[CB_STEPS], src->steps, n);
     memcpy(b + g_cb_off[CB_SNOTES], src->step_notes, n * 8);
     memcpy(b + g_cb_off[CB_NC], src->step_note_count, n);
@@ -11735,6 +11827,7 @@ static void drum_image_restore(seq8_instance_t *inst, int side, drum_clip_t *dc)
         drum_lane_t *lane = dl_w(inst, dc, l);
         if (!lane) continue;
         clip_t *dst = &lane->clip;
+        const note_t *notes = src->notes;
         memcpy(dst->steps,            src->steps,            SEQ_STEPS);
         memcpy(dst->step_notes,       src->step_notes,       SEQ_STEPS * 8);
         memcpy(dst->step_note_count,  src->step_note_count,  SEQ_STEPS);
@@ -11748,6 +11841,7 @@ static void drum_image_restore(seq8_instance_t *inst, int side, drum_clip_t *dc)
              * held (the lane grew since) is cleared */
             uint32_t had = SEQ_STEPS;
             const int k = inst->dsnap_blk[side][l] - 1;
+            if (k >= 0) notes = (const note_t *)((const char *)inst->dub_blk[side][k] + g_cb_off[CB_NOTES]);
             if (k >= 0) { had = inst->dsnap_cap[side][l]; dsnap_blk_get(dst, inst->dub_blk[side][k], had); }
             if (dst->cap > had) {
                 const size_t n = dst->cap - had;
@@ -11772,7 +11866,7 @@ static void drum_image_restore(seq8_instance_t *inst, int side, drum_clip_t *dc)
         dst->playback_audio_reverse = src->playback_audio_reverse;
         dst->pp_dir_state  = initial_pp_dir(dst->playback_dir);
         lane->pfx_params   = src->pfx_params;
-        clip_migrate_to_notes(dst);
+        clip_notes_restored(dst, notes, src->note_count);
     }
 }
 
@@ -11913,6 +12007,7 @@ static void drum_row_restore(seq8_instance_t *inst, int row, const drum_row_snap
             drum_lane_t *lane = dl_w(inst, dc, l);
             if (!lane) continue;
             clip_t *dst = &lane->clip;
+            const note_t *notes = s->notes;
             memcpy(dst->steps,            s->steps,            SEQ_STEPS);
             memcpy(dst->step_notes,       s->step_notes,       SEQ_STEPS * 8);
             memcpy(dst->step_note_count,  s->step_note_count,  SEQ_STEPS);
@@ -11930,7 +12025,9 @@ static void drum_row_restore(seq8_instance_t *inst, int row, const drum_row_snap
                     const int side = rub_where(inst, src, &k0);
                     had = src->gcap[t][l];
                     if (had > dst->cap) had = dst->cap;
-                    dsnap_blk_get(dst, inst->rub_blk[side][src->gk[t][l] - 1], had);
+                    const void *g = inst->rub_blk[side][src->gk[t][l] - 1];
+                    dsnap_blk_get(dst, g, had);
+                    notes = (const note_t *)((const char *)g + g_cb_off[CB_NOTES]);
                 }
                 if (dst->cap > had) clip_steps_reset(dst, (int)had, (int)dst->cap);
             }
@@ -11942,7 +12039,7 @@ static void drum_row_restore(seq8_instance_t *inst, int row, const drum_row_snap
             dst->playback_audio_reverse = s->playback_audio_reverse;
             dst->pp_dir_state = initial_pp_dir(dst->playback_dir);
             lane->pfx_params  = s->pfx_params;
-            clip_migrate_to_notes(dst);
+            clip_notes_restored(dst, notes, s->note_count);
         }
     }
     inst->lane_keep = keep;
@@ -11971,8 +12068,6 @@ static void undo_begin_clip_pair(seq8_instance_t *inst, int srcT, int srcC, int 
     undo_take_clip(inst, 0, srcT, srcC);
     undo_take_clip(inst, 1, dstT, dstC);
     undo_clip_step_open(inst, 1);
-    inst->drum_row_undo_valid = 0;   /* an earlier step's drum rows are not this one's */
-    inst->drum_row_redo_valid = 0;
 }
 
 /* A drum clip cut: both clips as one step — the clip_t pair (program,
@@ -12007,8 +12102,6 @@ static void undo_begin_track_clips(seq8_instance_t *inst, int t, const uint8_t *
         undo_take_clip(inst, i, t, c);
     }
     undo_clip_step_open(inst, 1);
-    inst->drum_row_undo_valid = 0;
-    inst->drum_row_redo_valid = 0;
 }
 
 /* Snapshot clips (ts[k], cs[k]) of any tracks as one undo step: a knob that
@@ -12021,8 +12114,6 @@ static void undo_begin_clips(seq8_instance_t *inst, const uint8_t *ts, const uin
     inst->undo_clip_count = (uint8_t)n;
     for (int i = 0; i < n; i++) undo_take_clip(inst, i, ts[i], cs[i]);
     undo_clip_step_open(inst, 1);
-    inst->drum_row_undo_valid = 0;
-    inst->drum_row_redo_valid = 0;
 }
 
 /* A Slicer's step: every clip of track t (their steps play its chops, which
@@ -12102,6 +12193,7 @@ static void undo_begin_drum_clip(seq8_instance_t *inst, int t, int c) {
     inst->drum_undo_clip  = (uint8_t)c;
     inst->drum_redo_valid = 0;
     inst->undo_valid = 0;
+    inst->redo_valid = 0;
 }
 
 static void apply_clip_restore(seq8_instance_t *inst,
@@ -12133,7 +12225,7 @@ static void apply_clip_restore(seq8_instance_t *inst,
             clip_copy(&tr->clips[c], &clips[i]);
             tr->clips[c].loop_cycle = live_cycle;   /* undo keeps the live pass count */
         }
-        clip_migrate_to_notes(&tr->clips[c]);
+        clip_notes_restored(&tr->clips[c], NULL, tr->clips[c].note_count);
         if (is_active_clip)
             pfx_sync_from_clip(tr);
     }
@@ -12302,6 +12394,7 @@ static void clip_send_program(seq8_track_t *tr, const clip_t *cl) {
 #include "seq8_print_live.c"
 #include "seq8_convert.c"
 #include "seq8_param_auto.c"
+#include "seq8_bake_region.c"
 #include "seq8_resample.c"
 #include "seq8_merge_audio.c"
 #include "seq8_audio_rec.c"
@@ -13281,6 +13374,13 @@ static int get_param(void *instance, const char *key, char *out, int out_len) {
         const char *cp = strstr(key + 15, "_c");
         if (!cp) return -1;
         return snprintf(out, out_len, "%d", resample_clip_bars(inst, my_atoi(key + 15), my_atoi(cp + 2)));
+    }
+    if (!strncmp(key, "resample_span_t", 15)) {        /* resample_span_tT_cC: a region's own copy, "a b" song steps */
+        const char *cp = strstr(key + 15, "_c");
+        uint32_t a, b;
+        if (!cp) return -1;
+        resample_region_span(inst, my_atoi(key + 15), my_atoi(cp + 2), &a, &b);
+        return snprintf(out, out_len, "%u %u", (unsigned)a, (unsigned)b);
     }
     if (!strncmp(key, "export_take_ticks_t", 19)) {  /* export_take_ticks_tT_cC_kK */
         const char *cp = strstr(key + 19, "_c"), *kp = cp ? strstr(cp + 2, "_k") : NULL;

@@ -2870,9 +2870,6 @@ While you are in the editor:
   twice to switch.
 - [Back], or [Shift] + [Note/Session], returns to the song. [Note/Session] goes to Session View.
 
-[Bake](#152-bake) and [Resample clip](#1922-resampling-a-clip) work on Session clips only, not on a
-region's own copies.
-
 ### 23.5.1 Recording into a Region
 
 Press [Record] in the editor to record into the clip while the region loops. [Shift] + [Record]
@@ -2883,6 +2880,23 @@ starts [Step Record](#102-step-recording). Neither works on the song screen itse
   record into the region's own copy.
 - An Audio track records only into a linked clip.
 - [Capture](#103-capture) into a region's own copy works only while the song is playing that region.
+
+### 23.5.2 Baking and Resampling a Region's Clip
+
+In the editor, [Sample] offers Bake clip and Resample clip for the region's clip, as Track View does
+(see [Bake](#152-bake) and [Resampling a clip](#1922-resampling-a-clip)). On a linked clip they work
+on the Session clip. On a region's own copy they work on the region as the song plays it, and no other
+region changes:
+
+- Bake clip asks for no loop count. The copy becomes exactly as long as its region, with the repeats
+  written out. Echoes that ring past the end are kept, and play on into what follows. Automation of
+  the sequencer effects is baked in and removed.
+- Resample clip records the region once, so there is no Length to set. Warm-up plays the region once
+  first. The file is named after the region (mngk 3 U2 2bar 120bpm.wav).
+- On an Audio track, Bake clip, or Resample clip with In place on, replaces the copy's sample with a
+  recording exactly as long as the region.
+
+[Undo] takes a bake, or an In place resample, back in one step.
 
 ## 23.6 Playing the Song
 

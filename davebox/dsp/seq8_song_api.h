@@ -104,7 +104,11 @@ static int  song_rec_arm(seq8_instance_t *inst, int t);
 static int  song_capture_ok(seq8_instance_t *inst, int t, int c);
 static void song_take_launch(seq8_instance_t *inst, const char *val, int offline_ok);
 static void song_take_end(seq8_instance_t *inst);
+static void song_take_over(seq8_instance_t *inst);               /* its last step's end: its track stops there, the tail still recorded */
+static inline int song_takes(const seq8_instance_t *inst) { return inst->song.tk != 0; }   /* the resample is the song's */
+static int  song_copy_at(const seq8_instance_t *inst, int t, int c, uint32_t *a, uint32_t *b);   /* a hidden row's region: its song steps */
 static int  song_bake_land(seq8_instance_t *inst, const au_res_t *r);
+static uint32_t song_copy_span(const seq8_instance_t *inst, int t, int c, uint32_t *from, uint32_t *at);   /* a hidden row's region */
 
 /* ---- a clip edit the song follows ---- */
 static void song_lmv_cut(seq8_instance_t *inst, int t, int from, int to);

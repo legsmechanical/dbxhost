@@ -222,6 +222,7 @@ typedef struct {
      * mode that is as long there, or (none is) each note's length written in */
     uint8_t  lenm;
     uint16_t lenb;
+    uint32_t tend;                  /* past the last of the source's TAIL written (ur_tail), in the written clip; 0 none */
 } song_unroll_t;
 
 /* Flatten (seq8_flatten.c): one track's regions written into one fresh row,
@@ -275,6 +276,7 @@ typedef struct {
     uint8_t  qz;                           /* ...its regions' live quantize differ: every one's in the positions, the copy's 0 */
     int8_t   spv;                          /* ...the region before the span whose clip set the effects up to the track's first region in it (walk index < 0), or 0 */
     uint8_t  sidx[FL_TARGETS];
+    uint32_t tend;                         /* a Combine kept live: past its copy's last TAIL note (song_unroll_t.tend); 0 none */
 } song_flat_t;
 
 /* A unique edit (seq8_song_unique.c, "unique regions"): Make unique, Split, a
@@ -496,7 +498,7 @@ typedef struct {
     uint8_t        tk, tk_aud;
     uint8_t        bake_ok, bake_seq;             /* song_au_bake's answer (song_comps): 0 refused, 1 loading,
                                                    * 2 in, 3 the file did not load (the parts kept) */
-    uint8_t        bk_on, bk_t, bk_c;             /* a bake waiting for its file (song_bake_land) */
+    uint8_t        bk_on, bk_t, bk_c, bk_comp;    /* a bake waiting for its file (song_bake_land); bk_comp: for a composite */
     uint16_t       bk_tps, bk_len;
     uint32_t       bk_gen;
     uint32_t       tk_a, tk_b;

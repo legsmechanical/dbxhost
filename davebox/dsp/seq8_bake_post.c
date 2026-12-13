@@ -433,6 +433,10 @@ static int bp_finish_drum(seq8_instance_t *inst, bk_res_t *res, const move_midi_
  * block may go before the finish, which reads its settings alone). */
 static void bp_detach(clip_t *s) { s->ext = NULL; clip_bind(s); }
 
+/* seq8_bake_region.c */
+static int bkr_print_collect(seq8_instance_t *inst, bk_res_t *res, uint8_t ch);
+static int bkr_print_finish(seq8_instance_t *inst, bk_res_t *res, const move_midi_fx_offline_ev_t *out, int n);
+
 /* FEEDER, step 1: the job's clip copied, hashed (as bk_hash_now hashes the
  * live one) and collected, on the heap. 0 = no room. */
 static int bp_collect(seq8_instance_t *inst, bk_res_t *res) {
@@ -440,6 +444,7 @@ static int bp_collect(seq8_instance_t *inst, bk_res_t *res) {
     const uint8_t ch = (uint8_t)(__atomic_load_n(&tr->channel, __ATOMIC_RELAXED) & 0x0F);
     bp_list_t raw = { 0 };
     int ok, l;
+    if (res->span) return bkr_print_collect(inst, res, ch);
     if (res->kind == BK_DCLIP) {
         const drum_clip_t *dc = __atomic_load_n(&tr->drum_clips[res->c], __ATOMIC_ACQUIRE);
         uint64_t h = BK_H0;
@@ -473,9 +478,9 @@ static void bp_finish(seq8_instance_t *inst, bk_res_t *res) {
     free(res->pev); res->pev = NULL;
     if (st == MOVE_MIDI_FX_OFFLINE_DONE) {
         g_bake_off = 1; g_bake_fail = 0;
-        ok = res->kind == BK_DCLIP ? bp_finish_drum(inst, res, out, n) : bp_finish_mel(inst, res, out, n);
+        ok = res->span ? bkr_print_finish(inst, res, out, n) : res->kind == BK_DCLIP ? bp_finish_drum(inst, res, out, n) : bp_finish_mel(inst, res, out, n);
         g_bake_off = 0;
-        if (!ok) res->perr = PRINT_ERR_MEMORY;
+        if (!ok) res->perr = res->over ? PRINT_ERR_TOO_MANY : PRINT_ERR_MEMORY;
     } else {
         res->perr = st == MOVE_MIDI_FX_OFFLINE_FAILED ? PRINT_ERR_FAILED + n : PRINT_ERR_STOPPED;   /* (cancelled under it) */
     }
@@ -542,13 +547,15 @@ static void bake_post_start(seq8_instance_t *inst, int t, int c, int loops, int 
     seq8_track_t *tr;
     inst->print_err = 0;
     if (inst->print_state || inst->merge_state != MERGE_STATE_IDLE) { inst->print_err = PRINT_ERR_REFUSED; return; }
-    if (t < 0 || t >= NUM_TRACKS || c < 0 || c >= NUM_CLIPS) { inst->print_err = PRINT_ERR_REFUSED; return; }
+    uint32_t span = 0;                        /* (a hidden row: the region whose copy it is) */
+    if (t < 0 || t >= NUM_TRACKS || c < 0 || (c >= NUM_CLIPS && !(span = song_copy_span(inst, t, c, NULL, NULL)))) { inst->print_err = PRINT_ERR_REFUSED; return; }
     tr = &inst->tracks[t];
     if (!tr->fx_post || tr->pad_mode == PAD_MODE_CONDUCT) { inst->print_err = PRINT_ERR_REFUSED; return; }
     if (tr->pad_mode == PAD_MODE_DRUM && !tr->drum_clips[c]) { inst->print_err = PRINT_ERR_REFUSED; return; }
     if (!g_ext || !g_ext->midi_fx_offline_begin || !g_ext->midi_fx_offline_poll || !g_ext->midi_fx_offline_take
         || !g_ext->midi_fx_offline_cancel) { inst->print_err = PRINT_ERR_NO_HOST; return; }
     bk_start(inst, tr->pad_mode == PAD_MODE_DRUM ? BK_DCLIP : BK_MEL, t, c, 0, clamp_i(loops, 1, 4), wrap ? 1 : 0, 0, 0);
+    if (span) { bkr_aim(inst, t, c); inst->bk_cap = 0; }
     inst->bk_print    = 1;
     inst->print_track = (uint8_t)t;
     inst->print_clip  = (uint8_t)c;

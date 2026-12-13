@@ -19,7 +19,11 @@ typedef struct {
                        PRIMARY notes degree-delta to every harmony copy (live:
                        seq8_pfx.c pfx_sched_delay_ons) */
     uint8_t xrev, xsemi, xstart, xlen;   /* a Slicer step's own sound, carried to the step it lands on */
+    uint8_t xvg, p0, p1;                 /* p0: BAKE_ECHO, an echo on its way to SEQ ARP; else a region copy's bake (seq8_bake_region.c): a written-in note's level and marks (note_t.pad) */
 } bake_note_t;
+#define BAKE_ECHO 1
+#define BAKE_SUB  3        /* a ratchet's hit after its first: out ahead of its tick's automation */
+#define BAKE_OFF  2        /* only a note-off, at its end: of a note SEQ ARP let go of before it (seq8_bake_region.c) */
 
 #define BAKE_BUF  MAX_NOTES_PER_CLIP
 
@@ -28,6 +32,71 @@ typedef struct {
  * thread's own bakes use, and a refusal of that room fails the bake
  * (g_bake_fail) rather than fall back to it. */
 static __thread int g_bake_off, g_bake_fail;
+/* SEQ ARP's clock (Sync) at the bake's tick 0, under a rate's cycle: 0, the
+ * clip's top, but a region's copy, whose region starts where it does */
+static __thread uint32_t g_bake_arp_at;
+/* A region's copy as it plays, tick by tick (seq8_bake_region.c): where its
+ * loop wraps, where its Direction automation cuts what sounds, and what its
+ * automation holds each play effect at. NULL: no such bake; each stage then
+ * takes the effects as they stand. */
+#define BAKE_SETS     26                                   /* (pa_seq_defs 1..25: the play effects) */
+#define BAKE_SIM_WRAP 1
+#define BAKE_SIM_CUT  2
+typedef struct {
+    uint32_t n;                                            /* ticks */
+    uint8_t *fl;                                           /* BAKE_SIM_* a tick */
+    int16_t *v[BAKE_SETS];                                 /* an automated setting, a tick (NULL: it is not) */
+    int16_t  end[BAKE_SETS];                               /* ...and from there on: the last it played (nothing gives it back) */
+    uint8_t  sets, cuts;                                   /* any of either */
+} bake_sim_t;
+static __thread const bake_sim_t *g_bake_sim;
+static void bake_fx_put(play_fx_t *fx, int k, int v) {
+    switch (k) {
+    case 1:  fx->octave_shift = v; return;
+    case 2:  fx->note_offset = v; return;
+    case 3:  fx->velocity_offset = v; return;
+    case 4:  fx->quantize = v; return;
+    case 5:  fx->gate_time = v; return;
+    case 6:  fx->note_random = v; return;
+    case 7:  fx->octaver = v; return;
+    case 8:  fx->harmonize_1 = v; return;
+    case 9:  fx->harmonize_2 = v; return;
+    case 10: fx->harmonize_3 = v; return;
+    case 11: fx->delay_time_idx = v; return;
+    case 12: fx->delay_level = v; return;
+    case 13: fx->repeat_times = v; return;
+    case 14: fx->fb_velocity = v; return;
+    case 15: fx->fb_note = v; return;
+    case 16: fx->fb_gate_time = v; return;
+    case 17: fx->delay_retrig = v; return;
+    case 18: fx->fb_note_random = v; return;
+    case 19: fx->fb_clock = v; return;
+    case 20: fx->arp.style = (uint8_t)v; return;
+    case 21: fx->arp.rate_idx = (uint8_t)v; return;
+    case 22: fx->arp.octaves = (int8_t)v; return;
+    case 23: fx->arp.gate_pct = (uint16_t)v; return;
+    case 24: fx->arp.retrigger = (uint8_t)v; return;
+    case 25: fx->seq_arp_sync = (uint8_t)v; return;
+    }
+}
+/* the effects as they stand at `tick` */
+static inline void bake_fx_at(play_fx_t *fx, uint32_t tick) {
+    const bake_sim_t *m = g_bake_sim;
+    if (!m || !m->sets) return;
+    for (int k = 1; k < BAKE_SETS; k++) if (m->v[k]) bake_fx_put(fx, k, tick < m->n ? m->v[k][tick] : m->end[k]);
+}
+static inline int bake_set_at(int k, uint32_t tick, int own) {
+    const bake_sim_t *m = g_bake_sim;
+    return !m || !m->v[k] ? own : tick < m->n ? m->v[k][tick] : m->end[k];
+}
+/* ...when note n is struck */
+static inline uint32_t bake_fx_tick(const bake_note_t *n) { return n->tick - (n->p0 == BAKE_SUB && n->tick ? 1u : 0u); }
+/* the first tick after `tick` where Direction cuts what sounds */
+static uint32_t bake_cut_after(uint32_t tick) {
+    const bake_sim_t *m = g_bake_sim;
+    if (m && m->cuts) for (uint32_t x = tick + 1; x < m->n; x++) if (m->fl[x] & BAKE_SIM_CUT) return x;
+    return UINT32_MAX;
+}
 /* the feeder's copy of the Conductor's clip, read by a scene job's
  * Apply-Conductor bake in place of the live one (NULL: the live one) */
 static __thread clip_t *g_bake_cond_src;
@@ -115,7 +184,8 @@ static int bake_same_pitch(bake_note_t *out, int oc, int out_max, int n_src, con
         const uint32_t qk = (uint32_t)(k - k0) * qspan;
         for (i = 0; i < oc && (size_t)en + 2 <= ev_cap; i++) {
             const int src = i < n_src;
-            ev[en++] = (bake_ev_t){ (int64_t)out[i].tick + sh, src ? seq0 + 5u + 2u * (uint32_t)i : qk + 2u * (uint32_t)i, 1, out[i].pitch, i };
+            if (out[i].p0 != BAKE_OFF)
+                ev[en++] = (bake_ev_t){ (int64_t)out[i].tick + sh, src ? seq0 + 5u + 2u * (uint32_t)i : qk + 2u * (uint32_t)i, 1, out[i].pitch, i };
             /* a note of the clip ends at its gate — or where the same key
              * strikes again, sooner: playback ends it there, just before the
              * new note-on (pfx_note_on's retrigger guard) */
@@ -198,17 +268,18 @@ static int bake_stage_midi_dly(seq8_instance_t *inst, int scale_aware, int note_
     else { memset(paired_s, 0, sizeof paired_s); if (out_max > BAKE_BUF) out_max = BAKE_BUF; }
     for (ni = 0; ni < in_count && oc < out_max; ni++)
         out[oc++] = in[ni];
-    const int dclk_master = CLOCK_VALUES[fx->delay_time_idx] / 5; /* 480→96 PPQN */
-    const int echoes = fx->repeat_times > 0 && fx->delay_level > 0 && dclk_master > 0;
     /* melodic, SEQ ARP off: same-pitch notes merge as playback's output
      * count merges them (bake_same_pitch) — echoes or none: a HARMONY or
      * NOTE FX copy landing on a pitch still sounding is one held note live,
      * and was two overlapping notes baked with DELAY off */
-    const int merge = note_gate && fx->arp.style == 0
-                   && !(fx->track_idx < NUM_TRACKS && pad_mode_sampled(inst->tracks[fx->track_idx].pad_mode));
+    const int pitched = !(fx->track_idx < NUM_TRACKS && pad_mode_sampled(inst->tracks[fx->track_idx].pad_mode));
     const int drum_lane = !note_gate && fx->track_idx < NUM_TRACKS
                        && inst->tracks[fx->track_idx].pad_mode == PAD_MODE_DRUM;
-    for (ni = 0; echoes && ni < in_count && oc < out_max; ni++) {
+    for (ni = 0; ni < in_count && oc < out_max; ni++) {
+        bake_fx_at(fx, bake_fx_tick(&in[ni]));                      /* (every DELAY setting is the strike's) */
+        const int dclk_master = CLOCK_VALUES[fx->delay_time_idx] / 5; /* 480→96 PPQN */
+        if (!(fx->repeat_times > 0 && fx->delay_level > 0 && dclk_master > 0)) continue;
+        const int merge = note_gate && pitched && fx->arp.style == 0;
         int rep_vel     = (int)in[ni].vel * fx->delay_level / 127;
         int cumul_pitch = 0, cumul_deg = 0, fb_walk = 0;
         double cur_delay = (double)dclk_master, cumul = 0.0;
@@ -218,11 +289,16 @@ static int bake_stage_midi_dly(seq8_instance_t *inst, int scale_aware, int note_
          * onset wraps to the first note + clip_ticks, matching the steady-state
          * loop. (delay_retrig=0 = legacy overlapping tails, no truncation.) */
         uint32_t echo_limit = max_echo_tick;
-        if (fx->delay_retrig) {
+        {
+            const uint32_t ct = bake_cut_after(in[ni].tick);
+            if (ct < echo_limit) echo_limit = ct;
+        }
+        if (fx->delay_retrig || (g_bake_sim && g_bake_sim->v[17])) {   /* (automated: the new note's Retrig is what drops them) */
             uint32_t src = in[ni].tick, nextOn = UINT32_MAX, firstOn = UINT32_MAX;
             int j;
             for (j = 0; j < in_count; j++) {
                 uint32_t tj = in[j].tick;
+                if (!bake_set_at(17, bake_fx_tick(&in[j]), fx->delay_retrig)) continue;
                 if (tj < firstOn) firstOn = tj;
                 if (tj > src && tj < nextOn) nextOn = tj;
                 /* a drum lane is one voice: a later hit on the same tick
@@ -230,7 +306,7 @@ static int bake_stage_midi_dly(seq8_instance_t *inst, int scale_aware, int note_
                  * retrigger, drum_pfx_note_on) */
                 if (tj == src && j > ni && drum_lane) nextOn = src;
             }
-            if (nextOn == UINT32_MAX && firstOn != UINT32_MAX) nextOn = firstOn + clip_ticks;
+            if (nextOn == UINT32_MAX && firstOn != UINT32_MAX && clip_ticks) nextOn = firstOn + clip_ticks;   /* (0: it plays once) */
             if (nextOn < echo_limit) echo_limit = nextOn;
         }
         for (rep = 0; rep < fx->repeat_times && oc < out_max; rep++) {
@@ -342,12 +418,13 @@ static int bake_stage_midi_dly(seq8_instance_t *inst, int scale_aware, int note_
              * rule above: a drum lane's echoes repeat its hit's own pitch and
              * are an open question of their own (checked against playback:
              * tests/test_bake_echo_live.c). */
-            if (note_gate && fx->delay_retrig) {
+            if (note_gate && (fx->delay_retrig || (g_bake_sim && g_bake_sim->v[17]))) {
                 if (!waits) src_end = 0;
                 uint32_t cut = UINT32_MAX;
                 int j;
                 for (j = 0; j < in_count; j++) {
                     uint32_t tj = in[j].tick;
+                    if (!bake_set_at(17, bake_fx_tick(&in[j]), fx->delay_retrig)) continue;
                     while (tj <= echo_tick || tj < src_end) {
                         if (!clip_ticks) { tj = UINT32_MAX; break; }
                         tj += clip_ticks;
@@ -361,14 +438,40 @@ static int bake_stage_midi_dly(seq8_instance_t *inst, int scale_aware, int note_
             out[oc++] = (bake_note_t){ echo_tick, (uint16_t)eg,
                                        (uint8_t)echo_pitch, (uint8_t)rep_vel,
                                        (uint8_t)echo_pitch };
+            out[oc - 1].p0 = BAKE_ECHO;
             cur_delay *= (1.0 + fx->fb_clock / 100.0);
             if (cur_delay < 1.0) cur_delay = 1.0;
         }
     }
     /* folded on itself only where this one cycle is the loop (note_gate 2):
      * a multi-loop bake wraps its last loop's tail into its first itself */
-    if (merge) oc = bake_same_pitch(out, oc, out_max, in_count, paired, clip_ticks,
-                                    note_gate == 2 && max_echo_tick == UINT32_MAX);
+    if (g_bake_sim && g_bake_sim->cuts)
+        for (ni = 0; ni < oc; ni++) {
+            const uint32_t ct = bake_cut_after(out[ni].tick);
+            if (ct != UINT32_MAX && ct - out[ni].tick < out[ni].gate) out[ni].gate = (uint16_t)(ct - out[ni].tick);
+        }
+    if (note_gate && pitched && g_bake_sim && g_bake_sim->v[20]) {
+        /* SEQ ARP comes and goes: what goes past it merges so, the rest is
+         * the arpeggiator's */
+        bake_note_t *q = (bake_note_t *)malloc((size_t)(oc + 1) * sizeof *q);
+        uint8_t *qp = (uint8_t *)malloc((size_t)oc + 1);
+        int d = 0, src = 0, g, e;
+        if (!q || !qp) { free(q); free(qp); free(paired_h); g_bake_fail = 1; return 0; }
+#define BAKE_ARPD(n) bake_set_at(20, bake_fx_tick(n), fx->arp.style)
+        for (ni = 0; ni < oc; ni++) if (!BAKE_ARPD(&out[ni])) { src += ni < in_count; qp[d] = paired[ni]; q[d++] = out[ni]; }
+        g = d;                                         /* (one the arpeggiator took, its off coming after it went off: out it goes, and counts) */
+        for (ni = 0; ni < oc; ni++)
+            if (BAKE_ARPD(&out[ni]) && !bake_set_at(20, out[ni].tick + out[ni].gate, fx->arp.style)) { qp[g] = 0; q[g] = out[ni]; q[g++].p0 = BAKE_OFF; }
+        const int m = bake_same_pitch(q, g, out_max, src, qp, 0, 0);
+        for (ni = e = 0; ni < oc; ni++) if (BAKE_ARPD(&out[ni])) out[e++] = out[ni];
+        if (m + e > out_max) { g_bake_fail = 1; e = out_max - m; }
+        memcpy(out + e, q, (size_t)m * sizeof *q);
+        oc = m + e;
+#undef BAKE_ARPD
+        free(q); free(qp);
+    } else if (note_gate && pitched && fx->arp.style == 0)
+        oc = bake_same_pitch(out, oc, out_max, in_count, paired, clip_ticks,
+                             note_gate == 2 && max_echo_tick == UINT32_MAX);
     free(paired_h);
     return oc;
 }
@@ -376,7 +479,8 @@ static int bake_stage_midi_dly(seq8_instance_t *inst, int scale_aware, int note_
 /* One tick of the baked arp, after this tick's notes are in: the step it
  * plays here, if any (bake_stage_arp_out). */
 static void bake_arp_fire(seq8_instance_t *inst, play_fx_t *fx, arp_engine_t *a, uint16_t rate,
-                          uint32_t tick, uint32_t master_tick, bake_note_t *out, int *oc, int out_max) {
+                          uint32_t tick, uint32_t master_tick, int late, bake_note_t *out, int *oc, int out_max) {
+    uint32_t pos = 0;
     if (a->held_count == 0) return;
 
     if (a->pending_first_note) {
@@ -384,8 +488,12 @@ static void bake_arp_fire(seq8_instance_t *inst, play_fx_t *fx, arp_engine_t *a,
          * waits for the clock's rate boundary (the clock restarts with the
          * transport: the clip's top), free starts on the note (ruled
          * 2026-11-21); either way the Arp Steps column re-anchors there. */
-        if (fx->seq_arp_sync && (master_tick % rate) != 0) return;
-        a->master_anchor = master_tick;
+        /* (a note a tick or two past the boundary takes it, a moment late, and
+         * the steps after stay on the grid: ARP_SYNC_GRACE, as arp_tick; an
+         * echo — late — reaches the arp a tick after its own) */
+        pos = fx->seq_arp_sync ? (master_tick + g_bake_arp_at) % rate : 0;
+        if (pos + (late ? 1u : 0u) > ARP_SYNC_GRACE) return;
+        a->master_anchor = master_tick - pos;
         a->pending_first_note = 0;
         /* fall through to fire */
     } else {
@@ -401,9 +509,16 @@ static void bake_arp_fire(seq8_instance_t *inst, play_fx_t *fx, arp_engine_t *a,
     int step_off   = (a->steps_mode != 0) && (slevel == 0);
 
     if (step_off && a->steps_mode == 2) {
-        a->ticks_until_next = (int32_t)rate;
+        a->ticks_until_next = (int32_t)(rate - pos);
         return;
     }
+    /* As arp_fire_step: the note before the last ends here (it can outlast
+     * one step, not two), and at a Gate up to 100 % the last one does as
+     * well — still sounding where Sync off starts a phrase sooner than its
+     * step, or Rate went up. */
+    for (int pi = *oc - 1; pi >= 0 && pi >= *oc - 3; pi--)
+        if ((pi < *oc - 1 || a->gate_pct <= 100) && out[pi].tick < tick && out[pi].tick + out[pi].gate > tick)
+            out[pi].gate = (uint16_t)(tick - out[pi].tick);
     uint8_t pitch, vel;
     if (!step_off && arp_compute_step(a, fx, &pitch, &vel)) {
         /* ABSOLUTE step velocity, Thru (255) = incoming — mirrors arp_fire_step. */
@@ -434,7 +549,27 @@ static void bake_arp_fire(seq8_instance_t *inst, play_fx_t *fx, arp_engine_t *a,
         arp_compute_step(a, fx, &dp, &dv);
     }
     a->cycle_step_count++;
-    a->ticks_until_next = (int32_t)rate;
+    a->ticks_until_next = (int32_t)(rate - pos);
+}
+
+/* Note-ons and note-offs of the arp's simulation in tick order, the notes'
+ * own order on a tick. (Heapsort: the SPI thread bakes a short clip itself,
+ * and may not allocate.) */
+typedef struct { uint32_t t; int32_t i; } bake_tk_t;
+static inline int bake_tk_lt(const bake_tk_t *a, const bake_tk_t *b) { return a->t != b->t ? a->t < b->t : a->i < b->i; }
+static void bake_tk_sort(bake_tk_t *v, int n) {
+    for (int lo = n / 2, hi = n; hi > 1; ) {
+        bake_tk_t x;
+        if (lo > 0) x = v[--lo];
+        else { x = v[--hi]; v[hi] = v[0]; }
+        int k = lo;
+        for (int c; (c = 2 * k + 1) < hi; k = c) {
+            if (c + 1 < hi && bake_tk_lt(&v[c], &v[c + 1])) c++;
+            if (!bake_tk_lt(&x, &v[c])) break;
+            v[k] = v[c];
+        }
+        v[k] = x;
+    }
 }
 
 /* steady: this cycle is the loop as it plays over and over (a wrapped
@@ -447,7 +582,8 @@ static int bake_stage_arp_out(seq8_instance_t *inst, play_fx_t *fx, uint32_t cli
                                const bake_note_t *in, int in_count,
                                bake_note_t *out, int out_max, int steady) {
     int n, i;
-    if (fx->arp.style == 0) {
+    const int autom = g_bake_sim && g_bake_sim->sets;      /* (its settings are read a tick at a time) */
+    if (fx->arp.style == 0 && !autom) {
         n = in_count < out_max ? in_count : out_max;
         for (i = 0; i < n; i++) out[i] = in[i];
         return n;
@@ -482,8 +618,9 @@ static int bake_stage_arp_out(seq8_instance_t *inst, play_fx_t *fx, uint32_t cli
         keep_from = clip_ticks;
         clip_ticks *= 2;
     }
+    const uint32_t wrap = src == two ? clip_ticks / 2 : 0;
     in = src;
-    /* Tick-by-tick ARP simulation. Retrigger always ON for bake. */
+    /* Tick-by-tick ARP simulation. */
     arp_engine_t a;
     memset(&a, 0, sizeof(a));
     a.style      = fx->arp.style;
@@ -496,38 +633,84 @@ static int bake_stage_arp_out(seq8_instance_t *inst, play_fx_t *fx, uint32_t cli
     memcpy(a.step_int, fx->arp.step_int, sizeof(a.step_int));   /* Arp Steps interval offsets */
     a.step_loop_len = fx->arp.step_loop_len ? fx->arp.step_loop_len : 8;
     if (a.step_loop_len > 8) a.step_loop_len = 8;
+    arp_retrigger(&a, 0);                          /* (its pattern from its first note) */
 
     uint16_t rate = ARP_RATE_TICKS[a.rate_idx];
     if (rate == 0) rate = 24;
 
-    int oc = 0;
+    static bake_tk_t ons_s[2 * BAKE_BUF], offs_s[2 * BAKE_BUF];
+    bake_tk_t *ons = ons_s, *offs = offs_s;
+    void *tk_h = NULL;
+    if (g_bake_off || in_count > 2 * BAKE_BUF) {
+        tk_h = malloc(2u * (size_t)(in_count > 0 ? in_count : 1) * sizeof *ons);
+        if (tk_h) { ons = (bake_tk_t *)tk_h; offs = ons + in_count; }
+        else { if (g_bake_off) g_bake_fail = 1; free(two_h); free(got_h); return 0; }
+    }
+    for (i = 0; i < in_count; i++) ons[i] = offs[i] = (bake_tk_t){ in[i].tick, i };
+    bake_tk_sort(ons, in_count);
+    /* a key struck again ends its note there (never an echo's: it is another
+     * source of its pitch) */
+    {
+        uint32_t nx[128], at[128], tk;
+        memset(nx, 0xFF, sizeof nx); memset(at, 0xFF, sizeof at);      /* (the key's next strike, and the one after it) */
+        for (i = in_count - 1; i >= 0; i--) {
+            const bake_note_t *x = &in[ons[i].i];
+            const uint8_t key = x->prim & 0x7F;
+            tk = x->tick + x->gate;
+            if (x->p0 == 0 || x->p0 == BAKE_SUB) {
+                if (nx[key] != x->tick) { at[key] = nx[key]; nx[key] = x->tick; }
+                if (at[key] < tk) tk = at[key];
+            }
+            offs[ons[i].i].t = tk;
+        }
+    }
+    bake_tk_sort(offs, in_count);
+
+    int oc = 0, on_i = 0, off_i = 0, late = 0;
     uint32_t master_tick = 0, tick;
     for (tick = 0; tick < clip_ticks; tick++, master_tick++) {
+        if (g_bake_sim) {
+            const int was = a.style;
+            if (autom) {
+                bake_fx_at(fx, tick);
+                a.style = fx->arp.style; a.rate_idx = fx->arp.rate_idx; a.octaves = fx->arp.octaves;
+                a.gate_pct = fx->arp.gate_pct; a.retrigger = fx->arp.retrigger ? 1 : 0;
+                rate = ARP_RATE_TICKS[a.rate_idx];
+                if (rate == 0) rate = 24;
+            }
+            const int cut = tick < g_bake_sim->n && (g_bake_sim->fl[tick] & BAKE_SIM_CUT);
+            if (cut || (was && !a.style)) {                /* (turned off, or Direction turns: what it plays ends, what it holds goes) */
+                for (i = oc - 1; i >= 0 && i >= oc - 2; i--)
+                    if (dst[i].tick < tick && dst[i].tick + dst[i].gate > tick) dst[i].gate = (uint16_t)(tick - dst[i].tick);
+                arp_clear_runtime(&a);
+            }
+        }
         /* A note ending on this tick lets go AFTER the arp's step here, as
          * playback's does (its note-off is queued for the gate's end and goes
          * out after the tick's arp step) — unless a note starts on this tick:
          * its note-on sends what is due first, so then the off goes before
          * the on. Releasing first lost the step a note ends on. */
-        int ni, has_on = 0;
-        for (ni = 0; ni < in_count && !has_on; ni++) has_on = in[ni].tick == tick;
+        const int has_on = on_i < in_count && ons[on_i].t == tick;
         if (has_on)
-            for (ni = 0; ni < in_count; ni++)
-                if ((uint32_t)(in[ni].tick + in[ni].gate) == tick)
-                    arp_release_note(&a, in[ni].pitch);
+            for (; off_i < in_count && offs[off_i].t <= tick; off_i++) arp_release_note(&a, in[offs[off_i].i].pitch);
         /* Note-ons */
-        for (ni = 0; ni < in_count; ni++) {
-            if (in[ni].tick != tick) continue;
-            int was_empty = (a.held_count == 0);
-            arp_add_note(&a, in[ni].pitch, in[ni].vel);
-            if (was_empty || a.retrigger)
-                arp_retrigger(&a, master_tick);
+        for (; on_i < in_count && ons[on_i].t <= tick; on_i++) {
+            const bake_note_t *x = &in[ons[on_i].i];
+            if (x->p0 == BAKE_OFF || !a.style) continue;
+            const int held = a.held_count;
+            arp_add_note(&a, x->pitch, x->vel);
+            if (!held) late = x->p0 == BAKE_ECHO;
+            /* (a pitch held already is another source of it, not a new
+             * note, and with Retrigger off the pattern goes on over a gap:
+             * arp_add_note) */
+            if (a.retrigger && a.held_count > held) arp_retrigger(&a, master_tick);
         }
-        bake_arp_fire(inst, fx, &a, rate, tick, master_tick, dst, &oc, dst_max);
-        if (!has_on)
-            for (ni = 0; ni < in_count; ni++)
-                if ((uint32_t)(in[ni].tick + in[ni].gate) == tick)
-                    arp_release_note(&a, in[ni].pitch);
+        if (wrap ? a.retrigger && tick && tick % wrap == 0
+                 : g_bake_sim && a.retrigger && tick < g_bake_sim->n && (g_bake_sim->fl[tick] & BAKE_SIM_WRAP)) arp_retrigger(&a, master_tick);
+        if (a.style) bake_arp_fire(inst, fx, &a, rate, tick, master_tick, late, dst, &oc, dst_max);
+        for (; off_i < in_count && offs[off_i].t <= tick; off_i++) arp_release_note(&a, in[offs[off_i].i].pitch);
     }
+    free(tk_h);
     if (dst != out) {                              /* steady: the second pass, back to the cycle */
         int kept = 0;
         for (i = 0; i < oc && kept < out_max; i++)
@@ -582,6 +765,13 @@ static int conductor_bake_offset(seq8_instance_t *inst, clip_t *cc,
                                  play_fx_t *cond_fx, uint32_t abs_tick,
                                  uint32_t *cond_rng, int *deg, int *semi); /* fwd decl */
 
+/* An Audio or Slicer track plays no DELAY echo (pfx_emit): settings left on
+ * its clip by an older project, or from before it was converted, stay as
+ * quiet baked. */
+static int bake_no_echo(const seq8_instance_t *inst, int t) {
+    return pad_mode_sampled(inst->tracks[t].pad_mode);
+}
+
 /* `sink`: when not NULL, each rendered note is written to it as
  * "<tick>:<pitch>:<vel>:<gate>;" instead of into `out` (the export's file), so
  * a grown clip's render is never held to an output buffer; `out` may then be
@@ -612,6 +802,7 @@ static int render_melodic_clip(seq8_instance_t *inst, int t, int c, int loops,
     fx.track_idx = (uint8_t)t;
     fx.route     = ROUTE_SCHWUNG;
     fx.rng       = 0xDEADBEEFu;
+    if (bake_no_echo(inst, t)) fx.repeat_times = 0;
 
     int scale_aware = (int)inst->scale_aware;
     uint16_t tps    = cl->ticks_per_step ? cl->ticks_per_step : (uint16_t)TICKS_PER_STEP;
@@ -982,6 +1173,7 @@ static int bake_clip_compute(seq8_instance_t *inst, int t, int c, int loops, int
     fx.track_idx = (uint8_t)t;
     fx.route     = ROUTE_SCHWUNG;
     fx.rng       = 0xDEADBEEFu;
+    if (bake_no_echo(inst, t)) fx.repeat_times = 0;
 
     int scale_aware = (int)inst->scale_aware;
     uint16_t tps    = cl->ticks_per_step ? cl->ticks_per_step : (uint16_t)TICKS_PER_STEP;
@@ -2038,9 +2230,10 @@ static void bake_scene_au_write(seq8_instance_t *inst, int t, int sc, int sa, co
  *   BK_DONE, BK_REFUSED (the song's memory) or BK_BUSY (the source kept
  *   changing under it: BK_TRIES bakes thrown away).
  * The UI sends the bake with a sequence number and waits on bake_ready
- * "<seq> <state>": 1 done, 0 working, -1 refused, -2 busy. A bake that is not
+ * "<seq> <state>": 1 done, 0 working, -1 refused, -2 busy, -3 too many notes. A bake that is not
  * a job answers 1 at once. bake_cancel ends a job (what it grew stays grown). */
-enum { BK_IDLE = 0, BK_ROOM = 1, BK_COMPUTE = 2, BK_DONE = 3, BK_REFUSED = -1, BK_BUSY = -2 };
+enum { BK_IDLE = 0, BK_ROOM = 1, BK_COMPUTE = 2, BK_DONE = 3, BK_REFUSED = -1, BK_BUSY = -2,
+       BK_MANY = -3 };   /* a region copy's: more notes than a clip grown all the way holds */
 enum { BK_MEL = 0, BK_LANE = 1, BK_DCLIP = 2, BK_SCENE = 3 };    /* the bake key's M; a scene: bake_scene */
 #define BK_TRIES 8
 /* print_err: why the last print did not run, or failed (0 = it did). A live
@@ -2069,9 +2262,17 @@ typedef struct {
     drum_lane_t *pl[DRUM_LANES];
     /* a live print's (seq8_print_live.c): its take is captured into r.out */
     int8_t   lane_of[128];             /* a drum clip's: the lane each note plays on (-1 none) */
-    uint32_t lane_n[DRUM_LANES];       /* ...and how many each lane got (a melodic clip's: lane 0) */
-    uint8_t  over;                     /* the take outran its room */
+    uint32_t lane_n[DRUM_LANES];       /* ...and how many each lane got (a melodic clip's: lane 0); a region
+                                        * copy's bake: the steps each lane grows to */
+    uint8_t  over;                     /* the take outran its room; a region copy's: more notes than a clip holds */
+    bake_sim_t sim;                    /* ...as it plays, tick by tick */
+    uint32_t span, from, at;           /* a region copy's bake (seq8_bake_region.c): the ticks of it the region plays, and where the region starts */
 } bk_res_t;
+static void bake_sim_free(bake_sim_t *m) {
+    free(m->fl);
+    for (int k = 0; k < BAKE_SETS; k++) free(m->v[k]);
+    memset(m, 0, sizeof *m);
+}
 static void bk_res_free(bk_res_t *r) {
     if (!r) return;
     free(r->r.heap);
@@ -2079,6 +2280,7 @@ static void bk_res_free(bk_res_t *r) {
     free(r->pev);
     free(r->ps);
     for (int l = 0; l < DRUM_LANES; l++) free(r->pl[l]);
+    bake_sim_free(&r->sim);
     free(r);
 }
 /* seq8_bake_post.c: an offline print's turns */
@@ -2089,6 +2291,12 @@ static int  bp_step(seq8_instance_t *inst, bk_res_t *r, int mine);     /* SPI */
 static int  lp_room(seq8_instance_t *inst, bk_res_t *res);             /* FEEDER */
 static int  lp_step(seq8_instance_t *inst, bk_res_t *r, int mine);     /* SPI */
 static int  lp_grown(seq8_instance_t *inst, const bk_res_t *r);       /* SPI */
+/* seq8_bake_region.c: a unique region's own copy */
+static uint32_t bkr_aim(seq8_instance_t *inst, int t, int c);         /* SPI */
+static int  bkr_bake(seq8_instance_t *inst, bk_res_t *res);           /* FEEDER */
+static int  bkr_grown(seq8_instance_t *inst, const bk_res_t *r);      /* SPI */
+static void bkr_write(seq8_instance_t *inst, const bk_res_t *res);    /* SPI */
+static uint64_t bkr_sets_hash(const seq8_instance_t *inst, int t, int c, int kind);   /* SPI */
 
 static void pa_long_lanes(const seq8_instance_t *inst, int t, int c, uint32_t *n, uint32_t *most);   /* seq8_param_auto.c */
 static int undo_slots_room(seq8_instance_t *inst, int ns, const uint32_t *need, const uint32_t *lane_n,
@@ -2123,6 +2331,7 @@ static uint64_t bk_clip_hash(uint64_t h, const seq8_instance_t *inst, const clip
         h = bk_mix(h, ks, sizeof ks);
     }
     h = bk_mix(h, cl->notes, (size_t)nc * sizeof(note_t));
+    if (cl->xs_n) h = bk_mix(h, cl->xs, sizeof cl->xs);
     for (int i = 0; i < 7; i++) {
         const uint8_t after = past ? arr[i][win] : 0;
         h = bk_mix(h, arr[i], win);
@@ -2193,6 +2402,7 @@ static int bk_bake(seq8_instance_t *inst, bk_res_t *res) {
     int ok = 0;
     if (res->print == 1) return bp_collect(inst, res);   /* (the rest once the host has rendered it) */
     if (res->print == 2) return lp_room(inst, res);      /* (its notes as it plays) */
+    if (res->span) return bkr_bake(inst, res);
     if (res->kind == BK_MEL) {
         clip_t *s = bk_clip_snap(&inst->tracks[res->t].clips[res->c]);
         if (!s) return 0;
@@ -2285,7 +2495,7 @@ static void bk_service(seq8_instance_t *inst) {
     res->seq = __atomic_load_n(&inst->bk_seq, __ATOMIC_ACQUIRE);
     res->kind = inst->bk_kind; res->t = inst->bk_t; res->c = inst->bk_c; res->lane = inst->bk_lane;
     res->loops = inst->bk_loops; res->wrap = inst->bk_wrap; res->cap = inst->bk_cap; res->cond = inst->bk_cond;
-    res->print = inst->bk_print;
+    res->print = inst->bk_print; res->span = inst->bk_span; res->from = inst->bk_from; res->at = inst->bk_at;
     if (res->t >= NUM_TRACKS || !clip_idx_ok(res->c) || res->lane >= DRUM_LANES) { free(res); return; }
     if (!bk_bake(inst, res)) res->fail = 1;
     __atomic_store_n(&inst->bk_res, res, __ATOMIC_RELEASE);
@@ -2401,6 +2611,7 @@ static void bk_start(seq8_instance_t *inst, int kind, int t, int c, int lane, in
     inst->bk_cap = need;
     inst->bk_cond = (uint8_t)(cond ? 1 : 0);
     inst->bk_tries = 0; inst->bk_asked = 0; inst->bk_undone = 0; inst->bk_rmx = 0; inst->bk_print = 0;
+    inst->bk_span = inst->bk_from = inst->bk_at = 0;
     __atomic_store_n(&inst->bk_state, (int8_t)BK_ROOM, __ATOMIC_RELEASE);
 }
 /* SPI thread: a bake answered at once (not a job), or a job ended. A
@@ -2414,7 +2625,7 @@ static void bk_answer(seq8_instance_t *inst, uint32_t seq, int state) {
         inst->print_offline = 0;
         if (state == BK_DONE) inst->print_state = 3;
         else {
-            if (!inst->print_err) inst->print_err = state == BK_BUSY ? PRINT_ERR_BUSY : PRINT_ERR_MEMORY;
+            if (!inst->print_err) inst->print_err = state == BK_BUSY ? PRINT_ERR_BUSY : state == BK_MANY ? PRINT_ERR_TOO_MANY : PRINT_ERR_MEMORY;
             inst->print_state = 0;
         }
     }
@@ -2524,7 +2735,11 @@ static int bk_lane_grown(seq8_instance_t *inst, int t, int c, int l, uint32_t ca
     return 0;
 }
 /* SPI thread: the job's source, hashed as the feeder hashed it. */
+static uint64_t bk_hash_clips(const seq8_instance_t *inst);
 static uint64_t bk_hash_now(const seq8_instance_t *inst) {
+    return bk_hash_clips(inst) + (inst->bk_span ? bkr_sets_hash(inst, inst->bk_t, inst->bk_c, inst->bk_kind) : 0);
+}
+static uint64_t bk_hash_clips(const seq8_instance_t *inst) {
     const int t = inst->bk_t, c = inst->bk_c;
     if (inst->bk_kind == BK_SCENE) {
         const clip_t *ms[NUM_TRACKS] = { 0 }, *cs = NULL;
@@ -2645,7 +2860,7 @@ static int bk_scene_apply(seq8_instance_t *inst, bk_res_t *r) {
  * still coming (0), or done with (the state says how). */
 static int bk_apply(seq8_instance_t *inst, bk_res_t *r) {
     const int t = inst->bk_t, c = inst->bk_c;
-    if (r->fail) { bk_fail(inst, BK_REFUSED); return 1; }
+    if (r->fail) { bk_fail(inst, r->over ? BK_MANY : BK_REFUSED); return 1; }
     if ((inst->bk_kind == BK_MEL && !inst->bk_print && inst->tracks[t].pad_mode == PAD_MODE_SLICER
          && inst->tracks[t].clips[c].pfx_params.rmx_on)
         || (inst->bk_kind == BK_SCENE && bk_scene_rmx(inst, c))) {
@@ -2660,7 +2875,18 @@ static int bk_apply(seq8_instance_t *inst, bk_res_t *r) {
         if (g < 0) { inst->print_err = g == -2 ? PRINT_ERR_TOO_MANY : PRINT_ERR_MEMORY; bk_fail(inst, BK_REFUSED); return 1; }
         if (!g) return 0;
     }
-    if (inst->bk_kind == BK_DCLIP) {                     /* the lanes it hits, grown as far */
+    if (r->span) {                                       /* a region's copy: the region as it was, and grown to the result */
+        bkr_aim(inst, t, c);
+        if (inst->bk_span != r->span || inst->bk_from != r->from || inst->bk_at != r->at) {   /* (moved: baked again; gone: nothing to bake) */
+            inst->bk_asked = 0;
+            if (!inst->bk_span || ++inst->bk_tries >= BK_TRIES) bk_fail(inst, BK_BUSY);
+            return 1;
+        }
+        const int g = bkr_grown(inst, r);
+        if (g < 0) { bk_fail(inst, BK_REFUSED); return 1; }
+        if (!g) return 0;
+    }
+    if (inst->bk_kind == BK_DCLIP && !r->span) {         /* the lanes it hits, grown as far */
         int wait = 0;
         for (int l = 0; l < DRUM_LANES; l++) {
             if (!((r->r.lmask >> l) & 1u)) continue;
@@ -2671,7 +2897,7 @@ static int bk_apply(seq8_instance_t *inst, bk_res_t *r) {
         if (wait) return 0;
     }
     if (inst->bk_kind == BK_SCENE) return bk_scene_apply(inst, r);
-    if ((inst->bk_kind == BK_MEL || inst->bk_kind == BK_LANE) && inst->bk_print != 2) {
+    if ((inst->bk_kind == BK_MEL || inst->bk_kind == BK_LANE) && inst->bk_print != 2 && !r->span) {
         /* the clip (lane) lengthened since its room was made, so its bake is
          * cut at bk_cap: grown again, then baked again (a live print's take
          * is what played: its length is its own) */
@@ -2696,10 +2922,12 @@ static int bk_apply(seq8_instance_t *inst, bk_res_t *r) {
     }
     if (inst->bk_kind == BK_MEL) {
         if (!bk_own_step(inst)) undo_begin_single(inst, t, c);   /* (else the REMIX's step is the bake's) */
-        bake_clip_write(inst, t, c, &r->r);
+        if (r->span) bkr_write(inst, r);
+        else bake_clip_write(inst, t, c, &r->r);
     } else {
         undo_begin_drum_clip(inst, t, c);
-        if (inst->bk_kind == BK_LANE) bake_drum_lane_write(inst, t, c, inst->bk_lane, &r->r);
+        if (r->span) bkr_write(inst, r);
+        else if (inst->bk_kind == BK_LANE) bake_drum_lane_write(inst, t, c, inst->bk_lane, &r->r);
         else bake_drum_clip_write(inst, t, c, &r->r, !inst->bk_print);   /* (a print resets each lane's Gate) */
     }
     inst->note_epoch_t[t]++;                             /* (its notes changed under the note index, while it may play) */
@@ -2717,7 +2945,8 @@ static void bk_step(seq8_instance_t *inst) {
         const int mine = inst->bk_state == BK_COMPUTE && r->seq == inst->bk_seq && r->kind == inst->bk_kind
                       && r->t == t && r->c == c && r->lane == inst->bk_lane
                       && r->loops == inst->bk_loops && r->wrap == inst->bk_wrap && r->cap == inst->bk_cap
-                      && r->cond == inst->bk_cond && r->print == inst->bk_print;
+                      && r->cond == inst->bk_cond && r->print == inst->bk_print
+                      && r->span == inst->bk_span && r->from == inst->bk_from && r->at == inst->bk_at;
         if (r->print) {                                  /* a print: the host's turn (offline), or the take's (live) */
             const int k = r->print == 2 ? lp_step(inst, r, mine) : bp_step(inst, r, mine);
             if (!k) return;                              /* kept: the host or the feeder has it */

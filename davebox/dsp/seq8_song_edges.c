@@ -173,7 +173,7 @@ static void song_edge_go_on(seq8_instance_t *inst, int t, int i) {
     const int baked = r->e.bk || (was != SONG_RG_NONE && was < s->rg_n[t] && s->rg[t][was].e.bk);
     uint32_t el, e0;
     int c;
-    if (baked) song_tail_at_end(inst, t, song_st(s, t, i));
+    song_tail_at_end(inst, t, song_st(s, t, i));  /* (a live copy's too: one its clip's Bake wrote; none, nothing) */
     if (SONG_RG_LINKED(r)) { song_chain_pos(inst, t, i, &el, &e0); c = SONG_RG_SLOT(r); }
     else { c = CLIP_HID0 + r->row; el = e0 = r->off * (uint32_t)TICKS_PER_STEP; }
     clip_t *nc = &tr->clips[c];
