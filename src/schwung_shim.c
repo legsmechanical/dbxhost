@@ -1820,6 +1820,18 @@ static int overtake_capture_feed(const int16_t *lr, uint32_t frames) {
     return take_feed_put(&shadow_take_feed, lr, frames);
 }
 
+/* Host extension (move_host_ext_v1_t.capture_stop). A FEED take's last frames
+ * are handed over in the render that stops it, before the mix tail's visit:
+ * they go to the file first, or the take ends up to a block short. */
+static void overtake_capture_stop(void) {
+    if (sampler_take_is_feed()) {
+        const int16_t *fed;
+        uint32_t nfed = take_feed_take(&shadow_take_feed, &fed);
+        if (nfed) sampler_capture_audio_frames(fed, nfed);
+    }
+    sampler_request_stop_module();
+}
+
 /* Host extension (move_host_ext_v1_t.slot_audio_feed): one block of audio for
  * a slot, mixed before its FX in the next frame (slot_feed.h). */
 static int overtake_slot_audio_feed(int slot, const int16_t *lr, uint32_t frames) {
@@ -1853,7 +1865,7 @@ static const move_host_ext_v1_t overtake_host_ext = {
     .midi_fx_offline_poll = midi_fx_offline_poll,
     .midi_fx_offline_cancel = midi_fx_offline_cancel,
     .capture_start = overtake_capture_start,
-    .capture_stop = sampler_request_stop_module,
+    .capture_stop = overtake_capture_stop,
     .capture_start_src = overtake_capture_start_src,
     .slot_audio_feed = overtake_slot_audio_feed,
     .stems_start = overtake_stems_start,

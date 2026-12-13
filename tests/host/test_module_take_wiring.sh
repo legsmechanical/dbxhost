@@ -68,7 +68,7 @@ stems_built() { grep -q 'src/host/stem_take.c \\' scripts/build.sh &&
 check "the shim build compiles stem_take.c (and rebuilds on it)" stems_built
 
 filled() { code "$SHIM" | grep -q '\.capture_start = overtake_capture_start' &&
-           code "$SHIM" | grep -q '\.capture_stop = sampler_request_stop_module' &&
+           code "$SHIM" | grep -q '\.capture_stop = overtake_capture_stop' &&
            code "$SHIM" | grep -q '\.capture_start_src = overtake_capture_start_src'; }
 check "the shim fills all three members" filled
 
@@ -84,6 +84,13 @@ feed_tail() { code "$SHIM" | grep -q '} else if (sampler_module_take && !sampler
               code "$SHIM" | grep -q 'uint32_t nfed = take_feed_take(&shadow_take_feed, &fed);' &&
               code "$SHIM" | grep -q 'if (nfed && sampler_take_is_feed()) sampler_capture_audio_frames(fed, nfed);'; }
 check "the mix tail writes the fed frames, and never the mix, into a FEED take" feed_tail
+# The module hands over a take's last frames and stops it in ONE render, before
+# the mix tail runs: stopping first left them out of the file (up to a block,
+# so a loop was short and its end silent).
+feed_last() { code "$SHIM" | awk '/^static void overtake_capture_stop/,/^}/' | awk '
+        /take_feed_take\(&shadow_take_feed, &fed\)/ {t=NR} /sampler_capture_audio_frames\(fed, nfed\);/ {w=NR}
+        /sampler_request_stop_module\(\);/ {s=NR} END {exit !(t && w && s && t < w && w < s)}'; }
+check "capture_stop writes what was fed in the same render before it stops the take" feed_last
 feed_samp() { code "$SAMP" | awk '/^void sampler_capture_audio_from_buffer/,/^}/' | grep -q 'if (sampler_take_is_feed()) return;' &&
               code "$SAMP" | awk '/^void sampler_capture_audio_frames/,/^}/' | grep -q 'sampler_capture_audio_n(lr, frames);'; }
 check "the sampler keeps the mix out of a FEED take and writes its frames as handed over" feed_samp

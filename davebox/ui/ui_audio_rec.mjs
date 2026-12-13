@@ -124,7 +124,7 @@ function armTake(t, c, rg) {
     /* the bars an empty clip's pads count: its Length, or its region's */
     const len = layer || rg.kind === RG_OWN ? 0 : [0, 1, 2, 4, 8][(auIn(t).len ?? (auInRead(t) || { len: 0 }).len) % 5];
     S.auRec = { t, c, path, phase: 'armed', layer, at: nowMs(), polled: 0, stopAsked: false, name: clipName(t, c),
-                region: rg.kind, set: S.currentSetUuid,
+                region: rg.kind,
                 lenBars: layer ? 0 : rg.kind ? Math.min(len || rg.bars, rg.bars) : len };
     if (!S.playing) {
         /* MIDI's count-in: its screen, its click; the engine starts the clip */
@@ -146,9 +146,9 @@ function armTake(t, c, rg) {
 /* The take of a region's own copy, its file written: into the region (the
  * engine answers the ask, then the load: song_comps, as a Bake's). */
 function landRegion(r, now) {
-    if (now - r.at > LOAD_MS || r.set !== S.currentSetUuid) {   /* (its load may yet land: the file stays) */
+    if (now - r.at > LOAD_MS) {                  /* (its load may yet land: the file stays) */
         S.auRec = null; invalidateLEDCache();
-        if (r.set === S.currentSetUuid) showActionPopupFor(2500, 'RECORD', 'No response');
+        showActionPopupFor(2500, 'RECORD', 'No response');
         forceRedraw();
         return;
     }
@@ -175,6 +175,12 @@ function landRegion(r, now) {
     S.pendingStepsReread = 2; S.pendingStepsRereadTrack = r.t; S.pendingStepsRereadClip = r.c;
     showActionPopupFor(2000, 'RECORDED', r.name);
     forceRedraw();
+}
+
+/* A project switch: a take still landing belonged to the last one (one armed
+ * or recording the engine cancels itself, and the tick says so). */
+export function auRecProjectReset() {
+    if (S.auRec && S.auRec.phase === 'landing') { S.auRec = null; invalidateLEDCache(); }
 }
 
 /* Every tick: the take's progress, its end, its landing. */

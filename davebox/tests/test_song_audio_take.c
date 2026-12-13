@@ -345,6 +345,21 @@ int main(void) {
         plays(kept, p0 + FR(72) + FR(16), 600, FR(16) - 600, "...and again");
         stop(h);
         edit(h, T, NULL);
+        /* at a resolution the region does not fit (a step of a beat, 18 steps):
+         * the clip is still the take's length */
+        HX_ASSERT(link_empty(h, 300, 9, 18) == 0 && song_region_at(h, 300, &w) >= 0 && w.len == 18, "rig: 18 steps");
+        edit(h, T, &w);
+        I->tracks[T].clips[9].ticks_per_step = 96;
+        HX_ASSERT(arm(h, 9, "t9.wav") == AR_ARMED, "armed");
+        song_play_from(h, 300);
+        HX_ASSERT(UNTIL(h, I->ar_state >= AR_DONE, 4000) > 0, "never ended");
+        take_is(h, FR(18), 0, "18 steps");
+        land(h);
+        loaded(h, 9);
+        HX_ASSERT(I->tracks[T].clips[9].length * (uint32_t)I->tracks[T].clips[9].ticks_per_step == 18 * TICKS_PER_STEP,
+                  "a coarse clip did not become the take's length");
+        stop(h);
+        edit(h, T, NULL);
 
         /* a linked region cut from the middle of another plays its clip on from
          * there: the layer still holds the clip from its top, an empty clip's

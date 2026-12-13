@@ -19,6 +19,7 @@ const r = await bootSong();
 const { S, cc, tick, chord, stepDown, stepUp, menuTo } = r;
 const C = await import('../../ui/ui_constants.mjs');
 const AR = await import('../../ui/ui_audio_rec.mjs');
+const BR = await import('../../ui/ui_dsp_bridge.mjs');
 let rev = 1, seq = 6;
 const digest = () => { rig.dsp.song_digest = [rev, 96, 0, 0, 0, 0, 0, 0, 1].join(' ') + '|'; };
 const HID = C.CLIP_HID0, N = -1, T = 4;
@@ -159,6 +160,16 @@ step('⭐ Back while it waits: the editor closes, the engine ends the take and t
     assert(!S.songClipEd, 'still in the editor');
     status(5, { err: 0 }); wait();
     assert(!S.auRec && popup() === 'RECORD|Take cancelled', 'card ' + popup());
+});
+step('⭐ a project loaded while a take lands: dropped, nothing said of it later', () => {
+    edit(); tap(REC); S.recordCountingIn = false; S.recordArmed = false;
+    recorded();
+    assert(S.auRec && S.auRec.phase === 'landing', 'setup: not landing');
+    S.actionPopupLines = [];
+    BR.restoreUiSidecar(false);
+    assert(!S.auRec, 'the take of the last project is still landing');
+    rig.dsp.song_comps = (++seq) + ' 2|'; wait();
+    assert(!/RECORD/.test(popup()), 'card ' + popup());
 });
 finish('test_song_audio_rec_ui');
 }

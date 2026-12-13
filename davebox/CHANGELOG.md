@@ -122,6 +122,8 @@ the section into a versioned heading at release time.
   clips?" as the Move does, and a Move instrument another track already plays is refused.
 
 ### Fixed
+- **A recording of the input keeps its last moment**: a take into an Audio clip was up to 3 ms short,
+  a gap you could hear as a tick when the clip looped. Clips recorded before this keep theirs.
 - **Session mixer moves record on every track**: with [Record] on, a volume, pan or send turned in
   Session View was kept only on the selected track. The others said ● LANE and recorded nothing.
 - **Letting go of a knob always ends its recording**: changing page with a finger on a knob, or touching and

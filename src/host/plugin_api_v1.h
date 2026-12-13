@@ -293,7 +293,8 @@ typedef struct move_host_ext_v1 {
      * thread; the caller learns the file is complete when
      * host_sampler_is_recording() goes false.
      * capture_stop: the same contexts; ends the caller's take at this block
-     * (it never stops a recording the caller did not start). */
+     * (it never stops a recording the caller did not start). What capture_feed
+     * was given earlier in the same render is in the file. */
     int  (*capture_start)(const char *path, uint32_t frames);
     void (*capture_stop)(void);
 
