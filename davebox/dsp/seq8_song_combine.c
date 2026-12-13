@@ -50,11 +50,11 @@ static uint32_t song_clip_sig1(const clip_t *c, uint32_t h) {
  * region's copy always; a linked Session clip only while it is still as a
  * fresh clip is (its default length, no region linking it) — one the user
  * sized, or another region plays, keeps its length. A drum clip's every lane,
- * all or none. An Audio or Slicer clip's length is its recording: left alone.
+ * all or none. A Session Audio or Slicer clip's length is left alone.
  * Lengths in each clip's own steps (its resolution), so it spans the region. */
 static int song_fit_wants(const seq8_instance_t *inst, int t, int c, int session) {
     const seq8_track_t *tr = &inst->tracks[t];
-    if (tr->pad_mode == PAD_MODE_AUDIO || tr->pad_mode == PAD_MODE_SLICER) return 0;
+    if (session && (tr->pad_mode == PAD_MODE_AUDIO || tr->pad_mode == PAD_MODE_SLICER)) return 0;
     if (song_slot_has_content(inst, t, c)) return 0;
     if (!session) return 1;
     const clip_t *cl = &tr->clips[c];

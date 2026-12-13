@@ -214,7 +214,7 @@ step('⭐⭐ Shift + Rec in the editor is Step Record, into the clip it opened; 
     take();
 });
 
-step('⭐⭐ Rec in the editor refuses: a track with no clip in the region (Shift + Rec too), Audio into a copy; Back during a count-in ends it', () => {
+step('⭐⭐ Rec in the editor refuses: a track with no clip in the region (Shift + Rec too); Back during a count-in ends it', () => {
     take(); S.actionPopupLines = [];
     S.activeTrack = 5; tick(8); S.actionPopupLines = []; rig.writes.length = 0;
     tap(REC);
@@ -233,12 +233,17 @@ step('⭐⭐ Rec in the editor refuses: a track with no clip in the region (Shif
     take();
 });
 
-step('⭐ Audio on a unique copy: Rec says so (input takes go into Session clips)', () => {
+step('⭐ Audio on a unique copy: Rec is the input take\'s (ui_audio_rec), not a note take', () => {
     const keep = S.trackPadMode[0];
     menu(4); click(); stepUp(4); take();          /* U2: T1's own copy */
     S.trackPadMode[0] = 3; S.actionPopupLines = []; rig.writes.length = 0;
-    tap(REC);
-    assert(popup() === 'CAN NOT RECORD|AUDIO INTO A COPY' && !rig.writes.some(([k]) => k === 'record_count_in'), 'Audio on a copy: ' + popup());
+    const c = S.trackActiveClip[0], dir = rig.dsp.t0_au_dir;
+    rig.dsp['t0_au_rec_ask_' + c] = '0 1 768'; rig.dsp.t0_au_dir = '/p'; rig.dsp.t0_au_rec = '1 0 ' + c + ' 0 0 0 0 0';
+    globalThis.host_speaker_active = () => false; globalThis.host_line_in_connected = () => true;
+    tap(REC); tick();
+    assert(rig.writes.some(([k, v]) => k === 't0_au_rec_arm' && v.startsWith(c + ' ')) && rig.writes.some(([k]) => k === 'record_count_in') && !rig.writes.some(([k]) => k === 't0_recording'), 'Audio on a copy: ' + popup() + JSON.stringify(rig.writes));
+    tap(REC); S.auRec = null; tick();
+    delete rig.dsp['t0_au_rec_ask_' + c]; delete rig.dsp.t0_au_rec; rig.dsp.t0_au_dir = dir;
     S.trackPadMode[0] = keep;
     tap(BACK); take();
     reset();
@@ -561,7 +566,7 @@ step('⭐⭐ an empty region stops at the next one; none once a clip went in wit
     reset();
 });
 
-step('⭐⭐ Edit region clips on a track with no clip in a unique region: an empty clip of its own, then the editor on it; an Audio track says so', () => {
+step('⭐⭐ Edit region clips on a track with no clip in a unique region: an empty clip of its own, then the editor on it; an Audio track and a Slicer too', () => {
     home(); take();
     S.activeTrack = 4; tick();                      /* T5: no clip in U2 */
     defer = true;
@@ -572,14 +577,18 @@ step('⭐⭐ Edit region clips on a track with no clip in a unique region: an em
     k = keys();
     assert(S.songClipEd && S.songClipEd.t === 4 && k.includes('song_edit=4 2'), 'the editor did not open on it: ' + JSON.stringify(k));
     home();
-    S.activeTrack = 5; S.trackPadMode[5] = 3; tick(); take(); S.actionPopupLines = [];
-    menu(4); click(); stepUp(4);
-    assert(!keys().some((x) => /^song_blank/.test(x)) && !S.songClipEd && popup() === 'NO CLIP IN REGION', 'Audio: ' + popup());
+    for (const pm of [3, 4]) {
+        S.activeTrack = 5; S.trackPadMode[5] = pm; tick(); take(); S.actionPopupLines = [];
+        refuse.push(19);                            /* (the song stays as it is for the next one) */
+        menu(4); click(); stepUp(4); tick(9);
+        assert(keys().includes('song_blank=64 5'), 'pad mode ' + pm + ': ' + popup());
+        home();
+    }
     S.trackPadMode[5] = 0; S.activeTrack = 0; tick();
     home();
 });
 
-step('⭐⭐ a track change in a unique region\'s editor onto a track with no clip there: an empty clip of its own, the editor onto it; Audio says so', () => {
+step('⭐⭐ a track change in a unique region\'s editor onto a track with no clip there: an empty clip of its own, the editor onto it; Audio too', () => {
     home(); take();
     S.activeTrack = 0; tick();
     menu(4); click(); stepUp(4); tick(9); take();   /* U2, T1's copy */
@@ -598,7 +607,7 @@ step('⭐⭐ a track change in a unique region\'s editor onto a track with no cl
            'the editor did not go onto it: ' + JSON.stringify(k));
     take(); S.actionPopupLines = [];
     S.trackPadMode[ta] = 3; S.activeTrack = ta; tick(9);
-    assert(!keys().some((x) => /^song_blank/.test(x)) && popup() === 'NO CLIP IN REGION', 'Audio: ' + popup());
+    assert(keys().includes('song_blank=64 ' + ta) && popup() !== 'NO CLIP IN REGION', 'Audio: ' + popup());
     S.trackPadMode[ta] = 0; S.activeTrack = 0; tick(8);
     home();
 });

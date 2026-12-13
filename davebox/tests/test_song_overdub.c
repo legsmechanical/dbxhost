@@ -198,15 +198,15 @@ int main(void) {
     hx_set_param(h, "transport", "stop");
     song_flush(h);
 
-    /* ---- an Audio track: its input take goes into Session clips, so not into
-     *      the region's own copy (R2), but into a linked one (R1) ---- */
+    /* ---- an Audio track: into the region's own copy (R2) only for an input
+     *      take armed there (test_song_audio_take.c), so not without one ---- */
     {
         const uint8_t keep = I->tracks[1].pad_mode;
         I->tracks[1].pad_mode = PAD_MODE_AUDIO;        /* (the guard reads only the type) */
         edit(h, 1, id2);
         hx_set_param(h, "song_aud", "16 32");
         hx_set_param(h, "record_count_in", "1");
-        HX_ASSERT(I->count_in_ticks == 0, "an Audio track counted in to record into a region's copy");
+        HX_ASSERT(I->count_in_ticks == 0, "an Audio track counted in on a region's copy with no input take armed");
         edit(h, 1, id1);
         hx_set_param(h, "song_aud", "0 16");
         hx_set_param(h, "record_count_in", "1");

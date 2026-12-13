@@ -148,19 +148,23 @@ int main(void) {
             d = song_dg(h);
             HX_ASSERT(d.err == SONG_JOB_OK && d.jobs == 0, "a blank into a linked region did something");
         }
-        /* an Audio track: refused */
+        /* an Audio track: an empty clip too, to record its input into */
         {
             char m[96];
             snprintf(m, sizeof m, "setup: track 7 an Audio track (pad mode %d)", I->tracks[6].pad_mode);
             HX_ASSERT(I->tracks[6].pad_mode == PAD_MODE_AUDIO, m);
         }
         key(h, "song_blank", "%d %d", 200, 6, 0, 0);
+        wait_jobs(h);
         {
             char m[96];
             song_rb_region_t w;
             const int k = sr_at(h, 200, &w), err = song_dg(h).err;
-            snprintf(m, sizeof m, "an Audio track took a blank clip: err %d", err);
-            HX_ASSERT(err == SONG_JOB_EMPTY && k >= 0 && !((w.tracks >> 6) & 1u), m);
+            snprintf(m, sizeof m, "an Audio track's blank clip: err %d", err);
+            HX_ASSERT(err == SONG_JOB_OK && k >= 0 && ((w.tracks >> 6) & 1u), m);
+            song_rb_entry_t e;
+            HX_ASSERT(song_entry_at(h, 6, 200, &e) >= 0 && e.slot < 0 && I->tracks[6].clips[CLIP_HID0 + e.row].length == 48
+                      && !I->au_store[6][CLIP_HID0 + e.row].name[0], "an Audio track's blank clip: the region's length, no sample");
         }
     }
 

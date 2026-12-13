@@ -42,9 +42,8 @@ export function openClipEd(i) {
     if (!trackHas(w, t)) {
         /* a unique region: the track gets an empty clip of its own there, as
          * long as the region, and the editor opens on it (Josh, 2026-12-02:
-         * an empty region filled from here) — not an Audio track's, which
-         * Record never fills */
-        if (blankable(w, t)) { blankClip(w, name, t); return; }
+         * an empty region filled from here) */
+        if (isUnique(w)) { blankClip(w, name, t); return; }
         showActionPopup('NO CLIP IN REGION');
         return;
     }
@@ -56,11 +55,6 @@ export function openClipEd(i) {
     clipEdEnter(w, name, t);
 }
 
-/* A track with no clip in unique region w gets an empty one of its own
- * there — not an Audio track or a Slicer, whose clips Record never fills. */
-function blankable(w, t) {
-    return isUnique(w) && S.trackPadMode[t] !== 3 && S.trackPadMode[t] !== 4;
-}
 /* Track t's empty clip in unique region w (song_blank), then the editor on it. */
 function blankClip(w, name, t) {
     const id = w.id;
@@ -200,8 +194,8 @@ export function clipEdPoll() {
         const w = S.song.sr.find((x) => x.id === e.id);
         if (!trackHas(w, t)) {
             /* a unique region: an empty clip of its own, as on opening the
-             * editor (Josh, 2026-12-03: "empty clip to match"); not Audio */
-            if (blankable(w, t)) blankClip(w, e.name, t);
+             * editor (Josh, 2026-12-03: "empty clip to match") */
+            if (isUnique(w)) blankClip(w, e.name, t);
             else showActionPopup('NO CLIP IN REGION');
         } else if (!isUnique(w) && w.slot[t] >= 0 && e.ok.indexOf(t) < 0) {
             /* a linked clip is the Session clip everywhere it is linked: asked,

@@ -108,6 +108,14 @@ static void song_take_over(seq8_instance_t *inst);               /* its last ste
 static inline int song_takes(const seq8_instance_t *inst) { return inst->song.tk != 0; }   /* the resample is the song's */
 static int  song_copy_at(const seq8_instance_t *inst, int t, int c, uint32_t *a, uint32_t *b);   /* a hidden row's region: its song steps */
 static int  song_bake_land(seq8_instance_t *inst, const au_res_t *r);
+/* An input take (seq8_audio_rec.c) into track t's clip c: whose it is. */
+enum { SONG_AR_NONE = 0,      /* a Session clip, as ever */
+       SONG_AR_OWN,           /* a unique region's own copy: one pass of the region */
+       SONG_AR_LINK };        /* the Session clip of a linked region the clip editor is on: inside it */
+static int  song_ar_ask(const seq8_instance_t *inst, int t, int c, uint8_t *id, uint32_t *x0, uint32_t *len, int *err);
+static uint32_t song_ar_from(const seq8_instance_t *inst, int t, int id);
+static int  song_ar_pos(const seq8_instance_t *inst, int t, int id, uint32_t *x);
+static void song_ar_land(seq8_instance_t *inst, int t, int id, uint32_t ticks, const char *path);
 static uint32_t song_copy_span(const seq8_instance_t *inst, int t, int c, uint32_t *from, uint32_t *at);   /* a hidden row's region */
 
 /* ---- a clip edit the song follows ---- */

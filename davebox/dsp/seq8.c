@@ -2353,6 +2353,11 @@ typedef struct {
      * are frames of the render stream (ar_pos: this block's first). */
     uint8_t  ar_state, ar_err, ar_track, ar_clip;
     uint8_t  ar_fixed;            /* 1: the clip had a sample — a layer the clip's length; 0: grows to the bar */
+    /* a take into a song region's clip (song_ar_ask): ar_rg SONG_AR_*, the
+     * region's id, where in the region it starts and how long it is, in ticks
+     * (0: a Free Shot's one pass, however long) */
+    uint8_t  ar_rg, ar_rg_id;
+    uint32_t ar_rg_x0, ar_rg_len;
     uint8_t  ar_stop_req;         /* Rec again: adaptive ends at the next bar, a layer punches out */
     uint8_t  ar_in_gain;          /* 0..64: the input into the take (a punch-out fades it) */
     uint16_t ar_peak;             /* the input's largest sample in the take */

@@ -16,7 +16,7 @@ import { dlgCC, songModalUp } from './ui_song_dialog.mjs';
 import { colorTurn, copyArmed, copyRegion, copyStep, copyTap, copyToggle, link, loopOneStep, menuSel,
          outArmed, regionDo, regionRows, resize, setLoop, startDelete, takeOut } from './ui_song_edit.mjs';
 import { repaint, songHeldGrid } from './ui_song_leds.mjs';
-import { SESSION_ROWS, SONG_ZOOMS, heldRegion, holdAssigned, isUnique, lastPage, posText, sideRow,
+import { SESSION_ROWS, SONG_ZOOMS, heldRegion, holdAssigned, lastPage, posText, sideRow,
          songRegionAt, songReread, songStepPos, spanText, srEnd, stepSpan, stepTarget,
          trackHas } from './ui_song_model.mjs';
 import { songPoll } from './ui_song_poll.mjs';
@@ -251,12 +251,9 @@ export function songOnRec() {
         const e = S.songClipEd, t = S.activeTrack, w = S.song.sr.find((x) => x.id === e.id);
         if (S.songDlg) return true;
         if (!trackHas(w, t)) { showActionPopup('NO CLIP IN REGION'); return true; }
-        /* Shift + Record: Step Record, as in Track View — into the clip the
-         * editor opened (the track's active clip while it is open) */
-        if (S.shiftHeld) return false;
-        if (S.trackPadMode[t] === 3 && (isUnique(w) || w.slot[t] < 0)) {
-            showActionPopup('CAN NOT RECORD', 'AUDIO INTO A COPY'); return true;   /* (input takes go into Session clips) */
-        }
+        /* Track View's own, into the clip the editor opened (the track's active
+         * clip while it is open): a take (an Audio track's of its input,
+         * ui_audio_rec), or with Shift, Step Record */
         return false;
     }
     if (!songLive() || songModalUp() || !songAtRest()) return false;

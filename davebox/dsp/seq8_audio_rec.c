@@ -10,6 +10,14 @@
  * through the track while the take runs; the take holds it dry. Rec again on
  * a layer punches out.
  *
+ * Into a song region's clip (its region's id, ar_rg_id; Josh, 2026-12-13: a
+ * unique region's own copy too) the take is the region's: it waits for the
+ * region to come round and runs on the region's own place in the song, never
+ * past its end. A unique region's copy takes ONE PASS of the region, whatever
+ * it held, and comes back as Resample In place's file does (song_ar_land).
+ * The Session clip of a linked one takes its layer inside the region, or —
+ * empty — grows to the region's end at most.
+ *
  * The take is composed here and handed to the host as it goes (a FEED take,
  * move_host_ext_v1_t.capture_feed), because only here are the clock, the
  * clip's own sound and the input known together. Positions are frames of the
@@ -54,6 +62,12 @@
 #define AR_ERR_PATH     5
 #define AR_ERR_SILENT   6   /* the take heard no input: nothing to land */
 #define AR_ERR_CAP      7   /* (not an error) a growing take stopped at AR_MAX_BARS */
+/* a song region's (song_ar_ask) */
+#define AR_ERR_LINKED   8   /* a linked region's clip, its editor not open on it */
+#define AR_ERR_PARTS    9   /* a merged region still in parts: no one clip to record into */
+#define AR_ERR_LONG    10   /* no clip can be as long as the region */
+#define AR_ERR_SHORT   11   /* the region does not hold one pass of the linked clip */
+#define AR_ERR_GONE    12   /* the region, or the track's place in it, is not what it was */
 
 #define AR_MAX_BARS   64
 #define AR_MON_REC  0      /* heard while a take runs (the default) */
@@ -66,7 +80,7 @@ static uint32_t ar_gain_q12(int db) { return AR_GAIN_Q12[clamp_i(db, -24, 24) + 
 #define AR_SILENT_PEAK 4     /* an input under this never moved */
 #define AR_RAMP       64
 
-static void au_clip_set_bars(seq8_instance_t *inst, int t, int c, int bars);   /* sp_track_audio.c */
+static void au_clip_set_ticks(seq8_instance_t *inst, int t, int c, uint32_t ticks);   /* sp_track_audio.c */
 static void au_mark(seq8_instance_t *inst, int t, int c);                      /* sp_track_audio.c */
 
 static int ar_busy(const seq8_instance_t *inst) {
@@ -129,11 +143,20 @@ static void ar_arm(seq8_instance_t *inst, int t, const char *val) {
     while (*p == ' ') p++;
     while (*p >= '0' && *p <= '9') p++;
     lat = my_atoi(p);
-    if (c < 0 || c >= NUM_CLIPS) return;
+    if (c < 0 || c == AU_SLC || c >= CLIP_SLOTS) return;
     if (!path || path[1] != '/' || strlen(path + 1) >= sizeof inst->ar_path) { inst->ar_err = AR_ERR_PATH; return; }
     if (inst->offline || ar_slot(inst, t) < 0) { inst->ar_err = AR_ERR_TRACK; return; }
     if (rs_active(inst) || inst->merge_state != MERGE_STATE_IDLE || inst->print_state) {
         inst->ar_err = AR_ERR_BUSY; return;
+    }
+    {
+        uint8_t id;
+        uint32_t x0, len;
+        int err;
+        const int rg = song_ar_ask(inst, t, c, &id, &x0, &len, &err);
+        if (err) { inst->ar_err = (uint8_t)err; return; }
+        inst->ar_rg = (uint8_t)rg; inst->ar_rg_id = id;
+        inst->ar_rg_x0 = x0; inst->ar_rg_len = len;
     }
     cl = au_cl(inst, t, c);
     if (cl->state == 1) { inst->ar_err = AR_ERR_LOADING; return; }
@@ -141,9 +164,9 @@ static void ar_arm(seq8_instance_t *inst, int t, const char *val) {
     snprintf(inst->ar_path, sizeof inst->ar_path, "%s", path + 1);
     inst->ar_track    = (uint8_t)t;
     inst->ar_clip     = (uint8_t)c;
-    inst->ar_fixed    = cl->smp ? 1 : 0;
+    inst->ar_fixed    = cl->smp || inst->ar_rg == SONG_AR_OWN ? 1 : 0;
     inst->ar_replace  = (uint8_t)(cl->smp && inst->au_trk[t].in_ovr ? 1 : 0);
-    inst->ar_len_bars = cl->smp ? 0 : AR_LEN_BARS[inst->au_trk[t].in_len % 5];
+    inst->ar_len_bars = inst->ar_fixed ? 0 : AR_LEN_BARS[inst->au_trk[t].in_len % 5];
     inst->ar_stop_req = 0;
     inst->ar_peak     = 0;
     inst->ar_total    = 0;
@@ -164,8 +187,58 @@ static void ar_cancel(seq8_instance_t *inst) {
     if (ar_busy(inst)) ar_end(inst, AR_CANCELLED);
 }
 
-/* The tick loop, before any track plays the tick (seq8_render.c): the take
- * starts on its top and ends on its end, both on this tick's frame. */
+/* The take starts: the host's file opens, its frame 0 fed at `at`. */
+static void ar_start(seq8_instance_t *inst, uint32_t abs, uint64_t at) {
+    if (!g_ext || !g_ext->capture_start_src || !g_ext->capture_feed
+            || !g_ext->capture_start_src(inst->ar_path, 0, MOVE_CAPTURE_FEED, 0)) {
+        inst->ar_err = AR_ERR_SAMPLER;
+        inst->ar_state = AR_FAILED;
+        return;
+    }
+    inst->ar_p0 = at;
+    inst->ar_start_abs = abs;
+    inst->ar_state = AR_RECORDING;
+}
+/* ...and has its length, `el` ticks: the rest of its frames are still to come. */
+static void ar_close(seq8_instance_t *inst, uint32_t el, uint64_t at) {
+    inst->ar_ticks = el;
+    inst->ar_total = at - inst->ar_p0;
+    inst->ar_state = AR_ENDING;
+}
+
+/* A region's take, on the region's own place in the song. */
+static void ar_tick_region(seq8_instance_t *inst, uint32_t abs, uint64_t at) {
+    const int t = inst->ar_track;
+    uint32_t x = 0;
+    const int on = song_ar_pos(inst, t, inst->ar_rg_id, &x);
+    if (inst->ar_state == AR_ARMED) {
+        if (on < 0) ar_end(inst, AR_CANCELLED);          /* (off the song, or the region gone) */
+        else if (on && x == inst->ar_rg_x0) ar_start(inst, abs, at);
+        return;
+    }
+    {
+        const uint32_t el = abs - inst->ar_start_abs;
+        if (el == 0) return;
+        if (inst->ar_rg_len ? el == inst->ar_rg_len
+                            : ar_shot_over(inst, &inst->tracks[t], &inst->tracks[t].clips[inst->ar_clip], 1)) {
+            ar_close(inst, el, at);
+            return;
+        }
+        /* the song went somewhere else (a jump, Play again, a hand's launch) */
+        if (on <= 0 || x != inst->ar_rg_x0 + el) {
+            if (on > 0 && !inst->ar_rg_len) inst->ar_err = AR_ERR_SHORT;   /* (round again, its one pass not over) */
+            ar_end(inst, AR_CANCELLED);
+            return;
+        }
+        if (inst->ar_fixed || el % RS_BAR_TICKS) return;
+        if (inst->ar_stop_req || (inst->ar_len_bars && el >= (uint32_t)inst->ar_len_bars * RS_BAR_TICKS)) ar_close(inst, el, at);
+        else if (el >= (uint32_t)AR_MAX_BARS * RS_BAR_TICKS) { inst->ar_err = AR_ERR_CAP; ar_close(inst, el, at); }
+    }
+}
+
+/* The tick loop, before any track plays the tick and after the song has put
+ * its tracks where they play it (seq8_render.c): the take starts on its top
+ * and ends on its end, both on this tick's frame. */
 static void ar_tick(seq8_instance_t *inst) {
     seq8_track_t *tr;
     clip_t *lc;
@@ -174,6 +247,12 @@ static void ar_tick(seq8_instance_t *inst) {
     if (inst->ar_state != AR_ARMED && inst->ar_state != AR_RECORDING) return;
     tr = &inst->tracks[inst->ar_track];
     lc = &tr->clips[inst->ar_clip];
+    if (inst->ar_rg) {
+        if (tr->pad_mode != PAD_MODE_AUDIO) { ar_end(inst, AR_CANCELLED); return; }
+        ar_tick_region(inst, inst->global_tick * TICKS_PER_STEP + inst->master_tick_in_step,
+                       inst->ar_pos + inst->au_tick_off + (lead_active(inst) ? LEAD_FRAMES : 0));
+        return;
+    }
     /* the take is the clip's while it plays: another clip, or none, ends it */
     if (tr->active_clip != inst->ar_clip || tr->pad_mode != PAD_MODE_AUDIO) { ar_end(inst, AR_CANCELLED); return; }
     abs = inst->global_tick * TICKS_PER_STEP + inst->master_tick_in_step;
@@ -184,24 +263,13 @@ static void ar_tick(seq8_instance_t *inst) {
          * end (on the grid at its length, Free when its one pass is over);
          * stopped any other way, the take is dropped */
         if (inst->ar_state == AR_RECORDING && inst->ar_fixed && ar_shot_over(inst, tr, lc, pos)) {
-            inst->ar_ticks = abs - inst->ar_start_abs;
-            inst->ar_total = at - inst->ar_p0;
-            inst->ar_state = AR_ENDING;
+            ar_close(inst, abs - inst->ar_start_abs, at);
         } else if (inst->ar_state == AR_RECORDING) ar_end(inst, AR_CANCELLED);
         return;                              /* armed: it starts when the clip does */
     }
     if (inst->ar_state == AR_ARMED) {
         int top = inst->ar_fixed ? (pos == 0) : (abs % RS_BAR_TICKS == 0);
-        if (!top) return;
-        if (!g_ext || !g_ext->capture_start_src || !g_ext->capture_feed
-                || !g_ext->capture_start_src(inst->ar_path, 0, MOVE_CAPTURE_FEED, 0)) {
-            inst->ar_err = AR_ERR_SAMPLER;
-            inst->ar_state = AR_FAILED;
-            return;
-        }
-        inst->ar_p0 = at;
-        inst->ar_start_abs = abs;
-        inst->ar_state = AR_RECORDING;
+        if (top) ar_start(inst, abs, at);
         return;
     }
     /* RECORDING: its end */
@@ -215,10 +283,7 @@ static void ar_tick(seq8_instance_t *inst) {
             else if (inst->ar_len_bars && el >= (uint32_t)inst->ar_len_bars * RS_BAR_TICKS) end = 1;   /* its Length */
             else if (el >= (uint32_t)AR_MAX_BARS * RS_BAR_TICKS) { end = 1; inst->ar_err = AR_ERR_CAP; }
         }
-        if (!end) return;
-        inst->ar_ticks = el;
-        inst->ar_total = at - inst->ar_p0;
-        inst->ar_state = AR_ENDING;
+        if (end) ar_close(inst, el, at);
     }
 }
 
@@ -358,6 +423,10 @@ static void ar_land(seq8_instance_t *inst, int t) {
     if (inst->ar_state != AR_DONE || t != inst->ar_track) return;
     inst->ar_state = AR_IDLE;
     if (inst->tracks[t].pad_mode != PAD_MODE_AUDIO) return;   /* the track changed kind since: nothing to land on */
+    if (inst->ar_rg == SONG_AR_OWN) {                          /* the region's one clip (song_bake_land answers) */
+        song_ar_land(inst, t, inst->ar_rg_id, inst->ar_ticks, inst->ar_path);
+        return;
+    }
     cl = au_cl(inst, t, c);
     au_samples_dir(inst, dir, sizeof dir);
     if (!dir[0]) return;
@@ -375,15 +444,17 @@ static void ar_land(seq8_instance_t *inst, int t) {
         cl->speed_pm = 0;
         inst->tracks[t].clips[c].pfx_params.rmx_on = 0;
     } else {
-        uint32_t bars = inst->ar_ticks / RS_BAR_TICKS;
-        uint32_t lt;
-        au_clip_set_bars(inst, t, c, (int)(bars < 1 ? 1 : bars));
-        lt = bars * RS_BAR_TICKS;
-        /* the clip runs on the master clock (melodic_anchor_playhead): the
+        /* (a region's: to its end, whole bars or not) */
+        const uint32_t lt = inst->ar_rg ? inst->ar_ticks
+                          : (inst->ar_ticks < RS_BAR_TICKS ? 1u : inst->ar_ticks / RS_BAR_TICKS) * RS_BAR_TICKS;
+        /* the clip runs on the master clock (melodic_anchor_playhead), a
+         * linked region's on the region (the take began at its top): the
          * take's first frame is where the take began in it */
+        const uint32_t from = inst->ar_rg ? song_ar_from(inst, t, inst->ar_rg_id) : inst->ar_start_abs;
+        au_clip_set_ticks(inst, t, c, lt);
         /* ...so the clip starts that far round from the take's first frame:
          * Offset is where in the sample the clip starts */
-        cl->rot = lt ? (lt - inst->ar_start_abs % lt) % lt : 0;
+        cl->rot = (lt - from % lt) % lt;
         cl->rstart = cl->slen = cl->rend = cl->rspan = 0;
     }
     memset(&r, 0, sizeof r);
@@ -411,6 +482,16 @@ static void ar_land(seq8_instance_t *inst, int t) {
 static int ar_in_status(seq8_instance_t *inst, int t, char *out, int out_len) {
     const au_track_t *at = &inst->au_trk[t];
     return snprintf(out, out_len, "%d %d %d %d %d", inst->ain_mon, inst->ain_mode, inst->ain_gain, at->in_len, at->in_ovr);
+}
+/* get "tN_au_rec_ask_C": may Rec on track N record into its clip C now, and
+ * what — "err kind ticks": AR_ERR_*, SONG_AR_*, a region's take's length
+ * (0: not known before). What ar_arm itself goes by; nothing is armed. */
+static int ar_ask_status(const seq8_instance_t *inst, int t, int c, char *out, int out_len) {
+    uint8_t id;
+    uint32_t x0, len;
+    int err;
+    const int rg = song_ar_ask(inst, t, c, &id, &x0, &len, &err);
+    return snprintf(out, out_len, "%d %d %u", err, rg, (unsigned)len);
 }
 static int ar_meter(seq8_instance_t *inst, char *out, int out_len) {
     int n = snprintf(out, out_len, "%u %u", (unsigned)inst->ar_mtr_l, (unsigned)inst->ar_mtr_r);

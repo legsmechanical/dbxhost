@@ -1513,7 +1513,6 @@ static void render_block_body(void *instance, int16_t *out_lr, int frames) {
         /* Scene resample: start / end-of-pass decisions see the tick before
          * any track plays it. */
         resample_tick(inst);
-        ar_tick(inst);   /* an input take starts / ends on this tick's frame (seq8_audio_rec.c) */
 
         /* Looper: tick state machine + emit captured events for current pos.
          * Runs before track logic so arp_emit captures land at the same
@@ -1526,6 +1525,7 @@ static void render_block_body(void *instance, int16_t *out_lr, int frames) {
             song_tick(inst);
             if (!inst->playing) break;
         }
+        ar_tick(inst);   /* an input take starts / ends on this tick's frame (seq8_audio_rec.c) */
 
         /* Swing: recompute step delay at each 1/16 boundary. Even steps get a
          * sample-domain delay applied in pfx_send; odd steps get no delay. */

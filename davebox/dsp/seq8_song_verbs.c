@@ -196,16 +196,13 @@ static int songv_blank(seq8_instance_t *inst, const char *key, const char *val) 
      * `start`, gets an EMPTY clip of its own there, as long as the region
      * (Josh, 2026-12-02: the region clip editor opening on a track with no
      * clip, so an empty region can be filled); answered once it is in, as
-     * a copy is. An Audio or Slicer track (its copy is never recorded
-     * into): SONG_JOB_EMPTY. No region, a linked one, or a track already in
-     * it: nothing (answered). */
+     * a copy is. No region, a linked one, or a track already in it: nothing
+     * (answered). */
     song_nums(val, a, 2);
     if (a[0] < 0 || a[1] < 0 || a[1] >= NUM_TRACKS) return SONG_JOB_OK;
     {
         const int k = song_sr_at(s, (uint32_t)a[0]);
-        const int pm = inst->tracks[a[1]].pad_mode;
         if (k < 0 || !(s->sr[k].flags & SONG_SR_UNIQUE) || ((s->sr[k].tracks >> a[1]) & 1u)) return SONG_JOB_OK;
-        if (pm == PAD_MODE_AUDIO || pm == PAD_MODE_SLICER) return SONG_JOB_EMPTY;
         int slot[SONG_TRACKS] = {0};
         const uint8_t m = (uint8_t)(1u << a[1]);
         return song_uq_assign(inst, k, m, slot, m, m);

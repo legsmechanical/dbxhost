@@ -139,6 +139,7 @@ static void song_take_end(seq8_instance_t *inst) {
     s->aud = s->tk_aud; s->aud_a = s->tk_a; s->aud_b = s->tk_b;
 }
 
+static int song_au_bake_go(seq8_instance_t *inst, int t, int id, uint32_t span, const char *path);
 /* song_au_bake "T id span |path": track T's composite in region id — its span
  * `span` steps, played from its start (the take song_take made of it) —
  * becomes ONE clip: path (in the project's samples folder) as a Loop clip
@@ -158,8 +159,16 @@ static int song_au_bake(seq8_instance_t *inst, const char *val) {
     s->bk_on = 0;
     sscanf(val, "%d %d %u", &t, &id, &span);
     if (t < 0 || t >= NUM_TRACKS || id <= 0 || !span || !path || path[1] != '/') return 0;
-    if (inst->playing || s->run != SONG_OFF || inst->tracks[t].pad_mode != PAD_MODE_AUDIO) return 0;
+    if (inst->playing || s->run != SONG_OFF) return 0;
+    return song_au_bake_go(inst, t, id, span, path + 1);
+}
+/* ...the file itself, whatever the transport does (an input take lands while
+ * the region loops: song_ar_land). */
+static int song_au_bake_go(seq8_instance_t *inst, int t, int id, uint32_t span, const char *path) {
+    song_t *s = &inst->song;
     int i = -1;
+    s->bk_on = 0;
+    if (inst->tracks[t].pad_mode != PAD_MODE_AUDIO) return 0;
     for (int k = 0; k < s->rg_n[t]; k++) if (s->rg[t][k].id == id && !SONG_RG_LINKED(&s->rg[t][k])) i = k;
     if (i < 0) return 0;
     const song_rg_t *r = &s->rg[t][i];
@@ -182,7 +191,7 @@ static int song_au_bake(seq8_instance_t *inst, const char *val) {
         const double bpm = inst->tracks[t].pfx.cached_bpm > 0 ? inst->tracks[t].pfx.cached_bpm : 120.0;
         q.bpm10 = (uint16_t)(bpm * 10.0 + 0.5);
     }
-    snprintf(q.path, sizeof q.path, "%s", path + 1);
+    snprintf(q.path, sizeof q.path, "%s", path);
     snprintf(q.dir, sizeof q.dir, "%s", dir);
     q.gen = ++ac->gen;
     if (!au_req_push(inst, &q)) return 0;
@@ -224,5 +233,94 @@ static int song_bake_land(seq8_instance_t *inst, const au_res_t *r) {
     cl->length = s->bk_len;
     s->bake_ok = 2;
     song_changed(inst);                            /* its parts' rows go */
+    {   /* the song playing it: on from where the song is, in the clip as it
+         * now is (its resolution or its loop may have been another) */
+        seq8_track_t *tr = &inst->tracks[t];
+        uint32_t x;
+        const int i = song_rg_on_clip(s, t, c);
+        if (inst->playing && i >= 0 && tr->active_clip == c && song_ar_pos(inst, t, s->rg[t][i].id, &x) > 0) {
+            x %= (uint32_t)cl->length * cl->ticks_per_step;
+            tr->current_step = (uint16_t)(x / cl->ticks_per_step);
+            tr->tick_in_step = x % cl->ticks_per_step;
+        }
+    }
     return 1;
+}
+
+/* ---- an input take into a region (seq8_audio_rec.c) ---------------------
+ *
+ * Whose clip c of track t is, for Rec on it now: the region the clip editor
+ * is open on, else the one the song plays there (Track View while the song
+ * runs), else none — a Session clip, as ever. Returns SONG_AR_*; *x0 ticks
+ * into the region is where the take starts, *len its length (0: a Free Shot
+ * linked clip's one pass, as long as that is; an empty linked clip's, the
+ * most it can grow to). *err (AR_ERR_*): refused, and why. */
+static int song_ar_ask(const seq8_instance_t *inst, int t, int c, uint8_t *id, uint32_t *x0, uint32_t *len, int *err) {
+    const song_t *s = &inst->song;
+    const int on = s->run == SONG_RUNNING && !((s->off >> t) & 1u);
+    const int ed = s->ed_id && s->aud && s->ed_t == t && (on || s->run != SONG_RUNNING);
+    int i = -1;
+    *id = 0; *x0 = *len = 0; *err = AR_ERR_NONE;
+    if (c < 0 || c == AU_SLC || c >= CLIP_SLOTS) { *err = AR_ERR_GONE; return SONG_AR_NONE; }
+    if (ed) i = song_rg_of(s, t, s->ed_id);
+    else if (on) i = song_rg_at(s, t, s->enter ? s->from : song_pos(inst));
+    if (i < 0) {
+        if (ed || c >= NUM_CLIPS) *err = AR_ERR_GONE;
+        return SONG_AR_NONE;
+    }
+    const song_rg_t *r = &s->rg[t][i];
+    const uint32_t span = song_ln(s, t, i), region = span * (uint32_t)TICKS_PER_STEP;
+    *id = r->id;
+    if (!SONG_RG_LINKED(r)) {
+        if (song_comp(inst, t, r)) *err = AR_ERR_PARTS;
+        else if (c != CLIP_HID0 + r->row || r->off) *err = AR_ERR_GONE;
+        else if (!song_bake_tps(span)) *err = AR_ERR_LONG;
+        *len = region;
+        return SONG_AR_OWN;
+    }
+    if (!ed) *err = AR_ERR_LINKED;                 /* (as a MIDI take there: song_rec_arm) */
+    else if (c != SONG_RG_SLOT(r)) *err = AR_ERR_GONE;
+    if (*err) return SONG_AR_LINK;
+    const clip_t *cl = &inst->tracks[t].clips[c];
+    const au_clip_t *ac = &inst->au_store[t][c];
+    if (!ac->smp) {
+        *len = song_bake_tps(span) ? region : region - region % RS_BAR_TICKS;
+        return SONG_AR_LINK;
+    }
+    /* its layer is one pass of the clip, all of it inside the region: from
+     * the first time the region plays its top */
+    const uint32_t L = (uint32_t)(cl->length ? cl->length : 1) * (cl->ticks_per_step ? cl->ticks_per_step : TICKS_PER_STEP);
+    const uint32_t ph = (uint32_t)(((uint64_t)r->off * TICKS_PER_STEP) % L);
+    *x0 = ph ? L - ph : 0;
+    *len = ac->shot && ac->freerun ? 0 : L;
+    if (ac->shot && ph) *err = AR_ERR_SHORT;       /* (a Shot plays its top once, and not here) */
+    else if (*x0 + (*len ? *len : 1) > region) *err = AR_ERR_SHORT;
+    return SONG_AR_LINK;
+}
+/* How far into region `id` track t is, in ticks, for the tick about to play:
+ * 1 there (*x); 0 not now (the song has not reached it, or is elsewhere); -1
+ * never (the song is off, the track off it, the region gone). */
+static int song_ar_pos(const seq8_instance_t *inst, int t, int id, uint32_t *x) {
+    const song_t *s = &inst->song;
+    const int i = song_rg_of(s, t, (uint8_t)id);
+    *x = 0;
+    if (s->run != SONG_RUNNING || ((s->off >> t) & 1u) || i < 0) return -1;
+    if (s->enter) return 0;
+    const uint32_t pos = song_pos(inst);
+    if (pos < song_st(s, t, i) || pos >= song_rg_end(s, t, i)) return 0;
+    *x = (pos - song_st(s, t, i)) * (uint32_t)TICKS_PER_STEP + inst->master_tick_in_step;
+    return 1;
+}
+/* Where in its clip region `id` of track t starts, in ticks (a linked one cut
+ * from the middle of another plays on from there). */
+static uint32_t song_ar_from(const seq8_instance_t *inst, int t, int id) {
+    const int i = song_rg_of(&inst->song, t, (uint8_t)id);
+    return i < 0 ? 0 : inst->song.rg[t][i].off * (uint32_t)TICKS_PER_STEP;
+}
+/* The take of one pass of unique region `id`, in path: the region's clip, as
+ * Resample In place's file is (song_comps answers). */
+static void song_ar_land(seq8_instance_t *inst, int t, int id, uint32_t ticks, const char *path) {
+    song_t *s = &inst->song;
+    s->bake_ok = (uint8_t)song_au_bake_go(inst, t, id, ticks / TICKS_PER_STEP, path);
+    s->bake_seq++;
 }

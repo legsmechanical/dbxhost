@@ -67,19 +67,19 @@ static void au_mark(seq8_instance_t *inst, int t, int c) {
     inst->state_dirty = 1;
 }
 
-/* Set clip (t,c) to `bars` bars, at the clip's own resolution when that fits,
- * else the coarsest that does — a resolution is only changed on a clip with no
+/* Set clip (t,c) to `ticks` long, at the clip's own resolution when that fits,
+ * else the finest that does — a resolution is only changed on a clip with no
  * notes. */
-static void au_clip_set_bars(seq8_instance_t *inst, int t, int c, int bars) {
+static void au_clip_set_ticks(seq8_instance_t *inst, int t, int c, uint32_t ticks) {
     seq8_track_t *tr = &inst->tracks[t];
     clip_t *cl = &tr->clips[c];
     inst->note_epoch_t[t]++;         /* rebuilds the notes; called from render too */
-    uint32_t ticks = (uint32_t)bars * PPQN * 4;
     uint16_t tps = cl->ticks_per_step ? cl->ticks_per_step : TICKS_PER_STEP;
     int k;
-    if (bars < 1) return;
-    if (ticks / tps > SEQ_STEPS && cl->note_count == 0)
-        for (k = 0; k < 6; k++) if (TPS_VALUES[k] >= tps && ticks / TPS_VALUES[k] <= SEQ_STEPS) { tps = TPS_VALUES[k]; break; }
+    if (!ticks) return;
+    if ((ticks % tps || ticks / tps > SEQ_STEPS) && cl->note_count == 0)
+        for (k = 0; k < 6; k++)
+            if (ticks % TPS_VALUES[k] == 0 && ticks / TPS_VALUES[k] <= SEQ_STEPS) { tps = TPS_VALUES[k]; break; }
     cl->ticks_per_step = tps;
     {
         int len = (int)(ticks / tps);
@@ -94,6 +94,11 @@ static void au_clip_set_bars(seq8_instance_t *inst, int t, int c, int bars) {
     }
     clip_migrate_to_notes(cl);
     au_mark(inst, t, c);
+}
+
+/* ...to `bars` bars. */
+static void au_clip_set_bars(seq8_instance_t *inst, int t, int c, int bars) {
+    if (bars >= 1) au_clip_set_ticks(inst, t, c, (uint32_t)bars * PPQN * 4);
 }
 
 /* Trim took `cut` frames off the front of a clip's file, now `frames` long:
@@ -2474,6 +2479,7 @@ static int au_get_param(seq8_instance_t *inst, const char *key, char *out, int o
     const char *k = key + 6;
     if (!strcmp(k, "on")) return snprintf(out, out_len, "%d", pad_mode_sampled(inst->tracks[t].pad_mode));
     if (!strcmp(k, "rec")) return ar_status(inst, out, out_len);   /* the input take, whichever track */
+    if (!strncmp(k, "rec_ask_", 8)) return ar_ask_status(inst, t, atoi(k + 8), out, out_len);
     if (!strcmp(k, "in")) return ar_in_status(inst, t, out, out_len);
     if (!strcmp(k, "in_meter")) return ar_meter(inst, out, out_len);   /* the input, any N */
     if (!strcmp(k, "dir")) {                      /* the project's samples/ (the chooser lists it) */

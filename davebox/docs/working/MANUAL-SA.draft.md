@@ -2187,6 +2187,9 @@ You hear the input through the track's effects and fader while the take runs. Th
 
 On a Slicer, [Record] still records slices from the pads.
 
+You can also record into a song region's clip; see
+[Recording into a Region](#2351-recording-into-a-region).
+
 ### 19.1.3 The INPUT Bank
 
 To open the INPUT bank, hold the jog for the [bank map](#4-banks-and-the-bank-map) and tap the green pad above SAMPLE.
@@ -2864,8 +2867,8 @@ While you are in the editor:
 - The header names the region (U3, or S1 LINKED), and the row under the track numbers shows what each
   track plays in it: a Session clip's letter, or U for its own copy.
 - [Play] loops the region.
-- You can select another track to edit its clip in the same region. In a unique region, a melodic or
-  drum track with no clip there gets an empty one.
+- You can select another track to edit its clip in the same region. In a unique region, a track with
+  no clip there gets an empty one.
 - In a linked region, the side buttons choose which Session clip the track plays there. Press a button
   twice to switch.
 - [Back], or [Shift] + [Note/Session], returns to the song. [Note/Session] goes to Session View.
@@ -2878,8 +2881,21 @@ starts [Step Record](#102-step-recording). Neither works on the song screen itse
 - A take stays inside the region. To record across several, merge them first.
 - In a linked region, choose Edit linked clip to record into the Session clip, or Make unique first to
   record into the region's own copy.
-- An Audio track records only into a linked clip.
 - [Capture](#103-capture) into a region's own copy works only while the song is playing that region.
+
+An Audio track records its input here as it does [in Session](#191-recording-into-an-audio-clip), with
+these differences:
+
+- Recording starts at the top of the region. When the song is playing, the take waits for the region to
+  come around again.
+- In a region's own copy, a take lasts exactly one pass of the region, so the INPUT bank's Length doesn't
+  apply. Press [Record] during the pass to punch out. Overdub works as usual: Layer or Replace on a copy
+  with a sample.
+- In a linked region, a take into an empty clip stops at the region's end at the latest. A clip with a
+  sample must fit in the region once, or you get REGION TOO SHORT.
+- MERGE NOT RENDERED means a [merge](#2344-merging-regions) was canceled while its audio was
+  recording. Undo the merge, then merge again and let it finish.
+- Leaving the editor cancels a take that is waiting, and punches out one that is recording.
 
 ### 23.5.2 Baking and Resampling a Region's Clip
 

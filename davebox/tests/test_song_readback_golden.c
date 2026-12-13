@@ -124,7 +124,7 @@ int main(void) {
     step(h, "song_undo", ""); step(h, "song_undo", ""); step(h, "song_undo", "");
     step(h, "song_redo", ""); step(h, "song_redo", ""); step(h, "song_redo", "");
     /* an empty unique region, a track given an empty clip there, an Audio
-     * track refused one, a track taken out of a region */
+     * track too, a track taken out of a region */
     step(h, "song_new", "200 16");
     step(h, "song_blank", "200 3");
     step(h, "song_blank", "200 4");

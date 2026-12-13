@@ -684,6 +684,9 @@ static int song_runs_on(const seq8_instance_t *inst) {
     if (inst->song.off || inst->song.sq.st == SONG_SQ_REC) return 1;
     for (int t = 0; t < NUM_TRACKS; t++)
         if (inst->tracks[t].recording || inst->tracks[t].record_armed) return 1;
+    /* (an input take in the song's last region: its end is this one, heard at
+     * the input a moment later) */
+    if (inst->ar_rg && (inst->ar_state == AR_RECORDING || inst->ar_state == AR_ENDING)) return 1;
     return 0;
 }
 
@@ -859,15 +862,16 @@ static int song_count_in_done(seq8_instance_t *inst) {
     return 1;
 }
 /* May track t record from a count-in? With the region clip editor open, only
- * its own track, only where that track has a clip in the region, and not an
- * Audio track on the region's own copy (an input take goes into Session
- * clips only). Without the editor: as ever. */
+ * its own track, only where that track has a clip in the region; into a
+ * region's copy an Audio track counts in only for its input take (ar_arm,
+ * sent before). Without the editor: as ever. */
 static int song_count_in_ok(seq8_instance_t *inst, int t) {
     const song_t *s = &inst->song;
     if (!s->ed_id || !s->aud) return 1;
     if (t != s->ed_t) return 0;
     const int i = song_rg_of(s, t, s->ed_id);
-    return i >= 0 && !(inst->tracks[t].pad_mode == PAD_MODE_AUDIO && !SONG_RG_LINKED(&s->rg[t][i]));
+    return i >= 0 && (inst->tracks[t].pad_mode != PAD_MODE_AUDIO || SONG_RG_LINKED(&s->rg[t][i])
+                      || (inst->ar_state == AR_ARMED && inst->ar_track == t));
 }
 
 /* Record armed while the song plays: the take goes into whatever the track
@@ -951,6 +955,9 @@ static void song_ed_close(seq8_instance_t *inst) {
     s->ed_id = 0;
     /* a take still counting in was the editor's: it ends with it */
     if (inst->count_in_ticks > 0 && !inst->count_in_merge) { inst->count_in_ticks = 0; ar_cancel(inst); }
+    /* ...and so does an input take: one waiting for the region goes, one
+     * running is as Rec pressed again */
+    if (inst->ar_rg) ar_stop(inst);
     if (s->run != SONG_OFF || inst->playing) return;      /* (the song's stop hands them back) */
     for (int t = 0; t < NUM_TRACKS; t++) {
         if (!((s->ed_mask >> t) & 1u)) continue;

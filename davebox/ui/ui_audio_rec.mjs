@@ -8,26 +8,39 @@
  *     clip's next loop (the next bar on an empty clip) — WAIT on the screen;
  *   - the input is heard through the track while the take runs;
  *   - when the host has written the file it becomes the clip's sample, one undo
- *     step. A cancelled or failed take's file is removed.
+ *     step. A cancelled or failed take's file is removed;
+ *   - in a song region (the region clip editor, or Track View while the song
+ *     plays a unique one) the take is the region's: the engine says whose the
+ *     clip is, or why not (au_rec_ask), waits for the region to come round, and
+ *     a unique region's copy takes one pass of it and loads it as Resample In
+ *     place does (song_comps answers).
  *
  * A Slicer keeps Rec for its chops (Josh: "Audio tracks only"). */
 
 import * as os from 'os';
 import { S, noteUndoUnit } from './ui_state.mjs';
-import { showActionPopupFor } from './ui_persistence.mjs';
-import { SCENE_LETTERS, clipLetter } from './ui_constants.mjs';
+import { showActionPopup, showActionPopupFor } from './ui_persistence.mjs';
+import { CLIP_HID0, clipLetter } from './ui_constants.mjs';
 import { isAudioTrack, auInfo, auMarkStale, dspAnswer, auSeqClipOf } from './ui_audio.mjs';
 import { sanitizeName } from './ui_export.mjs';
 import { nowMs } from './ui_clock.mjs';
 import { disarmRecord } from './ui_record.mjs';
 import { forceRedraw, invalidateLEDCache } from './ui_leds.mjs';
 import { auIn, auInRead } from './ui_audio_input.mjs';
+import { songClipEdLabel } from './ui_song.mjs';
+import { parseSongComps } from './ui_song_bake.mjs';
+import { automationNoteListChangedElsewhere } from './ui_automation.mjs';
 import { confirmLineInput, feedbackGateActive, feedbackGateDraw, feedbackGateInput }
     from '/data/UserData/schwung/shared/feedback_gate.mjs';
 
 /* the engine's states (seq8_audio_rec.c) */
 const AR_ARMED = 1, AR_RECORDING = 2, AR_ENDING = 3, AR_DONE = 4, AR_CANCELLED = 5, AR_FAILED = 6;
-const AR_ERR_TRACK = 1, AR_ERR_BUSY = 2, AR_ERR_LOADING = 3, AR_ERR_SAMPLER = 4, AR_ERR_SILENT = 6, AR_ERR_CAP = 7;
+const AR_ERR_TRACK = 1, AR_ERR_BUSY = 2, AR_ERR_LOADING = 3, AR_ERR_SAMPLER = 4, AR_ERR_SILENT = 6, AR_ERR_CAP = 7,
+      AR_ERR_GONE = 12;
+/* a song region's refusals, after CAN NOT RECORD */
+const REGION_ERR = { 8: 'REGION IS LINKED', 9: 'MERGE NOT RENDERED', 10: 'REGION TOO LONG', 11: 'REGION TOO SHORT', 12: 'TRY AGAIN' };
+const RG_OWN = 1;                /* SONG_AR_OWN: a unique region's own copy */
+const LOAD_MS = 20000;           /* the take loading into its region */
 
 /* Frames from feeding the slot to reading it back at the input: the engine
  * reads the take's input that much later. MEASURED on a Move, 2026-11-12, with
@@ -38,7 +51,17 @@ export const AU_REC_LATENCY = 599;
 
 const POLL_MS = 60;
 
-function clipName(t, c) { return (t + 1) + clipLetter(c); }
+/* 3B; a unique region's copy by its region, 3 U2 (ui_resample's) */
+function clipName(t, c) { return (t + 1) + (c >= CLIP_HID0 ? ' ' + (songClipEdLabel() || 'U') : clipLetter(c)); }
+
+/* Whose clip Rec would record into: { err, kind (0: a Session clip, as ever),
+ * bars (a region's take, rounded up) }. */
+function askRegion(t, c) {
+    const v = dspAnswer('t' + t + '_au_rec_ask_' + c);
+    const a = v ? v.split(' ').map((x) => parseInt(x, 10)) : [];
+    if (a.length !== 3 || a.some((x) => !(x >= 0))) return { err: S.songClipEd || c >= CLIP_HID0 ? AR_ERR_GONE : 0, kind: 0, bars: 0 };
+    return { err: a[0], kind: a[1], bars: Math.ceil(a[2] / 384) };
+}
 
 function freePath(base, dir) {
     for (let n = 1; n <= 99; n++) {
@@ -83,12 +106,14 @@ export function auRecPress() {
      * and the take dropped with it */
     const c = auSeqClipOf(t);
     if (auInfo(t, c).state === 1) { showActionPopupFor(2000, 'RECORD', 'Sample loading'); return true; }
-    confirmLineInput('Record', (ok) => { if (ok) armTake(t, c); forceRedraw(); });
+    const rg = askRegion(t, c);
+    if (rg.err) { showActionPopup('CAN NOT RECORD', REGION_ERR[rg.err] || 'TRY AGAIN'); return true; }
+    confirmLineInput('Record', (ok) => { if (ok) armTake(t, c, rg); forceRedraw(); });
     forceRedraw();
     return true;
 }
 
-function armTake(t, c) {
+function armTake(t, c, rg) {
     const dir = dspAnswer('t' + t + '_au_dir') || '';
     if (!dir) { showActionPopupFor(2500, 'RECORD', 'No project'); return; }
     const bpm = (S.bpmMirror > 0 && isFinite(S.bpmMirror)) ? S.bpmMirror : 120;
@@ -96,8 +121,11 @@ function armTake(t, c) {
     if (!path) { showActionPopupFor(2500, 'RECORD', 'No free name'); return; }
     host_module_set_param('t' + t + '_au_rec_arm', c + ' ' + AU_REC_LATENCY + ' |' + path);
     const layer = !!auInfo(t, c).name;
-    S.auRec = { t, c, path, phase: 'armed', layer, at: nowMs(), polled: 0, stopAsked: false,
-                lenBars: layer ? 0 : [0, 1, 2, 4, 8][(auIn(t).len ?? (auInRead(t) || { len: 0 }).len) % 5] };
+    /* the bars an empty clip's pads count: its Length, or its region's */
+    const len = layer || rg.kind === RG_OWN ? 0 : [0, 1, 2, 4, 8][(auIn(t).len ?? (auInRead(t) || { len: 0 }).len) % 5];
+    S.auRec = { t, c, path, phase: 'armed', layer, at: nowMs(), polled: 0, stopAsked: false, name: clipName(t, c),
+                region: rg.kind, set: S.currentSetUuid,
+                lenBars: layer ? 0 : rg.kind ? Math.min(len || rg.bars, rg.bars) : len };
     if (!S.playing) {
         /* MIDI's count-in: its screen, its click; the engine starts the clip */
         S.recordArmed        = true;
@@ -108,11 +136,45 @@ function armTake(t, c) {
         S.countInBeatStartMs = nowMs();
         S.countInQuarterMs   = 60000 / bpm;
         S.pendingDefaultSetParams.push({ key: 'record_count_in', val: String(t) });
-    } else if (!S.trackClipPlaying[t] && S.trackQueuedClip[t] !== c) {
+    } else if (!rg.kind && !S.trackClipPlaying[t] && S.trackQueuedClip[t] !== c) {
         /* the take is the clip's while it plays: start it */
         S.pendingDefaultSetParams.push({ key: 't' + t + '_launch_keep', val: String(c) });
         S.trackQueuedClip[t] = c;
     }
+}
+
+/* The take of a region's own copy, its file written: into the region (the
+ * engine answers the ask, then the load: song_comps, as a Bake's). */
+function landRegion(r, now) {
+    if (now - r.at > LOAD_MS || r.set !== S.currentSetUuid) {   /* (its load may yet land: the file stays) */
+        S.auRec = null; invalidateLEDCache();
+        if (r.set === S.currentSetUuid) showActionPopupFor(2500, 'RECORD', 'No response');
+        forceRedraw();
+        return;
+    }
+    const a = parseSongComps(dspAnswer('song_comps'));
+    if (!a) return;
+    if (r.seq < 0) {                             /* the last one's answer: what follows it is this one's */
+        r.seq = a.seq;
+        host_module_set_param('t' + r.t + '_au_rec_land', String(r.c));
+        return;
+    }
+    if (a.seq === r.seq || a.ok === 1) return;
+    S.auRec = null; invalidateLEDCache();
+    if (a.ok !== 2) {
+        removeFile(r.path);
+        showActionPopupFor(2500, 'RECORD', a.ok === 0 ? 'Region changed' : 'The take did not load');
+        forceRedraw();
+        return;
+    }
+    noteUndoUnit(); S.undoSeqArpSnapshot = null;
+    S.auInfo[r.t][r.c] = null;
+    auMarkStale(r.t, r.c);
+    automationNoteListChangedElsewhere();        /* (its own lanes went with the settings the take holds) */
+    S.pendingBankRefresh = r.t;
+    S.pendingStepsReread = 2; S.pendingStepsRereadTrack = r.t; S.pendingStepsRereadClip = r.c;
+    showActionPopupFor(2000, 'RECORDED', r.name);
+    forceRedraw();
 }
 
 /* Every tick: the take's progress, its end, its landing. */
@@ -127,6 +189,7 @@ export function auRecTick() {
     const now = nowMs();
     if (now - r.polled < POLL_MS) return;
     r.polled = now;
+    if (r.phase === 'landing' && r.seq !== undefined) { landRegion(r, now); return; }
     const a = readStatus();
     if (!a) return;
     const st = a[0], err = a[6];
@@ -139,13 +202,14 @@ export function auRecTick() {
         if (r.phase !== 'landing') { r.phase = 'landing'; r.at = now; }
         const [f] = os.stat(r.path);
         if ((samplerBusy() || !f) && now - r.at < 10000) return;
+        if (f && r.region === RG_OWN) { r.seq = -1; r.at = now; landRegion(r, now); return; }
         S.auRec = null; invalidateLEDCache();      /* the pads leave the take's red */
         if (!f) { showActionPopupFor(2500, 'RECORD', 'Not recorded'); forceRedraw(); return; }
         noteUndoUnit();
         host_module_set_param('t' + r.t + '_au_rec_land', String(r.c));
         S.auInfo[r.t][r.c] = Object.assign({}, auInfo(r.t, r.c), { state: 1, err: 0, name: '' });
         auMarkStale(r.t, r.c);
-        showActionPopupFor(2000, 'RECORDED', clipName(r.t, r.c) + (err === AR_ERR_CAP ? ' · stopped at 64 bars' : ''));
+        showActionPopupFor(2000, 'RECORDED', r.name + (err === AR_ERR_CAP ? ' · stopped at 64 bars' : ''));
         forceRedraw();
         return;
     }
@@ -158,6 +222,7 @@ export function auRecTick() {
         : err === AR_ERR_BUSY ? 'Finish the resample first'
         : err === AR_ERR_LOADING ? 'Sample loading'
         : err === AR_ERR_TRACK ? 'No output for the track'
+        : REGION_ERR[err] ? 'Region changed'
         : 'Take cancelled';
     showActionPopupFor(2500, 'RECORD', why);
     forceRedraw();
@@ -179,9 +244,9 @@ export function auRecTag(t) {
 export function auRecBarText() {
     const r = S.auRec;
     if (!r || r.phase === 'landing') return null;
-    if (r.phase === 'armed' || S.recordCountingIn) return (Math.floor(S.clockMs / 440) % 2 === 0) ? 'WAIT ' + clipName(r.t, r.c) : ' ';
+    if (r.phase === 'armed' || S.recordCountingIn) return (Math.floor(S.clockMs / 440) % 2 === 0) ? 'WAIT ' + r.name : ' ';
     const bars = Math.floor((r.done || 0) / ((60 / ((S.bpmMirror > 0) ? S.bpmMirror : 120)) * 4 * 44100));
-    return 'REC ' + clipName(r.t, r.c) + ' BAR ' + (bars + 1);
+    return 'REC ' + r.name + ' BAR ' + (bars + 1);
 }
 
 /* For the LEDs: 'wait' (armed / counting in), 'rec', or null — and whose clip. */

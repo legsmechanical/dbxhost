@@ -23,6 +23,10 @@ the section into a versioned heading at release time.
   Echoes past the region's end are kept and play on into what follows. On an Audio track, Bake clip
   records the copy into a new sample in its place. No other region changes, and [Undo] takes it
   back.
+- **Audio tracks record into a region's own copy**: in the region clip editor, [Record] on an Audio
+  track records the input over one pass of the region, from its top: the first sound in an empty
+  copy, or a layer (or Replace) over what it plays. While the song plays, the take waits for the
+  region to come around. Only that region changes, and one [Undo] takes it back.
 - **SnapMorph for the whole set**: a global macro can travel between two or more of Session View's
   sound snapshots, moving every track's instrument, effects and levels, the Master and Send effects
   and the Sends' Returns together. Save a snapshot again for its Master and Send effects to take
@@ -37,7 +41,7 @@ the section into a versioned heading at release time.
   or capturing over it, or cutting it to another track asks first (IN SONG: 2 REGIONS, press
   again), and a cut on the same track takes the song's links with it (a link to an empty clip is drawn as an outline, and a held region
   with one says EMPTY in the header). Hold an empty step and tap a later one for an empty unique region
-  to fill; Edit region clips there gives the track an empty clip as long as the region. While you
+  to fill; Edit region clips there gives any track an empty clip as long as the region. While you
   hold a region's step the pads show what is in it: tap a linked region's blinking clip, or a unique
   region's blinking pad on the top row, to take that track out (a unique region's track, or a region's last one, asks first: tap the same pad again). On a unique region's step, [Note/Session] shows the Session clips to copy in: a tap copies a clip, a side button a row, and replacing a track's clip there takes a second tap (the screen says so); the unique region's menu names both at the bottom (≡ COPY IN, PAD TAKE OUT). Play from the song start, the loop start or a held step (while the song plays, a held step's jump waits for the Launch setting; [Shift] + [Play] jumps at once), and loop
   part of the song: hold [Loop] and tap the first and last steps (pages between them are fine),
