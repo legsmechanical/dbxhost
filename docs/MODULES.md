@@ -1317,6 +1317,8 @@ The Shadow UI will show a selector (Tone 1, Tone 2, etc.) and prefix parameter k
 ## Chain Parameters (Knob Mappings)
 
 Modules can expose quick-access knob mappings via `chain_params`. This can be defined statically in `module.json` or dynamically via `get_param("chain_params")`.
+A `module.json` with no `chain_params` falls back to the first `params` array of its
+`ui_hierarchy`; on this host that holds on every effect bus (Master, Send and Move FX).
 
 ### Static Definition (module.json)
 

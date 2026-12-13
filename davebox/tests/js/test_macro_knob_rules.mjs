@@ -251,6 +251,39 @@ for (const page of ['track', 'global']) {
         for (let k = 0; k < 8; k++) store()[k] = null;
     });
 
+    step(page + ': a snapshot recall moves a knob of two targets with them: the next turn goes on from there', () => {
+        go();
+        P['2|synth:cutoff'] = '0.8'; P['2|synth:reso'] = '0.8';
+        store()[4] = { v: null, legs: [own(chain('cutoff')), own(chain('reso'))] }; S.macrosRev++; tick(40);
+        touch(4); cc(75, 4); tick(3); release(4); tick(60);
+        assert(store()[4].v > 0.75, 'setup: ' + str(store()[4]));
+        P['2|synth:cutoff'] = '0.2'; P['2|synth:reso'] = '0.2'; S.macrosRev++;   /* what a recall does */
+        touch(4); writes = []; cc(75, 2); tick(12); release(4);                 /* ...and a hand at once */
+        const w = wrote(2, 'synth:cutoff').concat(wrote(2, 'synth:reso')).map((x) => parseFloat(x.val));
+        assert(w.length && w.every((v) => v > 0.15 && v < 0.3), 'the turn went on from the old position: ' + str(writes));
+        /* ...and a recall made while another page was up, found on the way back */
+        tick(40); (page === 'track' ? onGlobal : () => onTrack(2))(); tick(10);
+        P['2|synth:cutoff'] = '0.6'; P['2|synth:reso'] = '0.6'; S.macrosRev++; tick(10);
+        const held = store()[4];
+        if (page === 'track') { cc(50, 127); cc(50, 0); tick(3); S.trackMacros[2][4] = held; S.activeTrack = 2; S.sessionView = false; S.activeBank = C.BANK_MACROS; }
+        else { S.sessionView = true; }
+        for (let i = 0; i < 30 && snd.soundGlobalMacros() !== (page === 'global'); i++) tick();
+        if (page === 'global' && !snd.soundGlobalMacros()) mapTap(MACROS_PAD);
+        tick(2); touch(4); writes = []; cc(75, 2); tick(12); release(4);
+        const w2 = wrote(2, 'synth:cutoff').concat(wrote(2, 'synth:reso')).map((x) => parseFloat(x.val));
+        assert(w2.length && w2.every((v) => v > 0.55 && v < 0.7), 'opened after the recall, the turn went on from the old position: ' + str(writes));
+        store()[4] = null; tick(4);
+    });
+
+    step(page + ': a first target whose parameter is gone does not stop the knob following its second', () => {
+        P['2|synth:reso'] = '0.3';
+        store()[4] = { v: null, legs: [own(chain('gone')), own(chain('reso'))] }; S.macrosRev++; tick(60);
+        assert(Math.abs(store()[4].v - 0.3) < 0.02, 'setup: ' + str(store()[4]));
+        P['2|synth:reso'] = '0.9'; tick(150);
+        assert(Math.abs(store()[4].v - 0.9) < 0.02, 'the knob did not follow: ' + str(store()[4]));
+        P['2|synth:reso'] = '0.2'; P['2|synth:cutoff'] = '0.5'; store()[4] = null; tick(4);
+    });
+
     step(page + ': a project load under an open page: the knobs show the new sound', () => {
         store()[0] = { v: null, legs: [own(chain('cutoff'))] }; P['2|synth:cutoff'] = '0.5'; tick(40);
         assert(/50|0\.5/.test(drawn(0).text), 'setup: ' + str(drawn(0)));

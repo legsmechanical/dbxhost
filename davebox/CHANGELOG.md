@@ -116,6 +116,13 @@ the section into a versioned heading at release time.
   take, until you relaunched.
 - **Automation recorded after a switched-off lane was cleared plays**: [Mute] + touch, then [Delete] +
   touch, left the next recording of that knob switched off.
+- **Sound snapshots hold the Sends' Return levels**: a snapshot saved in Session View left them out,
+  so a recall brought back the Send effects but not how loud they are. Snapshots saved before this
+  leave the Returns as they are.
+- **A knob with several targets follows a snapshot recall at once**: turned straight after one, it
+  could throw its targets back to where the knob was before.
+- **Macros and automation work with every effect on a Send or a Move track**: CloudSeed, Freeverb and Junologue
+  Chorus could be chosen there, but turning the knob did nothing.
 - **[Mute] + touch and [Delete] + touch work on MACROS and SOUND + CONFIG without entering the bank
   first**: they did nothing until you had clicked the jog. The knob rings also come back after them.
 - **A macro with several targets**: clearing, switching off or recording its automation is one

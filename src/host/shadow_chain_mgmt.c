@@ -16,6 +16,7 @@
 #include "shadow_chain_mgmt.h"
 #include "chain_move_check.h"
 #include "bus_fx_move.h"
+#include "fx_chain_params.h"
 #include "shim_worker.h"
 #include "master_fx_saved_state.h" /* object or opaque-string state at boot */
 #include "shadow_set_pages.h"
@@ -1056,25 +1057,7 @@ int shadow_send_fx_slot_load(int bus, int slot, const char *dsp_path) {
             if (json) {
                 size_t nread = fread(json, 1, size, f);
                 json[nread] = '\0';
-                const char *chain_params = strstr(json, "\"chain_params\"");
-                if (chain_params) {
-                    const char *arr_start = strchr(chain_params, '[');
-                    if (arr_start) {
-                        int depth = 1;
-                        const char *arr_end = arr_start + 1;
-                        while (*arr_end && depth > 0) {
-                            if (*arr_end == '[') depth++;
-                            else if (*arr_end == ']') depth--;
-                            arr_end++;
-                        }
-                        int len = (int)(arr_end - arr_start);
-                        if (len > 0 && len < MFX_CHAIN_PARAMS_CACHE_LEN - 1) {
-                            memcpy(s->chain_params_cache, arr_start, len);
-                            s->chain_params_cache[len] = '\0';
-                            s->chain_params_cached = 1;
-                        }
-                    }
-                }
+                fx_slot_cache_chain_params(s, json);
                 free(json);
             }
         }
@@ -1198,25 +1181,7 @@ int shadow_move_fx_slot_load(int slot, int block, const char *dsp_path) {
             if (json) {
                 size_t nread = fread(json, 1, size, f);
                 json[nread] = '\0';
-                const char *chain_params = strstr(json, "\"chain_params\"");
-                if (chain_params) {
-                    const char *arr_start = strchr(chain_params, '[');
-                    if (arr_start) {
-                        int depth = 1;
-                        const char *arr_end = arr_start + 1;
-                        while (*arr_end && depth > 0) {
-                            if (*arr_end == '[') depth++;
-                            else if (*arr_end == ']') depth--;
-                            arr_end++;
-                        }
-                        int len = (int)(arr_end - arr_start);
-                        if (len > 0 && len < MFX_CHAIN_PARAMS_CACHE_LEN - 1) {
-                            memcpy(s->chain_params_cache, arr_start, len);
-                            s->chain_params_cache[len] = '\0';
-                            s->chain_params_cached = 1;
-                        }
-                    }
-                }
+                fx_slot_cache_chain_params(s, json);
                 free(json);
             }
         }
@@ -1322,52 +1287,7 @@ int shadow_master_fx_slot_load_with_config(int slot, const char *dsp_path, const
                 if (caps) {
                     capture_parse_json(&s->capture, caps);
                 }
-                /* Cache chain_params — try explicit chain_params first,
-                 * then fall back to ui_hierarchy params array */
-                const char *chain_params = strstr(json, "\"chain_params\"");
-                if (chain_params) {
-                    const char *arr_start = strchr(chain_params, '[');
-                    if (arr_start) {
-                        int depth = 1;
-                        const char *arr_end = arr_start + 1;
-                        while (*arr_end && depth > 0) {
-                            if (*arr_end == '[') depth++;
-                            else if (*arr_end == ']') depth--;
-                            arr_end++;
-                        }
-                        int len = (int)(arr_end - arr_start);
-                        if (len > 0 && len < MFX_CHAIN_PARAMS_CACHE_LEN - 1) {
-                            memcpy(s->chain_params_cache, arr_start, len);
-                            s->chain_params_cache[len] = '\0';
-                            s->chain_params_cached = 1;
-                        }
-                    }
-                }
-                /* Fallback: extract params from ui_hierarchy if no chain_params */
-                if (!s->chain_params_cached) {
-                    const char *hier = strstr(json, "\"ui_hierarchy\"");
-                    if (hier) {
-                        const char *params_key = strstr(hier, "\"params\"");
-                        if (params_key) {
-                            const char *arr_start = strchr(params_key, '[');
-                            if (arr_start) {
-                                int depth = 1;
-                                const char *arr_end = arr_start + 1;
-                                while (*arr_end && depth > 0) {
-                                    if (*arr_end == '[') depth++;
-                                    else if (*arr_end == ']') depth--;
-                                    arr_end++;
-                                }
-                                int len = (int)(arr_end - arr_start);
-                                if (len > 0 && len < MFX_CHAIN_PARAMS_CACHE_LEN - 1) {
-                                    memcpy(s->chain_params_cache, arr_start, len);
-                                    s->chain_params_cache[len] = '\0';
-                                    s->chain_params_cached = 1;
-                                }
-                            }
-                        }
-                    }
-                }
+                fx_slot_cache_chain_params(s, json);
                 free(json);
             }
         }

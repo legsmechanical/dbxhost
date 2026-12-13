@@ -146,6 +146,19 @@ function mixerCapture() {
     }
     return tracks;
 }
+/* Each Send's RETURN, the one level of a Send bus: a DEVICE snapshot holds the
+ * Send FX, and this is their mix. (The host's bus files hold the effects.) */
+const RETURNS = ['send_fx:a', 'send_fx:b'];
+function returnsCapture() {
+    const out = {};
+    for (const bus of RETURNS) { const v = parseFloat(engineGet(0, bus, 'return_level')); if (num(v)) out[bus] = v; }
+    return out;
+}
+function returnsApply(ret) {
+    let n = 0;
+    for (const bus of RETURNS) if (ret && num(ret[bus])) { engineSet(0, bus, 'return_level', ret[bus].toFixed(3)); n++; }
+    return n;
+}
 /* ---- the parameter list --------------------------------------------------- */
 const COMPS = ['synth', 'midi_fx1', 'midi_fx2', 'fx1', 'fx2', 'fx3', 'fx4'];
 /* chain_params is static per module: its key list is cached by module id, so
@@ -255,6 +268,7 @@ function daveboxHalfInto(dir, light) {
     const t2 = nowMs();
     /* A TRACK take keeps only that track's entries; the appliers skip nulls. */
     const json = { v: 4, track: t, mixer, params, seq: onlyTrack(seqCapture(), t), taken: Date.now() };
+    if (t < 0) json.ret = returnsCapture();               /* shared buses: never a track's */
     const ok = host_write_file(dir + '/davebox.json', JSON.stringify(json));
     return { ok, mixer: t1 - t0, params: t2 - t1, write: nowMs() - t2 };
 }
@@ -388,7 +402,7 @@ function devSnapFinish() {
     let status = null;
     try { status = JSON.parse(host_snapshot_status() || 'null'); } catch (e) { status = null; }
     let applied = 0;
-    try { applied = d.recallJson ? mixerApply(d.recallJson.mixer) + seqApply(d.recallJson.seq) : 0; }
+    try { applied = d.recallJson ? returnsApply(d.recallJson.ret) + mixerApply(d.recallJson.mixer) + seqApply(d.recallJson.seq) : 0; }
     catch (e) { console.log('[devsnap] mixer/seq apply failed: ' + e); }
     /* Mutes are NOT in a snapshot (Josh, 2026-09-05 late), and a track that
      * gained a synth since the take is left alone. Module values are not

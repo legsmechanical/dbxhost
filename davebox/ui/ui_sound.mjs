@@ -958,6 +958,7 @@ const S = {
     macLegVals:  [null, null, null, null, null, null, null, null],
     macLastDir: [0, 0, 0, 0, 0, 0, 0, 0],   /* for the reversal reset */
     macSeededFor: '',           /* slot/bus/track the caches belong to */
+    macRevSeen: {},             /* macrosRev each MACROS page ('g' or a track) last read its knobs at */
     macPoll: 0,                 /* round-robin re-read cursor */
     macPollTick: 0,
     macReadsThisTick: 0,
@@ -6970,7 +6971,12 @@ function legRawToNorm(t, leg, cell, raw) {
 /* ⚠ Never a SnapMorph leg: it has no value to read back, so it cannot tell the
  * poll whether anything moved — anchoring on it would re-seed `v` to 0 on
  * every poll and drag the whole knob to the first snapshot. */
-function macroAnchorIdx(mp) { return macroLegs(mp).findIndex(l => l.kind !== MORPH_KIND && macroLive(l) && !legSilent(l)); }
+/* ⚠ Nor a chain leg whose parameter is gone or has no range (`cells`): it is
+ * never written, so it would never move and the knob would stop following. */
+function macroAnchorIdx(mp, cells) {
+    return macroLegs(mp).findIndex((l, j) => l.kind !== MORPH_KIND && macroLive(l) && !legSilent(l)
+        && !(l.kind === 'chain' && cells && cells[j] && cells[j].vanished));
+}
 /* Invert a leg's own fraction back through its range to the KNOB's position —
  * the seed of `v` from leg 0. A whole-range leg is the identity; an inverted
  * leg (lo > hi) inverts here too, which is what keeps "adding a range does not
@@ -7649,6 +7655,18 @@ function macroTick() {
         S.macSilent = {};
         S.gLevels.clear();
         S.macBankTodo = macroBankReads(store);
+        /* A knob with several targets finds its position from them again once a
+         * snapshot recall (or a project load) moved them under it: a turn from
+         * the old position would throw them all back. (The poll would get there
+         * too, up to 0.7 s later and never under a finger.) Kept per page: each
+         * has its own knobs, and may be opened long after the recall. Not for a
+         * chain preset, which keeps the position, nor with a SnapMorph on the
+         * knob: the position is then the morph's own. */
+        const page = S.gmac ? 'g' : S.track;
+        if (S.macRevSeen[page] !== GS.macrosRev) {
+            S.macRevSeen[page] = GS.macrosRev;
+            for (const mp of store) if (macroMulti(mp) && macroAnchorIdx(mp) >= 0 && !mp.legs.some(l => l.kind === MORPH_KIND)) mp.v = null;
+        }
         for (let i = 0; i < 8; i++) { S.macVals[i] = null; S.macCells[i] = null; S.macLegCells[i] = null; S.macLegVals[i] = null; S.knobAccum[i] = 0; S.macLastDir[i] = 0; S.macRange[i] = null; S.macApplyRange[i] = null; }
     }
     let reads = 0;
@@ -7774,7 +7792,7 @@ function macroTick() {
             const legs = mp.legs, cells = S.macLegCells[i] || [];
             const due = S.macApplyRange[i];
             macroGrouped(i, mp, () => { for (const j of due) if (legs[j]) macroLegApply(i, j, legs[j], mp.v, cells[j]); });
-            const aj = macroAnchorIdx(mp);
+            const aj = macroAnchorIdx(mp, S.macLegCells[i]);
             if (aj >= 0 && S.macLegVals[i]) S.macAnchorVal[i] = S.macLegVals[i][aj];
         } else {
             const leg = macroLeg0(mp);
@@ -7825,7 +7843,7 @@ function macroTick() {
             macroGrouped(i, mp, () => { for (let j = 0; j < legs.length; j++) macroLegApply(i, j, legs[j], nv, cells[j]); });
             /* Remember the anchor's new value so the poll can tell our own
              * write from someone else's. */
-            const aj = macroAnchorIdx(mp);
+            const aj = macroAnchorIdx(mp, S.macLegCells[i]);
             if (aj >= 0 && S.macLegVals[i]) S.macAnchorVal[i] = S.macLegVals[i][aj];
             S.macDirty = true;                          /* `v` is sidecar state */
             S.dirty = true;
@@ -7968,7 +7986,7 @@ function macroPollTick() {
         if (macroVDriven(store[i])) {
             const mp = store[i];
             if (i === S.touchedIdx || (GS.clockMs - (S.macTurnMs[i] || 0)) < MACRO_HAND_MS) continue;
-            const j = macroAnchorIdx(mp);
+            const j = macroAnchorIdx(mp, S.macLegCells[i]);
             if (j < 0 || !S.macLegCells[i]) continue;
             const leg = mp.legs[j], c = S.macLegCells[i][j];
             if (macroLevelPoll(leg)) S.dirty = true;

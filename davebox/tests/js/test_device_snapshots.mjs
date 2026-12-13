@@ -200,12 +200,15 @@ step_('⭑ SHIFT+step = SAVE: the host takes into the slot dir and davebox write
     PARAM_VALUES['synth:chain_params'] = JSON.stringify([{ key: 'cutoff', min: 0, max: 1 }, { key: 'reso', min: 0, max: 1 }]);
     PARAM_VALUES['synth:cutoff'] = '0.42'; PARAM_VALUES['synth:reso'] = '0.7';
     S.trackPadMode[0] = 0; S.bankParams[0][1][0] = 2;           /* track 1 MELODIC, NOTE FX Oct = +2 (a sequencer setting) */
+    PARAM_VALUES['send_fx:a:return_level'] = '0.4'; PARAM_VALUES['send_fx:b:return_level'] = '';
     snapSave(2);
     const take = snapCalls.find(c => c[0] === 'take');
     if (!take) throw new Error('host_snapshot_take not called: ' + JSON.stringify(snapCalls));
     if (take[1] !== P.deviceSnapDir('aaaa-bbbb', 2)) throw new Error('wrong dir ' + take[1]);
     const json = JSON.parse(files[take[1] + '/davebox.json']);
     if (!json || !Array.isArray(json.mixer)) throw new Error('no davebox.json mixer');
+    /* each Send's Return; one that did not answer is left out */
+    if (JSON.stringify(json.ret) !== '{"send_fx:a":0.4}') throw new Error('Returns not captured: ' + JSON.stringify(json.ret));
     const t0 = json.mixer[0], t2 = json.mixer[2];
     if (t0.route !== 0 || t0.volume !== 0.8 || t0.send_a !== 0.1) throw new Error('Schwung track levels not captured: ' + JSON.stringify(t0));
     if (t2.route !== 2 || typeof t2.cc7 !== 'number') throw new Error('MIDI track cc7 not captured: ' + JSON.stringify(t2));
@@ -238,6 +241,7 @@ step_('⭑ a bare PRESS on a filled step = RECALL (fires on the press): the host
     recallPending = false; advance(30);
     if (D.devSnapState().recalling !== -1) throw new Error('recall did not finish when the host said done');
     if (!writes.some(w => w.indexOf('slot:volume=0.800') >= 0)) throw new Error('Schwung level not re-applied: ' + JSON.stringify(writes.slice(0, 12)));
+    if (!writes.includes('send_fx:a:return_level=0.400') || writes.some(w => w.startsWith('send_fx:b:return_level'))) throw new Error('the Returns: ' + JSON.stringify(writes.filter(w => /return/.test(w))));
     /* mutes are NOT touched by a recall (Josh, 2026-09-05 late) */
     if (writes.some(w => /_mute=|_solo=/.test(w)) || S.trackMuted[1] || S.trackSoloed[3]) throw new Error('a recall touched mutes: ' + JSON.stringify(writes.filter(w => /_mute=|_solo=/.test(w))));
     /* the sequencer setting comes back through the bank knob's own path */
@@ -436,6 +440,7 @@ step_('⭑ TRACK view: holding Capture opens THIS TRACK\'s layer; the header nam
     if (!take || take[1] !== P.trackSnapDir('aaaa-bbbb', 0, 4)) throw new Error('track take dir: ' + JSON.stringify(snapCalls));
     if (take[2] !== 0) throw new Error('the host take was not filtered to slot 0: ' + JSON.stringify(take));
     const json = JSON.parse(files[take[1] + '/davebox.json']);
+    if (json.ret) throw new Error('a TRACK take holds the Sends\' Returns, which every track shares: ' + JSON.stringify(json.ret));
     if (json.track !== 0 || !json.mixer[0] || json.mixer[1] !== null || json.seq[1] !== null) throw new Error('a track take kept other tracks: ' + JSON.stringify(json).slice(0, 200));
     if (!D.devSnapState().slots[4]) throw new Error('slot 5 not marked filled on the track layer');
     snapCalls.length = 0;

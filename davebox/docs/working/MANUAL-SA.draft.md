@@ -2961,7 +2961,8 @@ that changes a module, and moving a track from one Move instrument to another.
 > 🎬 **Video:** [Tutorial 5.5: Sound snapshots and SnapMorph](https://youtu.be/rV0Vhle7INg?t=372) (from 6:12)
 
 A sound snapshot stores a whole sound in one of 16 slots. In Track View they hold the active
-track's sound; in Session View, the whole device's.
+track's sound; in Session View, the whole device's: every track, the Master and Send FX, and the
+Sends' Return levels. The knobs on MACROS, a track's and the global ones, follow a recall.
 
 - To save the sound into a slot, hold [Capture] and [Shift] and press a step button.
 - To recall it, hold [Capture] and press its step button. [Undo] takes back a recall.
