@@ -503,6 +503,7 @@ step('⭐ a Move-track morph writes the BUS: slot 0, `move_fx:2:fx1:room_size` a
 });
 step('⭐ a host that is behind takes no morph writes; the newest position goes out once it has caught up, then the edit', () => {
     const leg = GS.trackMacros[TM][KM].legs[0];
+    morph.morphApply(TM, KM, leg, 0.1, 'turn');                  /* an edit is already owed */
     globalThis.shadow_param_lane_used = () => 5000;
     bulks = [];
     morph.morphApply(TM, KM, leg, 0.2, 'turn'); morph.morphApply(TM, KM, leg, 0.5, 'turn'); ticks(60);

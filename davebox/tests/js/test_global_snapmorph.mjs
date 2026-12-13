@@ -35,6 +35,7 @@ const P = {
     '0|send_fx:a:return_level': '0', '0|send_fx:b:return_level': '1',
     '0|move_fx:2:fx1:module': 'sat', '0|move_fx:2:fx1:chain_params': MIX, '0|move_fx:2:fx1:mix': '0', '0|move_fx:2:fx1:mode': '0',
     '0|move_fx:2:volume': '1', '0|move_fx:2:pan': '0',
+    '1|midi_fx1:module': 'arp', '1|midi_fx1:chain_params': MIX, '1|midi_fx1:mix': '0', '1|midi_fx1:mode': '0',
     '5|midi_fx1:module': 'arp', '5|midi_fx1:chain_params': MIX, '5|midi_fx1:mix': '0', '5|midi_fx1:mode': '0',
 };
 for (const k of bigKeys) P['0|synth:' + k] = '0';
@@ -43,12 +44,14 @@ for (const t of [0, 1]) Object.assign(P, { [t + '|slot:volume']: '1', [t + '|slo
 let singles = [], bulks = [], mods = [], bulkRefuse = 0, jsErr = '', clock = 0;
 const files = {};
 function dec(blob) { const out = []; let nl = blob.indexOf('\n'); const n = parseInt(blob.slice(0, nl), 10) || 0; let p = nl + 1; for (let i = 0; i < n; i++) { const e = blob.indexOf('\n', p); const len = parseInt(blob.slice(p, e), 10) || 0; p = e + 1; out.push(blob.slice(p, p + len)); p += len; } return out; }
-globalThis.shadow_get_param = (slot, key) => (P[slot + '|' + key] != null ? P[slot + '|' + key] : '');
-globalThis.shadow_set_param = (slot, key, val) => { singles.push({ slot, key, val: String(val) }); P[slot + '|' + key] = String(val); return 1; };
+/* A bus's keys carry their own address: the host ignores the slot with them. */
+const at = (slot, key) => (/^(master_fx|send_fx|move_fx):/.test(key) ? 0 : slot) + '|' + key;
+globalThis.shadow_get_param = (slot, key) => (P[at(slot, key)] != null ? P[at(slot, key)] : '');
+globalThis.shadow_set_param = (slot, key, val) => { singles.push({ slot, key, val: String(val) }); P[at(slot, key)] = String(val); return 1; };
 globalThis.shadow_set_params = (slot, prefix, blob, transient) => {
     if (bulkRefuse > 0) { bulkRefuse--; return false; }
     const it = dec(blob), pairs = {};
-    for (let i = 0; i + 1 < it.length; i += 2) { pairs[it[i]] = it[i + 1]; P[slot + '|' + it[i]] = it[i + 1]; }
+    for (let i = 0; i + 1 < it.length; i += 2) { pairs[it[i]] = it[i + 1]; P[at(slot, it[i])] = it[i + 1]; }
     bulks.push({ slot, prefix, transient: !!transient, pairs, n: it.length / 2 });
     return true;
 };
@@ -125,7 +128,7 @@ step('two device snapshots, taken by the real save: the Master and Send effects 
     const j = JSON.parse(files[dirOf(3)]);
     assert(j.bus['master_fx:fx1'].module === 'freeverb' && j.bus['master_fx:fx1'].values.mix === '1', 'Master: ' + JSON.stringify(j.bus));
     assert(j.bus['send_fx:a:fx2'].values.mix === '1', 'Send A: ' + JSON.stringify(j.bus));
-    assert(j.mfx[5].midi_fx1.values.mix === '1' && !j.mfx[0].midi_fx1, 'MIDI FX: ' + JSON.stringify(j.mfx));
+    assert(j.mfx[5].midi_fx1.values.mix === '1' && !j.mfx[1].midi_fx1 && j.params[1].midi_fx1, 'MIDI FX: ' + JSON.stringify(j.mfx));
     D.devSnapEnter(1); assert(D.devSnapSave(0), 'a track save'); D.devSnapLeave();
     const t = JSON.parse(files[Per.trackSnapDir(UUID, 1, 0) + '/davebox.json']);
     assert(t.bus === undefined && t.mfx === undefined, 'a TRACK snapshot took the shared effects');
@@ -245,6 +248,33 @@ step('⭐ playing with Record on it plays live: no lane, on any track or the son
     S.playing = false; S.recordArmed = false; S.song.run = false; S.song.rec = false;
     assert(near(P['0|synth:p0'], 0), 'it did not move');
     assert(!mods.some(m => /pa_live|pa_rec|pa_set|mac:/.test(m)), 'recorded: ' + JSON.stringify(mods.filter(m => /pa_/.test(m)).slice(0, 5)));
+});
+
+step('⭐ a module swapped on one track is left alone as soon as the swap says so', () => {
+    P['1|synth:module'] = 'other'; M.morphInvalidate(1); tick(90);
+    P['1|synth:mix'] = '0.33';
+    note(K, 127); tick(); full(1); tick(16); full(-1); tick(16); release(K); settle();
+    assert(P['1|synth:mix'] === '0.33', 'driven: ' + P['1|synth:mix']);
+    P['1|synth:module'] = 'nusaw'; M.morphInvalidate(1);
+});
+
+step('⭐ another project, another module at the same position: its own parameter list, with no word of the change', () => {
+    const list = P['1|synth:chain_params'];
+    const other = (v) => { const j = JSON.parse(files[dirOf(0)]); j.params[1].synth = { module: 'wide', values: { mix: v } }; return JSON.stringify(j); };
+    for (const [n, v] of [[0, '0'], [3, '100']]) files[Per.deviceSnapDir('p2', n) + '/davebox.json'] = other(v);
+    P['1|synth:module'] = 'wide';
+    P['1|synth:chain_params'] = JSON.stringify([{ key: 'mix', name: 'Mix', type: 'float', min: 0, max: 100, step: 1 }]);
+    S.currentSetUuid = 'p2'; tick(90);
+    note(K, 127); tick(); full(1); tick(16); release(K); settle();
+    assert(near(P['1|synth:mix'], 100, 0.5), 'on the old list: ' + P['1|synth:mix']);
+    S.currentSetUuid = UUID; P['1|synth:module'] = 'nusaw'; P['1|synth:chain_params'] = list; M.morphInvalidate(1); tick(90);
+});
+
+step('⚠ a track that became a MIDI track: its own MIDI FX too are left alone', () => {
+    S.trackRoute[5] = 2; tick(90); P['5|midi_fx1:mix'] = '0.33';
+    note(K, 127); tick(); full(-1); tick(16); full(1); tick(16); release(K); settle();
+    assert(P['5|midi_fx1:mix'] === '0.33', 'driven: ' + P['5|midi_fx1:mix']);
+    S.trackRoute[5] = 1;
 });
 
 step('⚠ a module swapped since, a track of another kind, another project\'s knob: each left alone, the rest still morphs', () => {
