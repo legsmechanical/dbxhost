@@ -104,6 +104,28 @@ step('⭐⭐ drums: Clip, or the lane chosen: then it goes, no loop count', () =
     S.trackPadMode[1] = 0;
 });
 
+step('⭐⭐ through a MIDI FX module: offline, once over, with Shift held too (a copy is never printed live)', () => {
+    const was = globalThis.shadow_get_param;
+    globalThis.shadow_save_state_now = () => 1;
+    globalThis.shadow_get_param = (slot, key) => (slot === 0 && key === 'midi_fx1:module' ? 'arp' : '');
+    for (const shift of [0, 1]) {
+        edit(0, 32); rig.dsp.print_state = '2';
+        sample('bake');
+        if (shift) { cc(SHIFT, 127); tick(); }
+        click();
+        if (shift) { cc(SHIFT, 0); tick(); }
+        assert(last('print_offline') === '0 ' + HID + ' 1 0' && !written('print_arm').length && !written('bake').length,
+            (shift ? 'Shift: ' : '') + 'sent ' + JSON.stringify(rig.writes));
+        assert(popup() === 'BAKING|MIDI FX|Back cancels', 'card ' + popup());
+        rig.dsp.print_state = '3'; tick(4);
+        assert(popup() === 'BAKED|MIDI FX bypassed' && written('print_done').length === 1, 'done ' + popup());
+        rig.dsp.print_state = '0';
+    }
+    edit(0, 32); sample('bake'); click(); rig.dsp.print_err = '4'; tick(30);
+    assert(popup() === 'BAKE FAILED|MIDI FX did not run', 'failed ' + popup());
+    globalThis.shadow_get_param = was;
+});
+
 step('⭐⭐ Resample clip: the region\'s own length, its file named for the region', () => {
     edit(0, 20);
     rig.dsp['resample_span_t0_c' + HID] = '0 20';

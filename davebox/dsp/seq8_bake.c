@@ -203,20 +203,28 @@ static int bake_same_pitch(bake_note_t *out, int oc, int out_max, int n_src, con
         }
     }
     qsort(ev, (size_t)en, sizeof *ev, bake_ev_cmp);
-    int cnt[128] = { 0 }, from[128];
+    int cnt[128] = { 0 }, from[128], at[128];
     int64_t start[128];
+    const int64_t lo = (wrapped && cyc) ? 0 : INT64_MIN, hi = (wrapped && cyc) ? (int64_t)cyc : INT64_MAX;
+    /* written as they are STRUCK (its place taken at the note-on, its gate
+     * filled at the off; 0 = it never sounded, dropped below): a chord's notes
+     * stay in the order they play in, which a mono instrument hears */
     for (i = 0; i < en; i++) {
         const int p = ev[i].pitch & 0x7F;
         if (ev[i].on) {
-            if (cnt[p]++ == 0) { start[p] = ev[i].tick; from[p] = ev[i].src; }
+            if (cnt[p]++ == 0) {
+                start[p] = ev[i].tick; from[p] = ev[i].src; at[p] = -1;
+                if (start[p] >= lo && start[p] < hi && rn < res_cap) {
+                    res[rn] = out[from[p]];
+                    res[rn].tick = (uint32_t)start[p];
+                    res[rn].gate = 0;
+                    at[p] = rn++;
+                }
+            }
         } else if (cnt[p] > 0 && --cnt[p] == 0) {
             const int64_t len = ev[i].tick - start[p];
-            const int64_t lo = (wrapped && cyc) ? 0 : INT64_MIN, hi = (wrapped && cyc) ? (int64_t)cyc : INT64_MAX;
-            if (len > 0 && start[p] >= lo && start[p] < hi && rn < res_cap) {   /* a zero-length note never sounds */
-                bake_note_t nt = out[from[p]];
-                nt.tick = (uint32_t)start[p];
-                nt.gate = (uint16_t)(len > 65535 ? 65535 : len);
-                res[rn++] = nt;
+            if (at[p] >= 0) {
+                res[at[p]].gate = (uint16_t)(len > 65535 ? 65535 : len);
             } else if (wrapped && cyc && len > (int64_t)cyc && start[p] < lo && ev[i].tick > lo && rn < res_cap) {
                 /* (exactly one loop is the previous pass's image of a note
                  * this pass already wrote: not again) */
@@ -236,14 +244,16 @@ static int bake_same_pitch(bake_note_t *out, int oc, int out_max, int n_src, con
      * loop. A looping clip cannot hold a note past its own next pass, so it
      * lasts the whole loop, from where it started (brought into this one) */
     for (i = 0; i < 128; i++) {
-        if (!cnt[i] || rn >= res_cap) continue;
+        if (!cnt[i] || (at[i] < 0 && rn >= res_cap)) continue;
         int64_t st = start[i];
         if (wrapped && cyc) { st %= (int64_t)cyc; if (st < 0) st += cyc; }
         bake_note_t nt = out[from[i]];
         nt.tick = (uint32_t)st;
         nt.gate = (uint16_t)((wrapped && cyc) ? (cyc > 65535 ? 65535 : cyc) : 65535);
-        res[rn++] = nt;
+        res[at[i] >= 0 ? at[i] : rn++] = nt;
     }
+    for (i = k = 0; i < rn; i++) if (res[i].gate) res[k++] = res[i];
+    rn = k;
     if (rn > out_max) rn = out_max;
     memcpy(out, res, (size_t)rn * sizeof *out);
     free(ev_h);

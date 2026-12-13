@@ -17,6 +17,7 @@
  *   8. through a POST MIDI FX module;
  *   9. saved and loaded: the same copy, its tail too;
  *  11. looped, what it rings past its end plays over the turn, as it did;
+ *  12. a chord's notes stay in the order they play in;
  *  10. refused, nothing changed: a hidden row no region plays, the wrong kind
  *      of bake, no room. */
 #include "unroll_fuzz.h"
@@ -305,6 +306,32 @@ int main(void) {
             HX_ASSERT(A[i].a == B[i].a && A[i].tick + 1 >= B[i].tick && A[i].tick <= B[i].tick + 1, "...each where it was, over the turn too");
     }
 
+    /* ---- 12: a chord's notes stay in their order ---- */
+    {
+        hx_set_param(h, "t5_c1_step_2_toggle", "67 100");
+        hx_set_param(h, "t5_c1_step_2_set_notes", "67 60 72 55");
+        HX_ASSERT(sv_link_len(h, 240, 5, 1, 16) == 0 && sv_unique(h, 240) == 0, "rig");
+        const int oc = row_of(h, 5, 240, NULL);
+        const clip_t *o = &I->tracks[5].clips[oc];
+        int was[8], n = 0, k = 0;
+        for (int i = 0; i < o->note_count && n < 8; i++) if (o->notes[i].active) was[n++] = o->notes[i].pitch;
+        HX_ASSERT(n == 4, "rig: a chord");
+        HX_ASSERT(bake(h, 5, oc, 0, 0) == 1, "baked");
+        for (int i = 0; i < o->note_count; i++)
+            if (o->notes[i].active) { HX_ASSERT(k < n && o->notes[i].pitch == was[k], "the order they play in"); k++; }
+        HX_ASSERT(k == n, "all of them");
+        /* ...a Session clip's bake the same (one stage, bake_same_pitch), wrapped and not */
+        const clip_t *sc = &I->tracks[5].clips[1];
+        for (int w = 0; w < 2; w++) {
+            char v[48];
+            snprintf(v, sizeof v, "5 1 0 1 0 %d %u", w, ++g_seq);
+            hx_set_param(h, "bake", v);
+            HX_ASSERT(wait_ans(h) == 1, "a Session bake");
+            for (int i = k = 0; i < sc->note_count; i++)
+                if (sc->notes[i].active) { HX_ASSERT(k < n && sc->notes[i].pitch == was[k], "a Session clip's chord"); k++; }
+            HX_ASSERT(k == n, "all of them");
+        }
+    }
     /* ---- 10: refused ---- */
     {
         int free_c = -1;

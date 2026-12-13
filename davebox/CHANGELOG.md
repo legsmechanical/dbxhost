@@ -200,6 +200,8 @@ the section into a versioned heading at release time.
 - **Bake follows SEQ ARP as it plays**: the bake always restarted the arp's pattern on a new note,
   even with Retrig off, and some notes landed or ended a little away from where you heard them.
 - **Bake on a Slicer** no longer writes in echoes from delay settings the Slicer never plays.
+- **Bake keeps a chord's notes in the order they play**: it listed them as they end, so a mono sound
+  could play another note of the chord after a bake.
 - **Bake works on a clip longer than 16 bars, and a 2× or 4× bake keeps every pass**: such a
   clip bakes whole (it can take a moment), a Slicer's REMIX included, and so do a drum lane that
   long and its whole drum clip. Baking 2× or 4× makes the clip as long as all its passes: a 16-bar
