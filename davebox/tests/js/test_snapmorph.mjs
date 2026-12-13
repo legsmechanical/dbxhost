@@ -516,6 +516,18 @@ step('⭐ a host that is behind takes no morph writes; the newest position goes 
     assert(bulks.filter(x => x.prefix === 'chain:' && !x.transient).length === 1, 'the edit');
     morph.snapMorphApply(TM, KM, 1.0);
 });
+step('a turn\'s edit waits too when automation then plays into a host that is behind', () => {
+    const leg = GS.trackMacros[TM][KM].legs[0];
+    morph.morphApply(TM, KM, leg, 0.3, 'turn');
+    globalThis.shadow_param_lane_used = () => 5000;
+    bulks = [];
+    morph.morphApply(TM, KM, leg, 0.6, 'play'); ticks(60);
+    assert(bulks.length === 0, 'written behind a full queue: ' + JSON.stringify(bulks));
+    globalThis.shadow_param_lane_used = () => 0;
+    ticks(60);
+    assert(bulks.some(x => !x.transient), 'the edit');
+    morph.snapMorphApply(TM, KM, 1.0);
+});
 step('⚠ re-pointed to another Move instrument since the save, the morph is EMPTY (and says why) — the saved bus is somebody else\'s now', () => {
     GS.trackChannel[TM] = 3;                                 /* Move 3 → bus 3 */
     morph.morphInvalidate(TM);

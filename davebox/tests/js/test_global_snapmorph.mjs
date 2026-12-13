@@ -259,13 +259,14 @@ step('⭐ a module swapped on one track is left alone as soon as the swap says s
 });
 
 step('⭐ another project, another module at the same position: its own parameter list, with no word of the change', () => {
+    tick(90);                                            /* this project's list is known */
     const list = P['1|synth:chain_params'];
     const other = (v) => { const j = JSON.parse(files[dirOf(0)]); j.params[1].synth = { module: 'wide', values: { mix: v } }; return JSON.stringify(j); };
     for (const [n, v] of [[0, '0'], [3, '100']]) files[Per.deviceSnapDir('p2', n) + '/davebox.json'] = other(v);
     P['1|synth:module'] = 'wide';
     P['1|synth:chain_params'] = JSON.stringify([{ key: 'mix', name: 'Mix', type: 'float', min: 0, max: 100, step: 1 }]);
     S.currentSetUuid = 'p2'; tick(90);
-    note(K, 127); tick(); full(1); tick(16); release(K); settle();
+    note(K, 127); tick(); full(-1); tick(16); full(1); tick(16); release(K); settle();
     assert(near(P['1|synth:mix'], 100, 0.5), 'on the old list: ' + P['1|synth:mix']);
     S.currentSetUuid = UUID; P['1|synth:module'] = 'nusaw'; P['1|synth:chain_params'] = list; M.morphInvalidate(1); tick(90);
 });
@@ -278,6 +279,8 @@ step('⚠ a track that became a MIDI track: its own MIDI FX too are left alone',
 });
 
 step('⚠ a module swapped since, a track of another kind, another project\'s knob: each left alone, the rest still morphs', () => {
+    note(K, 127); tick(); full(-1); tick(16); release(K); settle();          /* from the bottom: the turn below must move */
+    assert(near(P['0|synth:p0'], 0), 'setup');
     P['1|synth:module'] = 'other'; M.morphInvalidate(1);
     S.trackRoute[5] = 0;
     tick(90);
@@ -300,10 +303,10 @@ step('a snapshot taken before the Master and Send effects were held still morphs
     const keep = files[dirOf(3)], j = JSON.parse(keep); delete j.bus; delete j.mfx; files[dirOf(3)] = JSON.stringify(j);
     M.morphInvalidate(); tick(90);
     P['0|master_fx:fx1:mix'] = '0.4'; P['0|synth:p0'] = '0.4';
-    note(K, 127); tick(); full(1); tick(16); release(K); settle();
+    note(K, 127); tick(); full(-1); tick(16); full(1); tick(16); release(K); settle();
     assert(P['0|master_fx:fx1:mix'] === '0.4' && near(P['0|synth:p0'], 1), 'master ' + P['0|master_fx:fx1:mix'] + ' p0 ' + P['0|synth:p0']);
     delete files[dirOf(3)]; M.morphInvalidate(); tick(90);
-    P['0|synth:p0'] = '0.4'; note(K, 127); tick(); full(-1); tick(16); release(K); settle();
+    P['0|synth:p0'] = '0.4'; note(K, 127); tick(); full(-1); tick(16); full(1); tick(16); release(K); settle();
     assert(P['0|synth:p0'] === '0.4', 'a cleared snapshot still morphs');
     files[dirOf(3)] = keep; M.morphInvalidate(); tick(90);
 });
@@ -312,7 +315,7 @@ step('⭐ re-saving a snapshot changes what the knob does', () => {
     P['0|master_fx:fx1:mix'] = '0.6';
     D.devSnapEnter(); assert(D.devSnapSave(3), 'save'); D.devSnapLeave();
     tick(90);
-    note(K, 127); tick(); full(1); tick(16); release(K); settle();
+    note(K, 127); tick(); full(-1); tick(16); full(1); tick(16); release(K); settle();
     assert(near(P['0|master_fx:fx1:mix'], 0.6), 'the top is the new snapshot 4: ' + P['0|master_fx:fx1:mix']);
 });
 
