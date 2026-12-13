@@ -21,6 +21,9 @@ globalThis.host_module_get_params = (blob) => enc(dec(blob).map((k) => {
 if (typeof globalThis.host_autosave_hold !== 'function') globalThis.host_autosave_hold = () => {};
 if (typeof globalThis.host_autosave_kick !== 'function') globalThis.host_autosave_kick = () => {};
 
+/* Writes the host has not applied yet: none, unless a test says otherwise. */
+if (typeof globalThis.shadow_param_lane_used !== 'function') globalThis.shadow_param_lane_used = () => 0;
+
 /* Time in tests is driven by S.tickCount; the clock follows at the old device cadence. */
 import { S as __S } from '../../ui/ui_state.mjs';
 __S.clockFollowTicks = true;

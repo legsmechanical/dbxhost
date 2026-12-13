@@ -17,6 +17,7 @@
 #include "chain_move_check.h"
 #include "bus_fx_move.h"
 #include "fx_chain_params.h"
+#include "fx_bus_key.h"
 #include "shim_worker.h"
 #include "master_fx_saved_state.h" /* object or opaque-string state at boot */
 #include "shadow_set_pages.h"
@@ -2341,6 +2342,26 @@ int shadow_direct_get_param(uint8_t slot, const char *key, char *out, int cap) {
                     ((rest[0] == 'm') ? shadow_move_fx_strip[sl].muted
                                       : shadow_move_fx_strip[sl].soloed) ? 1 : 0);
             }
+        }
+    }
+    /* A Send's Return, and an effect's OWN parameter on any bus (Master, Send,
+     * Move): the same state and the same get_param the single-request handler
+     * answers from. Without these a bulk read of a bus effect came back all
+     * unresolved, and the caller paid one round trip per parameter. */
+    if (strcmp(key, "send_fx:a:return_level") == 0 || strcmp(key, "send_fx:b:return_level") == 0)
+        return snprintf(out, cap, "%.3f", shadow_send_return_level[key[8] - 'a']);
+    {
+        fx_bus_key_t bk;
+        if (fx_bus_key_parse(key, &bk)) {
+            master_fx_slot_t *fx = bk.family == FX_BUS_MASTER ? &shadow_master_fx_slots[bk.block]
+                                 : bk.family == FX_BUS_SEND   ? &shadow_send_fx_slots[bk.bus][bk.block]
+                                                              : &shadow_move_fx_slots[bk.bus][bk.block];
+            if (!fx->api || !fx->instance || !fx->api->get_param) return -1;
+            len = fx->api->get_param(fx->instance, bk.param, out, cap);
+            if (len < 0) return -1;
+            if (len >= cap) len = cap - 1;
+            out[len] = '\0';
+            return len;
         }
     }
 

@@ -473,6 +473,9 @@ export function engineSetSlotParam(slot, key, val) {
     return shadow_set_param(slot, 'slot:' + key, String(val));
 }
 
+/* Bytes of transient writes the host has not applied yet. */
+export function engineWritesQueued() { return shadow_param_lane_used(); }
+
 /* CHAIN-level params whose key carries its own namespace (knob_N_*, lfoN:*):
  * passed through BARE — the chain host owns these keys directly, they are not
  * in the slot: namespace. The knob/LFO editors (P7 absorb) read and write the

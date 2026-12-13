@@ -3,7 +3,7 @@ import './_bulk_get_stub.mjs';
  * buses and a Move track's bus (slice 3), end to end through the REAL
  * dispatch (ui.js onMidiMessageInternal + the tick):
  *
- *   - the scope list ends Master FX / Send FX A / Send FX B
+ *   - the scope list ends Master FX / Send FX A / Send FX B / Device SnapMorph
  *   - Master FX > FX1 > Mix: the header reads `MST FX1 MIX`, a turn writes
  *     `master_fx:fx1:mix` on slot 0; the bus list offers no MIDI
  *   - Send FX A > Return: `send_fx:a:return_level`, header `SNA RETURN` —
@@ -112,13 +112,13 @@ function turnWrites(k, key) {
     return w;
 }
 
-step('setup: Session on its MACROS bank; the scope list ends with the three session buses', () => {
+step('setup: Session on its MACROS bank; the scope list ends with the three session buses and the device morph', () => {
     tick(2);
     mapTap(MACROS_PAD);
     assert(snd.soundGlobalMacros(), 'the global page is not open');
     note(1, 127); tick(); click(); tick(3);
     const sc = snd.soundGmacScopeForTest();
-    assert(sc.rows.slice(-3).join() === 'Master FX,Send FX A,Send FX B', 'rows: ' + sc.rows);
+    assert(sc.rows.slice(-4).join() === 'Master FX,Send FX A,Send FX B,Device SnapMorph', 'rows: ' + sc.rows);
     cc(51, 127); cc(51, 0); tick(); release(1);
 });
 

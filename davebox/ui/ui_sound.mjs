@@ -3074,6 +3074,7 @@ function doChainPatchLoad(index, confirmed) {
     S.patchCur = S.patchNames[index] || '';
     S.patchMsg = '';
     macroMergeAfterPatch();       /* the patch's knob mappings become the macros */
+    morphInvalidate(S.slot);      /* ...and a SnapMorph asks again which modules are there */
     /* ...and its MIDI FX play through the track again (silent otherwise). */
     if (!S.bus && S.track >= 0) midiFxResyncAfterPatch(S.track);
     /* A patch swaps every module in the chain — land back on the overview
@@ -4749,6 +4750,9 @@ function gmacScopeRows() {
         const nm = NAMES[b.id];
         if (nm) rows.push({ label: nm[0], code: nm[1], track: -1, slot: 0, bus: b });
     }
+    /* ...and the whole device: a morph between DEVICE snapshots. It has no
+     * targets of its own, so a click goes straight to the snapshot list. */
+    rows.push({ label: 'Device ' + MORPH_LABEL, code: 'DEV', track: -1, slot: 0, bus: null, morph: true });
     return rows;
 }
 /* A session bus's own levels (a Send's Return) are no module's params, so no
@@ -4793,7 +4797,8 @@ function gmacScopeClick() {
     const r = S.gmScopeRows[S.gmScopeIdx];
     if (!r) return;
     S.gmPick = { track: r.track, slot: r.slot, bus: r.bus };
-    S.pendingAction = { t: 'knobtarget' };        /* probes components — tick only */
+    /* probes components (the morph's: the snapshot files) — tick only */
+    S.pendingAction = r.morph ? { t: 'knobparam', target: MORPH_TARGET } : { t: 'knobtarget' };
 }
 /* Run the track picker's machinery against the global scope: knobTargetList,
  * knobParamList and the commit read S.track / S.slot / S.bus, and for the
@@ -4807,7 +4812,7 @@ function withPick(fn) {
     finally { S.track = sv.track; S.slot = sv.slot; S.bus = sv.bus; }
 }
 /* The global target list is the track's own, less SnapMorph (a global morph is
- * device snapshots, not built yet) and, on a session bus, the Levels: those
+ * over device snapshots, a row of the scope list) and, on a session bus, the Levels: those
  * are a track's strip. Run inside withPick, so S.track is the picked scope. */
 function gmacTargetAllowed(t) {
     return t.id !== MORPH_TARGET && !(t.id === LEVEL_TARGET && S.track < 0);
@@ -5097,9 +5102,10 @@ const COMPONENT_NAMES = {
 function compBare(id) { return String(id || '').replace(/^(move_fx:\d+:|master_fx:|send_fx:[ab]:)/, ''); }
 /* ⭑ WHERE A GLOBAL LEG LIVES, abbreviated for the touched header (2026-11-22:
  * always the track or bus): `T3` (the instrument), `T3 FX1`, `T3 MFX`,
- * `MST` / `MST FX1`, `SNA` / `SNB FX2`. 2-7 characters, so the 124 px header
+ * `MST` / `MST FX1`, `SNA` / `SNB FX2`, `DEV` (a SnapMorph). 2-7 characters, so the 124 px header
  * truncates only the param name. A Move bus insert is its OWNER track's. */
 function gmacScope(leg) {
+    if (leg && leg.kind === MORPH_KIND) return 'DEV';
     const c = String((leg && leg.comp) || '');
     let mm;
     if ((mm = /^master_fx(?::fx(\d))?$/.exec(c))) return 'MST' + (mm[1] ? ' FX' + mm[1] : '');
@@ -5125,6 +5131,7 @@ function compWide(id) {
 /* The param list's crumb: a component's short name, else the row it was
  * picked from (`Sample`, `CLIP`, `Levels`) — never the raw id (`au:au`). */
 function knobTargetCrumb() {
+    if (S.knobTarget === MORPH_TARGET) return MORPH_LABEL;
     if (COMPONENT_NAMES[compBare(S.knobTarget)]) return compShort(S.knobTarget);
     const row = (S.knobTargets || []).find(t => t.id === S.knobTarget);
     return row ? row.name : compShort(S.knobTarget);
@@ -5193,12 +5200,16 @@ function morphLegBeingEdited() {
 function commitMorphPick(param) {
     const i = S.knobIdx, t = S.track;
     const mm = /^snap:(\d+)$/.exec(String(param || ''));
-    if (t < 0 || !mm) return;
+    if ((t < 0 && !S.gmac) || !mm) return;
     const n = parseInt(mm[1], 10);
-    const store = GS.trackMacros[t] || (GS.trackMacros[t] = new Array(8).fill(null));
+    const store = S.gmac ? GS.globalMacros : (GS.trackMacros[t] || (GS.trackMacros[t] = new Array(8).fill(null)));
     const legs = macroLegs(store[i]).slice();
     let j = legs.findIndex(l => l.kind === MORPH_KIND);
-    if (j < 0) { legs.push({ kind: MORPH_KIND, snaps: [n], lo: 0, hi: 1 }); j = legs.length - 1; }
+    if (j < 0) {
+        if (legs.length >= MACRO_LEGS_MAX) return;
+        legs.push(Object.assign({ kind: MORPH_KIND, snaps: [n], lo: 0, hi: 1 }, S.gmac ? { track: -1 } : {}));
+        j = legs.length - 1;
+    }
     else {
         const snaps = legs[j].snaps.slice();
         const at = snaps.indexOf(n);
@@ -5207,7 +5218,7 @@ function commitMorphPick(param) {
         else { legs.splice(j, 1); j = -1; }
     }
     store[i] = legs.length ? { v: store[i] ? store[i].v : null, legs } : null;
-    macroUndoRetire(t);
+    macroUndoRetire(S.gmac ? 'g' : t);
     S.knobAsn[i] = asnFromMacro(macroLeg0(store[i]));
     S.knobLegIdx = j;
     /* The shape changed: the caches belong to the old leg list (macroShapeSync
@@ -5234,7 +5245,7 @@ function commitKnobAssignmentHere(target, param) {
      * session bus, a legitimate scope there. */
     const i = S.knobIdx, t = S.track;
     if (t < 0 && !S.gmac) return;
-    if (target === MORPH_TARGET) return S.gmac ? undefined : commitMorphPick(param);
+    if (target === MORPH_TARGET) return commitMorphPick(param);
     const store = S.gmac ? GS.globalMacros : (GS.trackMacros[t] || (GS.trackMacros[t] = new Array(8).fill(null)));
     let m = null;
     if (target === LEVEL_TARGET && param) m = { kind: 'level', key: param };
@@ -5386,7 +5397,7 @@ const VIEW_TREE = {
                           crumb: () => S.knobPickFor ? 'Add lane' : S.gmac ? gmacPickCrumb() : 'K' + (S.knobIdx + 1) },
     [VIEW_GMAC_SCOPE]:  { parent: VIEW_MACROS,     float: true,
                           crumb: () => 'K' + (S.knobIdx + 1) },
-    [VIEW_KNOB_PARAM]:  { parent: VIEW_KNOB_TARGET, float: true, backPure: true,
+    [VIEW_KNOB_PARAM]:  { parent: () => S.gmac && S.knobTarget === MORPH_TARGET ? VIEW_GMAC_SCOPE : VIEW_KNOB_TARGET, float: true, backPure: true,
                           /* ⚠ Falls back: the target is empty until one is
                            * chosen, and now that the current screen IS the last
                            * crumb, an empty one would silently drop the tail of
@@ -6883,14 +6894,15 @@ function legWriteNorm(t, leg, f, cell, prev, knob) {
          * position (Josh, 2026-09-13: the morph knob is what shows up in the
          * automation page, not the params it drives) — so it records `v`,
          * the inverse of the leg's window, and returns it as the leg's value
-         * so the next turn's prev is the last knob position. */
+         * so the next turn's prev is the last knob position. A GLOBAL morph
+         * drives the whole device, so no track's clip holds a lane for it. */
         if (knob == null || !macroLive(leg)) return null;
         const n = morphApply(t, knob, leg, f, 'turn');
         if (n == null) return null;
         const v = legNormToV(leg, f);
         const wire = String(Math.round(v * 10000) / 10000);
         const prevWire = prev == null ? wire : String(Math.round(prev * 10000) / 10000);
-        macAutoEdit(t, 'mac', t + ':' + knob, wire, prevWire);
+        if (t >= 0) macAutoEdit(t, 'mac', t + ':' + knob, wire, prevWire);
         return v;
     }
     if (leg.kind === 'level') {
@@ -7126,10 +7138,7 @@ function macroLive(m) {
     if (!m) return false;
     /* A chain track, or a Move track on ITS OWN bus screen (S.bus is set there
      * with S.track ≥ 0; a session bus has no track). */
-    /* No SnapMorph on the global page: a global morph is device snapshots,
-     * not built yet. */
-    if (S.gmac && m.kind === MORPH_KIND) return false;
-    if (m.kind === MORPH_KIND) return morphLegValid(m) && S.track >= 0 && ((GS.trackRoute[S.track] | 0) === 0 || (GS.trackRoute[S.track] | 0) === 1);
+    if (m.kind === MORPH_KIND) return morphLegValid(m) && (S.gmac || S.track >= 0 && ((GS.trackRoute[S.track] | 0) === 0 || (GS.trackRoute[S.track] | 0) === 1));
     if (m.kind === 'level') return !!legLevelCtx(m);
     if (m.kind === 'bank') return !!bankMacroMeta(m, legT(m));
     if (m.kind === AU_KIND) return !!auMacroMeta(m, legT(m));

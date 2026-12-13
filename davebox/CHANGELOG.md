@@ -18,6 +18,10 @@ the section into a versioned heading at release time.
   parameters on any track, on the Master FX and on the Send FX (and a Send's Return). A track's
   parameters record into that track's clip, as its own macros do, and one knob can record on several
   tracks with one [Undo]; the screen names the track or bus of the parameter you touch.
+- **SnapMorph for the whole set**: a global macro can travel between two or more of Session View's
+  sound snapshots, moving every track's instrument, effects and levels, the Master and Send effects
+  and the Sends' Returns together. Save a snapshot again for its Master and Send effects to take
+  part. It plays live and is not recorded.
 - **Song Mode**: [Shift] + [Note/Session] opens a song arranged on a timeline. The steps are the
   timeline, zoomed from a quarter note to 8 bars a step, and the screen draws the page they show,
   paging and zooming with them: each region's name, a row per track, the selected track marked
@@ -119,6 +123,10 @@ the section into a versioned heading at release time.
 - **Sound snapshots hold the Sends' Return levels**: a snapshot saved in Session View left them out,
   so a recall brought back the Send effects but not how loud they are. Snapshots saved before this
   leave the Returns as they are.
+- **Turning a SnapMorph no longer holds up the audio when a slow effect is in it**: some effects take
+  a while to accept each new value, MVerb among them.
+- **A SnapMorph on a Move track keeps its bus effects' values**: a project saved after the turn could
+  reopen with them where they were before.
 - **A knob with several targets follows a snapshot recall at once**: turned straight after one, it
   could throw its targets back to where the knob was before.
 - **Macros and automation work with every effect on a Send or a Move track**: CloudSeed, Freeverb and Junologue

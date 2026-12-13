@@ -178,18 +178,38 @@ export function paramKeysCacheResetForTest() { for (const k in keysByModule) del
 /* Per Schwung track: { comp: { module, values: { key: raw } } } for every
  * loaded component. Cost: one bulk GET per loaded component (≤60 keys each). */
 const BUS_FX = ['fx1', 'fx2', 'fx3', 'fx4'];
+/* One loaded component into `into[comp]`: { module, values }. */
+function compCapture(into, slot, comp) {
+    const id = engineLoadedModule(slot, comp);
+    if (!id) return;
+    const keys = paramKeysFor(slot, comp, id);
+    into[comp] = { module: id, values: keys.length ? engineGetMany(slot, comp, keys) : {} };
+}
+/* The shared effects, for a GLOBAL SnapMorph: a DEVICE snapshot's only. */
+const SHARED_BUSES = ['master_fx', 'send_fx:a', 'send_fx:b'];
+function busParamsCapture() {
+    const e = {};
+    for (const bus of SHARED_BUSES) for (const fx of BUS_FX) compCapture(e, 0, bus + ':' + fx);
+    return e;
+}
+/* The MIDI FX a Move or MIDI track plays through, in its own (otherwise
+ * silent) slot. Apart from `params`, whose entries are all on one slot. */
+function midiFxParamsCapture() {
+    const out = [];
+    for (let t = 0; t < NUM_TRACKS; t++) {
+        const e = {};
+        if ((S.trackRoute[t] | 0) !== 0) for (const comp of ['midi_fx1', 'midi_fx2']) compCapture(e, t, comp);
+        out.push(e);
+    }
+    return out;
+}
 function paramsCapture() {
     const tracks = [];
     for (let t = 0; t < NUM_TRACKS; t++) {
         const e = {};
         const r = S.trackRoute[t] | 0;
         if (r === 0) {
-            for (const comp of COMPS) {
-                const id = engineLoadedModule(t, comp);
-                if (!id) continue;
-                const keys = paramKeysFor(t, comp, id);
-                e[comp] = { module: id, values: keys.length ? engineGetMany(t, comp, keys) : {} };
-            }
+            for (const comp of COMPS) compCapture(e, t, comp);
         } else if (r === 1) {
             /* A MOVE track's sound the morph can reach is its bus's insert FX
              * (Josh, 2026-09-13; the Move instrument itself lives in Move).
@@ -198,13 +218,7 @@ function paramsCapture() {
              * and ONE track owns the bus, so the values are this track's. */
             const bus = moveBusForChannel(S.trackChannel[t]) | 0;
             if (bus > 0) {
-                for (const fx of BUS_FX) {
-                    const comp = moveBusComp(bus) + ':' + fx;
-                    const id = engineLoadedModule(0, comp);
-                    if (!id) continue;
-                    const keys = paramKeysFor(0, comp, id);
-                    e[comp] = { module: id, values: keys.length ? engineGetMany(0, comp, keys) : {} };
-                }
+                for (const fx of BUS_FX) compCapture(e, 0, moveBusComp(bus) + ':' + fx);
             }
         }
         tracks.push(e);
@@ -265,10 +279,12 @@ function daveboxHalfInto(dir, light) {
     const mixer = onlyTrack(mixerCapture(), t);
     const t1 = nowMs();
     const params = light ? [] : onlyTrack(paramsCapture(), t);
+    const shared = t < 0 && !light ? { bus: busParamsCapture(), mfx: midiFxParamsCapture() } : null;
     const t2 = nowMs();
     /* A TRACK take keeps only that track's entries; the appliers skip nulls. */
     const json = { v: 4, track: t, mixer, params, seq: onlyTrack(seqCapture(), t), taken: Date.now() };
     if (t < 0) json.ret = returnsCapture();               /* shared buses: never a track's */
+    if (shared) { json.bus = shared.bus; json.mfx = shared.mfx; }
     const ok = host_write_file(dir + '/davebox.json', JSON.stringify(json));
     return { ok, mixer: t1 - t0, params: t2 - t1, write: nowMs() - t2 };
 }

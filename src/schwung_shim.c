@@ -5473,39 +5473,54 @@ static void snap_worker_start(void) {
  * mailbox buffer while a lane record is bounded by its own decoded length;
  * deriving it here would silently change the mailbox's behaviour.
  *
- * Returns 0 if the payload parsed, 22 if its framing is malformed. The caller
- * owns whatever it publishes.
+ * ONE PAIR AT A TIME, through a cursor: some modules take the better part of a
+ * millisecond to set one parameter (a reverb that rebuilds itself on each), so
+ * 32 of them in one go ran 4.5 ms over the frame (measured 2026-12-13). The
+ * lane stops between pairs when its time is up and goes on next frame; the
+ * mailbox, whose caller waits for the whole request, runs to the end.
+ *
+ * shim_bulk_chain_open returns 0 if the count line parsed, 22 if the framing
+ * is malformed; shim_bulk_chain_step applies the next pair and returns 0 when
+ * there is none left.
  *
  * SPI thread only: it writes the file-static s_bulk_val, which every other
  * bulk arm also uses. */
-static int shim_apply_param_bulk_chain_pairs(uint8_t slot, const char *p, const char *end) {
+typedef struct { const char *p, *end; int left; uint8_t slot; } bulk_chain_cursor_t;
+
+static int shim_bulk_chain_open(bulk_chain_cursor_t *c, uint8_t slot, const char *p, const char *end) {
+    c->left = 0;
     int count = 0; { int any = 0;
         while (p < end && *p >= '0' && *p <= '9') { count = count*10 + (*p-'0'); p++; any = 1; }
         if (!any || p >= end || *p != '\n') return 22;
         p++;
     }
     if (count < 0 || count > SHADOW_BULK_MAX_ITEMS || (count & 1)) return 22;
-    char keybuf[SHADOW_PARAM_KEY_LEN];
-    for (int i = 0; i + 1 < count; i += 2) {
-        int klen = 0, vlen = 0;
-        const char *k = bulk_next(&p, end, &klen);
-        const char *v = k ? bulk_next(&p, end, &vlen) : NULL;
-        if (!v) break;
-        if (klen <= 0 || klen >= (int)sizeof keybuf) continue;
-        memcpy(keybuf, k, (size_t)klen); keybuf[klen] = '\0';
-        if (vlen >= SHADOW_PARAM_VALUE_LEN) continue;
-        memcpy(s_bulk_val, v, (size_t)vlen); s_bulk_val[vlen] = '\0';
-        uint64_t pp_t0 = pp_now_us();
-        shadow_direct_set_param(slot, keybuf, s_bulk_val);
-        pp_note("cs", slot, keybuf, pp_t0);
-    }
+    c->slot = slot; c->p = p; c->end = end; c->left = count / 2;
     return 0;
 }
 
+static int shim_bulk_chain_step(bulk_chain_cursor_t *c) {
+    char keybuf[SHADOW_PARAM_KEY_LEN];
+    int klen = 0, vlen = 0;
+    if (c->left <= 0) return 0;
+    c->left--;
+    const char *k = bulk_next(&c->p, c->end, &klen);
+    const char *v = k ? bulk_next(&c->p, c->end, &vlen) : NULL;
+    if (!v) { c->left = 0; return 0; }
+    if (klen <= 0 || klen >= (int)sizeof keybuf || vlen >= SHADOW_PARAM_VALUE_LEN) return 1;
+    memcpy(keybuf, k, (size_t)klen); keybuf[klen] = '\0';
+    memcpy(s_bulk_val, v, (size_t)vlen); s_bulk_val[vlen] = '\0';
+    uint64_t pp_t0 = pp_now_us();
+    shadow_direct_set_param(c->slot, keybuf, s_bulk_val);
+    pp_note("cs", c->slot, keybuf, pp_t0);
+    return 1;
+}
+
 static void shim_handle_param_bulk_chain(void) {
-    int err = shim_apply_param_bulk_chain_pairs(shadow_param->slot,
-                                                shadow_param->value,
-                                                shadow_param->value + SHADOW_PARAM_VALUE_LEN);
+    bulk_chain_cursor_t c;
+    int err = shim_bulk_chain_open(&c, shadow_param->slot, shadow_param->value,
+                                   shadow_param->value + SHADOW_PARAM_VALUE_LEN);
+    while (!err && shim_bulk_chain_step(&c)) { }
     shadow_param->error = err;
     shadow_param->result_len = err ? -1 : 0;
 }
@@ -5520,8 +5535,9 @@ static void shim_handle_param_bulk_chain(void) {
  * gate is the other half of it.
  *
  * Every record takes the SAME route a mailbox SET takes: shadow_param_apply_set,
- * THE one dispatcher, for a single SET; shim_apply_param_bulk_chain_pairs,
- * shared verbatim with the mailbox bulk arm, for a `chain:` bulk. Nothing
+ * THE one dispatcher, for a single SET; the pair cursor shared with the mailbox
+ * bulk arm (shim_bulk_chain_open / _step) for a `chain:` bulk, which may stop
+ * between pairs: the rest goes out first thing next frame, so order holds. Nothing
  * here dispatches on its own — that is pinned by
  * tests/host/test_param_lane_wiring.sh.
  *
@@ -5537,6 +5553,15 @@ static void shim_handle_param_bulk_chain(void) {
 #define PARAM_LANE_BUDGET_US             300
 
 static spl_record_t s_lane_rec;   /* ~4.2 KB — never on the SPI stack */
+/* The bulk record a frame's budget stopped inside: it points into s_lane_rec,
+ * so nothing is popped until its last pair is applied. */
+static bulk_chain_cursor_t s_lane_bulk;
+
+static int lane_over_budget(const struct timespec *t0) {
+    struct timespec t1;
+    clock_gettime(CLOCK_MONOTONIC, &t1);
+    return timespec_delta_us(t0, &t1) >= PARAM_LANE_BUDGET_US;
+}
 
 static void shadow_drain_param_lane(void) {
     if (!shadow_param_lane_shm) return;
@@ -5553,7 +5578,7 @@ static void shadow_drain_param_lane(void) {
     }
 
     uint32_t used = spl_used(shadow_param_lane_shm, tail);
-    if (used == 0) return;
+    if (used == 0 && s_lane_bulk.left <= 0) return;
     if (used > param_lane_bytes_max) param_lane_bytes_max = used;
 
     struct timespec t0;
@@ -5561,6 +5586,13 @@ static void shadow_drain_param_lane(void) {
 
     uint32_t n = 0;
     for (;;) {
+        /* At least one pair every frame, then the clock after each. */
+        if (s_lane_bulk.left > 0) {
+            while (shim_bulk_chain_step(&s_lane_bulk) && s_lane_bulk.left > 0)
+                if (lane_over_budget(&t0)) break;
+            if (lane_over_budget(&t0)) { param_lane_budget_frames++; break; }
+        }
+        if (n >= PARAM_LANE_MAX_RECORDS_PER_FRAME) { param_lane_budget_frames++; break; }
         uint32_t before = spl_used(shadow_param_lane_shm, tail);
         if (before == 0) break;
         if (!spl_pop(shadow_param_lane_shm, &tail, &s_lane_rec)) {
@@ -5578,9 +5610,12 @@ static void shadow_drain_param_lane(void) {
              * and applying a pair payload as a single value would stuff the
              * whole blob into one parameter, so it is dropped, counted. */
             if (strcmp(s_lane_rec.key, "chain:") == 0) {
-                if (shim_apply_param_bulk_chain_pairs(s_lane_rec.slot, s_lane_rec.value,
-                                                      s_lane_rec.value + strlen(s_lane_rec.value)))
+                /* Its pairs are applied at the top of the next pass. */
+                if (shim_bulk_chain_open(&s_lane_bulk, s_lane_rec.slot, s_lane_rec.value,
+                                         s_lane_rec.value + strlen(s_lane_rec.value)))
                     param_lane_apply_errors++;
+                n++;
+                continue;
             } else {
                 param_lane_apply_errors++;
             }
@@ -5595,7 +5630,6 @@ static void shadow_drain_param_lane(void) {
         }
 
         n++;
-        if (n >= PARAM_LANE_MAX_RECORDS_PER_FRAME) { param_lane_budget_frames++; break; }
         /* Time budget, checked after EVERY record the way pserve times inside
          * the callback — a vDSO clock read is cheap next to an apply, and a
          * check every 8th record would let one slow apply be followed by
@@ -5603,14 +5637,7 @@ static void shadow_drain_param_lane(void) {
          * The loaders that could be slow are kept off the lane by the
          * classifier; this is the second line. Leftovers stay in the lane, in
          * order, for the next frame. */
-        {
-            struct timespec t1;
-            clock_gettime(CLOCK_MONOTONIC, &t1);
-            if (timespec_delta_us(&t0, &t1) >= PARAM_LANE_BUDGET_US) {
-                param_lane_budget_frames++;
-                break;
-            }
-        }
+        if (lane_over_budget(&t0)) { param_lane_budget_frames++; break; }
     }
 
     param_lane_drained_total += n;

@@ -95,6 +95,7 @@ globalThis.host_system_cmd = () => 0;
 globalThis.shadow_get_param = () => '';
 globalThis.shadow_set_param = () => 1;
 globalThis.shadow_set_params = () => true;
+globalThis.shadow_param_lane_used = () => 0;
 globalThis.shadow_get_params = () => '';
 globalThis.shadow_get_shift_held = () => 0;
 globalThis.shadow_send_midi_to_dsp = () => {};

@@ -595,6 +595,13 @@ drained first, so without it a lane write overtakes that request. Bulk SETs take
 **transient** (automation playback, a SnapMorph turn); a non-transient bulk is an edit or a recall
 whose callers were written against a write that had landed on return, and it keeps the blocking wire.
 
+**What a bulk `chain:` GET resolves** (`shadow_direct_get_param`): slot and chain keys, a Move bus's
+strip, a Send's `return_level`, and an effect's OWN parameter on any bus (`master_fx:fxN:`,
+`send_fx:<a|b>:fxN:`, `move_fx:<1-4>:fxN:`, parsed by `src/host/fx_bus_key.h`). The keys the host
+answers for a bus effect (`module`, `name`, `bypassed`, `chain_params`, `ui_hierarchy`, `load_error`)
+come back unresolved, and the reader asks for those singly. A non-transient bulk SET marks every
+bus it writes to for autosave, as a single SET does.
+
 **Ordering guarantees:**
 - FIFO within the lane (a byte ring popped in push order).
 - The lane is drained before the mailbox every frame, so a GET issued after a lane SET observes it.
@@ -607,10 +614,10 @@ whose callers were written against a write that had landed on return, and it kee
 `shadow_chain_mgmt.h`, extracted from the old mailbox SET arm) is the single place every prefix
 family, module load, and side effect (LFO base re-snapshot, slot activation, patch capture) is
 handled. The mailbox arm, the web-ring drain and the lane drain all call it; a new write path
-must call it too. The one exception is a bulk `chain:` SET, whose per-pair loop
-(`shim_apply_param_bulk_chain_pairs`) is deliberately narrower (`shadow_direct_set_param`: no
+must call it too. The one exception is a bulk `chain:` SET, whose per-pair cursor
+(`shim_bulk_chain_open` / `shim_bulk_chain_step`) is deliberately narrower (`shadow_direct_set_param`: no
 slot-activation or patch-capture side effects from an automation push) — the mailbox and the lane
-share that ONE by-value function, pinned by `tests/host/test_param_lane_wiring.sh`. `tests/host/test_param_apply_set_dispatch.sh` is a structural pin
+share that ONE cursor, pinned by `tests/host/test_param_lane_wiring.sh`. `tests/host/test_param_apply_set_dispatch.sh` is a structural pin
 that reads code with comments stripped and fails if a second dispatcher reappears — it does not
 merely check that this one exists.
 
@@ -623,8 +630,10 @@ path funnels through the one function above instead of re-implementing routing.
 **Instrumentation:** RT-safe counters written only by the SPI thread and reported on the
 `spi_timing` line as
 `param lane: drained=… max/frame=… bytes_max=… pending=… errors=… resyncs=… budget_frames=… | mailbox set=… get=… bulk=…`.
-Drain budget: 256 records or 300 µs per frame, the clock read after every record, leftovers next
-frame in order. A record with an empty key (what a re-zeroed ring presents) is dropped with a resync,
+Drain budget: 256 records or 300 µs per frame, the clock read after every record AND between the
+pairs of a `chain:` bulk, leftovers next frame in order. (Until 2026-12-13 a bulk could not be
+stopped: a reverb that takes 0.6 ms per parameter held one frame for 4.5 ms.) A producer that
+streams values reads `shadow_param_lane_used()` and waits while the shim is behind. A record with an empty key (what a re-zeroed ring presents) is dropped with a resync,
 never applied. A debug-file-gated trace of every lane push/drain for the
 first 3 s of a session (`param_lane_trace_on`, see `docs/tracing.md`) doubles as the fresh-project
 regression probe: the init burst of routes/defaults/picker writes must all reach the DSP, not just

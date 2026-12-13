@@ -31,6 +31,7 @@
 #include "host/shadow_param_lane.h"
 #include "host/shadow_param_lane_policy.h"
 #include "host/shadow_dirty_policy.h"
+#include "host/fx_bus_key.h"
 #include "host/shadow_shm_util.h"
 #include "host/ui_publish_shm.h"
 #include "host/js_host_common.h"
@@ -1016,6 +1017,18 @@ static void shadow_mark_fx_bus_dirty(const char *key) {
     }
 }
 
+/* Every bus a bulk SET's payload writes to. */
+static void shadow_mark_fx_buses_in_bulk(const char *payload) {
+    char pfx[] = "move_fx:1:";
+    if (fx_bus_in_bulk(payload, "master_fx:"))  shadow_mark_fx_bus_dirty("master_fx:");
+    if (fx_bus_in_bulk(payload, "send_fx:a:"))  shadow_mark_fx_bus_dirty("send_fx:a:");
+    if (fx_bus_in_bulk(payload, "send_fx:b:"))  shadow_mark_fx_bus_dirty("send_fx:b:");
+    for (char c = '1'; c <= '4'; c++) {
+        pfx[8] = c;
+        if (fx_bus_in_bulk(payload, pfx)) shadow_mark_fx_bus_dirty(pfx);
+    }
+}
+
 /* Mark the slot's dirty bits for a write to `key`. The overtake DSP is the
  * tool's own instrument, persisted by the tool: its "overtake_dsp:" keys are
  * addressed at slot 0 only because the mailbox needs a slot, and marking slot
@@ -1321,6 +1334,10 @@ static JSValue shadow_param_bulk_js(JSContext *ctx, int argc, JSValueConst *argv
             g_slot_config_dirty_mask |= (1u << slot);
         }
         shadow_mark_fx_bus_dirty(shadow_param->key);
+        /* ...and the marker names no bus either: a `chain:` bulk may carry bus
+         * effects and bus levels, whose file is the bus's own. */
+        if (strcmp(shadow_param->key, "chain:") == 0)
+            shadow_mark_fx_buses_in_bulk(shadow_param->value);
     }
 
     shadow_param->slot = (uint8_t)slot;
@@ -1344,6 +1361,17 @@ static JSValue shadow_param_bulk_js(JSContext *ctx, int argc, JSValueConst *argv
     JSValue bulk_out = JS_NewStringLen(ctx, shadow_param->value, (size_t)rlen);
     pget_note_copied(req_id);
     return bulk_out;
+}
+
+/* shadow_param_lane_used() -> int
+ * Bytes of fire-and-forget writes the shim has not applied yet. A caller that
+ * streams many values (a morph) waits while this is high and then sends the
+ * LATEST ones: a slow module's writes would otherwise queue up behind the hand. */
+static JSValue js_shadow_param_lane_used(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv) {
+    (void)this_val; (void)argc; (void)argv;
+    if (!spl_ready(shadow_param_lane)) return JS_NewInt32(ctx, 0);
+    return JS_NewInt32(ctx, (int32_t)spl_used(shadow_param_lane,
+        __atomic_load_n(&shadow_param_lane->tail_published, __ATOMIC_ACQUIRE)));
 }
 
 static JSValue js_shadow_get_params(JSContext *ctx, JSValueConst this_val,
@@ -3271,6 +3299,7 @@ static void init_javascript(JSRuntime **prt, JSContext **pctx) {
     JS_SetPropertyStr(ctx, global_obj, "shadow_get_param", JS_NewCFunction(ctx, js_shadow_get_param, "shadow_get_param", 2));
     JS_SetPropertyStr(ctx, global_obj, "shadow_get_params", JS_NewCFunction(ctx, js_shadow_get_params, "shadow_get_params", 3));
     JS_SetPropertyStr(ctx, global_obj, "shadow_set_params", JS_NewCFunction(ctx, js_shadow_set_params, "shadow_set_params", 4));
+    JS_SetPropertyStr(ctx, global_obj, "shadow_param_lane_used", JS_NewCFunction(ctx, js_shadow_param_lane_used, "shadow_param_lane_used", 0));
     JS_SetPropertyStr(ctx, global_obj, "shadow_take_dirty_slots", JS_NewCFunction(ctx, js_shadow_take_dirty_slots, "shadow_take_dirty_slots", 0));
     JS_SetPropertyStr(ctx, global_obj, "shadow_take_dirty_slot_config", JS_NewCFunction(ctx, js_shadow_take_dirty_slot_config, "shadow_take_dirty_slot_config", 0));
     JS_SetPropertyStr(ctx, global_obj, "shadow_take_dirty_fx_buses", JS_NewCFunction(ctx, js_shadow_take_dirty_fx_buses, "shadow_take_dirty_fx_buses", 0));

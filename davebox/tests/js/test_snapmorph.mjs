@@ -501,6 +501,20 @@ step('⭐ a Move-track morph writes the BUS: slot 0, `move_fx:2:fx1:room_size` a
     assert(near(parseFloat(b[0].pairs['move_fx:2:volume']), 1.0, 0.001), 'the bus volume (fader travel): ' + b[0].pairs['move_fx:2:volume']);
     assert(!('slot:volume' in b[0].pairs), 'never the chain slot\'s level');
 });
+step('⭐ a host that is behind takes no morph writes; the newest position goes out once it has caught up, then the edit', () => {
+    const leg = GS.trackMacros[TM][KM].legs[0];
+    globalThis.shadow_param_lane_used = () => 5000;
+    bulks = [];
+    morph.morphApply(TM, KM, leg, 0.2, 'turn'); morph.morphApply(TM, KM, leg, 0.5, 'turn'); ticks(60);
+    assert(bulks.length === 0, 'written behind a full queue: ' + JSON.stringify(bulks));
+    globalThis.shadow_param_lane_used = () => 0;
+    ticks(1);
+    const b = bulks.filter(x => x.prefix === 'chain:');
+    assert(b.length === 1 && b[0].transient && b[0].pairs['move_fx:2:fx1:room_size'] === '6', 'the newest position, once: ' + JSON.stringify(b));
+    ticks(60);
+    assert(bulks.filter(x => x.prefix === 'chain:' && !x.transient).length === 1, 'the edit');
+    morph.snapMorphApply(TM, KM, 1.0);
+});
 step('⚠ re-pointed to another Move instrument since the save, the morph is EMPTY (and says why) — the saved bus is somebody else\'s now', () => {
     GS.trackChannel[TM] = 3;                                 /* Move 3 → bus 3 */
     morph.morphInvalidate(TM);

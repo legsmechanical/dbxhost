@@ -2937,7 +2937,7 @@ the mixer.
 To assign a global macro, touch its knob and click the jog. Choose a track (T1 to T8, each with its
 instrument), Master FX, Send FX A or Send FX B, then a module and a parameter, as on a track's
 MACROS. A Send also offers its Return level. A track offers everything its own MACROS does except
-SnapMorph.
+SnapMorph; the last row, Device SnapMorph, is [SnapMorph for the whole set](#243-snapmorph).
 
 The touched knob's header always says where its parameter lives: `T3 CUTOFF`, `T3 FX1 MIX`,
 `MST FX1 MIX`, `SNA RETURN`. One knob can drive parameters on several tracks, with Lo, Hi and
@@ -2981,6 +2981,15 @@ block whose module differs between the snapshots stays out of the morph. On a Mo
 covers the track's bus effects and levels. A MIDI track has nothing to morph.
 
 SnapMorph records as one lane. It does not export to Live.
+
+A global macro morphs the whole set. Touch the knob in Session View, click the jog, choose Device
+SnapMorph, then click the jog on two or more of Session View's snapshots. It moves every track's
+instrument, effects and levels, a MIDI track's volume and pan, the Master and Send effects and the
+Sends' Returns, by the same rules. The first turn brings everything the snapshots share to the
+knob's position, track levels included. It plays live and is not recorded.
+
+Session View snapshots saved before this feature morph the tracks and the Returns only. Save them
+again to include the Master and Send effects.
 
 ---
 

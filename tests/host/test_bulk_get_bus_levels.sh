@@ -53,6 +53,22 @@ echo "$get" | grep -q "rest\[0\] >= '1' && rest\[0\] <= '4'" \
 echo "$get" | grep -q "sl = rest\[0\] - '1'" \
     && say "ok   — ...and converted to the array's 0-based index" || bad "no 1-based -> 0-based conversion"
 
+# An effect's OWN parameter on any bus, and a Send's Return: the block comes from
+# fx_bus_key.h (unit-tested), the value from the array the single path reads.
+for a in 'shadow_master_fx_slots\[bk.block\]' 'shadow_send_fx_slots\[bk.bus\]\[bk.block\]' 'shadow_move_fx_slots\[bk.bus\]\[bk.block\]' \
+         'fx->api->get_param(fx->instance, bk.param' "shadow_send_return_level\[key\[8\] - 'a'\]"; do
+    echo "$get" | grep -q "$a" \
+        && say "ok   — bus effects: $a" || bad "the bulk path does not read a bus effect from $a"
+done
+# ...and a `chain:` bulk EDIT marks every bus file it wrote: its key names none.
+ui=$(awk '/^static void shadow_mark_fx_buses_in_bulk\(/{f=1} f{print} f&&/^}/{exit}' src/shadow/shadow_ui.c)
+for a in 'master_fx:' 'send_fx:a:' 'send_fx:b:'; do
+    echo "$ui" | grep -q "shadow_mark_fx_bus_dirty(\"$a\")" \
+        && say "ok   — a bulk edit marks $a" || bad "a bulk edit to $a is never saved"
+done
+grep -q 'shadow_mark_fx_buses_in_bulk(shadow_param->value)' src/shadow/shadow_ui.c \
+    && say "ok   — ...from the bulk SET itself" || bad "nothing calls shadow_mark_fx_buses_in_bulk"
+
 # ---- the davebox half: an all-empty answer is not an answer -----------------
 many=$(awk '/^export function engineGetMany\(/{f=1} f{print} f&&/^}/{exit}' "$E")
 [ -n "$many" ] || bad "engineGetMany not found"

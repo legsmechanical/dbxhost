@@ -418,6 +418,10 @@ shadow_set_params(slot, "chain:", blob[, transient])
                                           // Writes with an "overtake_dsp:" key never
                                           // dirty a slot: the tool's DSP is the tool's
                                           // to persist.
+shadow_param_lane_used()                  // -> bytes of fire-and-forget writes (transient bulks
+                                          // included) the host has not applied yet. A slow
+                                          // module holds them up; a caller streaming values
+                                          // waits for this to fall, then sends the latest.
 shadow_take_dirty_slots() / shadow_take_dirty_slot_config()
                                           // -> slot bitmask written since the last call
                                           // (take semantics: act on it or re-set it).

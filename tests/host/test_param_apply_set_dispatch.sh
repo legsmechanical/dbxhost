@@ -215,7 +215,7 @@ run_checks() {
 
     # the `chain:` bulk SET deliberately stays on the narrower call (its pairs
     # are automation writes that must not activate slots or load modules)
-    grep -q 'shadow_direct_set_param(slot, keybuf, s_bulk_val)' "$w/shim.c" \
+    grep -q 'shadow_direct_set_param(c->slot, keybuf, s_bulk_val)' "$w/shim.c" \
         || say "the chain: bulk SET must still land each pair via shadow_direct_set_param"
 
     # (b cont.) no other .c dispatches an overtake_dsp: SET to a module set_param.

@@ -153,8 +153,15 @@ run_checks() {
     [ -s "$w/drain.c" ] || say "shadow_drain_param_lane not found"
     grep -q 'shadow_param_apply_set(' "$w/drain.c" \
         || say "the lane drain must apply single SETs via shadow_param_apply_set (THE one dispatcher)"
-    grep -q 'shim_apply_param_bulk_chain_pairs(' "$w/drain.c" \
-        || say "the lane drain must apply chain: bulk via the shared by-value applier"
+    grep -q 'shim_bulk_chain_open(' "$w/drain.c" && grep -q 'shim_bulk_chain_step(' "$w/drain.c" \
+        || say "the lane drain must apply chain: bulk via the shared pair cursor"
+    # one slow module must not hold a frame for a whole bulk: the clock is read
+    # between pairs, and a record is finished before the next one is popped
+    # (its pairs live in the popped record's own buffer)
+    tr '\n' ' ' < "$w/drain.c" | grep -qE 'while \(shim_bulk_chain_step\(&s_lane_bulk\)[^;]*lane_over_budget\(' \
+        || say "the lane drain must read the clock between the pairs of a bulk"
+    grep -qE 'used == 0 && s_lane_bulk.left <= 0' "$w/drain.c" \
+        || say "an empty lane must still finish a bulk the last frame stopped inside"
     grep -q 'spl_first_tail' "$w/drain.c" \
         || say "the lane drain must seed its private tail from spl_first_tail, never from head"
     grep -qE '(->|\.)set_param\(' "$w/drain.c" \
@@ -176,8 +183,8 @@ run_checks() {
     # there is exactly one per-pair loop
     extract_fn "$w/shim.c" '^static void shim_handle_param_bulk_chain[(]void[)]' > "$w/mbulk.c"
     [ -s "$w/mbulk.c" ] || say "shim_handle_param_bulk_chain not found"
-    grep -q 'shim_apply_param_bulk_chain_pairs(' "$w/mbulk.c" \
-        || say "the mailbox chain: bulk arm must call the same by-value applier the lane calls"
+    grep -q 'shim_bulk_chain_step(' "$w/mbulk.c" \
+        || say "the mailbox chain: bulk arm must walk the same pair cursor the lane walks"
     grep -q 'shadow_direct_set_param(' "$w/mbulk.c" \
         && say "the mailbox chain: bulk arm still carries its own per-pair loop"
 
@@ -227,10 +234,11 @@ run_checks() {
     # the drain's time budget is checked after EVERY record, not every Nth
     grep -qE '\(n & 7u\) == 0|n % 8|n & 7' "$w/drain.c" \
         && say "the drain checks its time budget only every Nth record - one slow apply can be followed by N-1 more unchecked"
+    # (after a single SET, and after a bulk's pairs)
     local nclk
-    nclk="$(grep -c 'clock_gettime(' "$w/drain.c" || true)"
-    [ "${nclk:-0}" -ge 2 ] \
-        || say "the drain must read the clock at entry AND per record (found $nclk clock_gettime calls)"
+    nclk="$(grep -c 'if (lane_over_budget(&t0)) { param_lane_budget_frames++; break; }' "$w/drain.c" || true)"
+    { grep -q 'clock_gettime(' "$w/drain.c" && [ "${nclk:-0}" -eq 2 ]; } \
+        || say "the drain must read the clock at entry AND after every record (found $nclk budget checks)"
     # ...and it must sit INSIDE the fire-and-forget branch, before spq_offer
     local ln_ff ln_gate ln_offer
     ln_ff="$(grep -n 'if (overtake_fire_and_forget)' "$w/set.c" | sed -n 1p | cut -d: -f1 || true)"
@@ -379,10 +387,20 @@ C9="$(make_copy c9)"
 python3 - "$C9/src/schwung_shim.c" <<'PY'
 import sys
 p = sys.argv[1]; s = open(p).read()
-s = s.replace("        {\n            struct timespec t1;\n            clock_gettime(CLOCK_MONOTONIC, &t1);",
-              "        if ((n & 7u) == 0) {\n            struct timespec t1;\n            clock_gettime(CLOCK_MONOTONIC, &t1);", 1)
+s = s.replace("        if (lane_over_budget(&t0)) { param_lane_budget_frames++; break; }\n    }",
+              "        if ((n & 7u) == 0 && lane_over_budget(&t0)) { param_lane_budget_frames++; break; }\n    }", 1)
 open(p, 'w').write(s)
 PY
 expect_fail "$C9" "control 9 (budget checked every 8th record)"
+
+echo "== control 10: a bulk's pairs run without the clock =="
+C10="$(make_copy c10)"
+python3 - "$C10/src/schwung_shim.c" <<'PY'
+import sys
+p = sys.argv[1]; s = open(p).read()
+s = s.replace("                if (lane_over_budget(&t0)) break;\n", "                ;\n", 1)
+open(p, 'w').write(s)
+PY
+expect_fail "$C10" "control 10 (a bulk holds the frame for all its pairs)"
 
 echo "PASS: the param lane is wired end to end, in the one order that works; controls fire"

@@ -11,6 +11,6 @@ grep -q 'strcmp(shadow_param->key, "chain:") == 0' src/host/shadow_chain_mgmt.c 
     || fail 'shadow_chain_mgmt.c must delegate the "chain:" marker to handle_param_special'
 grep -q 'req_type == 4 && strcmp(key, "chain:") == 0' src/schwung_shim.c \
     || fail 'schwung_shim.c must handle the "chain:" BULK_SET in shim_handle_param_special'
-grep -q 'shadow_direct_set_param(slot, keybuf, s_bulk_val)' src/schwung_shim.c \
+grep -q 'shadow_direct_set_param(c->slot, keybuf, s_bulk_val)' src/schwung_shim.c \
     || fail 'the chain bulk handler must land each pair through shadow_direct_set_param'
 echo "PASS: the chain: bulk SET is delegated to the shim and lands per pair"

@@ -2029,8 +2029,8 @@ export function restoreUiSidecar(applyDefaultsNow) {
          * the same mapping shape, each leg validated by the same `_leg` plus
          * its `track` — an integer 0..7, or -1 for a session bus, where only
          * a CHAIN leg on Master / Send FX (`master_fx`, `send_fx:a|b`, with
-         * an optional `:fxN`) is a target. No SnapMorph leg (a global morph
-         * is device snapshots, not built yet). A bad leg is DROPPED and its
+         * an optional `:fxN`) is a target. A SnapMorph
+         * leg is the device's (its snapshots are), so always at -1. A bad leg is DROPPED and its
          * siblings survive; a mapping with none left is null. Absent means
          * eight nulls — there is no chain store to migrate from. Reset FIRST,
          * as the track store is. */
@@ -2041,10 +2041,9 @@ export function restoreUiSidecar(applyDefaultsNow) {
                 if (!_e || typeof _e !== 'object') return null;
                 const _tr = _e.track;
                 if (typeof _tr !== 'number' || !isFinite(_tr) || (_tr | 0) !== _tr || _tr < -1 || _tr >= NUM_TRACKS) return null;
-                if (_e.kind === 'morph') return null;
                 const _l = _leg(_e);
-                if (!_l) return null;
-                if (_tr < 0 && !(_l.kind === 'chain' && /^(master_fx|send_fx:[ab])(:fx[1-4])?$/.test(_l.comp))) return null;
+                if (!_l || (_l.kind === 'morph' && _tr >= 0)) return null;
+                if (_tr < 0 && _l.kind !== 'morph' && !(_l.kind === 'chain' && /^(master_fx|send_fx:[ab])(:fx[1-4])?$/.test(_l.comp))) return null;
                 _l.track = _tr;
                 return _l;
             };
