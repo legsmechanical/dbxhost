@@ -182,7 +182,7 @@ live with a grid of effects.
    tap the step again to turn it off.
 
 Performance Mode is deep — capture lengths, latching, and 16 preset slots are all
-covered in [Performance Mode](MANUAL-SA.md#26-performance-mode).
+covered in [Performance Mode](MANUAL-SA.md#27-performance-mode).
 
 ---
 
@@ -223,11 +223,11 @@ You now know enough to make complete patterns. When you're ready for more:
 - **Automation** — record knob moves that play back with the clip:
   [Automation](MANUAL-SA.md#14-automation).
 - **The Conductor** — a track that transposes all the others in real time:
-  [The Conductor](MANUAL-SA.md#25-the-conductor).
+  [The Conductor](MANUAL-SA.md#26-the-conductor).
 - **Exporting to Ableton Live** — **Project Settings → Export to Ableton** renders
-  the whole project to an `.ablbundle`: [Export to Live](MANUAL-SA.md#271-export-to-ableton).
+  the whole project to an `.ablbundle`: [Export to Live](MANUAL-SA.md#281-export-to-ableton).
 
 And whenever you need a quick reminder of a control, the manual's
-[Quick Reference](MANUAL-SA.md#31-quick-reference) lists every gesture on one screen.
+[Quick Reference](MANUAL-SA.md#32-quick-reference) lists every gesture on one screen.
 
 Have fun.

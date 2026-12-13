@@ -759,7 +759,7 @@ screen('track-empty-clip', '7.3 Switching Clips', 'Track View — an empty clip'
 screen('track-drum', '9.1 The Drum Pads', 'Track View — drum track',
     'A drum track shows the lane bank and the selected lane\'s note.',
     () => { selectTrack(1); });
-screen('track-conductor', '25. The Conductor', 'Track View — the Conductor',
+screen('track-conductor', '26. The Conductor', 'Track View — the Conductor',
     'On the Conductor track (T8), the banks are headed C- and the header names it [CNDT].',
     () => { selectTrack(7); });
 
@@ -767,6 +767,35 @@ screen('track-conductor', '25. The Conductor', 'Track View — the Conductor',
 screen('session-overview', '22. Session View', 'Session View',
     'Session View shows the mixer page the jog is on and each track\'s playing clip.',
     () => { tap(MoveNoteSession); ticks(3); if (!S.sessionView) throw new Error('[Note/Session] did not switch view'); });
+
+/* 23 — Song Mode: a short song over the demo clips. Each region: id, start, length, unique, its
+ * tracks as a bit mask, and each track's Session row (-1: none, or a copy of its own). */
+const SONG_REGIONS = [
+    [1, 0, 64, 0, 0x05, [0, -1, 0, -1, -1, -1, -1, -1]],
+    [2, 64, 64, 0, 0xB5, [1, -1, 1, -1, 0, 0, -1, 0]],
+    [3, 128, 64, 1, 0x35, [-1, -1, -1, -1, -1, -1, -1, -1]],
+    [4, 192, 48, 0, 0x21, [2, -1, -1, -1, -1, 1, -1, -1]],
+];
+function openSong() {
+    stopTransport();
+    ENGINE.song_pos = '0 0 0';
+    ENGINE.song_digest = '1 240 1 1 64 192 0 0 1|';
+    ENGINE.song_sr = SONG_REGIONS.length + '|' + SONG_REGIONS.map((w) => w.slice(0, 5).join(':') + ':' + w[5].join('.') + ';').join('');
+    S.songEditMs = -1e9;
+    press(MoveShift); tap(MoveNoteSession); release(MoveShift); ticks(12);
+    if (!S.songView) throw new Error('[Shift] + [Note/Session] did not open the song');
+    /* each step half a bar: the whole song on the page */
+    for (let g = 0; g < 8 && S.song.sr.length !== SONG_REGIONS.length; g++) ticks(8);
+    if (S.song.sr.length !== SONG_REGIONS.length) throw new Error('the song mirror holds ' + S.song.sr.length + ' regions');
+}
+screen('song-screen', '23.2 The Song Screen', 'The song screen',
+    'Four regions: S1 is scene 1, MIX takes clips from two scenes, and U3 plays its own copies. The loop runs under MIX and U3.',
+    () => { openSong(); });
+screen('song-region-menu', '23.4.1 The Region Menu', 'A region\'s menu',
+    'The header gives the region\'s name, its bars, and whether it is linked or unique.',
+    () => { openSong(); noteOn(STEP(0)); ticks(HOLD_TICKS);
+            if (!S.songHeld || !S.songHeld.menu) throw new Error('holding a step did not open the region menu'); },
+    { align: false });
 
 /* 3.5 / 9 / 10 — the banks (melodic) */
 const MEL_BANKS = [
@@ -913,7 +942,7 @@ const COND_BANKS = [
     [C.BANK_WHEN, 'bank-cond-when', 'TIMING', 'For each track, choose Next to follow at its next note, or Now to retrigger at once.'],
 ];
 for (const [b, slug, title, caption] of COND_BANKS)
-    screen(slug, '25.3 The Conductor\'s Banks', title + ' bank', caption, () => {
+    screen(slug, '26.3 The Conductor\'s Banks', title + ' bank', caption, () => {
         selectTrack(7);
         if (b === C.BANK_OCTAVE) { S.condOct[0][0] = 1; S.condOct[0][3] = -1; S.condOct[0][5] = 2; }
         if (b === C.BANK_RESPONDER) { S.condResp[0][2] = 0; }
@@ -982,7 +1011,7 @@ screen('session-bank-map', '21.5 Master FX and the Sends', 'The Session map',
     () => { toSession(); press(3); ticks(2); if (!S.bankMapUp) throw new Error('holding the jog did not show the Session map'); });
 
 /* 12.3 — mute & solo, seen on the track row */
-screen('session-muted', '23.2 Muting in Session View', 'A muted track',
+screen('session-muted', '24.2 Muting in Session View', 'A muted track',
     'To mute track 3 in Session View, hold [Mute] and touch knob 3. Its number blinks in the track row, caught here on the off beat.',
     () => {
         toSession();
@@ -993,7 +1022,7 @@ screen('session-muted', '23.2 Muting in Session View', 'A muted track',
         /* the blink's OFF half, so the mute shows */
         for (let g = 0; g < 60 && Math.floor(S.clockMs / 220) % 2 === 0; g++) ticks(1);
     }, { align: false });
-screen('session-soloed', '23.2 Muting in Session View', 'A soloed track',
+screen('session-soloed', '24.2 Muting in Session View', 'A soloed track',
     'To solo track 5 in Session View, hold [Shift] and [Mute] and touch knob 5. Its number shows filled in.',
     () => {
         toSession();
@@ -1002,10 +1031,10 @@ screen('session-soloed', '23.2 Muting in Session View', 'A soloed track',
     });
 
 /* 13 — Performance Mode */
-screen('perf-mode', '26. Performance Mode', 'Performance Mode',
+screen('perf-mode', '27. Performance Mode', 'Performance Mode',
     'Press [Loop] in Session View to enter Performance Mode. Nothing is engaged yet, and the footer shows the Hold, Sync and Latch states.',
     () => { toSession(); tap(MoveLoop); ticks(2); if (!S.perfViewLocked) throw new Error('[Loop] tap did not lock Performance Mode'); });
-screen('perf-mode-mods', '26.2.2 The Mods', 'Performance Mode — mods engaged',
+screen('perf-mode-mods', '27.2.2 The Mods', 'Performance Mode — mods engaged',
     'The screen shows the engaged mods and the loop length.',
     () => {
         toSession(); tap(MoveLoop); ticks(2);
@@ -1014,7 +1043,7 @@ screen('perf-mode-mods', '26.2.2 The Mods', 'Performance Mode — mods engaged',
         ticks(120);                                   /* past the engage flash */
         if (!(S.perfModsToggled | S.perfModsHeld)) throw new Error('no mods engaged');
     });
-screen('perf-mode-preset', '26.4 Presets', 'Performance Mode — a preset recalled',
+screen('perf-mode-preset', '27.4 Presets', 'Performance Mode — a preset recalled',
     'Pressing [Step 1] in Performance Mode recalls the Float preset, and the title names it.',
     () => { toSession(); tap(MoveLoop); ticks(2); noteOn(STEP(0), 127); noteOff(STEP(0)); ticks(120);
             if (S.perfRecalledSlot !== 0) throw new Error('step 1 did not recall preset 1'); });
@@ -1151,7 +1180,7 @@ function menuTo(label) {
 screen('menu-project-settings', '3.6 Menus, Lists and Typing', 'Project Settings',
     'Hold [Shift] and press [Step 2] to open Project Settings. Every list in dAVEBOx looks like this.',
     () => { openSettings(); });
-screen('menu-clock', '28.2 Clock Follow', 'Project Settings — Clock Follow and Clock Out',
+screen('menu-clock', '29.2 Clock Follow', 'Project Settings — Clock Follow and Clock Out',
     'Scroll down to the clock rows: Clock Follow (Off or Move) and Clock Out.',
     () => { openSettings(); menuTo('Clock Follow'); });
 screen('menu-key-scale', '6.2 Key and Scale', 'Project Settings — Key and Scale',
@@ -1165,10 +1194,10 @@ screen('xpose-confirm', '6.2 Key and Scale', 'Transpose clips?',
     'If the melodic clips hold notes, committing a new key asks whether to move the notes with it.',
     () => { openSettings(); menuTo('Key'); click(); ticks(2); jog(3); ticks(2); click(); ticks(2);
             if (!S.confirmXpose) throw new Error('no transpose confirm'); });
-screen('menu-foot', '30.1 Project Settings', 'Project Settings — the foot of the list',
+screen('menu-foot', '31.1 Project Settings', 'Project Settings — the foot of the list',
     'Near the foot of the list are Suspend session, Quit and Host Settings. Projects, Save and Load state, Clear Sess and Export sit just above them.',
     () => { openSettings(); menuTo('Quit...'); });
-screen('tap-tempo', '30.1 Project Settings', 'Tap Tempo',
+screen('tap-tempo', '31.1 Project Settings', 'Tap Tempo',
     'Hold [Shift] and press [Step 5], then tap any pad in time and the tempo follows. Turn the jog to fine-tune it.',
     () => { press(MoveShift); noteOn(STEP(4), 127); noteOff(STEP(4)); release(MoveShift); ticks(2);
             if (!S.tapTempoOpen) throw new Error('[Shift] + [Step 5] did not open tap tempo');
@@ -1188,14 +1217,14 @@ screen('snapshot-picker', '5.3 Save States', 'Load state',
         openSettings(); menuTo('Load state'); click(); ticks(2);
         if (!S.snapshotPicker) throw new Error('no snapshot picker');
     });
-screen('clear-session-confirm', '30.1 Project Settings', 'Clear Session',
+screen('clear-session-confirm', '31.1 Project Settings', 'Clear Session',
     'Clear Session asks you to confirm first, because it cannot be undone.',
     () => { openSettings(); menuTo('Clear Sess...'); click(); ticks(2); if (!S.confirmClearSession) throw new Error('no confirm'); });
-screen('export-confirm', '27.1 Export to Ableton', 'Export to Ableton',
+screen('export-confirm', '28.1 Export to Ableton', 'Export to Ableton',
     'With the transport stopped, Export to Ableton in Project Settings asks you to confirm before it writes the bundle.',
     () => { stopTransport(); openSettings(); menuTo('Export to Ableton...'); click(); ticks(4);
             if (!S.confirmExport) throw new Error('no export confirm'); });
-screen('export-conductor', '27.1 Export to Ableton', 'Export — Apply Conductor?',
+screen('export-conductor', '28.1 Export to Ableton', 'Export — Apply Conductor?',
     'With a Conductor in the set, the export asks whether to fold its transposition into the responding clips.',
     () => { stopTransport(); openSettings(); menuTo('Export to Ableton...'); click(); ticks(4);
             jog(-1); ticks(1); click(); ticks(2);
@@ -1354,10 +1383,10 @@ screen('mix-strip-eq-curve', '21.2 The Channel Strip', 'The EQ curve',
     () => { stripOn(4, '3.00 -4.50 0.6200 2.00 0.5500', '-4.20');
             selectTrack(4); toBank(C.BANK_SOUND, false); jog(1); ticks(2); knobTouch(1); ticks(4); },
     { after: () => { knobRelease(1); jog(-1); ticks(2); stripsOff(); if (SND.soundMixPageForTest() !== 0) throw new Error('MIX stayed on page 2'); } });
-screen('macros-card', '24.1 The MACROS Bank', 'The MACROS bank',
+screen('macros-card', '25.1 The MACROS Bank', 'The MACROS bank',
     'Each knob shows its target. A knob that drives several (MAC1) shows its own position.',
     () => { selectTrack(4); toBank(C.BANK_MACROS); ticks(8); });
-screen('macros-unassigned-touched', '24.1 The MACROS Bank', 'Touching an unassigned macro',
+screen('macros-unassigned-touched', '25.1 The MACROS Bank', 'Touching an unassigned macro',
     'When you touch knob 7, which drives nothing yet, the footer says that clicking the jog assigns it.',
     () => { selectTrack(4); toBank(C.BANK_MACROS); ticks(8); knobTouch(6); ticks(2); });
 /* A macro's editor: touch its knob on the MACROS card and click the jog. */
@@ -1365,10 +1394,25 @@ const openMacro = (k) => {
     selectTrack(4); toBank(C.BANK_MACROS); ticks(8);
     knobTouch(k); click(); knobRelease(k); ticks(4);
 };
-screen('macros-multi', '24.1.1 One Knob, Several Parameters', 'One knob, several targets',
+screen('macros-multi', '25.1.1 One Knob, Several Parameters', 'One knob, several targets',
     'Touch a macro and click the jog to see everything that knob drives, each with its own range.',
     () => { openMacro(5); });
-screen('macros-targets', '24.1 The MACROS Bank', 'MACROS — choosing a target',
+screen('macros-global', '25.1.4 Global Macros', 'The global MACROS page',
+    'Touch a knob to see what it drives. Here knob 1 plays track 5\'s cutoff.',
+    () => {
+        S.globalMacros = [
+            { v: 0.62, legs: [{ kind: 'chain', comp: 'synth', key: 'cutoff', lo: 0, hi: 1, track: 4 }] },
+            { v: 0.3, legs: [{ kind: 'chain', comp: 'fx1', key: 'mix', lo: 0, hi: 1, track: 4 }] },
+            { v: 0.9, legs: [{ kind: 'level', key: 'volume', lo: 0, hi: 1, track: 0 }] },
+            { v: 0.5, legs: [{ kind: 'chain', comp: 'synth', key: 'cutoff', lo: 0.2, hi: 0.9, track: 4 },
+                             { kind: 'level', key: 'send_a', lo: 0, hi: 1, track: 2 }] },
+            null, null, null, null,
+        ];
+        toSession(); mapTap(PURE.bankMapPadForCell(PURE.SESS_PAD_MAP.ctrl.col, 0)); ticks(8);
+        if (!SND.soundGlobalMacros()) throw new Error('the MACROS pad did not open the global page');
+        knobTouch(0); ticks(4);
+    });
+screen('macros-targets', '25.1 The MACROS Bank', 'MACROS — choosing a target',
     'Touch an unassigned macro and click the jog to go straight to choosing a block, a bank, Levels, MIDI or, last, SnapMorph.',
     () => { openMacro(6); for (let g = 0; g < 20; g++) { jog(1); ticks(1); } });
 
@@ -1416,7 +1460,7 @@ screen('import-options-cut', '11.2 The Card', 'Import MIDI — notes that will b
     () => { stopTransport(); importPage(3);
             knobTouch(0); knobTurn(0, 12); knobRelease(0); knobTouch(1); knobTurn(1, -24); knobRelease(1); ticks(2); });
 
-screen('snapmorph-slots', '24.3 SnapMorph', 'SnapMorph — choosing snapshots',
+screen('snapmorph-slots', '25.3 SnapMorph', 'SnapMorph — choosing snapshots',
     'Click the jog on snapshots in the order the knob travels. [1] is the bottom of the turn.',
     () => { openMacro(6);
             for (let g = 0; g < 20; g++) { jog(1); ticks(1); } click(); ticks(4);
@@ -1485,10 +1529,10 @@ screen('block-editor-automated', '14.3 Editing a Lane on the Steps', 'An automat
             ticks(8); openTrackConfig(); soundRowToLabel('Instmt/Dest'); click(); ticks(8); });
 
 /* 16.3 / SnapMorph — the snapshot layer (hold Capture) */
-screen('snapshot-layer-track', '24.2 Sound Snapshots', 'The track snapshot layer',
+screen('snapshot-layer-track', '25.2 Sound Snapshots', 'The track snapshot layer',
     'Holding [Capture] in Track View opens the track\'s snapshot layer. The band names it, and the step buttons are its slots.',
     () => { press(MoveCapture); ticks(90); if (!S.devSnap || !S.devSnap.open) throw new Error('no snapshot layer'); });
-screen('snapshot-layer-session', '24.2 Sound Snapshots', 'The device snapshot layer',
+screen('snapshot-layer-session', '25.2 Sound Snapshots', 'The device snapshot layer',
     'Holding [Capture] in Session View opens the snapshot layer for the whole device.',
     () => { toSession(); press(MoveCapture); ticks(90); if (!S.devSnap || !S.devSnap.open) throw new Error('no snapshot layer'); });
 
@@ -1513,7 +1557,7 @@ screen('drum-lane-muted', '9.5 Copying, Clearing and Muting Lanes', 'A muted dru
             if (!(S.drumLaneMute[1] & 1)) throw new Error('lane 1 not muted'); });
 
 /* 4.1 / 8.1 — type changes */
-screen('conductor-exists', '25.1 Creating a Conductor', 'Only one Conductor',
+screen('conductor-exists', '26.1 Creating a Conductor', 'Only one Conductor',
     'If you choose Conductor for a second track, the info dialog says the set already has one.',
     () => { stopTransport(); selectTrack(3); openTrackConfig(); press(MoveShift); click(); release(MoveShift); ticks(4);
             const p = SND.soundEnumPickForTest(); const want = p.options.indexOf('Conductor');
@@ -1529,12 +1573,12 @@ screen('convert-drums', '7.2 Changing Type', 'Changing Keys to Drums',
             if (!S.confirmConvertToDrum) throw new Error('no convert confirm'); });
 
 /* 12.4 — mute snapshots */
-screen('mute-snapshot-saved', '23.3 Mute Snapshots', 'Saving a mute snapshot',
+screen('mute-snapshot-saved', '24.3 Mute Snapshots', 'Saving a mute snapshot',
     'In Session View, hold [Mute] and [Shift] and press a step button. The current mute and solo state is saved to that slot.',
     () => { toSession(); press(MoveMute); press(MoveShift); noteOn(STEP(2), 127); noteOff(STEP(2)); ticks(2); }, { align: false });
 
 /* 9 — Delete + jog click on MACROS asks first */
-screen('macros-clear-confirm', '24.1 The MACROS Bank', 'Clearing all macros',
+screen('macros-clear-confirm', '25.1 The MACROS Bank', 'Clearing all macros',
     'On MACROS, hold [Delete] and click the jog to unassign all eight knobs. It asks first.',
     () => { selectTrack(4); toBank(C.BANK_MACROS); ticks(8); press(MoveDelete); click(); ticks(2);
             if (!S.confirmMacroClear) throw new Error('no macro clear confirm'); });
@@ -1618,11 +1662,11 @@ const PERF_LABELS = [
     'Decresc-\nendo', 'Swell', 'Cresc-\nendo', 'Pulse', 'Side-\nchain', 'Staccato', 'Legato', 'Ramp\nGate',
     'Half\nTime', '3 Skip', 'Phantom', 'Sparse', 'Glitch', 'Stagger', 'Shuffle', 'Back-\nwards',
 ];
-screen('pads-perf', '26.2 The Grid', 'The Performance Mode grid',
+screen('pads-perf', '27.2 The Grid', 'The Performance Mode grid',
     'From the bottom: capture length and mode, then the pitch mods, the velocity and gate mods, and the wild mods. A mod turns white while it is on.',
     () => { toSession(); tap(MoveLoop); ticks(4); if (!(S.loopHeld || S.perfViewLocked)) throw new Error('Performance Mode is not up'); },
     { pads: { labels: PERF_LABELS, steps: false } });
-screen('steps-shift', '31.8 Shift and Step Shortcuts', 'The step buttons while [Shift] is held',
+screen('steps-shift', '32.8 Shift and Step Shortcuts', 'The step buttons while [Shift] is held',
     'The steps that have a [Shift] shortcut are lit.',
     () => { press(MoveShift); ticks(4); },
     { pads: { noPads: true, stepLabels: ['Projects', 'Settings', '', '', 'Tap', 'Metro', 'Groove', 'Layout', 'Scale', 'VelIn', 'LIVE\nARP', '', 'Resume', '', 'Double', 'Quant'] } });

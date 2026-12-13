@@ -37,9 +37,9 @@ const PARTS = [
     { title: 'Sequencing', chapters: [7, 8, 9, 10, 11, 12, 13, 14, 15] },
     { title: 'Recording and Playing Audio', chapters: [16, 17, 18, 19] },
     { title: 'Sound and Mix', chapters: [20, 21] },
-    { title: 'Arranging and Performing', chapters: [22, 23, 24, 25, 26] },
-    { title: 'Connections and Files', chapters: [27, 28, 29] },
-    { title: 'Reference', chapters: [30, 31] },
+    { title: 'Arranging and Performing', chapters: [22, 23, 24, 25, 26, 27] },
+    { title: 'Connections and Files', chapters: [28, 29, 30] },
+    { title: 'Reference', chapters: [31, 32] },
 ];
 
 /* Hardware BUTTONS are drawn as keycaps — the labelled ones on the panel, plus the step buttons,
@@ -265,6 +265,8 @@ const MANUAL_SCREENS = new Set([
     'remix-popup',             // the bar a REMIX setting makes
     'bank-automation',         // the list of what's automated
     'session-overview',        // Session View
+    'song-screen',             // Song Mode: the timeline, linked and unique regions
+    'song-region-menu',        // a region's menu
     'perf-mode-mods',          // Performance Mode with mods engaged
     'config-card',             // the CONFIG bank
     'sound-card',              // the MIX card
@@ -273,6 +275,7 @@ const MANUAL_SCREENS = new Set([
     'block-editor',            // a module's own editor
     'macros-card',             // the MACROS bank
     'macros-multi',            // one knob, several targets
+    'macros-global',           // the global MACROS page: the header names the track
     'snapmorph-slots',         // the order snapshots are picked in
     'import-options',          // the import knobs and the part's picture
     'loop-view',               // a clip's pages on the step buttons
