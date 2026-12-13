@@ -62,6 +62,15 @@ int main(void) {
     printf("  live: "); for (int i = 0; i < na; i++) printf(" %u@%u+%u", a[i].p, a[i].t, a[i].g); printf("\n");
     printf("  baked:"); for (int i = 0; i < nb; i++) printf(" %u@%u+%u", b[i].p, b[i].t, b[i].g); printf("\n");
     HX_ASSERT(same, "a harmony copy on a sounding pitch bakes as one held note, as live");
+    /* the stage alone: notes come out as they are struck, whatever order they
+     * end in, and one that never sounds (no length) is not written */
+    {
+        bake_note_t o[4] = { { 10, 30, 67, 100, 67 }, { 10, 5, 60, 100, 60 }, { 12, 0, 62, 100, 62 }, { 20, 5, 64, 100, 64 } };
+        const uint8_t paired[4] = { 0 };
+        const int n = bake_same_pitch(o, 4, 4, 0, paired, 0, 0);
+        HX_ASSERT(n == 3, "a note with no length is not written");
+        HX_ASSERT(o[0].pitch == 67 && o[0].gate == 30 && o[1].pitch == 60 && o[1].gate == 5 && o[2].pitch == 64, "as they are struck");
+    }
     printf("PASS: bake harmony overlap\n");
     return 0;
 }
