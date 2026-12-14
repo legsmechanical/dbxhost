@@ -43,7 +43,7 @@ static inline au_clip_t *au_slot(seq8_instance_t *inst, int t, int c) {
 }
 /* An Audio clip set to Shot (one-shot): it plays its length once per launch,
  * from its top, then stops (Josh, 2026-11-10). Never a Slicer's. */
-static inline int au_shot(seq8_instance_t *inst, int t, int c) {
+static inline int au_shot(const seq8_instance_t *inst, int t, int c) {
     return inst->tracks[t].pad_mode == PAD_MODE_AUDIO && clip_idx_ok(c) && inst->au_store[t][c].shot;
 }
 static inline au_clip_t *au_cl(seq8_instance_t *inst, int t, int c) {
@@ -302,6 +302,32 @@ static inline int au_seg_of(const au_clip_t *cl, uint32_t w) {
 static inline uint32_t au_org_map(const au_clip_t *cl, int64_t u, uint32_t Lraw) {
     const int64_t w = Lraw ? ((u % (int64_t)Lraw) + Lraw) % Lraw : (u < 0 ? 0 : u);
     return au_org_cycof(cl, au_seg_at(cl, (uint32_t)w, NULL));
+}
+/* Is track t's Shot clip c over `el` ticks into it (counted from its top, its
+ * own loop not taken off)? It plays its length once. A song copy's is its
+ * source's: over where that was (its length is its region's, not the
+ * Shot's), and once its own loop has come round, or a run after the first
+ * has begun (what its source held by coming round). A Free one plays Start..
+ * End on its own clock: only those last two here, the rest au_render's
+ * (au_track_t.free_left). */
+static int au_shot_over(const seq8_instance_t *inst, int t, int c, uint32_t el) {
+    if (!au_shot(inst, t, c)) return 0;
+    const au_clip_t *cl = &inst->au_store[t][c];
+    const clip_t *lc = &inst->tracks[t].clips[c];
+    const uint32_t L = (uint32_t)lc->length * (lc->ticks_per_step ? lc->ticks_per_step : TICKS_PER_STEP);
+    if (!L) return 0;
+    if (!au_org_on(cl)) return !cl->freerun && el >= L;
+    if (el >= L || au_seg_of(cl, el)) return 1;
+    return !cl->freerun && au_seg_at(cl, el, NULL) >= cl->olen;
+}
+/* Shot clip c of track t comes round: is it cut there by its region's end
+ * (a song copy, its source not over yet)? Then it plays to that very tick,
+ * as a linked one does — the next region may carry it on. */
+static int au_shot_is_cut(const seq8_instance_t *inst, int t, int c) {
+    const au_clip_t *cl = &inst->au_store[t][c];
+    const clip_t *lc = &inst->tracks[t].clips[c];
+    const uint32_t L = (uint32_t)lc->length * (lc->ticks_per_step ? lc->ticks_per_step : TICKS_PER_STEP);
+    return L && au_org_on(cl) && !au_shot_over(inst, t, c, L - 1u) && (cl->freerun || au_seg_at(cl, L - 1u, NULL) + 1u < cl->olen);
 }
 
 /* Chop k's sound as it plays: its own, with ALL SLICES' lanes over it (ovs). */
@@ -3093,15 +3119,16 @@ static double au_free_ph0(const au_clip_t *cl, const au_sample_t *s, uint32_t rs
     return au_wrap(off / R, 1.0);
 }
 
-/* A Free song copy: where its source's Free would be `T` ticks of its own
- * time on (au_clip_t: from where its region was entered), at `rate` sample
- * frames a tick now — 0..1 of Start..End into pass *pass (a ping-pong's
+/* Free in the song: where a clip L ticks long is `T` ticks after its launch
+ * — a copy's source by its own time (au_clip_t: from where its region was
+ * entered), a linked clip started inside its region (au_track_t.ent_t) — at
+ * `rate` sample frames a tick now — 0..1 of Start..End into pass *pass (a ping-pong's
  * passes alternate) — so it plays what its linked region would play there,
  * at this tempo and Speed */
 static double au_free_copy_ph(const au_clip_t *cl, const au_sample_t *s, uint32_t rs, uint32_t re,
-                              double T, double rate, double fps, int *pass) {
+                              uint32_t L, double T, double rate, double fps, int *pass) {
     const double R = (double)re - (double)rs;
-    double p = au_free_ph0(cl, s, rs, re, cl->olen, fps) + (R > 0 ? T * rate / R : 0);
+    double p = au_free_ph0(cl, s, rs, re, L, fps) + (R > 0 ? T * rate / R : 0);
     const double n = (double)(long long)p - (p < 0 && (double)(long long)p != p ? 1.0 : 0.0);
     if (pass) *pass = (int)n;
     return p - n;

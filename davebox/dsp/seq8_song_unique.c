@@ -662,7 +662,9 @@ static int song_uq_make(seq8_instance_t *inst, uint32_t pos) {
         int c = i;
         while (song_link_cont(inst, t, c)) c--;
         p[n].lch = (uint8_t)(c == i && !song_edge_cont(inst, t, i, NULL, NULL));
-        p[n++].foff = s->rg[t][c].off;
+        if (inst->tracks[t].pad_mode == PAD_MODE_AUDIO) song_au_entry(inst, t, i, &p[n].off, &p[n].foff);
+        else p[n].foff = s->rg[t][c].off;
+        n++;
     }
     {
         const int e = song_uq_room(inst, p, n);
@@ -773,7 +775,12 @@ static int song_uq_split(seq8_instance_t *inst, uint32_t pos) {
             } else                               /* (Audio, or an empty clip: copied, its phase carried on) */
             {
                 p[n] = song_uq_p(t, SONG_RG_SLOT(r), cut, end - cut, r->off + d, h2, 1, SONG_UQR_MAIN);
-                p[n++].foff = r->off;
+                p[n].foff = r->off;
+                if (inst->tracks[t].pad_mode == PAD_MODE_AUDIO) {
+                    song_au_entry(inst, t, song_rg_of(s, t, w.id), &p[n].off, &p[n].foff);
+                    p[n].off += d;
+                }
+                n++;
             }
         } else if ((m1 >> t) & 1u) {
             const int md = song_comp(inst, t, r) ? 1 : 2;   /* (a composite: copied, its window) */

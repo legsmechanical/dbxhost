@@ -90,6 +90,14 @@ static int song_same_place(const seq8_track_t *tr, int c, uint32_t x, uint32_t y
     return s1 == s2 && p1 == p2 && t1 == t2;
 }
 
+/* ...and does track t's clip c, left at tick x of its time, carry straight
+ * on at tick y? At the same place — and a Shot, heard once, only at that very
+ * time: a split's second half does; the same region placed again is a launch
+ * of its own, and plays it again. */
+static int song_goes_on(const seq8_instance_t *inst, int t, int c, uint32_t x, uint32_t y) {
+    return (x == y || !au_shot(inst, t, c)) && song_same_place(&inst->tracks[t], c, x, y);
+}
+
 /* Does region i of track t carry straight on from the one playing? Two
  * adjacent links to the SAME Session slot, the second starting exactly where
  * the first ends, and the second's phase (its offset) landing where the clip
@@ -109,8 +117,8 @@ static int song_continues(const seq8_instance_t *inst, int t, int i) {
     const song_span_t ap = song_sp(s, t, c);
     if (!(SONG_RG_LINKED(a) && SONG_RG_LINKED(b) && a->lnk == b->lnk && s->cur_lnk[t] == a->lnk
           && s->cur_start[t] == ap.start && ap.start + ap.len == song_st(s, t, i))) return 0;
-    return song_same_place(&inst->tracks[t], SONG_RG_SLOT(b), (a->off + ap.len) * (uint32_t)TICKS_PER_STEP,
-                           b->off * (uint32_t)TICKS_PER_STEP);
+    return song_goes_on(inst, t, SONG_RG_SLOT(b), (a->off + ap.len) * (uint32_t)TICKS_PER_STEP,
+                        b->off * (uint32_t)TICKS_PER_STEP);
 }
 
 /* ...or a composite's part carrying straight on into the next piece of the
@@ -128,8 +136,8 @@ static int song_continues_part(const seq8_instance_t *inst, int t, int i) {
     if (song_cur(s, t) >= s->rg_n[t] || song_rg_end(s, t, song_cur(s, t)) != pos) return 0;
     song_pl_t a;
     if (!song_view(inst, t, song_cur(s, t), pos - 1, &a) || a.r.row != b.r.row || a.start != s->cur_start[t]) return 0;
-    return song_same_place(&inst->tracks[t], CLIP_HID0 + b.r.row, (a.r.off + (pos - a.start)) * (uint32_t)TICKS_PER_STEP,
-                           b.r.off * (uint32_t)TICKS_PER_STEP);
+    return song_goes_on(inst, t, CLIP_HID0 + b.r.row, (a.r.off + (pos - a.start)) * (uint32_t)TICKS_PER_STEP,
+                        b.r.off * (uint32_t)TICKS_PER_STEP);
 }
 
 /* Does linked region k of track t carry its clip straight on from region
@@ -143,13 +151,15 @@ static int song_link_cont(const seq8_instance_t *inst, int t, int k) {
     if (!(SONG_RG_LINKED(a) && SONG_RG_LINKED(b) && a->lnk == b->lnk)) return 0;
     const song_span_t ap = song_sp(s, t, k - 1);
     return ap.start + ap.len == song_st(s, t, k)
-        && song_same_place(&inst->tracks[t], SONG_RG_SLOT(b), (a->off + ap.len) * (uint32_t)TICKS_PER_STEP,
-                           b->off * (uint32_t)TICKS_PER_STEP);
+        && song_goes_on(inst, t, SONG_RG_SLOT(b), (a->off + ap.len) * (uint32_t)TICKS_PER_STEP,
+                        b->off * (uint32_t)TICKS_PER_STEP);
 }
 
 /* (a combined copy's edges: their own section, below) */
 static int song_edge_cont(const seq8_instance_t *inst, int t, int i, uint32_t *el, uint32_t *e0);
 static void song_chain_pos(const seq8_instance_t *inst, int t, int k, uint32_t *el, uint32_t *e0);
+static int song_au_goes_on(const seq8_instance_t *inst, int t, int k, uint32_t *el, uint32_t *e0);
+static void song_au_entry(const seq8_instance_t *inst, int t, int i, uint32_t *off, uint32_t *foff);
 static int song_edge_cont_now(const seq8_instance_t *inst, int t, int i);
 static void song_edge_go_on(seq8_instance_t *inst, int t, int i);
 static void song_at_hold(seq8_instance_t *inst, int t, int c);
@@ -158,6 +168,8 @@ static void song_at_hold(seq8_instance_t *inst, int t, int c);
  * marked the clip as just started (its voice would start again), so what the
  * engine knew is put back and every place it keys on the clip names the new
  * one. Only for a clip that holds the same audio, at the same place. */
+/* A Shot's time once it is over for good (song_au_origin): */
+#define SONG_AU_OVER (1u << 28)              /* ticks: weeks, and within what the state file holds */
 /* An Audio track's unique copy, row c just copied from slot src for the
  * span `len` steps long that starts `off` steps into it, made that span: its
  * clip as long (at the coarsest resolution that holds it — grown when none
@@ -228,6 +240,13 @@ static int song_au_origin(seq8_instance_t *inst, int t, int src, int c, uint32_t
                 x += part;
                 if (x >= Ls) x = 0;
             }
+            /* a Shot's span that starts where it was over for good — its
+             * source's loop come round, or a run after its first — says so:
+             * far past its one pass, a Free one's too, whose sample may be
+             * many times its clip's length (the same place in it, an even
+             * number of passes on) */
+            if (sa->shot && (off * (uint32_t)TICKS_PER_STEP >= Ls || au_seg_of(sa, off * (uint32_t)TICKS_PER_STEP)))
+                if (sat[0] < SONG_AU_OVER) sat[0] += SONG_AU_OVER / (2u * sa->olen) * (2u * sa->olen) + 2u * sa->olen;
             da->olen = sa->olen; da->ols = sa->ols; da->fbase = sa->fbase;
         }
         da->nseg = (uint8_t)n;
@@ -329,8 +348,8 @@ static void song_au_carry(seq8_instance_t *inst, int t, int oldc, int c, int32_t
  * caller's (song_au_at). Gain is not asked: it moves no audio, and a voice
  * follows its clip's (a Gain lane on a copy — written into its own clip —
  * is not a different sound to carry over from). */
-static int song_au_same(seq8_instance_t *inst, int t, int a, int b) {
-    const au_clip_t *x = au_slot(inst, t, a), *y = au_slot(inst, t, b);
+static int song_au_same(const seq8_instance_t *inst, int t, int a, int b) {
+    const au_clip_t *x = &inst->au_store[t][a], *y = &inst->au_store[t][b];
     return x->name[0] && !strcmp(x->name, y->name) && x->mode == y->mode && x->sync == y->sync
         && x->rstart == y->rstart && x->rend == y->rend && x->rspan == y->rspan && x->pitch == y->pitch
         && x->detune == y->detune && x->dir == y->dir && x->shot == y->shot
@@ -338,18 +357,63 @@ static int song_au_same(seq8_instance_t *inst, int t, int a, int b) {
         && x->rot == y->rot && x->bpm10 == y->bpm10;
 }
 /* ...and does clip c at counter new_now carry straight on from clip oldc,
- * whose counter is old_now (one past the tick it just played)? */
-static int song_au_continues(seq8_instance_t *inst, int t, int oldc, int c, int32_t old_now, int32_t new_now) {
+ * whose counter is old_now (one past the tick it just played; old_lt what
+ * the engine last saw of it: 0 there, its coming round is counted already)? */
+static int song_au_continues(seq8_instance_t *inst, int t, int oldc, int c, int32_t old_now, int32_t old_lt, int32_t new_now) {
     uint32_t lo, so, ln, sn;
     const au_track_t *at = &inst->au_trk[t];
     if (!song_au_same(inst, t, oldc, c)) return 0;
-    const uint32_t pass = at->pass_clip == (uint8_t)oldc ? at->pass : 0;
+    uint32_t pass = at->pass_clip == (uint8_t)oldc ? at->pass : 0;
+    if (pass && old_now == 0 && old_lt == 0) pass--;
     const uint32_t a = song_au_at(inst, t, oldc, (int64_t)old_now - 1, pass, &lo, &so);
     const uint32_t b = song_au_at(inst, t, c, new_now, 0, &ln, &sn);
     /* (Free too: a copy's Free time runs from its linked region's entry, so
      * carrying on there its voice is what the linked region plays on with —
      * through a tempo change as well, which a fresh start would not be) */
     return lo && lo == ln && so == sn && (a + 1) % lo == b;
+}
+/* A Shot is heard once and a Free clip runs on a clock of its own: where one
+ * is in its audio is not told from its place in its clip, only from its time
+ * — a Shot's from its top, a Free Loop's from its launch. One of them? */
+static int song_au_timed(const seq8_instance_t *inst, int t, int c) {
+    return au_shot(inst, t, c) || (c < CLIP_SLOTS && inst->au_store[t][c].freerun);
+}
+/* ...the loop its audio is laid out on (start and length, ticks): a copy's
+ * its source's. */
+static uint64_t song_au_loop(const seq8_instance_t *inst, int t, int c) {
+    const au_clip_t *cl = &inst->au_store[t][c];
+    const clip_t *lc = &inst->tracks[t].clips[c];
+    if (au_org_on(cl)) return (uint64_t)cl->ols << 32 | cl->olen;
+    return (uint64_t)((uint32_t)lc->loop_start * (lc->ticks_per_step ? lc->ticks_per_step : TICKS_PER_STEP)) << 32
+         | song_au_len(&inst->tracks[t], c);
+}
+/* ...a copy's, at tick el of it: its source's, through its runs. */
+static int64_t song_au_time(const seq8_instance_t *inst, int t, int c, uint32_t el) {
+    const au_clip_t *cl = &inst->au_store[t][c];
+    return au_org_on(cl) ? (int64_t)au_seg_at(cl, el, NULL) - (cl->shot ? 0 : (int64_t)cl->fbase) : (int64_t)el;
+}
+/* ...and where the region track t plays ends, at step pos: what a copy must
+ * start at to play on from it (from any other, it is launched). -1: on none. */
+static int64_t song_au_time_end(const seq8_instance_t *inst, int t, uint32_t pos) {
+    const song_t *s = &inst->song;
+    const int i = song_cur(s, t);
+    song_pl_t v;
+    if (i == SONG_RG_NONE || i >= s->rg_n[t] || !pos || !song_view(inst, t, i, pos - 1, &v) || pos <= v.start) return -1;
+    const uint32_t in = (pos - v.start) * (uint32_t)TICKS_PER_STEP;
+    if (SONG_RG_LINKED(&v.r)) {
+        uint32_t el, e0;
+        song_chain_pos(inst, t, i, &el, &e0);
+        return (int64_t)el + in - (au_shot(inst, t, SONG_RG_SLOT(&v.r)) ? 0 : (int64_t)e0);
+    }
+    return song_au_time(inst, t, CLIP_HID0 + v.r.row, v.r.off * (uint32_t)TICKS_PER_STEP + in - 1u) + 1;
+}
+/* Does copy a, its time now `end` (song_au_time_end), play straight on into
+ * linked region i of track t, whose clip starts at el? */
+static int song_au_into(const seq8_instance_t *inst, int t, int i, int a, int64_t end, uint32_t el) {
+    const int c = SONG_RG_SLOT(&inst->song.rg[t][i]);
+    uint32_t x, e0;
+    if (au_shot(inst, t, c)) return end == (int64_t)el && song_au_same(inst, t, a, c);
+    return song_au_goes_on(inst, t, i, &x, &e0);
 }
 /* Where track t is in its clip, in ticks from the loop's start (the Audio engine's tick). */
 static int32_t song_clip_tick(const seq8_track_t *tr) {
@@ -359,8 +423,15 @@ static int32_t song_clip_tick(const seq8_track_t *tr) {
 }
 
 /* Clip c of track t launched at el, its passes (Iter) counted from e0, where
- * what plays it launched: each lane's own on a drum track. */
-static void song_set_passes(seq8_track_t *tr, int c, uint32_t el, uint32_t e0) {
+ * what plays it launched: each lane's own on a drum track, its engine's too
+ * on an Audio track (Dir turns round on them; Free runs from the launch). */
+static void song_set_passes(seq8_instance_t *inst, int t, int c, uint32_t el, uint32_t e0) {
+    seq8_track_t *tr = &inst->tracks[t];
+    if (tr->pad_mode == PAD_MODE_AUDIO) {
+        const uint32_t L = song_au_len(tr, c);
+        if (L) inst->au_trk[t].ent_pass = el / L - e0 / L;
+        if (!au_shot(inst, t, c)) inst->au_trk[t].ent_t = el - e0;   /* (a Shot's: from its top, set by the launch) */
+    }
     if (tr->pad_mode == PAD_MODE_DRUM && tr->drum_clips[c]) {
         drum_clip_t *dc = tr->drum_clips[c];
         for (int l = 0; l < DRUM_LANES; l++) {
@@ -491,8 +562,10 @@ static void song_place_track(seq8_instance_t *inst, int t, uint32_t pos, int rin
      * halves): its sample plays on (song_au_carry) */
     const int au_oldc = tr->active_clip, au_on = ring_over && tr->pad_mode == PAD_MODE_AUDIO && tr->clip_playing;
     const int32_t au_tick = au_on ? song_clip_tick(tr) : 0;
+    const int64_t au_end = au_on && song_au_timed(inst, t, au_oldc) ? song_au_time_end(inst, t, pos) : -1;
     const int32_t au_lt = inst->au_trk[t].last_tick;
     const uint8_t au_fo = inst->au_trk[t].free_on;
+    const int au_was = song_cur(s, t);
     song_cur_to(s, t, i);
     s->replace &= (uint8_t)~(1u << t);
     if (i < 0) {
@@ -521,12 +594,22 @@ static void song_place_track(seq8_instance_t *inst, int t, uint32_t pos, int rin
         uint32_t el = (r->off + (pos - S)) * (uint32_t)TICKS_PER_STEP, e0 = r->off * (uint32_t)TICKS_PER_STEP;
         /* (got to inside it — a start, a loop's wrap, a jump — its passes as
          * playing through to here would have them: only a crossing onto its
-         * start launches it fresh) */
-        const int inside = !ring_over || pos != S;
+         * start launches it fresh — an Audio clip's too, unless the copy
+         * before it was playing the same audio on: song_au_goes_on) */
+        const int inside = !ring_over || pos != S || tr->pad_mode == PAD_MODE_AUDIO;
         if (inside) { song_chain_pos(inst, t, i, &el, &e0); el += (pos - S) * (uint32_t)TICKS_PER_STEP; }
         song_cur_mark(s, t, SONG_RG_NONE, r->lnk, S);
         track_launch_at(inst, t, SONG_RG_SLOT(r), el);
-        if (inside && el != e0) song_set_passes(tr, SONG_RG_SLOT(r), el, e0);
+        if (inside && el != e0) song_set_passes(inst, t, SONG_RG_SLOT(r), el, e0);
+        /* (a copy of the same audio leading into it: its sample plays on
+         * here as well, on the pass it is on) */
+        if (au_on && au_was == i - 1 && pos == S && tr->clip_playing && au_oldc >= CLIP_HID0
+            && song_au_into(inst, t, i, au_oldc, au_end, el)) {
+            au_track_t *at = &inst->au_trk[t];
+            const uint32_t pass = at->ent_pass;
+            song_au_carry(inst, t, au_oldc, SONG_RG_SLOT(r), au_lt, au_fo, au_tick, song_clip_tick(tr));
+            if (at->pass_clip == SONG_RG_SLOT(r)) { at->pass = pass; at->ent_pass = at->ent_t = 0; }
+        }
         song_at_hold(inst, t, SONG_RG_SLOT(r));
         return;
     }
@@ -536,7 +619,10 @@ static void song_place_track(seq8_instance_t *inst, int t, uint32_t pos, int rin
         const uint32_t el = (r->off + (pos - vv.start)) * (uint32_t)TICKS_PER_STEP;
         song_cur_mark(s, t, r->row, 0, vv.start);
         track_launch_at(inst, t, c, el);
-        if (au_on && au_oldc != c && song_au_continues(inst, t, au_oldc, c, au_tick, song_clip_tick(tr)))
+        if (au_on && au_oldc != c
+            && (song_au_timed(inst, t, c) ? song_au_time(inst, t, c, el) == au_end && song_au_same(inst, t, au_oldc, c)
+                                                && song_au_loop(inst, t, au_oldc) == song_au_loop(inst, t, c)
+                                          : song_au_continues(inst, t, au_oldc, c, au_tick, au_lt, song_clip_tick(tr))))
             song_au_carry(inst, t, au_oldc, c, au_lt, au_fo, au_tick, song_clip_tick(tr));
     }
 }

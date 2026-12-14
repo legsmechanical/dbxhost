@@ -265,6 +265,7 @@ static void track_launch_at(seq8_instance_t *inst, int t, int clip, uint32_t ela
     if (now) pa_switch_request(inst, t, (int)tr->active_clip, clip);
     else if (page || !inst->rec_on) pa_switch_track(inst, t, (int)tr->active_clip, clip);
     tr->active_clip  = (uint8_t)clip;
+    inst->au_trk[t].shot_cut = 0;
     if (!song) tr->queued_clip = -1;
     tr->clip_playing = 1;
     if (now) {
@@ -347,6 +348,11 @@ static void track_launch_at(seq8_instance_t *inst, int t, int clip, uint32_t ela
         if (tr->pad_mode == PAD_MODE_AUDIO) {
             inst->au_trk[t].free_on = 0;
             inst->au_trk[t].last_tick = -1;
+            inst->au_trk[t].ent_pass = 0;
+            /* (a Free Shot's time is from its top, as its region's offset
+             * is: a split's second half goes on where the first stops) */
+            inst->au_trk[t].ent_t = au_shot(inst, t, clip) ? elapsed : 0;
+            if (au_shot_over(inst, t, clip, elapsed)) tr->clip_playing = 0;   /* (nothing of it left to play) */
         }
     } else if (now) {
         tr->pending_page_stop = 0;
@@ -1170,13 +1176,24 @@ static void track_advance_tick(seq8_instance_t *inst, int t) {
                      * launch, then the clip stops (Josh, 2026-11-10) —
                      * on the grid; a Free one stops when its own pass
                      * ends (au_render) */
-                    if (au_shot(inst, t, tr->active_clip) && !inst->au_store[t][tr->active_clip].freerun) {
-                        tr->clip_playing = 0;
-                        silence_track_notes_v2(inst, tr);
+                    if (au_shot(inst, t, tr->active_clip)
+                        && (!inst->au_store[t][tr->active_clip].freerun || au_org_on(&inst->au_store[t][tr->active_clip]))) {
+                        if (au_shot_is_cut(inst, t, tr->active_clip)) inst->au_trk[t].shot_cut = 1;
+                        else {
+                            tr->clip_playing = 0;
+                            silence_track_notes_v2(inst, tr);
+                        }
                     }
                 }
                 tr->current_step = ns2;
             }
+        }
+        /* (a song region's copy of a Shot is as long as the region: it stops
+         * where its source did, inside it) */
+        if (tr->clip_playing && !inst->au_trk[t].shot_cut && au_shot(inst, t, tr->active_clip) && au_org_on(&inst->au_store[t][tr->active_clip])
+            && au_shot_over(inst, t, tr->active_clip, (uint32_t)(tr->current_step - cl->loop_start) * cl->ticks_per_step + tr->tick_in_step)) {
+            tr->clip_playing = 0;
+            silence_track_notes_v2(inst, tr);
         }
         tr->current_clip_tick = playback_audible_cct(cl, tr->current_step, tr->tick_in_step);
     }
@@ -1524,6 +1541,14 @@ static void render_block_body(void *instance, int16_t *out_lr, int frames) {
         if (song_ticks(inst) && inst->master_tick_in_step == 0) {
             song_tick(inst);
             if (!inst->playing) break;
+        }
+        /* a song copy's Shot that its region's end cut, its region not left:
+         * it has been heard (au_shot_is_cut) */
+        for (t = 0; t < NUM_TRACKS; t++) {
+            if (!inst->au_trk[t].shot_cut) continue;
+            inst->au_trk[t].shot_cut = 0;
+            inst->tracks[t].clip_playing = 0;
+            silence_track_notes_v2(inst, &inst->tracks[t]);
         }
         ar_tick(inst);   /* an input take starts / ends on this tick's frame (seq8_audio_rec.c) */
 

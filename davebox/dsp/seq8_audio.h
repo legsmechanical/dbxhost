@@ -384,6 +384,11 @@ typedef struct {
                               * a ping-pong's 0..1 is both passes, there and back */
     uint32_t   pass;         /* Loop: the passes of the clip since it started (a ping-pong's direction) */
     uint8_t    pass_clip;    /* ...the clip they count for */
+    uint8_t    shot_cut;     /* a song copy's Shot came round, cut by its region's end (au_shot_is_cut):
+                              * it stops on the next tick unless something is launched there */
+    uint32_t   ent_pass;     /* the song started the clip inside its region (song_set_passes): the passes */
+    uint32_t   ent_t;        /* it has behind it, and (Free) the ticks since its launch. Taken, and 0 again,
+                              * as it starts; 0 for every other launch */
     uint8_t    rnow;         /* Loop: it plays backwards now (the pass's direction; read by the UI) */
     double     free_left;    /* Free + Shot: how much of one pass of Start..End is still to play
                               * (1 at the launch); at 0 the clip stops */

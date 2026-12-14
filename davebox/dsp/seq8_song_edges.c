@@ -49,21 +49,62 @@ static int song_edge_cont(const seq8_instance_t *inst, int t, int i, uint32_t *e
     return 0;
 }
 
+/* An Audio track's linked region k after a copy that plays the same audio,
+ * ending at the place in it where k starts (a split's halves, the first made
+ * unique or combined with what is before it): as between two links, the clip
+ * is the same one going on — on the pass the copy leaves it on (Dir turns
+ * round on them; Free is as far from its launch). *el, *e0: where it is
+ * there and where it was launched, the copy's own (its origin's). A Shot
+ * needs none of it: its time is its region's offset, whatever is before. */
+static int song_au_goes_on(const seq8_instance_t *inst, int t, int k, uint32_t *el, uint32_t *e0) {
+    const song_t *s = &inst->song;
+    const seq8_track_t *tr = &inst->tracks[t];
+    if (tr->pad_mode != PAD_MODE_AUDIO || k < 1 || k >= s->rg_n[t]) return 0;
+    const song_rg_t *b = &s->rg[t][k];
+    const uint32_t S = song_st(s, t, k);
+    song_pl_t v;
+    if (!SONG_RG_LINKED(b) || SONG_RG_LINKED(&s->rg[t][k - 1]) || song_rg_end(s, t, k - 1) != S
+        || !song_view(inst, t, k - 1, S - 1, &v) || S <= v.start) return 0;
+    const int a = CLIP_HID0 + v.r.row, c = SONG_RG_SLOT(b);
+    const au_clip_t *ac = &inst->au_store[t][a];
+    const clip_t *lc = &tr->clips[c];
+    const uint32_t L = song_au_len(tr, c), La = song_au_len(tr, a);
+    if (!L || !La || au_shot(inst, t, c) || !au_org_on(ac) || ac->olen != L
+        || ac->ols != (uint32_t)lc->loop_start * (lc->ticks_per_step ? lc->ticks_per_step : TICKS_PER_STEP)
+        || !song_au_same(inst, t, a, c)) return 0;
+    const uint32_t x = au_seg_at(ac, ((v.r.off + (S - v.start)) * (uint32_t)TICKS_PER_STEP - 1u) % La, NULL) + 1u;
+    if (x < ac->fbase || x % L != (b->off * (uint32_t)TICKS_PER_STEP) % L) return 0;
+    *el = x;
+    *e0 = ac->fbase;
+    return 1;
+}
+
 /* Where linked region k of track t's clip is at the region's start, and
  * where the chain it is part of launched it (ticks): its own offset when it
  * launches, else counted on from the chain's launch — through links carrying
- * on, and through a combined copy's edge. Its passes (Iter) count from the
- * launch. */
+ * on, and through a combined copy's edge (an Audio track's: any copy of the
+ * same audio leading into it). Its passes (Iter) count from the launch. */
 static void song_chain_pos(const seq8_instance_t *inst, int t, int k, uint32_t *el, uint32_t *e0) {
     const song_t *s = &inst->song;
     uint32_t acc = 0, cel, c0;
     for (;;) {
         if (song_link_cont(inst, t, k)) { acc += song_ln(s, t, k - 1) * (uint32_t)TICKS_PER_STEP; k--; continue; }
         if (SONG_RG_LINKED(&s->rg[t][k]) && song_edge_cont(inst, t, k, &cel, &c0)) { *el = cel + acc; *e0 = c0; return; }
+        if (song_au_goes_on(inst, t, k, &cel, &c0)) { *el = cel + acc; *e0 = c0; return; }
         *e0 = s->rg[t][k].off * (uint32_t)TICKS_PER_STEP;
         *el = *e0 + acc;
         return;
     }
+}
+
+/* Where an Audio copy of linked region i starts in its clip (steps), and
+ * where the clip was launched: its chain's, so a clip carried straight on
+ * into the region is on the pass it plays there (Dir turns round on them). */
+static void song_au_entry(const seq8_instance_t *inst, int t, int i, uint32_t *off, uint32_t *foff) {
+    uint32_t el, e0;
+    song_chain_pos(inst, t, i, &el, &e0);
+    *off = el / TICKS_PER_STEP;
+    *foff = e0 / TICKS_PER_STEP;
 }
 
 /* ...and is track t, playing region i - 1 through to region i, on such an
@@ -213,7 +254,7 @@ static void song_edge_go_on(seq8_instance_t *inst, int t, int i) {
     nc->program = p; nc->bank_msb = bm; nc->bank_lsb = bl;
     song_uq_claims(inst, t, oldc, c, el, ntok);
     song_at_onto(tr, c);
-    if (el != e0) song_set_passes(tr, c, el, e0);   /* its passes since the chain launched it */
+    if (el != e0) song_set_passes(inst, t, c, el, e0);   /* its passes since the chain launched it */
     if (baked && SONG_RG_LINKED(r) && el > e0) { /* the hits the baked copy before could not hold */
         if (tr->pad_mode == PAD_MODE_DRUM && tr->drum_clips[c]) {
             drum_clip_t *dc = tr->drum_clips[c];

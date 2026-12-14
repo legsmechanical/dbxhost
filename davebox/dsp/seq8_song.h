@@ -355,11 +355,12 @@ typedef struct {
 /* One track's entry in a segment the apply writes: none, a link (src = its
  * Session slot), or a copy built from clip src (a Session slot or a hidden
  * row) into row `row`. off / foff: steps into its content (song_rg_t.off,
- * song_job_t.foff). */
+ * song_job_t.foff); skip: steps more to a copy of it (an Audio clip carried
+ * straight on into its region, on a later pass than off tells: song_au_entry). */
 enum { SONG_SQE_NONE = 0, SONG_SQE_LINK, SONG_SQE_COPY };
 typedef struct {
     uint8_t  kind, src, row, asis, bk;
-    uint32_t off, foff;
+    uint32_t off, foff, skip;
 } song_sq_ent_t;
 typedef struct {
     uint32_t      start, len;

@@ -12,7 +12,10 @@
  * one seed in four in Loop (Pitch) and Free: a region the song launched
  * while the track's sample sounded let it go at the top of the block, not
  * on the launch tick's frame as a copy does — and a region of the same clip
- * launched again did not start its sample again at all. */
+ * launched again did not start its sample again at all.
+ *
+ * With AUFZ_SD (the _sd files) each clip is a Shot or a Loop at random, with
+ * any Dir and a length of its own; a seed may also split a region first. */
 #include "song_test_util.h"
 #include "fuzz_golden.h"
 #include <sys/stat.h>
@@ -99,6 +102,7 @@ int main(int argc, char **argv) {
         seq8_instance_t *I = (seq8_instance_t *)h->inst;
         snprintf(I->state_path, sizeof I->state_path, "%s/proj/dAVEBOx/seq8sa-state.json", g_root);
         hx_set_param(h, "t4_convert_to_audio", "");
+        int sd[2][3] = { { 0 } };
         for (int c = 0; c < 2; c++) {
             snprintf(pth, sizeof pth, "%d|%s/src/%s", c, g_root, c ? "ramp8.wav" : "ramp.wav");
             hx_set_param(h, "t4_au_pick", pth);
@@ -112,10 +116,27 @@ int main(int argc, char **argv) {
                 clip_pfx_params_t *pp = &I->tracks[4].clips[c].pfx_params;
                 pp->rmx_on = 1; pp->rmx_type = (uint8_t)rnd(2); pp->rmx_var = (uint8_t)rnd(20); pp->rmx_rev = (uint8_t)rnd(100);
             }
+#ifdef AUFZ_SD
+            {   /* each clip a Shot or a Loop, its Dir, its length: a Shot over inside its region, a ping-pong's
+                 * passes counted on through links that carry it on (a Free one has no length of its own to cut) */
+                sd[c][0] = (int)rnd(2); sd[c][1] = (int)rnd(4); sd[c][2] = 4 * (1 + (int)rnd(4));
+                snprintf(v, sizeof v, "%d %d", c, sd[c][0]); hx_set_param(h, "t4_au_set_shot", v);
+                snprintf(v, sizeof v, "%d %d", c, sd[c][1]); hx_set_param(h, "t4_au_set_dir", v);
+                I->tracks[4].active_clip = (uint8_t)c;
+                snprintf(v, sizeof v, "%d", sd[c][2]); hx_set_param(h, "t4_clip_length", v); hx_render(h, 4);
+                HX_ASSERT(I->tracks[4].clips[c].length == sd[c][2], "setup: the length did not take");
+            }
+#endif
         }
+#ifdef AUFZ_SD
+        I->tracks[4].active_clip = 0;
+#endif
         song_note(h, 1, 0, 0, 60); song_note(h, 1, 0, 3, 64);
         song_note(h, 7, 2, 0, 40);
         char desc[600]; int dn = snprintf(desc, sizeof desc, "%s", MNAME[mode]);
+#ifdef AUFZ_SD
+        for (int c = 0; c < 2; c++) dn += snprintf(desc + dn, sizeof desc - dn, " c%d %s dir%d L%d", c, sd[c][0] ? "Shot" : "Loop", sd[c][1], sd[c][2]);
+#endif
         const int nr = 2 + (int)rnd(3);
         int at = 4 * (int)rnd(2);
         for (int i = 0; i < nr; i++) {
@@ -130,6 +151,14 @@ int main(int argc, char **argv) {
             at += len + (rnd(2) ? 0 : 4 * (int)rnd(3));
         }
         const int end = at;
+#ifdef AUFZ_SD
+        if (rnd(2)) {                                   /* a split: its halves carry on, on the pass they were on */
+            char v[16];
+            const int p = 4 * (int)rnd((uint32_t)(end / 4));
+            snprintf(v, sizeof v, "%d", p); hx_set_param(h, "song_split", v); wait_jobs(h);
+            dn += snprintf(desc + dn, sizeof desc - dn, " | split %d", p);
+        }
+#endif
         key3(h, "song_link", end, 7, 2, 3); hx_set_param(h, "song_link_done", "");
         const int nsr = song_regions(h, g_sr) - 1;
         if (nsr < 2) { hx_destroy(h); continue; }
@@ -143,7 +172,9 @@ int main(int argc, char **argv) {
         take(h, F, nb, -1, NULL, NULL);
         long heard = 0;
         for (int x = 0; x < nb * 128; x++) heard += F[x] != 0;
+        #ifndef AUFZ_SD                                         /* (a Shot is mostly silence: the count at the end) */
         HX_ASSERT(heard > nb * 128 / 8, "control: the Audio track is heard");
+#endif
         g_heard += heard;
         const uint32_t seq = song_dg(h).jseq;
 #ifdef AUFZ_UQ
@@ -177,7 +208,11 @@ int main(int argc, char **argv) {
         }
         take(h, G, nb, -1, NULL, NULL);
         int d = -1;
-        for (int x = 0; x < nb * 128 && d < 0; x++) if (F[x] != G[x]) d = x;
+        int tol = 0;
+#ifdef AUFZ_SD
+        tol = mode == M_WARP;                           /* (the stretcher's clock, counted from another tick, rounds) */
+#endif
+        for (int x = 0; x < nb * 128 && d < 0; x++) if (abs(F[x] - G[x]) > tol) d = x;
         if (d >= 0) { fails++; printf("  seed %d: frame %d (step %.2f) is %d, %d before —%s\n", seed, d, d / 5512.5, G[d], F[d], desc); }
         hx_destroy(h);
     }

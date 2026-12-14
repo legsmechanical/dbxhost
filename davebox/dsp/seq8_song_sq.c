@@ -166,6 +166,11 @@ static song_sq_ent_t song_sq_ent_song(const seq8_instance_t *inst, int k, int t,
         e.kind = SONG_SQE_LINK;
         e.src = (uint8_t)SONG_RG_SLOT(r);
         e.foff = r->off;
+        if (inst->tracks[t].pad_mode == PAD_MODE_AUDIO) {
+            uint32_t at;
+            song_au_entry(inst, t, i, &at, &e.foff);
+            e.skip = at - r->off;
+        }
     } else {
         e.kind = SONG_SQE_COPY;
         e.src = (uint8_t)(CLIP_HID0 + r->row);
@@ -420,7 +425,7 @@ static int song_sq_apply(seq8_instance_t *inst) {
             if (!((m >> t) & 1u)) continue;
             if (np >= SONG_JOBS - 1) { err = SONG_JOB_QUEUE; break; }
             sg->e[t].row = (uint8_t)h;
-            p[np] = song_uq_p(t, sg->e[t].src, sg->start, sg->len, sg->e[t].off, h, sg->e[t].asis ? 1 : 0, SONG_UQR_REC);
+            p[np] = song_uq_p(t, sg->e[t].src, sg->start, sg->len, sg->e[t].off + sg->e[t].skip, h, sg->e[t].asis ? 1 : 0, SONG_UQR_REC);
             p[np].foff = sg->e[t].foff;
             q->cpseg[np] = (uint8_t)g;
             q->cpt[np] = (uint8_t)t;

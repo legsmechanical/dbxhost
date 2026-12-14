@@ -467,7 +467,9 @@ static void au_warp_block(seq8_instance_t *inst, int t, int c, double L, double 
     au_warp_cmd_t cmd;
     uint32_t rs, re;
     if (!X || !X->trk[t] || !cl->smp) return;
-    double Lp = au_org_on(cl) ? (double)cl->olen : au_pp(cl) ? L * 0.5 : L;   /* one pass (a copy's: its source's) */
+    /* one pass (a song copy's: its source's clip; a Free one's is Start..End,
+     * on its own clock, copy or not) */
+    double Lp = au_org_on(cl) && !freerun ? (double)cl->olen : au_pp(cl) ? L * 0.5 : L;
     if (freerun) au_free_range(cl, cl->smp, &rs, &re);
     else au_range(cl, cl->smp, &rs, &re);
     if (!playing) {
@@ -1189,7 +1191,7 @@ static void au_render(seq8_instance_t *inst, int frames) {
                  * it again there — read on the tick PLAYED, as a Loop clip's
                  * wrap is. (A Session clip's Free runs on through its clip's
                  * loop: it is not cut by it.) */
-                double fT = 0;
+                double fT = at->ent_t;              /* (a linked clip started inside its region: as far in) */
                 const int forg = au_org_on(cl);
                 if (forg) {
                     const int32_t fr = ((int32_t)tr->current_step - (int32_t)lc->loop_start) * (int32_t)ftps + (int32_t)tr->tick_in_step;
@@ -1202,7 +1204,7 @@ static void au_render(seq8_instance_t *inst, int frames) {
                     if (ticked && at->free_on && at->loop_clip == c && at->free_lt >= 0 && (pw < at->free_lt || pk != at->free_seg))
                         at->free_on = 0;
                     if (ticked || at->free_lt < 0) { at->free_lt = pw; at->free_seg = (int8_t)pk; }
-                    fT = (double)au_seg_at(cl, (uint32_t)pw, NULL) - (double)cl->fbase;
+                    fT = (double)au_seg_at(cl, (uint32_t)pw, NULL) - (cl->shot ? 0 : (double)cl->fbase);   /* (a Shot's: from its top) */
                 }
                 if (au_cond_at_once(inst, t) || !at->free_on) at->cond = (int8_t)au_cond_now(inst, t);
                 if (re <= rs + 32 || !(P > 0)) {
@@ -1214,29 +1216,37 @@ static void au_render(seq8_instance_t *inst, int frames) {
                     const int fkeep = tape && ticked && (forg || song_running(inst));
                     if (lv && !fkeep) au_voice_release(lv, 64);
                     au_warp_off(inst, t);
-                    if (ticked) {                       /* the launch tick: from here on its own */
+                    /* how much of one pass is behind it already */
+                    const double gone = fT > 0 ? (tape ? fT * st * fpt / R : fT / P) : 0;
+                    const int fin = forg || fT > 0;
+                    if (ticked && cl->shot && gone >= 1.0) {   /* (a Shot: over before this) */
+                        at->ent_t = at->ent_pass = 0;
+                        tr->clip_playing = 0;
+                        silence_track_notes_v2(inst, tr);
+                    } else if (ticked) {                /* the launch tick: from here on its own */
                         at->free_on = 1;
                         at->loop_clip = (uint8_t)c;
+                        at->ent_t = at->ent_pass = 0;
                         if (tape) {
                             int pass = 0;
-                            double ph0 = forg ? au_free_copy_ph(cl, s, rs, re, fT, st * fpt, st * 44100.0, &pass)
+                            double ph0 = fin ? au_free_copy_ph(cl, s, rs, re, fL, fT, st * fpt, st * 44100.0, &pass)
                                               : au_free_ph0(cl, s, rs, re, fL, st * 44100.0);
                             uint32_t wait = inst->au_last_tick_off;
-                            au_free_start(at, cl, s, c, rs, re, st, wait, ph0, forg ? au_rev_pass(au_dir(cl), (uint32_t)pass) : -1,
+                            au_free_start(at, cl, s, c, rs, re, st, wait, ph0, fin ? au_rev_pass(au_dir(cl), (uint32_t)pass) : -1,
                                           fkeep ? wait : 0);
-                            at->free_left = 1.0 + (double)wait * st / R - adv;
+                            at->free_left = 1.0 - gone + (double)wait * st / R - adv;
                         } else {
                             /* the stretcher starts AU_WARP_LEAD ahead of its
                              * clock: the clock starts that far before the
                              * region, so its first frame is heard, that late */
                             double ph0 = au_free_ph0(cl, s, rs, re, fL, sp * (double)s->rate) * (P / Pc);
-                            if (forg) {   /* (a song copy: its source's Free there, in this clock's turns) */
+                            if (fin) {   /* (in the song: its clip's Free there, in this clock's turns) */
                                 int pass = 0;
-                                const double f = au_free_copy_ph(cl, s, rs, re, fT, R / P, sp * (double)s->rate, &pass);
+                                const double f = au_free_copy_ph(cl, s, rs, re, fL, fT, R / P, sp * (double)s->rate, &pass);
                                 ph0 = au_wrap(((double)pass + f) * P / Pc, 1.0);
                             }
                             at->free_ph = au_wrap(ph0 - AU_WARP_LEAD / (fpt * Pc), 1.0);
-                            at->free_left = 1.0 + AU_WARP_LEAD / (fpt * P) - adv;
+                            at->free_left = 1.0 - gone + AU_WARP_LEAD / (fpt * P) - adv;
                             at->w.tick = at->free_ph * Pc;
                             au_warp_block(inst, t, c, Pc, fpt, 1, 1, 1);
                             at->free_ph = au_wrap(at->free_ph + advc, 1.0);
@@ -1290,7 +1300,11 @@ static void au_render(seq8_instance_t *inst, int frames) {
                 uint32_t Lt = (uint32_t)lc->length * tps;
                 int pdir = au_dir(cl);
                 const int entered = at->last_tick < 0 || at->pass_clip != c;   /* (a copy: launched into, not carried) */
-                if (at->last_tick < 0 || at->pass_clip != c) { at->pass = 0; at->pass_clip = (uint8_t)c; }
+                if (at->last_tick < 0 || at->pass_clip != c) {
+                    at->pass = at->ent_pass;       /* (started inside its region: the passes behind it) */
+                    at->ent_pass = at->ent_t = 0;
+                    at->pass_clip = (uint8_t)c;
+                }
                 else if (tick < at->last_tick) at->pass++;
                 int32_t ctick = (pdir >= AU_DIR_PPF && (at->pass & 1)) ? (tick < 0 ? 0 : tick) + (int32_t)Lt : (tick < 0 ? 0 : tick);
                 double Lcy = pdir >= AU_DIR_PPF ? 2.0 * (double)Lt : (double)Lt;

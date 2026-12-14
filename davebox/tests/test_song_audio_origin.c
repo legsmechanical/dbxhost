@@ -557,7 +557,7 @@ int main(void) {
                     HX_ASSERT(r1 && !RB_LINKED(r1) && (uint32_t)c1->length * c1->ticks_per_step == 16u * TICKS_PER_STEP,
                               "setup: the first half its own span");
                     /* its loop's top (its counter back at 0) is where the second half carries on */
-                    HX_ASSERT(r2 && song_au_continues(I, 4, CLIP_HID0 + r1->row, CLIP_HID0 + r2->row, 0, 0),
+                    HX_ASSERT(r2 && song_au_continues(I, 4, CLIP_HID0 + r1->row, CLIP_HID0 + r2->row, 0, 0, 0),
                               "the second half does not read as carrying on from the first");
                 }
                 if (st == 2) {
@@ -590,7 +590,7 @@ int main(void) {
             HX_ASSERT(rg_at(h, 0) && rg_at(h, 16) && !RB_LINKED(rg_at(h, 16)), "setup: two unique regions");
             {   /* the second does not carry on from the first (each from the clip's top) */
                 const int ca = CLIP_HID0 + rg_at(h, 0)->row, cb = CLIP_HID0 + rg_at(h, 16)->row;
-                HX_ASSERT(!song_au_continues(I, 4, ca, cb, 0, 0), "two regions of the clip's top read as one carrying on");
+                HX_ASSERT(!song_au_continues(I, 4, ca, cb, 0, 0, 0), "two regions of the clip's top read as one carrying on");
             }
             take(h, F, 2 * SPAN / 128 + 8, -1, NULL, NULL, NULL);
             repeats(F, g_mode == M_WARP ? 0 : 0, SPAN, g_mode == M_WARP ? 8000 : 600, SPAN - 600, "the second region of the clip's top");

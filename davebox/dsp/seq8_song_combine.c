@@ -351,7 +351,8 @@ static int song_combine(seq8_instance_t *inst, uint32_t pa, uint32_t pb) {
                     return song_uq_rows(s) - __builtin_popcountll(gone) + 2 > SONG_UQ_MAX ? SONG_JOB_UFULL : SONG_JOB_NOROW;
                 taken |= 1ull << rr;
                 pp[npp] = song_uq_p(t, SONG_RG_SLOT(r), sp.start, sp.len, r->off, rr, 0, 0xFF);
-                pp[npp++].foff = r->off;
+                song_au_entry(inst, t, i, &pp[npp].off, &pp[npp].foff);
+                npp++;
                 cprow[t][np] = (uint8_t)rr; cpoff[t][np] = 0; cbuilt[t][np] = 1;
             } else {
                 cprow[t][np] = r->row; cpoff[t][np] = r->off;

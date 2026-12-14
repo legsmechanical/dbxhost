@@ -14743,6 +14743,7 @@ static void reset_all_loop_cycles(seq8_instance_t *inst) {
     int t, c, l;
     const uint64_t hm = song_hid_mask(&inst->song);
     for (t = 0; t < NUM_TRACKS; t++) {
+        inst->au_trk[t].shot_cut = 0;
         FOR_CLIPS_IN(c, hm) {
             inst->tracks[t].clips[c].loop_cycle = 0;
             if (inst->tracks[t].drum_clips[c]) {
