@@ -551,6 +551,7 @@ function setView(view, fromHash) {
   if (view !== "song") songClose();            /* a region's clips are open in the Song view alone */
   const seqOn = view === "seq", soundOn = view === "sound", screenOn = view === "screen";
   const changed = view !== curView;
+  if (changed) closePicker();                  /* a list opened in the view left behind */
   curView = view;
   mixVisible = view === "mix";
   soundVisible = soundOn;

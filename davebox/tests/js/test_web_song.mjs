@@ -134,6 +134,17 @@ const drag = (g, x0, x1, y, o) => { for (const [t, x] of [['pointerdown', x0], [
     G.M = { sel: { t: 0, c: 22 }, notes: 'its own' }; G.layout(); G.layout();
     check(G.fits.join() === 'old,old,its own', '⚠ a layout before the clip\'s notes are in does not count: ' + G.fits.join());
 }
+/* ---- an open list goes with the view it was opened in ---- */
+{
+    const mix = src('web_ui_mix.js'), a = mix.indexOf('function setView('), body = mix.slice(a, mix.indexOf('\n}\n', a) + 2);
+    const el = { style: {}, dataset: {}, classList: { toggle() {}, add() {}, remove() {} } };
+    const G = { VIEWS: ['seq', 'song', 'mix', 'sound', 'screen'], curView: 'sound', closed: 0, location: { hash: '' }, localStorage: { setItem() {} },
+        document: { getElementById: () => el, body: el }, closePicker() { G.closed++; } };
+    for (const f of ['songClose', 'hudShow', 'songPanes', 'ensureMixSub', 'renderMixer', 'placeClipRibbon', 'renderMiniRibbon', 'renderSound', 'sndListen', 'layout', 'draw', 'fitView', 'renderSession', 'renderChrome', 'paint', 'mixSync', 'updateMixSub', 'syncMixSub']) G[f] = () => {};
+    vm.createContext(G); vm.runInContext(body, G);
+    G.setView('sound', true); check(G.closed === 0, 'the same view again leaves the list up');
+    G.setView('mix', true); check(G.closed === 1, 'another view closes it');
+}
 /* ---- gestures on the timeline ---- */
 {
     const g = load();

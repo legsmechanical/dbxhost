@@ -179,6 +179,12 @@ step('⭐ the long job\'s card reaches the browser, and goes', () => {
     S.songBake = null; S.resampleTake = null; S.playing = false; rig.writes.length = 0; snapshot(); tick(4);
     assert(rig.writes.some(([k, v]) => k === 'ui_busy' && v === ''), 'it stayed');
 });
+step('⭐ a merge with no Audio to render shows no render card', () => {
+    S.songBake = { phase: 'list', lines: null, list: [], i: 0, a: 0, b: 1, shown: '' };
+    S.playing = true; rig.writes.length = 0; snapshot(); tick(1);
+    assert(!rig.writes.some(([k, v]) => k === 'ui_busy' && v), 'busy: ' + wrote('ui_busy'));
+    S.songBake = null; S.resampleTake = null; S.playing = false; snapshot(); tick(4);
+});
 step('⭐ no project yet: refused, not run', () => {
     S.awaitingProjectSelect = true;
     const a = ask('len 1 16');

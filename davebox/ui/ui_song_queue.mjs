@@ -122,7 +122,8 @@ export function songJobLocked() { return !!lockingJob(); }
 export function songLockLines() {
     const l = lockingJob();
     if (!l) return null;
-    return l === BAKE_LOCK && S.songBake.lines ? S.songBake.lines : [l.card];
+    /* (a merge only looking for Audio to render has no card here either) */
+    return l === BAKE_LOCK ? S.songBake.lines : [l.card];
 }
 
 /* MERGING / MAKING UNIQUE on the screen for the whole of it (Josh,
