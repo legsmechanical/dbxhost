@@ -3124,6 +3124,22 @@ The header holds a BPM field, a settings pop-up (⚙) for tempo, key, scale, swi
 
 The header switches between Sequencer, Sound, Mixer and Song. To edit a track's sound, press its instrument name in the Mixer, or its track header in the sequencer. The addresses `#seq`, `#song`, `#mix` and `#sound` can be bookmarked.
 
+### 29.1.2 Right-Click Menus
+
+Right-click a thing to see what can be done with it. On a touch screen, press and hold it. An item that can't be used now is dimmed.
+
+| Where | What its menu has |
+|---|---|
+| A clip in the session grid | Edit without launching, Duplicate, Copy, Cut, Paste, Add to song, Delete |
+| A scene's cell (▶A and so on) | Launch, Add scene to song |
+| A track's name or number | Its instrument, Mute and Solo, and the way to its Mixer and Sound |
+| The piano roll | Select all notes, delete the selected ones, Fit to window. On the ruler: where the loop starts and ends. On a step in the step band: edit or clear it. On a drum lane: mute, solo or clear it |
+| A Mixer strip | Reset the slider you pressed, audio mute and solo, Edit EQ, Change instrument |
+| A card in the Sound view | Change, Bypass, move up or down, Remove; on the instrument, Keys and Drums |
+| A region, or a clip in one, in the Song view | See [Arranging](#2971-arranging) and [Editing a Region's Clips](#2972-editing-a-regions-clips) |
+
+In the piano roll, right-clicking a note deletes it instead.
+
 ## 29.2 The Sequencer
 
 ### 29.2.1 The Session Grid
@@ -3171,7 +3187,7 @@ On a tablet, or a phone held sideways:
 
 On a narrow screen, the clip settings and effects open from the toolbar's sliders button. On a short screen, the site links move into the settings pop-up (⚙), and the grid button hides the session grid.
 
-A clip's menu adds Edit without launching, and the Select tool shows Select all. To run the editor full screen, add the page to your home screen.
+Press and hold anything else for its [menu](#2912-right-click-menus). The Select tool shows Select all. To run the editor full screen, add the page to your home screen.
 
 ## 29.4 Mixer
 
@@ -3236,13 +3252,23 @@ The Song view shows the song as a timeline, with a row per track under the regio
 
 The panel on the right has the picked region's length, tracks and color, and the other region edits: split, make unique, merge, insert a bar, and delete. Make unique and the merges need the transport stopped.
 
-On a touch screen, press and hold a region before dragging it.
+On a touch screen, press and hold a region before dragging it. Lift the finger without moving it to use its menu instead.
+
+Right-click a region for its menu. Besides what the panel has, it can:
+
+- Copy the region. Then right-click a free bar and choose Paste, or right-click another region to paste before or after it.
+- Duplicate it, right after itself. Later regions move back.
+- Split it where you clicked.
+
+On free bars, the menu plays from there, places the playhead or pastes. On the ruler it also inserts a bar, and on the Loop row it moves the loop's start and end, or clears it.
 
 ### 29.7.2 Editing a Region's Clips
 
 Double-click a track's clip in a region, or press Edit clips, to open it under the timeline in the piano roll. The track buttons above the roll switch to the region's other clips. While it is open, Play loops the region. Press Done to close it.
 
 A linked region plays a Session clip, so editing it changes that clip everywhere. The editor says so first, and offers to make the region unique instead. In a unique region, pressing a track that is not in it gives that track an empty clip. Audio and Slicer tracks are added to a region on the device.
+
+Right-click a clip in a region to edit it, take it out of the region, make the region unique, or show the Session clip it plays in the sequencer. A clip copied in the session grid can be added to a region the same way, on its own track.
 
 ---
 

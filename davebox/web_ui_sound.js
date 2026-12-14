@@ -187,6 +187,7 @@ function renderSound() {
   for (let i = 0; i < 8; i++) {
     const ch = document.createElement("button");
     ch.className = "sndchip" + (i === t ? " sel" : "");
+    ch.dataset.t = i;
     ch.style.background = trackColor(i);
     ch.textContent = i + 1;
     ch.title = "Edit T" + (i + 1) + " — " + mixInstLabel(i);
@@ -195,6 +196,7 @@ function renderSound() {
   }
   const head = document.createElement("div");
   head.className = "sndhead";
+  head.dataset.t = t;
   head.textContent = "T" + (t + 1) + " — " + mixInstLabel(t);
   head.title = "Back to the sequencer on this track";
   head.onclick = () => jumpTo("seq", t);
@@ -346,6 +348,33 @@ function sndMoveFx(c, by) {
   const t = sndTrackOf(c), at = +c.comp.slice(-1);
   askDevice("fxmove " + t + " " + c.comp + " " + (at + by), { done: ok => { if (ok) sndReload(t, "fx"); } });
 }
+/** A card's menu: what its buttons do, and taking the effect out. */
+function sndMenu(c, at) {
+  const t = sndTrackOf(c), synth = c.comp === "synth", empty = !synth && sndIsEmpty(c), name = sndModuleName(c);
+  const at2 = { left: at.x, bottom: at.y }, n = /(?:^|:)fx([1-4])$/.exec(c.comp);
+  const tab = c.panelUrl && { label: "Open its editor in a tab", go: () => window.open(sndPanelUrl(c), "_blank", "noopener") };
+  if (synth) {
+    const drum = isDrumTrack(t);
+    openMenu(at, "Track " + (t + 1) + (name ? ", " + name : ""), [
+      { label: "Change instrument…", go: () => openInstrPicker(t, at2) }, tab, null,
+      { label: "Keys", cur: !drum, go: () => { if (drum) setTrackMode(t, false); } },
+      { label: "Drums", cur: drum, go: () => { if (!drum) setTrackMode(t, true); } }]);
+    return;
+  }
+  const pick = { label: empty ? "Add…" : "Change…", go: () => openFxPicker(t, c.comp, at2, empty ? "" : c.moduleId) };
+  openMenu(at, c.role + (!empty && name ? ", " + name : ""), empty ? [pick] : [
+    pick, { label: "Bypass", cur: parseFloat(c.values.bypassed) >= 1, go: () => c.el.querySelector(".sndbypass").click() }, tab, null,
+    n && { label: "Move up", off: n[1] === "1", go: () => sndMoveFx(c, -1) },
+    n && { label: "Move down", off: n[1] === "4", go: () => sndMoveFx(c, 1) }, null,
+    { label: "Remove", danger: true, go: () => setFx(t, c.comp, "", "") }]);
+}
+/* held, only its heading answers: the controls below are held to be turned */
+menuFor(".sndcard[data-comp]", (el, at, e) => {
+  if (menuPress && menuPress.touch && !e.target.closest(".sndcard-h")) return false;
+  const c = Object.values(sndComps).find(x => x.el === el);
+  if (c && (c.comp === "synth" || (c.asked && !c.timer))) sndMenu(c, at);      /* (still loading: nothing yet) */
+});
+menuFor(".sndchip,.sndhead", (el, at) => openTrackGear(+el.dataset.t, at));
 /** What is loaded changed there. comp: the component's address ("fx": every
  * effect; the instrument, or none: the whole page); id: the new module. */
 function sndReload(t, comp) {

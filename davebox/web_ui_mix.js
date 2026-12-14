@@ -521,6 +521,40 @@ function updateStrips(host) {
 function cssq(s) { return s.replace(/["\\]/g, "\\$&"); }
 function round4(v) { return Math.round(v * 10000) / 10000; }
 
+/* ---- a strip's menu: the control under the pointer first, then the strip.
+ * The same one on the Mixer, the Sound view's strip and the level ribbon. ---- */
+function mixMenu(t, at, e) {
+  const prefix = mixPrefixFor(t);
+  const flip = k => () => { mixSet(prefix + k, mixNum(prefix + k, 0) >= 1 ? 0 : 1); mixRepaint(); };
+  const go = [
+    { label: "Change instrument…", go: () => openInstrPicker(t, { left: at.x, bottom: at.y }) },
+    curView !== "sound" && { label: "Open in Sound", go: () => jumpTo("sound", t) },
+    curView !== "mix" && { label: "Open in Mixer", go: () => jumpTo("mix", t) },
+    curView !== "seq" && { label: "Open in Sequencer", go: () => jumpTo("seq", t) }
+  ];
+  const title = "Track " + (t + 1) + ", " + mixInstLabel(t);
+  if (!prefix) { openMenu(at, title, go); return; }
+  /* a slider names its own value; so does all that is labeled with one */
+  const c = e.target.closest("[data-k]:not(.gr),.ctl,.fader"), k = c && (c.dataset.k || (c.querySelector("[data-k]") || c).dataset.k);
+  const mode = k && mixModeFor(k), eq = eqVals(prefix), flat = !eq.eq_low && !eq.eq_mid && !eq.eq_high;
+  const strip = e.target.closest(".strip");
+  openMenu(at, title, [
+    mode && { label: "Reset " + mode.label.toLowerCase().replace(/ ([ab])$/, x => x.toUpperCase()) + " to " + mode.fmt(mode.def), off: mixNum(k, mode.def) === mode.def,
+      go: () => { mixSet(k, mode.def); mixRepaint(); } },
+    strip && e.target.closest(".eqthumb") && { label: "Flatten EQ", off: flat,
+      go: () => { for (const b of EQ_BANDS) mixSet(prefix + b.gain, 0); mixRepaint(); } },
+    null,
+    { label: mixNum(prefix + "muted", 0) >= 1 ? "Unmute audio" : "Mute audio", go: flip("muted") },
+    { label: mixNum(prefix + "soloed", 0) >= 1 ? "Unsolo audio" : "Solo audio", go: flip("soloed") },
+    strip && { label: "Edit EQ", go: () => eqPopOpen(prefix, strip) },
+    null, ...go
+  ]);
+}
+function mixRepaint() { eqAfterEdit(); renderMiniRibbon(); }
+/* (a finger on the ribbon's bar is setting the level) */
+menuFor(".strip[data-t],.ribcell", (el, at, e) =>
+  menuPress && menuPress.touch && e.target.closest(".ribbar") ? false : mixMenu(+el.dataset.t, at, e));
+
 /* ---- view switching. The header stays; the playhead keeps running.
  * Three views share it: the sequencer (the session grid + the clip editor),
  * the mixer, and the sound view (web_ui_sound.js). Each view owns one
@@ -554,7 +588,7 @@ function setView(view, fromHash) {
   if (view !== "song") songClose();            /* a region's clips are open in the Song view alone */
   const seqOn = view === "seq", soundOn = view === "sound", screenOn = view === "screen";
   const changed = view !== curView;
-  if (changed) closePicker();                  /* a list opened in the view left behind */
+  if (changed) { closePicker(); closeMenu(); closeTrackGear(); }   /* opened in the view left behind */
   curView = view;
   mixVisible = view === "mix";
   soundVisible = soundOn;

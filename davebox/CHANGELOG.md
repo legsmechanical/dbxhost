@@ -90,6 +90,10 @@ the section into a versioned heading at release time.
   scenes from the session grid into it, drag regions to move, copy or resize them, set the song
   loop, and split, merge, color or delete a region from the panel beside it. Double-click a clip to
   edit its notes under the timeline while the region loops.
+- **Right-click menus in the browser editor**: right-click a clip, scene, track, region, Mixer strip
+  or effect, or press and hold it on a touch screen, for what can be done with it. In the Song view
+  a region can be copied, pasted, duplicated, split where you clicked or made unique, and a clip in
+  it edited or taken out.
 - **Change instruments and effects from the browser editor**: the Sound view picks a track's
   instrument or type (Move, Schwung, MIDI, Conductor, Audio, Slicer), switches Keys and Drums, and
   adds, changes, moves and removes effects. It asks first wherever the Move does.
@@ -131,6 +135,9 @@ the section into a versioned heading at release time.
   clips?" as the Move does, and a Move instrument another track already plays is not offered.
 
 ### Fixed
+- **Deleting notes in the browser's piano roll**: dragging with the Erase tool or the right button
+  deletes every note it passes, and pressing and holding a note on a touch screen deletes it. Only
+  the first note went, or none.
 - **Editing a drum lane in the browser while another clip plays changes the clip you see**, not the
   one playing.
 - **Bake includes the automation of a clip's sequencer effects**: a clip with DELAY, NOTE FX, HARMONY,

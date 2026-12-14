@@ -154,13 +154,15 @@ function setTrackMode(t, drum) {
 }
 
 /* ---- an effect, or a MIDI effect ---------------------------------------- */
-/** comp: the component's own address, as the cards use it. */
-function openFxPicker(t, comp, at, curId) {
-  const kind = /midi_fx1$/.test(comp) ? "midi" : "fx";
-  const set = (id, name) => askDevice("mod " + t + " " + comp + " " + (id || "-"), {
+/** comp: the component's own address, as the cards use it. id "": take it out. */
+function setFx(t, comp, id, name) {
+  askDevice("mod " + t + " " + comp + " " + (id || "-"), {
     title: id ? "Change to " + name + "?" : "Remove this effect?", yes: id ? "Change" : "Remove",
     done: ok => { if (ok) sndReload(t, comp, id); }
   });
+}
+function openFxPicker(t, comp, at, curId) {
+  const kind = /midi_fx1$/.test(comp) ? "midi" : "fx", set = (id, name) => setFx(t, comp, id, name);
   openPicker(at, () => [
     ["", [{ label: "None", cur: !curId, go: () => set("", "") }]],
     [kind === "midi" ? "MIDI effects" : "Effects",

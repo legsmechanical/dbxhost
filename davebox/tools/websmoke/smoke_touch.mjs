@@ -67,7 +67,7 @@ ok("clipMenuSurvivesPolls", !!d.querySelector(".clipmenu"));
 /* ---- "Edit without launching": selects, sends no launch ---- */
 window.eval(`window.__sent=[]; (function(){ const f=R.setParam.bind(R);
   R.setParam=function(k,v){ window.__sent.push(k+"="+v); return f(k,v); }; })();`);
-const view = d.getElementById("cmView");
+const view = [...d.querySelectorAll(".clipmenu button")].find(b => b.textContent === "Edit without launching");
 ok("editWithoutLaunchingItem", !!view);
 if (view) {
   click(view);

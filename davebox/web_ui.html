@@ -13,7 +13,7 @@
         --chrome-h:80px;}     /* #site 34 + #top 46: where the narrow-screen drawer starts */
   *{box-sizing:border-box} html,body{margin:0;height:100%;background:var(--bg);color:var(--ink);
     font:13px/1.45 ui-sans-serif,system-ui,-apple-system,"Segoe UI",sans-serif;overflow:hidden;
-    -webkit-user-select:none;user-select:none}
+    -webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
   #app{display:flex;flex-direction:column;height:100%}
   /* ---------- header ---------- */
   /* site ribbon — identity + cross-page nav, mirrored from the manager's header */
@@ -128,6 +128,13 @@
     color:var(--ink);font:12px system-ui;padding:5px 8px;border-radius:4px;cursor:pointer}
   .clipmenu button:hover:not(:disabled){background:var(--ctl)}
   .clipmenu button:disabled{color:var(--dim);cursor:default;opacity:.5}
+  /* the context menu (web_ui_menu.js) */
+  .clipmenu{max-width:260px;max-height:calc(100vh - 12px);overflow:auto}
+  .clipmenu .menut{font-size:11px;letter-spacing:.3px;color:var(--dim);padding:4px 8px 5px}
+  .clipmenu hr{border:0;border-top:1px solid var(--ctl-br);margin:4px 2px}
+  .clipmenu button.cur::after{content:"✓";float:right;margin-left:12px;color:var(--accent)}
+  .clipmenu button.danger{color:#e88}
+  .clipmenu button:focus-visible{background:var(--ctl);outline:0}
   /* ---------- main split ---------- */
   #main{flex:1;display:flex;min-height:0}
   #rollwrap{flex:1;display:flex;flex-direction:column;min-width:0}
@@ -305,10 +312,10 @@ body.ed #songv{flex:0 1 276px}
 #songinsp .col{display:flex;flex-direction:column;gap:6px;margin-top:12px;padding-top:12px;border-top:1px solid var(--line)}
 #songinsp .col button{text-align:left}
 #songinsp button:disabled,#songbar button:disabled{opacity:.4;cursor:default}
-#songinsp .sw{display:grid;grid-template-columns:repeat(9,19px);gap:3px}
-#songinsp .sw button{width:19px;height:19px;min-height:0;padding:0;border-radius:4px;border:0}
-#songinsp .sw button.def{border:2px dashed #0b0d11}
-#songinsp .sw button.on{outline:2px solid #fff}
+#songinsp .sw,.clipmenu .sw{display:grid;grid-template-columns:repeat(9,19px);gap:3px}
+#songinsp .sw button,.clipmenu .sw button{width:19px;height:19px;min-height:0;padding:0;border-radius:4px;border:0}
+#songinsp .sw button.def,.clipmenu .sw button.def{border:2px dashed #0b0d11}
+#songinsp .sw button.on,.clipmenu .sw button.on{outline:2px solid #fff}
 .trks{display:flex;gap:3px}
 #songinsp .trks{flex-wrap:wrap}
 .trks button{width:22px;height:22px;min-height:0;min-width:0;padding:0;font:700 11px ui-monospace,monospace;color:#0b0d11;border:0}
@@ -600,8 +607,8 @@ body.ed #songv{flex:0 1 276px}
   .cpk-presetnav,.cpk-toggle{padding:7px 12px;font-size:12px}
   .slwrap .nudge{padding:6px 12px}
   .trks button{width:30px;height:30px}
-  #songinsp .sw{grid-template-columns:repeat(6,30px);gap:5px}
-  #songinsp .sw button{width:30px;height:30px}
+  #songinsp .sw,.clipmenu .sw{grid-template-columns:repeat(6,30px);gap:5px}
+  #songinsp .sw button,.clipmenu .sw button{width:30px;height:30px}
   .pickls button{padding:10px 8px}
   .sndbtn{min-width:34px;padding:6px 10px}
   #site .sitelinks a{padding:8px 10px}
@@ -771,6 +778,7 @@ body.ed #songv{flex:0 1 276px}
 
 <script src="/static/schwung-remote-api.js"></script>
 <script src="web_ui_core.js"></script>
+<script src="web_ui_menu.js"></script>
 <script src="web_ui_seq.js"></script>
 <script src="web_ui_ask.js"></script>
 <script src="web_ui_pick.js"></script>

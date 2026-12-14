@@ -250,9 +250,10 @@ bands without breaking alignment).
 | Step edit | `renderStepEdit` | `rui_steps`/`rui_dsteps` | `tN_cC_step_S_*` |
 | Conductor | `renderCondPanel`, `condEligible`, session badges | `rui_cond`, `rui_index.pm` | `tN_cC_cond_resp/oct/when/lock` |
 | Transport + playhead | `renderChrome` `#xport`, `phStep` | `rui_play` | `transport` |
-| Per-track gear / mute / solo | `openTrackGear`, header click/right-click | `rui_index` (`mute`,`solo`) | `tN_mute`, `tN_solo` |
+| Per-track menu / mute / solo | `openTrackGear` (☰, right-click) | `rui_index` (`mute`,`solo`) | `tN_mute`, `tN_solo` |
 | Instrument / type / effects | `web_ui_pick.js` `openInstrPicker`, `openFxPicker`, `setTrackMode`; `web_ui_sound.js` | `rui_index`, `rui_cat` | `ui_ask` `inst` / `mod` / `fxmove` / `mode` |
 | Song view, region clip editor | `web_ui_song.js` | `rui_song*`, `rui_ans` | `ui_ask` song verbs; the notes with `tN_cC_*`, C a hidden song row |
+| Context menus | `web_ui_menu.js` `menuFor`, `openMenu`; each view registers its own | — | the edits of that view |
 | Loop brace | `setLoop`, `loopHandleAt` | `rui_clip`/`rui_lane` | `tN_cC_loop_set` / `tN_cC_lL_loop_set` / `tN_cC_all_lanes_loop_set` (drum all-lanes) |
 | Zoom | `wireZoomStrip`, H/V buttons | — (view state) | — |
 | Collapsible bands | `saveBands`, `bandsApply` | — | localStorage (`dbx_velOpen`/`dbx_autoOpen`) |
@@ -265,6 +266,15 @@ selects the clip the region plays there (`tN_cC_ruisel`, C the Session slot of a
 for a unique region's copy) and `songRollTick` gives the roll its playhead. `aud` makes Play loop the
 region while it is open; the page ends it on close and on `pagehide`, and Play in the Move's own
 Song Mode ends one a lost page left on. Audio and Slicer copies have no roll.
+
+### Context menus
+
+`menuFor(selector, open)` registers what a thing offers; one `contextmenu` listener and one
+press-and-hold (400 ms) on the document serve every view, so rebuilt markup needs no wiring. The two
+canvases read their own pointer and are registered with `{hold: false}`: the timeline's held finger
+puts the menu up AND arms the drag (moving takes the menu away), and the roll's right button is a
+delete over the notes, its menu waiting for a press that hit and wiped nothing. The click a lifted
+finger makes is swallowed (`menuAte`). Tests: `test_web_song`, `tools/websmoke/smoke_menu.mjs`.
 
 The HUD still has no layout for the song screen: the song overview's own record (`SongOverview`) is
 not one `ui/hud/contrib/layer.mjs` maps, so only the parts drawn with the shared kit widgets reach it.

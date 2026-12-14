@@ -734,13 +734,13 @@ function renderSession(){
       else if(trk.pm!==1 && M.cond.resp && M.cond.resp[t] && M.cond.resp[t].resp===1)
         cind=` <span class="cind resp" title="Responds to conductor">•</span>`;
     }
-    /* mute (click) / solo (right-click) state: badges + effective-silence dim.
+    /* mute / solo state: badges + effective-silence dim.
      * effectively silenced if muted, OR some track is soloed and this one isn't. */
     const eff = trk.mute || (soloAny && !trk.solo);
     const mind = (trk.mute?` <span class="cind tm" title="Muted">M</span>`:"")
                + (trk.solo?` <span class="cind ts" title="Soloed">S</span>`:"");
     html+=`<div class="strk${t===M.sel.t?" sel":""}${eff?" eff":""}" data-t="${t}" style="background:${trackColor(t)}" `+
-          `title="${ttl} · click=mute, right-click=solo">`+
+          `title="${ttl} · open its sound; right-click for its menu">`+
           `${lbl}${cind}${mind}<span class="strk-gear" data-t="${t}" title="Track settings">☰</span></div>`;
   });
   for(let c=0;c<NC;c++){
@@ -777,7 +777,6 @@ function renderSession(){
   });
   grid.querySelectorAll(".strk-gear").forEach(el=>{
     el.onclick=e=>{ e.stopPropagation(); openTrackGear(+el.dataset.t, el); };
-    el.oncontextmenu=e=>{ e.stopPropagation(); e.preventDefault(); };
   });
   grid.querySelectorAll(".slaunch").forEach(el=>{
     el.onclick=()=>launchScene(+el.dataset.scene);
@@ -813,56 +812,49 @@ function renderSession(){
     el.ondragstart=e=>e.preventDefault();
   });
 }
-/* ---------- per-clip burger menu: duplicate / copy / cut / paste / delete ---- */
+/* ---------- a clip's menu: its ≡, a right-click, or a finger held on it ---- */
 let clipClipboard=null;           /* {t,c,pm,cut} — cut = move-on-paste (source marked, cleared at paste) */
-let clipMenuEl=null;
-function closeClipMenu(){ if(clipMenuEl){ clipMenuEl.remove(); clipMenuEl=null;
-  document.removeEventListener("pointerdown",clipMenuOutside,true); } }
-function clipMenuOutside(e){ if(clipMenuEl && !clipMenuEl.contains(e.target)) closeClipMenu(); }
+/* the grid was rebuilt: the clip a menu was about may have changed */
+function closeClipMenu(){ if(menuEl&&menuEl.dataset.tc) closeMenu(); }
 function clipCopyOp(src,dst){ const drum=M.tracks[src.t].pm===1;
   R.setParam(P+(drum?"drum_clip_copy":"clip_copy"), `${src.t} ${src.c} ${dst.t} ${dst.c}`); }
 function clipClearOp(t,c){ const drum=M.tracks[t].pm===1;
   R.setParam(P+(drum?`t${t}_c${c}_drum_clear`:`t${t}_c${c}_clear`),"0"); }
-function openClipMenu(t,c,anchor){
-  const wasOpen=clipMenuEl&&clipMenuEl.dataset.tc===t+":"+c;
-  closeClipMenu(); if(wasOpen) return;
-  const has=!!M.tracks[t].has[c];
-  const cb=clipClipboard;
+/* Look at a clip where its notes show: the sequencer. */
+function viewClip(t,c){ selectClip(t,c); if(curView!=="seq") setView("seq"); }
+function openClipMenu(t,c,at){
+  const tag=t+":"+c;
+  if(menuEl&&menuEl.dataset.tc===tag&&menuFrom===at){ closeMenu(); return; }   /* its ≡ again */
+  const has=!!M.tracks[t].has[c], cb=clipClipboard;
   const canPaste=cb&&M.tracks[cb.t].pm===M.tracks[t].pm&&!(cb.t===t&&cb.c===c)&&M.tracks[cb.t].has[cb.c];
   /* duplicate target: first empty slot after c in this track (wrapping) */
   let dupC=-1; for(let i=1;i<16;i++){ const cc=(c+i)%16; if(!M.tracks[t].has[cc]){ dupC=cc; break; } }
-  const el=document.createElement("div"); el.className="clipmenu"; el.dataset.tc=t+":"+c;
-  const item=(id,label,dis,title)=>`<button id="${id}"${dis?" disabled":""}${title?` title="${title}"`:""}>${label}</button>`;
-  el.innerHTML=
-    item("cmView","Edit without launching",false,"open this clip in the editor; it keeps playing what it was (Alt/Shift-click)")+
-    item("cmDup",`Duplicate${dupC>=0?" → "+SCENE_LETTERS[dupC]:""}`,!has||dupC<0,dupC<0?"no empty slot in this track":"copy into the next empty slot")+
-    item("cmCopy","Copy",!has)+
-    item("cmCut","Cut",!has,"marks the clip; pasting moves it")+
-    item("cmPaste","Paste",!canPaste,cb?(canPaste?"":"clipboard clip is a different track type"):"nothing copied")+
-    item("cmDel","Delete",!has)+
-    item("cmSong","Add to song",!has,"at the song's end, or (in the Song view) into the region selected there")+
-    item("cmSongRow",`Add scene ${SCENE_LETTERS[c]} to song`,!M.tracks.some(x=>x.has[c]));
-  document.body.appendChild(el);
-  const done=()=>{ closeClipMenu(); afterEdit(); renderSession(); pullSoon(); };
-  el.querySelector("#cmView").onclick=()=>{ closeClipMenu(); selectClip(t,c); };
-  el.querySelector("#cmSong").onclick=()=>{ closeClipMenu(); songAdd({t,c}); };
-  el.querySelector("#cmSongRow").onclick=()=>{ closeClipMenu(); songAdd({scene:c}); };
-  el.querySelector("#cmDup").onclick=()=>{ clipCopyOp({t,c},{t,c:dupC}); M.tracks[t].has[dupC]=true; done(); };
-  el.querySelector("#cmCopy").onclick=()=>{ clipClipboard={t,c,pm:M.tracks[t].pm,cut:false}; closeClipMenu(); renderSession(); };
-  el.querySelector("#cmCut").onclick=()=>{ clipClipboard={t,c,pm:M.tracks[t].pm,cut:true}; closeClipMenu(); renderSession(); };
-  el.querySelector("#cmPaste").onclick=()=>{ clipCopyOp({t:cb.t,c:cb.c},{t,c});
-    M.tracks[t].has[c]=true;
-    if(cb.cut){ clipClearOp(cb.t,cb.c); M.tracks[cb.t].has[cb.c]=false; clipClipboard=null; }
-    done(); };
-  el.querySelector("#cmDel").onclick=()=>{ clipClearOp(t,c); M.tracks[t].has[c]=false;
-    if(cb&&cb.t===t&&cb.c===c) clipClipboard=null; done(); };
-  const r=anchor.getBoundingClientRect();
-  /* measured, not assumed: touch-sized items make the menu twice as tall */
-  el.style.left=Math.max(6,Math.min(window.innerWidth-el.offsetWidth-6,r.left))+"px";
-  el.style.top=Math.max(6,Math.min(window.innerHeight-el.offsetHeight-6,r.bottom+4))+"px";
-  clipMenuEl=el;
-  setTimeout(()=>document.addEventListener("pointerdown",clipMenuOutside,true),0);
+  const done=()=>{ afterEdit(); renderSession(); pullSoon(); };
+  const mark=cut=>{ clipClipboard={t,c,pm:M.tracks[t].pm,cut}; renderSession(); };
+  openMenu(at,`Track ${t+1}, clip ${SCENE_LETTERS[c]}`,[
+    {label:"Edit without launching",title:"Open this clip in the editor; it keeps playing what it was (Alt/Shift-click)",go:()=>viewClip(t,c)},
+    null,
+    {label:"Duplicate"+(dupC>=0?" → "+SCENE_LETTERS[dupC]:""),off:!has||(dupC<0&&"No empty clip in this track"),title:"Copy into the next empty clip",
+      go:()=>{ clipCopyOp({t,c},{t,c:dupC}); M.tracks[t].has[dupC]=true; done(); }},
+    {label:"Copy",off:!has,go:()=>mark(false)},
+    {label:"Cut",off:!has,title:"Marks the clip; pasting moves it",go:()=>mark(true)},
+    {label:"Paste",off:!canPaste&&(cb?"The copied clip is from a different type of track":"Nothing copied"),
+      go:()=>{ clipCopyOp({t:cb.t,c:cb.c},{t,c}); M.tracks[t].has[c]=true;
+        if(cb.cut){ clipClearOp(cb.t,cb.c); M.tracks[cb.t].has[cb.c]=false; clipClipboard=null; }
+        done(); }},
+    null,
+    {label:"Add to song",off:!has,title:"At the song's end, or (in the Song view) into the region selected there",go:()=>songAdd({t,c})},
+    sceneToSong(c),
+    null,
+    {label:"Delete",danger:true,off:!has,go:()=>{ clipClearOp(t,c); M.tracks[t].has[c]=false;
+      if(cb&&cb.t===t&&cb.c===c) clipClipboard=null; done(); }}
+  ],{tag});
 }
+const sceneToSong=c=>({label:`Add scene ${SCENE_LETTERS[c]} to song`,off:!M.tracks.some(x=>x.has[c]),go:()=>songAdd({scene:c})});
+menuFor(".sclip",(el,at)=>openClipMenu(+el.dataset.t,+el.dataset.c,at));
+menuFor(".slaunch",(el,at)=>{ const c=+el.dataset.scene;
+  openMenu(at,"Scene "+SCENE_LETTERS[c],[{label:"Launch",go:()=>launchScene(c)},sceneToSong(c)],{tag:"scene"}); });
+menuFor(".strk",(el,at)=>openTrackGear(+el.dataset.t,at));
 /* perform a clip move/copy via clip_copy + (move) clearing the source */
 function dropClip(src,dst,copy){
   const drum=M.tracks[src.t].pm===1;
@@ -873,15 +865,15 @@ function dropClip(src,dst,copy){
   afterEdit(); renderSession();
   setTimeout(()=>selectClip(dst.t,dst.c),160);
 }
-/* per-track settings dropdown, anchored under the gear.
- * Mirrors the global ⚙ popover's open/close model: outside-click / second-gear
- * click closes; the gear's own click toggles. */
+/* A track's menu, under its ☰ or where its name was right-clicked or held
+ * (anchor: that element, or {x, y}). Outside-click / second-gear click closes;
+ * the gear's own click toggles. */
 let trackGearEl=null;
 function closeTrackGear(){ if(trackGearEl){ trackGearEl.remove(); trackGearEl=null;
   document.removeEventListener("pointerdown",trackGearOutside,true); } }
 function trackGearOutside(e){ if(trackGearEl && !trackGearEl.contains(e.target) && !e.target.closest(".strk-gear")) closeTrackGear(); }
 function openTrackGear(t,anchor){
-  const wasOpen = trackGearEl && trackGearEl.dataset.t===String(t);
+  const wasOpen = trackGearEl && trackGearEl.dataset.t===String(t) && !!anchor.getBoundingClientRect;
   closeTrackGear();
   if(wasOpen) return;                       /* second click on same gear → toggle closed */
   const tr=M.tracks[t]; if(!tr) return;
@@ -895,7 +887,7 @@ function openTrackGear(t,anchor){
       `<button id="tgMix" class="sm">Mixer</button><button id="tgSound" class="sm">Sound</button></div>`;
   document.body.appendChild(el);
   /* what plays it, through the device (web_ui_pick.js) */
-  el.querySelector("#tgInst").onclick=e=>{ const at=anchor.getBoundingClientRect(); closeTrackGear(); openInstrPicker(t,at); };
+  el.querySelector("#tgInst").onclick=e=>{ const at=el.getBoundingClientRect(); closeTrackGear(); openInstrPicker(t,{left:at.left,bottom:at.top}); };
   /* sequencer mute/solo (stops NOTES — the ribbon's M/S silences AUDIO) */
   const tgMS=(btn,key)=>{ const b=el.querySelector(btn);
     const paint=()=>b.classList.toggle("on", !!M.tracks[t][key]);
@@ -907,9 +899,7 @@ function openTrackGear(t,anchor){
   tgMS("#tgMute","mute"); tgMS("#tgSolo","solo");
   el.querySelector("#tgMix").onclick=()=>{ closeTrackGear(); jumpTo("mix", t); };
   el.querySelector("#tgSound").onclick=()=>{ closeTrackGear(); jumpTo("sound", t); };
-  const r=anchor.getBoundingClientRect();
-  el.style.left=Math.max(6,Math.min(window.innerWidth-194, r.left))+"px";
-  el.style.top=(r.bottom+4)+"px";
+  menuPlace(el,anchor);
   trackGearEl=el;
   setTimeout(()=>document.addEventListener("pointerdown",trackGearOutside,true),0);
 }
@@ -1317,7 +1307,7 @@ function selectLane(lane){ if(lane<0||lane>=M.dlanes.length) return;
 
 /* ---------- pointer engine (mouse + touch unified) ---------- */
 const ptrs=new Map();           /* active pointers: id → {x,y} */
-let gesture=null, gData=null, didMove=false, longTimer=0, pinch=null;
+let gesture=null, gData=null, didMove=false, longTimer=0, pinch=null, downAt={x:0,y:0};
 function localXY(e){ const r=cv.getBoundingClientRect(); return [e.clientX-r.left,e.clientY-r.top]; }
 function clearLong(){ if(longTimer){ clearTimeout(longTimer); longTimer=0; } }
 function armLong(fn){ clearLong(); longTimer=setTimeout(()=>{ if(!didMove){ fn(); gesture=null; gData=null; dragging=false; } },550); }
@@ -1339,10 +1329,14 @@ function selectedNotes(){ if(selSet.size) return M.notes.filter(n=>selSet.has(nK
 cv.addEventListener("pointerdown",e=>{ if(!M) return; try{cv.setPointerCapture(e.pointerId);}catch(_){}
   const [x,y]=localXY(e); ptrs.set(e.pointerId,{x,y});
   if(ptrs.size>=2){ startPinch(); return; }
-  const mouseDel = e.pointerType==="mouse" && (e.button===2 || e.altKey);
+  const mouse=e.pointerType==="mouse", second=mouse && (e.button===2 || (e.ctrlKey&&MAC));
+  const mouseDel = mouse && (second || e.altKey);
   const erase = tool==="erase" || mouseDel;
-  const region=regionAt(x,y); didMove=false;
+  const region=regionAt(x,y); didMove=false; downAt={x,y};
   if(region==="corner") return;
+  if(second && region!=="notes") return;                    /* its menu: contextmenu, below */
+  /* a finger held still: a note goes, anywhere else has its menu */
+  if(!mouse && !(region==="notes"&&tool==="erase")) armLong(()=>{ if(!rollDeleteAt(x,y)) rollMenu(x,y,{x:e.clientX,y:e.clientY}); menuAte=true; });
   if(region==="ruler"){
     if(!(isDrum()&&M.sel.lane<0)){ const lh=loopHandleAt(x);
       if(lh){ gesture="loop"; gData={mode:lh,x,ls0:loopStartSteps(),len0:gridLen()}; dragging=true; return; } }
@@ -1356,7 +1350,7 @@ cv.addEventListener("pointerdown",e=>{ if(!M) return; try{cv.setPointerCapture(e
   if(isDrum()){ const lane=laneOfY(y); if(lane<0||lane>=M.dlanes.length) return;
     if(lane!==M.sel.lane) selectLane(lane);
     const hit=drumHitAt(x,y);
-    if(erase){ if(hit) drumDelete(lane,hit.tick); gesture="erase"; dragging=true; return; }
+    if(erase){ if(hit) drumDelete(lane,hit.tick); gesture="erase"; gData={menu:second&&!hit}; dragging=true; return; }
     if(hit){ selDrum={lane,tick:hit.tick}; selStep=-1; renderNoteEdit();
       gesture=hit.edge?"dresize":"dmove"; gData={lane,srcLane:lane,tick:hit.tick,o:{...M.dnotes[lane][hit.i]},gx:x-xOfTick(hit.tick)};
       dragging=true; draw(); return; }
@@ -1364,7 +1358,7 @@ cv.addEventListener("pointerdown",e=>{ if(!M) return; try{cv.setPointerCapture(e
     gesture="add"; gData={x,y,sx:scrollX,sy:scrollY,kind:"drum",lane}; return; }
   /* melodic */
   const hit=noteAt(x,y);
-  if(erase){ if(hit) delNoteObj(M.notes[hit.i]); gesture="erase"; dragging=true; return; }
+  if(erase){ if(hit) delNoteObj(M.notes[hit.i]); gesture="erase"; gData={menu:second&&!hit}; dragging=true; return; }
   if(tool==="select"){
     if(hit){ const nt=M.notes[hit.i], k=nKey(nt);
       if(e.shiftKey){ if(selSet.has(k)) selSet.delete(k); else selSet.add(k); }
@@ -1383,8 +1377,8 @@ cv.addEventListener("pointerdown",e=>{ if(!M) return; try{cv.setPointerCapture(e
 cv.addEventListener("pointermove",e=>{ if(!M) return; const p=ptrs.get(e.pointerId); if(!p) return;
   const [x,y]=localXY(e);
   if(ptrs.size>=2 || pinch){ ptrs.set(e.pointerId,{x,y}); movePinch(); return; }
+  if(Math.abs(x-downAt.x)>5 || Math.abs(y-downAt.y)>5){ didMove=true; clearLong(); }
   if(!gesture){ return; }
-  if(Math.abs(x-gData.x)>5 || Math.abs(y-gData.y)>5){ didMove=true; clearLong(); }
   if(gesture==="erase"){ if(isDrum()){ const h=drumHitAt(x,y); if(h) drumDelete(h.lane,h.tick); }
     else { const h=noteAt(x,y); if(h) delNoteObj(M.notes[h.i]); } return; }
   if(gesture==="loop"){ const tps=gridTps(), dx=Math.round((tickOfX(x)-tickOfX(gData.x))/tps), end=gData.ls0+gData.len0;
@@ -1431,7 +1425,8 @@ function endPointer(e){ ptrs.delete(e.pointerId); clearLong(); try{cv.releasePoi
   if(pinch){ if(ptrs.size<2){ pinch=null; gesture=null; dragging=false; } return; }
   if(!gesture){ dragging=false; return; }
   const [x,y]=localXY(e);
-  if(gesture==="add" && !didMove){
+  if(gesture==="erase"){ if(gData.menu && !didMove) rollMenu(x,y,{x:e.clientX,y:e.clientY}); }
+  else if(gesture==="add" && !didMove){
     if(gData.kind==="drum"){ const tk=Math.max(0,Math.min(maxEditTick()-1,snapAdd(tickOfX(x),e.shiftKey)));
       drumAdd(gData.lane,tk); selDrum={lane:gData.lane,tick:tk}; selStep=-1; renderNoteEdit(); }
     else { const tk=Math.min(maxEditTick()-1,Math.max(0,snapAdd(tickOfX(x),e.shiftKey))), pi=snapPitch(Math.max(0,Math.min(127,pitchAt(y))));
@@ -1469,7 +1464,38 @@ function endPointer(e){ ptrs.delete(e.pointerId); clearLong(); try{cv.releasePoi
 }
 cv.addEventListener("pointerup",endPointer);
 cv.addEventListener("pointercancel",endPointer);
-cv.addEventListener("contextmenu",e=>e.preventDefault());
+/* ---- the roll's menus. On a note there is none: a right-click (or a hold)
+ * deletes it, and a right-drag wipes along the way, so over the notes the menu
+ * waits for the button to come up where it went down. */
+const MAC=/Mac/.test(navigator.platform||"");               /* Ctrl-click is its right-click */
+function rollDeleteAt(x,y){ if(regionAt(x,y)!=="notes") return false;
+  if(isDrum()){ const h=drumHitAt(x,y); if(h) drumDelete(h.lane,h.tick); return !!h; }
+  const h=noteAt(x,y); if(h) delNoteObj(M.notes[h.i]); return !!h; }
+function laneMenuItems(l){ const ln=M.dlanes[l]; if(!ln) return [];
+  const pre=P+`t${M.sel.t}_c${M.sel.c}_l${l}_`;
+  const flip=key=>()=>{ ln[key]=!ln[key]; R.setParam(pre+key,ln[key]?"1":"0"); afterEdit(); renderDrumPanel(); draw(); };
+  return [{label:ln.mute?"Unmute lane":"Mute lane",go:flip("mute")},{label:ln.solo?"Unsolo lane":"Solo lane",go:flip("solo")},
+    {label:"Clear lane",danger:true,off:!(M.dnotes[l]||[]).length,go:()=>{ R.setParam(pre+"clear",""); afterEdit(); pullSoon(); }}]; }
+const laneTitle=l=>"Lane "+l+(M.dlanes[l]?" · "+noteName(M.dlanes[l].note):"");
+function rollMenu(x,y,at){ if(!M||isAudio()) return;
+  const drum=isDrum(), where=regionAt(x,y), fit={label:"Fit to window",go:zoomReset};
+  if(where==="corner"){ openMenu(at,"",[fit]); return; }
+  if(where==="gutter"&&!drum){ openMenu(at,"",[fit]); return; }
+  if(where==="ruler"||where==="stepband"){ if(drum&&M.sel.lane<0) return;
+    const s=Math.max(0,Math.floor(tickOfX(x)/gridTps())), a=loopStartSteps(), b=a+gridLen();
+    if(where==="ruler"){
+      openMenu(at,"Step "+(s+1),[{label:"Loop starts here",off:s===a||s>=b,go:()=>setLoop(s,b-s,true)},
+        {label:"Loop ends here",off:s<a||s+1===b,go:()=>setLoop(a,s+1-a,true)},null,fit]); return; }
+    if(s>=gridLen()||!stepCount(s,gridTps())) return;                /* an empty step has nothing to edit */
+    const pre=P+`t${M.sel.t}_c${M.sel.c}_${drum?"l"+M.sel.lane+"_":""}step_${s}`;
+    openMenu(at,"Step "+(s+1),[{label:"Edit step",off:selStep===s,go:()=>pickStep(xOfTick(s*gridTps())+1)},
+      {label:"Clear step",danger:true,go:()=>{ R.setParam(pre+"_clear",""); if(selStep===s) selStep=-1; afterEdit(); pullSoon(); renderStepEdit(); }}]);
+    return; }
+  if(drum){ const l=laneOfY(y); openMenu(at,M.dlanes[l]?laneTitle(l):"",[...laneMenuItems(l),null,fit]); return; }
+  const n=selectedNotes().length;
+  openMenu(at,"",[{label:"Select all notes",off:!M.notes.length,go:selectAllNotes},
+    {label:n>1?`Delete ${n} notes`:"Delete selected note",danger:true,off:!n,go:deleteSelection},null,fit]); }
+menuFor("#rollcanvas",(el,at,e)=>{ const [x,y]=localXY(e); if(regionAt(x,y)!=="notes") rollMenu(x,y,at); },{hold:false});
 /* hover cursor (mouse only) */
 cv.addEventListener("pointermove",e=>{ if(e.pointerType!=="mouse"||gesture||pinch||!M) return;
   const [x,y]=localXY(e); const reg=regionAt(x,y);

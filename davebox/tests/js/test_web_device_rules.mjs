@@ -25,6 +25,7 @@ import path from 'node:path';
 const ROOT = path.resolve(process.cwd());   /* run.sh / run-one.sh cd to davebox/ */
 const seq = readFileSync(path.join(ROOT, 'web_ui_seq.js'), 'utf8');
 const core = readFileSync(path.join(ROOT, 'web_ui_core.js'), 'utf8');
+const menuJs = readFileSync(path.join(ROOT, 'web_ui_menu.js'), 'utf8');
 const pickJs = readFileSync(path.join(ROOT, 'web_ui_pick.js'), 'utf8');
 
 let ok = 0, bad = 0;
@@ -43,7 +44,7 @@ function fn(src, name) {
 const need = [
     [core, 'escMix'], [core, 'moveBusForChannel'], [core, 'anyMelodicContent'], [core, 'moveOwner'],
     [seq, 'trackInstName'], [seq, 'renderGlobals'], [seq, 'requestKeyScale'],
-    [seq, 'openTrackGear'], [seq, 'closeTrackGear'],
+    [seq, 'openTrackGear'], [seq, 'closeTrackGear'], [menuJs, 'menuPlace'],
     [pickJs, 'catalog'], [pickJs, 'catRows'], [pickJs, 'instrOf'], [pickJs, 'instrGroups'], [pickJs, 'setInstrument'],
 ];
 const parts = [];
@@ -93,7 +94,7 @@ const env = new Function('KEY_NAMES', 'SCALE_NAMES', `
     body: { appendChild() {} }, activeElement: null,
     addEventListener() {}, removeEventListener() {},
   };
-  const window = { innerWidth: 1000 };
+  const window = { innerWidth: 1000, innerHeight: 700 };
   const setTimeout = () => 0;
   ${parts.join('\n')}
   return {
@@ -178,7 +179,7 @@ const pick = (root, sel, value) => { const s = root.querySelector(sel); s.value 
 /* ---- nothing else in the web UI writes key/scale or a route raw ---- */
 {
     const files = ['web_ui_seq.js', 'web_ui_core.js', 'web_ui_mix.js', 'web_ui_sound.js', 'web_ui_params.js',
-        'web_ui_ask.js', 'web_ui_pick.js', 'web_ui_song.js'];
+        'web_ui_ask.js', 'web_ui_pick.js', 'web_ui_song.js', 'web_ui_menu.js'];
     const raw = [];
     for (const f of files) {
         const s = readFileSync(path.join(ROOT, f), 'utf8');

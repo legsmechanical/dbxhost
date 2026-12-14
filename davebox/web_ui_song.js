@@ -42,6 +42,7 @@ let songFollow = true, songGrid = true, songGridEd = false;
 let songAt = 0;                   /* where the playhead is while the song is stopped */
 let songAnchor = { run: false, pos: 0, dev: 0, bpm: 120, at: 0 };
 let songDrag = null, songGhost = null;
+let songCopied = 0;               /* the region Copy marked, by id */
 const songOk = new Set();         /* linked clips the person chose to edit ("t:c") */
 const songLenWant = {};           /* region id -> length being dialed */
 try {
@@ -435,14 +436,22 @@ sEl("songinsp").onclick = e => {
   if (d.c !== undefined) { songDo("color " + r.id + " " + d.c); return; }
   if (d.tk !== undefined) {
     const t = +d.tk;
-    if (!r.e[t]) { if (r.uq) songOpen(r, t); else showNotice("Drag a clip from the grid to add track " + (t + 1)); return; }
-    const go = () => songDo("out " + r.id + " " + t);
-    if (r.uq) showConfirm("Take track " + (t + 1) + " out?", ["Its notes in " + r.name + " go."], go, null, ["Take out", "Cancel"]);
-    else go();
+    if (r.e[t]) songOut(r, t);
+    else if (r.uq) songOpen(r, t);
+    else showNotice("Drag a clip from the grid to add track " + (t + 1));
     return;
   }
+  songAct(r, d.a);
+};
+function songOut(r, t) {
+  const go = () => songDo("out " + r.id + " " + t);
+  if (r.uq) showConfirm("Take track " + (t + 1) + " out?", ["Its notes in " + r.name + " go."], go, null, ["Take out", "Cancel"]);
+  else go();
+}
+/** A region's edits, from its panel and its menu. */
+function songAct(r, a) {
   const pv = SONG.regs[r.i - 1], nx = SONG.regs[r.i + 1];
-  switch (d.a) {
+  switch (a) {
     case "len-": songLen(r, -1); break;
     case "len+": songLen(r, 1); break;
     case "play": songDo("play " + r.start); break;
@@ -455,7 +464,77 @@ sEl("songinsp").onclick = e => {
     case "ins": songDo("ins " + r.start + " " + BAR); break;
     case "del": songDelete(r); break;
   }
-};
+}
+
+/* ---- the timeline's menus (web_ui_menu.js) ------------------------------- */
+const SONG_STOP = "Stop playback first";
+/** What was pressed: h is songHit's. */
+function songMenu(h, at) {
+  const r = h.reg, bar = Math.floor(h.step / BAR) * BAR, beat = Math.floor(h.step / BEAT) * BEAT;
+  if (h.zone === "names") { if (h.t < 0) return false; openTrackGear(h.t, at); return true; }
+  if (h.zone === "loop") {
+    const over = songRegAt(h.step);
+    openMenu(at, "Loop", [
+      over && { label: "Loop " + over.name, go: () => songAct(over, "loop") },
+      !SONG.loopSet && { label: "Loop bar " + songBar(bar), go: () => songDo("loop " + bar + " " + (bar + BAR)) },
+      SONG.loopSet && { label: "Loop on", cur: SONG.loopOn, go: () => songDo("loopon " + (SONG.loopOn ? 0 : 1)) },
+      SONG.loopSet && { label: "Start at bar " + songBar(bar), off: bar >= SONG.b || bar === SONG.a, go: () => songDo("loop " + bar + " " + SONG.b) },
+      SONG.loopSet && { label: "End after bar " + songBar(bar), off: bar + BAR <= SONG.a || bar + BAR === SONG.b, go: () => songDo("loop " + SONG.a + " " + (bar + BAR)) },
+      SONG.loopSet && null, SONG.loopSet && { label: "Clear loop", danger: true, go: () => songDo("loopclr") }]);
+    return true;
+  }
+  if (r && h.zone === "lanes" && h.t >= 0) { songSel = r.id; songRender(); songCellMenu(r, h.t, h, at); return true; }
+  if (r) { songSel = r.id; songRender(); songRegMenu(r, h, at); return true; }
+  const cp = songReg(songCopied), cc = clipClipboard && M.tracks[clipClipboard.t].has[clipClipboard.c] && clipClipboard;
+  const free = !songRegAt(bar);                /* (a bar a region ends inside of: from the ruler or past it) */
+  openMenu(at, "Bar " + songBar(bar), [
+    { label: "Play from here", off: !SONG.regs.length, go: () => songDo("play " + beat) },
+    { label: "Put the playhead here", off: songAnchor.run && SONG_STOP, go: () => { songAt = beat; songRender(); } },
+    null,
+    cp && { label: "Paste " + cp.name, go: () => songPlace(cp, bar, true) },
+    cc && free && { label: "Add track " + (cc.t + 1) + ", clip " + SCENE_LETTERS[cc.c], go: () => songLink({ t: cc.t, c: cc.c }, bar) },
+    h.zone === "ruler" && { label: "Insert 1 bar here", off: bar >= SONG.len, go: () => songDo("ins " + bar + " " + BAR) }]);
+  return true;
+}
+function songRegMenu(r, h, at) {
+  const pv = SONG.regs[r.i - 1], nx = SONG.regs[r.i + 1], stop = songPlaying() && SONG_STOP, cp = songReg(songCopied);
+  const cut = Math.floor(h.step / BEAT) * BEAT, act = a => () => songAct(r, a);
+  openMenu(at, r.name + ", " + songSpan(r).toLowerCase(), [
+    { label: "Play from here", go: act("play") },
+    { label: "Loop this region", go: act("loop") },
+    { label: "Edit clips", off: !r.e.some(Boolean) || !!(songEd && songEd.id === r.id), go: act("clips") },
+    null,
+    { label: "Copy", go: () => { songCopied = r.id; showNotice(r.name + " copied. Right-click where it goes, or hold a finger there."); } },
+    { label: "Duplicate", title: "A copy right after it; later regions move back", go: () => songDo("copy " + r.id + " " + r.end + " 1") },
+    cp && { label: "Paste " + cp.name + " before", go: () => songDo("copy " + cp.id + " " + r.start + " 1") },
+    cp && { label: "Paste " + cp.name + " after", go: () => songDo("copy " + cp.id + " " + r.end + " 1") },
+    null,
+    !r.uq && { label: "Make unique", off: stop, title: "Its own copies of its clips, apart from Session", go: act("uq") },
+    { label: "Split at bar " + songBar(cut), off: cut <= r.start || cut >= r.end, go: () => songDo("split " + r.id + " " + cut) },
+    pv && { label: "Merge with previous", off: stop, go: act("mp") },
+    nx && { label: "Merge with next", off: stop, go: act("mn") },
+    { label: "Insert 1 bar before", go: act("ins") },
+    { label: "Color…", go: () => openMenu(at, r.name + " color", [{ cur: r.color, go: c => songDo("color " + r.id + " " + c),
+      colors: SONG_PAL.map(([c, n, rgb]) => [c, n, rgb || (r.uq ? songRgb[120] : songRgb[11])]) }]) },
+    null,
+    { label: "Delete", danger: true, go: act("del") }]);
+}
+/** One track of a region: the clip there, or the place for one. */
+function songCellMenu(r, t, h, at) {
+  const e = r.e[t], cc = clipClipboard && clipClipboard.t === t && M.tracks[t].has[clipClipboard.c] && clipClipboard;
+  const add = cc && !(e && e.slot === cc.c) && { label: (e ? "Replace with clip " : "Add clip ") + SCENE_LETTERS[cc.c], go: () => songLink({ t, c: cc.c }, r.start) };
+  const more = { label: "More for " + r.name + "…", go: () => songRegMenu(r, h, at) };
+  const open = songEd && songEd.id === r.id && songEd.t === t;
+  openMenu(at, "Track " + (t + 1) + " in " + r.name, e ? [
+    { label: "Edit clip", off: !!open, go: () => songOpen(r, t) },
+    e.slot >= 0 && { label: "Show clip " + SCENE_LETTERS[e.slot] + " in the sequencer", go: () => viewClip(t, e.slot) },
+    !r.uq && { label: "Make region unique", off: songPlaying() && SONG_STOP, go: () => songAct(r, "uq") },
+    add, null,
+    { label: "Take out of " + r.name, danger: true, go: () => songOut(r, t) }, null, more
+  ] : [
+    r.uq && { label: "Add an empty clip", off: songSampled(t) && "Add audio to this region on the Move", go: () => songOpen(r, t) },
+    add, null, more]);
+}
 
 /* ---- pointer on the timeline -------------------------------------------- */
 function songHit(e) {
@@ -472,7 +551,15 @@ const songSnap = (s, n) => Math.round(s / n) * n;
   const tl = sEl("tl"), cv = sEl("songcv");
   let tap = null, last = { key: "", at: 0 }, hold = 0;
   /* a press becomes a drag: at once with a mouse, after a hold with a finger
-   * (which otherwise scrolls the song) */
+   * (which otherwise scrolls the song). A held finger also has the menu up,
+   * which goes as soon as it moves. */
+  const held = () => {
+    const p = tap;
+    if (!p) return;
+    begin();
+    p.held = true;
+    if (songMenu(p.h, { x: p.x, y: p.y })) menuAte = true;
+  };
   const begin = () => {
     const h = tap.h, r = h.reg;
     clearTimeout(hold);
@@ -487,7 +574,7 @@ const songSnap = (s, n) => Math.round(s / n) * n;
   cv.addEventListener("pointerdown", e => {
     if (e.button || !M || !e.isPrimary) return;
     tap = { h: songHit(e), x: e.clientX, y: e.clientY, touch: e.pointerType === "touch", drag: false };
-    if (tap.touch) { hold = setTimeout(() => tap && begin(), 350); return; }
+    if (tap.touch) { hold = setTimeout(held, 350); return; }
     try { cv.setPointerCapture(e.pointerId); } catch (_) { /* ignore */ }
     if (tap.h.reg) { songSel = tap.h.reg.id; songRender(); }
   });
@@ -498,6 +585,10 @@ const songSnap = (s, n) => Math.round(s / n) * n;
       if (tap.touch) { clearTimeout(hold); return; }
       begin();
       if (!tap.drag) return;
+    } else if (tap.held && !tap.moved) {
+      if (Math.hypot(e.clientX - tap.x, e.clientY - tap.y) < 8) return;
+      tap.moved = true;
+      closeMenu();
     }
     const h = songHit(e), d = songDrag;
     if (d.k === "loop") { const b = Math.floor(h.step / BAR) * BAR; d.a = Math.min(d.from, b); d.b = Math.max(d.from, b) + BAR; }
@@ -523,6 +614,7 @@ const songSnap = (s, n) => Math.round(s / n) * n;
     clearTimeout(hold);
     const p = tap; tap = null;
     if (!p) return;
+    if (p.held && !p.moved) { songDrag = songGhost = null; songRender(); return; }      /* its menu is up */
     if (p.drag) { drop(e); return; }
     if (Math.hypot(e.clientX - p.x, e.clientY - p.y) > 8) return;
     const h = p.h, key = h.reg ? h.reg.id + ":" + h.t : "", twice = key && last.key === key && now() - last.at < 450;
@@ -541,7 +633,11 @@ const songSnap = (s, n) => Math.round(s / n) * n;
   });
   cv.addEventListener("pointercancel", () => { clearTimeout(hold); tap = null; songDrag = null; songGhost = null; songRender(); });
   cv.addEventListener("touchmove", e => { if (songDrag) e.preventDefault(); }, { passive: false });
-  cv.addEventListener("contextmenu", e => e.preventDefault());
+  menuFor("#songcv", (el, at, e) => {
+    clearTimeout(hold);
+    tap = songDrag = songGhost = null;         /* (Ctrl-click: a press that was not one) */
+    if (M && !songMenu(songHit(e), at)) closeMenu();
+  }, { hold: false });
   tl.addEventListener("scroll", songDraw, { passive: true });
   tl.addEventListener("wheel", e => {
     if (!e.ctrlKey && !e.metaKey) return;

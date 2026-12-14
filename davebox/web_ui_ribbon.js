@@ -188,6 +188,9 @@ function renderClipRibbon() {
   });
 }
 
+/* a chip stands for the clip it would launch */
+menuFor(".clipchip", (el, at) => +el.dataset.c >= 0 ? openClipMenu(+el.dataset.t, +el.dataset.c, at) : openTrackGear(+el.dataset.t, at));
+
 /* ---- wiring -------------------------------------------------------------- */
 document.getElementById("ribToggle").onclick = () => {
   ribOpen = !ribOpen;

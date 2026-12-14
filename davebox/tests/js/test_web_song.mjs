@@ -40,6 +40,9 @@ function page() {
         now: () => G.clock, refresh() {}, escMix: s => s, trackColor: () => '#0000FF', trackInstName: () => 'Synth',
         loopTicks: () => [0, 384], isDrum: () => false, layout() {}, draw() {}, jumpTo() {},
         showNotice: t => G.notices.push(t),
+        menus: [], menuOn: {}, menuAte: false, clipClipboard: null, gears: [], views: [],
+        openMenu: (at, title, items) => { G.menu = { title, at, items: items.filter(Boolean) }; G.menus.push(title); }, closeMenu: () => { G.menu = null; },
+        menuFor: (sel, f) => { G.menuOn[sel] = f; }, openTrackGear: t => G.gears.push(t), viewClip: (t, c) => G.views.push(t + ':' + c),
         showConfirm: (title, lines, yes, no, labels) => G.confirms.push({ title, lines, yes, no, labels }),
         selectClip: (t, c) => { G.selected.push(t + ':' + c); G.M.sel = { t, c }; G.songSelected(t, c); },
         M: { sel: { t: 0, c: 0 }, play: { on: false }, clip: { dir: 0 },
@@ -139,7 +142,7 @@ const drag = (g, x0, x1, y, o) => { for (const [t, x] of [['pointerdown', x0], [
     const mix = src('web_ui_mix.js'), a = mix.indexOf('function setView('), body = mix.slice(a, mix.indexOf('\n}\n', a) + 2);
     const el = { style: {}, dataset: {}, classList: { toggle() {}, add() {}, remove() {} } };
     const G = { VIEWS: ['seq', 'sound', 'mix', 'song'], HUD_PAGE: false, curView: 'sound', closed: 0, location: { hash: '' }, localStorage: { setItem() {} },
-        document: { getElementById: () => el, body: el }, closePicker() { G.closed++; } };
+        document: { getElementById: () => el, body: el }, closePicker() { G.closed++; }, closeMenu() {}, closeTrackGear() {} };
     for (const f of ['songClose', 'hudShow', 'songPanes', 'ensureMixSub', 'renderMixer', 'placeClipRibbon', 'renderMiniRibbon', 'renderSound', 'sndListen', 'layout', 'draw', 'fitView', 'renderSession', 'renderChrome', 'paint', 'mixSync', 'updateMixSub', 'syncMixSub']) G[f] = () => {};
     vm.createContext(G); vm.runInContext(body, G);
     G.setView('sound', true); check(G.closed === 0, 'the same view again leaves the list up');
@@ -180,6 +183,75 @@ const drag = (g, x0, x1, y, o) => { for (const [t, x] of [['pointerdown', x0], [
     g.els.songcv.fire('pointermove', { clientX: X(106), clientY: REG, pointerType: 'touch' });
     g.els.songcv.fire('pointerup', { clientX: X(106), clientY: REG, pointerType: 'touch' });
     check(g.asks().pop() === 'move 9 96 0', 'held first, it does');
+}
+/* ---- the menus: right-click, or a finger held still ---- */
+const menuAt = (g, x, y) => { g.menu = null; g.menuOn['#songcv'](null, { x, y }, { clientX: x, clientY: y, pointerType: 'mouse' }); return g.menu; };
+const labels = g => g.menu.items.map(x => x.label).join('|');
+const row = (g, l) => g.menu.items.find(x => x.label === l);
+const choose = (g, l) => { const n = g.asks().length, x = row(g, l); if (!x || x.off) return 'not offered: ' + l; x.go(); const a = g.asks().slice(n).join(); g.answer(0); return a; };
+{
+    const g = load();
+    menuAt(g, X(40), REG);
+    check(g.menu.title === 'S1, bars 1-4' && g.get('songSel') === 7, 'a right-click on a region: picked, and its menu');
+    check(labels(g) === 'Play from here|Loop this region|Edit clips|Copy|Duplicate|Make unique|Split at bar 3.3|Merge with next|Insert 1 bar before|Color…|Delete', 'what a linked region offers: ' + labels(g));
+    check(choose(g, 'Split at bar 3.3') === 'split 7 40', 'Split cuts where it was pressed, on the beat');
+    menuAt(g, X(40), REG); check(choose(g, 'Make unique') === 'uniq 7', 'Make unique');
+    menuAt(g, X(40), REG); check(choose(g, 'Duplicate') === 'copy 7 64 1', 'Duplicate: right after it, later ones pushed back');
+    menuAt(g, X(40), REG); check(choose(g, 'Loop this region') === 'loop 0 64', 'Loop this region');
+    menuAt(g, X(40), REG); check(choose(g, 'Merge with next') === 'merge 7 9', 'Merge with next');
+    menuAt(g, X(40), REG); row(g, 'Color…').go(); g.menu.items[0].go(5); check(g.asks().pop() === 'color 7 5' && g.menu.items[0].colors.length === SONG_COLORS.length + (SONG_COLORS.some(x => !x.c) ? 0 : 1), 'Color… puts up the colors'); g.answer(0);
+    menuAt(g, X(40), REG); row(g, 'Copy').go(); check(/S1 copied/.test(g.notices.pop()), 'Copy says so');
+    menuAt(g, X(100), REG); check(g.menu.title === 'Bar 7' && choose(g, 'Paste S1') === '' && /Copy S1 to bar 7/.test(g.confirms[0].title), '⚠ Paste where it does not fit asks, as a drop does');
+    g.confirms[0].yes(true); check(g.asks().pop() === 'copy 7 96 1', 'and pushes later regions back'); g.answer(0);
+    menuAt(g, X(200), REG); check(choose(g, 'Paste S1') === 'copy 7 192 0', 'on free bars it just lands');
+    menuAt(g, X(70), REG); check(!row(g, 'Make unique') && choose(g, 'Paste S1 after') === 'copy 7 96 1', 'on another region: before or after it; a unique one is not made so again');
+    menuAt(g, X(64), REG); check(row(g, 'Split at bar 5').off, 'no cut at its very start');
+    g.push({ rui_song_sr: '9:64:32:1:1:5;' }); menuAt(g, X(200), REG); check(!/Paste/.test(labels(g)), '⚠ a copied region that is gone is not offered');
+}
+{
+    const g = load();
+    g.M.play.on = true; menuAt(g, X(40), REG);
+    check(row(g, 'Make unique').off === 'Stop playback first' && row(g, 'Merge with next').off === 'Stop playback first', 'playing: what needs it stopped says so');
+    g.M.play.on = false;
+    menuAt(g, X(40), LANE(0)); check(g.menu.title === 'Track 1 in S1', 'on a clip in a region: that clip\'s menu');
+    check(choose(g, 'Take out of S1') === 'out 7 0' && !g.confirms.length, 'taken out of a linked region at once');
+    menuAt(g, X(40), LANE(0)); row(g, 'Show clip A in the sequencer').go(); check(g.views.pop() === '0:0', 'the Session clip it plays, in the sequencer');
+    menuAt(g, X(40), LANE(0)); row(g, 'Edit clip').go(); check(/Session clip A/.test(g.confirms.pop().title), 'Edit clip: as a double-click');
+    menuAt(g, X(40), LANE(0)); row(g, 'More for S1…').go(); check(/^S1, /.test(g.menu.title), 'and the region\'s own menu from there');
+    menuAt(g, X(70), LANE(0)); row(g, 'Take out of U2').go(); check(/notes in U2 go/.test(g.confirms[0].lines[0]), '⚠ a unique region\'s own notes: asked first');
+    menuAt(g, X(70), LANE(1)); check(choose(g, 'Add an empty clip') === 'blank 9 1', 'where it has none: an empty one');
+    menuAt(g, X(70), LANE(5)); check(/on the Move/.test(row(g, 'Add an empty clip').off), 'not on an Audio track, and why');
+    g.clipClipboard = { t: 1, c: 3 }; menuAt(g, X(70), LANE(1)); check(choose(g, 'Add clip D') === 'link 64 1 3', 'or the clip copied in the grid');
+    menuAt(g, X(40), LANE(2)); check(!/Add clip|Replace/.test(labels(g)), 'on its own track only');
+    menuAt(g, X(40), LANE(6)); check(labels(g) === 'More for S1…', 'a linked region has no empty clips to add');
+}
+{
+    const g = load();
+    menuAt(g, X(20), 10); check(g.menu.title === 'Bar 2' && choose(g, 'Play from here') === 'play 20', 'the ruler: play from there');
+    menuAt(g, X(20), 10); row(g, 'Put the playhead here').go(); check(g.get('songAt') === 20, 'or put the playhead there');
+    menuAt(g, X(20), 10); check(choose(g, 'Insert 1 bar here') === 'ins 16 16', 'or open a bar');
+    menuAt(g, X(70), 30); check(labels(g) === 'Loop U2|Loop bar 5', 'the Loop row, no loop set: ' + labels(g));
+    check(choose(g, 'Loop U2') === 'loop 64 96', 'the region there');
+    g.push({ rui_song: '192:1:1:64:96' }); menuAt(g, X(20), 30);
+    check(choose(g, 'Start at bar 2') === 'loop 16 96', 'a loop\'s start is moved');
+    menuAt(g, X(130), 30); check(row(g, 'Start at bar 9').off && choose(g, 'End after bar 9') === 'loop 64 144', 'or its end, never past each other');
+    menuAt(g, X(20), 30); check(choose(g, 'Clear loop') === 'loopclr', 'or the loop cleared');
+    menuAt(g, 20, LANE(3)); check(g.gears.pop() === 3, 'a track\'s name has the track\'s menu');
+    /* Ctrl-click: a press, the menu, then the button up */
+    const n = g.asks().length;
+    g.els.songcv.fire('pointerdown', { clientX: X(20), clientY: 10, ctrlKey: true }); menuAt(g, X(20), 10); g.els.songcv.fire('pointerup', { clientX: X(20), clientY: 10, ctrlKey: true });
+    check(g.asks().length === n, '⚠ Ctrl-click opens the menu and plays nothing');
+}
+{
+    const g = load(); let held = null;
+    g.setTimeout = f => { held = f; return 1; };
+    const fire = (t, x, y) => g.els.songcv.fire(t, { clientX: x, clientY: y, pointerType: 'touch' });
+    fire('pointerdown', X(70), REG); held(); check(/^U2/.test(g.menu.title) && g.menuAte, 'held, a finger has the menu; its lifting chooses nothing');
+    fire('pointermove', X(71), REG); fire('pointerup', X(71), REG); check(g.menu && !g.asks().length, 'lifted: it stays, nothing moved');
+    fire('pointerdown', X(70), REG); held(); fire('pointermove', X(106), REG); check(g.menu === null, 'carried off: the menu goes'); fire('pointerup', X(106), REG);
+    check(g.asks().pop() === 'move 9 96 0', 'and the region moves'); g.answer(0);
+    const n = g.asks().length;
+    fire('pointerdown', X(20), 30); held(); fire('pointerup', X(20), 30); check(g.menu.title === 'Loop' && g.asks().length === n, '⚠ held on the Loop row: the menu, no loop set');
 }
 /* ---- clips and scenes from the grid ---- */
 {
