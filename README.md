@@ -6,9 +6,9 @@
 </p>
 
 dAVEBOx SA is an 8-track sequencer and sampler for Ableton Move: clips and
-scenes on the pads, a sound of your choice on every track (or samples of its
-own), note effects and automation per clip, a channel strip on every track, and
-a browser editor on the same Wi-Fi.
+scenes on the pads, a song timeline to arrange them on, a sound of your choice on
+every track (or samples of its own), note effects and automation per clip, a
+channel strip on every track, and a browser editor on the same Wi-Fi.
 
 **SA stands for standalone session.** dAVEBOx SA is not a tool or overtake
 module running inside [Schwung](https://github.com/charlesvestal/schwung)'s
@@ -51,6 +51,18 @@ or samples of its own on an Audio or Slicer track.
 
 <table><tr><td align="center" width="50%"><img src="docs/readme/screen-track-view.png" width="360" alt="Track View: every track's clip, the key and the bank"><br><sub>Track View: every track's clip, the key and the bank</sub></td><td align="center" width="50%"><img src="docs/readme/screen-note-edit.png" width="360" alt="Hold a step to edit its note, length, velocity and more"><br><sub>Hold a step to edit its note, length, velocity and more</sub></td></tr></table>
 
+**Song Mode**
+
+- Arrange your clips on a timeline: the step buttons are the song, at any zoom.
+- Place clips by hand, or launch them live and dAVEBOx writes the song as you
+  play.
+- A region of the song can follow your clips or hold its own copies, which you
+  edit, record into and bake without touching the originals.
+- Split, merge, copy and move regions, loop any part, or flatten the whole song
+  into one.
+
+<table><tr><td align="center" width="50%"><img src="docs/readme/screen-song.png" width="360" alt="Song Mode: each region of the song, a row per track, and the loop"><br><sub>Song Mode: the regions, a row per track, and the loop</sub></td><td align="center" width="50%"><img src="docs/readme/screen-global-macros.png" width="360" alt="A global macro: knob 1 plays track 5's cutoff"><br><sub>Global macros: one knob reaches any track</sub></td></tr></table>
+
 **Samples**
 
 - **Audio tracks** play a sample per clip, in time: loop points as fine as a
@@ -83,8 +95,10 @@ or samples of its own on an Audio or Slicer track.
   one-knob compressor, like a mixing desk's.
 - Four insert effects per track, two send buses, master effects and two LFOs
   per track — on Move's instruments as well as Schwung's.
-- Macros: one knob moves several parameters, each over its own range.
-- Sound snapshots, and SnapMorph to glide between them on one knob.
+- Macros: one knob moves several parameters, each over its own range. Every track
+  has eight, and eight global ones reach every track, the sends and the master.
+- Sound snapshots, and SnapMorph to glide between them on one knob, for a track or
+  the whole set.
 - Automation for any parameter, in lanes of their own length, recorded from
   the knobs or drawn per step.
 
