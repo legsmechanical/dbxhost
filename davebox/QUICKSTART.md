@@ -220,6 +220,8 @@ You now know enough to make complete patterns. When you're ready for more:
   Track View to set the loop window: [Clip length & the loop](MANUAL-SA.md#74-clip-length-and-the-loop).
 - **Recording live** — press **Record** to capture pad playing into a clip:
   [Recording](MANUAL-SA.md#101-recording).
+- **Arranging a song** — hold **Shift** and press **Note/Session** to lay your
+  clips out on a timeline: [Song Mode](MANUAL-SA.md#23-song-mode).
 - **Automation** — record knob moves that play back with the clip:
   [Automation](MANUAL-SA.md#14-automation).
 - **The Conductor** — a track that transposes all the others in real time:
