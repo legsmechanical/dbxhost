@@ -3,14 +3,11 @@ name: Manual site
 # The dAVEBOx SA manual as a public web page (GitHub Pages), so it can be shared
 # with a link: https://legsmechanical.github.io/dbxhost/
 #
-# Published on every release tag, so the page matches the release users install.
+# Not published from this TEST build: the page stays at the release users install.
 # "Run workflow" (workflow_dispatch) publishes the current main on demand.
 # The page is the same self-contained file release.yml attaches to each release.
 
 on:
-  push:
-    tags:
-      - 'v*'
   workflow_dispatch:
 
 permissions:

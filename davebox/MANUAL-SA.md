@@ -43,6 +43,7 @@ dAVEBOx as an ordinary tool inside official Schwung, read [`MANUAL.md`](MANUAL.m
 - A track holds 16 clips, and only one of them plays at a time. An Audio track has a sample in each
   clip, and a Slicer track has one sample that its clips play in slices.
 - A scene is one clip from each of the 8 tracks, launched together.
+- A song arranges clips and scenes on a timeline. See [Song Mode](#23-song-mode).
 - The whole thing is saved as a dAVEBOx project. See [Projects](#51-the-project-picker).
 
 Tracks and clips are the same objects as on Move; scenes are dAVEBOx's own. dAVEBOx replaces
@@ -60,6 +61,8 @@ Move's sequencer, not its instruments.
 | Pads | Play notes or drum lanes | The clip grid |
 | Steps | The clip's steps | Launch scenes |
 
+To arrange clips into a song, hold [Shift] and press [Note/Session] for [Song Mode](#23-song-mode).
+
 ## 1.3 Five Kinds of Track
 
 | Type | How it works |
@@ -68,7 +71,7 @@ Move's sequencer, not its instruments.
 | Drum | The pads become 32 drum lanes, each its own step sequence. See [Drum Clips](#9-drum-clips) |
 | Audio | Each clip plays its own sample, in time with the project. See [Audio Tracks](#16-audio-tracks) |
 | Slicer | One sample for the track, cut into slices you play and sequence from the pads. See [Slicer Tracks](#17-slicer-tracks) |
-| Conductor | Plays no notes of its own; it transposes the other tracks live. See [The Conductor](#25-the-conductor) |
+| Conductor | Plays no notes of its own; it transposes the other tracks live. See [The Conductor](#26-the-conductor) |
 
 ## 1.4 Coming from Move
 
@@ -95,7 +98,7 @@ Where dAVEBOx differs:
 | The knobs play the selected device, and the jog picks the device. | The knobs play a bank: clip settings, sequencer effects, sound, macros or automation. The jog's bank map picks the bank. See [Banks and the Bank Map](#4-banks-and-the-bank-map). |
 | When you hold a step, the jog sets length and Volume sets velocity. | When you hold a step, the knobs set pitch, length, velocity, nudge and more. See [Editing notes](#86-editing-notes). |
 | You browse a track's presets with the jog. | On a Move track, you open Move's own editor from the track's menu and browse there. See [Choosing a track's sound](#201-choosing-a-tracks-sound). |
-| [Mute] and a track button mutes a track; add [Shift] to solo. | In Track View, press [Mute], or hold [Shift] and press [Mute]. In Session View, hold [Mute] and touch a track's knob. See [Mute and solo in Session View](#232-muting-in-session-view). |
+| [Mute] and a track button mutes a track; add [Shift] to solo. | In Track View, press [Mute], or hold [Shift] and press [Mute]. In Session View, hold [Mute] and touch a track's knob. See [Mute and solo in Session View](#242-muting-in-session-view). |
 | You hold a track button and turn Volume to set its level. | Hold [Shift] and turn the Volume knob to set the active track's volume. In Session View the knobs are a mixer. |
 | [Shift] + [Step 8] turns on 16 Pitches for a drum track. | [Shift] + [Step 8] switches the right-hand pads between velocity zones and Note Repeat. See [Drum Clips](#9-drum-clips). |
 
@@ -107,7 +110,7 @@ and samples installed in your Schwung. It needs Schwung installed and does not r
 
 - A reboot returns you to official Schwung, unless you made dAVEBOx your boot default.
 - Samples, presets and modules are shared between the two, but settings are not. See
-  [dAVEBOx and official Schwung](#303-davebox-and-official-schwung).
+  [dAVEBOx and official Schwung](#313-davebox-and-official-schwung).
 - Your Move Sets are not shared. dAVEBOx keeps its own [projects](#51-the-project-picker).
 
 An earlier form of dAVEBOx runs as an ordinary tool inside official Schwung and is described in
@@ -178,7 +181,7 @@ The [Quick Start](QUICKSTART.md) walks you through a first pattern.
 <img src="docs/working/img/move-controls.svg" alt="Move's top panel, labelled with what each control does in dAVEBOx">
 
 Each named button also works as a modifier when you hold it. The
-[Quick Reference](#31-quick-reference) lists every gesture.
+[Quick Reference](#32-quick-reference) lists every gesture.
 
 The four side buttons left of the pads launch the active track's clips in Track View, and whole
 scenes in Session View. [+] and [−] shift the pads' octave; on a drum track they shift the lane
@@ -190,18 +193,19 @@ Press [Play] to start and stop. With modifiers:
 
 - To restart from the top, hold [Shift] and press [Play].
 - In Track View, hold [Loop] and press [Play] to restart with the current clip at the page you are
-  looking at.
+  looking at. A page outside the loop wraps into it, so the clip always restarts inside its loop.
 - To turn the metronome on or off, hold [Mute] and press [Play].
 - To stop every clip while playing, hold [Delete] and press [Play]. While stopped, the same gesture
   sends a MIDI panic.
 
 dAVEBOx can also lock to Move's transport or send clock to external gear; see
-[Clock Follow](#282-clock-follow).
+[Clock Follow](#292-clock-follow).
 
 ## 3.3 Switching Views
 
 On either view's overview (its home screen), press [Note/Session] to switch between Track View and
-Session View. Hold it to peek at the other view.
+Session View. Hold it to peek at the other view. To open the song, or return from it, hold [Shift]
+and press [Note/Session]; see [Song Mode](#23-song-mode).
 
 Anywhere else, such as a bank page, a menu or a dialog, [Note/Session] closes everything and takes
 you to Session View in one press.
@@ -242,13 +246,17 @@ open the clip in Track View instead, hold [Shift] and tap its pad.
 ## 3.6 Menus, Lists and Typing
 
 To open Project Settings, hold [Shift] and press [Step 2]. Every row is listed in
-[Project Settings](#301-project-settings) and
-[Settings for the Whole Move](#302-settings-for-the-whole-move); many also have a [Shift] + Step
-shortcut, listed in the [Quick Reference](#31-quick-reference).
+[Project Settings](#311-project-settings) and
+[Settings for the Whole Move](#312-settings-for-the-whole-move); many also have a [Shift] + Step
+shortcut, listed in the [Quick Reference](#32-quick-reference).
 
 In a list, turn the jog to move and press it to open or change a row. A number shows in [brackets]
 while you change it; press again to set it. In a list of choices, [Back] leaves the value as it was.
 In Project Settings, [Back] also cancels a change in progress.
+
+A row's end says what a press does. A row ending in ... asks you something first: a Yes or No, a
+name, a length, or what to pick. A row with > at the right opens another list or screen. A row with
+neither does its job at once.
 
 ### 3.6.1 Typing a Name
 
@@ -258,7 +266,7 @@ it. The last page of keys holds symbols, the comma among them.
 ### 3.6.2 Speaking a Name
 
 You can also speak a name: on the keyboard, hold [Record], speak, and let go. Dictation is an add-on
-that you install once from Project Settings (see [Dictation](#302-settings-for-the-whole-move)).
+that you install once from Project Settings (see [Dictation](#312-settings-for-the-whole-move)).
 
 - The limit is 30 seconds per take, and it understands English only.
 - It works only while the music is stopped.
@@ -287,6 +295,10 @@ What each one keeps is described with the thing itself: [steps](#86-editing-note
 [pages](#74-clip-length-and-the-loop), [scenes](#223-scenes),
 [Audio and Slicer clips](#166-copying-clearing-and-undo), [banks](#44-resetting-a-bank) and
 [projects](#51-the-project-picker).
+
+A clip longer than 16 bars, or one with a lot of recorded automation, copies whole like any
+other; it can take a moment while dAVEBOx makes room for it. If the song's memory is full, the
+screen says CAN NOT COPY / NOT ENOUGH MEMORY and nothing changes.
 
 [Undo] reverses the last edit, and [Shift] + [Undo] redoes it. It is one step deep.
 
@@ -324,7 +336,7 @@ and Slicer tracks put SAMPLE or SLICER on INST's pad and REMIX on DELAY's. An Au
 INPUT below CLIP and nothing in IN.
 
 On a Conductor the second column is the RSPD group, which sets how the other tracks respond. See
-[The Conductor's banks](#253-the-conductors-banks).
+[The Conductor's banks](#263-the-conductors-banks).
 
 ### 4.1.1 Screens on the Map
 
@@ -343,7 +355,7 @@ has only MIDI FX, and a Conductor has none.
 
 To switch view under the map, keep holding the jog and press [Note/Session].
 
-To jump straight to LIVE ARP, hold [Shift] and hold [Step 11].
+To jump straight to LIVE ARP, hold [Shift], touch Volume and hold [Step 11].
 
 ### 4.1.3 From Inside a Screen
 
@@ -357,7 +369,7 @@ The map doesn't come up over the on-screen keyboard, over a question, or while [
 ## 4.2 Playing a Bank
 
 Touch a knob or the jog to see the bank's page; let go and the overview is back.
-[Card Hold](#301-project-settings) in Project Settings keeps the page up for half a second, one or
+[Card Hold](#311-project-settings) in Project Settings keeps the page up for half a second, one or
 two after you let go.
 
 A knob with named choices, such as an arp style, opens its list while you turn it.
@@ -392,7 +404,7 @@ On AUTOMATION, hold [Delete] and click the jog to clear the lane under the curso
 
 To reset every parameter in the bank you are on, hold [Delete] and click the jog. One-shot actions
 (Stretch, Shift, Legato and Crop) are left alone, and on a paged bank only the page showing is
-reset. This doesn't work on ALL LANES, STEP, or the Conductor's ON/OFF, OCTAVE and TIMING banks.
+reset. Each parameter goes back to the value a new clip starts with. This doesn't work on ALL LANES, STEP, or the Conductor's ON/OFF, OCTAVE and TIMING banks.
 On a drum track's RPT GROOVE bank, or on any bank while Note Repeat is on, it resets the selected
 lane's groove.
 
@@ -414,7 +426,7 @@ whole clip.
 |---|---|
 | PAD MODE | [Pad layouts](#82-pad-layouts) (melodic), [The SLICER editor](#172-the-slicer-editor) (Slicer) |
 | LIVE ARP, RPT GROOVE | [Live input modifiers](#135-live-input-modifiers) |
-| MACROS | [The MACROS bank](#241-the-macros-bank) |
+| MACROS | [The MACROS bank](#251-the-macros-bank) |
 | AUTOMATION | [Automation](#14-automation) |
 | MIX | [Track levels](#211-track-levels) and [the channel strip](#212-the-channel-strip) |
 | STEP | [Editing notes](#86-editing-notes) |
@@ -423,7 +435,7 @@ whole clip.
 | SAMPLE, SLICER | [SAMPLE](#162-the-sample-editor), [The SLICER editor](#172-the-slicer-editor) |
 | NOTE FX, HARMONY, DELAY, SEQ ARP | [Sequencer Effects](#13-sequencer-effects) |
 | REMIX | [REMIX](#18-remix) |
-| ON/OFF, OCTAVE, TIMING | [The Conductor's banks](#253-the-conductors-banks) |
+| ON/OFF, OCTAVE, TIMING | [The Conductor's banks](#263-the-conductors-banks) |
 
 ---
 
@@ -474,13 +486,14 @@ dAVEBOx saves as you go, but never during playback: it saves when you stop the t
 after your last edit while stopped, at the end of a recording, and when you suspend, quit or switch
 projects. There is no manual save; for named backups, use [Save state](#53-save-states).
 
-A project has a size limit of about 1 MB. Past it, dAVEBOx shows PROJECT TOO BIG and saves only
-when you quit or suspend, until you remove some clips.
+A project has a size limit of about 4 MB. Past it, dAVEBOx shows PROJECT TOO BIG / NOT SAVED and
+saves nothing, quitting and suspending included, until you remove some clips: the project keeps
+its last save.
 
 ### 5.2.1 Leaving and Suspending
 
 To leave dAVEBOx and hand the device back to official Schwung, hold [Shift] and press [Back] from
-anywhere, or choose Quit in Project Settings. Either one saves first.
+anywhere and answer Yes to QUIT dAVEBOx?, or choose Quit in Project Settings. Either one saves first.
 
 To use Move while dAVEBOx keeps playing in the background, choose Suspend session in Project
 Settings. To come back, hold [Shift] and hold [Step 13] for half a second, or press [Shift] +
@@ -502,17 +515,17 @@ Snapshots survive Clear Sess.
 Snapshots saved by a different dAVEBOx version can't be loaded.
 
 The other kinds of preset and snapshot are compared in
-[Presets and Snapshots at a Glance](#3111-presets-and-snapshots-at-a-glance).
+[Presets and Snapshots at a Glance](#3212-presets-and-snapshots-at-a-glance).
 
 ## 5.4 Templates
 
 A template is a starting point for new projects. To save one, choose Save as Template... in Project
-Settings. It keeps each track's instrument, effects, MACROS and track settings, and the project
-settings. No clips, notes or automation come along, and every sequencer bank starts at its default.
+Settings. It keeps each track's instrument, effects, MACROS and track settings, its groove amounts and
+Input Quantize, and the project settings, including a loaded groove. No clips, notes or automation come along, and every sequencer bank starts at its default.
 A Slicer comes along whole, sample included; Audio tracks arrive empty.
 
 To use a template, see [Creating a Project](#512-creating-a-project). To rename, replace or delete
-one, choose Templates... in Project Settings.
+one, choose Templates in Project Settings.
 
 If a template uses a module this Move doesn't have, that slot starts empty (MODULES MISSING).
 
@@ -521,7 +534,7 @@ If a template uses a module this Move doesn't have, that slot starts empty (MODU
 The Projects page of the web manager (move.local:7700, during a session) can download one project
 or all of them, templates included, as a file. Stop playback before you download the open project,
 or its last second of edits may not be in the file. See
-[dAVEBOx and official Schwung](#303-davebox-and-official-schwung).
+[dAVEBOx and official Schwung](#313-davebox-and-official-schwung).
 
 To restore, upload a downloaded file, on this Move or another one. Each project is added on the
 first free pad; nothing on the Move is replaced, so restoring a project you still have
@@ -532,8 +545,8 @@ Samples and recordings from your Move library aren't part of a project and don't
 ## 5.6 Compatibility and What's Saved
 
 dAVEBOx opens every project an earlier version saved. A project saved by a newer dAVEBOx says
-PROJECT TOO NEW and is left as it is, never erased. Once saved, a project made before dAVEBOx 1.1
-opens in dAVEBOx 1.0.0 without its automation.
+PROJECT TOO NEW and is left as it is, never erased. dAVEBOx 2.0.1 says so for a project with a song,
+a clip longer than 16 bars or a very long automation lane, and opens the rest.
 
 dAVEBOx 1.1.3 and earlier can't read a project saved by this version, and ask to erase it. If you go
 back to one of those versions, answer No.
@@ -546,13 +559,13 @@ projects start fresh.
 # 6. Tempo, Key and Groove
 
 Tempo, metronome, key, scale and groove belong to the project. You set them in Project Settings:
-hold [Shift] and press [Step 2]. Every row is listed in [Project Settings](#301-project-settings).
+hold [Shift] and press [Step 2]. Every row is listed in [Project Settings](#311-project-settings).
 
 ## 6.1 Tempo and Metronome
 
 > 🎬 **Video:** [Tutorial 1.4: Tempo and key](https://youtu.be/3kP6Zwm79_0?t=227) (from 3:47)
 
-BPM sets the tempo, from 40 to 250. While [Clock Follow](#282-clock-follow) is on, it reads Move
+BPM sets the tempo, from 40 to 250. While [Clock Follow](#292-clock-follow) is on, it reads Move
 and the project follows Move's tempo.
 
 To tap the tempo, hold [Shift] and press [Step 5], then tap any pad in time.
@@ -645,7 +658,7 @@ Track View always shows the current clip of the active track. To choose the bank
 | Drum | Mode, Drums | 32 drum lanes, each its own step sequence. See [Drum Clips](#9-drum-clips). |
 | Audio | Instmt/Dest, Audio | A sample per clip. See [Audio Tracks](#16-audio-tracks). |
 | Slicer | Instmt/Dest, Slicer | One sample, chopped; each clip is a sequence of slices. See [Slicer Tracks](#17-slicer-tracks). |
-| Conductor | Instmt/Dest, Conductor | Plays no notes and transposes the other tracks. See [The Conductor](#25-the-conductor). |
+| Conductor | Instmt/Dest, Conductor | Plays no notes and transposes the other tracks. See [The Conductor](#26-the-conductor). |
 
 Mode is a row of the track's TRACK CONFIG menu. Audio, Slicer and Conductor are in the Instmt/Dest picker, after the Move instruments: hold [Shift] and click the jog on the Instmt/Dest row. Choosing an instrument in the same picker turns the track back into an ordinary one.
 
@@ -653,11 +666,11 @@ Track 1 of a new project starts as a drum track, and the rest as melodic. A trac
 
 ## 7.2 Changing Type
 
-A track cannot change type while the transport is playing.
+A track cannot change type while the transport is playing. If you press [Play] while a change is still waiting to start, it does not happen and the screen says CAN NOT CONVERT / STOP PLAYBACK.
 
-Changing type keeps your notes across all 16 clips. It resets the sequencer effects (NOTE FX, HARMONY, DELAY and SEQ ARP).
+Changing type keeps your notes across all 16 clips. It resets the sequencer effects (NOTE FX, HARMONY, DELAY and SEQ ARP). A track with a lot of notes, or a clip longer than 16 bars, can take a moment to change; the track stays silent until the change is done. If there is no room for it, the screen says CAN NOT CONVERT and the track stays as it was.
 
-From melodic to drum, each pitch becomes its own lane and per-step conditions are dropped. Note that a clip with more than 32 pitches loses the least-used ones.
+From melodic to drum, each pitch becomes its own lane, the same lane in every clip, and per-step conditions are dropped. Note that a track with more than 32 pitches across its clips loses the least-used ones.
 
 From drum to melodic, dAVEBOx does not ask. The lanes merge into one clip, with the length of the first lane that has notes, and per-step conditions are dropped.
 
@@ -678,7 +691,7 @@ To stop the playing clip at the end of its page, press its side button; press it
 The side buttons take the gestures in [Copy, Delete and Undo](#37-copy-delete-and-undo):
 
 - [Copy] and a side button, then another side button, copies the clip to that slot. [Shift] and [Copy] cuts it.
-- [Delete] and a side button clears the clip's notes and automation, and frees its length for the next recording.
+- [Delete] and a side button clears the clip's notes, step conditions and automation, and frees its length for the next recording.
 - [Shift], [Delete] and a side button resets the clip: notes and all parameters.
 
 ## 7.4 Clip Length and the Loop
@@ -695,7 +708,7 @@ Note that the loop length cannot be changed while a take is recording.
 
 Seq Follow keeps the step buttons on the page that is playing. It is one switch for the whole device and is remembered between sessions.
 
-To turn it on or off, hold [Left] or [Right] and press [Play]; the transport is not affected. It works in the module editors too, but not in Session View. A small play-to-bar mark to the left of `Vel:` shows it is on.
+To turn it on or off, hold [Left] or [Right] and press [Play]; the transport is not affected. It works in the module editors and in [Song Mode](#23-song-mode) too, but not in Session View. A small play-to-bar mark to the left of `Vel:` shows it is on.
 
 If you press [Left] or [Right] while the transport runs, Seq Follow pauses and the mark blinks. It follows again the next time the transport stops. Restarting with [Shift] and [Play], or [Loop] and [Play], is not a stop, so the pause stays.
 
@@ -709,9 +722,12 @@ Hold [Loop] for the loop view. The step buttons now stand for pages, and a page 
 
 Notes outside the loop are kept, and return when you widen it.
 
+A clip that is playing stays in time when its length or loop changes: it carries on from where it
+would be had it always had the new length.
+
 To keep the loop view up hands-free, tap [Loop] instead of holding it; [Loop] blinks white and the pads keep playing. Press [Loop] or [Back] to close it.
 
-Note that a press of [Loop] that already does something else still does only that. On a drum track with a latched repeat it releases the repeat, and while the arpeggiator's latch holds notes it clears them.
+Note that a press of [Loop] that already does something else still does only that. On a drum track with a latched repeat it releases the repeat, and while LIVE ARP's latch holds notes it clears them. With pads held on a melodic or Slicer track, it latches or unlatches LIVE ARP (see [LIVE ARP](#1351-live-arp)).
 
 ### 7.4.3 Copying Pages
 
@@ -912,11 +928,11 @@ If the last thing you did while holding the step was turn a knob to set a lock, 
 
 > 🎬 **Video:** [Tutorial 3.4: Steps that decide for themselves](https://youtu.be/36-v3uYKR78?t=261) (from 4:21)
 
-- Iteration (Iter) plays the step only on certain passes of the loop: `2:3` plays on the 2nd pass of every three. The counter resets when you stop the transport and press [Play] again.
+- Iteration (Iter) plays the step only on certain passes of the loop: `2:3` plays on the 2nd pass of every three. The counter resets when you stop the transport and press [Play] again; [Undo] leaves it where it is.
 - Probability (Prob) gives the step a chance of playing, from 100 % down to 1 %. The roll is per note, so chords thin out unevenly.
 - Ratchet (Ratch) retriggers the step 2, 3 or 4 times within its slot.
 
-Removing the step's last note clears its conditions.
+Removing the step's last note clears its conditions, and so does clearing the clip. Stretch, Shift, doubling the loop and copying a page take each step's conditions along with its notes.
 
 ---
 
@@ -942,6 +958,8 @@ The 16 velocity zones, from 8 at the bottom left to 127 at the top right, set th
 
 A lane's sound is set by its MIDI note, on the [NOTE FX bank](#131-note-fx): knob 1 moves it by an octave and knob 2 by a semitone. A new drum track's bank A plays notes 36–51, so a Move kit lines up pad for pad.
 
+A lane's note is set for the whole track, not per clip: every clip on the track, and the song, plays that lane on the same note. A clip copied from another drum track plays on this track's notes.
+
 Editing a hit works the same as [editing a note](#86-editing-notes), without the pitch knobs: Leng, Vel and Nudg are on knobs 1–3, and Iter, Prob and Ratch on 5–7. Note that on a drum hit, pressing the same later step again does not shorten it.
 
 ## 9.3 Per-Lane Loops
@@ -952,13 +970,15 @@ Each lane has its own loop length, so lanes of different lengths make a polyrhyt
 
 To set the selected lane's length, hold [Loop] and turn the jog, or use the [loop view](#74-clip-length-and-the-loop). On the ALL LANES bank, these set every lane at once.
 
+Hits and their conditions past a lane's loop are kept, and saved with the project, ready for when you widen it.
+
 The transforms need a lane's loop to start on [Step 1]. To crop, touch knob 6 on DRUM LANE for the selected lane, or knob 5 on ALL LANES for every lane, and click the jog.
 
 ## 9.4 Note Repeat
 
 > 🎬 **Video:** [Tutorial 2.3: Note Repeat](https://youtu.be/qqZKsu6e244?t=188) (from 3:08)
 
-Note Repeat retriggers a lane at a steady rate. Hold [Shift] and press [Step 8] to cycle the right pads between velocity zones and the two repeat modes. Opening a project puts the right pads back on velocity zones.
+Note Repeat retriggers a lane at a steady rate. Hold [Shift], touch Volume and press [Step 8] to cycle the right pads between velocity zones and the two repeat modes. Opening a project puts the right pads back on velocity zones.
 
 The bottom two rows of the right pads are rates, straight and then triplet. The top two rows are an 8-step gate mask (see the [drum pad diagram](#91-the-drum-pads)).
 
@@ -985,9 +1005,10 @@ Per-step velocity and timing are on the [RPT GROOVE bank](#1352-rpt-groove).
 The lane pads take the gestures in [Copy, Delete and Undo](#37-copy-delete-and-undo), and a mute and solo of their own:
 
 - To copy a lane, hold [Copy], tap its pad, then tap another lane. The destination keeps its own MIDI note. [Shift] and [Copy] cuts.
-- To clear a lane's hits, hold [Delete] and tap its pad.
+- To clear a lane's hits and their conditions, hold [Delete] and tap its pad.
 - To reset a lane, hold [Shift] and [Delete] and tap its pad. This resets its hits, length, loop, effects and repeat groove, but keeps its sound.
 - To mute a lane, hold [Mute] and tap its pad. To solo it, hold [Shift] and [Mute] and tap its pad.
+  A muted lane does not repeat, even while you hold its pad in a Note Repeat mode.
 - To clear the track's lane mutes and solos, hold [Delete] and press [Mute].
 
 ---
@@ -1016,9 +1037,9 @@ Note that recording needs the Forward [playback direction](#121-the-clip-bank). 
 
 Step recording places notes one step at a time, without the transport running. It works on melodic tracks only.
 
-To start, stop the transport and hold [Shift] and press [Record]. A blinking white cursor starts at the first step of the page you are viewing. Tap a pad, or several for a chord; the cursor moves on when you let go.
+To start, stop the transport and, in Track View, hold [Shift] and press [Record] (in Session View the same press [records your clips into the song](#23-song-mode)). A blinking white cursor starts at the first step of the page you are viewing. Tap a pad, or several for a chord; the cursor moves on when you let go.
 
-To tie a note longer, press [Right] while holding its pads; [Left] with the pads held takes one step back off.
+To tie a note longer, press [Right] while holding its pads; each press adds one step at the clip's resolution. [Left] with the pads held takes one step back off.
 
 To enter a rest, press [Right] alone. [Left] alone steps back and erases what you entered there in this session; notes already in the clip stay. The cursor stops at the clip's last step and never wraps.
 
@@ -1066,7 +1087,7 @@ You can fill a clip with the notes from a standard MIDI file (`.mid`, `.midi`, `
 
 To open the MIDI browser, go to the CLIP or DRUM LANE bank, touch knob 8 and click the jog.
 
-Keep your MIDI files anywhere in your user data folder; the Files page of the [web manager](#303-davebox-and-official-schwung) uploads there. No MIDI files come with dAVEBOx.
+Keep your MIDI files anywhere in your user data folder; the Files page of the [web manager](#313-davebox-and-official-schwung) uploads there. No MIDI files come with dAVEBOx.
 
 ## 11.1 The List
 
@@ -1123,7 +1144,7 @@ The CLIP bank holds different things on each track type:
 | Drum | DRUM LANE and ALL LANES take its place | [The DRUM LANE Bank](#122-the-drum-lane-bank) |
 | Audio | Mode, Strch and Dir; the sample itself is on SAMPLE | [Audio track banks](#165-the-banks) |
 | Slicer | As a melodic clip's, plus >Seq› to lay the slices out as steps | [Slicer track banks](#175-the-banks) |
-| Conductor | Timing and direction, plus Cond Lock | [The Conductor's banks](#253-the-conductors-banks) |
+| Conductor | Timing and direction, plus Cond Lock | [The Conductor's banks](#263-the-conductors-banks) |
 
 ## 12.1 The CLIP Bank
 
@@ -1150,7 +1171,7 @@ Legato, Crop and Import MIDI are actions: touch the knob and click the jog. Lega
 
 Zoom, Stretch, Shift and Legato need the loop to start at step 1. If it starts later, Stretch says LOOP STARTS AFTER STEP 1 / CROP FIRST. Crop puts the loop at step 1.
 
-Input Quantize is one value per track, shared with the ALL LANES bank.
+Input Quantize is one value per track, shared with the ALL LANES bank. It applies to notes recorded from [LIVE ARP](#1351-live-arp) too.
 
 ### 12.1.1 Direction and Reverse Style
 
@@ -1161,7 +1182,7 @@ Reverse Style, the alternate of DIR, sets what backward playback does to each no
 - Step (the default) reverses the order of the steps. Each note still triggers at its start and sounds unchanged.
 - Audio also mirrors each note within its slot, with the note-on at the note's end and the note-off at its start, for a tape-reverse feel. In ping-pong, Audio plays the endpoints twice, so every note gets one forward and one reversed pass.
 
-Recording needs Forward direction. [Bake](#152-bake) and [export](#271-export-to-ableton) freeze the direction into the notes and reset it to Forward.
+Recording needs Forward direction. [Bake](#152-bake) and [export](#281-export-to-ableton) freeze the direction into the notes and reset it to Forward.
 
 ## 12.2 The DRUM LANE Bank
 
@@ -1224,7 +1245,7 @@ Everything runs as one chain, the live modifier first, then the effects:
 
 A track's MIDI FX module comes before all of this. Set to Post, the default, it plays first and the effects work on what it plays. Set to Pre, it sits on what you play live, before LIVE ARP and before recording. See Position — Pre or Post in [Editing a module](#205-editing-a-module).
 
-The project's [groove](#63-the-groove) is applied after the chain. [Performance Mode](#26-performance-mode) comes last.
+The project's [groove](#63-the-groove) is applied after the chain. [Performance Mode](#27-performance-mode) comes last.
 
 ## 13.1 NOTE FX
 
@@ -1279,13 +1300,13 @@ DELAY echoes every note in rhythm, on melodic and drum tracks.
 | 3 · REPTS | Number of echoes (0 = off). | 0 |
 | 4 · VELFB | Velocity change per repeat. | 0 |
 | 5 · PITFB | Pitch change per repeat (scale-aware). | 0 |
-| 6 · GATE | Fixed echo length (-- = natural). | -- |
-| 7 · RETRG | A new note clears the echoes in flight. | On |
+| 6 · GATE | Fixed echo length, kept even while the note it echoes is held (-- = as long as that note). | -- |
+| 7 · RETRG | A new note clears the echoes in flight; notes struck together (a chord) keep each other's. | On |
 | 8 · RAND | Pitch randomness on echoes. Alternate (ALGO): Pure, Gaus or Walk. | -- |
 
 Clock Feedback makes each echo come sooner (negative values) or later (positive values) than the last, like a bouncing ball.
 
-On a drum track DELAY has no pitch controls, and knobs 5–7 are Gate, Clock Feedback and Retrigger.
+On a drum track DELAY has no pitch controls, and knobs 5–7 are Gate (as knob 6 above), Clock Feedback (±100) and Retrigger.
 
 ## 13.4 SEQ ARP
 
@@ -1301,7 +1322,7 @@ SEQ ARP is an arpeggiator that runs after DELAY, on both sequenced and live note
 | 4 · GATE | Note length. Under 100 % shortens, over lengthens. | 100 % |
 | 5 · STEPS | How silenced steps behave: rest (Mute) or skip (Step). | Mute |
 | 6 · RETRG | Restarts the arp on each new note. | On |
-| 7 · SYNC | Waits for the next rate boundary. | On |
+| 7 · SYNC | Waits for the next rate boundary (a note a moment late still takes the one just passed). Off starts on the note. | On |
 
 The extra octaves set by OCT join the notes the style orders. For example, Down with OCT at +1 plays from the top octave down.
 
@@ -1327,15 +1348,19 @@ LIVE ARP arpeggiates live pad and external input only, on melodic tracks and Sli
 
 The controls match [SEQ ARP](#134-seq-arp), except that Retrigger defaults to Off. Knob 8 adds Latch (LATCH), which keeps the arp running after you let go of the pads.
 
-- To latch, press [Loop] while holding pads. Press [Loop] again with pads held to unlatch.
+Every note the arp plays lasts its Gate, including the last one: letting go of the pads stops the arp, and the note it was playing finishes its length.
+
+- To latch, press [Loop] while holding pads (with a LIVE ARP style set). Press [Loop] again with pads held to unlatch.
 - Press [Loop] with no pads held to clear the latched notes. Latch stays on.
 - Stop, [Delete] + [Play], or switching to Session View unlatches.
+
+Latch is saved with the project.
 
 On a Slicer, Step replaces Oct; see [Slicer track banks](#175-the-banks). Audio tracks have no LIVE ARP.
 
 To turn LIVE ARP on or off with the last style, hold [Shift] and press [Step 11].
 
-On a melodic track, hold [Shift] and hold [Step 11] for about half a second to open LIVE ARP; press [Back] to close it. On a Slicer, pick it on the bank map. LIVE ARP is an ordinary bank: the knobs stay on it after the page closes, and it is the second pad of the IN column on the bank map.
+On a melodic track, hold [Shift], touch Volume and hold [Step 11] for about half a second to open LIVE ARP; press [Back] to close it. On a Slicer, pick it on the bank map. LIVE ARP is an ordinary bank: the knobs stay on it after the page closes, and it is the second pad of the IN column on the bank map.
 
 LIVE ARP can't be automated, because its settings belong to the track rather than a clip. It is still available as a macro destination.
 
@@ -1366,6 +1391,8 @@ There are two ways to make automation: record it, or lock a step.
 ### 14.1.1 Recording It
 
 With the transport playing and [Record] armed, turn a knob. The move is written at the playhead for as long as your hand is on the knob, round the loop as many times as you hold it. See [Recording](#101-recording).
+
+A knob that belongs to another track, on the Session mixer or a global macro, records into that track's playing clip. If that track's clip is stopped, you hear the move but nothing is recorded.
 
 Each time you start, a notice gives the length of the lane you are recording onto, for example ● LANE: 2 BAR, or ● LANE: 13 ST when it isn't whole bars. The move repeats on that cycle.
 
@@ -1514,7 +1541,7 @@ You can add an empty lane to set its Wrap, Loop, Rate and Scale before writing a
 
 1. Click the jog on + Add lane, after the lanes.
 2. Choose where the parameter is, as you would for a macro: a module, a bank, Levels or MIDI. On an Audio track or a Slicer you can also choose Sample, and on a Slicer All Slices.
-3. Choose the parameter. See [The MACROS bank](#241-the-macros-bank).
+3. Choose the parameter. See [The MACROS bank](#251-the-macros-bank).
 
 The new lane's operations open. Choosing a parameter that already has a lane in this clip opens that lane.
 
@@ -1544,9 +1571,9 @@ When you copy to another track, automation of the track's levels and of dAVEBOx'
 
 ## 14.7 MIDI Targets
 
-A macro can point at Aftertouch or Pitch Bend on any track, and at any MIDI CC on a MIDI track. Setting this up is covered in [The MACROS bank](#241-the-macros-bank).
+A macro can point at Aftertouch or Pitch Bend on any track, and at any MIDI CC on a MIDI track. Setting this up is covered in [The MACROS bank](#251-the-macros-bank).
 
-MIDI target lanes work like any other and appear in the AUTOMATION list by name. Aftertouch played from the pads is recorded on its own, as the PADS row.
+MIDI target lanes work like any other and appear in the AUTOMATION list by name. On Stop and on a clip switch, Pitch Bend returns to centre, Aftertouch to zero, and a CC to its resting value. Aftertouch played from the pads is recorded on its own, as the PADS row.
 
 # 15. Bake and Live Merge
 
@@ -1567,15 +1594,19 @@ Bake scene and Resample scene then ask for the row: press a side button, or a st
 
 Bake renders a clip's sequencer effects (NOTE FX, HARMONY, DELAY and SEQ ARP) into plain notes, then resets those effects. The clip sounds the same.
 
+Automation of those effects, and of the clip's Dir, goes into the notes as it plays, and those lanes are removed. All other automation stays on the clip. To catch a lane longer than the clip, bake enough loops to cover it.
+
 To bake a melodic clip:
 
 1. In Track View, press [Sample] and choose Bake clip.
 2. Choose the loop count: 1×, 2× or 4×.
 3. Choose whether to wrap the delay tails, for a seamless loop.
 
-On a drum clip, Bake first asks whether to bake the whole clip or just the selected lane.
+Baking 2× or 4× makes the clip as long as all its passes: a 16-bar clip baked 4× becomes 64 bars. A clip longer than 16 bars bakes whole too, and so does a drum lane that long. Either can take a moment, and if the song's memory is full the screen says CAN NOT BAKE / NOT ENOUGH MEMORY and nothing changes.
 
-To bake a scene, press [Sample] in Session View, choose Bake scene, choose the row, then make the same choices. Empty clips are skipped.
+On a drum clip, Bake first asks whether to bake the whole clip or just the selected lane. Each lane keeps its Gate setting, so short hits stay as short as they played. Automation of the clip's Dir is baked in only with the whole clip; baking one lane leaves it on the clip.
+
+To bake a scene, press [Sample] in Session View, choose Bake scene, choose the row, then make the same choices. Empty clips are skipped. Every clip on the row bakes as a single clip does, past 16 bars too, and one [Undo] puts the whole row back.
 
 A Slicer clip bakes its [REMIX](#181-the-remix-bank) first. The remixed steps, with their reversals and pitches written onto each step's own sound, become the clip's, and then NOTE FX bakes over them. The slices themselves are never changed.
 
@@ -1583,21 +1614,23 @@ An Audio clip has no notes to bake. Bake clip records what the clip plays, its [
 
 ### 15.2.1 Applying the Conductor
 
-When you bake a scene whose [Conductor](#25-the-conductor) clip has responding tracks, a last step, Apply Conductor?, can fold its transposition into those clips. Baking a single clip never applies the Conductor.
+When you bake a scene whose [Conductor](#26-the-conductor) clip has responding tracks, a last step, Apply Conductor?, can fold its transposition into those clips. Baking a single clip never applies the Conductor.
+
+A responding clip shorter than the Conductor's clip bakes as many passes as it takes for the two to line up, so every part of the Conductor's clip is heard in it: a 10-bar clip under a 16-bar Conductor clip becomes 80 bars.
 
 For an Audio clip, when the Conductor holds one shift wherever the clip hears it, the shift goes into the clip's Pitch and the track stops following. When the shift changes, the clip is left alone and the track keeps following the Conductor live. The notice names the tracks that still follow.
 
 ### 15.2.2 Baking with a MIDI FX Module
 
-When the clip's track has a MIDI FX module set to Post, loaded and not bypassed, Bake runs the module too, and the clip holds what you would hear: the module's notes with dAVEBOx's effects on them. It works with the transport running or stopped, and nothing is played.
+When the clip's track has a MIDI FX module set to Post, loaded and not bypassed, Bake runs the module too, and the clip holds what you would hear: the module's notes with dAVEBOx's effects on them. It works with the transport running or stopped, and nothing is played. It works past 16 bars too, and a 2× or 4× bake keeps every pass.
 
 The module is then bypassed, not removed, so the clip isn't processed twice. [Undo] puts the clip back. A Pre module is already in the clip, so the clip bakes instantly as usual.
 
-If a module bakes differently from how it plays, print it live instead: hold [Shift] on the confirm. With the transport stopped, the clip plays alone after a one-bar count-in (PRINTING), and what you hear becomes the clip. BAKE FAILED also suggests printing.
+If a module bakes differently from how it plays, print it live instead: hold [Shift] on the confirm. With the transport stopped, the clip plays alone after a one-bar count-in (PRINTING), and what you hear becomes the clip. A live print works past 16 bars too, and a 2× or 4× print keeps every pass, up to 1,024 bars in all; past that the screen says TAKE TOO LONG. BAKE FAILED also suggests printing.
 
 On a drum clip, each of the module's hits lands on the lane whose note it is, with that lane's effects. A hit that no lane plays is dropped.
 
-Scene bakes and [Export to Ableton](#271-export-to-ableton) stay instant and leave a Post MIDI FX module out. They tell you which tracks.
+Scene bakes and [Export to Ableton](#281-export-to-ableton) don't run the module: they leave a Post MIDI FX module out, and tell you which tracks.
 
 ## 15.3 Live Merge
 
@@ -1840,7 +1873,7 @@ Each of these comes back with one [Undo]:
 - a [Shift] and [Delete] reset;
 - a Resample In place, or a Flatten track (one [Undo] for every clip);
 - a Trim or Normalize to a New sample;
-- a visit to a chopping tool or the slice editor;
+- a visit to a chopping tool or the slice editor (every clip's steps come back with it, the copies in the song's unique regions too);
 - pasting an Audio clip onto a Slicer.
 
 Turning a setting isn't an [Undo] step of its own, and an Overwrite can't be undone.
@@ -1910,7 +1943,7 @@ With Warp, a tempo change re-stretches the sample in the background a moment lat
 
 ### 17.1.5 Following the Conductor
 
-A Slicer follows the [Conductor](#25-the-conductor) through the Conductor's ON/OFF bank, but starts with its switch off, both when the track becomes a Slicer and when a Conductor is made.
+A Slicer follows the [Conductor](#26-the-conductor) through the Conductor's ON/OFF bank, but starts with its switch off, both when the track becomes a Slicer and when a Conductor is made.
 
 ## 17.2 The SLICER Editor
 
@@ -2150,6 +2183,9 @@ You hear the input through the track's effects and fader while the take runs. Th
 
 On a Slicer, [Record] still records slices from the pads.
 
+You can also record into a song region's clip; see
+[Recording into a Region](#2351-recording-into-a-region).
+
 ### 19.1.3 The INPUT Bank
 
 To open the INPUT bank, hold the jog for the [bank map](#4-banks-and-the-bank-map) and tap the green pad above SAMPLE.
@@ -2164,7 +2200,7 @@ To open the INPUT bank, hold the jog for the [bank map](#4-banks-and-the-bank-ma
 
 Monitor Rec plays the input through the track while a take runs. On plays it always: straight to the output, and through the track while a take runs. Length Free records until you press [Record] again. With Overdub Replace, the clip's sound is left out while you record and comes back after a punch-out.
 
-Monitor, Input and Gain are one setting for the whole Move, also in [Project Settings](#301-project-settings), so you can set them with no Audio track. Length and Overdub belong to the track.
+Monitor, Input and Gain are one setting for the whole Move, also in [Project Settings](#311-project-settings), so you can set them with no Audio track. Length and Overdub belong to the track.
 
 To put all five back to their defaults, hold [Delete] and click the jog.
 
@@ -2250,11 +2286,11 @@ Flatten track does the same from TRACK CONFIG, and lets you record the effects t
 
 ### 19.3.3 Leaving Audio or Slicer
 
-Choosing an instrument on an Audio or Slicer track, or choosing the other of the two, clears every clip's steps and lets go of the samples. dAVEBOx asks first, and one [Undo] brings it all back. The files stay in the project until you [purge them](#194-the-projects-samples).
+Choosing an instrument on an Audio or Slicer track, or choosing the other of the two, clears every clip's steps and lets go of the samples. dAVEBOx asks first, and one [Undo] brings it all back (not when the song has unique regions: then that change cannot be undone). A track with a clip longer than 16 bars can take a moment while dAVEBOx makes room for its [Undo]; if there is none, the screen says CAN NOT CONVERT and the track stays as it was. The files stay in the project until you [purge them](#194-the-projects-samples).
 
 ### 19.3.4 Undoing a Flatten
 
-[Undo] right after a flatten brings the track back as it was, instrument, routing and effects included; effects that Post bypassed are switched back on. Hold [Shift] and press [Undo] to flatten it again. Choosing Audio in Instmt/Dest undoes the same way. Only the last change can be undone.
+[Undo] right after a flatten brings the track back as it was, instrument, routing and effects included; effects that Post bypassed are switched back on. Hold [Shift] and press [Undo] to flatten it again. Choosing Audio in Instmt/Dest undoes the same way. Only the last change can be undone, and not when the song has unique regions.
 
 ### 19.3.5 Faster Than Real Time
 
@@ -2277,18 +2313,18 @@ Picked samples, recordings, In place resamples, flattens and New Trims or Normal
 
 An Audio clip takes samples up to 30 minutes long, and a Slicer up to 4 minutes. A sample longer than a minute streams from the card, so a long one costs little memory.
 
-[Export to Ableton](#271-export-to-ableton) brings Audio and Slicer tracks across as Live audio tracks.
+[Export to Ableton](#281-export-to-ableton) brings Audio and Slicer tracks across as Live audio tracks.
 
 ### 19.4.1 Purging Samples
 
-Samples you no longer use stay in the project. To remove them, choose Purge samples in [Project Settings](#301-project-settings). It removes every sample that no clip, no Slicer, no [Undo] step and no saved state uses.
+Samples you no longer use stay in the project. To remove them, choose Purge samples in [Project Settings](#311-project-settings). It removes every sample that no clip, no Slicer, no [Undo] step and no saved state uses.
 
 ## 19.5 Schwung's Samplers
 
 For anything else, use Schwung's two samplers. Both work inside dAVEBOx.
 
 - Quantized Sampler: hold [Shift], touch the Volume knob and press [Sample].
-- Skipback: hold [Shift], touch the Volume knob and press [Capture]. Set its length under Host Settings... → Audio → Skipback Len.
+- Skipback: hold [Shift], touch the Volume knob and press [Capture]. Set its length under Host Settings → Audio → Skipback Len.
 
 ---
 
@@ -2368,7 +2404,7 @@ To change where the track's notes go, hold [Shift] and click the jog on Instmt/D
 | List: All | A filter, not an instrument. See below. |
 | None | A Schwung track with no instrument. Its MIDI FX, effects, levels and Presets stay. On a Schwung track, None removes the instrument. |
 | Move 1–4 | Play one of Move's four instruments. |
-| Conductor | A [Conductor](#25-the-conductor), after a confirmation, with the transport stopped. |
+| Conductor | A [Conductor](#26-the-conductor), after a confirmation, with the transport stopped. |
 | Audio, Slicer | An [Audio or Slicer track](#71-track-type). |
 | Every Schwung instrument, by name | A Schwung track with that instrument loaded. |
 | MIDI Ch 1–16 | A MIDI track, sending out the USB-A port on that channel. |
@@ -2384,7 +2420,7 @@ plays. To play it from a second track, point that track at the owner with Track 
 
 The List: All row filters the Schwung instruments to a list of your own; click the jog on it to
 choose or manage lists. To add an instrument to a list or take it out, hold [Shift] and click the
-jog on it.
+jog on it. Clearing or deleting a list asks first.
 
 ### 20.4.2 Editing a Move Instrument
 
@@ -2437,7 +2473,8 @@ full-screen waveform for a sample marker, the jog moves the marker, knob 8 zooms
 The last two pages are the same for every module.
 
 My Presets holds the module's own presets; the list auditions each as you scroll. To delete a
-preset, hold [Shift] and press the jog on it.
+preset, hold [Shift] and press the jog on it. On the page, Delete... deletes the preset you are on,
+after a confirm.
 
 Module holds Module Menu (the full parameter list), Module Help, Buses, Swap Module, Remove Module
 and, on a MIDI effect, Position. Remove Module is the way to empty an effect slot.
@@ -2477,7 +2514,8 @@ In a module editor, on MACROS, and for pan and the sends on MIX and in the sessi
 ### 20.6.1 Chain Presets
 
 Presets saves and loads the track's whole chain: instrument, effects and
-[macros](#241-the-macros-bank). To delete a preset, hold [Shift] and click the jog on it.
+[macros](#251-the-macros-bank). Loading one that changes a module asks first when macros or automation on the old module would be
+cleared. To delete a preset, hold [Shift] and click the jog on it.
 
 ### 20.6.2 LFOs
 
@@ -2513,11 +2551,11 @@ apply to the track are hidden.
 | Transpose | −24 to +24 st | Shifts everything the track plays. |
 | VelIn | Live, 1–127 | A fixed value overrides the input velocity. |
 | AftTch | Off, Poly, Chan | Pad aftertouch, on melodic tracks. A Move track offers Off and Poly. |
-| Looper | On, Off | Feeds [Performance Mode](#26-performance-mode). |
+| Looper | On, Off | Feeds [Performance Mode](#27-performance-mode). |
 | Mute Mode | MIDI, Audio | What muting the track does. See below. |
 | Grv Amt | Global, 0–100 % in 5 % steps | How much of the project's [groove](#63-the-groove) this track takes. |
 | Grv Timing, Grv Velocity, Grv Random | Global, 0–100 % in 5 % steps | Shown when a groove is loaded. |
-| Export to MIDI | (press) | Saves the clip you are on as a MIDI file. See [Export a clip as a MIDI file](#272-export-a-clip-as-a-midi-file). |
+| Export to MIDI | (press) | Saves the clip you are on as a MIDI file. See [Export a clip as a MIDI file](#282-export-a-clip-as-a-midi-file). |
 | Flatten track | (press) | Records every clip and turns the track into an Audio track. See [Flattening a track](#193-flattening-a-track). |
 | Parallel | On, Off | Runs the instrument on another processor core. See below. |
 
@@ -2546,7 +2584,8 @@ To reach a send's effects, touch the Send A or Send B knob and click the jog. Th
 the same on its SEND A and SEND B pages.
 
 On a MIDI track, MIX holds that track's controllers instead: Expression, Pan, Mod, Sustain,
-Program, Bank MSB and Bank LSB.
+Program, Bank MSB and Bank LSB. Program and the banks belong to the clip: a clip sends them when it
+launches, and a copied or cut clip takes them along.
 
 ## 21.2 The Channel Strip
 
@@ -2629,14 +2668,16 @@ instrument, before the strip. See [Resampling a scene or clip](#192-resampling-a
 
 The pads show the clip grid: a column for each track and a row for each scene. Four of the 16 rows
 are visible at a time; press [+] and [−] to scroll. The knobs are the
-[session mixer](#213-the-session-mixer).
+[session mixer](#213-the-session-mixer). To arrange your clips into a song, see
+[Song Mode](#23-song-mode).
 
 <img src="docs/working/img/pads-session.svg" alt="Session View: a column per track and a row per scene; the side buttons launch the row beside them, the step buttons launch scenes 1–16, and + / − scroll through the 16 rows.">
 
 ## 22.1 Launching Clips
 
 To launch a clip, tap its pad. Clips launch at once by default; to quantize, set Launch in
-[Project Settings](#301-project-settings).
+[Project Settings](#311-project-settings). When a clip launches at once, a note the old clip is
+already sounding plays to its end; notes it had not yet started are dropped.
 
 - To stop the playing clip, tap it. It stops at the end of its page. Tap it again to cancel the stop.
 - To cancel a queued launch, tap the queued clip.
@@ -2665,17 +2706,297 @@ Clips copy and clear as described in [Copy, Delete and Undo](#37-copy-delete-and
 
 To launch a scene, press the side button beside its row, or [Step 1] … [Step 16] for any of the 16
 rows. To launch it at the end of the current page, hold [Shift] and press the side button. A track
-whose clip in that row is empty falls silent.
+whose clip in that row is empty falls silent. Every other track switches exactly as if you had
+launched its clip in that row.
 
 - To copy a row, hold [Copy] and press its side button, then press the side button of the target row.
 - To cut a row, hold [Shift] and [Copy] and press its side button.
-- To copy the clips that are playing into a row, hold [Capture] and press the row's side button.
+- To copy the clips that are playing into a row, hold [Capture] and press the row's side button. One [Undo] puts the whole row back.
 - To clear a row's notes, hold [Delete] and press its side button.
 - To reset a row's clips, hold [Shift] and [Delete] and press its side button.
 
 ---
 
-# 23. Mute and Solo
+# 23. Song Mode
+
+Song Mode arranges your Session clips into a song on a timeline. To move between your clips and the
+song, hold [Shift] and press [Note/Session]. Your clips come back on the view you left.
+[Note/Session] on its own goes to Session View.
+
+There are two ways to build a song: place clips on the timeline (see
+[Making a Region](#233-making-a-region)), or launch clips in Session View and let dAVEBOx write down
+what you play (see [Recording Clips into the Song](#237-recording-clips-into-the-song)).
+
+## 23.1 Regions
+
+A song is made of regions. A region covers a stretch of the timeline on every track, with at most
+one clip per track. A track with no clip in it is silent there, and so is any stretch with no region.
+
+| Kind | What it plays | Name |
+|---|---|---|
+| Linked | Your Session clips themselves. Edit a clip in Session View and every region linked to it changes | Its scene, such as S1, or MIX when its clips come from several scenes |
+| Unique | Its own copies. Session edits don't reach them, and editing them doesn't touch your Session clips | U and its place in the song, such as U3 |
+
+A region you make from clips is linked. [Make unique](#2343-making-a-region-unique) and
+[Merge](#2344-merging-regions) turn linked regions into unique ones.
+
+### 23.1.1 Session Clips the Song Uses
+
+Clearing, replacing or cutting a Session clip changes every region that uses it, so Session View
+shows IN SONG and waits for a second press. Cutting it to another slot of the same track doesn't
+ask, because its regions follow it there.
+
+## 23.2 The Song Screen
+
+The screen and the step buttons show the same page of the song: 16 steps, at any zoom.
+
+| Control | What it does |
+|---|---|
+| Steps | The timeline, in each region's color: bright where a region starts, dim where it continues. The white step is playing |
+| Pads | Play the selected track's instrument. While you hold a step, they show clips |
+| Knobs | The selected track's banks |
+| [Left] / [Right] | Change page |
+| [Shift] + [Left] / [Right] | Zoom: a step is a quarter note, half a bar, or 1, 2, 4 or 8 bars |
+
+On the screen, each region's name sits above a row for each track:
+
+- A solid row is linked, with a notch where its clip loops. A dotted row is a unique region's copy.
+- An outline is linked to an empty clip.
+- The line under the steps is the [song loop](#2362-looping-part-of-the-song): solid when on, dotted
+  when off.
+
+## 23.3 Making a Region
+
+1. Hold an empty step. The pads show your Session clips; press [+] and [−] to scroll the rows.
+2. Tap a clip for each track you want, or press a side button for a whole scene.
+3. Let go of the step.
+
+The region is as long as its longest clip, or stops where the next region starts. Shorter clips loop
+to fill it. After that its length stays as it is, even if a clip gets longer.
+
+### 23.3.1 Changing What Is in a Region
+
+Hold a step inside the region. The clips or tracks it holds blink on the pads.
+
+- To add or replace a clip in a linked region, tap another Session clip.
+- To take a track out, tap its blinking pad. In a unique region this deletes the track's copy.
+- To copy a Session clip into a unique region, press [Note/Session] while you hold the step, then tap
+  the clip, or press a side button for a row.
+
+A region is deleted when its last track comes out, unless you made it empty.
+
+### 23.3.2 Making an Empty Region
+
+Hold an empty step and tap a later one. This makes an empty unique region between them, ready to
+[record into](#2351-recording-into-a-region) or copy clips into. It stays in the song until you
+delete it.
+
+## 23.4 Editing Regions
+
+### 23.4.1 The Region Menu
+
+Hold a step inside a region for a moment to open its menu.
+
+| Row | What it does |
+|---|---|
+| Edit region clips | Opens the selected track's clip. See [Editing a Region's Clips](#235-editing-a-regions-clips) |
+| Split here | Splits the region at the held step. The second part carries on where the first stops |
+| Insert... | Adds empty bars at the held step and moves the rest of the song later. Inside a region, it splits the region around them |
+| Merge previous, Merge next | Joins the region with its neighbor. See [Merging Regions](#2344-merging-regions) |
+| Delete | Deletes the region. If another follows, choose whether to close the gap |
+| Make unique | Gives the region its own copies. See [Making a Region Unique](#2343-making-a-region-unique) |
+| Color | Sets its color on the steps. Linked regions start green and unique ones white |
+
+To delete a region without the menu, hold [Delete] and press one of its steps. Deleting a region
+never touches your Session clips.
+
+### 23.4.2 Changing a Region's Length
+
+Hold a step in the region and tap the step where it should end, earlier or later. It can be as short
+as one beat, and it stops at the next region. To shorten a two-step region to one step, tap its
+second step.
+
+A linked region's clips loop to fill the new length. A unique region made longer repeats what it
+already held.
+
+### 23.4.3 Making a Region Unique
+
+Make unique gives every track in the region its own copy of what it plays there, written out to the
+region's length. It sounds the same, its sequencer effects stay live, and an Audio track's copy
+shares the original sample. Stop the transport first.
+
+### 23.4.4 Merging Regions
+
+Merging joins two neighboring regions, and any silence between them, into one unique region. Use it
+to edit or record across both as one clip. Stop the transport first; a long merge can take more than
+a few seconds.
+
+- Sequencer effects stay live. A setting that differs between the two regions becomes automation. If
+  it can't be automated, such as an arpeggio's step pattern, that track's effects are written into
+  its notes.
+- The second region's clips play straight on instead of starting again, so an arpeggio or echo can
+  sound different where the regions meet.
+- A Slicer's REMIX is written into its notes.
+- An Audio track's part is recorded into one new sample, before the track's own effects. If you press
+  [Back] while it records, the merged region still plays, but you can't edit its audio as one clip.
+
+### 23.4.5 Copying and Moving Regions
+
+- To copy a region, hold [Copy], press one of its steps, then press the step to paste it at.
+- To move it, hold [Shift] as you press the first step. It leaves its old bars empty.
+
+If the region would land on another, Extend moves the rest of the song later to make room, and
+Overwrite replaces what is there. A copy of a unique region gets its own copies of the clips.
+
+## 23.5 Editing a Region's Clips
+
+Edit region clips opens the selected track's clip in Track View, where you edit it like any clip.
+
+For a linked clip, choose one:
+
+- Edit linked clip changes the Session clip, and every region linked to it.
+- Make unique first gives the region its own copies, then opens this track's. It needs the transport
+  stopped.
+
+While you are in the editor:
+
+- The header names the region (U3, or S1 LINKED), and the row under the track numbers shows what each
+  track plays in it: a Session clip's letter, or U for its own copy.
+- [Play] loops the region.
+- You can select another track to edit its clip in the same region. In a unique region, a track with
+  no clip there gets an empty one.
+- In a linked region, the side buttons choose which Session clip the track plays there. Press a button
+  twice to switch.
+- [Back], or [Shift] + [Note/Session], returns to the song. [Note/Session] goes to Session View.
+
+### 23.5.1 Recording into a Region
+
+Press [Record] in the editor to record into the clip while the region loops. [Shift] + [Record]
+starts [Step Record](#102-step-recording). Neither works on the song screen itself.
+
+- A take stays inside the region. To record across several, merge them first.
+- In a linked region, choose Edit linked clip to record into the Session clip, or Make unique first to
+  record into the region's own copy.
+- [Capture](#103-capture) into a region's own copy works only while the song is playing that region.
+
+An Audio track records its input here as it does [in Session](#191-recording-into-an-audio-clip), with
+these differences:
+
+- Recording starts at the top of the region. When the song is playing, the take waits for the region to
+  come around again.
+- In a region's own copy, a take lasts exactly one pass of the region, so the INPUT bank's Length doesn't
+  apply. Press [Record] during the pass to punch out. Overdub works as usual: Layer or Replace on a copy
+  with a sample.
+- In a linked region, a take into an empty clip stops at the region's end at the latest. A clip with a
+  sample must fit in the region once, or you get REGION TOO SHORT.
+- MERGE NOT RENDERED means a [merge](#2344-merging-regions) was canceled while its audio was
+  recording. Undo the merge, then merge again and let it finish.
+- Leaving the editor cancels a take that is waiting, and punches out one that is recording.
+
+### 23.5.2 Baking and Resampling a Region's Clip
+
+In the editor, [Sample] offers Bake clip and Resample clip for the region's clip, as Track View does
+(see [Bake](#152-bake) and [Resampling a clip](#1922-resampling-a-clip)). On a linked clip they work
+on the Session clip. On a region's own copy they work on the region as the song plays it, and no other
+region changes:
+
+- Bake clip asks for no loop count. The copy becomes exactly as long as its region, with the repeats
+  written out. Echoes that ring past the end are kept, and play on into what follows. Automation of
+  the sequencer effects is baked in and removed.
+- Resample clip records the region once, so there is no Length to set. Warm-up plays the region once
+  first. The file is named after the region (mngk 3 U2 2bar 120bpm.wav).
+- On an Audio track, Bake clip, or Resample clip with In place on, replaces the copy's sample with a
+  recording exactly as long as the region.
+
+[Undo] takes a bake, or an In place resample, back in one step.
+
+## 23.6 Playing the Song
+
+| Function | Gesture |
+|---|---|
+| Play from the start, or from the loop's start while the loop is on | [Play] |
+| Play from a step | Hold the step and press [Play] |
+| Jump to a step at once while the song plays | Hold the step and press [Shift] + [Play] |
+| Restart | [Shift] + [Play] |
+| Stop | [Play] |
+
+While the song plays, a jump without [Shift] waits for the Launch setting in
+[Project Settings](#311-project-settings). The transport stops at the end of the song.
+
+To keep the steps on the part that is playing, turn on [Seq Follow](#741-seq-follow).
+
+### 23.6.1 Mixing the Song with Your Clips
+
+[Play] in Session View or Track View plays your clips, not the song. If the song is already playing,
+it keeps playing when you switch to them.
+
+Launching or stopping a clip then takes only that track off the song. To bring every track back, hold
+[Note/Session] and press [Play].
+
+To copy what the song is playing into a Session row, hold [Capture] and press the row's side button.
+
+### 23.6.2 Looping Part of the Song
+
+- To set the loop, hold [Loop] and tap its first and last steps. You can change page between the two.
+- To loop one step, hold [Loop], tap the step and let go.
+- To loop a region, hold one of its steps and press [Loop].
+- To turn the loop off or on, tap [Loop]. To clear it, hold [Delete] and press [Loop].
+
+## 23.7 Recording Clips into the Song
+
+Launch clips in Session View as you would live, and dAVEBOx writes them into the song.
+
+1. In Session View, hold [Shift] and press [Record].
+2. Choose Layer or Overwrite. Layer keeps the song on every track that isn't playing a clip of yours.
+   Overwrite takes every track off the song, so a track you stop is silent.
+3. Launch and stop clips.
+4. To finish, hold [Shift] and press [Record] again, or stop the transport.
+
+Recording starts at the next step if the song is playing, or at the next bar if your clips are. If the
+transport is stopped, it starts after a one-bar count-in. With the song loop on, it records one pass
+and stops.
+
+Each clip you launch starts a new linked region, replacing only the part of the song you recorded
+over. A region that was unique stays unique, and the clips you played over it are copied in when the
+transport stops. One [Undo] takes back the whole recording.
+
+## 23.8 The Song Menu
+
+To open the Song menu, hold [Shift] and click the jog on the song screen.
+
+- Follow turns [Seq Follow](#741-seq-follow) on or off.
+- Flatten Song... merges the whole song into one unique region. It works like
+  [Merge](#2344-merging-regions) and needs the transport stopped.
+- Clear Song... removes every region. This can't be undone. Your Session clips stay.
+
+## 23.9 Undo in the Song
+
+[Undo] takes back your last change to the song, and [Shift] + [Undo] puts it back. It is one step deep
+and shared with your clip edits, so once you edit a clip, [Undo] takes back that edit instead.
+
+Undoing a Merge, Make unique or Flatten Song needs the transport stopped.
+
+## 23.10 Limits
+
+| Limit | Maximum |
+|---|---|
+| Song length | 999 bars |
+| Regions in a song | 128 |
+| Regions on one track | 64 |
+| Unique regions in a song | 62 |
+| Regions one merge can join on an Audio track | 16 |
+
+- SONG FULL names the limit you reached. Merging two unique regions into one usually makes room.
+- Regions can't merge when their clips send different Programs, or when a track follows the
+  [Conductor](#26-the-conductor) differently in each.
+- Changing a track to or from Audio or Slicer empties its copies, as it does its clips, so the track
+  goes silent in unique regions.
+- If a project's clips don't all fit in memory, it opens with the long ones cut short. Saving stays
+  off until you open a project again, so the saved one keeps the whole clips.
+
+---
+
+# 24. Mute and Solo
 
 Each track's Mute Mode, in its [track settings](#207-track-settings), decides what muting does:
 
@@ -2683,7 +3004,10 @@ Each track's Mute Mode, in its [track settings](#207-track-settings), decides wh
 - Audio silences the track's sound while the notes play on, so tails and held notes are there when
   you unmute. A live pad is silenced too.
 
-## 23.1 Muting in Track View
+One track is soloed at a time: soloing a track un-solos the one before. A solo never pauses the
+[Conductor](#26-the-conductor). Mutes and solos are saved with the project.
+
+## 24.1 Muting in Track View
 
 To mute the active track, press [Mute]. To solo it, hold [Shift] and press [Mute].
 
@@ -2691,7 +3015,7 @@ To clear every mute and solo, hold [Delete] and press [Mute]. On a drum track, t
 track's lane mutes and solos. To mute a single drum lane, see
 [Drum Clips](#95-copying-clearing-and-muting-lanes).
 
-## 23.2 Muting in Session View
+## 24.2 Muting in Session View
 
 > 🎬 **Video:** [Tutorial 5.1: Mutes and mute snapshots](https://youtu.be/rV0Vhle7INg)
 
@@ -2701,7 +3025,7 @@ track's lane mutes and solos. To mute a single drum lane, see
 
 A knob's LED is dark when its track is muted and blinks when it is soloed.
 
-## 23.3 Mute Snapshots
+## 24.3 Mute Snapshots
 
 > 🎬 **Video:** [Tutorial 5.1: Mutes and mute snapshots](https://youtu.be/rV0Vhle7INg)
 
@@ -2711,18 +3035,19 @@ In Session View you can store up to 16 mute and solo states, and they persist ac
 - To recall a state, hold [Mute] and press its step button.
 - To clear a slot, hold [Mute] and [Delete] and press its step button.
 
-To store the sound itself rather than the mutes, use [sound snapshots](#242-sound-snapshots).
+To store the sound itself rather than the mutes, use [sound snapshots](#252-sound-snapshots).
 
 ---
 
-# 24. Macros and Sound Snapshots
+# 25. Macros and Sound Snapshots
 
-## 24.1 The MACROS Bank
+## 25.1 The MACROS Bank
 
 > 🎬 **Video:** [Tutorial 5.4: Macros](https://youtu.be/rV0Vhle7INg?t=238) (from 3:58)
 
 MACROS is the top pad of the CTRL column on the bank map. Its eight knobs play whatever you assign
-to them.
+to them. Each track has its own eight, and Session View has eight more that reach every track: the
+[global macros](#2514-global-macros).
 
 To assign a macro, touch a knob, click the jog, and choose a module (or a bank, Levels, MIDI or
 SnapMorph), then a parameter. To clear a knob, choose (None) at the top of the list.
@@ -2733,7 +3058,7 @@ editor's knob. Of the banks, these tracks offer only CLIP and NOTE FX.
 
 Assignments belong to the project, and a saved chain preset carries them with it.
 
-### 24.1.1 One Knob, Several Parameters
+### 25.1.1 One Knob, Several Parameters
 
 Once a knob has a target, touching it and clicking the jog opens its list of targets, each with
 its Lo, Hi and Travel:
@@ -2746,8 +3071,8 @@ Ctff          Syn>cutoff
 + Add target
 ```
 
-To put another parameter on the same knob, choose + Add target. To point an entry somewhere else,
-click the jog on it; it keeps its range. To remove an entry, hold [Shift] and click the jog on it.
+To put another parameter on the same knob, choose + Add target (up to 16 on a knob). To point an entry somewhere else,
+click the jog on it; it keeps its range and travel. To remove an entry, hold [Shift] and click the jog on it.
 
 Lo and Hi set how far the parameter travels across the knob's turn. If you set Hi below Lo, the
 parameter runs backwards, so one knob can open a filter while it closes a reverb.
@@ -2759,7 +3084,7 @@ Travel: Bounded, the default, keeps the parameter's own feel and stops at the ra
 finely as the range is narrow (Tempo held to 120–140 BPM moves 0.1 BPM per detent). Full spreads the
 range across the knob's whole sweep.
 
-### 24.1.2 Recording a Macro
+### 25.1.2 Recording a Macro
 
 A macro records as its parameters: each records its own lane. Turn it while holding a step and that
 step takes a lock.
@@ -2770,28 +3095,57 @@ step takes a lock.
 A parameter recorded separately is pulled back in line by the next turn of the macro. A macro on a
 LIVE ARP setting moves it but is never recorded.
 
-### 24.1.3 MIDI Targets
+### 25.1.3 MIDI Targets
 
 Any track can point a macro at Aftertouch or Pitch Bend under MIDI. A MIDI track can also point one
 at any MIDI CC.
 
-Pitch bend springs back to centre when you let go of the knob. To latch it, hold [Shift] while you
+Pitch bend springs back to center when you let go of the knob. To latch it, hold [Shift] while you
 turn.
 
-## 24.2 Sound Snapshots
+### 25.1.4 Global Macros
+
+Session View has eight macros of its own, which can reach any track and the Master and Send
+effects. Hold the jog in Session View and tap MACROS, the top pad of the third column. The knobs
+are now the global macros; touch one to see the page. Tap a mixer pad to give the knobs back to
+the mixer.
+
+To assign a global macro, touch its knob and click the jog. Choose a track (T1 to T8, each with its
+instrument), Master FX, Send FX A or Send FX B, then a module and a parameter, as on a track's
+MACROS. A Send also offers its Return level. A track offers everything its own MACROS does except
+SnapMorph; the last row, Device SnapMorph, [morphs the whole set](#2531-morphing-the-whole-set).
+
+The header names the track or bus before the parameter: T3 is track 3, MST the Master FX, and SNA
+and SNB the Sends. One knob can drive parameters on several tracks, with Lo, Hi and Travel as in [One Knob, Several Parameters](#2511-one-knob-several-parameters).
+
+A global macro records and behaves as a track macro does, on the track its parameter belongs to: a
+turn while recording goes into that track's playing clip, [Delete] + touch clears its lanes and
+[Mute] + touch switches them off or on. A knob that reaches several tracks records into each one's
+clip, and one [Undo] takes it all back. Parameters on the Master and Send FX play live and are not
+recorded.
+
+A global macro can drive a parameter a track macro also drives; the last one turned wins.
+
+To unassign all eight, hold [Delete] and click the jog on the page. [Undo] takes it back.
+
+When you change a track's instrument, swap a module, move an effect or load a chain preset, the
+global macros on that track are kept or cleared along with the track's own.
+
+## 25.2 Sound Snapshots
 
 > 🎬 **Video:** [Tutorial 5.5: Sound snapshots and SnapMorph](https://youtu.be/rV0Vhle7INg?t=372) (from 6:12)
 
 A sound snapshot stores a whole sound in one of 16 slots. In Track View they hold the active
-track's sound; in Session View, the whole device's.
+track's sound; in Session View, the whole device's: every track, the Master and Send FX, and the
+Sends' Return levels. The knobs on MACROS, a track's and the global ones, follow a recall.
 
 - To save the sound into a slot, hold [Capture] and [Shift] and press a step button.
 - To recall it, hold [Capture] and press its step button. [Undo] takes back a recall.
 - To clear a slot, hold [Capture] and [Delete] and press its step button.
 
-A snapshot does not hold mutes; for those, use [mute snapshots](#233-mute-snapshots).
+A snapshot does not hold mutes; for those, use [mute snapshots](#243-mute-snapshots).
 
-## 24.3 SnapMorph
+## 25.3 SnapMorph
 
 SnapMorph turns one knob into a path between two or more of the track's sound snapshots. Touch an
 unassigned macro, click the jog, choose SnapMorph, then click the jog on the snapshot slots in the
@@ -2803,9 +3157,22 @@ covers the track's bus effects and levels. A MIDI track has nothing to morph.
 
 SnapMorph records as one lane. It does not export to Live.
 
+### 25.3.1 Morphing the Whole Set
+
+A [global macro](#2514-global-macros) can morph every track at once. In Session View, touch an
+unassigned global macro, click the jog and choose Device SnapMorph, then click the jog on two or
+more of Session View's snapshots.
+
+It moves every track's instrument, effects and levels, a MIDI track's volume and pan, the Master and
+Send effects and the Sends' Returns, by the same rules as a track's SnapMorph. The first turn brings
+all of them to the knob's position, levels included. It plays live and is not recorded.
+
+Snapshots saved in dAVEBOx 2.0.1 or earlier morph only the tracks. Save them again to include the
+Master and Send effects and the Returns.
+
 ---
 
-# 25. The Conductor
+# 26. The Conductor
 
 > 🎬 **Video:** [Tutorial 5.3: The Conductor](https://youtu.be/rV0Vhle7INg?t=146) (from 2:26)
 
@@ -2813,7 +3180,7 @@ A Conductor is a track that transposes every playing melodic clip in real time, 
 it plays. It sends no MIDI of its own, and the other tracks' written notes never change. A project
 can hold one Conductor at a time.
 
-## 25.1 Creating a Conductor
+## 26.1 Creating a Conductor
 
 Stop the transport, hold [Shift] and click the jog on the track's Instmt/Dest row, and choose
 Conductor.
@@ -2825,8 +3192,10 @@ The track's instrument is parked: choose an instrument from the same picker and 
 everything attached.
 
 To pause conducting, mute the Conductor. The responding tracks snap back to their written pitch.
+Soloing another track does not pause it. When the track stops being the Conductor, the responding
+tracks return to their written pitch too.
 
-## 25.2 How the Shift Works
+## 26.2 How the Shift Works
 
 Zero transposition is the project's root note in middle C's octave (C3). In a seven-note scale it
 is the second row's fifth pad; the bottom-left pad is an octave down.
@@ -2835,9 +3204,9 @@ Play higher and the responding tracks rise; play lower and they fall. With Scale
 move by scale degree and stay in key; off, they move by semitone.
 
 Between Conductor notes, the responding tracks return to zero, unless Cond Lock is on (see
-[The Conductor's Banks](#253-the-conductors-banks)). Drum tracks never respond.
+[The Conductor's Banks](#263-the-conductors-banks)). Drum tracks never respond.
 
-### 25.2.1 Audio and Slicer Tracks
+### 26.2.1 Audio and Slicer Tracks
 
 An Audio track responds by playing its audio higher or lower, in semitones. A Slicer responds the
 same way only when its cell on the ON/OFF bank is on; it is switched off when a track becomes a
@@ -2845,7 +3214,7 @@ Slicer and when a Conductor is created. A Slicer never responds by changing whic
 
 An Audio clip whose Warp is set to Pitch does not move.
 
-## 25.3 The Conductor's Banks
+## 26.3 The Conductor's Banks
 
 ON/OFF, OCTAVE, TIMING and Cond Lock belong to the Conductor's current clip, so different Conductor
 clips can steer different tracks.
@@ -2865,34 +3234,34 @@ next one.
 TIMING: Next means a responding track takes the shift at its next note (an Audio clip when it comes
 round). Now means a sounding note is retriggered at the new pitch at once.
 
-## 25.4 Making It Permanent
+## 26.4 Making It Permanent
 
-[Bake](#152-bake) and [Export to Live](#271-export-to-ableton) both offer an `Apply Conductor?` step
+[Bake](#152-bake) and [Export to Live](#281-export-to-ableton) both offer an `Apply Conductor?` step
 that folds the shift into the responding clips. The Conductor track itself exports as a silent
 placeholder.
-# 26. Performance Mode
+# 27. Performance Mode
 
 > 🎬 **Video:** [Tutorial 5.2: Performance Mode](https://youtu.be/rV0Vhle7INg?t=73) (from 1:13)
 
 Performance Mode captures a short loop of what is playing and lets you transform it live from a
 grid of effects, called mods. It runs in Session View.
 
-## 26.1 Entering and Exiting
+## 27.1 Entering and Exiting
 
 To lock Performance Mode on, tap [Loop]. To use it only while you hold it, hold [Loop].
 
 To leave, tap [Loop], [Back] or [Note/Session]. The captured loop stops, but latched mods stay on for
-next time.
+next time. Stopping the transport stops the captured loop too.
 
 To toggle Latch, hold [Shift] and press [Loop].
 
-## 26.2 The Grid
+## 27.2 The Grid
 
 The pads are arranged in four rows. From the top: the wild mods (blue), the velocity and gate mods
 (yellow), the pitch mods (magenta, melodic tracks only), and capture length and mode on the bottom
 row.
 
-### 26.2.1 Capture Length and Mode
+### 27.2.1 Capture Length and Mode
 
 | Pad | Sets |
 |---|---|
@@ -2906,7 +3275,7 @@ Sync and Latch start on.
 To keep a length looping after you let go, hold [Shift] and tap its length pad. Lengths stack, and
 Hold clears them.
 
-### 26.2.2 The Mods
+### 27.2.2 The Mods
 
 With Latch on, tapping a mod pad turns its mod on until you tap it again. With Latch off, a mod runs
 only while you hold its pad.
@@ -2961,7 +3330,7 @@ only while you hold its pad.
 
 Glitch and Stagger move pitches, so like the pitch mods they act only on melodic tracks.
 
-## 26.3 Which Tracks It Captures
+## 27.3 Which Tracks It Captures
 
 A track feeds Performance Mode when its Looper setting is on, in the track's
 [track settings](#207-track-settings). While Performance Mode is locked on, you can also touch a
@@ -2974,7 +3343,7 @@ knob to toggle its track's Looper; the knob LED shows the track's color when Loo
 - An Audio track plays no notes, so Performance Mode leaves it playing as it is.
 - The Conductor is never captured.
 
-## 26.4 Presets
+## 27.4 Presets
 
 The step buttons are 16 preset slots while Performance Mode is locked on or [Loop] is held.
 
@@ -2988,19 +3357,19 @@ yours and are saved with the project.
 
 ---
 
-# 27. Export
+# 28. Export
 
 A Slicer's slices can become a Move drum rack with [Convert to Kit](#174-convert-to-kit), resampled audio goes to the sample library ([Resampling a Scene or Clip](#192-resampling-a-scene-or-clip)), and whole projects are covered in [Backing Up and Moving Projects](#55-backing-up-and-moving-projects).
 
-## 27.1 Export to Ableton
+## 28.1 Export to Ableton
 
 To export a project as a bundle Ableton Live opens directly, stop the transport, open Project Settings (hold [Shift] and press [Step 2]) and click Export to Ableton.
 
-The `.ablbundle` file lands in the `daveboxSA/davebox-exports` folder; download it from the Files page of the [web manager](#303-davebox-and-official-schwung). The set opens in Live as 8 tracks with 16 scene slots, at the project's tempo and root note. The scale does not come across: the set opens in Major.
+The `.ablbundle` file lands in the `daveboxSA/davebox-exports` folder; download it from the Files page of the [web manager](#313-davebox-and-official-schwung). The set opens in Live as 8 tracks with 16 scene slots, at the project's tempo, root note and scale.
 
 The bundle carries its own samples. Move Drum Racks need Live 12.1 or later. Export is one-way.
 
-### 27.1.1 What Comes Across
+### 28.1.1 What Comes Across
 
 - Move tracks export the real Move instrument and preset.
 - Schwung, MIDI and Conductor tracks, and a Move track with no matching Move instrument, get a placeholder instrument, switched off. The notes are there, but nothing plays until you drop in your own instrument.
@@ -3015,7 +3384,7 @@ The channel strip becomes a Live Compressor and Channel EQ. The EQ is an approxi
 
 The export asks APPLY CONDUCTOR?, as [Bake](#152-bake) does. Your answer only affects the export.
 
-### 27.1.2 How Audio Tracks Are Recorded
+### 28.1.2 How Audio Tracks Are Recorded
 
 The export records every Audio clip through the track's effects, level, pan and automation, and with the Conductor if you answered Yes to APPLY CONDUCTOR?. Muted and soloed-out tracks are recorded too. The Master FX are not included.
 
@@ -3025,7 +3394,7 @@ Most clips render faster than real time. Some (for example with Modulation, Line
 
 To cancel the export while it records, press [Back]. Your project is not changed.
 
-### 27.1.3 What Automation Carries
+### 28.1.3 What Automation Carries
 
 These lanes come across, with the same shape as in dAVEBOx:
 
@@ -3040,30 +3409,32 @@ These do not come across:
 - CC automation and SnapMorph lanes.
 - Pitch bend on Schwung tracks.
 - An Audio track's automation, except the sends; the rest is in each clip's recording.
-- Automation inside a Schwung module, and dAVEBOx's own bank parameters.
+- Automation inside a Schwung module. Automation of NOTE FX, HARMONY, DELAY, SEQ ARP and Dir needs no lane: it is already in the exported notes.
 - The part of a lane that runs past its clip. A 4-bar filter sweep over a 1-bar loop exports as its first bar, repeated.
 
-## 27.2 Export a Clip as a MIDI File
+## 28.2 Export a Clip as a MIDI File
 
 > 🎬 **Video:** [Tutorial 7.2: MIDI import and export](https://youtu.be/DOw_4zAO6cI?t=61) (from 1:01)
 
 To save the clip you are on as a standard MIDI file, stop the transport, open the track's TRACK CONFIG menu and click Export to MIDI.
 
-The clip is saved as it plays. NOTE FX, HARMONY, SEQ ARP and DELAY are baked in, a clip with random settings is saved as 8 cycles, and a track that follows the Conductor is saved transposed. A drum clip is one file, each lane on its own note on channel 10.
+The clip is saved as it plays. NOTE FX, HARMONY, SEQ ARP and DELAY are baked in with their automation, a clip with random settings is saved as 8 cycles, and a track that follows the Conductor is saved transposed. A drum clip is one file, each lane on its own note on channel 10.
 
 A MIDI effect module set to Post is left out. To keep it, [bake](#152-bake) the clip first.
 
-The file goes to the `daveboxSA/MIDI` folder, named after the project, track and clip (for example `mngk 3B.mid`); a repeat export adds ` 2` rather than overwriting. Download it from the Files page of the [web manager](#303-davebox-and-official-schwung), or bring it back with [Importing MIDI](#11-importing-midi).
+If the screen says EXPORT FAILED, the reason is underneath: NOT ENOUGH MEMORY (the clip is too big for the song's memory) or CLIP CHANGING (something kept editing the clip while it was written). Try again.
+
+The file goes to the `daveboxSA/MIDI` folder, named after the project, track and clip (for example `mngk 3B.mid`); a repeat export adds ` 2` rather than overwriting. Download it from the Files page of the [web manager](#313-davebox-and-official-schwung), or bring it back with [Importing MIDI](#11-importing-midi).
 
 ---
 
-# 28. External MIDI and Sync
+# 29. External MIDI and Sync
 
 To send a track to a MIDI channel, see [Choosing an Instrument](#204-choosing-an-instrument).
 
-## 28.1 External MIDI In and Out
+## 29.1 External MIDI In and Out
 
-A controller plugged into the USB-A port plays the active track, on that track's channel. To listen to only one incoming channel, set MIDI In in [Project Settings](#301-project-settings). On a drum track, an incoming note plays the lane set to that note.
+A controller plugged into the USB-A port plays the active track, on that track's channel. To listen to only one incoming channel, set MIDI In in [Project Settings](#311-project-settings). On a drum track, an incoming note plays the lane set to that note.
 
 | Destination | Live external input |
 |---|---|
@@ -3074,13 +3445,13 @@ A controller plugged into the USB-A port plays the active track, on that track's
 
 On a track set to a MIDI channel, everything goes out USB-A: the sequence, live pads, effects and automation. To send a MIDI panic on every channel, hold [Delete] and press [Play] while the transport is stopped.
 
-### 28.1.1 Bluetooth MIDI
+### 29.1.1 Bluetooth MIDI
 
-On a Move with a Bluetooth radio, a paired Bluetooth LE MIDI device works like one plugged into USB-A. Turn the radio on with Bluetooth in [Settings for the Whole Move](#302-settings-for-the-whole-move). SysEx is not carried.
+On a Move with a Bluetooth radio, a paired Bluetooth LE MIDI device works like one plugged into USB-A. Turn the radio on with Bluetooth in [Settings for the Whole Move](#312-settings-for-the-whole-move). SysEx is not carried.
 
-## 28.2 Clock Follow
+## 29.2 Clock Follow
 
-To lock dAVEBOx to Move's transport, set Clock Follow to Move in [Project Settings](#301-project-settings). dAVEBOx then sequences while Move supplies the clock, transport and voices.
+To lock dAVEBOx to Move's transport, set Clock Follow to Move in [Project Settings](#311-project-settings). dAVEBOx then sequences while Move supplies the clock, transport and voices.
 
 While Clock Follow is on Move:
 
@@ -3092,23 +3463,23 @@ If Move's clock stops, dAVEBOx stops too, although held arpeggios and synced del
 
 Keep Move's own sequencer empty on the tracks dAVEBOx feeds.
 
-## 28.3 Clock Out
+## 29.3 Clock Out
 
-To make external gear follow dAVEBOx, set Clock Out to On in [Project Settings](#301-project-settings). dAVEBOx then sends MIDI clock and start/stop out USB-A. It is suppressed while Clock Follow is on Move.
+To make external gear follow dAVEBOx, set Clock Out to On in [Project Settings](#311-project-settings). dAVEBOx then sends MIDI clock and start/stop out USB-A. It is suppressed while Clock Follow is on Move.
 
 ---
 
-# 29. The Browser Editor
+# 30. The Browser Editor
 
 During a dAVEBOx session, `move.local:7700` serves the browser editor: a sequencer, mixer, sound editor and heads-up display that mirror the Move from a computer, tablet or phone.
 
 <img src="docs/working/img/web-sequencer.png" alt="The sequencer: session grid and level ribbon on top, the selected clip's piano roll, step band and velocity lane below">
 
-## 29.1 Opening It
+## 30.1 Opening It
 
 Go to `http://move.local:7700` in a browser on the same network as the Move. The editor mirrors the device both ways.
 
-The ribbon along the top links to the other pages of the [web manager](#303-davebox-and-official-schwung):
+The ribbon along the top links to the other pages of the [web manager](#313-davebox-and-official-schwung):
 
 - Mirror: a live view of the Move's screen and controls, with a fading finger on each control you use, for making videos. Record saves a video with the device's sound.
 - Projects: back up and restore projects. See [Backing Up and Moving Projects](#55-backing-up-and-moving-projects).
@@ -3117,25 +3488,25 @@ The ribbon along the top links to the other pages of the [web manager](#303-dave
 - Config: dAVEBOx's own settings.
 - System: the version and system status.
 
-The header holds a BPM field, a settings pop-up (⚙) for tempo, key, scale, swing and launch quantize, and Undo and Redo (Cmd-Z and Cmd-Shift-Z).
+The header holds a BPM field, a settings pop-up (⚙) for tempo, key, scale, swing and launch quantize, and Undo and Redo (Cmd-Z and Cmd-Shift-Z). A key or scale change follows the same rule as on the Move: when a melodic clip holds notes, Transpose clips? asks first. Yes moves every melodic clip into the new key; No leaves the key as it was.
 
-### 29.1.1 Switching Views
+### 30.1.1 Switching Views
 
 The header switches between the sequencer, Mixer, Sound and HUD. To edit a track's sound, press its instrument name in the Mixer, or its track header in the sequencer. The addresses `#seq`, `#mix` and `#sound` can be bookmarked.
 
-## 29.2 The Sequencer
+## 30.2 The Sequencer
 
-### 29.2.1 The Session Grid
+### 30.2.1 The Session Grid
 
 Press a clip to launch it. To view a clip without launching it, Alt-click or Shift-click it. Drag a clip to move it, or Alt-drag to copy it. The cells at the left of each row (▶A and so on) launch scenes.
 
-A track header's menu (☰) sets the instrument (Schwung, Move or MIDI) and MIDI channel, and mutes or solos the track's sequence.
+A track header's menu (☰) sets the instrument (Schwung, Move or MIDI) and MIDI channel, and mutes or solos the track's sequence. As on the Move, each Move instrument belongs to one track: picking one another track already plays is refused, and a message says which track has it. A Conductor, Audio or Slicer track's instrument is changed on the Move.
 
 <img src="docs/working/img/web-track-menu.png" alt="A track's ☰ menu">
 
 The level ribbon under the grid has one cell per track. Drag a cell to trim the level, and double-click it to return to 1.00x. Press a cell's track number to open the Mixer there.
 
-### 29.2.2 The Piano Roll
+### 30.2.2 The Piano Roll
 
 The Draw tool adds notes and drags them on the Snap grid. To delete a note, right-click it or use the Erase tool. On drum tracks, drag a hit up or down to move it to another lane.
 
@@ -3152,15 +3523,15 @@ Press a step in the step band to set its Iter, Prob, Ratchet, Nudge, Velocity an
 
 To zoom, drag the strip along the roll's top edge (horizontal) or left edge (vertical); dragging down zooms in. Ctrl and the mouse wheel zoom horizontally, and Ctrl, Shift and the wheel vertically. Double-click either strip, or press Fit, to fit.
 
-### 29.2.3 Audio and Slicer Tracks
+### 30.2.3 Audio and Slicer Tracks
 
 A Slicer's roll has a row per slice, Slice 1 at the bottom, and adding a step replaces what was there. An Audio clip shows no roll. The sample, its slices and the clip's NOTE FX are edited on the device.
 
-### 29.2.4 The Transport
+### 30.2.4 The Transport
 
 If the browser and device transport drift apart, the sync button forces a re-read.
 
-## 29.3 Touch Screens
+## 30.3 Touch Screens
 
 On a tablet, or a phone held sideways:
 
@@ -3172,7 +3543,7 @@ On a narrow screen, the clip settings and effects open from the toolbar's slider
 
 A clip's menu adds Edit without launching, and the Select tool shows Select all. To run the editor full screen, add the page to your home screen.
 
-## 29.4 Mixer
+## 30.4 Mixer
 
 The Mixer has a strip per track: level (double-click to reset), pan, Send A and Send B, the [channel strip](#212-the-channel-strip)'s EQ and Compress, and audio mute and solo.
 
@@ -3182,11 +3553,11 @@ To edit the EQ, press its picture. Drag the L, M and H points up and down for ga
 
 <img src="docs/working/img/web-eq.png" alt="The EQ pop-out: the curve, and a point per band to drag">
 
-The Mixer's mute and solo are for the audio, separate from Mute and Solo in the track header's menu, which stop the sequence. MIDI tracks have no mixer or Sound controls.
+The Mixer's mute and solo are for the audio, separate from Mute and Solo in the track header's menu, which stop the sequence. The Mixer's solos add up: several strips can be soloed at once. MIDI tracks have no mixer or Sound controls.
 
 Press a clip chip above the Mixer to launch that track's playing or first clip.
 
-## 29.5 Sound
+## 30.5 Sound
 
 The Sound view shows the selected track's instrument and effects in signal order, each as a card of controls with preset browsing. The track chips at the top switch tracks.
 
@@ -3194,7 +3565,7 @@ A module that ships its own editor page opens as that editor. The Custom UI / Ge
 
 On a track that plays a Move instrument, the Sound view shows its effects; the instrument is edited on the device.
 
-## 29.6 The HUD
+## 30.6 The HUD
 
 The HUD (heads-up display) is dAVEBOx's screen, redrawn large and in color, with room for more, such as every knob and every lane's curve. While you edit a Move instrument, it shows Move's own screen.
 
@@ -3212,21 +3583,21 @@ Menus, lists and dialogs on the HUD are for looking at only.
 
 ---
 
-# 30. Settings
+# 31. Settings
 
 Anything that belongs to one track is in its TRACK CONFIG menu; see [Track Settings](#207-track-settings).
 
-## 30.1 Project Settings
+## 31.1 Project Settings
 
-To open Project Settings, hold [Shift] and press [Step 2]. Many settings also have their own [Shift] + step shortcut, listed in the [Quick Reference](#31-quick-reference). Rows work as in [every list](#36-menus-lists-and-typing). The menu also holds the rows in [Settings for the Whole Move](#302-settings-for-the-whole-move).
+To open Project Settings, hold [Shift] and press [Step 2]. Many settings also have their own [Shift] + step shortcut, listed in the [Quick Reference](#32-quick-reference). Rows work as in [every list](#36-menus-lists-and-typing). The menu also holds the rows in [Settings for the Whole Move](#312-settings-for-the-whole-move).
 
 | Setting | What it does | Values | Default |
 |---|---|---|---|
 | BPM | Tempo. Reads Move while Clock Follow is on | 40–250 | — |
 | Metro | When the metronome sounds | Off, Cnt-In, Play, Always | Cnt-In |
 | Metro Vol | Metronome level | 0–150 % | 100 % |
-| Clock Follow | Lock to Move's transport and tempo. See [Clock Follow](#282-clock-follow) | Off, Move | Off |
-| Clock Out | Send MIDI clock out USB-A. See [Clock Out](#283-clock-out) | Off, On | Off |
+| Clock Follow | Lock to Move's transport and tempo. See [Clock Follow](#292-clock-follow) | Off, Move | Off |
+| Clock Out | Send MIDI clock out USB-A. See [Clock Out](#293-clock-out) | Off, On | Off |
 | Groove | The project's timing feel. See [The Groove](#63-the-groove) | Off, Browse..., Swing 1/16, Swing 1/8, the loaded groove | Swing 1/16 |
 | Groove Amt | How much groove is applied. For a swing, 50 % is straight and 66 % is triplet | 0–100 % (50–75 % for a swing) | 0 % (50 % on a swing) |
 | Grv Timing | Loaded groove: how much of its timing is applied | 0–100 % | The groove's own |
@@ -3238,21 +3609,22 @@ To open Project Settings, hold [Shift] and press [Step 2]. Many settings also ha
 | Launch | When a launched clip or scene starts. At 1-bar it starts from its beginning; otherwise in step with the song. See [Launching Clips](#221-launching-clips) | Now, 1/16, 1/8, 1/4, 1/2, 1-bar | Now |
 | Beat Marks | Dim markers on [Steps 1], 5, 9 and 13 | On, Off | On |
 | MIDI In | Channel filter for external input | All, 1–16 | All |
-| Projects... | The project picker. See [Projects](#51-the-project-picker) | Action | — |
+| Schwung->Link | Send this project's audio to Ableton Live as Link Audio channels (Schwung-1 to 8, Schwung-Master). Needs Link turned on in Move's settings. Off costs no audio processing | On, Off | Off |
+| Projects | The project picker. See [Projects](#51-the-project-picker) | Action | — |
 | Save as Template... | Save this project as a starting point for new ones | Action | — |
-| Templates... | Rename, replace or delete templates | Action | — |
-| Save state / Load state | Named snapshots. See [Save States](#53-save-states) | Action | — |
-| Clear Sess | Clear the whole project back to empty | Action | — |
-| Export to Ableton | See [Export to Ableton](#271-export-to-ableton) | Action | — |
-| Purge samples | Remove samples no clip or saved state uses. See [The Project's Samples](#194-the-projects-samples) | Action | — |
-| Suspend session | Park dAVEBOx and go back to Move. See [Saving, Suspending and Leaving](#52-saving-suspending-and-leaving) | Action | — |
-| Quit | Save and hand the device back to official Schwung | Action | — |
+| Templates | Rename, replace or delete templates | Action | — |
+| Save state... / Load state | Named snapshots. See [Save States](#53-save-states) | Action | — |
+| Clear Sess... | Clear the whole project back to empty | Action | — |
+| Export to Ableton... | See [Export to Ableton](#281-export-to-ableton) | Action | — |
+| Purge samples... | Remove samples no clip or saved state uses. See [The Project's Samples](#194-the-projects-samples) | Action | — |
+| Suspend session... | Park dAVEBOx and go back to Move. See [Saving, Suspending and Leaving](#52-saving-suspending-and-leaving) | Action | — |
+| Quit... | Save and hand the device back to official Schwung | Action | — |
 
 The scales are Major, Minor, Dorian, Phrygian, Lydian, Mixolydian, Locrian, Harmonic Minor, Melodic Minor, Pentatonic Major, Pentatonic Minor, Blues, Whole Tone and Diminished.
 
-Tap Tempo has no row. Hold [Shift] and press [Step 5], then tap any pad in time, or turn the jog.
+Tap Tempo has no row. Hold [Shift], touch Volume and press [Step 5], then tap any pad in time, or turn the jog.
 
-## 30.2 Settings for the Whole Move
+## 31.2 Settings for the Whole Move
 
 These rows in Project Settings apply to every project.
 
@@ -3262,34 +3634,34 @@ These rows in Project Settings apply to every project.
 | Monitor | When you hear the Move's input. See [Recording into an Audio Clip](#191-recording-into-an-audio-clip) | Off, Rec, On | Rec |
 | Input | Both input channels, or one on both sides | Stereo, Mono L, Mono R | Stereo |
 | Input Gain | Input level, for recording and monitoring | −24 to +24 dB | 0 dB |
-| Host Settings... | dAVEBOx's copy of Schwung's settings. See [dAVEBOx and Official Schwung](#303-davebox-and-official-schwung) | Action | — |
-| Move Settings... | dAVEBOx's copy of Move's settings menu | Action | — |
-| Bluetooth | The radio, for [Bluetooth MIDI](#281-external-midi-in-and-out). Only on a Move that has one | On, Off | — |
+| Host Settings | dAVEBOx's copy of Schwung's settings. See [dAVEBOx and Official Schwung](#313-davebox-and-official-schwung) | Action | — |
+| Move Settings | dAVEBOx's copy of Move's settings menu | Action | — |
+| Bluetooth | The radio, for [Bluetooth MIDI](#291-external-midi-in-and-out). Only on a Move that has one | On, Off | — |
 | Dictation | Download, update or remove the dictation add-on | Action | — |
 
 Monitor, Input and Input Gain are the same settings as on an Audio track's INPUT bank.
 
-### 30.2.1 Host Settings
+### 31.2.1 Host Settings
 
 Host Settings opens Schwung's settings screen over dAVEBOx, including Skipback Len (the length of Skipback) under Audio.
 
-### 30.2.2 Move Settings
+### 31.2.2 Move Settings
 
 Move Settings shows Move's own settings menu, with Link, MIDI sync, the inputs and more. The pads, step buttons, knobs and transport stay dAVEBOx's, so the music plays on.
 
 To return to Project Settings, hold [Shift] and press [Step 2], or press [Back] at the top of Move's menu.
 
-### 30.2.3 Dictation
+### 31.2.3 Dictation
 
 Dictation lets you speak a name on the on-screen keyboard instead of typing it (see [Menus, Lists and Typing](#36-menus-lists-and-typing)). It is a separate add-on of about 113 MB, not part of the dAVEBOx update, so the Move needs to be online. Click the Dictation row to get it; the download carries on with the menu closed. Click it again when Installed to remove it.
 
-### 30.2.4 The Battery
+### 31.2.4 The Battery
 
 The header shows the battery charge at the right. Just after launch it shows the last level dAVEBOx saw, until the level changes.
 
 When the battery is low (around 6 %) and the Move is not charging, a LOW BATTERY card comes up; the music keeps playing. Click the jog to dismiss it. It comes back every 5 minutes until you plug the Move in.
 
-## 30.3 dAVEBOx and Official Schwung
+## 31.3 dAVEBOx and Official Schwung
 
 dAVEBOx runs on a fork of the Schwung host. It is started from your official Schwung install and depends on it, and only one of the two runs at a time.
 
@@ -3311,11 +3683,11 @@ Shared presets and lists are stored in official Schwung's folders, so removing o
 
 ---
 
-# 31. Quick Reference
+# 32. Quick Reference
 
 This chapter lists the gestures, shortcuts, lights and maps of dAVEBOx in tables, for looking up. Each is explained in full in its own chapter.
 
-## 31.1 The Bank Map
+## 32.1 The Bank Map
 
 Hold the jog in Track View to see the bank map on the left 4×4 pads. The four columns are groups; read each cell from top to bottom. A dash is a dark pad. See [The Bank Map](#41-the-bank-map).
 
@@ -3329,7 +3701,7 @@ Hold the jog in Track View to see the bank map on the left 4×4 pads. The four c
 
 While the map is up, [Steps 1–8] switch track. The right-hand pads open the MIDI FX, instrument and FX 1–4 editors.
 
-## 31.2 Track View
+## 32.2 Track View
 
 | Control | Action |
 |---|---|
@@ -3349,6 +3721,7 @@ While the map is up, [Steps 1–8] switch track. The right-hand pads open the MI
 | Touch a knob + click the jog | Switch that knob to its Alt (Zoom, Nudge, Reverse Style, Algo, Clock Feedback), or open a macro's editor |
 | [Shift] + turn the jog | Switch tracks |
 | [Loop] (hold, or tap to keep it up) | Loop view |
+| Hold pads + [Loop] / [Loop] alone (LIVE ARP) | Latch or unlatch LIVE ARP / clear the latched notes |
 | [Loop] + turn the jog | Clip length |
 | [Loop] + one or two steps | Set the loop to those pages |
 | [Loop] + [Copy] + page, then another page ([Shift] = cut) | Copy a whole page |
@@ -3369,7 +3742,7 @@ While the map is up, [Steps 1–8] switch track. The right-hand pads open the MI
 | [Delete] + [Play] | Deactivate clips (playing) / MIDI panic (stopped) |
 | [Undo] / [Shift] + [Undo] | Undo / redo |
 | [Back]: tap / hold | Step out one level / back to the overview |
-| [Shift] + [Back] | Save and leave dAVEBOx (asks first) |
+| [Shift] + [Back] | Save and leave dAVEBOx (asks QUIT dAVEBOx? first) |
 | Power button | Save and turn the Move off (asks first) |
 | [Note/Session]: tap / hold | On an overview: switch view / peek. Anywhere else: close it and go to Session View |
 | [Shift] + [Step 2] | Project Settings |
@@ -3377,7 +3750,7 @@ While the map is up, [Steps 1–8] switch track. The right-hand pads open the MI
 | [Shift] + touch the Volume knob + [Sample] | Schwung's Quantized Sampler |
 | [Shift] + touch the Volume knob + [Capture] | Schwung's Skipback |
 
-## 31.3 Drum Tracks
+## 32.3 Drum Tracks
 
 These add to the Track View gestures.
 
@@ -3393,7 +3766,7 @@ These add to the Track View gestures.
 | [Delete] + lane pad / [Shift] + [Delete] + lane pad | Clear / reset the lane |
 | [Delete] + [Mute] | Clear lane mutes and solos |
 
-## 31.4 Audio and Slicer Tracks
+## 32.4 Audio and Slicer Tracks
 
 | Control | Action |
 |---|---|
@@ -3423,7 +3796,7 @@ These add to the Track View gestures.
 | [Delete] + pad (SLICER editor) | Remove the slice |
 | [Delete] + click the jog (SLICER editor) | Reset the page showing |
 
-## 31.5 REMIX
+## 32.5 REMIX
 
 | Control | Action |
 |---|---|
@@ -3433,7 +3806,7 @@ These add to the Track View gestures.
 | Touch knob 7 + click the jog | Switch Gaps to Depth |
 | [Delete] + click the jog | Reset the clip's REMIX |
 
-## 31.6 Automation
+## 32.6 Automation
 
 | Control | Action |
 |---|---|
@@ -3451,7 +3824,7 @@ These add to the Track View gestures.
 | Hold a step, then press a later one | Stretch the held step's value up to it |
 | [Left] / [Right] | Page through the lane's own length |
 
-## 31.7 TRACK CONFIG
+## 32.7 TRACK CONFIG
 
 | Control | Action |
 |---|---|
@@ -3462,7 +3835,7 @@ These add to the Track View gestures.
 | [Mute] + click the jog on an FX row | Bypass that effect |
 | [Back] / hold [Back] / [Note/Session] | Step out / back to the overview / go to Session View |
 
-## 31.8 Shift and Step Shortcuts
+## 32.8 Shift and Step Shortcuts
 
 Hold [Shift] and press a step button:
 
@@ -3481,7 +3854,7 @@ Hold [Shift] and press a step button:
 | 15 | Double the loop and copy its contents into the new half | Track |
 | 16 | Set NOTE FX Quantize to 100 % | Track |
 
-## 31.9 Session View
+## 32.9 Session View
 
 | Control | Action |
 |---|---|
@@ -3492,7 +3865,7 @@ Hold [Shift] and press a step button:
 | [Shift] + side button | Launch at the end of the page |
 | Plus / minus buttons | Scroll rows |
 | Knobs 1–8 | Each track's Volume / Pan / Send A / Send B |
-| Hold the jog | The Session map: what the knobs set (Volume, Pan, Send A, Send B, EQ, Compress) and the Master and Send FX |
+| Hold the jog | The Session map: what the knobs set (Volume, Pan, Send A, Send B, EQ, Compress, the global MACROS) and the Master and Send FX |
 | Touch a knob or the jog | Show the mixer page |
 | [Mute] + touch a knob / [Shift] + [Mute] + touch a knob | Mute / solo that track |
 | [Delete] + [Mute] | Clear every mute and solo |
@@ -3506,14 +3879,48 @@ Hold [Shift] and press a step button:
 | [Loop]: tap / hold | Lock / hold Performance Mode |
 | [Shift] + [Loop] | Performance Mode Latch |
 | [Loop] + step / [Loop] + [Shift] + step / [Loop] + [Delete] + step | Recall / save / clear a Performance preset (no [Loop] needed while it is locked) |
+| [Shift] + [Note/Session] | Open the song ([Song Mode](#23-song-mode)) |
+| [Shift] + [Record] | Record clips to the song: Layer or Overwrite; again to end it |
+| Hold [Note/Session] + [Play] | Every track back on the song, while it plays |
 
-## 31.10 Lights and Screen
+## 32.10 Song Mode
+
+See [Song Mode](#23-song-mode).
+
+| Control | Action |
+|---|---|
+| [Shift] + [Note/Session] | Back to your clips, on the view you left (from a region's editor: back to the song screen) |
+| [Note/Session] | Session View |
+| [Left] / [Right] | Page |
+| [Shift] + [Left] / [Right] | Zoom: a quarter note to 8 bars a step |
+| Hold an empty step, tap clips / side button | Make a region of those clips / that scene |
+| Hold an empty step, tap a later step | Make an empty unique region |
+| Hold a region's step | Its menu: Edit region clips, Split here, Insert..., Merge previous, Merge next, Delete, Make unique, Color |
+| Hold a region's step, tap a later step | Change its length |
+| Hold a region's step, tap a blinking pad | Take that track out (a unique region's, or the last track, asks: tap again) |
+| Hold a unique region's step + [Note/Session] | Copy in Session clips: tap a clip, or a side button for a row |
+| [Delete] + region's step | Delete the region (asks about the gap when one follows) |
+| [Copy] + region's step, then a step / [Copy] + [Shift] + region's step, then a step | Copy / move the region there |
+| [Play] | Play from the start, or the loop start while the loop is on; stop while it plays |
+| Hold a step + [Play] | Play from that step (while playing, at the Launch setting) |
+| [Shift] + [Play] | Restart from the start or the loop start; with a step held, jump there at once |
+| Hold [Loop], tap the first and last steps | Set the song loop |
+| Hold a region's step + [Loop] | Loop that region |
+| [Loop] / [Delete] + [Loop] | Turn the loop on or off / clear it |
+| Hold [Left] or [Right] + [Play] | Follow on or off |
+| [Shift] + jog click | The Song menu: Follow, Flatten Song..., Clear Song... |
+| [Undo] / [Shift] + [Undo] | Undo / redo the last song edit |
+| In a region's editor: [Record] / [Shift] + [Record] | Overdub the region's clip / Step Record |
+| In a region's editor: [Back] | Back to the song screen |
+
+## 32.11 Lights and Screen
 
 Clip pads and side buttons:
 
 - Off (grey on a side button): empty. Dim track color: holds notes.
 - Solid: the current clip, or set to play when you press [Play].
-- Flashing: playing (1/8) or queued (1/16).
+- In Session View, a playing clip pulses on the quarter note, a queued clip blinks on the eighth, and a clip set to stop flickers.
+- In Track View, the side button of the playing clip flashes on the eighth. A queued clip's button doesn't blink.
 - In Session View the side buttons light only as you press them.
 
 Step buttons:
@@ -3521,6 +3928,7 @@ Step buttons:
 - Track View: white is the playhead, track color a filled step, dim the beat markers, grey outside the loop.
 - Session View: red marks the rows in view (blinking while playing), white out-of-view content.
 - Session View, holding [Mute]: yellow is a saved mute snapshot, grey is empty.
+- Song Mode: white is the playhead, a region's color is bright where it starts and dim where it continues. Steps inside the song loop blink while it is on.
 
 Knob lights:
 
@@ -3540,13 +3948,13 @@ Track numbers, in the lower half of the overview:
 - A muted track's number blinks, and a soloed track's number is filled in.
 - The header names the bank you are on.
 
-## 31.11 Presets and Snapshots at a Glance
+## 32.12 Presets and Snapshots at a Glance
 
 | Kind | Holds | Kept | Recall |
 |---|---|---|---|
 | [Save state](#53-save-states) | The whole project | With the project, 16 | Project Settings, Load state |
-| [Sound snapshots](#242-sound-snapshots) | A track's sound (Track View) or every track's (Session View) | With the project, 16 | Hold [Capture], tap a step |
-| [Mute snapshots](#233-mute-snapshots) | Mute and solo states | With the project, 16 | Session View: [Mute] + step |
-| [Performance presets](#264-presets) | A combination of Performance mods | With the project (1–8 are factory) | Performance Mode: a step |
+| [Sound snapshots](#252-sound-snapshots) | A track's sound (Track View) or every track's (Session View) | With the project, 16 | Hold [Capture], tap a step |
+| [Mute snapshots](#243-mute-snapshots) | Mute and solo states | With the project, 16 | Session View: [Mute] + step |
+| [Performance presets](#274-presets) | A combination of Performance mods | With the project (1–8 are factory) | Performance Mode: a step |
 | [Chain presets](#206-presets-lfos-and-buses) | A track's whole chain: instrument, effects, macros | On the device, for every project | TRACK CONFIG, Presets |
 | [Module presets](#205-editing-a-module) | One instrument's or effect's settings | On the device, for every project | The module's My Presets page |

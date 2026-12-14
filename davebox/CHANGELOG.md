@@ -8,343 +8,162 @@ the section into a versioned heading at release time.
 
 ## [Unreleased]
 
+## [2.4.0] — 2026-12-14 (test build for 2.5, not in the Schwung catalog)
+
 ### Added
-- **Record clips to the song**: in Session View, [Shift] + [Record] asks RECORD CLIPS TO SONG?
-  (Layer or Overwrite), then writes what you play into the song: each Session clip as a link from
-  where it is, each launch a new region. It starts at the song's next step, the next bar, or after a
-  count-in; [Shift] + [Record] again or stopping the transport ends it (one pass with the song loop on). One [Undo]
-  takes it back. In Track View, [Shift] + [Record] is still Step Record.
-- **Global macros**: Session View's bank map has a MACROS pad. Its eight knobs can drive
-  parameters on any track, on the Master FX and on the Send FX (and a Send's Return). A track's
-  parameters record into that track's clip, as its own macros do, and one knob can record on several
-  tracks with one [Undo]; the screen names the track or bus of the parameter you touch.
-- **Bake clip and Resample clip work on a region's own copy**: in the region clip editor, [Sample]
-  bakes or resamples a unique region's clip as the song plays it, exactly as long as the region.
-  Echoes past the region's end are kept and play on into what follows. On an Audio track, Bake clip
-  records the copy into a new sample in its place. No other region changes, and [Undo] takes it
-  back.
-- **Audio tracks record into a region's own copy**: in the region clip editor, [Record] on an Audio
-  track records the input over one pass of the region, from its top: the first sound in an empty
-  copy, or a layer (or Replace) over what it plays. While the song plays, the take waits for the
-  region to come around. Only that region changes, and one [Undo] takes it back.
-- **SnapMorph for the whole set**: a global macro can travel between two or more of Session View's
-  sound snapshots, moving every track's instrument, effects and levels, the Master and Send effects
-  and the Sends' Returns together. Save a snapshot again for its Master and Send effects to take
-  part. It plays live and is not recorded.
-- **Song Mode**: [Shift] + [Note/Session] opens a song arranged on a timeline. The steps are the
-  timeline, zoomed from a quarter note to 8 bars a step, and the screen draws the page they show,
-  paging and zooming with them: each region's name, a row per track, the selected track marked
-  (and named in the header) and the song loop as a line under the steps. The pads keep playing
-  the selected track. Hold a step and tap Session clips (or a
-  scene's side button) to make a region there; a region links its clips, so editing a clip in
-  Session changes the song too: clearing such a clip (an Audio clip after REMOVE SAMPLE), pasting
-  or capturing over it, or cutting it to another track asks first (IN SONG: 2 REGIONS, press
-  again), and a cut on the same track takes the song's links with it (a link to an empty clip is drawn as an outline, and a held region
-  with one says EMPTY in the header). Hold an empty step and tap a later one for an empty unique region
-  to fill; Edit region clips there gives any track an empty clip as long as the region. While you
-  hold a region's step the pads show what is in it: tap a linked region's blinking clip, or a unique
-  region's blinking pad on the top row, to take that track out (a unique region's track, or a region's last one, asks first: tap the same pad again). On a unique region's step, [Note/Session] shows the Session clips to copy in: a tap copies a clip, a side button a row, and replacing a track's clip there takes a second tap (the screen says so); the unique region's menu names both at the bottom (≡ COPY IN, PAD TAKE OUT). Play from the song start, the loop start or a held step (while the song plays, a held step's jump waits for the Launch setting; [Shift] + [Play] jumps at once), and loop
-  part of the song: hold [Loop] and tap the first and last steps (pages between them are fine),
-  or hold a region's step and press [Loop]; the steps inside the loop and the [Loop] button blink,
-  and the header says LOOP. Regions show on the steps in their own color (unique white, linked green, or
-  one you choose from the region's menu), bright on the step where a region starts and much darker where it continues. Hold a region's step to open its menu (Edit region clips,
-  Split here, Insert..., Merge previous, Merge next, Delete, Make unique, Color), or hold it and tap a later step to change its
-  length. Edit region clips opens the selected track's clip in that region in Track View (asking
-  first when it is a linked Session clip); its header names the region (U3, S1 LINKED) and the
-  row under the track numbers shows what each track plays there. In Song Mode the screen has a
-  frame, the header running edge to edge with a line down each side, and [Note/Session] is lit
-  full. [Play] there loops the region, and leaving the editor while it plays keeps the song playing; in a linked region its track buttons switch the region to a different Session clip for that track, an empty one too, which then starts as long as the region (the screen asks first; press the same button again to switch). [Record] there
-  overdubs the clip while the region loops (a count-in from stopped, a punch-in while playing), and
-  [Shift] + [Record] there is Step Record, as in Track View;
-  a take never runs past the region, and merging regions first lets you record across them. Make
-  unique gives every track in a region its own copy, written out as it plays (you hear no
-  change); it works with the transport stopped, and while it runs the screen says MAKING UNIQUE
-  and every control waits. Split here keeps a linked region's two parts linked, the second carrying on in its clips where
-  the first left off. A unique region made longer repeats what it held, and each part a split, an
-  insert or a paste leaves of one repeats only its own stretch, on Audio tracks too. [Delete] + a step
-  deletes a region, and asks whether to close the gap it leaves. [Copy] + a region's step, then a
-  step, pastes it there ([Shift] cuts), asking whether to overwrite or extend when it would land on
-  another region. Merge previous and Merge next in a region's menu join it with the region before
-  or after it into one unique region that keeps its play effects live, like any unique
-  region (a setting a later region plays differently becomes automation at its start; a Slicer's
-  REMIX is written into the notes; a track whose regions differ in a setting automation cannot
-  carry — a drum lane's effects, SEQ ARP's step pattern, a random mode — has its effects written
-  into the notes instead). On an Audio track the regions' audio is then rendered into one new
-  sample, exactly as long as the region, so its clip can be edited like any other: faster than
-  real time where it can be, otherwise in real time with RENDERING AUDIO and how far it is on
-  the screen ([Back] cancels, and the region keeps its regions' audio as separate parts). What
-  comes before and after it sounds as it did; inside, the regions play straight on as one clip. Merge works with the
-  transport stopped; while it runs (usually a second or two; a long stretch, such as a whole song,
-  can take longer) the screen says MERGING and every control waits. The Song menu ([Shift] + a jog
-  click) holds Follow, Flatten Song..., which merges the whole song into one region, and Clear
-  Song..., which removes every region; both ask first. A
-  song holds up to 62 unique regions. SONG FULL says which limit was reached
-  (NO MEMORY, 999 BARS, 128 REGIONS, TRACK HAS 64 REGIONS). Changing a track's type changes its
-  copies in unique regions as it changes its clips, clips longer than 16 bars
-  included. Launching a clip by hand takes only that
-  track off the song; hold [Note/Session] and press [Play] to bring every track back. [Undo]
-  takes back the last song edit, a deleted unique region with its notes, and [Shift] + [Undo]
-  redoes it. A visit to a Slicer's slice editor stays one [Undo] when the song has unique
-  regions: their copies' steps come back with it. The song saves with the project.
-- **Bigger projects**: a project can now be about 4 MB (was 1 MB) and hold 640 automation lanes
-  (was 160), making room for long songs.
+
+#### Song Mode
+**[Shift] + [Note/Session]** opens a song arranged on a timeline.
+- **The steps are the timeline**, from a quarter note to 8 bars a step. The screen shows every
+  track's part on it, and the pads keep playing the selected track.
+- **Build it from your clips**: hold a step and tap clips, or a side button for a whole scene, to
+  make a region. Copy, move, split, insert, lengthen and delete regions, and give them colors.
+- **Linked or unique**: a region plays your Session clips, so an edit there changes the song too.
+  Make unique gives it its own copies to change on their own.
+- **Merge** neighboring regions, or **Flatten Song** into one, and edit across them. Sequencer
+  effects stay live, and Audio tracks are joined into one sample.
+- **Edit and record inside a region**: notes, knobs, Step Record, Bake and Resample clip, and an
+  Audio track's input, while the region loops.
+- **Record clips to the song**: in Session View, [Shift] + [Record] writes the clips you launch into
+  the song as you play them.
+- **Play from any step**, loop any part, and launch a clip to take one track off the song and back.
+
+#### Global macros
+The MACROS pad on Session View's bank map.
+- **Eight more macro knobs that reach everything**: any track, the Master FX and the Send FX, with
+  one knob on several tracks if you like.
+- **They record** into each track's own clip, as a track's macros do.
+- **SnapMorph for the whole set**: one knob travels between Session View's sound snapshots, moving
+  every instrument, effect and level together.
+
+#### Longer clips
+- **Bake, scene bake and Print keep every pass**: a 16-bar clip baked 4× becomes 64 bars. It used to
+  stop at 16. Longer clips copy, export and undo like any other.
+
+#### Bigger projects
+- **About 4 MB a project** (was 1 MB), with **640 automation lanes** (was 160).
 
 ### Changed
-- **A drum lane's note is set for the whole track, not per clip.** Every clip on the track, and
-  the song, plays a lane on the same note, so retuning a lane in one clip no longer leaves the
-  track's other clips and song regions on the old note. A clip copied from another drum track plays
-  on this track's notes, and changing a melodic track to drum gives each pitch the same lane in
-  every clip. Older projects take each lane's note from the clip that was active when they were
-  saved.
-- **A live print works past 16 bars.** Holding [Shift] on Bake's confirm prints a clip through its
-  MIDI FX module by playing it; a clip longer than 16 bars, or a 2x or 4x print that would run past
-  16 bars, was refused. Now the whole take is kept, up to 1,024 bars, and [Undo] takes it back in
-  one step.
-- **Menu rows say what a click does.** A row that asks first (a Yes or No, a name, a length, a
-  pick) ends in ..., a row that opens another list or screen shows >, and a row with neither acts at
-  once. So Quit... and Swap Module... now end in dots; Projects, Templates, Host
-  Settings and Move Settings lose theirs and show >; Export to MIDI no longer shows ... although it
-  never asked.
-- **Deleting a preset from a module's My Presets page, and clearing an instrument list, now ask
-  first.** Both used to act on a single click.
-- A session uses about 250 MB less memory.
-- **Saving no longer disturbs the audio**: a project is now prepared for saving in the background,
-  so a big project no longer causes a late audio frame each time it saves.
-- **Track solo is exclusive**: soloing a track un-solos the others. **Mixer solo adds**: solo as
-  many mixer strips as you like.
-- **Arp gate above 100 %** now lengthens each note, on SEQ ARP and LIVE ARP; a repeated pitch hands
-  over cleanly instead of cutting the new note.
-- **A scene launch switches each track exactly as launching its clip would**: same place in the
-  clip, same quantize step, and the clip's program change sent.
-- **Random steps play a different pattern each time you open dAVEBOx**, instead of the same
-  "random" first pass every launch.
-- **The browser editor follows the Move's rules**: changing Key/Scale asks "Transpose
-  clips?" as the Move does, and a Move instrument another track already plays is refused.
 
-### Fixed
-- **Bake includes the automation of a clip's sequencer effects**: a clip with DELAY, NOTE FX, HARMONY,
-  SEQ ARP or Dir automation was baked as if its knobs stood still, and the lanes then worked on the
-  baked notes a second time. The automation is now in the notes and those lanes are removed; [Undo]
-  brings both back. Bake scene, a bake through a MIDI FX module, Export to Live and Export to MIDI
-  include it too.
-- **A recording of the input keeps its last moment**: a take into an Audio clip was up to 3 ms short,
-  a gap you could hear as a tick when the clip looped. Clips recorded before this keep theirs.
-- **Session mixer moves record on every track**: with [Record] on, a volume, pan or send turned in
-  Session View was kept only on the selected track. The others said ● LANE and recorded nothing.
-- **Letting go of a knob always ends its recording**: changing page with a finger on a knob, or touching and
-  clicking to its second parameter, could leave the first one recording itself again in every later
-  take, until you relaunched.
-- **Automation recorded after a switched-off lane was cleared plays**: [Mute] + touch, then [Delete] +
-  touch, left the next recording of that knob switched off.
-- **Sound snapshots hold the Sends' Return levels**: a snapshot saved in Session View left them out,
-  so a recall brought back the Send effects but not how loud they are. Snapshots saved before this
-  leave the Returns as they are.
-- **Turning a SnapMorph no longer holds up the audio when a slow effect is in it**: some effects take
-  a while to accept each new value, MVerb among them.
-- **A SnapMorph on a Move track keeps its bus effects' values**: a project saved after the turn could
-  reopen with them where they were before.
-- **A knob with several targets follows a snapshot recall at once**: turned straight after one, it
-  could throw its targets back to where the knob was before.
-- **Macros and automation work with every effect on a Send or a Move track**: CloudSeed, Freeverb and Junologue
-  Chorus could be chosen there, but turning the knob did nothing.
-- **[Mute] + touch and [Delete] + touch work on MACROS and SOUND + CONFIG without entering the bank
-  first**: they did nothing until you had clicked the jog. The knob rings also come back after them.
-- **A macro with several targets**: clearing, switching off or recording its automation is one
-  [Undo] (each target was its own), and a knob whose first target is a Level moves the others too.
-- **Choosing (None) under + Add target** no longer removes every target the knob had, and pointing a
-  target at another parameter keeps its Travel.
-- **A module parameter that gives no value no longer freezes the MACROS page**: it held up the other
-  knobs, and its turns piled up and landed at once.
-- **[Undo] after clearing the macros** no longer throws away macros assigned since.
+#### Tracks and mixing
+- **A drum lane's note is set for the whole track**, not per clip, so retuning a lane no longer
+  leaves the track's other clips on the old note. Older projects take each lane's note from the clip
+  that was active when they were saved.
+- **Track solo is exclusive**: soloing a track un-solos the others. **Mixer solo adds**: solo as many
+  mixer strips as you like.
+
+#### Playback
+- **Arp gate above 100 %** lengthens each note, on SEQ ARP and LIVE ARP.
+- **A scene launch switches each track exactly as launching its clip would**, program change
+  included.
+- **Random steps play a different pattern each time you open dAVEBOx.**
+
+#### Menus
+- **Menu rows say what a click does**: ... asks first, > opens a list or screen, and a plain row acts
+  at once.
+- **Deleting a module preset, and clearing an instrument list, ask first.**
 - **Moving a track to another Move instrument, or loading a chain preset that changes a module, asks
-  first** when macros or automation would be left on the old sound. They stayed, and went on driving it.
-- **A project the last release cannot read safely no longer opens in it**: a clip grown past 256
-  steps (by Bake, Drum → Melodic, Print or a paste), a long automation lane, and a few other new
-  kinds of content were saved in a form 2.0.1 still opened, where it cut them short and its next
-  save kept the cut. Such a project is now saved so that 2.0.1 refuses it instead; ordinary
-  projects still open there.
-- **Undo of a scene bake no longer starts a clip**: clearing a playing clip and then baking its
-  scene made [Undo] of the bake start that clip again, though the bake never stopped it.
-- **LIVE ARP no longer leaves notes hanging** on a track playing a Schwung instrument: letting go
-  of the pads just after the arp played a note could leave that note sounding (more often the
-  faster the arp), and the same pitch then stayed silent until a panic.
-- **LIVE ARP's notes all keep their Gate**: letting go of the pads cut the note the arp was
-  playing short, and so did lifting one pad of a chord while the arp played that pad's note. Moving
-  from one chord to the next no longer cuts the last note short.
-- **Schwung->Link works, and is saved with each project**: it moved from Host Settings to
-  Project Settings, is Off in new projects, and now sends the Schwung channels to Live in every
-  set (it sent nothing when no track was routed to a Move instrument, and Live received the
-  channels without audio). With Schwung->Link off it costs no audio processing.
-- [Undo] after [Capture] + a side button puts back the whole row. It put back only the last
-  track captured, and a second [Undo] had nothing to undo.
-- Export to Ableton and Resample clip no longer cost the audio a late frame as
-  each take starts: the project is copied for the take in the background.
-- [Back] during a live print (Bake with [Shift]) says BAKE CANCELLED again. It said MAX LENGTH
-  REACHED, and the screen stalled re-reading every clip, at a print's end as well.
-- **A project past the size limit keeps its last good save**: quitting or suspending wrote it
-  in full, past what a project can load back. They now keep to the limit too, so the notice reads
-  PROJECT TOO BIG / NOT SAVED / REMOVE SOME CLIPS, and the project keeps its last save until it fits.
-- **The browser editor shows the step settings of a clip longer than 16 bars**: its step strip
-  showed trig conditions, ratchets and nudges only for the first 256 steps (16 bars), and none of
-  a loop that starts past them. It now shows every step the clip plays, a drum lane's too.
-- **A ratcheted step with several notes strikes them in the same order on every repeat**: the
-  third repeat struck them in reverse, so the echoes after it took the other note's velocity, and
-  a baked copy of the lane played its echoes louder or softer than you heard.
-- **A drum hit through a Post MIDI FX module keeps the length it struck with**: turning a lane's
-  Gate, or changing the tempo, while a hit sounded moved where it ended in the module. It now ends
-  where its Gate put it when it struck, as a hit without the module does.
-- **A clip longer than 16 bars, or with densely recorded automation, copies, cuts and clears whole**:
-  a clip a Drum/Melodic conversion made longer than 16 bars (or a drum lane grown so), and a clip
-  whose automation lane holds more than 512 points, copy, cut, paste and clear like any other,
-  a clip or a row at a time, and a drum lane onto another; [Undo] and [Redo] put every part
-  back. A held step writes automation on such a lane too. If the song's memory cannot hold the
-  copy, the screen says CAN NOT COPY / NOT ENOUGH MEMORY and nothing changes.
-- **[Undo] after a track becomes Audio or a Slicer, or leaves either, works with long clips**: a
-  track holding a clip longer than 16 bars, a drum lane as long, or densely recorded automation
-  keeps its one [Undo], which brings every clip back whole. If the song's memory cannot hold it,
-  the screen says CAN NOT CONVERT / NOT ENOUGH MEMORY and the track stays as it was.
-- **[Undo] and [Redo] put back every note as it was**: a chord whose notes had their own velocities
-  and lengths came back with one of each, and a step holding more than 8 notes lost the rest.
-- **Editing one step no longer levels the chords on other steps**: changing a step's note, velocity
-  or length could give every chord elsewhere in the clip one velocity and one length.
-- **[Undo] and [Redo] after a newer edit** no longer bring back a drum clip from an older one.
-- **Bake follows SEQ ARP as it plays**: the bake always restarted the arp's pattern on a new note,
-  even with Retrig off, and some notes landed or ended a little away from where you heard them.
-- **Bake on a Slicer** no longer writes in echoes from delay settings the Slicer never plays.
-- **Bake keeps a chord's notes in the order they play**: it listed them as they end, so a mono sound
-  could play another note of the chord after a bake.
-- **Bake works on a clip longer than 16 bars, and a 2× or 4× bake keeps every pass**: such a
-  clip bakes whole (it can take a moment), a Slicer's REMIX included, and so do a drum lane that
-  long and its whole drum clip. Baking 2× or 4× makes the clip as long as all its passes: a 16-bar
-  clip baked 4× becomes 64 bars, where the bake used to stop at 16. [Undo] puts the clip back. If the song's memory cannot hold it, the screen says
-  CAN NOT BAKE / NOT ENOUGH MEMORY and nothing changes.
-- **Bake scene works on a row holding a clip longer than 16 bars**: such a clip used to be left
-  out, and a 2× or 4× scene bake, or Apply Conductor under a longer Conductor clip, stopped at 16
-  bars. Every track now bakes whole and keeps every pass (it can take a moment), and one [Undo]
-  puts the row back. If the song's memory cannot hold it, the screen says CAN NOT BAKE / NOT
-  ENOUGH MEMORY and nothing changes.
-- **Bake through a MIDI FX module works on a clip longer than 16 bars**: a clip whose track has
-  a Post MIDI FX module used to say BAKE FAILED when it was longer than 16 bars (or a drum lane
-  was), and a 2× or 4× bake through the module stopped at 16 bars. It now bakes whole and keeps
-  every pass, however many notes the module plays, and [Undo] puts the clip back. If the song's
-  memory cannot hold it, the screen says CAN NOT BAKE / NOT ENOUGH MEMORY and nothing changes.
-- **The MIDI browser previews into a clip longer than 16 bars**: the file plays in place of the
-  clip (or its drum lanes), and the clip comes back whole when the preview ends. Nothing played
-  before.
-- **[Undo] of an edit to a clip with densely recorded automation** is no longer refused because
-  another track's automation was written, or a lane elsewhere grew, since the edit. When the
-  song's memory could not hold that clip's automation in the Undo step, [Undo] brings the notes
-  back as long as that clip's own automation is unchanged.
-- **Export a drum clip with a lane longer than 16 bars whole**: Export to Ableton and Export to
-  MIDI used to drop that lane's hits past a point and put a ratchet or trig condition past 16
-  bars on the wrong step. Every hit now exports on its own step. Exporting a long clip also no
-  longer interrupts the audio while it is written; if a clip keeps changing while it exports, the
-  export stops and the screen says CLIP CHANGING.
-- **A clip waiting to launch when Launch is turned to Now** starts at the next step like any
-  other launch: at the song position, cutting the old clip's notes and sending its program change.
-- **Stuck notes with SEQ ARP**: a quantized or swung note still sounding when a clip with SEQ ARP
-  took over (a clip switch, say) could lose its note-off and hang on the
-  instrument until Stop; it now ends on time.
-- Drums: two lanes playing the same note no longer leave one of them hanging. A hit on one used
-  to end the other's note-off bookkeeping, so that note never got its note-off (a stuck note on
-  a synth, and a stray note-off at the next play).
-- Drums: a hit ringing on into the next clip keeps its own lane's Gate (it took the next
-  clip's).
-- **Changing a track's type**: a track with many notes changes a little at a time, silent until
-  it is done, so the audio no longer stutters; pressing [Play] while a change waits to start
-  stops it (CAN NOT CONVERT / STOP PLAYBACK) instead of converting while playing; memory set
-  aside for a change that does not happen is given back; and [Undo] is no longer offered after a
-  change to or from Audio that could not be undone (a clip longer than 16 bars, or unique song
-  regions).
-- **SEQ ARP keeps a pitch two notes share**: when two notes gave the arp the same pitch (a
-  harmony landing on another note, say), the first to end took the pitch away from the other, live
-  and baked. The pitch now stays until the last note holding it ends.
-- **SEQ ARP holds 32 notes (was 16)**: a big chord with harmonies gave it more than 16 pitches, and
-  the rest never played. With more than 16 held, it plays fewer octave copies.
-- **Stop ends DELAY's echoes**: on a track routed to Move, every echo still to come played at once
-  as a chord when you pressed Stop; on a drum track, echoes kept playing in time after Stop, Restart
-  or Panic.
-- **Every note ends, however many play at once**: with more than 32 notes sounding on one track, the
-  extra ones never got a note-off and hung.
-- **Quantize plays a note in the loop's last half step**: at Quantize 100 it belongs at the top of the
-  next pass, and it never played at all.
-- **Baked SEQ ARP keeps its steps**: a note ending exactly on an arp step lost that step in the bake,
-  and a note held across the loop end (or echoes landing past it) lost the top of the loop.
-- **Bake keeps one note where a harmony lands on a pitch already sounding**: with DELAY off it wrote
-  two overlapping notes; playing, you hear one.
-- **A baked drum hit is as long as it plays**: at Gate above 100 % a short hit baked shorter than it
-  sounded, and at Gate below 100 % a short hit played longer after the bake. A baked drum lane now
-  keeps its Gate.
-- **SEQ ARP's Play Order keeps its order on long runs**: after a few hundred notes with the arp never
-  empty (echoes feeding it), the newest notes started playing first.
-- **SEQ ARP plays DELAY's echoes with Sync on**: most echoes fed into a synced arp went silent, and how
-  many you heard changed with the tempo.
-- **Many DELAY repeats no longer hang or drop notes**: a busy pattern with lots of echoes could fill
-  a track's echo memory, and then a note could ring on forever or, with swing, never play. Now the
-  latest echoes give way instead.
-- **DELAY with Retrigger on no longer cuts notes**: a chord played only its last note, a held note
-  ended when the next one started, and a dropped echo could cut a later note of its pitch. A chord
-  now echoes as a chord, and baked clips match. A chord held to the loop's end under SEQ ARP also
-  keeps playing into the next pass, and SEQ ARP under swing no longer keeps playing a note after
-  it ended.
-- **Short notes under swing no longer hang**: a short note late in a swung step could end before
-  it started and ring on. It now plays its length from where swing puts it, up to the next note
-  of the same pitch. Melodic and drum tracks.
-- **No more stuck delay echoes**: echoes could hang on with swing (at some tempos), after a
-  Conductor "Now" retrigger, or when a lot of echoes were in flight at once.
-- **DELAY's Gate is honoured**: with a fixed Gate set, an echo is that long. Before, every echo
-  rang until the note it echoed was released, so a short Gate on a held note did nothing.
-- **Baked echoes sound as they play**: on a melodic track, a baked MIDI delay echo is now as long
-  as the note it echoes (it was always short), and with Retrig on a new note cuts the echoes still
-  ringing, as it does live. Echoes on the note's own pitch (pitch feedback 0, the default) now bake
-  as one held note where they overlap, as they play, instead of a run of restrikes.
-- **Baked SEQ ARP starts where it plays**: a baked arpeggio now starts on its first note with Sync
-  off (and on the next beat of its rate with Sync on), and its Arp Steps pattern starts there too, as
-  it does when it plays. It used to wait for a rate boundary and keep the clip's own step count.
-- **An automation lane's own Loop reaches 256 steps at every resolution**: at the coarsest
-  resolutions it stopped short (about 170 steps at 1/1).
+  first** when macros or automation would be left on the old sound.
 
-#### Timing and playback
-- **Every track follows the Conductor on the same step**, whatever its track number.
-- **SEQ ARP with Sync off starts on the note**, as LIVE ARP does.
-- **Restart from a page honours the clip's loop start.**
-- **A recorded LIVE ARP follows the track's own Input Quantize.**
-- **A tied note in step record lasts as long as the clip's resolution says**, at 1/8 and other
-  resolutions.
-- **Changing a playing clip's length keeps it in phase**, from the length knob too.
+#### Projects and versions
+- **2.0.1 can't open every project this version saves**: one with a song, a clip past 16 bars or a
+  very long automation lane says PROJECT TOO NEW there and is left as it is. Other projects still
+  open in 2.0.1, and this version opens everything 2.0.1 saved.
+- **Schwung->Link moved to Project Settings** and is saved with each project. It is Off until you
+  turn it on.
 
-#### Mute, solo and stop
-- **Solo leaves the Conductor's shift in place.**
-- **Note Repeat respects a muted lane.**
-- **Stop stops the looper.**
-- **Aftertouch and pitch bend return to rest** on Stop and clip switch; an automated CC returns to
-  its resting value like any other automated parameter.
-- **The looper no longer stalls** when captured notes arrive out of order, and stores a live drum
-  hit where you played it.
+#### Performance
+- **A session uses about 250 MB less memory.**
+- **Saving a big project no longer disturbs the audio.**
 
-#### Editing
-- **Shift, Stretch and Double move step conditions with their steps.**
-- **Clip copy brings the clip's program and bank.**
-- **Resetting a drum lane resets its effects**, and clearing a lane or clip clears its step
-  conditions.
-- **Reset gives the effects a new clip's values**, on the screen and in the saved clip alike.
-- **Leaving the Conductor role clears its shift** on every track.
-- **Undo leaves a playing clip's Iter count alone.**
-- **Undoing a drum clip cut brings the cut clip back.** Undo used to restore only where it
-  was pasted, leaving the original slot empty.
-- **The drum DELAY knobs** Gate and Clock Feedback cover their full ranges.
-
-#### Saving and export
-- **Mute, solo, Stretch, a step tap, the LIVE ARP latch and the end of a recording** all mark the
-  project for saving.
-- **The LIVE ARP latch is saved.**
-- **Templates keep the groove**, per-track groove amounts and input quantize.
-- **Every step condition of a drum lane is saved**, past the lane's current length too.
-- **Export to Ableton writes the project's real key and scale.**
+#### The browser editor
+- **It follows the Move's rules**: changing Key/Scale asks "Transpose clips?", and a Move instrument
+  another track already plays is refused.
 
 #### Manual
-- Corrected where the manual and the Move disagreed: the LIVE ARP latch gesture, Live merge,
-  clip blink rates and the Shift+Back confirm.
+- **New chapters for Song Mode and global macros.** Later chapters moved up a number, so links to
+  their old sections no longer land in the same place.
+
+### Fixed
+
+#### Stuck and missing notes
+- **LIVE ARP no longer leaves notes hanging** when you let go of the pads, and every note keeps its
+  Gate.
+- **SEQ ARP**: no more hung notes after a clip switch. It holds 32 notes (was 16), keeps a pitch two
+  notes share, plays DELAY's echoes with Sync on, and keeps its Play Order on long runs.
+- **DELAY**: no more stuck echoes, with swing or when many are in flight. Its Gate is followed,
+  Retrigger no longer cuts chords and held notes, and Stop ends the echoes instead of playing them
+  all at once.
+- **More than 32 notes at once on a track** all end.
+- **Short notes under swing** no longer hang.
+- **Two drum lanes on the same note** no longer leave one hanging, and a hit ringing into the next
+  clip keeps its own Gate.
+- **Quantize at 100** plays a note in the loop's last half step.
+
+#### Bake matches what you hear
+- **Automation of a clip's sequencer effects is baked in.** It was ignored, and then worked on the
+  baked notes a second time. Scenes and both exports include it too.
+- **A baked SEQ ARP** starts, steps and retriggers as it plays, and **baked DELAY echoes** are as long
+  and as loud as they sound.
+- **Drum hits** keep their length, and **chords** keep their order.
+- **On a Slicer**, Bake no longer writes echoes from settings the Slicer never plays.
+
+#### Recording and automation
+- **A recording of the input keeps its last moment**: each take was up to 3 ms short, which could
+  tick as the clip looped. Clips recorded before this keep theirs.
+- **Session mixer moves record on every track**, not only the selected one.
+- **Letting go of a knob always ends its recording.** Changing page with a finger on it could leave it
+  recording itself in later takes.
+- **Automation recorded after clearing a switched-off lane** plays.
+- **[Mute] + touch and [Delete] + touch** work on MACROS and SOUND + CONFIG without entering the bank
+  first.
+- **An automation lane's own Loop** reaches 256 steps at every resolution.
+
+#### Macros and sound snapshots
+- **Snapshots hold the Sends' Return levels.** Those saved before this leave the Returns as they are.
+- **Macros and automation work with every effect on a Send or a Move track.** CloudSeed, Freeverb and
+  Junologue Chorus ignored them.
+- **A SnapMorph** no longer holds up the audio when a slow effect is in it, and on a Move track its
+  effects reopen where you left them.
+- **A macro with several targets** moves all of them when the first is a Level, follows a snapshot
+  recall at once, and clears or records as one [Undo].
+- **Choosing (None) under + Add target** no longer removes every target.
+- **A module parameter that gives no value** no longer freezes the MACROS page.
+
+#### Timing and playback
+- **Every track follows the Conductor on the same step.**
+- **SEQ ARP with Sync off starts on the note.**
+- **Restart from a page** follows the clip's loop start.
+- **Changing a playing clip's length** keeps it in phase.
+- **Turning Launch to Now** while a clip waits starts it at the song position.
+- **A ratcheted chord** strikes in the same order on every repeat.
+- **A recorded LIVE ARP** follows the track's own Input Quantize.
+- **A tied note in Step Record** is as long as the clip's resolution says.
+
+#### Mute, solo and stop
+- **Solo leaves the Conductor's shift in place**, and **Note Repeat** respects a muted lane.
+- **Stop** stops the looper, and returns aftertouch, pitch bend and automated CCs to rest.
+- **The looper** no longer stalls when notes arrive out of order.
+
+#### Editing and Undo
+- **[Undo] and [Redo] put back every note as it was**, chords with their own velocities and lengths
+  included.
+- **Editing one step no longer levels the chords on other steps.**
+- **[Undo]** puts back a whole [Capture] to a row, a cut drum clip and macros assigned since a clear,
+  and no longer starts a clip or brings back an older drum clip.
+- **Shift, Stretch and Double** move step conditions with their steps.
+- **Copying a clip** brings its program and bank, and **resetting a drum lane** resets its effects.
+- **Changing a busy track's type** no longer stutters the audio.
+
+#### Saving and export
+- **Edits that were not marked for saving are**: mute, solo, Stretch, a step tap, the LIVE ARP latch
+  and the end of a recording.
+- **Templates keep the groove**, per-track groove amounts and Input Quantize.
+- **A project too big to save keeps its last good save** when you quit or suspend.
+- **Schwung->Link works**: Live received the channels without audio, and nothing at all when no track
+  played a Move instrument.
+- **Export to Ableton** writes the project's real key and scale, and no longer costs the audio a late
+  frame as each take starts. Nor does Resample clip.
 
 ## [2.0.1] — 2026-11-20
 2.0.0 was a test release; this section lists everything new since 1.1.3.
