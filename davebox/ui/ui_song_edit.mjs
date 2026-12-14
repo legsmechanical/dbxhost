@@ -73,8 +73,19 @@ export function resize(k) {
     /* a region two steps long, its second step tapped: down to its first
      * step alone (Josh, 2026-12-03) — else no tap could make it one step */
     const two = b === w.start + w.len && a > w.start && a - S.songZoom <= w.start;
-    let len = Math.max(4, (two ? a : b) - w.start);    /* a beat at least */
-    const next = m.sr[i + 1];
+    const { len, cut } = setRegionLen(i, (two ? a : b) - w.start);
+    /* cut short before the held step: the menu was that region's, and its
+     * Insert would land in the gap */
+    if (h.menu && h.pos >= w.start + len) h.menu = null;
+    showActionPopup(cut ? 'LENGTH TO NEXT' : 'LENGTH', songLenText(len));
+    repaint();
+}
+
+/* Region i `len` steps long: a beat at least, up to the next region or the
+ * song's end. Answers the length it got, and whether that cut it short. */
+export function setRegionLen(i, len) {
+    const m = S.song, w = m.sr[i], next = m.sr[i + 1];
+    len = Math.max(4, len);
     const room = Math.min(next ? next.start - w.start : Infinity, SONG_MAX_STEPS - w.start);
     const cut = len > room;
     if (cut) len = room;
@@ -83,11 +94,7 @@ export function resize(k) {
         w.len = len;
         mirrorLen();
     }
-    /* cut short before the held step: the menu was that region's, and its
-     * Insert would land in the gap */
-    if (h.menu && h.pos >= w.start + len) h.menu = null;
-    showActionPopup(cut ? 'LENGTH TO NEXT' : 'LENGTH', songLenText(len));
-    repaint();
+    return { len, cut };
 }
 
 /* Hold an empty step + tap a later step (Josh, 2026-12-02: "a way to create
@@ -177,7 +184,7 @@ export function doInsert(g) {
  * region's second half stays linked to the same clips (Josh, 2026-12-03, as
  * Insert keeps links); a unique region's is unique. At the region's start or
  * end there is nothing to split. */
-function doSplit(i, pos) {
+export function doSplit(i, pos) {
     const m = S.song, w = m.sr[i], cut = pos - pos % 4;
     if (cut <= w.start || cut >= srEnd(w)) { showActionPopup('CAN NOT SPLIT', 'AT THE START'); return; }
     if (editBusy('CAN NOT SPLIT', 'CLICK AGAIN')) return;
@@ -207,7 +214,7 @@ export function doUnique(i, then) {
 /* Merge previous / Merge next: the held region and the one before or after
  * it, with any gap between, one unique region; its color the held one's.
  * Only stopped (the menu has no Merge while it plays). The hold ends here. */
-function doMerge(i, j) {
+export function doMerge(i, j) {
     if (i < 0 || j < 0 || i === j || S.playing) return;
     if (editBusy('CAN NOT MERGE', 'CLICK AGAIN')) return;
     combineRange(i, j, lockOf('MERGING', 'MERGED', 'CAN NOT MERGE'));

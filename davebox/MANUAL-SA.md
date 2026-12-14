@@ -3121,7 +3121,7 @@ The header holds a BPM field, a settings pop-up (⚙) for tempo, key, scale, swi
 
 ### 29.1.1 Switching Views
 
-The header switches between the sequencer, Mixer, Sound and HUD. To edit a track's sound, press its instrument name in the Mixer, or its track header in the sequencer. The addresses `#seq`, `#mix` and `#sound` can be bookmarked.
+The header switches between the sequencer, Song, Mixer, Sound and HUD. To edit a track's sound, press its instrument name in the Mixer, or its track header in the sequencer. The addresses `#seq`, `#song`, `#mix` and `#sound` can be bookmarked.
 
 ## 29.2 The Sequencer
 
@@ -3129,7 +3129,7 @@ The header switches between the sequencer, Mixer, Sound and HUD. To edit a track
 
 Press a clip to launch it. To view a clip without launching it, Alt-click or Shift-click it. Drag a clip to move it, or Alt-drag to copy it. The cells at the left of each row (▶A and so on) launch scenes.
 
-A track header's menu (☰) sets the instrument (Schwung, Move or MIDI) and MIDI channel, and mutes or solos the track's sequence.
+A track header's menu (☰) changes the track's instrument (see [Changing the Instrument and Effects](#2951-changing-the-instrument-and-effects)), and mutes or solos the track's sequence.
 
 <img src="docs/working/img/web-track-menu.png" alt="A track's ☰ menu">
 
@@ -3194,6 +3194,16 @@ A module that ships its own editor page opens as that editor. The Custom UI / Ge
 
 On a track that plays a Move instrument, the Sound view shows its effects; the instrument is edited on the device.
 
+### 29.5.1 Changing the Instrument and Effects
+
+Press Change on the Instrument card, or the instrument's name in a track header's menu (☰), to pick what plays the track: a Move or Schwung instrument, a MIDI channel, another track's instrument, or None. Conductor, Audio and Slicer are in the same list. A Move instrument another track already plays is shown with that track's number and cannot be picked.
+
+Keys and Drums on the Instrument card change how the track's notes are laid out.
+
+Add and Change on an effect's card pick a module for it, or None to take it out. The arrows move an effect up or down the order.
+
+The editor asks first wherever the Move does, such as when a change would clear automation or notes.
+
 ## 29.6 The HUD
 
 The HUD (heads-up display) is dAVEBOx's screen, redrawn large and in color, with room for more, such as every knob and every lane's curve. While you edit a Move instrument, it shows Move's own screen.
@@ -3209,6 +3219,29 @@ Some of the HUD works the Move:
 - Press a pad on the bank map.
 
 Menus, lists and dialogs on the HUD are for looking at only.
+
+## 29.7 Song
+
+The Song view shows the song as a timeline, with a row per track under the regions. The session grid stays above it. Clicking the ruler plays the song from there.
+
+### 29.7.1 Arranging
+
+- To add a region, drag a clip or a scene's cell (▶A and so on) from the session grid onto the timeline. Dropping it on a region puts it in that region. A clip's menu also has Add to song.
+- Drag a region to move it, or Alt-drag to copy it. If it lands on another region, the editor asks whether to overwrite it or push later regions back.
+- Drag a region's right edge to change its length.
+- Drag along the Loop row to loop those bars.
+- Grid snaps these moves to bars; turn it off to place regions on any beat.
+- Shift-click the ruler to place the playhead without playing, for Split at playhead.
+
+The panel on the right has the picked region's length, tracks and color, and the other region edits: split, make unique, merge, insert a bar, and delete. Make unique and the merges need the transport stopped.
+
+On a touch screen, press and hold a region before dragging it.
+
+### 29.7.2 Editing a Region's Clips
+
+Double-click a track's clip in a region, or press Edit clips, to open it under the timeline in the piano roll. The track buttons above the roll switch to the region's other clips. While it is open, Play loops the region. Press Done to close it.
+
+A linked region plays a Session clip, so editing it changes that clip everywhere. The editor says so first, and offers to make the region unique instead. In a unique region, pressing a track that is not in it gives that track an empty clip. Audio and Slicer tracks are added to a region on the device.
 
 ---
 

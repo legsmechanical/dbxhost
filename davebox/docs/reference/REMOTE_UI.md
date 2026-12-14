@@ -1,7 +1,8 @@
 # dAVEBOx Remote UI — Architecture & Reference
 
 A browser-based clip editor for dAVEBOx: piano-roll (melodic + drum), a
-conductor responder panel, transport + live playhead, per-track route/channel/mute/solo,
+conductor responder panel, transport + live playhead, per-track mute/solo,
+a song timeline, instrument and effect pickers,
 and edge zoom bars — driven over the network, in sync with the hardware.
 
 This is the **master reference** for how the remote UI works end-to-end, for future
@@ -107,7 +108,8 @@ parser is tolerant of missing/short forms.
 | `rui_lane` | `len:tps:loop_start:dir`, or `""` | Selected **drum lane** geometry. |
 | `rui_steps` | sparse `s:iter:rand:ratch:nudge;`, or `""` | Non-default melodic step trig conditions, every step from 0 to the loop's end (a grown clip's past 256 too). Emitted after the notes, reserve-guarded like them. |
 | `rui_dsteps` | same, selected drum lane | |
-| `rui_index` | 8 records `;`, each `pm:ac:qc:pl:<16 has-bits>:route:chan:mute:solo` | Per-track session state. `pm` 0 melodic / 1 drum / 2 conductor / 3 Audio / 4 Slicer; 16 has-bits (drum scans `drum_clips[]`); `route` 0 Schwung / 1 Move / 2 External; `chan` 1-based; `mute`/`solo` 0/1. |
+| `rui_index` | 8 records `;`, each `pm:ac:qc:pl:<16 has-bits>:route:chan:mute:solo:follows` | Per-track session state. `pm` 0 melodic / 1 drum / 2 conductor / 3 Audio / 4 Slicer; 16 has-bits (drum scans `drum_clips[]`); `route` 0 Schwung / 1 Move / 2 External; `chan` 1-based; `mute`/`solo` 0/1; `follows` 1 + the track whose instrument a MIDI track plays, 0 none. |
+| `rui_song`, `rui_song_*`, `rui_ans`, `rui_busy`, `rui_cat` | see `DAVEBOX_API.md` → *Requests from the browser editor* | The song, and the device UI's answers. |
 | `rui_cond` | `condTrk:condClip:lock;resp,oct,when;…×8`, or `-1:-1:0` | Conductor + per-track responder map, from the conductor track's active clip. |
 | `rui_dlanes` | 32 records `;`, each `note,has,mute,solo,length,loop_start,tps` | Drum mode only. |
 | `rui_dnotes` | `L\|tick:vel:gate,…;L2\|…` | Drum hits per non-empty lane. |
@@ -136,14 +138,15 @@ All writes are `R.setParam(P+key, value)` (P = `"overtake_dsp:"`), each followed
   melodic content the page asks *Transpose clips?* first (Yes/No, as the device); the commit is
   `t0_xpose_apply "oldK oldS newK newS 1 1"` — the engine's transpose, the trailing `1` marking it
   as the browser's so the engine bumps `rui_rev` and the device re-syncs. No writes nothing.
-- **Instrument / channel** (`requestTrackRoute`) obey the device's one-owner rule: a Move
-  instrument another track owns is refused with a notice and nothing is written; a Conductor,
-  Audio or Slicer track's destination is not written at all (the device converts the track).
-- **Per-track:** `tN_route` (`schwung`/`move`/`external`), `tN_channel` (1-based), `tN_mute`,
-  `tN_solo`, `tN_convert_to_conduct`/`_melodic`/`_drum`, `tN_launch_clip`,
-  `tN_all_lanes_*`; the active-clip transforms `tN_beat_stretch`, `tN_clock_shift`,
-  `tN_nudge`, `tN_lgto_apply`, `tN_crop` (and per lane `tN_lL_*`, ALL LANES
-  `tN_all_lanes_crop`). ⚠ The transforms are refused by the DSP (silently — the
+- **Instrument, type, effects and every song edit** are not written here at all: the page asks the
+  device UI (`ui_ask`, `web_ui_ask.js`), which runs its own function and answers. Never write
+  `tN_route`, `tN_channel`, `tN_pad_mode` or a `song_*` key from the page: the macro and automation
+  cleanup, the one-owner rule, the refusals and the Undo are the device UI's.
+- **Per-track:** `tN_mute`, `tN_solo`, `tN_launch_clip`,
+  the transforms `tN_cC_beat_stretch`, `_clock_shift`,
+  `_nudge`, `_lgto_apply`, `_crop` (and per lane `tN_cC_lL_*`, ALL LANES
+  `tN_cC_all_lanes_*`). ⚠ Always name the clip: the bare `tN_*` and `tN_lL_*` forms edit the
+  track's ACTIVE clip, which is often not the one on the page. ⚠ The transforms are refused by the DSP (silently — the
   page just sees nothing change) while the loop does not start at step 1; the
   Crop button fixes that. See `DAVEBOX_API.md` → *Loop at step 1*.
 - **Per-clip (`tN_cC_*`):** `ruisel` (select), `clear`/`hard_reset`, `loop_set` (packed
@@ -151,7 +154,7 @@ All writes are `R.setParam(P+key, value)` (P = `"overtake_dsp:"`), each followed
   `step_S_*`,
   `notes_op` (atomic multi-op batch — format `"op args;op args;…"` with ops `a`/`d`/`m`/`r`/`v`;
   the browser's `emitBatch()` packs a whole multi-note edit into one write + one rev bump).
-- **Per-drum-lane (`tN_lL_*`):** `note_add`/`_del`/`_move`/`_resize`/`_vel`, `loop_set`,
+- **Per-drum-lane (`tN_cC_lL_*`):** `note_add`/`_del`/`_move`/`_resize`/`_vel`, `loop_set`,
   `clear`, `mute`/`solo`, `lane_note`, `euclid_stamp`, `pfx_set`. (The reliable drum-clip
   allocation trigger — see DSP CLAUDE.md.)
 
@@ -242,24 +245,29 @@ bands without breaking alignment).
 | Feature | Web (`web_ui.html`) | DSP read | DSP write |
 |---|---|---|---|
 | Session grid + launch | `renderSession`, `launchScene`/`launchClip`, `selectClip`, `dropClip` | `rui_index` | `launch_scene`, `tN_launch_clip`, `tN_cC_ruisel`, `clip_copy` |
-| Piano roll (melodic) | `draw`, note gestures, `renderNoteEdit` | `rui_notes`, `rui_clip`, `rui_scale` | `tN_lL_note_*` (drum) / melodic step+note keys |
-| Drum lanes | `renderDrumPanel`, `drumHitAt`, `drumAdd/Delete` | `rui_dlanes`, `rui_dnotes`, `rui_lane` | `tN_lL_*` |
+| Piano roll (melodic) | `draw`, note gestures, `renderNoteEdit` | `rui_notes`, `rui_clip`, `rui_scale` | `tN_cC_lL_note_*` (drum) / melodic step+note keys |
+| Drum lanes | `renderDrumPanel`, `drumHitAt`, `drumAdd/Delete` | `rui_dlanes`, `rui_dnotes`, `rui_lane` | `tN_cC_lL_*` |
 | Step edit | `renderStepEdit` | `rui_steps`/`rui_dsteps` | `tN_cC_step_S_*` |
 | Conductor | `renderCondPanel`, `condEligible`, session badges | `rui_cond`, `rui_index.pm` | `tN_cC_cond_resp/oct/when/lock` |
 | Transport + playhead | `renderChrome` `#xport`, `phStep` | `rui_play` | `transport` |
-| Per-track gear / mute / solo | `openTrackGear`, header click/right-click | `rui_index` (`route`,`chan`,`mute`,`solo`) | `tN_route`, `tN_channel`, `tN_mute`, `tN_solo` |
-| Loop brace | `setLoop`, `loopHandleAt` | `rui_clip`/`rui_lane` | `tN_cC_loop_set` / `tN_lL_loop_set` / `tN_all_lanes_loop_set` (drum all-lanes) |
+| Per-track gear / mute / solo | `openTrackGear`, header click/right-click | `rui_index` (`mute`,`solo`) | `tN_mute`, `tN_solo` |
+| Instrument / type / effects | `web_ui_pick.js` `openInstrPicker`, `openFxPicker`, `setTrackMode`; `web_ui_sound.js` | `rui_index`, `rui_cat` | `ui_ask` `inst` / `mod` / `fxmove` / `mode` |
+| Song view, region clip editor | `web_ui_song.js` | `rui_song*`, `rui_ans` | `ui_ask` song verbs; the notes with `tN_cC_*`, C a hidden song row |
+| Loop brace | `setLoop`, `loopHandleAt` | `rui_clip`/`rui_lane` | `tN_cC_loop_set` / `tN_cC_lL_loop_set` / `tN_cC_all_lanes_loop_set` (drum all-lanes) |
 | Zoom | `wireZoomStrip`, H/V buttons | — (view state) | — |
 | Collapsible bands | `saveBands`, `bandsApply` | — | localStorage (`dbx_velOpen`/`dbx_autoOpen`) |
 
-### Song Mode: not in the remote UI
+### The Song view
 
-The remote UI does not show the song. No `rui_*` snapshot key carries it (the `"state"` snapshot
-holds no `song_*` field), and no `web_ui*.js` file reads or writes a `song_*` key, so the browser
-cannot see, play or edit the song's regions. The HUD has no layout for the song screen either: the
-song overview's own record (`SongOverview`) is not one `ui/hud/contrib/layer.mjs` maps, so only
-the parts drawn with the shared kit widgets (its header, a held step's menu, prompts and lists)
-reach it. The song's DSP keys are in `DAVEBOX_API.md` → *Song Mode*.
+The song is drawn from the `rui_song*` fields and edited only through `ui_ask`, so a refusal, an
+Undo step or a card is the device's. A region's clips open in the ordinary piano roll: the page
+selects the clip the region plays there (`tN_cC_ruisel`, C the Session slot of a link, or 17 + row
+for a unique region's copy) and `songRollTick` gives the roll its playhead. `aud` makes Play loop the
+region while it is open; the page ends it on close and on `pagehide`, and Play in the Move's own
+Song Mode ends one a lost page left on. Audio and Slicer copies have no roll.
+
+The HUD still has no layout for the song screen: the song overview's own record (`SongOverview`) is
+not one `ui/hud/contrib/layer.mjs` maps, so only the parts drawn with the shared kit widgets reach it.
 
 ---
 
@@ -348,7 +356,8 @@ schema both sides assert, would catch this. Not yet built.
 
 - **Off-device:** `tests/run.sh` (white-box; `#include`s `seq8.c` + stub host).
   `tests/test_remote_snapshot.c` pins the snapshot fields; `tests/test_remote_note_edit.c` the
-  note write path.
+  note write path; `tests/test_remote_ask.c` and `tests/js/test_remote_ask.mjs` the requests;
+  `tests/js/test_web_song.mjs` the Song view's gestures.
 - **Browser preview:** serve `web_ui.html` and open it (mock shim). Verify rendering + non-rAF
   interactions; foreground the tab to see the playhead animate; unit-test animation math in node.
 - **On-device:** the manager serves the file live; `build.sh`+`install.sh` (or `cp`+`install.sh`

@@ -2132,6 +2132,24 @@ typedef struct {
     uint8_t  rui_dirty_t[RUI_DIRTY_MAX];     /* touched track per entry */
     uint8_t  rui_dirty_c[RUI_DIRTY_MAX];     /* touched clip  per entry */
 
+    /* The browser's asks to the device UI, and its answers (seq8_remote.c).
+     * Not saved. Each text twice: the snapshot reads one while the other is
+     * written. */
+#define RASK_RING 8
+#define RASK_LEN  256                        /* what one browser write carries */
+#define RANS_LEN  512
+#define RCAT_LEN  12288
+    uint32_t rask_n;                         /* asks taken since create */
+    char     rask[RASK_RING][RASK_LEN];
+    uint8_t  rans_at, rbusy_at, rcat_at;
+    char     rans[2][RANS_LEN], rbusy[2][RANS_LEN], rcat[2][RCAT_LEN];
+    /* A small picture of each clip the song plays, for its timeline there
+     * (seq8_song_remote.c): redrawn a few notes' worth a snapshot. */
+#define RPIC_W 32
+    char     rpic[NUM_TRACKS][CLIP_SLOTS][RPIC_W];
+    uint32_t rpic_rev;                       /* the content rev this round draws */
+    uint16_t rpic_at, rpic_left;             /* next one, and how many to go */
+
     /* Phase 1 / Bundle 2C-Rpt2: global Delete-held flag. JS pushes the
      * edge via a single `t0_delete_held` set_param on every Delete CC
      * edge (per-track-shaped key, but read here at instance level —
@@ -8764,6 +8782,7 @@ static void drum_pfx_set(seq8_instance_t *inst, seq8_track_t *tr,
     if (!strcmp(key, "note_length_mode") || !strcmp(key, "noteFX_length_mode"))
         p->note_length_mode = (uint8_t)clamp_i(my_atoi(val), 0, 8);
     /* Silence and sync note-offs when delay is cleared */
+    if (!px) return;                 /* a clip that is not the active one: stored only */
     if (!strcmp(key, "pfx_delay_reset") || !strcmp(key, "pfx_reset") ||
             !strcmp(key, "delay_level") || !strcmp(key, "repeat_times")) {
         if (p->delay_level == 0 || p->repeat_times == 0)
@@ -12411,6 +12430,7 @@ static void clip_send_program(seq8_track_t *tr, const clip_t *cl) {
 #include "seq8_unroll.c"
 #include "seq8_flatten.c"
 #include "seq8_record.c"
+#include "seq8_remote.c"
 static void reset_all_loop_cycles(seq8_instance_t *inst);
 
 #include "seq8_set_param.c"
@@ -12633,14 +12653,10 @@ static int seq8_remote_snapshot(seq8_instance_t *inst, char *out, int out_len) {
     int c = inst->rui_sel_clip;  if (!clip_idx_ok(c))  c = 0;
     seq8_track_t *tr = &inst->tracks[t];
     int drum = (tr->pad_mode == PAD_MODE_DRUM);
-    /* CC automation is track-level, keyed by clip slot: melodic edits the selected
-     * clip (c); drum playback evaluates the active clip (active_clip). */
-    int cc_clip = drum ? (int)tr->active_clip : c;
-    if (!clip_idx_ok(cc_clip)) cc_clip = 0;
-    drum_clip_t *dclip = (drum && tr->drum_clips[tr->active_clip])
-                         ? tr->drum_clips[tr->active_clip] : NULL;
-    /* grid-reference clip: drum -> active drum clip lane 0; melodic -> selected clip.
-     * (Drum lane keys are active-clip-scoped, so the drum view shows the ACTIVE clip.) */
+    /* The drum clip shown is the SELECTED one, as a melodic clip is: its lanes
+     * are edited by tN_cC_lL_*, whatever the track plays. */
+    drum_clip_t *dclip = drum ? tr->drum_clips[c] : NULL;
+    /* grid-reference clip: drum -> its lane 0; melodic -> the clip itself */
     const clip_t *gcl = dclip ? &dl_r(dclip, 0)->clip : &tr->clips[c];
 
     int n = 0;  /* cursor; snprintf returns intended length, so guard each append */
@@ -12761,10 +12777,10 @@ static int seq8_remote_snapshot(seq8_instance_t *inst, char *out, int out_len) {
         APP(",\"rui_lane\":\"\"");
     }
 
-    /* per-track index: "pm:ac:qc:pl:<16 has-bits>:route:chan:mute:solo", tracks joined by ';'
+    /* per-track index: "pm:ac:qc:pl:<16 has-bits>:route:chan:mute:solo:slot:follows", tracks joined by ';'
      * (pm=pad_mode, ac=active clip, qc=queued clip or -1, pl=clip playing,
      * route=0 Schwung/1 Move/2 External, chan=1-based MIDI channel,
-     * mute/solo=0|1 live per-track state) — drives the session grid's
+     * mute/solo=0|1 live per-track state, follows=1 + the track a MIDI track plays, 0 none) — drives the session grid's
      * playing/queued indicators + routing labels + mute/solo in track headers. */
     APP(",\"rui_index\":\"");
     for (int ti = 0; ti < NUM_TRACKS; ti++) {
@@ -12799,8 +12815,8 @@ static int seq8_remote_snapshot(seq8_instance_t *inst, char *out, int out_len) {
             }
             APP("%d", has);
         }
-        APP(":%d:%d:%d:%d:%d", (int)trk->pfx.route, (int)trk->channel + 1,
-            (int)inst->mute[ti], (int)inst->solo[ti], (int)trk->pfx.slot);
+        APP(":%d:%d:%d:%d:%d:%d", (int)trk->pfx.route, (int)trk->channel + 1,
+            (int)inst->mute[ti], (int)inst->solo[ti], (int)trk->pfx.slot, (int)trk->pfx.midi_to);
     }
     APP("\"");
 
@@ -12822,6 +12838,8 @@ static int seq8_remote_snapshot(seq8_instance_t *inst, char *out, int out_len) {
         }
     }
     APP("\"");
+
+    n = remote_snapshot(inst, out, n, out_len);      /* asks, answers and the song */
 
     if (dclip) {
         /* drum: 32 lanes "note,has,mute,solo" for the active drum clip */
@@ -13701,6 +13719,11 @@ static int get_param(void *instance, const char *key, char *out, int out_len) {
         return n;
     }
 
+    if (!strncmp(key, "ui_", 3)) {
+        int ui_n = remote_get_param(inst, key, out, out_len);
+        if (ui_n != -2) return ui_n;
+    }
+
     if (!strncmp(key, "song_", 5)) {
         int song_n = song_get_param(inst, key, out, out_len);
         if (song_n != -2) return song_n;
@@ -13818,6 +13841,8 @@ static int get_param(void *instance, const char *key, char *out, int out_len) {
         pos += snprintf(out + pos, (size_t)(out_len - pos), " %d %u %u %d",
                         (int)inst->resample_state, (unsigned)inst->resample_done,
                         (unsigned)inst->resample_frames, (int)inst->resample_rt_why);
+        /* [69] asks from the browser so far (ui_ask, seq8_remote.c) */
+        pos += snprintf(out + pos, (size_t)(out_len - pos), " %u", (unsigned)inst->rask_n);
         return pos;
     }
 

@@ -484,7 +484,9 @@ static void rui_live_check(seq8_instance_t *inst) {
         RUI_LIVE_MIX(tr->pfx.route);
         RUI_LIVE_MIX(tr->channel);
         RUI_LIVE_MIX(tr->pfx.slot);
+        RUI_LIVE_MIX(tr->pfx.midi_to);
     }
+    h = song_remote_sig(inst, h);
 #undef RUI_LIVE_MIX
     if (h != inst->rui_live_sig) {
         inst->rui_live_sig = h;

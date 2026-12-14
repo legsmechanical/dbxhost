@@ -38,6 +38,7 @@ export function readJobs(jobs, err, seq) {
     if (f && !err) lastAnsweredJob = !!f.job;
     if (f && f.lock && !err) showActionPopup(f.lock.done, f.lock.name || '');
     if (f && f.then && !err) f.then();
+    if (f && f.ask && !err) f.ask(0);
     if (err) {
         /* a refused edit says which; either way the song is read again (the
          * screen showed the write as done). An answer with no flight waiting
@@ -47,6 +48,7 @@ export function readJobs(jobs, err, seq) {
          * says so (a bare TRY AGAIN says neither why nor until when) */
         else if (f && err === JOB_BUSY && songSqOn()) showActionPopup(f.edit || 'CAN NOT ASSIGN', songSqReason());
         else if (f) showActionPopup(f.edit || 'CAN NOT ASSIGN', ...reasonLines(err));
+        if (f && f.ask) f.ask(1);              /* (the card just put up says why) */
         m.rev = -1;
         if (f) flightTakenBack(f, err);
     }
@@ -70,6 +72,7 @@ function flightTakenBack(f, err) {
  * mirror showed it as done). */
 function noAnswer(f) {
     showActionPopup(f.lock ? f.lock.fail : f.edit || 'CAN NOT ASSIGN', 'NO ANSWER');
+    if (f.ask) f.ask(1);
     songReread();
     S.songEditMs = -1e9;
     flightTakenBack(f);
@@ -114,6 +117,13 @@ function lockingJob() {
 }
 
 export function songJobLocked() { return !!lockingJob(); }
+
+/* What the browser shows while one runs (ui_remote_ask): the card's lines, or null. */
+export function songLockLines() {
+    const l = lockingJob();
+    if (!l) return null;
+    return l === BAKE_LOCK && S.songBake.lines ? S.songBake.lines : [l.card];
+}
 
 /* MERGING / MAKING UNIQUE on the screen for the whole of it (Josh,
  * 2026-11-30), held a little at a time: the card goes by itself once the
@@ -188,8 +198,20 @@ const LINK_JOBS_MS = 10000;
  * goes on and swaps the song later, unannounced. */
 const LINK_LOCK_MS = 60000;
 
+/* An edit the browser asked for (ui_song_remote): `run` makes it as the song
+ * screen would, and `answered(code)` is told how the engine took it — 0 done,
+ * 1 not, the card on the screen saying why. false: `run` sent no edit. */
+let asking = null;
+export function songAsking(run, answered) {
+    let sent = false;
+    asking = (f) => { sent = true; f.ask = answered; asking = null; };
+    try { run(); } finally { asking = null; }
+    return sent;
+}
+
 export function linkWrite(key, val, flight) {
     S.songEditMs = nowMs();
+    if (asking && flight) asking(flight);
     linkQ.push({ key, val: String(val), flight: flight || null });
     songFlush();
 }
@@ -231,9 +253,11 @@ export function songEditsOut() { return !!(linkInFlight || linkQ.length); }
 
 /* A project switch: whatever was queued belonged to the last one. */
 export function songDropQueue() {
+    const out = [linkInFlight, ...linkQ.map((e) => e.flight)];
     linkQ.length = 0;
     linkInFlight = null;
     songBakeDrop();
+    for (const f of out) if (f && f.ask) f.ask(1);
 }
 
 /* Color: the region's color, written as the jog turns (the steps show it

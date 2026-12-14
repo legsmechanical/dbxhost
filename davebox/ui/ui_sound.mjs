@@ -6120,15 +6120,20 @@ function dropMacroLegs(entries, noMirror) {
     for (const [owner, drop] of by) {
         const store = macroStoreOf(owner);
         if (!store) continue;
+        const slot = owner !== 'g' && GS.trackRoute[owner] === 0 ? slotIndex(owner) : -1;
         for (const [i, set] of drop) {
             const mp = store[i]; if (!mp) continue;
             const legs = mp.legs.filter((_, l) => !set.has(l));
             store[i] = legs.length ? { v: mp.v, legs } : null;
             if (owner === 'g') continue;
-            if (!S.gmac && S.track === owner) {
-                S.knobAsn[i] = asnFromMacro(macroLeg0(store[i]));
-                if (!noMirror) macroMirrorToChain(i, store[i]);
-            }
+            if (!S.gmac && S.track === owner) S.knobAsn[i] = asnFromMacro(macroLeg0(store[i]));
+            if (noMirror || slot < 0) continue;
+            if (S.active) { macroMirrorToChainFor(i, store[i], slot); continue; }
+            /* sound mode closed (a change asked for from the browser): its
+             * write queue drains only while it is open */
+            const ci = macroChainLegIdx(store[i]), leg = ci >= 0 ? store[i].legs[ci] : null;
+            if (leg) engineSetChainParam(slot, 'knob_' + (i + 1) + '_set', leg.comp + ':' + leg.key);
+            else engineSetChainParam(slot, 'knob_' + (i + 1) + '_clear', '1');
         }
         macroUndoRetire(owner);
         if (owner === 'g') globalMacroDropCaches();
@@ -9701,19 +9706,23 @@ function requestModulePick(mod) {
  * function, which is why they shipped dead for months. So the ACTOR keeps this
  * name and the gate above took a new one, mirroring requestInstrChange (gates)
  * and performTypeChange (acts) in this same file. */
-function applyModulePick(mod) {
+function applyModulePick(mod, at) {
     if (!mod) return;
+    /* `at`: the place asked for from the browser (remoteModulePick), which need
+     * not be the one on this screen; else the screen's own. */
+    const track = at ? at.track : S.track, slot = at ? at.slot : S.slot, comp = at ? at.comp : S.comp;
+    const bus = at ? at.bus : !!S.bus;
     /* ⚠ A BUS component's `:module` takes a DSP PATH; a chain slot's takes a
      * module id. Same key, different currency — loading a bus by id silently
      * does nothing, which is the kind of failure you debug for an hour. */
-    engineLoadModule(S.slot, S.comp, S.bus ? (mod.path || '') : mod.id);
+    engineLoadModule(slot, comp, bus ? (mod.path || '') : mod.id);
     /* A MIDI FX on a Move or MIDI track works by borrowing the parked slot,
      * and a PRE one hands its output back on any track — switched on with the
      * effect, off with [ none ] (which also puts Position back to Post). */
-    if (!S.bus && S.comp === 'midi_fx1') syncTrackMidiFx(S.track, !!mod.id);
+    if (!bus && comp === 'midi_fx1') syncTrackMidiFx(track, !!mod.id);
     /* The slot's render-pool pin follows the module that just arrived (a
      * synth pick only; the pin is decided by the instrument). */
-    if (!S.bus && S.comp === 'synth') reconcileParallelSlot(S.slot);
+    if (!bus && comp === 'synth') reconcileParallelSlot(slot);
     /*
      * A module gets to bring its own chain and its own buses — `default_fx`
      * and `default_buses` in its module.json.
@@ -9736,15 +9745,21 @@ function applyModulePick(mod) {
      * by reconstruction paths too — seeding from there would re-seed a chain
      * on every project load and silently rebuild what somebody had removed.
      */
-    if (!S.bus && S.comp === 'synth' && mod.id) {
-        host_seed_module_defaults(S.slot, mod.id);
+    if (!bus && comp === 'synth' && mod.id) {
+        host_seed_module_defaults(slot, mod.id);
     }
     /* A SnapMorph over this slot checked "same module?" when it seeded; the
      * answer just changed. Drop its cache so the next turn asks again rather
      * than driving the NEW module's same-named parameters (the silent-rebind
      * hazard Block 2 closed for lanes). */
-    if (!S.bus) morphInvalidate(S.slot); else morphInvalidateBuses();
+    if (!bus) morphInvalidate(slot); else morphInvalidateBuses();
     GS.instrAbbrevAt = 0;                 /* the header's [instrument] re-reads next tick */
+    if (at) {
+        delete GS.presetRec[slot + ':' + comp];
+        writeSidecar();
+        remoteShow(at);
+        return;
+    }
     /* The chain host instantiates asynchronously — discovering immediately
      * returns null metadata and the module looks empty. */
     S.pendingDiscover = 6;
@@ -9764,6 +9779,98 @@ function applyModulePick(mod) {
     /* A different module cannot be "on" the old module's preset. */
     setPresetRecord(null);
     S.dirty = true;
+}
+
+/* ── ASKED FOR FROM THE BROWSER (ui_remote_sound) ────────────────────────────
+ * The same changes as the pickers here, for a track that need not be the one
+ * on this screen: what would be lost is asked first, by the same count, and
+ * Yes prunes and loads through the same functions. */
+
+/* The screen, when it is on what just changed: an open editor of that very
+ * component starts over from the track's card; a list reads its names again. */
+function remoteShow(at) {
+    if (!S.active || S.track !== at.track) return;
+    const open = S.comp === at.comp && S.view !== VIEW_BLOCKS && S.view !== soundCardViewFor(GS.activeBank);
+    if (open) S.pendingAction = { t: 'reflavour' };
+    else if (!S.pendingAction) S.pendingAction = { t: 'names' };
+    S.dirty = true;
+}
+
+/* Where component `comp` of a track lives: its chain slot, or its Move
+ * instrument's bus ("move_fx:N:fxK"). null when the track has no such place. */
+function remotePlace(track, comp) {
+    const route = GS.trackRoute[track] | 0;
+    if (comp === 'midi_fx1') return { track, slot: slotIndex(track), comp, bus: false };
+    if (route === 1) {
+        const pre = moveBusPrefix(moveBusForChannel(GS.trackChannel[track]));
+        return comp.indexOf(pre) === 0 && /^fx[1-4]$/.test(comp.slice(pre.length)) ? { track, slot: 0, comp, bus: true } : null;
+    }
+    return route === 0 && /^(synth|fx[1-4])$/.test(comp) ? { track, slot: slotIndex(track), comp, bus: false } : null;
+}
+
+const NO_MODULE = { id: '', name: '[ none ]' };
+function remoteModule(comp, id) {
+    if (!id) return NO_MODULE;
+    const gens = comp === 'synth' && genScanForTest;
+    return (gens ? genScanForTest() : engineListModules(specKeyFor(comp))).find((m) => m.id === id) || null;
+}
+
+/* Component `comp` of `track` becomes module `id` ('' removes it).
+ * { no: why } · { clears: {macros, lanes} }: asks first · { ok: true } */
+export function remoteModulePick(track, comp, id, yes) {
+    const at = remotePlace(track, comp);
+    if (!at) return { no: 'This track has changed' };
+    const mod = remoteModule(comp, id);
+    if (!mod) return { no: 'That module is not installed' };
+    const im = moduleChangeImpact(at.track, at.slot, at.comp);
+    if ((im.macros || im.lanesN) && !yes) return { clears: { macros: im.macros, lanes: im.lanesN } };
+    pruneForModuleChange(at.track, im);
+    applyModulePick(mod, at);
+    return { ok: true };
+}
+
+/* An effect one place along, with everything that follows it. */
+export function remoteFxMove(track, comp, to) {
+    const at = remotePlace(track, comp), m = /^(.*)fx([1-4])$/.exec(comp);
+    if (!at || !m || comp === 'midi_fx1' || !(to >= 1 && to <= 4)) return { no: 'This track has changed' };
+    const ok = at.bus ? busFxMove(m[1], +m[2], to) : chainFxMove(track, at.slot, +m[2], to);
+    if (ok) remoteShow(at);
+    return ok ? { ok: true } : { no: 'Move it next to an effect' };
+}
+
+/* The track plays a Schwung instrument (`id`, '' for none) or goes where the
+ * picker's `v` says. Its type changes (Conductor, Audio, Slicer) are
+ * ui_remote_sound's: they come here only once the track is leaving one. */
+export function remoteInstrPick(track, v, id, yes) {
+    const toSlot = v === INSTR_SCHWUNG || v === INSTR_NONE;
+    const plain = GS.trackPadMode[track] !== PMC && !padSampled(GS.trackPadMode[track]);
+    if (toSlot && plain && GS.trackRoute[track] === 0) {
+        if (moduleIdOf(engineLoadedModule(slotIndex(track), 'synth')) === id) return { ok: true };
+        return remoteModulePick(track, 'synth', id, yes);
+    }
+    const mod = toSlot ? remoteModule('synth', id) : null;
+    if (toSlot && !mod) return { no: 'That module is not installed' };
+    const route = routeForInstr(v), was = GS.trackRoute[track] | 0;
+    if (route === 1) {
+        const owner = moveInstrOwner(GS.trackRoute, GS.trackChannel, v | 0, track);
+        if (owner >= 0) return { no: 'Track ' + (owner + 1) + ' has Move ' + ((v | 0) + 1) };
+    }
+    const wasBus = moveBusForChannel(GS.trackChannel[track]);
+    const newMove = was === 1 && route === 1 && moveBusForChannel((v | 0) + 1) !== wasBus;
+    const oldBus = newMove ? moveBusPrefix(wasBus) : '';
+    const tc = route !== was || newMove ? typeChangeImpact(track, route, oldBus) : { macros: 0, lanesN: 0 };
+    const at = { track, slot: slotIndex(track), comp: 'synth', bus: false };
+    const mc = toSlot ? moduleChangeImpact(track, at.slot, 'synth') : { macros: 0, lanesN: 0 };
+    const macros = tc.macros + mc.macros, lanes = tc.lanesN + mc.lanesN;
+    if ((macros || lanes) && !yes) return { clears: { macros, lanes } };
+    if (route !== was || newMove) performTypeChange({ track, v: toSlot ? INSTR_SCHWUNG : v, route, oldBus });
+    else applyInstrChangeNow(track, toSlot ? INSTR_SCHWUNG : v);
+    if (toSlot) {
+        pruneForModuleChange(track, moduleChangeImpact(track, at.slot, 'synth'));
+        applyModulePick(mod, at);
+        if (S.active && S.track === track) S.pendingAction = { t: 'reflavour' };
+    }
+    return { ok: true };
 }
 
 /* ---- values ---- */

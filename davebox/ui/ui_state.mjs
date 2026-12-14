@@ -947,6 +947,7 @@ export const S = {
     resampleDone: 0,
     resampleFrames: 0,
     resampleRtWhy: 0,      /* RS_RT_*: why the take records in real time (0: offline, or none) */
+    remoteAsks: -1,        /* requests from the browser the engine has counted (ui_remote_ask) */
     pendingSceneBakeResync: 0,
     pendingSceneBakeClip: 0,
     pendingSceneBakeApply: false,

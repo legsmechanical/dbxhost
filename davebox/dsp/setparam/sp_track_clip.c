@@ -47,12 +47,34 @@ static int sp_track_clip(sp_ctx_t *cx) {
          * clip until an unrelated edit (the browser's own reseed is rejected
          * inside its post-edit suppress window at an unchanged rev). */
         if (!strcmp(p, "_ruisel")) {
+            if (tr->pad_mode == PAD_MODE_DRUM) (void)drum_clip_ensure(inst, tr, cidx);
             inst->rui_sel_track = (uint8_t)tidx;
             inst->rui_sel_clip  = (uint8_t)cidx;
             inst->rui_sel_lane  = (val && val[0] && val[0] != '-') ?
                                       (int16_t)clamp_i(my_atoi(val), 0, DRUM_LANES - 1) : -1;
             rui_mark(inst, tidx, cidx);
             return 1;
+        }
+
+        /* The active-clip keys, told which clip: a drum lane's keys
+         * (tN_cC_lL_<op>), the whole-clip ones (tN_cC_all_lanes_<op>) and the
+         * melodic transforms (tN_cC_<op>). The browser edits any clip it
+         * shows — a song region's, or a Session clip that is not playing. */
+        {
+            const int drum = tr->pad_mode == PAD_MODE_DRUM;
+            const int lane = p[0] == '_' && p[1] == 'l' && p[2] >= '0' && p[2] <= '9';
+            const int all  = !strncmp(p, "_all_lanes_", 11);
+            const int xf   = !strcmp(p, "_clock_shift") || !strcmp(p, "_nudge") || !strcmp(p, "_beat_stretch")
+                          || !strcmp(p, "_loop_double_fill") || !strcmp(p, "_crop") || !strcmp(p, "_lgto_apply");
+            if (lane || all || xf) {
+                /* (a lane key never turns another kind of track into a drum
+                 * track here, as the bare tN_lL_ form may) */
+                if (drum != (lane || all)) return 1;
+                if (drum && !drum_clip_ensure(inst, tr, cidx)) return 1;
+                sp_ctx_t to = { .inst = inst, .key = cx->key, .val = val, .tidx = tidx, .tr = tr,
+                                .sub = p + 1, .clip1 = cidx + 1 };
+                return lane ? sp_track_drum(&to) : all ? sp_track_drum2(&to) : sp_track_misc(&to);
+            }
         }
 
         /* Remote-UI piano-roll note edits (melodic clip). Each writes notes[]

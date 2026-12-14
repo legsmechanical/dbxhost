@@ -73,7 +73,7 @@ if (!window.schwungRemote) {
       const has=Array.from({length:16},(_,c)=> ((c===0 && ((t===0&&drum.some(l=>l.hits.length))||(t===1&&mel.length)))||(t===4&&c<2))?1:0).join("");
       /* mock seeds route/chan on the track (0-3 Move, 4-7 Schwung; ch=track#) and
        * carries mute/solo so the header state + gear dropdown preview in a browser */
-      return tk.pm+":"+tk.ac+":"+(tk.qc!=null?tk.qc:-1)+":"+(tk.pl?1:0)+":"+has+":"+tk.route+":"+tk.chan+":"+(tk.mute?1:0)+":"+(tk.solo?1:0)+":"+(tk.slot||0);
+      return tk.pm+":"+tk.ac+":"+(tk.qc!=null?tk.qc:-1)+":"+(tk.pl?1:0)+":"+has+":"+tk.route+":"+tk.chan+":"+(tk.mute?1:0)+":"+(tk.solo?1:0)+":"+(tk.slot||0)+":"+(tk.to||0);
     }).join(";");
     if(isDrum){
       KV["overtake_dsp:rui_clip"]="16:24:0:0";
@@ -115,6 +115,7 @@ if (!window.schwungRemote) {
     surface:p=>{ const r=window.schwungRemote, t=Date.now(); r.surfaceLog.push(...p.map(x=>x.slice())); p.forEach(()=>r.surfaceAt.push(t)); },
     setParam:(k,v)=>{
       let m;
+      if(k==="overtake_dsp:ui_ask"){ const r=window.schwungRemote; if(r._ask) r._ask(String(v)); return; }   /* web_ui_mock.js */
       /* mixer wire keys (phase D) — plain KV store in the preview */
       if(/^(chain|move_fx):/.test(k)){ KV[k]=String(v); return; }
       /* transport start/stop — flip the preview playing state */
@@ -137,7 +138,7 @@ if (!window.schwungRemote) {
       if((m=k.match(/t(\d+)_slot$/))){ tracks[+m[1]].slot=Math.max(0,Math.min(window.CHAIN_SLOTS-1,+v|0)); rev++; rebuild(); return; }
       if((m=k.match(/t(\d+)_c(\d+)_ruisel$/))){ sel.t=+m[1]; sel.c=+m[2];
         sel.lane=(v&&v[0]&&v[0]!=='-')?+v:-1; rev++; rebuild(); return; }
-      if((m=k.match(/t(\d+)_l(\d+)_(note_\w+)$/))){      // drum lane op
+      if((m=k.match(/t(\d+)(?:_c\d+)?_l(\d+)_(note_\w+)$/))){      // drum lane op
         const lane=+m[2], op=m[3], n=v.split(/\s+/).filter(Boolean).map(Number), tick=n[0];
         const arr=drum[lane].hits, i=arr.findIndex(h=>h.tick===tick);
         if(op==="note_toggle"){ if(i>=0)arr.splice(i,1); else arr.push({tick,vel:n[1]||100,gate:n[2]||24}); }
@@ -212,6 +213,7 @@ if (!window.schwungRemote) {
       compSets.push({slot:compSlot,key,value:String(value)}); },
     /* preview-only introspection for the headless smoke test */
     _compSets:()=>compSets.slice(),
+    _kv:KV, _tracks:tracks, _bump:()=>{ rev++; rebuild(); },
     _compKV:()=>Object.assign({},compKV)
   };
 }
@@ -284,14 +286,14 @@ function parseModel(){
     /* pm:ac:qc:pl:<16 bits>[:route:chan:mute:solo[:slot]]; tolerate old pm:ac:<bits> and
      * the pre-routing pm:ac:qc:pl:<bits> form (route/chan/mute/solo/slot all optional). */
     const p=seg.split(":");
-    let pm,ac,qc,pl,bits,route,chan,mute,solo,slot;
+    let pm,ac,qc,pl,bits,route,chan,mute,solo,slot,to=0;
     if(p.length>=5){ pm=+p[0]||0; ac=+p[1]||0; qc=(p[2]===""||p[2]===undefined)?-1:+p[2]; pl=+p[3]?1:0; bits=p[4]||"";
       route=p.length>5?+p[5]:undefined; chan=p.length>6?+p[6]:undefined;
       mute=p.length>7?(+p[7]?1:0):0; solo=p.length>8?(+p[8]?1:0):0;
-      slot=p.length>9?+p[9]:undefined; }
+      slot=p.length>9?+p[9]:undefined; to=p.length>10?+p[10]:0; }
     else { pm=+p[0]||0; ac=+p[1]||0; qc=-1; pl=0; bits=p[2]||""; mute=0; solo=0; }
     const has=[]; for(let i=0;i<16;i++) has.push(bits[i]==="1");
-    return {pm,ac,qc,pl,has,route,chan,mute,solo,slot};
+    return {pm,ac,qc,pl,has,route,chan,mute,solo,slot,to};
   });
   const notes = (get("rui_notes")||"").split(";").filter(Boolean).map(tok=>{
     const [tick,pitch,vel,gate]=tok.split(":").map(Number); return {tick,pitch,vel,gate};
@@ -354,8 +356,8 @@ const chopName = p=>"Chop "+(p+1);
  *   - a Key/Scale change on a project with melodic content asks "Transpose
  *     clips?" first, and commits through the transpose (ui/ui_xpose.mjs);
  *   - a Move instrument has at most ONE owning track (ui/ui_constants.mjs
- *     moveInstrOwner): a second track asking for it is refused, and the
- *     owner keeps it. */
+ *     moveInstrOwner): the picker shows who has it and does not offer it
+ *     (and the device refuses it: the change itself is its own). */
 /* Any non-drum track with a clip that has content — the device's
  * anyMelodicClipHasContent, read from the snapshot's has-bits. */
 function anyMelodicContent(tracks){
@@ -376,17 +378,19 @@ function moveOwner(tracks, self, bus){
  * Opens on Yes, as the device's do; Escape or a click outside is No. */
 let dlgEl=null;
 function closeDlg(){ if(dlgEl){ dlgEl.remove(); dlgEl=null; } }
-function showConfirm(title, lines, onYes, onNo){
+function showConfirm(title, lines, onYes, onNo, labels){
+  const lab=labels||["Yes","No"];
   closeDlg();
   const el=document.createElement("div"); el.className="dlg";
   el.innerHTML=`<h4>${escMix(title)}</h4>`+lines.map(l=>`<p>${escMix(l)}</p>`).join("")+
-    `<div class="dlgbtns"><button class="sm" data-a="yes">Yes</button><button class="sm" data-a="no">No</button></div>`;
+    `<div class="dlgbtns"><button class="sm" data-a="yes">${escMix(lab[0])}</button>${lab[2]?`<button class="sm" data-a="alt">${escMix(lab[2])}</button>`:""}<button class="sm" data-a="no">${escMix(lab[1])}</button></div>`;
   const done=yes=>{ closeDlg(); document.removeEventListener("pointerdown",outside,true);
-    document.removeEventListener("keydown",esc,true); (yes?onYes:onNo)&&(yes?onYes:onNo)(); };
+    document.removeEventListener("keydown",esc,true); (yes?onYes:onNo)&&(yes?onYes:onNo)(yes); };
   const outside=e=>{ if(dlgEl && !dlgEl.contains(e.target)) done(false); };
   const esc=e=>{ if(e.key==="Escape"){ e.preventDefault(); done(false); } };
   el.querySelector('[data-a="yes"]').onclick=()=>done(true);
   el.querySelector('[data-a="no"]').onclick=()=>done(false);
+  if(lab[2]) el.querySelector('[data-a="alt"]').onclick=()=>done("alt");     /* a second way to say yes */
   document.body.appendChild(el); dlgEl=el;
   el.querySelector('[data-a="yes"]').focus();
   setTimeout(()=>{ document.addEventListener("pointerdown",outside,true); document.addEventListener("keydown",esc,true); },0);
@@ -448,6 +452,10 @@ function phStep(){
  * caller in the same frame as another costs nothing and moves nothing. */
 function phTickNow(){
   if(!phPlaying || !M || !M.clip) return NaN;
+  /* a clip the song plays follows the song; one nothing plays has no line
+   * (the device reports the track's, whatever clip is shown) */
+  const song=typeof songRollTick==="function"?songRollTick():undefined;
+  if(song!==undefined) return song;
   /* Free-running local clock + slewed phase correction. The device clock rate
    * is known (BPM), so between pushes the line advances smoothly on its own;
    * each push only CORRECTS phase, eased over a few frames (wrap-aware, within

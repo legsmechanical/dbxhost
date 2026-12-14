@@ -410,7 +410,7 @@ function buildStrips(host, anySolo) {
       '<span class="inst">' + escMix(mixInstLabel(t)) + "</span>" +
       '<span class="mode">' + mixModeGlyph(trk) + "</span>";
     head.onclick = () => {
-      const c = (M && M.sel && M.sel.c) || 0;
+      const c = M && M.sel ? sessClip(t) : 0;
       R.setParam(P + "t" + t + "_c" + c + "_ruisel", "");
       afterEdit(); pullSoon();
     };
@@ -540,13 +540,15 @@ function ensureMixSub() {
 
 function jumpTo(view, t) {
   if (M && M.sel && typeof t === "number" && t !== M.sel.t) {
-    selectClip(t, M.sel.c || 0);
+    selectClip(t, sessClip(t));                  /* web_ui_song.js: never a region's own copy */
   }
   setView(view);
 }
 
+const VIEWS = ["seq", "song", "mix", "sound", "screen"];
 function setView(view, fromHash) {
-  if (view !== "mix" && view !== "sound" && view !== "screen") view = "seq";
+  if (VIEWS.indexOf(view) < 0) view = "seq";
+  if (view !== "song") songClose();            /* a region's clips are open in the Song view alone */
   const seqOn = view === "seq", soundOn = view === "sound", screenOn = view === "screen";
   const changed = view !== curView;
   curView = view;
@@ -559,6 +561,7 @@ function setView(view, fromHash) {
   document.getElementById("sound").style.display = soundOn ? "block" : "none";
   document.body.dataset.view = view;   /* hides .seqonly chrome outside the sequencer */
   document.getElementById("viewSeq").classList.toggle("on", seqOn);
+  document.getElementById("viewSong").classList.toggle("on", view === "song");
   document.getElementById("viewMix").classList.toggle("on", mixVisible);
   document.getElementById("viewSound").classList.toggle("on", soundOn);
   document.getElementById("viewScreen").classList.toggle("on", screenOn);
@@ -566,7 +569,8 @@ function setView(view, fromHash) {
   /* both non-sequencer views read the mixer wire namespace (the sound view for
    * the track's strip and its instrument's name); the sequencer's mini-mixer
    * ribbon subscribes through the same gate when it is on screen */
-  if (mixVisible || soundOn) ensureMixSub();
+  songPanes();                                 /* web_ui_song.js: its own panes, and the two it shares */
+  if (mixVisible || soundOn || view === "song") ensureMixSub();   /* (the song's tracks go by their instruments) */
   if (mixVisible) { mixStructSig = ""; renderMixer(); }
   placeClipRibbon(view);                       /* web_ui_ribbon.js, parsed before any event fires */
   if (seqOn) renderMiniRibbon();
@@ -577,7 +581,7 @@ function setView(view, fromHash) {
   /* brief crossfade on the pane(s) coming in — only on a real change, so the
    * hashchange echo of our own hash write never replays it */
   if (changed) {
-    const panes = seqOn ? ["session", "main"] : [mixVisible ? "mixer" : screenOn ? "screenview" : "sound"];
+    const panes = seqOn ? ["session", "main"] : view === "song" ? ["songv"] : [mixVisible ? "mixer" : screenOn ? "screenview" : "sound"];
     for (const id of panes) {
       const el = document.getElementById(id);
       el.classList.remove("viewfade"); void el.offsetWidth; el.classList.add("viewfade");
@@ -592,7 +596,7 @@ function setView(view, fromHash) {
 }
 window.addEventListener("hashchange", () => {
   const v = (location.hash || "").slice(1);
-  if (v === "seq" || v === "mix" || v === "sound" || v === "screen") setView(v, true);
+  if (VIEWS.indexOf(v) >= 0) setView(v, true);
 });
 document.getElementById("viewSeq").onclick = () => setView("seq");
 document.getElementById("viewMix").onclick = () => setView("mix");

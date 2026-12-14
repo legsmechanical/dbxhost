@@ -19,6 +19,11 @@ static int sp_globals_misc(sp_ctx_t *cx) {
     if (!strncmp(key, "song_", 5))
         return song_set_param(inst, key, val);
 
+    /* The browser's asks to the device UI and its answers (seq8_remote.c).
+     * Consumes the whole prefix. */
+    if (!strncmp(key, "ui_", 3))
+        return remote_set_param(inst, key, val);
+
     /* pa_resolve "<target> <slot> <chain key> <kind> <min> <max> <step>" — JS
      * tells the engine where an automated chain parameter lives and how its
      * value is scaled, so the engine can write it itself (pa_emit_chain).

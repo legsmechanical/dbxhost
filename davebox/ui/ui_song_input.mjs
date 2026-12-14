@@ -22,6 +22,8 @@ import { SESSION_ROWS, SONG_ZOOMS, heldRegion, holdAssigned, lastPage, posText, 
 import { songPoll } from './ui_song_poll.mjs';
 import { songSqReset, songSqWaits } from './ui_song_sq.mjs';
 import { linkWrite, songDropQueue, songWrite } from './ui_song_queue.mjs';
+import { remoteAskReset } from './ui_remote_ask.mjs';
+import { remoteSongAudDrop } from './ui_song_remote.mjs';
 
 /* ---- entering and leaving ------------------------------------------------ */
 
@@ -74,6 +76,7 @@ export function songProjectReset() {
      * live engine): no editor, no editor loop */
     host_module_set_param('song_edit', '0 0');
     host_module_set_param('song_aud', '-1');
+    remoteAskReset();
     songDropQueue();
     songSqReset();
     S.song = songEmptyMirror();
@@ -206,6 +209,7 @@ const JUMP_AT = ['', 'NEXT 1/16', 'NEXT 1/8', 'NEXT BEAT', 'NEXT 1/2', 'NEXT BAR
 export function songOnPlay() {
     if (!songLive() || !S.song.len || S.recordCountingIn) return false;
     const m = S.song, h = S.songHeld;
+    remoteSongAudDrop();                     /* (a region loop a browser left on) */
     let from;
     if (h) {
         h.used = true;

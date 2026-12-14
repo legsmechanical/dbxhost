@@ -278,6 +278,61 @@
 /* sequencer-only header chrome hides in the other views (data-view is set by
  * setView; absent at boot = sequencer, so first paint shows everything) */
 body[data-view="mix"] .seqonly,body[data-view="sound"] .seqonly{display:none}
+body[data-view="song"]:not(.ed) .seqonly:not(.songtoo),body[data-view="song"] #sessToggle{display:none}
+/* ---------- Song view (web_ui_song.js) ---------- */
+#songv{flex:1;display:flex;flex-direction:column;min-height:0}
+body.ed #songv{flex:0 1 276px}
+#songbar,#songed{display:flex;gap:8px;align-items:center;padding:6px 10px;background:var(--panel2);
+  border-bottom:1px solid var(--line);flex:0 0 auto;overflow-x:auto;scrollbar-width:none}
+#songbar::-webkit-scrollbar,#songed::-webkit-scrollbar{display:none}
+#songbar>*,#songed>*{flex:0 0 auto}
+#songbar>.spacer,#songed>.spacer{flex:1 1 0}
+#songbar>#songhint{flex:0 1 auto;min-width:0;color:var(--dim);font-size:12px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#songpos{min-width:78px;text-align:center}
+#songrow{flex:1;display:flex;min-height:0}
+#tl{flex:1;min-width:0;overflow:auto;position:relative;background:#14171c}
+#tlstick{position:sticky;left:0;width:0;height:0}
+#songcv{display:block;touch-action:pan-x pan-y}
+#songph{position:absolute;left:0;top:0;width:2px;background:var(--play);pointer-events:none;display:none;will-change:transform}
+#songinsp{flex:0 0 272px;background:var(--panel);border-left:1px solid #000;padding:12px;overflow:auto}
+#tl,#songinsp{scrollbar-color:var(--ctl-br) transparent}
+#songinsp h4{margin:0 0 2px;font-size:15px}
+#songinsp .sub{color:var(--dim);font-size:12px;margin-bottom:12px}
+#songinsp .r{display:flex;align-items:center;justify-content:space-between;gap:8px;margin:9px 0}
+#songinsp .r.top{align-items:flex-start}
+#songinsp .r>span:first-child{color:var(--dim);font-size:12px}
+#songinsp .lenv{min-width:66px;text-align:center;padding:5px 4px;font-size:12px;border-left:1px solid var(--ctl-br);font-variant-numeric:tabular-nums}
+#songinsp .col{display:flex;flex-direction:column;gap:6px;margin-top:12px;padding-top:12px;border-top:1px solid var(--line)}
+#songinsp .col button{text-align:left}
+#songinsp button:disabled,#songbar button:disabled{opacity:.4;cursor:default}
+#songinsp .sw{display:grid;grid-template-columns:repeat(9,19px);gap:3px}
+#songinsp .sw button{width:19px;height:19px;min-height:0;padding:0;border-radius:4px;border:0}
+#songinsp .sw button.def{border:2px dashed #0b0d11}
+#songinsp .sw button.on{outline:2px solid #fff}
+.trks{display:flex;gap:3px}
+#songinsp .trks{flex-wrap:wrap}
+.trks button{width:22px;height:22px;min-height:0;min-width:0;padding:0;font:700 11px ui-monospace,monospace;color:#0b0d11;border:0}
+.trks button.off{background:var(--ctl)!important;color:var(--faint)}
+.trks button.cur{outline:2px solid #fff}
+#songed{border-top:2px solid #000}
+#songed .ttl{font-weight:700}
+#songed .st{font-size:12px;color:var(--dim)}
+#songed .st.lk{color:var(--play)}
+/* ---------- pickers, the long-job card (web_ui_pick.js, web_ui_ask.js) ---------- */
+.picker{position:fixed;width:270px;max-width:calc(100vw - 12px);max-height:min(430px,70vh);display:flex;flex-direction:column;
+  background:var(--panel2);border:1px solid var(--ctl-br);border-radius:var(--rad);box-shadow:0 12px 32px rgba(0,0,0,.55);z-index:60}
+.picker input{margin:8px;cursor:text}
+.pickls{overflow:auto;padding:0 5px 6px}
+.pickg{font-size:11px;color:var(--dim);padding:8px 8px 3px}
+.pickls button{display:flex;justify-content:space-between;gap:8px;width:100%;background:transparent;border:0;text-align:left;padding:6px 8px}
+.pickls button:hover:not(:disabled){background:var(--ctl)}
+.pickls button:disabled{opacity:.45;cursor:default}
+.pickls button.cur{color:var(--accent)}
+.pickls small{color:var(--dim)}
+.busywrap{position:fixed;inset:0;background:rgba(0,0,0,.35);z-index:58}
+.sndbtn{flex:0 0 auto;font-size:10.5px;padding:3px 8px}
+.trkgear .full{width:100%;text-align:left}
+.btnrow.inregion label,.btnrow.inregion #bkWrap{display:none}
 /* ribbons (Tier 3): mini-mixer under the session grid + clip row in panels */
 #miniribbon{flex:0 0 auto;display:flex;align-items:stretch;gap:6px;padding:3px 10px 4px;
   background:var(--panel);border-bottom:1px solid #000}
@@ -544,6 +599,11 @@ body[data-view="mix"] .seqonly,body[data-view="sound"] .seqonly{display:none}
   .cpk-bankhead{padding:10px 10px;font-size:12px}
   .cpk-presetnav,.cpk-toggle{padding:7px 12px;font-size:12px}
   .slwrap .nudge{padding:6px 12px}
+  .trks button{width:30px;height:30px}
+  #songinsp .sw{grid-template-columns:repeat(6,30px);gap:5px}
+  #songinsp .sw button{width:30px;height:30px}
+  .pickls button{padding:10px 8px}
+  .sndbtn{min-width:34px;padding:6px 10px}
   #site .sitelinks a{padding:8px 10px}
 }
 @media (max-width:960px){
@@ -561,7 +621,11 @@ body[data-view="mix"] .seqonly,body[data-view="sound"] .seqonly{display:none}
   #top::-webkit-scrollbar{display:none}
   #transport{display:none}             /* the ▶/■ button already shows the state */
   #site .sitelinks a{padding:4px 6px}
+  #songinsp{flex-basis:232px}
+  #songinsp .sw{grid-template-columns:repeat(6,19px)}
+  #songhint{display:none}
 }
+@media (max-width:620px){ #songrow{flex-direction:column} #songinsp{flex:0 0 42%;border-left:0;border-top:1px solid #000} }
 /* narrow but TALL (tablet portrait): there is height to spare, so the bar wraps to two
    rows instead of hiding its right end off-screen */
 @media (max-width:960px) and (min-height:521px){
@@ -585,6 +649,7 @@ body[data-view="mix"] .seqonly,body[data-view="sound"] .seqonly{display:none}
   /* the empty-state hint costs a whole row: hide the bar until something is selected */
   #editbar:has(#noteedit > .eb-empty:only-child):has(#stepedit:empty){display:none}
   #mixer,#sound{padding:8px}
+  body.ed #songv{display:none!important}   /* a region's clip gets the whole height */
   #rollzoom label{font-size:0;gap:0}    /* "Snap" word dropped; the select says 1/16 */
   #rollzoom{padding:2px 4px}
   .strip .fader{height:80px}
@@ -621,6 +686,7 @@ body[data-view="mix"] .seqonly,body[data-view="sound"] .seqonly{display:none}
     <span class="badge pill" id="connpill" title="Connection to the Move — ~ toggles diagnostics">…</span>
     <span class="seg views" id="viewseg" title="Views — the selected track is shared across them">
       <button id="viewSeq" class="on">Sequencer</button>
+      <button id="viewSong">Song</button>
       <button id="viewMix">Mixer</button>
       <button id="viewSound">Sound</button>
       <button id="viewScreen" title="HUD: dAVEBOx's screen, redrawn in colour — follows the device">HUD</button></span>
@@ -633,7 +699,7 @@ body[data-view="mix"] .seqonly,body[data-view="sound"] .seqonly{display:none}
       <button id="toolDraw" class="on" title="Draw (B) — tap to add, drag to move, edge to resize"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 20l3.6-.9L18 8.7 15.3 6 4.9 16.4 4 20z"/><path d="M13.4 7.9l2.7 2.7"/></svg></button>
       <button id="toolSel" title="Select (V) — marquee to select many; edit note params together · ⌘A all"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="4" y="4" width="16" height="16" rx="1.5" stroke-dasharray="2.6 3"/></svg></button>
       <button id="toolErase" title="Erase (E) — tap or swipe a note to delete"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6.5 17.5l-2.6-2.6a1.6 1.6 0 0 1 0-2.3l7-7a1.6 1.6 0 0 1 2.3 0l4 4a1.6 1.6 0 0 1 0 2.3L12.7 18H8z"/><path d="M8.2 11.2l4.6 4.6M10.5 20.5H21"/></svg></button></span>
-    <span class="seg seqonly" title="Undo / Redo (global · ⌘Z / ⌘⇧Z)">
+    <span class="seg seqonly songtoo" title="Undo / Redo (global · ⌘Z / ⌘⇧Z)">
       <button id="hUndo" title="Undo (⌘Z)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 7L5 11l4 4"/><path d="M5 11h9a5 5 0 0 1 0 10h-3"/></svg></button>
       <button id="hRedo" title="Redo (⌘⇧Z)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 7l4 4-4 4"/><path d="M19 11h-9a5 5 0 0 0 0 10h3"/></svg></button></span>
     <button class="ghost seqonly" id="sideToggle" title="Clip settings and FX"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12M20 18h0"/><circle cx="16" cy="6" r="2"/><circle cx="10" cy="12" r="2"/><circle cx="18" cy="18" r="2"/></svg></button>
@@ -644,6 +710,23 @@ body[data-view="mix"] .seqonly,body[data-view="sound"] .seqonly{display:none}
     <button id="auto" class="on sm" title="Auto-refresh from device">Auto</button>
   </div>
   <div id="session"><div id="grid" title="tracks × scenes — click a clip to launch it (editor follows, like the hardware); Alt/Shift-click to view without launching; ▶ launches a scene"></div></div>
+  <div id="songv" style="display:none">
+    <div id="songbar">
+      <span class="badge play" id="songpos">BAR 1.1</span>
+      <button id="songback" title="Every track back to what the song plays" style="display:none">Back to song</button>
+      <button id="songloop" title="Play the loop over and over">Loop</button>
+      <button id="songfollow" title="Keep the playhead in sight">Follow</button>
+      <button id="songgrid" title="Show / hide the session grid">Grid</button>
+      <span class="seg"><button id="songzo" title="Zoom out" aria-label="Zoom out">−</button><button id="songzi" title="Zoom in" aria-label="Zoom in">+</button></span>
+      <span id="songhint"></span><span class="spacer"></span>
+      <button id="songflat">Flatten song…</button><button id="songclr" class="danger">Clear song…</button>
+    </div>
+    <div id="songrow">
+      <div id="tl"><div id="tlin"><div id="tlstick"><canvas id="songcv"></canvas><div id="songph"></div></div></div></div>
+      <div id="songinsp"></div>
+    </div>
+  </div>
+  <div id="songed" style="display:none"></div>
   <div id="miniribbon"><button id="ribToggle" title="Show / hide the level ribbon">▾</button><div id="ribcells"></div></div>
   <div id="main">
     <div id="rollwrap">
@@ -689,9 +772,13 @@ body[data-view="mix"] .seqonly,body[data-view="sound"] .seqonly{display:none}
 <script src="/static/schwung-remote-api.js"></script>
 <script src="web_ui_core.js"></script>
 <script src="web_ui_seq.js"></script>
+<script src="web_ui_ask.js"></script>
+<script src="web_ui_pick.js"></script>
 <script src="web_ui_mix.js"></script>
 <script src="web_ui_params.js"></script>
 <script src="web_ui_ribbon.js"></script>
+<script src="web_ui_song.js"></script>
+<script src="web_ui_mock.js"></script>
 <!-- the Screen view (web_ui_hud_core.js explains the split) -->
 <!-- the editor and the Screen view as windows / apps of their own -->
 <script src="web_ui_app.js"></script>

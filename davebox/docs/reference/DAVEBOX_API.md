@@ -242,6 +242,45 @@ All operate on active clip's lane L of track N.
 
 **Drum nudge reassign**: fire `_reassign` when `|stepEditNudge| > tps/2` (strictly; `>= tpsMid+1` for negative to avoid offset=+tps/2 which `note_step()` maps wrong).
 
+**Clip-addressed forms.** The browser editor edits any clip it shows, so the active-clip keys above
+also take the clip: `tN_cC_lL_<op>` (a drum lane), `tN_cC_all_lanes_<op>`, and for a melodic track
+`tN_cC_` + `clock_shift` / `nudge` / `beat_stretch` / `loop_double_fill` / `crop` / `lgto_apply`. C is
+a Session slot or a hidden song row. Only the active clip's playheads and sounding notes are touched.
+A key of the wrong kind for the track is ignored.
+
+## Requests from the browser editor (`ui_*`, `rui_*`)
+
+Song edits and a track's instrument, type and effects belong to the device UI, with its refusals and
+its Undo. The browser asks for them through the engine (`dsp/seq8_remote.c`); the device UI runs its
+own function and answers (`ui/ui_remote_ask.mjs`).
+
+| Key | Dir | Format | Notes |
+|-----|-----|--------|-------|
+| `ui_ask` | set | `"<seq> <verb> <args>"` | One request, at most 255 bytes. `seq` is any token the page has not used. |
+| `ui_ask_<i>` | get | the same | Read by the device UI when the count in `state_snapshot` moves. |
+| `ui_ans` / `rui_ans` | set / snapshot | `"<seq> <code> <line\|line>~…"` | The last three answers. Code 0 done, 1 not done (the text says why), 2 asks first (send it again with `yes` at the end), 3 asks first with a choice (`yes` or `resample`). |
+| `ui_busy` / `rui_busy` | set / snapshot | text | The card of a song job that holds the input. |
+| `ui_cat` / `rui_cat` | set / snapshot | `"synth;id=Name;…~fx;…~midi;…"` | The installed modules, filled by `cat`. |
+
+Song verbs (`ui/ui_song_remote.mjs`; `id` a region id, positions in master steps): `play pos` ·
+`back` · `loop a b` · `loopon 0\|1` · `loopclr` · `new pos len` · `link pos t slot` ·
+`linkrow pos row` · `ins pos n` · `flat` · `clear` · `len id n` · `color id c` · `split id pos` ·
+`uniq id` · `merge id id` · `del id [1 closes the gap]` · `move` / `copy id pos 0\|1` (1 pushes later
+regions back) · `out id t` · `blank id t` · `aud id [1 from its start]` / `aud 0` · `undo` · `redo` ·
+`bakecancel`.
+
+Sound verbs (`ui/ui_remote_sound.mjs`): `cat` · `inst t v [module] [yes\|resample]` (v an `INSTR_*`) ·
+`mod t component module\|-` · `fxmove t component 1-4` · `mode t 0\|1`.
+
+| Snapshot field | Format |
+|-----|--------|
+| `rui_song` | `"length:loop set:loop on:a:b"` |
+| `rui_song_pos` | `"run:pos:tracks off:device ms:tempo x 100"`, all 0 while the song is not running |
+| `rui_song_sr` | `"id:start:len:flags:tracks:color;…"` |
+| `rui_song_rg` | `"start:len:off:slot:id:row;…/…"` by track; slot −1: a copy on that hidden row |
+| `rui_song_cs` | as `song_cs` |
+| `rui_song_pic` | `"track:clip:length:picture;…"`, 32 characters over the clip's length, for each clip the song plays |
+
 ## Song Mode (`song_*`)
 
 The song lives in `dsp/seq8_song*.c` (`song_t`, `dsp/seq8_song.h`). Positions and lengths are

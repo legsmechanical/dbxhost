@@ -129,7 +129,7 @@ grep -q "S.sessVolBus\[_t\] = -1;" ui/ui_dsp_bridge.mjs \
 # 2. A bus component's :module takes a DSP PATH; a chain component takes an ID.
 #    Passing an id loads nothing (the host answers error 7 and the row stays
 #    empty), so the branch that picks between them must stay.
-grep -q "S.bus ? (mod.path || '') : mod.id" ui/ui_sound.mjs \
+grep -q "engineLoadModule(slot, comp, bus ? (mod.path || '') : mod.id" ui/ui_sound.mjs \
     && ok "bus inserts still load by DSP path, chain components by id" \
     || bad "loadSelected no longer distinguishes bus PATH from chain ID"
 

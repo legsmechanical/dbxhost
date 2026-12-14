@@ -1162,7 +1162,14 @@ typedef struct {
     int              tidx;   /* tN_ track index, valid inside the tN_ block */
     seq8_track_t    *tr;     /* &inst->tracks[tidx],  ditto */
     const char      *sub;    /* key + 3 (past "tN_"), ditto */
+    int              clip1;  /* 1 + the clip a tN_cC_ form of an active-clip key
+                              * names (sp_track_clip); 0: the active clip */
 } sp_ctx_t;
+
+/* The clip a drum-lane, all-lanes or transform key edits. */
+static inline int sp_clip(const sp_ctx_t *cx) {
+    return cx->clip1 ? cx->clip1 - 1 : (int)cx->tr->active_clip;
+}
 
 /* Stage B tN_ handlers: track-config + cc-automation + drum-lane + per-clip tN_
  * keys + clip-resolution/track-type/track-arp keys + record keys + drum
@@ -1229,6 +1236,8 @@ static int cp_ok(seq8_instance_t *inst, const cp_req_t *r);
 
 #include "setparam/sp_track_config.c"
 #include "setparam/sp_track_paramauto.c"
+static int sp_track_drum2(sp_ctx_t *cx);      /* (sp_track_clip hands both a clip-addressed key) */
+static int sp_track_misc(sp_ctx_t *cx);
 #include "setparam/sp_track_drum.c"
 #include "setparam/sp_track_clip.c"
 #include "setparam/sp_track_config2.c"

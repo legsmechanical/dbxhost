@@ -79,3 +79,4 @@ static int song_playing(const seq8_instance_t *inst) {
 #include "seq8_song_sq.c"
 #include "seq8_song_io.c"
 #include "seq8_song_verbs.c"
+#include "seq8_song_remote.c"

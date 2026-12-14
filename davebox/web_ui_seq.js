@@ -211,48 +211,47 @@ function renderFXUtil(){
   if(drum && !laneSel){ el.innerHTML=""; return; }
   el.innerHTML=`<div class="btnrow"><button class="sm" id="fxReset">Reset FX</button></div>`;
   el.querySelector("#fxReset").onclick=()=>{
-    if(drum){ if(allLanes){ for(let l=0;l<M.dlanes.length;l++) R.setParam(P+`t${M.sel.t}_l${l}_pfx_set`,"pfx_reset 1"); }
-      else R.setParam(P+`t${M.sel.t}_l${M.sel.lane}_pfx_set`,"pfx_reset 1"); }
+    if(drum){ if(allLanes){ for(let l=0;l<M.dlanes.length;l++) R.setParam(P+`t${M.sel.t}_c${M.sel.c}_l${l}_pfx_set`,"pfx_reset 1"); }
+      else R.setParam(P+`t${M.sel.t}_c${M.sel.c}_l${M.sel.lane}_pfx_set`,"pfx_reset 1"); }
     else R.setParam(P+`t${M.sel.t}_c${M.sel.c}_pfx_set`,"pfx_reset 1");
     afterEdit(); pullSoon(); };
 }
-/* global single-level undo/redo (drum + melodic separate DSP queues, drum first). */
-function doUndo(){ R.setParam(P+"undo_restore",""); afterEdit(); pullSoon(); }
-function doRedo(){ R.setParam(P+"redo_restore",""); afterEdit(); pullSoon(); }
-/* Melodic clip transforms (per-TRACK keys → act on the track's ACTIVE clip only).
- * Gated on active==selected so a transform can't mutate the wrong (playing) clip. */
+/* The device's own Undo / Redo: the last edit, a clip's or the song's
+ * (web_ui_ask.js), so its buttons there and here are one. */
+function doUndo(){ askDevice("undo"); }
+function doRedo(){ askDevice("redo"); }
+/* Melodic clip transforms, on the clip shown (tN_cC_<op>), whatever plays. */
 function renderClipUtil(){
   const el=document.getElementById("clipUtil"); if(!el) return;
-  const t=M.sel.t,c=M.sel.c, activeSel=!!(M.tracks[t]&&M.tracks[t].ac===c);
-  const dis=activeSel?"":" disabled";
-  const tip=activeSel?"":' title="Launch this clip (make it active) to transform it"';
+  const t=M.sel.t,c=M.sel.c;
   el.innerHTML=
-    `<div class="hint"><b>Transform</b>${activeSel?"":" — launch this clip to enable"}</div>`+
-    `<div class="btnrow"${tip}>`+
-      `<button class="sm" id="trStrU"${dis} title="Beat-stretch ×2 (expand)">×2</button>`+
-      `<button class="sm" id="trStrD"${dis} title="Beat-stretch ÷2 (compress)">÷2</button>`+
-      `<button class="sm" id="trShL"${dis} title="Clock-shift left">⟸</button>`+
-      `<button class="sm" id="trShR"${dis} title="Clock-shift right">⟹</button>`+
-      `<button class="sm" id="trNuL"${dis} title="Nudge left">◀</button>`+
-      `<button class="sm" id="trNuR"${dis} title="Nudge right">▶</button>`+
-      `<button class="sm" id="trLg"${dis} title="Legato">Legato</button>`+
-      `<button class="sm" id="trCrop"${dis} title="Crop to loop: the loop moves to step 1 and everything outside it is removed. Shift, Nudge, Stretch, Legato and Zoom need the loop at step 1.">Crop</button></div>`+
+    `<div class="hint"><b>Transform</b></div>`+
+    `<div class="btnrow">`+
+      `<button class="sm" id="trStrU" title="Beat-stretch ×2 (expand)">×2</button>`+
+      `<button class="sm" id="trStrD" title="Beat-stretch ÷2 (compress)">÷2</button>`+
+      `<button class="sm" id="trShL" title="Clock-shift left">⟸</button>`+
+      `<button class="sm" id="trShR" title="Clock-shift right">⟹</button>`+
+      `<button class="sm" id="trNuL" title="Nudge left">◀</button>`+
+      `<button class="sm" id="trNuR" title="Nudge right">▶</button>`+
+      `<button class="sm" id="trLg" title="Legato">Legato</button>`+
+      `<button class="sm" id="trCrop" title="Crop to loop: the loop moves to step 1 and everything outside it is removed. Shift, Nudge, Stretch, Legato and Zoom need the loop at step 1.">Crop</button></div>`+
     `<div class="hint"><b>Bake FX → notes</b> (undoable)</div>`+
-    `<div class="btnrow"><label style="flex:0 0 auto;font-size:12px">×<select id="bkN" style="width:auto;padding:5px 5px"><option>1</option><option>2</option><option>4</option></select></label>`+
+    /* a region's own copy is baked over the region: no repeats, no wrap */
+    `<div class="btnrow${c>=16?" inregion":""}"><label style="flex:0 0 auto;font-size:12px">×<select id="bkN" style="width:auto;padding:5px 5px"><option>1</option><option>2</option><option>4</option></select></label>`+
       `<button class="sm" id="bkWrap" title="wrap MIDI-delay tails past the clip end back to the start">Wrap</button>`+
       `<button class="sm" id="bkGo" title="render the live FX chain into actual notes (clears FX; undoable)">Bake</button></div>`;
   el.querySelector("#bkWrap").onclick=e=>e.currentTarget.classList.toggle("on");
   el.querySelector("#bkGo").onclick=()=>{ const n=+el.querySelector("#bkN").value||1, w=el.querySelector("#bkWrap").classList.contains("on")?1:0;
     R.setParam(P+"bake",`${t} ${c} 0 ${n} 0 ${w}`); afterEdit(); pullSoon(); };
-  if(activeSel){ const tr=(op,v)=>{ R.setParam(P+`t${t}_${op}`,v); afterEdit(); pullSoon(); };
-    el.querySelector("#trStrU").onclick=()=>tr("beat_stretch","1");
-    el.querySelector("#trStrD").onclick=()=>tr("beat_stretch","0");
-    el.querySelector("#trShL").onclick=()=>tr("clock_shift","0");
-    el.querySelector("#trShR").onclick=()=>tr("clock_shift","1");
-    el.querySelector("#trNuL").onclick=()=>tr("nudge","-1");
-    el.querySelector("#trNuR").onclick=()=>tr("nudge","1");
-    el.querySelector("#trLg").onclick=()=>tr("lgto_apply","");
-    el.querySelector("#trCrop").onclick=()=>tr("crop","1"); }
+  const tr=(op,v)=>{ R.setParam(P+`t${t}_c${c}_${op}`,v); afterEdit(); pullSoon(); };
+  el.querySelector("#trStrU").onclick=()=>tr("beat_stretch","1");
+  el.querySelector("#trStrD").onclick=()=>tr("beat_stretch","0");
+  el.querySelector("#trShL").onclick=()=>tr("clock_shift","0");
+  el.querySelector("#trShR").onclick=()=>tr("clock_shift","1");
+  el.querySelector("#trNuL").onclick=()=>tr("nudge","-1");
+  el.querySelector("#trNuR").onclick=()=>tr("nudge","1");
+  el.querySelector("#trLg").onclick=()=>tr("lgto_apply","");
+  el.querySelector("#trCrop").onclick=()=>tr("crop","1");
 }
 /* Drum lane utilities: transforms (per-lane = SAFE; all_lanes_* atomic when scope=All),
  * Euclidean fill, lane Clear/hard-Reset, All-Lanes double-fill, undo/redo. */
@@ -279,7 +278,7 @@ function renderLaneUtil(){
       `<button class="sm" id="euApply">Fill</button></span></div>`+
     (allLanes?`<div class="btnrow"><button class="sm" id="laDbl">Double-fill (all lanes)</button></div>`:"")+
     `<div class="hint"><b>Bake FX → notes</b> (undoable)</div>`+
-    `<div class="btnrow"><label style="flex:0 0 auto;font-size:12px">×<select id="bkN" style="width:auto;padding:5px 5px"><option>1</option><option>2</option><option>4</option></select></label>`+
+    `<div class="btnrow${M.sel.c>=16?" inregion":""}"><label style="flex:0 0 auto;font-size:12px">×<select id="bkN" style="width:auto;padding:5px 5px"><option>1</option><option>2</option><option>4</option></select></label>`+
       `<button class="sm" id="bkWrap" title="wrap delay tails past the clip end back to the start">Wrap</button>`+
       `<button class="sm" id="bkLane">Lane</button>`+
       `<button class="sm" id="bkAll" title="bake all 32 lanes">All lanes</button></div>`+
@@ -289,9 +288,9 @@ function renderLaneUtil(){
   const bkArgs=()=>({n:+el.querySelector("#bkN").value||1, w:el.querySelector("#bkWrap").classList.contains("on")?1:0});
   el.querySelector("#bkLane").onclick=()=>{ const a=bkArgs(); R.setParam(P+"bake",`${t} ${M.sel.c} 1 ${a.n} ${lane} ${a.w}`); afterEdit(); pullSoon(); };
   el.querySelector("#bkAll").onclick=()=>{ const a=bkArgs(); R.setParam(P+"bake",`${t} ${M.sel.c} 2 ${a.n} 0 ${a.w}`); afterEdit(); pullSoon(); };
-  const lt=(suffix,val,allKey)=>{ if(allLanes){ if(allKey) R.setParam(P+`t${t}_${allKey}`,val);
-      else for(let l=0;l<M.dlanes.length;l++) R.setParam(P+`t${t}_l${l}_${suffix}`,val); }
-    else R.setParam(P+`t${t}_l${lane}_${suffix}`,val); afterEdit(); pullSoon(); };
+  const lt=(suffix,val,allKey)=>{ if(allLanes){ if(allKey) R.setParam(P+`t${t}_c${M.sel.c}_${allKey}`,val);
+      else for(let l=0;l<M.dlanes.length;l++) R.setParam(P+`t${t}_c${M.sel.c}_l${l}_${suffix}`,val); }
+    else R.setParam(P+`t${t}_c${M.sel.c}_l${lane}_${suffix}`,val); afterEdit(); pullSoon(); };
   el.querySelector("#laStrU").onclick=()=>lt("beat_stretch","1","all_lanes_beat_stretch");
   el.querySelector("#laStrD").onclick=()=>lt("beat_stretch","0","all_lanes_beat_stretch");
   el.querySelector("#laShL").onclick=()=>lt("clock_shift","0","all_lanes_clock_shift");
@@ -302,10 +301,10 @@ function renderLaneUtil(){
   el.querySelector("#laCrop").onclick=()=>lt("crop","1","all_lanes_crop");
   el.querySelector("#euApply").onclick=()=>{ const n=Math.max(0,Math.min(eMax,+el.querySelector("#euN").value|0));
     const prev=dleu[key]||0; if(prev===n) return;
-    R.setParam(P+`t${t}_l${lane}_euclid_stamp`,`${prev} ${n} 100`); dleu[key]=n; afterEdit(); pullSoon(); };
-  const db=el.querySelector("#laDbl"); if(db) db.onclick=()=>{ R.setParam(P+`t${t}_all_lanes_double_fill`,""); afterEdit(); pullSoon(); };
-  el.querySelector("#laClr").onclick=()=>{ R.setParam(P+`t${t}_l${lane}_clear`,""); afterEdit(); pullSoon(); };
-  el.querySelector("#laRst").onclick=()=>{ R.setParam(P+`t${t}_l${lane}_hard_reset`,""); afterEdit(); pullSoon(); };
+    R.setParam(P+`t${t}_c${M.sel.c}_l${lane}_euclid_stamp`,`${prev} ${n} 100`); dleu[key]=n; afterEdit(); pullSoon(); };
+  const db=el.querySelector("#laDbl"); if(db) db.onclick=()=>{ R.setParam(P+`t${t}_c${M.sel.c}_all_lanes_double_fill`,""); afterEdit(); pullSoon(); };
+  el.querySelector("#laClr").onclick=()=>{ R.setParam(P+`t${t}_c${M.sel.c}_l${lane}_clear`,""); afterEdit(); pullSoon(); };
+  el.querySelector("#laRst").onclick=()=>{ R.setParam(P+`t${t}_c${M.sel.c}_l${lane}_hard_reset`,""); afterEdit(); pullSoon(); };
 }
 /* ---------- selected-note numeric editor (melodic) ---------- */
 let selNote=null;   /* {tick,pitch} of the selected melodic note (or null) */
@@ -415,12 +414,12 @@ function renderDrumNoteEdit(el){
     tick=Math.max(0,Math.min(maxTickDrum()-1,tick|0)); if(tick===o) return;
     if((M.dnotes[lane]||[]).some(x=>x!==n&&x.tick===tick)) return;
     n.tick=tick; selDrum={lane,tick}; draw();
-    R.setParam(P+`t${M.sel.t}_l${lane}_note_move`,`${o} ${tick}`); afterEdit(); renderNoteEdit(); }
+    R.setParam(P+`t${M.sel.t}_c${M.sel.c}_l${lane}_note_move`,`${o} ${tick}`); afterEdit(); renderNoteEdit(); }
   el.querySelector("#dnPos").onchange=e=>moveTo(+e.target.value);
   el.querySelector("#dnVel").onchange=e=>{ const n=cur(); if(!n) return; n.vel=Math.max(1,Math.min(127,+e.target.value|0));
-    draw(); R.setParam(P+`t${M.sel.t}_l${lane}_note_vel`,`${n.tick} ${n.vel}`); afterEdit(); };
+    draw(); R.setParam(P+`t${M.sel.t}_c${M.sel.c}_l${lane}_note_vel`,`${n.tick} ${n.vel}`); afterEdit(); };
   el.querySelector("#dnLen").onchange=e=>{ const n=cur(); if(!n) return; n.gate=Math.max(1,+e.target.value|0);
-    draw(); R.setParam(P+`t${M.sel.t}_l${lane}_note_resize`,`${n.tick} ${n.gate}`); afterEdit(); };
+    draw(); R.setParam(P+`t${M.sel.t}_c${M.sel.c}_l${lane}_note_resize`,`${n.tick} ${n.gate}`); afterEdit(); };
   el.querySelector("#dnNL").onclick=()=>{ const n=cur(); if(n) moveTo(n.tick-1); };
   el.querySelector("#dnNR").onclick=()=>{ const n=cur(); if(n) moveTo(n.tick+1); };
   el.querySelector("#dnDel").onclick=()=>{ const n=cur(); if(n) drumDelete(lane,n.tick); };
@@ -436,11 +435,11 @@ function drumHitAt(mx,my){
 function drumAdd(lane,tick){ const arr=M.dnotes[lane]||(M.dnotes[lane]=[]);
   if(arr.some(h=>h.tick===tick)) return;
   arr.push({tick,vel:100,gate:M.clip.tps}); if(M.dlanes[lane]) M.dlanes[lane].has=true;
-  draw(); R.setParam(P+`t${M.sel.t}_l${lane}_note_add`,`${tick} 100 ${M.clip.tps}`); afterEdit(); }
+  draw(); R.setParam(P+`t${M.sel.t}_c${M.sel.c}_l${lane}_note_add`,`${tick} 100 ${M.clip.tps}`); afterEdit(); }
 function drumDelete(lane,tick){ const arr=M.dnotes[lane]||[]; const i=arr.findIndex(h=>h.tick===tick);
   if(i<0) return; arr.splice(i,1); if(M.dlanes[lane]) M.dlanes[lane].has=arr.length>0;
   if(selDrum&&selDrum.lane===lane&&selDrum.tick===tick) selDrum=null;
-  draw(); renderNoteEdit(); R.setParam(P+`t${M.sel.t}_l${lane}_note_del`,String(tick)); afterEdit(); }
+  draw(); renderNoteEdit(); R.setParam(P+`t${M.sel.t}_c${M.sel.c}_l${lane}_note_del`,String(tick)); afterEdit(); }
 /* Map a note tick → its step index the SAME way the device does: the NEAREST
  * step (round), matching dsp note_step() = (tick + tps/2)/tps. The browser used
  * to floor() here, so an off-grid note (Input-Quantize-Off / nudged / sub-step)
@@ -467,7 +466,7 @@ function renderStepEdit(){
   const s=selStep, tps=drum?(M.laneInfo?M.laneInfo.tps:M.clip.tps):M.clip.tps;
   const tr=M.stepTrig[s]||{iter:0,rand:0,ratch:0,nudge:0};
   const nc=stepCount(s,tps), tmax=Math.max(1,tps-1);
-  const pfx=drum?`t${M.sel.t}_l${M.sel.lane}_step_${s}`:`t${M.sel.t}_c${M.sel.c}_step_${s}`;
+  const pfx=drum?`t${M.sel.t}_c${M.sel.c}_l${M.sel.lane}_step_${s}`:`t${M.sel.t}_c${M.sel.c}_step_${s}`;
   /* seed Vel/Gate from the step's first note (they set ALL notes in the step) */
   const sNotes=(drum?(M.dnotes[M.sel.lane]||[]):M.notes).filter(nt=>noteStep(nt.tick,tps)===s);
   const svel=sNotes.length?sNotes[0].vel:100, sgate=sNotes.length?sNotes[0].gate:tps;
@@ -501,9 +500,9 @@ let allLanes=false;   /* drum: edits target ALL lanes at once (like the hardware
  * exists, else broadcast tN_lL_<suffix> across every lane. */
 function laneEmit(suffix,val,allKey){
   if(allLanes){
-    if(allKey) R.setParam(P+`t${M.sel.t}_${allKey}`,val);
-    else for(let l=0;l<M.dlanes.length;l++) R.setParam(P+`t${M.sel.t}_l${l}_${suffix}`,val);
-  } else R.setParam(P+`t${M.sel.t}_l${M.sel.lane}_${suffix}`,val);
+    if(allKey) R.setParam(P+`t${M.sel.t}_c${M.sel.c}_${allKey}`,val);
+    else for(let l=0;l<M.dlanes.length;l++) R.setParam(P+`t${M.sel.t}_c${M.sel.c}_l${l}_${suffix}`,val);
+  } else R.setParam(P+`t${M.sel.t}_c${M.sel.c}_l${M.sel.lane}_${suffix}`,val);
   afterEdit();
 }
 /* per-clip FX, MELODIC ONLY → tN_cC_pfx_set.
@@ -550,8 +549,8 @@ function renderFX(){
     s.classList.toggle("open",open); subOpen[id]=open; saveSub(); });
   const setI=(i,val)=>{ const d=PFX[i]; val=Math.max(d.lo,Math.min(d.hi,val|0));
     if(M.pfx[i]===val) return; M.pfx[i]=val;
-    if(drum && allLanes){ for(let l=0;l<M.dlanes.length;l++) R.setParam(P+`t${M.sel.t}_l${l}_pfx_set`, d.key+" "+val); }
-    else { const key=drum ? `t${M.sel.t}_l${M.sel.lane}_pfx_set` : `t${M.sel.t}_c${M.sel.c}_pfx_set`;
+    if(drum && allLanes){ for(let l=0;l<M.dlanes.length;l++) R.setParam(P+`t${M.sel.t}_c${M.sel.c}_l${l}_pfx_set`, d.key+" "+val); }
+    else { const key=drum ? `t${M.sel.t}_c${M.sel.c}_l${M.sel.lane}_pfx_set` : `t${M.sel.t}_c${M.sel.c}_pfx_set`;
       R.setParam(P+key, d.key+" "+val); }
     afterEdit();
     const inp=el.querySelector(`.fxin[data-i="${i}"]`); if(inp) inp.value=val; };
@@ -586,11 +585,14 @@ function renderSide(){
  * slot, same track) · Delete (hard reset to defaults). */
 function renderClipOps(){
   const el=document.getElementById("clipops"); const t=M.sel.t,c=M.sel.c,drum=isDrum();
-  el.innerHTML=`<button class="sm" id="opClear">Clear</button>`+
+  /* a song region's own copy: only its notes are the clip's to clear. Taking
+   * the track out of the region is the Song view's. */
+  el.innerHTML=`<button class="sm" id="opClear">Clear</button>`+(c>=16?"":
     `<button class="sm" id="opDup">Duplicate</button>`+
-    `<button class="sm danger" id="opDel">Delete</button>`;
+    `<button class="sm danger" id="opDel">Delete</button>`);
   el.querySelector("#opClear").onclick=()=>{
     R.setParam(P+(drum?`t${t}_c${c}_drum_clear`:`t${t}_c${c}_clear`),"0"); afterEdit(); pullSoon(); };
+  if(c>=16) return;
   el.querySelector("#opDel").onclick=()=>{
     R.setParam(P+`t${t}_c${c}_hard_reset`,"1"); afterEdit(); pullSoon(); };
   el.querySelector("#opDup").onclick=()=>{
@@ -632,7 +634,7 @@ function renderDrumPanel(){
   el.querySelector("#laAll").onclick=()=>{ allLanes=true; renderInspector(); };
   /* trigger note — per-lane only */
   if(!allLanes) bindSlider(el,"laNote",0,127,v=>{ if(!ln||v===ln.note)return; ln.note=v;
-    R.setParam(P+`t${M.sel.t}_l${lane}_lane_note`,String(v)); afterEdit(); draw(); });
+    R.setParam(P+`t${M.sel.t}_c${M.sel.c}_l${lane}_lane_note`,String(v)); afterEdit(); draw(); });
   /* length */
   bindSlider(el,"laLen",1,256,v=>{ li.len=v; laneEmit("clip_length",String(v),"all_lanes_length"); });
   /* resolution */
@@ -643,12 +645,12 @@ function renderDrumPanel(){
   el.querySelector("#lDirSel").onchange=e=>{ li.dir=+e.target.value; laneEmit("playback_dir",e.target.value,"all_lanes_playback_dir"); };
   /* mute / solo — no atomic all key, broadcast across lanes when All */
   el.querySelector("#lMute").onclick=()=>{ const nv=!muted;
-    if(allLanes){ for(let l=0;l<M.dlanes.length;l++){ M.dlanes[l].mute=nv; R.setParam(P+`t${M.sel.t}_l${l}_mute`,nv?"1":"0"); } }
-    else if(ln){ ln.mute=nv; R.setParam(P+`t${M.sel.t}_l${lane}_mute`,nv?"1":"0"); }
+    if(allLanes){ for(let l=0;l<M.dlanes.length;l++){ M.dlanes[l].mute=nv; R.setParam(P+`t${M.sel.t}_c${M.sel.c}_l${l}_mute`,nv?"1":"0"); } }
+    else if(ln){ ln.mute=nv; R.setParam(P+`t${M.sel.t}_c${M.sel.c}_l${lane}_mute`,nv?"1":"0"); }
     afterEdit(); renderDrumPanel(); draw(); };
   el.querySelector("#lSolo").onclick=()=>{ const nv=!soloed;
-    if(allLanes){ for(let l=0;l<M.dlanes.length;l++){ M.dlanes[l].solo=nv; R.setParam(P+`t${M.sel.t}_l${l}_solo`,nv?"1":"0"); } }
-    else if(ln){ ln.solo=nv; R.setParam(P+`t${M.sel.t}_l${lane}_solo`,nv?"1":"0"); }
+    if(allLanes){ for(let l=0;l<M.dlanes.length;l++){ M.dlanes[l].solo=nv; R.setParam(P+`t${M.sel.t}_c${M.sel.c}_l${l}_solo`,nv?"1":"0"); } }
+    else if(ln){ ln.solo=nv; R.setParam(P+`t${M.sel.t}_c${M.sel.c}_l${lane}_solo`,nv?"1":"0"); }
     afterEdit(); renderDrumPanel(); draw(); };
 }
 /* Global params: BPM (top bar) + key/scale/swing/scale-aware/launch-quant (side). */
@@ -693,30 +695,6 @@ function requestKeyScale(k, s){
   showConfirm("Transpose clips?", ["To "+KEY_NAMES[k]+" "+SCALE_NAMES[s], "All melodic clips"],
     commit, ()=>renderGlobals());
 }
-/* A track's instrument from this page, by the device's rules:
- *   - a Move instrument has ONE owner (ui_constants.mjs moveInstrOwner): a
- *     second track asking for it is refused and told who has it, and the
- *     owner keeps it — nothing is written;
- *   - a Conductor, Audio or Slicer track has no destination to set: on the
- *     device, choosing one converts the track, which only the device can do.
- * `route` is the wire value (schwung/move/external), `chan` 1..16. Returns
- * whether anything was written. */
-function requestTrackRoute(t, route, chan){
-  const tr=M.tracks[t]; if(!tr) return false;
-  if(tr.pm===2||tr.pm===PM_AUDIO||tr.pm===PM_SLICER){
-    showNotice("Track "+(t+1)+" is "+trackInstName(tr,t)+" — change it on the Move");
-    return false;
-  }
-  if(route==="move"){
-    const bus=moveBusForChannel(chan), o=moveOwner(M.tracks, t, bus);
-    if(o>=0){ showNotice("Move "+bus+": Track "+(o+1)+" has it"); return false; }
-  }
-  const rv={schwung:0,move:1,external:2}[route];
-  if(chan!==tr.chan){ R.setParam(P+`t${t}_channel`, String(chan)); tr.chan=chan; }
-  if(rv!==tr.route){ R.setParam(P+`t${t}_route`, route); tr.route=rv; }
-  afterEdit(); renderSession(); pullSoon();
-  return true;
-}
 /* Session grid: tracks = columns, scenes = rows. Track headers + clips show the
  * device track colors. Click a clip = select it for editing; double-click =
  * launch it; ▶ in the left column = launch the whole scene row. */
@@ -728,9 +706,9 @@ function trackInstName(trk,t){
     :trk.pm===PM_SLICER?"Slicer"           /* plays its one sample's chops */
     :trk.route===0?(mixKV["chain:"+t+":synth_name"]||mixKV["chain:"+t+":synth_module"]||"Synth")
     :trk.route===1?("Move "+moveBusForChannel(trk.chan))
-    :trk.route===2?("MIDI Ch."+trk.chan):null;
+    :trk.route===2?(trk.to>0?"Track "+trk.to:"MIDI Ch."+trk.chan):null;
 }
-let clipDrag=null;   /* {t,c} source while dragging a clip in the session grid */
+let clipDrag=null;   /* {t,c} (a clip) or {scene} while dragging out of the session grid */
 let sessionHtml="";  /* the grid's last markup: an unchanged grid is not rebuilt */
 function renderSession(){
   const grid=document.getElementById("grid");
@@ -763,10 +741,10 @@ function renderSession(){
                + (trk.solo?` <span class="cind ts" title="Soloed">S</span>`:"");
     html+=`<div class="strk${t===M.sel.t?" sel":""}${eff?" eff":""}" data-t="${t}" style="background:${trackColor(t)}" `+
           `title="${ttl} · click=mute, right-click=solo">`+
-          `${lbl}${cind}${mind}<span class="strk-gear" data-t="${t}" title="Track settings (route / channel)">☰</span></div>`;
+          `${lbl}${cind}${mind}<span class="strk-gear" data-t="${t}" title="Track settings">☰</span></div>`;
   });
   for(let c=0;c<NC;c++){
-    html+=`<div class="slaunch" data-scene="${c}" title="Launch scene ${SCENE_LETTERS[c]}">▶${SCENE_LETTERS[c]}</div>`;
+    html+=`<div class="slaunch" data-scene="${c}" draggable="true" title="Launch scene ${SCENE_LETTERS[c]} · drag it into the song">▶${SCENE_LETTERS[c]}</div>`;
     M.tracks.forEach((trk,t)=>{
       const col=trackColor(t), has=trk.has[c];
       const cutHere=clipClipboard&&clipClipboard.cut&&clipClipboard.t===t&&clipClipboard.c===c&&has;
@@ -801,7 +779,12 @@ function renderSession(){
     el.onclick=e=>{ e.stopPropagation(); openTrackGear(+el.dataset.t, el); };
     el.oncontextmenu=e=>{ e.stopPropagation(); e.preventDefault(); };
   });
-  grid.querySelectorAll(".slaunch").forEach(el=>el.onclick=()=>launchScene(+el.dataset.scene));
+  grid.querySelectorAll(".slaunch").forEach(el=>{
+    el.onclick=()=>launchScene(+el.dataset.scene);
+    /* a whole scene, onto the Song view's timeline */
+    el.ondragstart=e=>{ clipDrag={scene:+el.dataset.scene}; e.dataTransfer.effectAllowed="copyMove"; };
+    el.ondragend=()=>{ clipDrag=null; };
+  });
   grid.querySelectorAll(".sclip").forEach(el=>{
     /* hardware parity: tapping a clip LAUNCHES it (and the editor follows it,
      * like the device where the launched clip is the active/edit clip).
@@ -813,7 +796,7 @@ function renderSession(){
     /* drag a clip to another slot: move (Alt = copy); only between same-mode tracks */
     el.ondragstart=e=>{ if(el.dataset.has!=="1"){ e.preventDefault(); return; }
       clipDrag={t:+el.dataset.t,c:+el.dataset.c}; e.dataTransfer.effectAllowed="copyMove"; };
-    el.ondragover=e=>{ if(!clipDrag) return;
+    el.ondragover=e=>{ if(!clipDrag||clipDrag.t===undefined) return;
       const ok=M.tracks[clipDrag.t].pm===M.tracks[+el.dataset.t].pm;
       if(!ok){ e.dataTransfer.dropEffect="none"; return; }
       e.preventDefault(); e.dataTransfer.dropEffect=e.altKey?"copy":"move"; el.classList.add("drop"); };
@@ -821,7 +804,7 @@ function renderSession(){
     el.ondragend=()=>{ clipDrag=null; el.classList.remove("drop"); };  /* abandoned drag → clear so polls resume */
     el.ondrop=e=>{ e.preventDefault(); el.classList.remove("drop");
       const dst={t:+el.dataset.t,c:+el.dataset.c}; const src=clipDrag; clipDrag=null;
-      if(!src||(src.t===dst.t&&src.c===dst.c)) return;
+      if(!src||src.t===undefined||(src.t===dst.t&&src.c===dst.c)) return;
       if(M.tracks[src.t].pm!==M.tracks[dst.t].pm) return;
       dropClip(src,dst,e.altKey); };
   });
@@ -856,10 +839,14 @@ function openClipMenu(t,c,anchor){
     item("cmCopy","Copy",!has)+
     item("cmCut","Cut",!has,"marks the clip; pasting moves it")+
     item("cmPaste","Paste",!canPaste,cb?(canPaste?"":"clipboard clip is a different track type"):"nothing copied")+
-    item("cmDel","Delete",!has);
+    item("cmDel","Delete",!has)+
+    item("cmSong","Add to song",!has,"at the song's end, or (in the Song view) into the region selected there")+
+    item("cmSongRow",`Add scene ${SCENE_LETTERS[c]} to song`,!M.tracks.some(x=>x.has[c]));
   document.body.appendChild(el);
   const done=()=>{ closeClipMenu(); afterEdit(); renderSession(); pullSoon(); };
   el.querySelector("#cmView").onclick=()=>{ closeClipMenu(); selectClip(t,c); };
+  el.querySelector("#cmSong").onclick=()=>{ closeClipMenu(); songAdd({t,c}); };
+  el.querySelector("#cmSongRow").onclick=()=>{ closeClipMenu(); songAdd({scene:c}); };
   el.querySelector("#cmDup").onclick=()=>{ clipCopyOp({t,c},{t,c:dupC}); M.tracks[t].has[dupC]=true; done(); };
   el.querySelector("#cmCopy").onclick=()=>{ clipClipboard={t,c,pm:M.tracks[t].pm,cut:false}; closeClipMenu(); renderSession(); };
   el.querySelector("#cmCut").onclick=()=>{ clipClipboard={t,c,pm:M.tracks[t].pm,cut:true}; closeClipMenu(); renderSession(); };
@@ -886,7 +873,7 @@ function dropClip(src,dst,copy){
   afterEdit(); renderSession();
   setTimeout(()=>selectClip(dst.t,dst.c),160);
 }
-/* per-track settings dropdown (route + MIDI channel), anchored under the gear.
+/* per-track settings dropdown, anchored under the gear.
  * Mirrors the global ⚙ popover's open/close model: outside-click / second-gear
  * click closes; the gear's own click toggles. */
 let trackGearEl=null;
@@ -898,28 +885,17 @@ function openTrackGear(t,anchor){
   closeTrackGear();
   if(wasOpen) return;                       /* second click on same gear → toggle closed */
   const tr=M.tracks[t]; if(!tr) return;
-  const routeVal = tr.route===2?"external":tr.route===0?"schwung":"move";
   const el=document.createElement("div"); el.className="trkgear"; el.dataset.t=String(t);
   el.innerHTML=
     `<h4>Track ${t+1}</h4>`+
-    `<div class="tgrow"><span>Instrument</span><select id="tgRoute" class="full">`+
-      `<option value="schwung">Schwung</option><option value="move">Move</option><option value="external">MIDI</option>`+
-      `</select></div>`+
-    `<div class="tgrow"><span>MIDI Channel</span><select id="tgChan" class="full">`+
-      Array.from({length:16},(_,i)=>`<option value="${i+1}">${i+1}</option>`).join("")+`</select></div>`+
+    `<div class="tgrow"><span>Instrument</span><button id="tgInst" class="full">${escMix(trackInstName(tr,t)||"Choose")}</button></div>`+
     `<div class="tgrow tgviews"><span>Sequencer</span>`+
       `<button id="tgMute" class="sm">Mute</button><button id="tgSolo" class="sm">Solo</button></div>`+
     `<div class="tgrow tgviews"><span>Open in</span>`+
       `<button id="tgMix" class="sm">Mixer</button><button id="tgSound" class="sm">Sound</button></div>`;
   document.body.appendChild(el);
-  el.querySelector("#tgRoute").value=routeVal;
-  el.querySelector("#tgChan").value=String(tr.chan||1);
-  /* through the device's rules; a refused pick snaps the row back */
-  const wireRoute=x=>x.route===2?"external":x.route===0?"schwung":"move";
-  el.querySelector("#tgRoute").onchange=e=>{ const cur=M.tracks[t];
-    if(!requestTrackRoute(t, e.target.value, cur.chan||1)) e.target.value=wireRoute(cur); };
-  el.querySelector("#tgChan").onchange=e=>{ const cur=M.tracks[t];
-    if(!requestTrackRoute(t, wireRoute(cur), +e.target.value)) e.target.value=String(cur.chan||1); };
+  /* what plays it, through the device (web_ui_pick.js) */
+  el.querySelector("#tgInst").onclick=e=>{ const at=anchor.getBoundingClientRect(); closeTrackGear(); openInstrPicker(t,at); };
   /* sequencer mute/solo (stops NOTES — the ribbon's M/S silences AUDIO) */
   const tgMS=(btn,key)=>{ const b=el.querySelector(btn);
     const paint=()=>b.classList.toggle("on", !!M.tracks[t][key]);
@@ -940,7 +916,8 @@ function openTrackGear(t,anchor){
 function selectClip(t,c){
   R.setParam(P+`t${t}_c${c}_ruisel`,"");
   selNote=null; selStep=-1; selDrum=null; allLanes=false;   /* new clip → drop selections + All-Lanes */
-  if(M){ M.sel.t=t; M.sel.c=c; renderSession(); renderChrome(); }
+  if(M){ M.sel.t=t; M.sel.c=c; M.stale=true; renderSession(); renderChrome(); }   /* (stale: its notes are still the last clip's) */
+  songSelected(t,c);                                        /* web_ui_song.js */
   /* selection is not an edit — pull the newly-selected clip promptly */
   suppressRefreshUntil=0; setTimeout(refresh,30);
 }
@@ -1015,7 +992,7 @@ function setLoop(ls,len,commit){ ls=Math.max(0,Math.min(255,ls|0)); len=Math.max
   clampScroll();
   /* drum: All-Lanes mode sets every lane's loop (matches the drum panel's loop-start
    * slider laneEmit(...,"all_lanes_loop_set")); single-lane writes the selected lane. */
-  const key=isDrum()?(allLanes?`t${M.sel.t}_all_lanes_loop_set`:`t${M.sel.t}_l${M.sel.lane}_loop_set`)
+  const key=isDrum()?(allLanes?`t${M.sel.t}_c${M.sel.c}_all_lanes_loop_set`:`t${M.sel.t}_c${M.sel.c}_l${M.sel.lane}_loop_set`)
     :`t${M.sel.t}_c${M.sel.c}_loop_set`;
   const n=now(); if(commit||n-loopEmitT>55){ loopEmitT=n; R.setParam(P+key,String(ls*65536+len)); afterEdit(); }
   if(commit) pullSoon(); }
@@ -1049,7 +1026,9 @@ function clampScroll(){
   scrollY=Math.max(0,Math.min(scrollY,Math.max(0,contentH()-noteAreaH()))); }
 /* center the vertical view on the clip's note content (melodic) / top (drum) */
 function centerOnContent(){ scrollX=0;
-  if(isDrum()){ scrollY=0; clampScroll(); return; }
+  if(isDrum()){   /* the lanes with hits in sight (lane 1 is at the bottom) */
+    const hit=Math.min(...Object.keys(M.dnotes||{}).map(Number));
+    scrollY=!Number.isFinite(hit)?0:(nRows()-hit)*ROWH-noteAreaH(); clampScroll(); return; }
   let lo=127,hi=0,any=false; M.notes.forEach(n=>{any=true; lo=Math.min(lo,n.pitch); hi=Math.max(hi,n.pitch);});
   if(!any){ lo=hi=60; }
   const r=rowIdxForPitch(Math.round((lo+hi)/2));
@@ -1070,7 +1049,7 @@ function layout(){
   if(!M) return;
   /* on a fresh clip selection: fit the clip width and re-center on content */
   const ck=M.sel.t+":"+M.sel.c+":"+(isDrum()?"d":"m");
-  if(ck!==centerKey){ centerKey=ck; fitView(); }
+  if(ck!==centerKey){ centerKey=M.stale?"":ck; fitView(); }   /* (and once more when its own notes are in) */
   clampScroll();
 }
 /* fit horizontal zoom so the whole clip is comfortably visible, pick a sensible
@@ -1480,11 +1459,11 @@ function endPointer(e){ ptrs.delete(e.pointerId); clearLong(); try{cv.releasePoi
       if(gesture==="dmove"&&src!==gData.lane){
         /* cross-lane move: del from the source lane + add (vel+gate carried)
          * to the destination — two writes on the serialized slow ring. */
-        R.setParam(P+`t${M.sel.t}_l${src}_note_del`,String(o.tick));
-        R.setParam(P+`t${M.sel.t}_l${gData.lane}_note_add`,`${h.tick} ${h.vel} ${h.gate}`);
+        R.setParam(P+`t${M.sel.t}_c${M.sel.c}_l${src}_note_del`,String(o.tick));
+        R.setParam(P+`t${M.sel.t}_c${M.sel.c}_l${gData.lane}_note_add`,`${h.tick} ${h.vel} ${h.gate}`);
       }
-      else if(gesture==="dmove"&&h.tick!==o.tick) R.setParam(P+`t${M.sel.t}_l${gData.lane}_note_move`,`${o.tick} ${h.tick}`);
-      else if(gesture==="dresize"&&h.gate!==o.gate) R.setParam(P+`t${M.sel.t}_l${gData.lane}_note_resize`,`${h.tick} ${h.gate}`);
+      else if(gesture==="dmove"&&h.tick!==o.tick) R.setParam(P+`t${M.sel.t}_c${M.sel.c}_l${gData.lane}_note_move`,`${o.tick} ${h.tick}`);
+      else if(gesture==="dresize"&&h.gate!==o.gate) R.setParam(P+`t${M.sel.t}_c${M.sel.c}_l${gData.lane}_note_resize`,`${h.tick} ${h.gate}`);
       afterEdit(); selDrum={lane:gData.lane,tick:h.tick}; renderNoteEdit(); } }
   gesture=null; gData=null; didMove=false; dragging=false;
 }
@@ -1531,7 +1510,7 @@ function vAdjust(mx,my){ const drum=isDrum();
   let best=-1,bd=1e9; notes.forEach((n,i)=>{ const d=Math.abs(xOfTick(n.tick)-mx); if(d<bd){bd=d;best=i;} });
   if(best<0||bd>16) return;
   const n=notes[best]; if(n.vel===vel) return; n.vel=vel; draw();
-  if(drum){ R.setParam(P+`t${M.sel.t}_l${M.sel.lane}_note_vel`,`${n.tick} ${vel}`); afterEdit(); selDrum={lane:M.sel.lane,tick:n.tick}; }
+  if(drum){ R.setParam(P+`t${M.sel.t}_c${M.sel.c}_l${M.sel.lane}_note_vel`,`${n.tick} ${vel}`); afterEdit(); selDrum={lane:M.sel.lane,tick:n.tick}; }
   else { emit("note_vel",`${n.tick} ${n.pitch} ${vel}`); selNote={tick:n.tick,pitch:n.pitch}; }
   renderNoteEdit(); }
 
@@ -1767,6 +1746,7 @@ document.getElementById("hRedo").onclick=doRedo;
 /* transport start/stop — toggles on current state; renderChrome keeps the label in
  * sync each poll, so a click never fights the status text. */
 document.getElementById("xport").onclick=()=>{ if(!M) return;
+  if(curView==="song"&&!M.play.on){ songPlay(); return; }   /* the song, not the clips */
   R.setParam(P+"transport", M.play.on ? "stop" : "play"); afterEdit(); pullSoon(); };
 /* ---------- keyboard shortcuts ---------- */
 function selectAllNotes(){ if(!M||isDrum()) return; setTool("select");
@@ -1779,7 +1759,7 @@ function nudgeSelection(key,big){
   if(isDrum()){ if(!selDrum) return; const arr=M.dnotes[selDrum.lane]||[], h=arr.find(z=>z.tick===selDrum.tick); if(!h) return;
     if(key==="ArrowLeft"||key==="ArrowRight"){ const d=(key==="ArrowRight"?1:-1)*(big?1:(snapTicks()||1));
       const o=h.tick, nt=Math.max(0,Math.min(maxEditTick()-1,h.tick+d)); if(nt===o||arr.some(z=>z!==h&&z.tick===nt)) return;
-      h.tick=nt; selDrum.tick=nt; R.setParam(P+`t${M.sel.t}_l${selDrum.lane}_note_move`,`${o} ${nt}`); afterEdit(); draw(); renderNoteEdit(); }
+      h.tick=nt; selDrum.tick=nt; R.setParam(P+`t${M.sel.t}_c${M.sel.c}_l${selDrum.lane}_note_move`,`${o} ${nt}`); afterEdit(); draw(); renderNoteEdit(); }
     return; }
   const ns=selectedNotes(); if(!ns.length) return; let dt=0,dp=0;
   if(key==="ArrowLeft") dt=-(big?1:(snapTicks()||1)); else if(key==="ArrowRight") dt=(big?1:(snapTicks()||1));
@@ -1794,6 +1774,8 @@ function nudgeSelection(key,big){
 document.addEventListener("keydown",e=>{ const ae=document.activeElement;
   if(ae && (ae.tagName==="INPUT"||ae.tagName==="SELECT"||ae.tagName==="TEXTAREA")) return;
   if(!M) return; const k=e.key;
+  /* Undo / Redo work in every view; the rest act on the roll, where it shows */
+  if(!songRollShown()&&!((e.metaKey||e.ctrlKey)&&/^[zy]$/i.test(k))) return;
   if(k==="b"||k==="1"){ setTool("draw"); return; }
   if(k==="v"||k==="2"){ setTool("select"); return; }
   if(k==="e"||k==="3"){ setTool("erase"); return; }

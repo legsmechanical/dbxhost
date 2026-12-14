@@ -119,6 +119,23 @@ function readRegions(h, get, force) {
     return true;
 }
 
+/* The song as the engine has it now, for an edit asked for from the browser
+ * (ui_song_remote): the song screen may be closed, and nothing else keeps the
+ * mirror then. null: not yet — an edit waits for its answer, a write's echo is
+ * on its way, or the song could not be read. Else who the engine's Undo step
+ * belongs to: { song: true } when it is the song's. */
+export function songFresh() {
+    if (songEditsOut() || nowMs() - S.songEditMs < SONG_ECHO_MS) return null;
+    const get = host_module_get_param;
+    const h = parseDigest(get('song_digest'));
+    if (!h) return null;
+    readPosition(get);
+    readJobs(h[6], h[7], h[8]);
+    readUndo(h[9], h[10]);
+    if (!readRegions(h, get, true)) return null;
+    return { song: h[10] === UD_OWNER_SONG };
+}
+
 /* The region clip editor's own edit (a side button: songClipEdAssign) waits
  * for its answer as the song screen's do. The regions are read there only
  * when the engine's revision of them moved: an edit the song screen gave up
@@ -166,12 +183,12 @@ function readUndo(seq, owner) {
     markJsUndo('song', songUndo, songRedo);
 }
 
-function songUndo() {
+export function songUndo() {
     songLeaveEditor();
     songEdit('CAN NOT UNDO', 'song_undo', '', (err) => songStepRefused(false, err));
 }
 
-function songRedo() {
+export function songRedo() {
     songLeaveEditor();
     songEdit('CAN NOT REDO', 'song_redo', '', (err) => songStepRefused(true, err));
 }

@@ -10,22 +10,22 @@
  *     Yes). Yes commits through the engine's transpose (t0_xpose_apply ... 1);
  *     No changes nothing. With no melodic content it commits at once, through
  *     the same transpose.
- *   - A Move instrument has one owner (moveInstrOwner): a second claimant is
- *     REFUSED ("MOVE n / Track m has it"), nothing is written, the owner keeps
- *     it.
- *   - A Conductor / Audio / Slicer track's destination is not a route write
- *     (the device converts the track); the browser refuses instead.
+ *   - A Move instrument has one owner (moveInstrOwner): the picker shows who
+ *     has it and does not offer it.
+ *   - What plays a track is never written from here: the picker asks the
+ *     device's UI (ui_ask), which converts the track, refuses or asks first.
  *
- * This runs the REAL renderGlobals / openTrackGear / requestKeyScale /
- * requestTrackRoute from web_ui_seq.js, with the REAL helpers from
+ * This runs the REAL renderGlobals / openTrackGear / requestKeyScale from
+ * web_ui_seq.js and the picker's rows from web_ui_pick.js, with the REAL helpers from
  * web_ui_core.js, against a minimal fake DOM, and performs the user's gesture:
- * a change on the Key / Scale / Instrument / Channel select. */
+ * a change on the Key / Scale select, a pick in the Instrument picker. */
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 
 const ROOT = path.resolve(process.cwd());   /* run.sh / run-one.sh cd to davebox/ */
 const seq = readFileSync(path.join(ROOT, 'web_ui_seq.js'), 'utf8');
 const core = readFileSync(path.join(ROOT, 'web_ui_core.js'), 'utf8');
+const pickJs = readFileSync(path.join(ROOT, 'web_ui_pick.js'), 'utf8');
 
 let ok = 0, bad = 0;
 const check = (cond, msg) => {
@@ -42,8 +42,9 @@ function fn(src, name) {
 }
 const need = [
     [core, 'escMix'], [core, 'moveBusForChannel'], [core, 'anyMelodicContent'], [core, 'moveOwner'],
-    [seq, 'trackInstName'], [seq, 'renderGlobals'], [seq, 'requestKeyScale'], [seq, 'requestTrackRoute'],
+    [seq, 'trackInstName'], [seq, 'renderGlobals'], [seq, 'requestKeyScale'],
     [seq, 'openTrackGear'], [seq, 'closeTrackGear'],
+    [pickJs, 'catalog'], [pickJs, 'catRows'], [pickJs, 'instrOf'], [pickJs, 'instrGroups'], [pickJs, 'setInstrument'],
 ];
 const parts = [];
 for (const [src, n] of need) {
@@ -60,6 +61,8 @@ for (const [src, n] of need) {
 }
 if (bad) { console.log('test_web_device_rules: the functions moved — update this test'); process.exit(1); }
 
+const instr = (pickJs.match(/^const INSTR = .*$/m) || [''])[0];
+
 /* ---- a minimal DOM: elements remember onchange/onclick/value by selector ---- */
 function makeEl() {
     const kids = {};
@@ -74,7 +77,10 @@ function makeEl() {
 const env = new Function('KEY_NAMES', 'SCALE_NAMES', `
   const P = "overtake_dsp:"; const PM_AUDIO = 3, PM_SLICER = 4; var MIX_MOVE_BUSES = 4;
   const mixKV = {}; let M = null; let trackGearEl = null;
-  const writes = [], confirms = [], notices = [];
+  const writes = [], confirms = [], notices = [], asks = [], pickers = [];
+  const DEV = { rui_cat: 'synth;dexed=Dexed;obxd=OB-Xd~fx;crest=Crest~midi;arp=Arp' };
+  ${instr}
+  const askDevice = (t) => asks.push(t), openInstrPicker = (t) => pickers.push(t), sndReload = () => {}, refresh = () => {};
   const R = { setParam: (k, v) => writes.push(k.replace(P, '') + '=' + v) };
   const afterEdit = () => {}, pullSoon = () => {}, layout = () => {}, draw = () => {}, renderSession = () => {};
   const sliderRow = () => '', bindSlider = () => {}, jumpTo = () => {};
@@ -91,8 +97,8 @@ const env = new Function('KEY_NAMES', 'SCALE_NAMES', `
   const setTimeout = () => 0;
   ${parts.join('\n')}
   return {
-    load(m) { M = m; writes.length = 0; confirms.length = 0; notices.length = 0; },
-    get M() { return M; }, writes, confirms, notices,
+    load(m) { M = m; writes.length = 0; confirms.length = 0; notices.length = 0; asks.length = 0; pickers.length = 0; },
+    get M() { return M; }, writes, confirms, notices, asks, pickers, groups: t => instrGroups(t),
     globals() { renderGlobals(); return document.getElementById('globalpanel'); },
     gear(t) { closeTrackGear(); openTrackGear(t, (${makeEl.toString()})()); return trackGearEl; },
   };`)(
@@ -150,63 +156,37 @@ const pick = (root, sel, value) => { const s = root.querySelector(sel); s.value 
     check(env.writes.length === 0 && env.confirms.length === 0, 'picking the current key does nothing');
 }
 
-/* ---- one owner per Move instrument ---- */
+/* ---- one owner per Move instrument: the picker's rows ---- */
 {
     env.load(model({ melodic: false }));
-    let g = env.gear(2);                                    /* T3, Schwung, channel 3 */
-    pick(g, '#tgChan', 2);                                  /* channel 2 while Schwung: fine */
-    check(env.writes.join(',') === 't2_channel=2', 'a channel change on a Schwung track is written: ' + env.writes.join(','));
-    env.writes.length = 0;
-    const sel = pick(g, '#tgRoute', 'move');                /* now Move on channel 2 = Move 2, T2's */
-    check(env.writes.length === 0, '⚠ a second track asking for a Move instrument writes nothing (' + env.writes.join(',') + ')');
-    check(env.notices.some(n => /Move 2: Track 2 has it/.test(n)), 'and is told who has it: ' + JSON.stringify(env.notices));
-    check(sel.value === 'schwung', 'the Instrument row snaps back');
-    check(env.M.tracks[1].route === 1 && env.M.tracks[1].chan === 2, 'the owner keeps it');
-    check(env.M.tracks[2].route === 0, 'the claimant keeps its own route');
-
-    env.load(env.M);
-    g = env.gear(1);                                        /* T2, the owner, moves to Move 3: free */
-    pick(g, '#tgChan', 3);
-    check(env.writes.join(',') === 't1_channel=3', 'the owner may move to a free Move instrument: ' + env.writes.join(','));
-
-    env.load(env.M);
-    g = env.gear(7);                                        /* T8 Schwung -> Move on ch 8 = Move 4 (clamped): free */
-    pick(g, '#tgRoute', 'move');
-    check(env.writes.join(',') === 't7_route=move', 'a free Move instrument is taken: ' + env.writes.join(','));
-
-    env.load(env.M);
-    g = env.gear(2);                                        /* T3 -> Move 3, which T2 now owns */
-    pick(g, '#tgChan', 3); env.writes.length = 0;           /* channel 3 while Schwung */
-    pick(g, '#tgRoute', 'move');
-    check(env.writes.length === 0 && env.notices.some(n => /Move 3: Track 2 has it/.test(n)),
-          'the rule follows the owner to its new instrument');
-
-    env.load(env.M);
-    g = env.gear(7);                                        /* T8, on Move 4, changes channel onto Move 3 */
-    const ch = pick(g, '#tgChan', 3);
-    check(env.writes.length === 0 && ch.value === '8', '⚠ a channel change onto a taken Move instrument is refused too');
-}
-/* ---- Conductor / Audio / Slicer: no route write from here ---- */
-for (const [t, kind] of [[4, 'Conductor'], [5, 'Audio'], [6, 'Slicer']]) {
-    env.load(model({ melodic: false }));
-    const g = env.gear(t);
-    pick(g, '#tgRoute', 'external');
-    pick(g, '#tgChan', 9);
-    check(env.writes.length === 0 && env.notices.some(n => n.includes(kind)),
-          (kind === 'Audio' ? 'an ' : 'a ') + kind + ' track\'s destination is not written from the browser: ' + env.writes.join(','));
+    const g = env.gear(2);                                  /* T3, Schwung */
+    check(/T3 synth|Synth/.test(g.innerHTML), 'the track menu names what plays the track');
+    g.querySelector('#tgInst').onclick({});
+    check(env.pickers.join() === '2', 'and its Instrument opens the picker for that track');
+    const rows = t => env.groups(t).flatMap(([, items]) => items), row = (t, l) => rows(t).find(x => x.label === l);
+    check(row(2, 'Move 2').off && /Track 2 has it/.test(row(2, 'Move 2').note), '\u26a0 a Move instrument another track has is shown with its owner, not offered');
+    check(!row(2, 'Move 3').off && !row(1, 'Move 2').off && row(1, 'Move 2').cur, 'a free one is offered, and the owner sees its own');
+    check(row(2, 'Conductor').off, 'nor is a second Conductor');
+    check(!rows(2).some(x => x.label === 'Track 3' || x.label === 'Track 4' || x.label === 'Track 5'),
+          'a track never plays itself, a MIDI track or the Conductor');
+    row(2, 'Move 3').go(); row(2, 'Dexed').go(); row(2, 'None').go(); row(2, 'MIDI Ch 9').go(); row(2, 'Audio').go(); row(2, 'Track 2').go();
+    check(env.asks.join(' | ') === 'inst 2 2 | inst 2 4 dexed | inst 2 40 - | inst 2 18 | inst 2 60 | inst 2 31',
+          'picking asks the device, in its own numbers: ' + env.asks.join(' | '));
+    check(env.writes.length === 0, 'and writes nothing itself');
 }
 
 /* ---- nothing else in the web UI writes key/scale or a route raw ---- */
 {
-    const files = ['web_ui_seq.js', 'web_ui_core.js', 'web_ui_mix.js', 'web_ui_sound.js', 'web_ui_params.js'];
+    const files = ['web_ui_seq.js', 'web_ui_core.js', 'web_ui_mix.js', 'web_ui_sound.js', 'web_ui_params.js',
+        'web_ui_ask.js', 'web_ui_pick.js', 'web_ui_song.js'];
     const raw = [];
     for (const f of files) {
         const s = readFileSync(path.join(ROOT, f), 'utf8');
         if (/P\+"(key|scale)"/.test(s) || /setG\("(key|scale)"/.test(s)) raw.push(f + ': key/scale');
-        const routes = s.match(/_route`/g) || [];
-        if (f === 'web_ui_seq.js' ? routes.length !== 1 : routes.length) raw.push(f + ': ' + routes.length + ' route writes');
+        const routes = s.match(/_(route|channel|midi_to|pad_mode)`/g) || [];
+        if (routes.length) raw.push(f + ': ' + routes.length + ' route writes');
     }
-    check(raw.length === 0, 'no raw key/scale or route write outside the guarded paths ' + JSON.stringify(raw));
+    check(raw.length === 0, 'no raw key/scale write outside the transpose, no raw route write at all ' + JSON.stringify(raw));
 }
 
 console.log(bad ? 'test_web_device_rules: ' + bad + ' FAILED' : 'test_web_device_rules: all ' + ok + ' ok');

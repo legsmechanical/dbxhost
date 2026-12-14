@@ -82,6 +82,8 @@ export { songStepColor, songLoopButtonColor, songStepsOwned, paintSongSteps, son
          songSideColor, paintSongPads } from './ui_song_leds.mjs';
 export { songModalUp, songOwnsClick, drawSongModal, songDlgShown, songAnyViewInput } from './ui_song_dialog.mjs';
 export { SONG_STRIP_Y, SONG_LANE_Y, SONG_LANE_H, drawSongScreen, songScreenOver } from './ui_song_draw.mjs';
+export { songLockLines } from './ui_song_queue.mjs';
+export { remoteSong } from './ui_song_remote.mjs';
 export { songRegionMenuRows } from './ui_song_edit.mjs';
 export { songClipEdUp, songClipEdLabel, songClipEdRegionId, songClipEdTrackMark, songClipEdSidesOff,
          songClipEdExit, songClipEdPlay, songClipEdAssign, songAssignRow } from './ui_song_clipedit.mjs';

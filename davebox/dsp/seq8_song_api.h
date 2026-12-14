@@ -133,4 +133,8 @@ static void song_pa_parse(seq8_instance_t *inst, const char *buf);
 static int  song_set_param(seq8_instance_t *inst, const char *key, const char *val);
 static int  song_get_param(const seq8_instance_t *inst, const char *key, char *out, int out_len);
 
+/* ---- the browser editor: what it is shown of the song ---- */
+static uint32_t song_remote_sig(const seq8_instance_t *inst, uint32_t h);   /* what changes without an edit, hashed on */
+static int  song_remote_snapshot(seq8_instance_t *inst, char *out, int n, int out_len);   /* its rui_song* fields appended at n */
+
 #endif

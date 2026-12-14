@@ -78,6 +78,7 @@ import { pollDSP,
 import { disarmRecord, _recordingNoteTrack, flushHeldMoveExtNotes, stepRecExit } from './ui_record.mjs';
 import { xposeCancelPreview } from './ui_xpose.mjs';
 import { songLoopButtonColor, songRecording, songSqRecLed } from './ui_song.mjs';   /* (cycled: used inside a function body only) */
+import { remoteAskTick } from './ui_remote_ask.mjs';   /* (cycled, as above) */
 import { checkBackHold, backTapWouldAct, applyShiftEdge, raiseExitConfirm, syncCoRunShift, goToSessionOverview,
     bankMapEnd, checkShiftStep11Hold, checkJogHold, refuseNotesPastEnd } from './ui_input_cc.mjs';
 import { engineGetSlotParam, engineSetSlotParam, engineSaveState,
@@ -1615,6 +1616,7 @@ export function _tickImpl() {
          * STEP_SAVE_HOLD_MS went with it — it had no other reader. */
 
         if ((S.tickCount % POLL_INTERVAL) === 0) { pollDSP(); bannerDaveSync(); S.screenDirty = true; }
+        remoteAskTick();                     /* what the browser editor asked for */
         /* MIDI clock to the LED controller, from the position just polled, so
          * the hardware's fades / pulses / blinks run at dAVEBOx's tempo. */
         ledClockSend(ledClockStep(_ledClock, S.playing, S.clockFollowOn, S.masterPos));

@@ -3456,6 +3456,114 @@ export function powerOffNow() {
     exitSessionNow();
 }
 
+/* The Undo button; redo: with Shift. The browser's Undo and Redo come here too
+ * when the step is the song's (ui_song_remote). */
+export function undoPress(redo) {
+    /* A snapshot recall is an undo unit (Josh, 2026-09-05): Undo returns to
+     * the hidden before-take, Redo re-applies the slot. The DSP's own
+     * undo is not sent — the recall never touched a clip. */
+    if (redo && S.redoSnapshot) {
+        if (devSnapRedo()) showActionPopup('REDO', 'SNAPSHOT ' + (S.undoSnapshot.n + 1));
+        S.screenDirty = true; return;
+    }
+    if (!redo && S.undoSnapshot) {
+        const _n = S.undoSnapshot.n;
+        if (devSnapUndo()) showActionPopup('UNDO', 'SNAPSHOT ' + (_n + 1));
+        S.screenDirty = true; return;
+    }
+    /* ⭐⭐ A JS-ONLY UNIT IS HANDLED HERE AND THE DSP IS NOT TOLD — the same
+     * short-circuit the snapshot recall above uses, and for the same reason: the
+     * gesture never touched a clip, so sending `undo_restore` would revert an
+     * unrelated older edit out of the DSP's one-deep slot. Kinds that need this:
+     * MACROS, ARP IN, the SOUND + CONFIG level VALUES — none of them
+     * lives anywhere a clip snapshot can reach. See markJsUndo. */
+    /* a song step made by Merge / Make unique / Flatten waits for the
+     * transport (ui_song songUndoRefused): refused before the button
+     * turns, so it still holds the step */
+    if (redo && S.redoJs && S.redoJs.kind === 'song' && songUndoRefused(true)) { forceRedraw(); return; }
+    if (!redo && S.undoJs && S.undoJs.kind === 'song' && songUndoRefused(false)) { forceRedraw(); return; }
+    if (redo && S.redoJs) {
+        const u = S.redoJs;
+        S.redoJs = null;
+        if (u.redo) u.redo();
+        S.undoJs = u;
+        S.undoAvailable = true; S.redoAvailable = false;
+        showActionPopup('REDO', u.kind.toUpperCase());
+        S.screenDirty = true; forceRedraw(); return;
+    }
+    if (!redo && S.undoJs) {
+        const u = S.undoJs;
+        S.undoJs = null;
+        if (u.undo) u.undo();
+        S.redoJs = u;
+        S.redoAvailable = true; S.undoAvailable = false;
+        showActionPopup('UNDO', u.kind.toUpperCase());
+        S.screenDirty = true; forceRedraw(); return;
+    }
+    if (redo) {
+        if (S.redoAvailable) {
+            if (S.redoSeqArpSnapshot) {
+                const _t = S.redoSeqArpSnapshot.track;
+                S.undoSeqArpSnapshot = { track: _t, params: S.bankParams[_t][4].slice() };
+            } else {
+                S.undoSeqArpSnapshot = null;
+            }
+            host_module_set_param('redo_restore', '1');
+            if (S.redoJsPatch) {
+                const _p = S.redoJsPatch;
+                S.redoJsPatch = null;
+                if (_p.redo) _p.redo();
+                S.undoJsPatch = { kind: _p.kind, undo: _p.undo, redo: _p.redo };
+            }
+            if (S.redoSeqArpSnapshot) {
+                const { track, params } = S.redoSeqArpSnapshot;
+                for (let k = 0; k < 8; k++) {
+                    const pm = BANKS[4].knobs[k];
+                    if (pm) S.bankParams[track][4][k] = params[k];
+                }
+            }
+            S.undoAvailable = true;
+            S.redoAvailable = false;
+            S.pendingUndoSync = 5;
+            showActionPopup('REDO');
+        } else {
+            showActionPopup('NOTHING TO', 'REDO');
+        }
+    } else {
+        if (S.undoAvailable) {
+            if (S.undoSeqArpSnapshot) {
+                const _t = S.undoSeqArpSnapshot.track;
+                S.redoSeqArpSnapshot = { track: _t, params: S.bankParams[_t][4].slice() };
+            } else {
+                S.redoSeqArpSnapshot = null;
+            }
+            host_module_set_param('undo_restore', '1');
+            /* A JS patch riding this DSP unit: the half of the gesture that no
+             * clip snapshot can reach (per-track params, JS-only state). */
+            if (S.undoJsPatch) {
+                const _p = S.undoJsPatch;
+                S.undoJsPatch = null;
+                if (_p.undo) _p.undo();
+                S.redoJsPatch = { kind: _p.kind, undo: _p.undo, redo: _p.redo };
+            }
+            if (S.undoSeqArpSnapshot) {
+                const { track, params } = S.undoSeqArpSnapshot;
+                for (let k = 0; k < 8; k++) {
+                    const pm = BANKS[4].knobs[k];
+                    if (pm) S.bankParams[track][4][k] = params[k];
+                }
+            }
+            S.redoAvailable = true;
+            S.undoAvailable = false;
+            S.pendingUndoSync = 5;
+            showActionPopup('UNDO');
+        } else {
+            showActionPopup('NOTHING TO', 'UNDO');
+        }
+    }
+    S.screenDirty = true;
+}
+
 function _onCC_transport(d1, d2) {
     /* SELECT-BEFORE-LOAD: transport is locked until a project is chosen. The
      * instance holds defaults, so Play would start an empty sequencer under the
@@ -3464,111 +3572,7 @@ function _onCC_transport(d1, d2) {
      * sites, so a transport verb added later is locked by default. */
     if (S.awaitingProjectSelect) return;
     /* Undo button: press = undo; Shift+Undo = redo */
-    if (d1 === MoveUndo && d2 === 127) {
-        /* A snapshot recall is an undo unit (Josh, 2026-09-05): Undo returns to
-         * the hidden before-take, Redo re-applies the slot. The DSP's own
-         * undo is not sent — the recall never touched a clip. */
-        if (S.shiftHeld && S.redoSnapshot) {
-            if (devSnapRedo()) showActionPopup('REDO', 'SNAPSHOT ' + (S.undoSnapshot.n + 1));
-            S.screenDirty = true; return;
-        }
-        if (!S.shiftHeld && S.undoSnapshot) {
-            const _n = S.undoSnapshot.n;
-            if (devSnapUndo()) showActionPopup('UNDO', 'SNAPSHOT ' + (_n + 1));
-            S.screenDirty = true; return;
-        }
-        /* ⭐⭐ A JS-ONLY UNIT IS HANDLED HERE AND THE DSP IS NOT TOLD — the same
-         * short-circuit the snapshot recall above uses, and for the same reason: the
-         * gesture never touched a clip, so sending `undo_restore` would revert an
-         * unrelated older edit out of the DSP's one-deep slot. Kinds that need this:
-         * MACROS, ARP IN, the SOUND + CONFIG level VALUES — none of them
-         * lives anywhere a clip snapshot can reach. See markJsUndo. */
-        /* a song step made by Merge / Make unique / Flatten waits for the
-         * transport (ui_song songUndoRefused): refused before the button
-         * turns, so it still holds the step */
-        if (S.shiftHeld && S.redoJs && S.redoJs.kind === 'song' && songUndoRefused(true)) { forceRedraw(); return; }
-        if (!S.shiftHeld && S.undoJs && S.undoJs.kind === 'song' && songUndoRefused(false)) { forceRedraw(); return; }
-        if (S.shiftHeld && S.redoJs) {
-            const u = S.redoJs;
-            S.redoJs = null;
-            if (u.redo) u.redo();
-            S.undoJs = u;
-            S.undoAvailable = true; S.redoAvailable = false;
-            showActionPopup('REDO', u.kind.toUpperCase());
-            S.screenDirty = true; forceRedraw(); return;
-        }
-        if (!S.shiftHeld && S.undoJs) {
-            const u = S.undoJs;
-            S.undoJs = null;
-            if (u.undo) u.undo();
-            S.redoJs = u;
-            S.redoAvailable = true; S.undoAvailable = false;
-            showActionPopup('UNDO', u.kind.toUpperCase());
-            S.screenDirty = true; forceRedraw(); return;
-        }
-        if (S.shiftHeld) {
-            if (S.redoAvailable) {
-                if (S.redoSeqArpSnapshot) {
-                    const _t = S.redoSeqArpSnapshot.track;
-                    S.undoSeqArpSnapshot = { track: _t, params: S.bankParams[_t][4].slice() };
-                } else {
-                    S.undoSeqArpSnapshot = null;
-                }
-                host_module_set_param('redo_restore', '1');
-                if (S.redoJsPatch) {
-                    const _p = S.redoJsPatch;
-                    S.redoJsPatch = null;
-                    if (_p.redo) _p.redo();
-                    S.undoJsPatch = { kind: _p.kind, undo: _p.undo, redo: _p.redo };
-                }
-                if (S.redoSeqArpSnapshot) {
-                    const { track, params } = S.redoSeqArpSnapshot;
-                    for (let k = 0; k < 8; k++) {
-                        const pm = BANKS[4].knobs[k];
-                        if (pm) S.bankParams[track][4][k] = params[k];
-                    }
-                }
-                S.undoAvailable = true;
-                S.redoAvailable = false;
-                S.pendingUndoSync = 5;
-                showActionPopup('REDO');
-            } else {
-                showActionPopup('NOTHING TO', 'REDO');
-            }
-        } else {
-            if (S.undoAvailable) {
-                if (S.undoSeqArpSnapshot) {
-                    const _t = S.undoSeqArpSnapshot.track;
-                    S.redoSeqArpSnapshot = { track: _t, params: S.bankParams[_t][4].slice() };
-                } else {
-                    S.redoSeqArpSnapshot = null;
-                }
-                host_module_set_param('undo_restore', '1');
-                /* A JS patch riding this DSP unit: the half of the gesture that no
-                 * clip snapshot can reach (per-track params, JS-only state). */
-                if (S.undoJsPatch) {
-                    const _p = S.undoJsPatch;
-                    S.undoJsPatch = null;
-                    if (_p.undo) _p.undo();
-                    S.redoJsPatch = { kind: _p.kind, undo: _p.undo, redo: _p.redo };
-                }
-                if (S.undoSeqArpSnapshot) {
-                    const { track, params } = S.undoSeqArpSnapshot;
-                    for (let k = 0; k < 8; k++) {
-                        const pm = BANKS[4].knobs[k];
-                        if (pm) S.bankParams[track][4][k] = params[k];
-                    }
-                }
-                S.redoAvailable = true;
-                S.undoAvailable = false;
-                S.pendingUndoSync = 5;
-                showActionPopup('UNDO');
-            } else {
-                showActionPopup('NOTHING TO', 'UNDO');
-            }
-        }
-        S.screenDirty = true;
-    }
+    if (d1 === MoveUndo && d2 === 127) undoPress(!!S.shiftHeld);
 
     /* Play: toggle transport; Shift+Play = restart transport; Delete+Play = deactivate_all; Mute+Play = toggle metro */
     if (d1 === MovePlay && d2 === 127) {

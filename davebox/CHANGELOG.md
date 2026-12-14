@@ -86,6 +86,13 @@ the section into a versioned heading at release time.
   takes back the last song edit, a deleted unique region with its notes, and [Shift] + [Undo]
   redoes it. A visit to a Slicer's slice editor stays one [Undo] when the song has unique
   regions: their copies' steps come back with it. The song saves with the project.
+- **The song in the browser editor**: a Song view shows the song as a timeline. Drag clips and
+  scenes from the session grid into it, drag regions to move, copy or resize them, set the song
+  loop, and split, merge, color or delete a region from the panel beside it. Double-click a clip to
+  edit its notes under the timeline while the region loops.
+- **Change instruments and effects from the browser editor**: the Sound view picks a track's
+  instrument or type (Move, Schwung, MIDI, Conductor, Audio, Slicer), switches Keys and Drums, and
+  adds, changes, moves and removes effects. It asks first wherever the Move does.
 - **Bigger projects**: a project can now be about 4 MB (was 1 MB) and hold 640 automation lanes
   (was 160), making room for long songs.
 
@@ -119,9 +126,11 @@ the section into a versioned heading at release time.
 - **Random steps play a different pattern each time you open dAVEBOx**, instead of the same
   "random" first pass every launch.
 - **The browser editor follows the Move's rules**: changing Key/Scale asks "Transpose
-  clips?" as the Move does, and a Move instrument another track already plays is refused.
+  clips?" as the Move does, and a Move instrument another track already plays is not offered.
 
 ### Fixed
+- **Editing a drum lane in the browser while another clip plays changes the clip you see**, not the
+  one playing.
 - **Bake includes the automation of a clip's sequencer effects**: a clip with DELAY, NOTE FX, HARMONY,
   SEQ ARP or Dir automation was baked as if its knobs stood still, and the lanes then worked on the
   baked notes a second time. The automation is now in the notes and those lanes are removed; [Undo]

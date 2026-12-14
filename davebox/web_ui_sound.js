@@ -243,6 +243,7 @@ function renderSound() {
 
   /* two panes: the signal path as a VERTICAL stack (top → bottom = signal
    * order), the track's audio strip as a sticky sidebar on the right */
+  const instr = () => [sndButton("Change", "Choose what this track plays", e => openInstrPicker(t, e.currentTarget.getBoundingClientRect()))];
   const row = document.createElement("div");
   row.className = "sndcards";
   wrap.appendChild(row);
@@ -255,14 +256,23 @@ function renderSound() {
   row.appendChild(chain);
 
   const route = sndRoute(t);
-  if (route === 2) {
-    chain.appendChild(sndStaticCard("MIDI", "sends MIDI out — nothing to edit here"));
+  if (trk.pm === 2) {
+    chain.appendChild(sndStaticCard("CONDUCTOR", "steers the other tracks — it plays nothing itself", instr()));
     notePage();
+    return;
+  }
+  const midiCard = () => chain.appendChild(sndCard(t, "midi_fx1", "MIDI FX"));   /* any route: its notes pass through it */
+  if (route === 2) {
+    midiCard();
+    chain.appendChild(sndStaticCard("INSTRUMENT", trackInstName(trk, t) + " — sends its notes there", [sndModeSwitch(t), ...instr()]));
+    notePage();
+    sndAskAll();
     return;
   }
   if (route === 1) {
     const bus = moveBusForChannel(trk.chan);
-    chain.appendChild(sndStaticCard("INSTRUMENT", "Move " + bus + " — edit on device"));
+    midiCard();
+    chain.appendChild(sndStaticCard("INSTRUMENT", "Move " + bus + " — edit its sound on the Move", [sndModeSwitch(t), ...instr()]));
     for (let i = 0; i < SND_MOVE_FX.length; i++) {
       /* a Move instrument's insert blocks are self-addressing components on
        * position 0 — the same keys the on-device editor builds */
@@ -273,7 +283,7 @@ function renderSound() {
      * MIDI FX or an instrument there */
     chain.appendChild(sndStaticCard("SAMPLE", trk.pm === PM_SLICER
       ? "plays its sample's chops — edit the sample and chops on the device"
-      : "plays each clip's own sample — edit the samples on the device"));
+      : "plays each clip's own sample — edit the samples on the device", instr()));
     for (const spec of SND_CHAIN_COMPONENTS)
       if (spec.comp !== "synth" && spec.comp !== "midi_fx1") chain.appendChild(sndCard(t, spec.comp, spec.role));
   } else {
@@ -299,24 +309,96 @@ function sndAskAll() {
   }
 }
 
-/** A card with no controls — a role heading and a line of prose. */
-function sndStaticCard(role, line) {
+/* ---- what is loaded: a card's own buttons (web_ui_pick.js asks the Move) -- */
+function sndButton(text, title, go) {
+  const b = document.createElement("button");
+  b.type = "button";
+  b.className = "sndbtn";
+  b.textContent = text;
+  b.title = title;
+  b.onclick = go;
+  return b;
+}
+/** Keys / Drums, for a track that plays an instrument. */
+function sndModeSwitch(t) {
+  const g = document.createElement("span");
+  g.className = "snduigroup";
+  const drum = isDrumTrack(t);
+  [["Keys", false], ["Drums", true]].forEach(([label, d]) => {
+    const b = document.createElement("button");
+    b.type = "button";
+    b.className = "snduibtn" + (d === drum ? " active" : "");
+    b.textContent = label;
+    b.setAttribute("aria-pressed", d === drum ? "true" : "false");
+    b.onclick = () => { if (d !== drum) setTrackMode(t, d); };
+    g.appendChild(b);
+  });
+  return g;
+}
+function isDrumTrack(t) { const x = M && M.tracks && M.tracks[t]; return !!(x && x.pm === 1); }
+/** Which track a card belongs to (a Move instrument's effects sit on position 0). */
+function sndTrackOf(c) {
+  const m = /^move_fx:(\d+):/.exec(c.comp);
+  return m ? moveOwner(M.tracks, -1, +m[1]) : c.slot;
+}
+/** One place up or down the effects: it and its neighbor change places. */
+function sndMoveFx(c, by) {
+  const t = sndTrackOf(c), at = +c.comp.slice(-1);
+  askDevice("fxmove " + t + " " + c.comp + " " + (at + by), { done: ok => { if (ok) sndReload(t, "fx"); } });
+}
+/** What is loaded changed there. comp: the component's address ("fx": every
+ * effect; the instrument, or none: the whole page); id: the new module. */
+function sndReload(t, comp) {
+  if (comp && comp !== "synth") {
+    for (const k in sndComps) {
+      const c = sndComps[k];
+      if (sndTrackOf(c) !== t || (comp === "fx" ? !/fx\d$/.test(c.comp) || c.comp === "midi_fx1" : c.comp !== comp)) continue;
+      if (c.timer) clearTimeout(c.timer);
+      if (c.retryTimer) clearTimeout(c.retryTimer);
+      if (c.editor) c.editor.destroy();
+      sndCompReset(c);
+      c.body.innerHTML = '<div class="sndnote dim">loading…</div>';
+      const ui = c.el.querySelector(".sndui");
+      if (ui) ui.remove();
+      sndCardBody(c);
+    }
+    sndAskAll();
+    return;
+  }
+  for (const [sig, pg] of [...sndPages]) if (pg.t === t) sndDropPage(sig);
+  soundSig = "";
+  if (soundVisible) renderSound();
+}
+
+/** A card with no controls — a role heading, a line of prose, its buttons. */
+function sndStaticCard(role, line, btns) {
   const el = document.createElement("div");
   el.className = "sndcard sndcard-static";
   el.innerHTML = '<div class="sndcard-h"><span class="sndrole">' + escMix(role) + "</span></div>" +
     '<div class="sndcard-b"><div class="sndnote">' + escMix(line) + "</div></div>";
+  if (btns) {
+    const h = el.querySelector(".sndcard-h");
+    h.insertAdjacentHTML("beforeend", '<span class="sndmod"></span>');
+    btns.forEach(b => h.appendChild(b));
+  }
   return el;
+}
+
+/** A card that knows nothing yet about what is loaded there. */
+function sndCompReset(c) {
+  Object.assign(c, {
+    hierarchy: null, chainParams: null, values: {}, gotHierarchy: false, gotParams: false, gotValues: false,
+    editor: null, timer: 0, retryTimer: 0, retries: 0, asked: false, rendered: undefined,
+    knownEmpty: false, moduleId: "", moduleName: "", panelUrl: null, panelTries: 0
+  });
 }
 
 /** A component card: header (role + what's loaded there + bypass) and a body
  * that becomes the module's own panel, the generated editor, or "empty". */
 function sndCard(slot, comp, role) {
   const key = slot + "|" + comp;
-  const c = sndComps[key] = {
-    slot, comp, role, hierarchy: null, chainParams: null, values: {},
-    gotHierarchy: false, gotParams: false, gotValues: false, editor: null,
-    el: null, body: null, timer: 0
-  };
+  const c = sndComps[key] = { slot, comp, role, el: null, body: null };
+  sndCompReset(c);
   const el = document.createElement("div");
   el.className = "sndcard";
   el.dataset.comp = comp;
@@ -338,6 +420,21 @@ function sndCard(slot, comp, role) {
     };
     h.appendChild(bp);
   }
+  const eff = /(?:^|:)fx([1-4])$/.exec(comp);
+  if (eff) for (const [by, sign, word] of [[-1, "↑", "earlier"], [1, "↓", "later"]]) {
+    if (+eff[1] + by < 1 || +eff[1] + by > 4) continue;
+    const b = sndButton(sign, "Move this effect one place " + word, () => sndMoveFx(c, by));
+    b.classList.add("sndmv");
+    h.appendChild(b);
+  }
+  if (comp === "synth") h.appendChild(sndModeSwitch(slot));
+  const pick = sndButton("Change", "Choose what is loaded here", e => {
+    const at = e.currentTarget.getBoundingClientRect();
+    if (comp === "synth") openInstrPicker(slot, at);
+    else openFxPicker(sndTrackOf(c), comp, at, sndIsEmpty(c) ? "" : c.moduleId);
+  });
+  pick.classList.add("sndpick");
+  h.appendChild(pick);
   el.appendChild(h);
   const body = document.createElement("div");
   body.className = "sndcard-b";
@@ -372,6 +469,9 @@ function sndCardBody(c) {
   const empty = sndIsEmpty(c);
   const bp = c.el.querySelector(".sndbypass");
   if (bp) bp.style.display = empty ? "none" : "";   /* nothing here to take out */
+  c.el.querySelectorAll(".sndmv").forEach(b => { b.style.display = empty ? "none" : ""; });
+  const pick = c.el.querySelector(".sndpick");
+  if (pick) pick.textContent = empty ? "Add" : "Change";
   if (empty) {
     if (c.editor) { c.editor.destroy(); c.editor = null; }
     if (c.rendered !== "empty") {
@@ -693,7 +793,7 @@ document.getElementById("viewSound").onclick = () => setView("sound");
  * by the time setView runs. */
 try {
   const h = (location.hash || "").slice(1);
-  const v = (h === "seq" || h === "mix" || h === "sound" || h === "screen") ? h : localStorage.getItem("dbx_view");
+  const v = VIEWS.indexOf(h) >= 0 ? h : localStorage.getItem("dbx_view");
   if (new URLSearchParams(location.search).has("screen")) setView("screen");   /* standalone */
-  else if (v === "mix" || v === "sound" || v === "screen") setView(v);
+  else if (VIEWS.indexOf(v) > 0) setView(v);
 } catch (e) { /* ignore */ }

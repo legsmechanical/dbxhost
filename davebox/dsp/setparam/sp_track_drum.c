@@ -49,18 +49,29 @@ static int sp_track_drum(sp_ctx_t *cx) {
             song_track_converting(inst, tidx);   /* a unique copy being built for it ends */
             tr->pad_mode = PAD_MODE_DRUM;
         }
-        drum_clip_t *_dlc_guard = tr->drum_clips[tr->active_clip];
-        if (!_dlc_guard) { (void)drum_clips_take(inst, tr); _dlc_guard = tr->drum_clips[tr->active_clip]; }
+        /* The clip it edits: the active one, or the one the key names
+         * (tN_cC_lL_*, the browser editing a song region's clip or a Session
+         * clip that is not playing). Only the active clip is what the track's
+         * playheads, effects and sounding notes belong to: for any other, the
+         * playhead writes land in a scratch and nothing sounding is touched. */
+        const int dcl  = sp_clip(cx);
+        const int live = dcl == (int)tr->active_clip;
+        uint16_t scratch_step = 0;
+        uint32_t scratch_tick = 0;
+        uint16_t *const lane_step = live ? &tr->drum_current_step[lane_idx] : &scratch_step;
+        uint32_t *const lane_tick = live ? &tr->drum_tick_in_step[lane_idx] : &scratch_tick;
+        drum_clip_t *_dlc_guard = tr->drum_clips[dcl];
+        if (!_dlc_guard) { (void)drum_clips_take(inst, tr); _dlc_guard = tr->drum_clips[dcl]; }
         if (!_dlc_guard) return 1;
         /* Lazy lanes: a key that only READS the lane (or, for _copy_to, reads
          * it as the source) leaves it on the shared defaults; every other
          * lane key writes it, so the lane is materialised here (dl_w). */
         /* The lane's note is the TRACK's: one per lane, every clip of the
          * track plays it (Session clips, song rows, copies). Set here from
-         * whichever clip is active; no lane is written. */
+         * whichever clip is addressed; no lane is written. */
         if (!strcmp(p2, "_lane_note")) {
             tr->drum_lane_note[lane_idx] = (uint8_t)clamp_i(my_atoi(val), 0, 127);
-            rui_mark(inst, tidx, (int)tr->active_clip);
+            rui_mark(inst, tidx, dcl);
             inst->state_dirty = 1;
             return 1;
         }
@@ -90,32 +101,32 @@ static int sp_track_drum(sp_ctx_t *cx) {
             int len = clamp_i(my_atoi(s), 1, SEQ_STEPS);
             const char *ops = strchr(s, '|');
             ops = ops ? ops + 1 : "";
-            undo_begin_drum_clip(inst, tidx, (int)tr->active_clip);
+            undo_begin_drum_clip(inst, tidx, dcl);
             /* Only this lane's sounding hit ends; the rest of the kit plays on. */
-            drum_pfx_note_off_imm(inst, tr, &tr->drum_lane_pfx[lane_idx], lane_note);
+            if (live) drum_pfx_note_off_imm(inst, tr, &tr->drum_lane_pfx[lane_idx], lane_note);
             if (flags & 1) clip_wipe_notes(dlc);
             clip_import_frame(dlc, TPS_VALUES[ridx], (uint16_t)len);
             /* Loaded while playing: land in phase with the master clock, as a
              * mid-play clip switch does, so the lane stays locked to the kit. */
-            if (inst->playing) drum_lane_anchor_playhead(inst, tr, lane_idx, dlc);
-            else { tr->drum_current_step[lane_idx] = 0; tr->drum_tick_in_step[lane_idx] = 0; }
+            if (inst->playing && live) drum_lane_anchor_playhead(inst, tr, lane_idx, dlc);
+            else { *lane_step = 0; *lane_tick = 0; }
             while (*ops) {
                 while (*ops == ' ' || *ops == ';') ops++;
                 if (*ops != 'a') { while (*ops && *ops != ';') ops++; continue; }
                 lane_note_apply_op(dlc, lane_note, 'a', ops + 1);
                 while (*ops && *ops != ';') ops++;
             }
-            clip_note_finalize(inst, dlc, tidx, (int)tr->active_clip);
+            clip_note_finalize(inst, dlc, tidx, dcl);
             return 1;
         }
 
         /* Remote-UI drum-grid edits (monophonic lane; pitch = lane note). */
-        if (!strcmp(p2, "_note_toggle")) { if (lane_note_apply_op(dlc, lane_note, 't', val)) clip_note_finalize(inst, dlc, tidx, (int)tr->active_clip); return 1; }
-        if (!strcmp(p2, "_note_add"))    { if (lane_note_apply_op(dlc, lane_note, 'a', val)) clip_note_finalize(inst, dlc, tidx, (int)tr->active_clip); return 1; }
-        if (!strcmp(p2, "_note_del"))    { if (lane_note_apply_op(dlc, lane_note, 'd', val)) clip_note_finalize(inst, dlc, tidx, (int)tr->active_clip); return 1; }
-        if (!strcmp(p2, "_note_vel"))    { if (lane_note_apply_op(dlc, lane_note, 'v', val)) clip_note_finalize(inst, dlc, tidx, (int)tr->active_clip); return 1; }
-        if (!strcmp(p2, "_note_resize")) { if (lane_note_apply_op(dlc, lane_note, 'r', val)) clip_note_finalize(inst, dlc, tidx, (int)tr->active_clip); return 1; }
-        if (!strcmp(p2, "_note_move"))   { if (lane_note_apply_op(dlc, lane_note, 'm', val)) clip_note_finalize(inst, dlc, tidx, (int)tr->active_clip); return 1; }
+        if (!strcmp(p2, "_note_toggle")) { if (lane_note_apply_op(dlc, lane_note, 't', val)) clip_note_finalize(inst, dlc, tidx, dcl); return 1; }
+        if (!strcmp(p2, "_note_add"))    { if (lane_note_apply_op(dlc, lane_note, 'a', val)) clip_note_finalize(inst, dlc, tidx, dcl); return 1; }
+        if (!strcmp(p2, "_note_del"))    { if (lane_note_apply_op(dlc, lane_note, 'd', val)) clip_note_finalize(inst, dlc, tidx, dcl); return 1; }
+        if (!strcmp(p2, "_note_vel"))    { if (lane_note_apply_op(dlc, lane_note, 'v', val)) clip_note_finalize(inst, dlc, tidx, dcl); return 1; }
+        if (!strcmp(p2, "_note_resize")) { if (lane_note_apply_op(dlc, lane_note, 'r', val)) clip_note_finalize(inst, dlc, tidx, dcl); return 1; }
+        if (!strcmp(p2, "_note_move"))   { if (lane_note_apply_op(dlc, lane_note, 'm', val)) clip_note_finalize(inst, dlc, tidx, dcl); return 1; }
         if (!strcmp(p2, "_mute")) {
             uint32_t bit = 1u << (uint32_t)lane_idx;
             if (my_atoi(val)) {
@@ -128,7 +139,7 @@ static int sp_track_drum(sp_ctx_t *cx) {
             } else {
                 tr->drum_lane_mute &= ~bit;
             }
-            rui_mark(inst, tidx, (int)tr->active_clip);
+            rui_mark(inst, tidx, dcl);
             inst->state_dirty = 1;
             return 1;
         }
@@ -146,7 +157,7 @@ static int sp_track_drum(sp_ctx_t *cx) {
             } else {
                 tr->drum_lane_solo &= ~bit;
             }
-            rui_mark(inst, tidx, (int)tr->active_clip);
+            rui_mark(inst, tidx, dcl);
             inst->state_dirty = 1;
             return 1;
         }
@@ -157,17 +168,17 @@ static int sp_track_drum(sp_ctx_t *cx) {
             dlc->length = (uint16_t)newlen;
             {
                 uint16_t le = (uint16_t)(dlc->loop_start + dlc->length);
-                if (tr->drum_current_step[lane_idx] < dlc->loop_start
-                        || tr->drum_current_step[lane_idx] >= le)
-                    tr->drum_current_step[lane_idx] = dlc->loop_start;
+                if (*lane_step < dlc->loop_start
+                        || *lane_step >= le)
+                    *lane_step = dlc->loop_start;
             }
             /* Re-anchor lane playhead to global tick so cross-lane phase
              * stays consistent when length changes mid-playback. Stopped
              * transport: anchor pins to loop_start (same as the clamp). */
-            if (inst->playing)
+            if (inst->playing && live)
                 drum_lane_anchor_playhead(inst, tr, lane_idx, dlc);
             clip_migrate_to_notes(dlc);
-            rui_mark(inst, tidx, (int)tr->active_clip);
+            rui_mark(inst, tidx, dcl);
             inst->state_dirty = 1;
             return 1;
         }
@@ -176,8 +187,8 @@ static int sp_track_drum(sp_ctx_t *cx) {
         if (!strcmp(p2, "_playback_dir")) {
             dlc->playback_dir = (uint8_t)clamp_i(my_atoi(val), 0, 3);
             dlc->pp_dir_state = initial_pp_dir(dlc->playback_dir);
-            silence_track_from_set_param(inst, tr);
-            rui_mark(inst, tidx, (int)tr->active_clip);
+            if (live) silence_track_from_set_param(inst, tr);
+            rui_mark(inst, tidx, dcl);
             inst->state_dirty = 1;
             return 1;
         }
@@ -203,14 +214,14 @@ static int sp_track_drum(sp_ctx_t *cx) {
             dlc->length     = (uint16_t)len;
             {
                 uint16_t le = (uint16_t)(dlc->loop_start + dlc->length);
-                if (tr->drum_current_step[lane_idx] < dlc->loop_start
-                        || tr->drum_current_step[lane_idx] >= le)
-                    tr->drum_current_step[lane_idx] = dlc->loop_start;
+                if (*lane_step < dlc->loop_start
+                        || *lane_step >= le)
+                    *lane_step = dlc->loop_start;
             }
-            if (inst->playing)
+            if (inst->playing && live)
                 drum_lane_anchor_playhead(inst, tr, lane_idx, dlc);
             clip_migrate_to_notes(dlc);
-            rui_mark(inst, tidx, (int)tr->active_clip);
+            rui_mark(inst, tidx, dcl);
             inst->state_dirty = 1;
             return 1;
         }
@@ -220,7 +231,7 @@ static int sp_track_drum(sp_ctx_t *cx) {
              * (the lane's note is the track's, untouched). Snapshots the drum clip
              * for global Undo (same granularity as _hard_reset). */
             int i;
-            undo_begin_drum_clip(inst, tidx, (int)tr->active_clip);
+            undo_begin_drum_clip(inst, tidx, dcl);
             for (i = 0; i < (int)dlc->cap; i++) {
                 dlc->steps[i] = 0;
                 memset(dlc->step_notes[i], 0, 8);
@@ -234,7 +245,7 @@ static int sp_track_drum(sp_ctx_t *cx) {
             dlc->note_count = 0;
             memset(dlc->notes, 0, (size_t)dlc->note_cap * sizeof(note_t));
             dlc->occ_dirty = 1;
-            rui_mark(inst, tidx, (int)tr->active_clip);
+            rui_mark(inst, tidx, dcl);
             inst->state_dirty = 1;
             return 1;
         }
@@ -248,22 +259,25 @@ static int sp_track_drum(sp_ctx_t *cx) {
              * Snapshot covers per-clip (all 16 lanes); Rpt groove fields
              * are NOT undoable. */
             int _rs;
-            undo_begin_drum_clip(inst, tidx, (int)tr->active_clip);
+            undo_begin_drum_clip(inst, tidx, dcl);
             lane_release(inst, dlane);     /* (a grown lane's Undo is then refused whole, as a melodic reset's is) */
             clip_init(dlc);
             /* ...and the lane's effects, as the manual says a reset does. */
             drum_pfx_params_init(&dlane->pfx_params);   /* lane reset: effects */
-            drum_pfx_apply_params(&tr->drum_lane_pfx[lane_idx], &dlane->pfx_params);
-            tr->drum_current_step[lane_idx]   = 0;
-            tr->drum_tick_in_step[lane_idx]   = 0;
-            tr->drum_repeat_gate[lane_idx]      = 0xFF;
-            tr->drum_repeat_gate_len[lane_idx]  = 8;
-            tr->drum_repeat2_rate_idx[lane_idx] = 2; /* 1/8 default */
-            for (_rs = 0; _rs < 8; _rs++) {
+            if (live) drum_pfx_apply_params(&tr->drum_lane_pfx[lane_idx], &dlane->pfx_params);
+            *lane_step = 0;
+            *lane_tick = 0;
+            /* (the repeat groove is the track's, set from the clip it plays) */
+            if (live) {
+                tr->drum_repeat_gate[lane_idx]      = 0xFF;
+                tr->drum_repeat_gate_len[lane_idx]  = 8;
+                tr->drum_repeat2_rate_idx[lane_idx] = 2; /* 1/8 default */
+            }
+            for (_rs = 0; live && _rs < 8; _rs++) {
                 tr->drum_repeat_vel_scale[lane_idx][_rs] = 255;   /* Thru */
                 tr->drum_repeat_nudge[lane_idx][_rs]     = 0;
             }
-            rui_mark(inst, tidx, (int)tr->active_clip);
+            rui_mark(inst, tidx, dcl);
             inst->state_dirty = 1;
             return 1;
         }
@@ -275,7 +289,7 @@ static int sp_track_drum(sp_ctx_t *cx) {
             /* See melodic loop_double_fill: bounds check + copy source
              * indices must respect loop_start>0. */
             if (ls + len * 2 > (int)dlc->cap) return 1;
-            undo_begin_drum_clip(inst, tidx, (int)tr->active_clip);
+            undo_begin_drum_clip(inst, tidx, dcl);
             for (i = 0; i < len; i++) {
                 int src = ls + i;
                 int dst = ls + len + i;
@@ -290,12 +304,12 @@ static int sp_track_drum(sp_ctx_t *cx) {
             dlc->length = (uint16_t)(len * 2);
             {
                 uint16_t _le = (uint16_t)(dlc->loop_start + dlc->length);
-                if (tr->drum_current_step[lane_idx] < dlc->loop_start
-                        || tr->drum_current_step[lane_idx] >= _le)
-                    tr->drum_current_step[lane_idx] = dlc->loop_start;
+                if (*lane_step < dlc->loop_start
+                        || *lane_step >= _le)
+                    *lane_step = dlc->loop_start;
             }
             clip_migrate_to_notes(dlc);
-            rui_mark(inst, tidx, (int)tr->active_clip);
+            rui_mark(inst, tidx, dcl);
             inst->state_dirty = 1;
             return 1;
         }
@@ -319,12 +333,12 @@ static int sp_track_drum(sp_ctx_t *cx) {
             }
             dlc->ticks_per_step = new_tps;
             if (old_tps > 0)
-                tr->drum_tick_in_step[lane_idx] =
-                    (uint32_t)((uint64_t)tr->drum_tick_in_step[lane_idx] * new_tps / old_tps);
-            if (tr->drum_tick_in_step[lane_idx] >= new_tps)
-                tr->drum_tick_in_step[lane_idx] = 0;
+                *lane_tick =
+                    (uint32_t)((uint64_t)*lane_tick * new_tps / old_tps);
+            if (*lane_tick >= new_tps)
+                *lane_tick = 0;
             clip_build_steps_from_notes(dlc);
-            rui_mark(inst, tidx, (int)tr->active_clip);
+            rui_mark(inst, tidx, dcl);
             inst->state_dirty = 1;
             return 1;
         }
@@ -341,17 +355,17 @@ static int sp_track_drum(sp_ctx_t *cx) {
             clip_stretch_window(dlc, dir == 1 ? 1 : -1);
             {
                 uint16_t _le = (uint16_t)(dlc->loop_start + dlc->length);
-                if (tr->drum_current_step[lane_idx] < dlc->loop_start
-                        || tr->drum_current_step[lane_idx] >= _le)
-                    tr->drum_current_step[lane_idx] = dlc->loop_start;
+                if (*lane_step < dlc->loop_start
+                        || *lane_step >= _le)
+                    *lane_step = dlc->loop_start;
                 /* Re-anchor this lane's playhead to the master clock so the
                  * resized lane stays in phase during playback (same fix as the
                  * melodic beat_stretch / _length handlers). */
-                if (inst->playing)
+                if (inst->playing && live)
                     drum_lane_anchor_playhead(inst, tr, lane_idx, dlc);
             }
             clip_migrate_to_notes(dlc);
-            rui_mark(inst, tidx, (int)tr->active_clip);
+            rui_mark(inst, tidx, dcl);
             inst->state_dirty = 1;
             return 1;
         }
@@ -362,7 +376,7 @@ static int sp_track_drum(sp_ctx_t *cx) {
             if (dlc->loop_start) return 1;     /* needs the loop at step 1 (CROP FIRST) */
             clip_rotate_window(dlc, dir);      /* the lane's loop window */
             clip_migrate_to_notes(dlc);
-            rui_mark(inst, tidx, (int)tr->active_clip);
+            rui_mark(inst, tidx, dcl);
             inst->state_dirty = 1;
             return 1;
         }
@@ -376,7 +390,7 @@ static int sp_track_drum(sp_ctx_t *cx) {
             /* A drum lane crosses a step AT its midpoint (melodic: past it). */
             clip_nudge_window(dlc, dir, 1);
             clip_migrate_to_notes(dlc);
-            rui_mark(inst, tidx, (int)tr->active_clip);
+            rui_mark(inst, tidx, dcl);
             inst->state_dirty = 1;   /* nudge moves stored notes — was not persisting */
             return 1;
         }
@@ -386,18 +400,18 @@ static int sp_track_drum(sp_ctx_t *cx) {
          * the whole clip's window, which one lane does not move. */
         if (!strcmp(p2, "_crop")) {
             if (!clip_crop_needed(dlc)) return 1;
-            undo_begin_drum_clip(inst, tidx, (int)tr->active_clip);
+            undo_begin_drum_clip(inst, tidx, dcl);
             const uint16_t ls = dlc->loop_start;
             clip_crop_window(dlc);
-            if (tr->drum_current_step[lane_idx] >= ls
-                    && tr->drum_current_step[lane_idx] < ls + dlc->length)
-                tr->drum_current_step[lane_idx] = (uint16_t)(tr->drum_current_step[lane_idx] - ls);
+            if (*lane_step >= ls
+                    && *lane_step < ls + dlc->length)
+                *lane_step = (uint16_t)(*lane_step - ls);
             else
-                tr->drum_current_step[lane_idx] = 0;
-            if (inst->playing)
+                *lane_step = 0;
+            if (inst->playing && live)
                 drum_lane_anchor_playhead(inst, tr, lane_idx, dlc);
             clip_migrate_to_notes(dlc);
-            rui_mark(inst, tidx, (int)tr->active_clip);
+            rui_mark(inst, tidx, dcl);
             inst->state_dirty = 1;
             return 1;
         }
@@ -409,19 +423,19 @@ static int sp_track_drum(sp_ctx_t *cx) {
             if (tr->recording) return 1;
             if (!page_copy_args(val, &src, &dst, &cut)) return 1;
             if (!clip_page_copy_ok(dlc, src, dst)) return 1;
-            undo_begin_drum_clip(inst, tidx, (int)tr->active_clip);
+            undo_begin_drum_clip(inst, tidx, dcl);
             const uint16_t ols = dlc->loop_start, olen = dlc->length;
             clip_page_copy(dlc, src, dst, cut);
             if (dlc->loop_start != ols || dlc->length != olen) {
                 uint16_t le = (uint16_t)(dlc->loop_start + dlc->length);
-                if (tr->drum_current_step[lane_idx] < dlc->loop_start
-                        || tr->drum_current_step[lane_idx] >= le)
-                    tr->drum_current_step[lane_idx] = dlc->loop_start;
-                if (inst->playing)
+                if (*lane_step < dlc->loop_start
+                        || *lane_step >= le)
+                    *lane_step = dlc->loop_start;
+                if (inst->playing && live)
                     drum_lane_anchor_playhead(inst, tr, lane_idx, dlc);
             }
             clip_migrate_to_notes(dlc);
-            rui_mark(inst, tidx, (int)tr->active_clip);
+            rui_mark(inst, tidx, dcl);
             inst->state_dirty = 1;
             return 1;
         }
@@ -439,23 +453,23 @@ static int sp_track_drum(sp_ctx_t *cx) {
             uint32_t new_ls32  = ls_ticks / new_tps;
             uint32_t new_len32 = (end_ticks + (uint32_t)new_tps - 1) / (uint32_t)new_tps - new_ls32;
             if (new_len32 < 1 || new_ls32 + new_len32 > dlc->cap) return 1;
-            uint32_t abs_tick = (uint32_t)tr->drum_current_step[lane_idx] * (uint32_t)old_tps
-                              + tr->drum_tick_in_step[lane_idx];
+            uint32_t abs_tick = (uint32_t)*lane_step * (uint32_t)old_tps
+                              + *lane_tick;
             dlc->ticks_per_step = new_tps;
             dlc->length = (uint16_t)new_len32;
             dlc->loop_start = (uint16_t)new_ls32;
-            tr->drum_current_step[lane_idx] = (uint16_t)(abs_tick / (uint32_t)new_tps);
-            tr->drum_tick_in_step[lane_idx] = abs_tick % (uint32_t)new_tps;
+            *lane_step = (uint16_t)(abs_tick / (uint32_t)new_tps);
+            *lane_tick = abs_tick % (uint32_t)new_tps;
             {
                 uint16_t _le = (uint16_t)(dlc->loop_start + dlc->length);
-                if (tr->drum_current_step[lane_idx] < dlc->loop_start
-                        || tr->drum_current_step[lane_idx] >= _le) {
-                    tr->drum_current_step[lane_idx] = dlc->loop_start;
-                    tr->drum_tick_in_step[lane_idx] = 0;
+                if (*lane_step < dlc->loop_start
+                        || *lane_step >= _le) {
+                    *lane_step = dlc->loop_start;
+                    *lane_tick = 0;
                 }
             }
             clip_build_steps_from_notes(dlc);
-            rui_mark(inst, tidx, (int)tr->active_clip);
+            rui_mark(inst, tidx, dcl);
             inst->state_dirty = 1;
             return 1;
         }
@@ -474,9 +488,9 @@ static int sp_track_drum(sp_ctx_t *cx) {
                 /* The DRUM clip's snapshot (it holds each lane's pfx_params).
                  * undo_begin_single snapshotted the hidden melodic clip and
                  * discarded the armed drum undo (2026-10-04 review). */
-                undo_begin_drum_clip(inst, tidx, (int)tr->active_clip);
-            drum_pfx_set(inst, tr, &dlane->pfx_params, &tr->drum_lane_pfx[lane_idx], pfx_key, sp);
-            rui_mark(inst, tidx, (int)tr->active_clip);
+                undo_begin_drum_clip(inst, tidx, dcl);
+            drum_pfx_set(inst, tr, &dlane->pfx_params, live ? &tr->drum_lane_pfx[lane_idx] : NULL, pfx_key, sp);
+            rui_mark(inst, tidx, dcl);
             inst->state_dirty = 1;
             return 1;
         }
@@ -485,16 +499,16 @@ static int sp_track_drum(sp_ctx_t *cx) {
          * active note's gate fills to clip_end. Undoable. */
         if (!strcmp(p2, "_lgto_apply")) {
             if (dlc->loop_start) return 1;     /* needs the loop at step 1 (CROP FIRST) */
-            undo_begin_drum_clip(inst, tidx, (int)tr->active_clip);
+            undo_begin_drum_clip(inst, tidx, dcl);
             apply_legato_to_clip(&dlane->clip);
-            rui_mark(inst, tidx, (int)tr->active_clip);
+            rui_mark(inst, tidx, dcl);
             inst->state_dirty = 1;
             return 1;
         }
         if (!strcmp(p2, "_pfx_reset")) {
-            undo_begin_drum_clip(inst, tidx, (int)tr->active_clip);   /* see the lane pfx_set reset above */
-            drum_pfx_set(inst, tr, &dlane->pfx_params, &tr->drum_lane_pfx[lane_idx], "pfx_reset", "1");
-            rui_mark(inst, tidx, (int)tr->active_clip);
+            undo_begin_drum_clip(inst, tidx, dcl);   /* see the lane pfx_set reset above */
+            drum_pfx_set(inst, tr, &dlane->pfx_params, live ? &tr->drum_lane_pfx[lane_idx] : NULL, "pfx_reset", "1");
+            rui_mark(inst, tidx, dcl);
             inst->state_dirty = 1;
             return 1;
         }
@@ -504,26 +518,26 @@ static int sp_track_drum(sp_ctx_t *cx) {
             int dstLane = clamp_i(my_atoi(val), 0, DRUM_LANES - 1);
             if (dstLane == lane_idx) return 1;
             {   /* a grown lane (either): only with its room made (copy_prep), else refused */
-                const cp_req_t rq = { CP_LANE, 0, (uint8_t)tidx, tr->active_clip, (uint8_t)lane_idx, (uint8_t)dstLane };
+                const cp_req_t rq = { CP_LANE, 0, (uint8_t)tidx, (uint8_t)dcl, (uint8_t)lane_idx, (uint8_t)dstLane };
                 if (!cp_ok(inst, &rq)) return 1;
             }
             {
-                drum_clip_t *cdc = tr->drum_clips[(int)tr->active_clip];
+                drum_clip_t *cdc = tr->drum_clips[dcl];
                 /* An unowned source onto an unowned destination copies the
                  * defaults onto the defaults: the lanes stay shared. */
                 const int lanes_noop = !dl_owned(cdc, lane_idx) && !dl_owned(cdc, dstLane);
                 drum_lane_t *dst = lanes_noop ? NULL : dl_w(inst, cdc, dstLane);
                 if (!lanes_noop && !dst) return 1;
-                undo_begin_drum_clip(inst, tidx, (int)tr->active_clip);
+                undo_begin_drum_clip(inst, tidx, dcl);
                 /* every step (a grown lane whole), the lane's effects too; its pitch kept */
                 if (dst) (void)drum_lane_copy_into(inst, cdc, dstLane, cdc, lane_idx, 1);
-                drum_pfx_apply_params(&tr->drum_lane_pfx[dstLane], &dl_r(cdc, dstLane)->pfx_params);
+                if (live) drum_pfx_apply_params(&tr->drum_lane_pfx[dstLane], &dl_r(cdc, dstLane)->pfx_params);
                 /* Copy repeat groove params */
                 tr->drum_repeat_gate[dstLane]     = tr->drum_repeat_gate[lane_idx];
                 tr->drum_repeat_gate_len[dstLane] = tr->drum_repeat_gate_len[lane_idx];
                 memcpy(tr->drum_repeat_vel_scale[dstLane], tr->drum_repeat_vel_scale[lane_idx], 8);
                 memcpy(tr->drum_repeat_nudge[dstLane],     tr->drum_repeat_nudge[lane_idx],     8);
-                rui_mark(inst, tidx, (int)tr->active_clip);
+                rui_mark(inst, tidx, dcl);
                 inst->state_dirty = 1;
             }
             return 1;
@@ -534,14 +548,14 @@ static int sp_track_drum(sp_ctx_t *cx) {
             int dstLane = clamp_i(my_atoi(val), 0, DRUM_LANES - 1);
             if (dstLane == lane_idx) return 1;
             {   /* a grown lane (either): only with its room made (copy_prep), else refused */
-                const cp_req_t rq = { CP_LANE, 1, (uint8_t)tidx, tr->active_clip, (uint8_t)lane_idx, (uint8_t)dstLane };
+                const cp_req_t rq = { CP_LANE, 1, (uint8_t)tidx, (uint8_t)dcl, (uint8_t)lane_idx, (uint8_t)dstLane };
                 if (!cp_ok(inst, &rq)) return 1;
             }
             {
-                drum_clip_t *cdc = tr->drum_clips[(int)tr->active_clip];
+                drum_clip_t *cdc = tr->drum_clips[dcl];
                 drum_lane_t *dst = dl_w(inst, cdc, dstLane);
                 if (!dst) return 1;
-                undo_begin_drum_clip(inst, tidx, (int)tr->active_clip);
+                undo_begin_drum_clip(inst, tidx, dcl);
                 /* every step (a grown lane whole); its pitch and effects kept */
                 (void)drum_lane_copy_into(inst, cdc, dstLane, cdc, lane_idx, 0);
                 /* Move repeat groove params */
@@ -553,12 +567,12 @@ static int sp_track_drum(sp_ctx_t *cx) {
                 tr->drum_repeat_gate_len[lane_idx] = 8;
                 memset(tr->drum_repeat_vel_scale[lane_idx], 255, 8);
                 memset(tr->drum_repeat_nudge[lane_idx],     0,   8);
-                drum_lane_note_off_imm(inst, tr, lane_note);
+                if (live) drum_lane_note_off_imm(inst, tr, lane_note);
                 inst->lane_keep = 1;             /* a grown lane keeps its block, emptied: the Undo fits */
                 lane_release(inst, dlane);
                 inst->lane_keep = 0;
                 clip_init(dlc);
-                rui_mark(inst, tidx, (int)tr->active_clip);
+                rui_mark(inst, tidx, dcl);
                 inst->state_dirty = 1;
             }
             return 1;
@@ -608,7 +622,7 @@ static int sp_track_drum(sp_ctx_t *cx) {
                         dlc->step_iter[s]        = 0;
                         dlc->step_random[s]      = 0;
                         dlc->step_ratchet[s]     = 0;
-                        drum_lane_note_off_imm(inst, tr, lane_note);
+                        if (live) drum_lane_note_off_imm(inst, tr, lane_note);
                     }
                     io++;
                 } else {
@@ -632,7 +646,7 @@ static int sp_track_drum(sp_ctx_t *cx) {
               for (i = 0; i < (int)dlc->length; i++) if (dlc->steps[i]) { any = 1; break; }
               dlc->active = (uint8_t)any; }
             clip_migrate_to_notes(dlc);
-            rui_mark(inst, tidx, (int)tr->active_clip);
+            rui_mark(inst, tidx, dcl);
             inst->state_dirty = 1;
             return 1;
         }
@@ -658,13 +672,13 @@ static int sp_track_drum(sp_ctx_t *cx) {
                     /* Has note: toggle active/inactive */
                     int was_on = dlc->steps[sidx];
                     dlc->steps[sidx] = was_on ? 0 : 1;
-                    if (was_on) drum_lane_note_off_imm(inst, tr, lane_note);
+                    if (was_on && live) drum_lane_note_off_imm(inst, tr, lane_note);
                 }
                 { int i, any = 0;
                   for (i = 0; i < (int)dlc->cap; i++) if (dlc->steps[i]) { any = 1; break; }
                   dlc->active = (uint8_t)any; }
                 clip_migrate_to_notes(dlc);
-                rui_mark(inst, tidx, (int)tr->active_clip);
+                rui_mark(inst, tidx, dcl);
                 inst->state_dirty = 1;
                 return 1;
             }
@@ -672,7 +686,7 @@ static int sp_track_drum(sp_ctx_t *cx) {
                 /* Undoable, as the melodic step clear is (2026-10-04 review:
                  * Delete + step on a drum lane said NOTHING TO UNDO, or undid
                  * an older edit). */
-                undo_begin_drum_clip(inst, tidx, (int)tr->active_clip);
+                undo_begin_drum_clip(inst, tidx, dcl);
                 dlc->steps[sidx]          = 0;
                 dlc->step_note_count[sidx] = 0;
                 dlc->step_vel[sidx]        = (uint8_t)SEQ_VEL;
@@ -685,8 +699,8 @@ static int sp_track_drum(sp_ctx_t *cx) {
                   for (i = 0; i < (int)dlc->cap; i++) if (dlc->steps[i]) { any = 1; break; }
                   dlc->active = (uint8_t)any; }
                 clip_migrate_to_notes(dlc);
-                pfx_note_off_imm(inst, tr, lane_note);
-                rui_mark(inst, tidx, (int)tr->active_clip);
+                if (live) pfx_note_off_imm(inst, tr, lane_note);
+                rui_mark(inst, tidx, dcl);
                 inst->state_dirty = 1;
                 return 1;
             }
@@ -694,7 +708,7 @@ static int sp_track_drum(sp_ctx_t *cx) {
                 if (dlc->step_note_count[sidx] == 0) return 1;
                 dlc->step_vel[sidx] = (uint8_t)clamp_i(my_atoi(val), 0, 127);
                 clip_migrate_to_notes(dlc);
-                rui_mark(inst, tidx, (int)tr->active_clip);
+                rui_mark(inst, tidx, dcl);
                 inst->state_dirty = 1;
                 return 1;
             }
@@ -702,7 +716,7 @@ static int sp_track_drum(sp_ctx_t *cx) {
                 if (dlc->step_note_count[sidx] == 0) return 1;
                 dlc->step_gate[sidx] = (uint16_t)clamp_i(my_atoi(val), 1, 65535);
                 clip_migrate_to_notes(dlc);
-                rui_mark(inst, tidx, (int)tr->active_clip);
+                rui_mark(inst, tidx, dcl);
                 inst->state_dirty = 1;
                 return 1;
             }
@@ -717,7 +731,7 @@ static int sp_track_drum(sp_ctx_t *cx) {
                     dlc->note_tick_offset[sidx][ni] = (int16_t)clamp_i(o, -tps_m1, tps_m1);
                 } }
                 clip_migrate_to_notes(dlc);
-                rui_mark(inst, tidx, (int)tr->active_clip);
+                rui_mark(inst, tidx, dcl);
                 inst->state_dirty = 1;
                 return 1;
             }
@@ -728,19 +742,19 @@ static int sp_track_drum(sp_ctx_t *cx) {
                     if (len < 1 || len > 8 || idx < 1 || idx > len) raw = 0;
                 }
                 dlc->step_iter[sidx] = (uint8_t)raw;
-                rui_mark(inst, tidx, (int)tr->active_clip);
+                rui_mark(inst, tidx, dcl);
                 inst->state_dirty = 1;
                 return 1;
             }
             if (!strcmp(q, "_rand")) {
                 dlc->step_random[sidx] = (uint8_t)clamp_i(my_atoi(val), 0, 100);
-                rui_mark(inst, tidx, (int)tr->active_clip);
+                rui_mark(inst, tidx, dcl);
                 inst->state_dirty = 1;
                 return 1;
             }
             if (!strcmp(q, "_ratch")) {
                 dlc->step_ratchet[sidx] = (uint8_t)clamp_i(my_atoi(val), 0, 4);
-                rui_mark(inst, tidx, (int)tr->active_clip);
+                rui_mark(inst, tidx, dcl);
                 inst->state_dirty = 1;
                 return 1;
             }
@@ -799,7 +813,7 @@ static int sp_track_drum(sp_ctx_t *cx) {
                     dlc->active = (uint8_t)any;
                 }
                 clip_migrate_to_notes(dlc);
-                rui_mark(inst, tidx, (int)tr->active_clip);
+                rui_mark(inst, tidx, dcl);
                 inst->state_dirty = 1;
                 return 1;
             }
@@ -823,7 +837,7 @@ static int sp_track_drum(sp_ctx_t *cx) {
                     dlc->active = (uint8_t)any;
                 }
                 clip_migrate_to_notes(dlc);
-                rui_mark(inst, tidx, (int)tr->active_clip);
+                rui_mark(inst, tidx, dcl);
                 inst->state_dirty = 1;
                 return 1;
             }

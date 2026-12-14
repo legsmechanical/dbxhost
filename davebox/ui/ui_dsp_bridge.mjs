@@ -815,6 +815,8 @@ export function pollDSP() {
         S.resampleFrames = parseInt(v[67], 10) >>> 0;
         S.resampleRtWhy  = v.length >= 69 ? (parseInt(v[68], 10) | 0) : 0;
     }
+    /* [69] how many things the browser has asked this UI to do (ui_remote_ask). */
+    S.remoteAsks = v.length >= 70 ? parseInt(v[69], 10) : -1;
     const _soloTrack = _dspSolo !== 255 ? _dspSolo
                      : (S.mergeSingleTrack >= 0 ? S.mergeSingleTrack : -1);
     /* Arm confirmation: no longer fails on "no empty slot" — placement is
