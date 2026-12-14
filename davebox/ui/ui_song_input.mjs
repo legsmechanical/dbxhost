@@ -12,7 +12,7 @@ import { bulkDecode, bulkEncode } from './ui_automation.mjs';
 import { atRestUnderSong } from './ui_input_cc.mjs';
 import { STEP_HOLD_MS } from './ui_tick.mjs';
 import { songClipEdExit } from './ui_song_clipedit.mjs';
-import { dlgCC, songModalUp } from './ui_song_dialog.mjs';
+import { dlgCC, songDlgShown, songModalUp } from './ui_song_dialog.mjs';
 import { colorTurn, copyArmed, copyRegion, copyStep, copyTap, copyToggle, link, loopOneStep, menuSel,
          outArmed, regionDo, regionRows, resize, setLoop, startDelete, takeOut } from './ui_song_edit.mjs';
 import { repaint, songHeldGrid } from './ui_song_leds.mjs';
@@ -263,6 +263,17 @@ export function songOnRec() {
     return true;
 }
 
+/* A held step has the pads: they are Session clips, not notes. */
+function heldPads() { return !!S.songHeld && songAtRest(); }
+
+/* The song has the pads (a held step's grid, or a dialog over it), so the
+ * engine must not play them: it gets every pad straight from the hardware, and
+ * a press taken here still sounded the track's instrument
+ * (_padDispatchMutedNow). What songOnPadPress and songAnyViewInput take. */
+export function songPadsTaken() {
+    return songDlgShown() || (S.songView && !S.sessionView && heldPads());
+}
+
 /* Pads: with a step held, the Session grid — a pad links that clip, or takes
  * that track out when it is the clip the region already has; in a unique
  * region only its top-row pads, each taking its track out (songHeldGrid).
@@ -271,7 +282,7 @@ export function songOnPadPress(d1) {
     if (d1 >= 68 && d1 <= 99 && S.songClipEd && S.songDlg) return true;   /* (under the editor's prompt) */
     if (d1 < 68 || d1 > 99 || !songLive()) return false;
     if (songModalUp()) return true;
-    if (!S.songHeld || !songAtRest()) return false;
+    if (!heldPads()) return false;
     S.songPadsDown.add(d1);
     const off = d1 - 68, t = off % 8, row = S.sceneRow + 3 - Math.floor(off / 8);
     const g = songHeldGrid();

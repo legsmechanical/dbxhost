@@ -76,7 +76,7 @@ export { songFullCard, songJobLocked, songJobLock, songFlush, songEditsOut,
 export { songEmptyMirror } from './ui_state.mjs';
 export { songSqPress, songSqRecLed } from './ui_song_sq.mjs';
 export { songEnter, songReturn, songLeave, songCloseOpen, songOnStepPress, songOnStepRelease, songOnPlay,
-         songBackChord, songOnRec, songOnPadPress, songOnPadRelease, songOnCC,
+         songBackChord, songOnRec, songOnPadPress, songOnPadRelease, songPadsTaken, songOnCC,
          songProjectReset } from './ui_song_input.mjs';
 export { songStepColor, songLoopButtonColor, songStepsOwned, paintSongSteps, songGridUp, songHeldGrid,
          songSideColor, paintSongPads } from './ui_song_leds.mjs';

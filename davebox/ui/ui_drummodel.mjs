@@ -13,6 +13,7 @@ import { SCALE_INTERVALS } from './ui_pure.mjs';
 import { dspGet } from './ui_dsp_get.mjs';
 import { chordLayoutOn, fillChordPadMap, padToken } from './ui_chord_pads.mjs';
 import { customLayoutOn, fillCustomPadMap, padOctShift } from './ui_custom_chords.mjs';
+import { songPadsTaken } from './ui_song.mjs';
 import { miActive } from './ui_midi_import.mjs';
 import { fillGridPadMap, padModeCfg, INSTR_BASS } from './ui_pad_mode.mjs';
 
@@ -34,6 +35,8 @@ export function _padDispatchMutedNow() {
     if (S.projectPadPicker) return true;
     /* The bank pad map owns the pads while the jog is held — same reason. */
     if (S.bankMapUp) return true;
+    /* A held step on the song screen, or a song dialog: the same. */
+    if (songPadsTaken()) return true;
     /* The Chord layout's explainer is NOT listed: the pads play under it. */
     /* captureHeld no longer mutes pads: the Capture+pad lane-select gesture
      * was removed (Capture is capture-only); Capture+scene is Session View,
