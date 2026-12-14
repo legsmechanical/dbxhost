@@ -1600,6 +1600,8 @@ Bake scene and Resample scene then ask for the row: press a side button, or a st
 
 Bake renders a clip's sequencer effects (NOTE FX, HARMONY, DELAY and SEQ ARP) into plain notes, then resets those effects. The clip sounds the same.
 
+Automation of those effects, and of the clip's Dir, goes into the notes as it plays, and those lanes are removed. All other automation stays on the clip. To catch a lane longer than the clip, bake enough loops to cover it.
+
 To bake a melodic clip:
 
 1. In Track View, press [Sample] and choose Bake clip.
@@ -1608,7 +1610,7 @@ To bake a melodic clip:
 
 Baking 2× or 4× makes the clip as long as all its passes: a 16-bar clip baked 4× becomes 64 bars. A clip longer than 16 bars bakes whole too, and so does a drum lane that long. Either can take a moment, and if the song's memory is full the screen says CAN NOT BAKE / NOT ENOUGH MEMORY and nothing changes.
 
-On a drum clip, Bake first asks whether to bake the whole clip or just the selected lane. Each lane keeps its Gate setting, so short hits stay as short as they played.
+On a drum clip, Bake first asks whether to bake the whole clip or just the selected lane. Each lane keeps its Gate setting, so short hits stay as short as they played. Automation of the clip's Dir is baked in only with the whole clip; baking one lane leaves it on the clip.
 
 To bake a scene, press [Sample] in Session View, choose Bake scene, choose the row, then make the same choices. Empty clips are skipped. Every clip on the row bakes as a single clip does, past 16 bars too, and one [Undo] puts the whole row back.
 
@@ -3413,7 +3415,7 @@ These do not come across:
 - CC automation and SnapMorph lanes.
 - Pitch bend on Schwung tracks.
 - An Audio track's automation, except the sends; the rest is in each clip's recording.
-- Automation inside a Schwung module, and dAVEBOx's own bank parameters.
+- Automation inside a Schwung module. Automation of NOTE FX, HARMONY, DELAY, SEQ ARP and Dir needs no lane: it is already in the exported notes.
 - The part of a lane that runs past its clip. A 4-bar filter sweep over a 1-bar loop exports as its first bar, repeated.
 
 ## 28.2 Export a Clip as a MIDI File
@@ -3422,7 +3424,7 @@ These do not come across:
 
 To save the clip you are on as a standard MIDI file, stop the transport, open the track's TRACK CONFIG menu and click Export to MIDI.
 
-The clip is saved as it plays. NOTE FX, HARMONY, SEQ ARP and DELAY are baked in, a clip with random settings is saved as 8 cycles, and a track that follows the Conductor is saved transposed. A drum clip is one file, each lane on its own note on channel 10.
+The clip is saved as it plays. NOTE FX, HARMONY, SEQ ARP and DELAY are baked in with their automation, a clip with random settings is saved as 8 cycles, and a track that follows the Conductor is saved transposed. A drum clip is one file, each lane on its own note on channel 10.
 
 A MIDI effect module set to Post is left out. To keep it, [bake](#152-bake) the clip first.
 

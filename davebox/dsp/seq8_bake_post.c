@@ -433,6 +433,9 @@ static int bp_finish_drum(seq8_instance_t *inst, bk_res_t *res, const move_midi_
  * block may go before the finish, which reads its settings alone). */
 static void bp_detach(clip_t *s) { s->ext = NULL; clip_bind(s); }
 
+/* seq8_bake_auto.c: a Session clip whose effects are automated */
+static int bka_print_collect(seq8_instance_t *inst, bk_res_t *res, const bkr_sets_t *sets, bp_list_t *raw);
+static int bka_print_finish(seq8_instance_t *inst, bk_res_t *res, const move_midi_fx_offline_ev_t *out, int n);
 /* seq8_bake_region.c */
 static int bkr_print_collect(seq8_instance_t *inst, bk_res_t *res, uint8_t ch);
 static int bkr_print_finish(seq8_instance_t *inst, bk_res_t *res, const move_midi_fx_offline_ev_t *out, int n);
@@ -443,6 +446,8 @@ static int bp_collect(seq8_instance_t *inst, bk_res_t *res) {
     const seq8_track_t *tr = &inst->tracks[res->t];
     const uint8_t ch = (uint8_t)(__atomic_load_n(&tr->channel, __ATOMIC_RELAXED) & 0x0F);
     bp_list_t raw = { 0 };
+    bkr_sets_t sets = { 0 };                     /* the clip's automation of its own effects */
+    uint64_t sh = 0;
     int ok, l;
     if (res->span) return bkr_print_collect(inst, res, ch);
     if (res->kind == BK_DCLIP) {
@@ -450,18 +455,25 @@ static int bp_collect(seq8_instance_t *inst, bk_res_t *res) {
         uint64_t h = BK_H0;
         if (!dc) return 0;
         for (l = 0; l < DRUM_LANES; l++) if (!(res->pl[l] = bk_lane_snap(dc, l))) return 0;   /* (bk_res_free) */
-        for (l = 0; l < DRUM_LANES; l++) h = bk_lane_hash(h, inst, res->pl[l], res->t, l);
-        res->hash = h;
+        bk_lanes_own(inst, res->t, res->c, res->pl);
+        if (!bkr_sets_snap(inst, res->t, res->c, BK_DCLIP, &sets, &sh)) return 0;
+        for (l = 0; l < DRUM_LANES; l++) h = bk_lane_hash(h, inst, res->pl[l], res->t, l, -1);
+        res->hash = h + sh;
         bake_post_drum_span(res->pl, res->loops, &res->plen, &res->ptotal, &res->ptps);
-        ok = bake_post_collect_drum(inst, res->pl, res->t, res->ptotal, res->ptps, &raw);
+        ok = bka_any(&sets) ? bka_print_collect(inst, res, &sets, &raw)
+                            : bake_post_collect_drum(inst, res->pl, res->t, res->ptotal, res->ptps, &raw);
         for (l = 0; l < DRUM_LANES; l++) bp_detach(&res->pl[l]->clip);
     } else {
         if (!(res->ps = bk_clip_snap(&tr->clips[res->c]))) return 0;
-        res->hash = bk_clip_hash(BK_H0, inst, res->ps);
+        bk_clip_own(inst, res->t, res->c, res->ps);
+        if (!bkr_sets_snap(inst, res->t, res->c, BK_MEL, &sets, &sh)) return 0;
+        res->hash = bk_clip_hash(BK_H0, inst, res->ps, -1) + sh;
         bake_post_span(res->ps, res->loops, res->cap, &res->plen, &res->ptotal, &res->ptps);
-        ok = bake_post_collect(res->ps, res->loops, res->ptotal, &raw);
+        ok = bka_any(&sets) ? bka_print_collect(inst, res, &sets, &raw)
+                            : bake_post_collect(res->ps, res->loops, res->ptotal, &raw);
         bp_detach(res->ps);
     }
+    bkr_sets_free(&sets);
     if (ok) ok = (res->pev = bp_events(&raw, ch, &res->pev_n)) != NULL;
     free(raw.v);
     return ok;
@@ -478,7 +490,7 @@ static void bp_finish(seq8_instance_t *inst, bk_res_t *res) {
     free(res->pev); res->pev = NULL;
     if (st == MOVE_MIDI_FX_OFFLINE_DONE) {
         g_bake_off = 1; g_bake_fail = 0;
-        ok = res->span ? bkr_print_finish(inst, res, out, n) : res->kind == BK_DCLIP ? bp_finish_drum(inst, res, out, n) : bp_finish_mel(inst, res, out, n);
+        ok = res->span ? bkr_print_finish(inst, res, out, n) : res->autom ? bka_print_finish(inst, res, out, n) : res->kind == BK_DCLIP ? bp_finish_drum(inst, res, out, n) : bp_finish_mel(inst, res, out, n);
         g_bake_off = 0;
         if (!ok) res->perr = res->over ? PRINT_ERR_TOO_MANY : PRINT_ERR_MEMORY;
     } else {

@@ -55,6 +55,7 @@ static int bkr_cmp(const void *a, const void *b) {
 }
 
 static int fl_set_val(const clip_pfx_params_t *p, int k);      /* seq8_flatten.c */
+static int fl_pfx_same(const clip_pfx_params_t *a, const clip_pfx_params_t *b);
 
 /* ---- the clip's automation of its own effects and Direction ----
  * Playback applies a "seq:" lane ahead of each tick's notes (pa_seq_apply),
@@ -62,8 +63,6 @@ static int fl_set_val(const clip_pfx_params_t *p, int k);      /* seq8_flatten.c
  * lanes go with the effects (bkr_sets_drop). A Combine's copy carries its
  * regions' effects this way. Every other lane stays. A lane alone (BK_LANE)
  * leaves all_lanes_playback_dir be: it plays on over the baked lane, as it did. */
-#define BKR_DIR 0                                          /* (PA_SEQ_IDX_CLIP_DIR, or a drum clip's PA_SEQ_IDX_LANES_DIR) */
-typedef struct { pa_entry_t *e[BAKE_SETS]; pa_point_t *p[BAKE_SETS]; } bkr_sets_t;     /* a copy of each, by setting */
 static void bkr_sets_free(bkr_sets_t *s) {
     for (int k = 0; k < BAKE_SETS; k++) { free(s->e[k]); free(s->p[k]); }
     memset(s, 0, sizeof *s);
@@ -208,6 +207,7 @@ static int bkr_collect(const seq8_instance_t *inst, int t, int c, const bkr_sets
     int ok = at != NULL;
     bake_sim_free(sim);
     sim->n = span;
+    sim->dir0 = cl->playback_dir;
     ok = ok && (sim->fl = (uint8_t *)calloc(span + 1u, 1)) != NULL;
     for (int k = 1; ok && k < BAKE_SETS; k++) {
         if (!sets->e[k] || (sampled && k >= 11)) continue;   /* (no MIDI DLY, no SEQ ARP on Audio) */
@@ -232,6 +232,7 @@ static int bkr_collect(const seq8_instance_t *inst, int t, int c, const bkr_sets
                 cl->pp_dir_state = initial_pp_dir(cl->playback_dir);
                 if (x > from) { sim->fl[x] |= BAKE_SIM_CUT; sim->cuts = 1; }
             }
+            if (x == from) sim->dir0 = cl->playback_dir;
         }
         for (int k = 1; k < BAKE_SETS; k++)
             if (sim->v[k]) sim->v[k][x] = sim->end[k] = (int16_t)bkr_set_val(tr, sets, k, k, ct, win, clip_ticks, lpass, x, sim->end[k]);
@@ -305,9 +306,17 @@ static int bkr_plain_fx(const clip_pfx_params_t *p) {
     clip_pfx_params_t a = *p, d;
     clip_pfx_params_init(&d);
     a.gate_time = d.gate_time; a.note_length_mode = d.note_length_mode; a.quantize = d.quantize;
-    return !memcmp(&a, &d, sizeof a);
+    return fl_pfx_same(&a, &d);
 }
 
+static int bkr_reps(const play_fx_t *fx, const bake_sim_t *sim) {      /* the most echoes one note makes */
+    int reps = fx->repeat_times > 0 && fx->delay_level > 0 ? fx->repeat_times : 0;
+    if (sim->v[12] || sim->v[13]) {
+        reps = sim->v[13] ? 0 : fx->repeat_times;
+        for (uint32_t x = 0; sim->v[13] && x < sim->n; x++) if (sim->v[13][x] > reps) reps = sim->v[13][x];
+    }
+    return reps;
+}
 /* FEEDER: notes (as they are struck) through the track's effects: NOTE FX and
  * HARMONY, then the delay over the whole span, then SEQ ARP — into r->out,
  * ticks up to `span`, an echo past it as the copy's tail. `drum`: a lane's (no
@@ -321,13 +330,9 @@ static int bkr_effects(seq8_instance_t *inst, bkr_list_t *in, const bk_res_t *re
     const int sa = (int)inst->scale_aware;
     const bake_sim_t *sim = &res->sim;
     const int arp = !drum && (fx->arp.style || sim->v[20]);      /* (on the whole way, or now and then) */
-    int reps = fx->repeat_times > 0 && fx->delay_level > 0 ? fx->repeat_times : 0;
+    const int reps = bkr_reps(fx, sim);
     bake_note_t *a = NULL, *b = NULL;
     int na = 0, ok = 1;
-    if (sim->v[12] || sim->v[13]) {
-        reps = sim->v[13] ? 0 : fx->repeat_times;
-        for (uint32_t x = 0; sim->v[13] && x < sim->n; x++) if (sim->v[13][x] > reps) reps = sim->v[13][x];
-    }
     for (int k = 1; k < BAKE_SETS; k++) if (sim->v[k] && k != 4 && k != 5) plain = 0;
     qsort(in->v, (size_t)in->n, sizeof in->v[0], bkr_cmp);
     const size_t gcap = (size_t)in->n * (drum ? 1 : MAX_GEN_NOTES) + 1;
@@ -496,7 +501,8 @@ static int bkr_bake(seq8_instance_t *inst, bk_res_t *res) {
     if (res->kind == BK_MEL) {
         clip_t *s = bk_clip_snap(&inst->tracks[res->t].clips[res->c]);
         if (s) {
-            res->hash = bk_clip_hash(BK_H0, inst, s);
+            bk_clip_own(inst, res->t, res->c, s);
+            res->hash = bk_clip_hash(BK_H0, inst, s, -1);
             bkr_mel_fx(s, res->t, &fx);
             tps[0] = bkr_tps(res->span, s->ticks_per_step);
             ok = bkr_collect(inst, res->t, res->c, &sets, s, res->from, res->span, s->pfx_params.note_length_mode, &fx, 0, &res->sim, &raw)
@@ -510,7 +516,8 @@ static int bkr_bake(seq8_instance_t *inst, bk_res_t *res) {
             if (res->kind == BK_LANE && l != res->lane) continue;
             drum_lane_t *s = bk_lane_snap(dc, l);
             if (!s) { ok = 0; break; }
-            h = bk_lane_hash(h, inst, s, res->t, l);
+            bk_clip_own(inst, res->t, res->c, &s->clip);
+            h = bk_lane_hash(h, inst, s, res->t, l, -1);
             bake_post_drum_fx(s, res->t, &fx);
             tps[l] = bkr_tps(res->span, s->clip.ticks_per_step);
             raw.n = 0;
@@ -550,11 +557,13 @@ static int bkr_print_collect(seq8_instance_t *inst, bk_res_t *res, uint8_t ch) {
         uint64_t h = BK_H0;
         if (!dc) { bkr_sets_free(&sets); return 0; }
         for (int l = 0; l < DRUM_LANES; l++) if (!(res->pl[l] = bk_lane_snap(dc, l))) { bkr_sets_free(&sets); return 0; }   /* (bk_res_free) */
-        for (int l = 0; l < DRUM_LANES; l++) h = bk_lane_hash(h, inst, res->pl[l], res->t, l);
+        bk_lanes_own(inst, res->t, res->c, res->pl);
+        for (int l = 0; l < DRUM_LANES; l++) h = bk_lane_hash(h, inst, res->pl[l], res->t, l, -1);
         res->hash = h;
     } else {
         if (!(res->ps = bk_clip_snap(&tr->clips[res->c]))) { bkr_sets_free(&sets); return 0; }
-        res->hash = bk_clip_hash(BK_H0, inst, res->ps);
+        bk_clip_own(inst, res->t, res->c, res->ps);
+        res->hash = bk_clip_hash(BK_H0, inst, res->ps, -1);
     }
     res->hash += sh;
     for (int l = 0; ok && l < (drum ? DRUM_LANES : 1); l++) {
@@ -581,30 +590,37 @@ static int bkr_print_collect(seq8_instance_t *inst, bk_res_t *res, uint8_t ch) {
     return ok;
 }
 
-/* FEEDER, step 3: the module's output through the track's effects. What it
- * still plays past the region's end rings on as the copy's tail, as live. */
-static int bkr_print_finish(seq8_instance_t *inst, bk_res_t *res, const move_midi_fx_offline_ev_t *out, int n) {
-    const int drum = res->kind == BK_DCLIP;
+/* The module's output as notes; whatever is still open ends at `end`. 0 = no
+ * room. */
+static int bkr_pair(const move_midi_fx_offline_ev_t *out, int n, uint32_t end, bkr_list_t *got) {
     uint32_t open_at[128];
     uint8_t open_vel[128], is_open[128] = { 0 };
-    bkr_list_t got = { 0 }, one = { 0 };
-    uint16_t tps[DRUM_LANES] = { 0 };
-    play_fx_t fx;
     int ok = 1;
     for (int i = 0; ok && i <= n + 127; i++) {
-        /* (the last 128: whatever is still open ends at the region's end) */
+        /* (the last 128: the ones still open) */
         const uint8_t st = i < n ? (uint8_t)(out[i].status & 0xF0) : 0x80, p = i < n ? out[i].d1 : (uint8_t)(i - n);
-        const uint32_t at = i < n ? out[i].tick : res->span;
+        const uint32_t at = i < n ? out[i].tick : end;
         if (p > 127 || (st != 0x90 && st != 0x80)) continue;
         if (is_open[p]) {
             uint32_t g = at > open_at[p] ? at - open_at[p] : 1;
             if (g > 65535u) g = 65535u;
             const bake_note_t b = { open_at[p], (uint16_t)g, p, open_vel[p], p };
-            ok = bkr_put(&got, &b, 0);
+            ok = bkr_put(got, &b, 0);
             is_open[p] = 0;
         }
         if (st == 0x90 && out[i].d2 > 0) { is_open[p] = 1; open_at[p] = at; open_vel[p] = out[i].d2; }
     }
+    return ok;
+}
+
+/* FEEDER, step 3: the module's output through the track's effects. What it
+ * still plays past the region's end rings on as the copy's tail, as live. */
+static int bkr_print_finish(seq8_instance_t *inst, bk_res_t *res, const move_midi_fx_offline_ev_t *out, int n) {
+    const int drum = res->kind == BK_DCLIP;
+    bkr_list_t got = { 0 }, one = { 0 };
+    uint16_t tps[DRUM_LANES] = { 0 };
+    play_fx_t fx;
+    int ok = bkr_pair(out, n, res->span, &got);
     if (!drum) {
         bkr_mel_fx(res->ps, res->t, &fx);
         tps[0] = bkr_tps(res->span, res->ps->ticks_per_step);

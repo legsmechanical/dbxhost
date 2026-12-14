@@ -165,6 +165,15 @@ step('⭐ a scene bake waits the same way: SCENE BAKED and the row\'s re-read on
     READY = v[0].trim().split(/\s+/)[4] + ' 1'; ticks(1);
     assert(/SCENE/.test(popup()) && /BAKED/.test(popup()) && S.pendingSceneBakeResync > 0 && S.pendingSceneBakeClip === 3,
            'not said, or the row not re-read, once done: ' + popup());
+    /* the lanes baked in are gone: the automation list is read again with the row */
+    let lists = 0;
+    const get = globalThis.host_module_get_param, gets = globalThis.host_module_get_params;
+    globalThis.host_module_get_param = (k) => { if (k === 'pa_list') lists++; return get(k); };
+    ticks(40); lists = 0;                         /* (whatever was still waiting, read) */
+    S.pendingSceneBakeSeq = -1; S.pendingSceneBakeWait = 9; S.pendingSceneBakeResync = 1;
+    ticks(40);
+    globalThis.host_module_get_param = get;
+    assert(!S.pendingSceneBakeResync && lists === 1, 'the automation list was read ' + lists + ' times after the row');
     /* refused: said, nothing re-read */
     S.pendingSceneBakeResync = 0; S.actionPopupLines = []; sets.length = 0;
     commitSceneBake(4, 1, 0, 0); ticks(1);

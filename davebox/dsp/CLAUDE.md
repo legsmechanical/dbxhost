@@ -20,6 +20,7 @@ fixed positions. There are no extern declarations between them and **none compil
 | `seq8_drum.c` | 367 | drum per-lane play-effects engine (`drum_pfx_*`, `drum_lane_note_off_imm`) |
 | `seq8_arp.c` | 374 | SEQ ARP engine (`arp_*`) |
 | `seq8_bake.c` | 1270 | Print/Bake: offline pfx-chain apply, conductor bake offset, melodic/drum bakes |
+| `seq8_bake_auto.c` | ~400 | a bake with the clip's own effects automated (`bka_*`): the passes played through the lanes a tick at a time, for a clip, a scene, the print and the export |
 | `seq8_convert.c` | 306 | track-type conversion (melodic ↔ drum ↔ conduct) |
 | `seq8_set_param.c` | 1248 | `sp_ctx_t` + the dispatcher shell; branch bodies live in `dsp/setparam/` |
 | `seq8_render.c` | 1146 | `render_block` (audio-callback driver) + master-clock seam helpers |

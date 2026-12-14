@@ -1496,6 +1496,7 @@ export function _tickImpl() {
                 }
                 if (names.length) showActionPopupFor(3500, 'SCENE BAKED', 'Still follows the', 'Conductor: T' + names.join(' T'));
             }
+            automationNoteListChangedElsewhere();    /* (the clips' effects' automation went into their notes) */
             forceRedraw();
         }
     }

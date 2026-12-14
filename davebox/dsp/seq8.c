@@ -12157,13 +12157,16 @@ static void undo_begin_row_pair(seq8_instance_t *inst, int srcRow, int dstRow) {
 }
 
 /* Snapshot all 8 tracks at a given clip for scene bake undo.
- * Melodic clips go into undo_clips[]; drum clips via drum_row_snap. */
+ * Melodic clips go into undo_clips[]; drum clips via drum_row_snap — and into
+ * undo_clips[] too where the bake takes automation of its Direction out of
+ * one (the row image holds no automation). */
+static int undo_scene_takes(const seq8_instance_t *inst, int t, int c);   /* seq8_bake_auto.c */
 static void undo_begin_scene_bake(seq8_instance_t *inst, int clip) {
     song_undo_opened(inst);          /* (a cut's moved links: not this step's) */
     undo_clip_step_fresh(inst);
     int t, mc = 0;
     for (t = 0; t < NUM_TRACKS; t++) {
-        if (inst->tracks[t].pad_mode != PAD_MODE_DRUM) {
+        if (undo_scene_takes(inst, t, clip)) {
             undo_take_clip(inst, mc, t, clip);
             mc++;
         }
@@ -12400,6 +12403,7 @@ static void clip_send_program(seq8_track_t *tr, const clip_t *cl) {
 #include "seq8_convert.c"
 #include "seq8_param_auto.c"
 #include "seq8_bake_region.c"
+#include "seq8_bake_auto.c"
 #include "seq8_resample.c"
 #include "seq8_merge_audio.c"
 #include "seq8_audio_rec.c"
