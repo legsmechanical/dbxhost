@@ -205,13 +205,26 @@ static void cases(void) {
         }
         hx_destroy(h);
     }
+    /* a region shorter than the clip, its copy made longer: a Shot it cut
+     * short is not played again, a Loop repeats what it held */
+    {
+        const lay_t a[1] = { { 0, 8, 0, 0, 0 } }, b[1] = { { 0, 24, 0, 0, 8 } };
+        h = rig(); link_rg(h, 0, 8); tail(h, 24);
+        ok(h, "song_unique", "0");
+        check_song(h, "a copy shorter than the clip", a, 1);
+        ok(h, "song_len", "0 24");
+        check_song(h, "a copy shorter than the clip, made longer", b, 1);
+        hx_destroy(h);
+    }
     /* a Free Shot of a sample much longer than its clip, cut by its region
      * and made longer: over from there, its time in the clip's loop or not */
     if (is_free() && is_shot()) {
         const lay_t b[1] = { { 0, 80, 0, 0, 48 } };
         g_smp = 64;
         h = rig(); link_rg(h, 0, 48); tail(h, 80);
-        ok(h, "song_unique", "0"); ok(h, "song_len", "0 80"); ok(h, "song_split", "56");
+        ok(h, "song_unique", "0"); ok(h, "song_len", "0 80");
+        check_song(h, "a long sample's copy made longer", b, 1);
+        ok(h, "song_split", "56");
         check_song(h, "a long sample's copy made longer, then split", b, 1);
         hx_destroy(h);
         g_smp = 32;
