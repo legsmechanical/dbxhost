@@ -13,7 +13,7 @@
  *    Direction lane included; one drum lane alone; the other lanes stay.
  * 4. The export renders what plays, and changes nothing; the print (offline
  *    and live).
- * Seeds: argv[1]..argv[2], default 1..200. */
+ * Seeds: argv[1]..argv[2], default 1..200, 215, 338. */
 #define SEQ8_DBX_DIR "/tmp/davebox-tests/bake-autom-dbx"
 #include "bake_fuzz.h"
 #include <sys/stat.h>
@@ -500,6 +500,9 @@ int main(int argc, char **argv) {
     if (argc < 2) { clips(); constant(); exports(); prints(); }
     int fails = 0;
     for (int s = s0; s <= s1; s++) fails += one(s);
+    /* (215: Retrigger turned off just before the loop point; 338: a Gate the
+     * loop starts again with ends the last step's note) */
+    if (argc < 2) fails += one(215) + one(338);
     printf("  automated clips baked, seeds %d..%d: %d failed (%d automated, %ld lanes, %ld on Direction, %ld wrapped), %ld notes compared, %ld ties, %ld unsteady live, %ld rounded\n",
            s0, s1, fails, g_seeds_autod, g_autos, g_dirs, g_wraps, g_cmp, g_ties, g_unsteady, g_rounds);
     HX_ASSERT(argc > 1 || (g_cmp > 2000 && g_dirs > 20 && g_wraps > 30), "control: enough was compared");
