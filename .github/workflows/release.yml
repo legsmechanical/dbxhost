@@ -80,9 +80,8 @@ jobs:
       - name: Attach to the release
         uses: softprops/action-gh-release@v1
         with:
-          # 0.0.x was a TEST build (Josh, 2026-09-28): a GitHub pre-release,
-          # never the repo's "latest". 1.0 onward is a full release.
-          prerelease: ${{ startsWith(github.ref_name, 'v0.0.') || contains(github.ref_name, '-') }}
+          # This tag is a TEST build: a pre-release, never the repo's "latest".
+          prerelease: true
           files: |
             davebox-sa-module.tar.gz
             davebox-uninstall-module.tar.gz

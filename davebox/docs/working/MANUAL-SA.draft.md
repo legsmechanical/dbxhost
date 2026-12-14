@@ -551,8 +551,8 @@ Samples and recordings from your Move library aren't part of a project and don't
 ## 5.6 Compatibility and What's Saved
 
 dAVEBOx opens every project an earlier version saved. A project saved by a newer dAVEBOx says
-PROJECT TOO NEW and is left as it is, never erased. Once saved, a project made before dAVEBOx 1.1
-opens in dAVEBOx 1.0.0 without its automation.
+PROJECT TOO NEW and is left as it is, never erased. dAVEBOx 2.0.1 says so for a project with a song,
+a clip longer than 16 bars or a very long automation lane, and opens the rest.
 
 dAVEBOx 1.1.3 and earlier can't read a project saved by this version, and ask to erase it. If you go
 back to one of those versions, answer No.
