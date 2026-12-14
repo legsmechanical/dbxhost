@@ -239,7 +239,10 @@ int main(void) {
 
     /* ---- a split whose copy the song's memory refuses partway (a Session lane
      * grew meanwhile): the lanes already grown for the half are let go ---- */
-    {
+    /* (what the split needs is measured first, the same split left to finish:
+     * memory is counted in whole pages, 16 KB on a Mac and 4 KB on the Move) */
+    size_t need = 0;
+    for (int pass = 0; pass < 2; pass++) {
         hx_t *h = hx_create(NULL);
         seq8_instance_t *inst = (seq8_instance_t *)h->inst;
         setup(h);
@@ -250,8 +253,19 @@ int main(void) {
         inst->tracks[2].drum_clips[0]->lane_p[6]->clip.length = 1024;
         hx_set_param(h, "t2_l7_note_add", "72 100 12");
         const int c = unique_row(h, 1024);
-        const size_t saved = g_cb_budget;
-        g_cb_budget = bytes() + 1720320 + 8192;      /* exactly what the split needs (measured: its two halves written out) */
+        const size_t saved = g_cb_budget, b0 = bytes();
+        if (!pass) {
+            hx_set_param(h, "song_clr", "-1 256 512");
+            HX_ASSERT(song_jobs_busy(inst), "control: the split accepted, nothing in its way");
+            for (int i = 0; i < 4000 && song_jobs_busy(inst); i++) {
+                hx_render(h, 1);
+                if (bytes() > b0 + need) need = bytes() - b0;
+            }
+            HX_ASSERT(!song_jobs_busy(inst) && song_dg(h).err == 0 && need, "control: the split goes through, its memory measured");
+            hx_destroy(h);
+            continue;
+        }
+        g_cb_budget = b0 + need + 8192;
         hx_set_param(h, "song_clr", "-1 256 512");
         HX_ASSERT(song_jobs_busy(inst), "control: the split accepted, its copies under way");
         HX_ASSERT(lane_grow_request(inst, 2, 0, 7, 1024), "control: a Session lane grows in the same block");

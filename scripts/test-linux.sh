@@ -13,7 +13,7 @@
 set -uo pipefail
 cd "$(dirname "$0")/.."
 
-IMAGE="${SCHWUNG_LINUX_TEST_IMAGE:-schwung-linux-tests}"
+IMAGE="${SCHWUNG_LINUX_TEST_IMAGE:-schwung-linux-tests-26.04}"
 TMPVOL="${SCHWUNG_LINUX_TEST_TMPVOL:-schwung-linux-tests-tmp}"
 LOG="$(mktemp -t schwung-linux-tests)"
 trap 'rm -f "$LOG"' EXIT

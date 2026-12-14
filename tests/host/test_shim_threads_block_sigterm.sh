@@ -7,7 +7,7 @@ cd "$(dirname "$0")/../.."
 bin="build/tests/test_shim_threads_block_sigterm"
 mkdir -p "$(dirname "$bin")"
 
-cc -std=gnu11 -Wall -Wextra -Wno-unused-parameter \
+cc -std=gnu11 -D_GNU_SOURCE -Wall -Wextra -Wno-unused-parameter \
   -Isrc/host \
   tests/host/test_shim_threads_block_sigterm.c \
   -o "$bin" -lpthread

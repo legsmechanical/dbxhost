@@ -76,8 +76,15 @@ source "$T/stop" > "$T/stop.out" 2>&1
 dt=$(( $(date +%s) - t0 ))
 [ "$dt" -le 5 ] && ok "the stop returns (${dt}s)" || bad "the stop took ${dt}s"
 ! kill -0 "$_mlsr_pid" 2>/dev/null && ok "the reader is gone" || bad "the reader survived"
-left=""; for k in $kids; do kill -0 "$k" 2>/dev/null && left="$left $k"; done
-sleep 0.2; pgrep -f 'tail -n 0 -F /dev/null' >/dev/null && left="$left tail"
+# A killed process takes a moment to go, and stays a zombie until its new parent
+# reaps it: half a second, and a zombie counts as gone.
+alive() { [ -r "/proc/$1/status" ] && ! grep -q '^State:[[:space:]]*Z' "/proc/$1/status" 2>/dev/null; }
+for _ in 1 2 3 4 5; do
+    left=""; for k in $kids; do alive "$k" && left="$left $k"; done
+    [ -z "$left" ] && break
+    sleep 0.1
+done
+pgrep -f 'tail -n 0 -F /dev/null' >/dev/null && left="$left tail"
 [ -z "$left" ] && ok "its pipeline is gone too" || { bad "left behind:$left"; pkill -9 -f 'tail -n 0 -F /dev/null'; }
 grep -q 'ignored TERM' "$T/stop.out" && ok "and it says so" || bad "no log line: $(cat "$T/stop.out")"
 

@@ -1224,7 +1224,9 @@ int main(void) {
      * at most (32 / 64 / 32 / 134 frames of these takes); through the
      * tempo change Bungee was fed that hair-different speed and its frames
      * moved more, its path (bypass, anchors) the same. Vintage's did not
-     * move. ---- */
+     * move. Where Bungee really stretches (the tempo change, Warp at another
+     * Speed and Pitch) its floats round differently on each platform: those
+     * two are compared only where they were pinned. ---- */
     g_smp = "ramp8.wav";
     {
         static const struct { int mode; const char *name; unsigned long h; } PIN[] = {
@@ -1234,6 +1236,12 @@ int main(void) {
         };
         for (unsigned k = 0; k < sizeof PIN / sizeof PIN[0]; k++) {
             char m[200];
+#if !(defined(__APPLE__) && defined(__aarch64__))
+            if (PIN[k].mode == M_WARP && (!strcmp(PIN[k].name, "bpmchange") || !strcmp(PIN[k].name, "speed_pitch"))) {
+                printf("  skip — Warp, %s: audio pinned on darwin-arm64\n", PIN[k].name);
+                continue;
+            }
+#endif
             g_mode = PIN[k].mode;
             hx_t *h = rig();
             seq8_instance_t *I = (seq8_instance_t *)h->inst;

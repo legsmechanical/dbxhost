@@ -6,12 +6,16 @@
 # 8 are meaningful — so a test can pass locally and fail in CI with no bug in
 # the code under test. This image lets the suite run on glibc before a push.
 #
-# Mirrors .github/workflows/ci.yml's host-tests job: ubuntu + ripgrep + Pillow. node is
+# Mirrors .github/workflows/ci.yml's host-tests job: ubuntu + ripgrep + Pillow. Keep the
+# release below at what `ubuntu-latest` is (a run's "Set up job" names it): a newer gcc
+# turned a warning into an error there while this image, still on 24.04, passed. When it
+# moves, change the image name in scripts/test-linux.sh too, so a built one is not reused.
+# node is
 # added explicitly because the GitHub runner image ships it ambiently and the
 # job never installs it — ~51 of the .sh tests shell out to node and would
 # otherwise fail here for a reason CI never sees.
 # Built for the host's own architecture, so it runs natively (no emulation).
-FROM ubuntu:24.04
+FROM ubuntu:26.04
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
       build-essential \
@@ -21,6 +25,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
       python3-pil \
       ca-certificates \
       git \
+      procps \
     && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /repo
