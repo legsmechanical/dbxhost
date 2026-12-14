@@ -1,10 +1,7 @@
 /* dAVEBOx remote UI — the Screen view as its OWN WINDOW, so it reads as an app
  * beside the Move rather than a page inside a browser.
  *
- *   In the editor  a Pop out button opens the screen alone (?screen=1) in a
- *                  window of its own, sized to the screen; the editor stays as
- *                  it was.
- *   As a window    (?screen=1) the stage fills the window (web_ui_hud_source.js
+ *   As a page      (?screen=1, HUD in the site ribbon) the stage fills the window (web_ui_hud_source.js
  *                  rescale), and full screen is one gesture away: the button,
  *                  F, or a double-click; Esc leaves (the browser's own). The
  *                  controls show while the pointer moves and fade after a
@@ -30,12 +27,6 @@
     const p = (el.requestFullscreen || el.webkitRequestFullscreen).call(el);
     if (p && p.catch) p.catch(() => { /* refused (no gesture) — nothing to undo */ });
   }
-  /* the screen alone in a window sized to the screen (web_ui_app.js) */
-  function popOut() {
-    const w = Math.max(800, view.getBoundingClientRect().width);
-    window.dbxApp.popOut('screen', 'davebox-screen', w, w / 2 + 28);
-  }
-
   const bar = document.createElement('div');
   bar.className = 'hud-appbar';
   view.appendChild(bar);
@@ -47,10 +38,7 @@
     return b;
   }
 
-  if (!H.appWindow) {
-    button('Pop out', 'Open the screen in its own window', popOut);
-    return;
-  }
+  if (!H.appWindow) return;
 
   /* ---- the window ---- */
   /* the app tags (web_ui_app.js). The screen runs under the status bar (it is

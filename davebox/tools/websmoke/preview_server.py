@@ -20,4 +20,6 @@ class H(http.server.SimpleHTTPRequestHandler):
                 self.path = "/tests/fixtures/" + rest
         super().do_GET()
     def log_message(self, *a): pass
-http.server.ThreadingHTTPServer(("", 8199), functools.partial(H, directory=DIR)).serve_forever()
+class Server(http.server.ThreadingHTTPServer):
+    request_queue_size = 64   # the page asks for all its scripts at once; the default 5 drops some
+Server(("", 8199), functools.partial(H, directory=DIR)).serve_forever()

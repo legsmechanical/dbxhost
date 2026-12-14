@@ -76,6 +76,7 @@ const top = d.getElementById("top");
 const topControls = top.querySelectorAll("button, select, input, a").length;
 ok("topBarLighter", topControls <= 20, topControls);
 ok("topKeepsViews", !!top.querySelector("#viewSeq") && !!top.querySelector("#viewSound"));
+ok("viewOrder", [...top.querySelectorAll("#viewseg button")].map(b => b.textContent.trim()).join("|") === "Sequencer|Sound|Mixer|Song");
 ok("topKeepsTransport", !!top.querySelector("#xport"));
 ok("topKeepsTools", !!top.querySelector("#toolDraw") && !!top.querySelector("#hUndo"));
 ok("zoomLeftTopBar", !top.querySelector("#zrst") && !top.querySelector("#snap"));
@@ -93,9 +94,24 @@ ok("siteLinksInert", !!sl && sl.classList.contains("inert"));
 const anchors = sl ? [...sl.querySelectorAll("a")] : [];
 /* the SET and ORDER must match the manager's base.html nav — that is the whole
  * point of the ribbon; a drift here is the inconsistency it exists to remove */
-ok("siteLinkLabels", anchors.map(a => a.textContent.trim()).join("|") === "Mirror|Projects|Files|Help|Config|System",
+ok("siteLinkLabels", anchors.map(a => a.textContent.trim()).join("|") === "Mirror|HUD|Projects|Files|Help|Config|System",
   JSON.stringify(anchors.map(a => a.textContent.trim())));
-ok("inertLinksCannotNavigate", anchors.length === 6 && anchors.every(a => !a.getAttribute("href")));
+ok("inertLinksCannotNavigate", anchors.length === 7 && anchors.every(a => !a.getAttribute("href")));
+
+/* ---- the editor pops out into a window of its own (web_ui_app.js) ---- */
+{
+  const opened = [], saveOpen = window.open;
+  window.open = (url, name, feat) => { opened.push([url, name, feat]); return null; };
+  d.getElementById("popEditor").click();
+  window.open = saveOpen;
+  const u = opened[0] ? new URL(opened[0][0], "http://localhost:8199/") : null;
+  ok("editorPopsOut", opened.length === 1 && u.searchParams.get("app") === "1" && !u.searchParams.has("screen") &&
+    u.hash === window.location.hash && opened[0][1] === "davebox-editor" && /popup/.test(opened[0][2]), JSON.stringify(opened));
+  ok("pageIsNoApp", !d.querySelector('link[rel="manifest"]') && !d.body.classList.contains("app-window"));
+}
+/* ---- the HUD is a page of its own: the editor never shows it, whatever it is asked ---- */
+window.setView("screen");
+ok("editorNeverShowsTheHud", !d.getElementById("screenview").classList.contains("on") && d.body.dataset.view === "seq", d.body.dataset.view);
 
 /* ---- the clip badge is gone, and nothing still writes to it ---- */
 ok("clipBadgeGone", !d.getElementById("clipname"));

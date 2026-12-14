@@ -90,14 +90,6 @@ d.body.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'v', bubbles: tr
 const vOn = sel.classList.contains('on');
 d.body.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'b', bubbles: true }));
 ok('...and it is the whole editor: its keys reach it (V select, B draw)', vOn && draw.classList.contains('on'));
-/* the Screen view inside it still pops out on its own */
-window.setView('screen');
-const pop = [...d.querySelectorAll('#screenview .hud-appbtn')].find((b) => /pop out/i.test(b.textContent));
-const opened = []; window.open = (u, n, f) => { opened.push([u, n]); return null; };
-if (pop) pop.click();
-ok('...its Screen view still pops out into the screen window', !!pop && opened.length === 1 && new URL(opened[0][0], 'http://x/').searchParams.get('screen') === '1' &&
-   !new URL(opened[0][0], 'http://x/').searchParams.has('app') && opened[0][1] === 'davebox-screen', JSON.stringify(opened));
-
 console.log(JSON.stringify(out, null, 1));
 if (fails.length) { console.log('FAILED: ' + fails.join(' | ')); process.exit(1); }
 console.log('ALL PASS');

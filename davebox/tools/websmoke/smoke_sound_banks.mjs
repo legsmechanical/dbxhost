@@ -110,9 +110,9 @@ if (synthKey) {
   await new Promise(r => setTimeout(r, 60));
   const hdr = d.querySelector('#sound .sndcard[data-comp="synth"] .sndcard-h');
   ok("uiSwitchInHeader", !!(hdr && hdr.querySelector('.snduigroup')));
-  const btns = hdr ? [...hdr.querySelectorAll('.snduibtn')].map(b => b.textContent) : [];
+  const btns = hdr ? [...hdr.querySelectorAll('.snduigroup:not(.sndkind) .snduibtn')].map(b => b.textContent) : [];
   ok("switchLabels", btns.join("|") === "Custom UI|Generic", JSON.stringify(btns));
-  const active = hdr && hdr.querySelector('.snduibtn.active');
+  const active = hdr && hdr.querySelector('.snduigroup:not(.sndkind) .snduibtn.active');
   ok("activeIsCustomUI", !!active && active.textContent === "Custom UI", active && active.textContent);
   /* the link must be in the HEADER, not under a 60vh iframe in the body */
   ok("openInTabInHeader", !!(hdr && hdr.querySelector('.sndopen')));
@@ -121,12 +121,12 @@ if (synthKey) {
   const href = hdr && hdr.querySelector('.sndopen') && hdr.querySelector('.sndopen').getAttribute('href');
   ok("openInTabCarriesSlot", !!href && /schwungStandalone=1&slot=\d+/.test(href), href);
   /* clicking Generic switches and re-marks the active segment */
-  const gen = hdr && [...hdr.querySelectorAll('.snduibtn')].find(b => b.textContent === "Generic");
+  const gen = hdr && [...hdr.querySelectorAll('.snduigroup:not(.sndkind) .snduibtn')].find(b => b.textContent === "Generic");
   if (gen) {
     gen.dispatchEvent(new window.Event('click', { bubbles: true }));
     await new Promise(r => setTimeout(r, 80));
     const hdr2 = d.querySelector('#sound .sndcard[data-comp="synth"] .sndcard-h');
-    const act2 = hdr2 && hdr2.querySelector('.snduibtn.active');
+    const act2 = hdr2 && hdr2.querySelector('.snduigroup:not(.sndkind) .snduibtn.active');
     ok("switchToGenericSticks", !!act2 && act2.textContent === "Generic", act2 && act2.textContent);
     ok("switchLeavesLinkInHeader", !!(hdr2 && hdr2.querySelector('.sndopen')));
   }

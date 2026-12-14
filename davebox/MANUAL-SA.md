@@ -3111,6 +3111,7 @@ Go to `http://move.local:7700` in a browser on the same network as the Move. The
 The ribbon along the top links to the other pages of the [web manager](#303-davebox-and-official-schwung):
 
 - Mirror: a live view of the Move's screen and controls, with a fading finger on each control you use, for making videos. Record saves a video with the device's sound.
+- HUD: dAVEBOx's screen, redrawn large and in color. See [The HUD](#296-the-hud).
 - Projects: back up and restore projects. See [Backing Up and Moving Projects](#55-backing-up-and-moving-projects).
 - Files: upload and download files.
 - Help: this manual and the Quick Start.
@@ -3121,7 +3122,7 @@ The header holds a BPM field, a settings pop-up (⚙) for tempo, key, scale, swi
 
 ### 29.1.1 Switching Views
 
-The header switches between the sequencer, Song, Mixer, Sound and HUD. To edit a track's sound, press its instrument name in the Mixer, or its track header in the sequencer. The addresses `#seq`, `#song`, `#mix` and `#sound` can be bookmarked.
+The header switches between Sequencer, Sound, Mixer and Song. To edit a track's sound, press its instrument name in the Mixer, or its track header in the sequencer. The addresses `#seq`, `#song`, `#mix` and `#sound` can be bookmarked.
 
 ## 29.2 The Sequencer
 
@@ -3210,7 +3211,7 @@ The HUD (heads-up display) is dAVEBOx's screen, redrawn large and in color, with
 
 <img src="docs/working/img/web-hud.png" alt="The HUD on the DELAY bank: the track and clip, the page bar, every knob with its value, and the control hints.">
 
-To open the HUD in its own window, for example on a tablet beside the Move, press Pop out.
+Press HUD in the ribbon along the top, next to Mirror. It opens in its own tab, so it can stay up on another screen, for example on a tablet beside the Move.
 
 Some of the HUD works the Move:
 

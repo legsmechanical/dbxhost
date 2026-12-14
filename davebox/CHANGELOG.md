@@ -97,6 +97,8 @@ the section into a versioned heading at release time.
   (was 160), making room for long songs.
 
 ### Changed
+- **The browser editor's views are in a new order**: Sequencer, Sound, Mixer, Song. The HUD is no
+  longer one of them: it is in the ribbon along the top, next to Mirror, and opens in its own tab.
 - **A drum lane's note is set for the whole track, not per clip.** Every clip on the track, and
   the song, plays a lane on the same note, so retuning a lane in one clip no longer leaves the
   track's other clips and song regions on the old note. A clip copied from another drum track plays

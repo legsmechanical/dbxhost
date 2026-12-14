@@ -58,6 +58,7 @@ const ok = (n, c, x) => { out[n] = c ? 'PASS' : ('FAIL ' + (x === undefined ? ''
 
 /* the window: the screen alone, the stage filling the window's shape */
 ok('the screen alone: editor hidden, Screen view open', d.body.classList.contains('screen-only') && d.getElementById('screenview').classList.contains('on') && H.appWindow === true);
+ok('...and it leaves the editor\'s last view alone', window.localStorage.getItem('dbx_view') === null, window.localStorage.getItem('dbx_view'));
 const view = d.getElementById('screenview'), fit = d.getElementById('hudfit');
 const size = (w, h) => { Object.defineProperty(view, 'clientWidth', { value: w, configurable: true }); Object.defineProperty(view, 'clientHeight', { value: h, configurable: true }); H.rescale(); return parseInt(fit.style.getPropertyValue('--stage-h'), 10); };
 ok('the stage takes the window\'s shape: 16:10 → 600 tall', size(1440, 900) === 600, size(1440, 900));
@@ -88,7 +89,7 @@ ok('the screen runs under the status bar (translucent), even where the page says
 /* installable: the app tags, only in this mode */
 const mani = d.querySelector('link[rel="manifest"]');
 ok('it names itself an app: manifest, Apple tags, its title', !!mani && mani.getAttribute('href') === 'web_ui_screen.json' &&
-   !!d.querySelector('meta[name="apple-mobile-web-app-capable"][content="yes"]') && !!d.querySelector('link[rel="apple-touch-icon"]') && d.title === 'dAVEBOx Screen');
+   !!d.querySelector('meta[name="apple-mobile-web-app-capable"][content="yes"]') && !!d.querySelector('link[rel="apple-touch-icon"]') && d.title === 'dAVEBOx HUD');
 ok('...one of each, never a second copy of a tag the page already has', ['apple-mobile-web-app-capable', 'mobile-web-app-capable', 'apple-mobile-web-app-status-bar-style', 'theme-color']
    .every((n) => d.querySelectorAll('meta[name="' + n + '"]').length <= 1) && d.querySelectorAll('link[rel="manifest"]').length === 1);
 const m = JSON.parse(readFileSync(new URL('./web_ui_screen.json', ROOT), 'utf8'));

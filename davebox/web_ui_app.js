@@ -1,7 +1,7 @@
 /* dAVEBOx remote UI — the editor and the Screen view as WINDOWS of their own,
  * each installable as its own app, so neither has to live inside a browser tab.
  *
- *   ?app=1     the editor (Sequencer / Mixer / Sound / Screen) alone: no site
+ *   ?app=1     the editor (Sequencer / Sound / Mixer / Song) alone: no site
  *              ribbon, the views and the toolbar only. It lays itself out to
  *              whatever size the window is (the layout is responsive), and
  *              opens on the view in the address (#seq, #mix ...) or the last one.
@@ -14,7 +14,7 @@
  * never offered for install as one of them by accident.
  *
  * The editor's toolbar has Pop out (the editor in its own window); the Screen
- * view has its own (web_ui_hud_app.js). Shared here: window.dbxApp. */
+ * view opens from HUD in the site ribbon. Shared here: window.dbxApp. */
 (function () {
   const q = new URLSearchParams(location.search);
   const mode = q.has('screen') ? 'screen' : q.has('app') ? 'editor' : null;

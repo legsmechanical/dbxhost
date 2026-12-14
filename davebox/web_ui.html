@@ -664,7 +664,7 @@ body.ed #songv{flex:0 1 276px}
 <body><div id="app">
   <!-- The SITE ribbon: identity + where else you can go. Deliberately the same
        shape as the manager's own pages (schwung-manager/templates/base.html), so
-       the browser editor, Mirror, Files, Help, Config and System read as one app
+       the browser editor, Mirror, the HUD, Files, Help, Config and System read as one app
        rather than a tool that links out to a different site. Slim on purpose —
        it is navigation, not a toolbar. ⚠ Keep it in step with base.html and with
        `#site` in the manager's style.css (tests/host/test_site_ribbon_sync.sh
@@ -675,6 +675,7 @@ body.ed #songv{flex:0 1 276px}
     <a class="sitebrand" href="/" title="dAVEBOx">dAVEBO<span class="dot">x</span></a>
     <span class="sitelinks">
       <a href="/mirror" target="_blank" rel="noopener" title="Live view of the Move's screen">Mirror</a>
+      <a href="/?screen=1" target="_blank" rel="noopener" title="HUD: dAVEBOx's screen, redrawn large and in color">HUD</a>
       <a href="/projects" target="_blank" rel="noopener" title="Back up and restore projects">Projects</a>
       <a href="/files" target="_blank" rel="noopener" title="Browse files on the device">Files</a>
       <a href="/help" target="_blank" rel="noopener" title="Manual &amp; help">Help</a>
@@ -686,10 +687,9 @@ body.ed #songv{flex:0 1 276px}
     <span class="badge pill" id="connpill" title="Connection to the Move — ~ toggles diagnostics">…</span>
     <span class="seg views" id="viewseg" title="Views — the selected track is shared across them">
       <button id="viewSeq" class="on">Sequencer</button>
-      <button id="viewSong">Song</button>
-      <button id="viewMix">Mixer</button>
       <button id="viewSound">Sound</button>
-      <button id="viewScreen" title="HUD: dAVEBOx's screen, redrawn in colour — follows the device">HUD</button></span>
+      <button id="viewMix">Mixer</button>
+      <button id="viewSong">Song</button></span>
     <button class="ghost" id="xport" title="Start / stop transport">▶</button>
     <span class="badge play" id="transport">—</span>
     <span id="globals"></span>

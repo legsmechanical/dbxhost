@@ -138,7 +138,7 @@ const drag = (g, x0, x1, y, o) => { for (const [t, x] of [['pointerdown', x0], [
 {
     const mix = src('web_ui_mix.js'), a = mix.indexOf('function setView('), body = mix.slice(a, mix.indexOf('\n}\n', a) + 2);
     const el = { style: {}, dataset: {}, classList: { toggle() {}, add() {}, remove() {} } };
-    const G = { VIEWS: ['seq', 'song', 'mix', 'sound', 'screen'], curView: 'sound', closed: 0, location: { hash: '' }, localStorage: { setItem() {} },
+    const G = { VIEWS: ['seq', 'sound', 'mix', 'song'], HUD_PAGE: false, curView: 'sound', closed: 0, location: { hash: '' }, localStorage: { setItem() {} },
         document: { getElementById: () => el, body: el }, closePicker() { G.closed++; } };
     for (const f of ['songClose', 'hudShow', 'songPanes', 'ensureMixSub', 'renderMixer', 'placeClipRibbon', 'renderMiniRibbon', 'renderSound', 'sndListen', 'layout', 'draw', 'fitView', 'renderSession', 'renderChrome', 'paint', 'mixSync', 'updateMixSub', 'syncMixSub']) G[f] = () => {};
     vm.createContext(G); vm.runInContext(body, G);

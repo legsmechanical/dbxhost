@@ -112,7 +112,7 @@ const ps = d.querySelector("#globalpop .popsite");
 const ribbon = [...d.querySelectorAll("#site .sitelinks a")].map(a => a.textContent.trim());
 ok("popoverHasSiteLinks", !!ps && [...ps.querySelectorAll("a")].map(a => a.textContent.trim()).join("|") === ribbon.join("|"),
   ps ? ps.textContent.replace(/\s+/g, " ") : "none");
-ok("ribbonUntouched", ribbon.length === 6 && d.querySelectorAll("#site .sitelinks").length === 1);
+ok("ribbonUntouched", ribbon.length === 7 && d.querySelectorAll("#site .sitelinks").length === 1);
 
 console.log(JSON.stringify(out, null, 1));
 console.log(fails.length ? "FAILED: " + fails.join(", ") : "ALL PASS");

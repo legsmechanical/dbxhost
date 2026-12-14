@@ -545,9 +545,12 @@ function jumpTo(view, t) {
   setView(view);
 }
 
-const VIEWS = ["seq", "song", "mix", "sound", "screen"];
+const VIEWS = ["seq", "sound", "mix", "song"];
+/* ?screen=1, the site ribbon's HUD: a page of its own, on the HUD and nothing else */
+const HUD_PAGE = new URLSearchParams(location.search).has("screen");
 function setView(view, fromHash) {
-  if (VIEWS.indexOf(view) < 0) view = "seq";
+  if (HUD_PAGE) view = "screen";
+  else if (VIEWS.indexOf(view) < 0) view = "seq";
   if (view !== "song") songClose();            /* a region's clips are open in the Song view alone */
   const seqOn = view === "seq", soundOn = view === "sound", screenOn = view === "screen";
   const changed = view !== curView;
@@ -565,7 +568,6 @@ function setView(view, fromHash) {
   document.getElementById("viewSong").classList.toggle("on", view === "song");
   document.getElementById("viewMix").classList.toggle("on", mixVisible);
   document.getElementById("viewSound").classList.toggle("on", soundOn);
-  document.getElementById("viewScreen").classList.toggle("on", screenOn);
   hudShow(screenOn);                           /* web_ui_hud_source.js, parsed before any event fires */
   /* both non-sequencer views read the mixer wire namespace (the sound view for
    * the track's strip and its instrument's name); the sequencer's mini-mixer
@@ -588,6 +590,7 @@ function setView(view, fromHash) {
       el.classList.remove("viewfade"); void el.offsetWidth; el.classList.add("viewfade");
     }
   }
+  if (HUD_PAGE) return;                        /* never the editor's last view */
   try { localStorage.setItem("dbx_view", view); } catch (e) { /* ignore */ }
   /* the address bar mirrors the view: back/forward walk view history, and a
    * bookmark (or a phone home-screen shortcut) opens straight into a view */
@@ -601,7 +604,6 @@ window.addEventListener("hashchange", () => {
 });
 document.getElementById("viewSeq").onclick = () => setView("seq");
 document.getElementById("viewMix").onclick = () => setView("mix");
-document.getElementById("viewScreen").onclick = () => setView("screen");
 
 /* strips follow the model (selection, routing, instrument) at snapshot cadence;
  * a light interval covers M changes without hooking applyParams */

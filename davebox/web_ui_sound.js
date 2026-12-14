@@ -322,7 +322,7 @@ function sndButton(text, title, go) {
 /** Keys / Drums, for a track that plays an instrument. */
 function sndModeSwitch(t) {
   const g = document.createElement("span");
-  g.className = "snduigroup";
+  g.className = "snduigroup sndkind";
   const drum = isDrumTrack(t);
   [["Keys", false], ["Drums", true]].forEach(([label, d]) => {
     const b = document.createElement("button");
@@ -794,6 +794,6 @@ document.getElementById("viewSound").onclick = () => setView("sound");
 try {
   const h = (location.hash || "").slice(1);
   const v = VIEWS.indexOf(h) >= 0 ? h : localStorage.getItem("dbx_view");
-  if (new URLSearchParams(location.search).has("screen")) setView("screen");   /* standalone */
+  if (HUD_PAGE) setView("screen");
   else if (VIEWS.indexOf(v) > 0) setView(v);
 } catch (e) { /* ignore */ }
