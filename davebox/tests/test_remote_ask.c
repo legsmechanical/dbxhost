@@ -118,6 +118,15 @@ static void test_song_fields(void) {
     song_play_from(h, 16);
     hx_render(h, 4);
     HX_ASSERT(!strncmp(field(h, "rui_song_pos", b, sizeof b), "1:16:0:", 7), b);
+    /* the loop coming round is an edit of nothing: the browser runs the place
+     * on by itself, and must be told */
+    hx_set_param(h, "song_loop_on", "1");
+    hx_render(h, 200);
+    c0 = I->rui_content_rev;
+    hx_render(h, 60);
+    HX_ASSERT_EQ_INT((int)(I->rui_content_rev - c0), 0);          /* (and nothing said while it only plays) */
+    hx_render(h, 700);                                            /* 2 s: once round at 120 */
+    HX_ASSERT(I->rui_content_rev != c0, "the loop coming round moves the rev");
     hx_destroy(h);
 }
 

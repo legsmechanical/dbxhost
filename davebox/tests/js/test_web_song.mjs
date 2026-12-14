@@ -21,6 +21,7 @@ function page() {
         const e = { id, style: {}, dataset: {}, innerHTML: '', textContent: '', scrollLeft: 0, clientWidth: 1000, clientHeight: 300, on,
             classList: { set: new Set(), toggle(c, v) { v ? this.set.add(c) : this.set.delete(c); } },
             addEventListener: (t, f) => { (on[t] = on[t] || []).push(f); }, setPointerCapture() {}, appendChild() {}, remove() {},
+            get firstChild() { return this.innerHTML ? (e.kid = e.kid || {}) : null; },
             querySelector: q => e['q' + q] || (e['q' + q] = el(q)),
             getBoundingClientRect: () => ({ left: 0, top: 0, right: 1000, bottom: 300 }),
             fire(t, ev) { (on[t] || []).forEach(f => f(Object.assign({ preventDefault() {}, isPrimary: true, button: 0, pointerId: 1, pointerType: 'mouse' }, ev))); } };
@@ -103,6 +104,35 @@ const drag = (g, x0, x1, y, o) => { for (const [t, x] of [['pointerdown', x0], [
     check(g.notices.pop() === 'Can not change. T1 is recording' && done.join() === 'false', 'a refusal is shown as a sentence');
     g.askDevice('inst 0 60', {}); g.answer(3, 'Its notes will be cleared'); g.confirms[1].yes('alt');
     check(g.asks().pop() === 'inst 0 60 resample', 'the second way to say yes');
+}
+/* ---- a job that holds the Move ---- */
+{
+    const g = load(), made = [];
+    const mk = g.document.createElement;
+    g.document.createElement = (t) => { const e = mk(t); made.push(e); return e; };
+    g.push({ rui_busy: 'RENDERING AUDIO|Track 3  40%|Back cancels' });
+    const row = made[0]['q.dlgbtns'];
+    row.firstChild.onclick();
+    check(g.asks().pop() === 'bakecancel', 'which the Move is asked at once');
+    check(/Cancel/.test(row.innerHTML) && !/Back/i.test(made[0].qp.textContent), 'one Back ends there has a Cancel here, and no word of Back');
+    g.push({ rui_busy: 'MERGING' });
+    check(g.get('busyEl') !== null, 'the card stays up for the next');
+    g.push({ rui_busy: '' });
+    check(g.get('busyEl') === null, 'and goes with the job');
+}
+/* ---- the roll is fitted to the clip's own notes ---- */
+{
+    const seq = src('web_ui_seq.js'), cut = (n) => { const a = seq.indexOf('function ' + n + '('); return seq.slice(a, seq.indexOf('\n}\n', a) + 2); };
+    const el = { clientWidth: 800, clientHeight: 400, style: {}, getContext: () => ({ setTransform() {} }) };
+    const G = { Math, RULER: 20, STEPBAND: 20, VW: 0, VH: 0, VVW: 0, VVH: 0, P: '', selNote: 0, selStep: 0, selDrum: 0, allLanes: 0,
+        suppressRefreshUntil: 0, centerKey: '', fits: [], cv: el, vc: el, ctx: { setTransform() {} }, vctx: { setTransform() {} },
+        window: {}, document: { getElementById: () => el }, R: { setParam() {} }, setTimeout() {}, refresh() {}, buildRows() {}, clampScroll() {},
+        renderSession() {}, renderChrome() {}, songSelected() {}, isDrum: () => false, fitView: () => G.fits.push(G.M.notes), M: { sel: { t: 0, c: 0 }, notes: 'old' } };
+    vm.createContext(G);
+    vm.runInContext(cut('layout') + cut('selectClip'), G);
+    G.layout(); G.selectClip(0, 22); G.layout();
+    G.M = { sel: { t: 0, c: 22 }, notes: 'its own' }; G.layout(); G.layout();
+    check(G.fits.join() === 'old,old,its own', '⚠ a layout before the clip\'s notes are in does not count: ' + G.fits.join());
 }
 /* ---- gestures on the timeline ---- */
 {
