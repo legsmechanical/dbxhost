@@ -138,6 +138,14 @@ ok("chipOfARegionCopy", !menu() && !!$(".trkgear") && /Track 1/.test($(".trkgear
 d.dispatchEvent(new window.KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
 window.eval('setView("seq")'); ok("anotherViewCloses", !menu());
 
+/* ---- the Song timeline: a pen's barrel button is a right-click there too ---- */
+window.eval('setView("song")'); await sleep(400);
+{ const scv = $("#songcv"), o = { clientX: 300, clientY: 60, button: 2, pointerType: "pen", isPrimary: true };
+  fire(scv, "pointerdown", o); fire(scv, "pointerup", o); fire(scv, "contextmenu", o);
+  ok("penBarrelSongMenu", !!menu() || !!$(".trkgear"), "no menu");
+  d.dispatchEvent(new window.KeyboardEvent("keydown", { key: "Escape", bubbles: true })); }
+window.eval('setView("seq")');
+
 /* ---- the Sound view ---- */
 /* (a track that plays a Schwung instrument: the mock opens on a Move one) */
 window.eval('setView("sound"); jumpTo("sound", M.tracks.findIndex(t => (t.route || 0) === 0 && (t.pm === 0 || t.pm === 1)))'); await sleep(1500);

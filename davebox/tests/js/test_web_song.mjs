@@ -281,10 +281,11 @@ const choose = (g, l) => { const n = g.asks().length, x = row(g, l); if (!x || x
     g.els.songcv.fire('pointerup', { clientX: X(152), clientY: REG });
     check(g.asks().pop() === 'move 12 144 0' && !g.confirms.length, '⚠ a move while the song runs: not into itself');
     g.answer(0);
-    const later = [];
+    const later = [], gone = new Set();
     g.setTimeout = f => { later.push(f); return later.length; };
+    g.clearTimeout = id => gone.add(id);
     g.get('songLen(SONG.regs[0], -1)'); g.get('songLen(SONG.regs[2], -1)');
-    later.forEach(f => f());
+    later.forEach((f, i) => { if (!gone.has(i + 1)) f(); });
     const sent = g.asks().filter(a => /^len /.test(a));
     check(sent.join() === 'len 7 48', 'two regions dialed: the first goes now (' + sent.join() + ')');
     g.answer(0);
