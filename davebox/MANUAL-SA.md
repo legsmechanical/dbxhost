@@ -3111,7 +3111,6 @@ Go to `http://move.local:7700` in a browser on the same network as the Move. The
 The ribbon along the top links to the other pages of the [web manager](#303-davebox-and-official-schwung):
 
 - Mirror: a live view of the Move's screen and controls, with a fading finger on each control you use, for making videos. Record saves a video with the device's sound.
-- HUD: dAVEBOx's screen, redrawn large and in color. See [The HUD](#296-the-hud).
 - Projects: back up and restore projects. See [Backing Up and Moving Projects](#55-backing-up-and-moving-projects).
 - Files: upload and download files.
 - Help: this manual and the Quick Start.
@@ -3122,23 +3121,7 @@ The header holds a BPM field, a settings pop-up (⚙) for tempo, key, scale, swi
 
 ### 29.1.1 Switching Views
 
-The header switches between Sequencer, Sound, Mixer and Song. To edit a track's sound, press its instrument name in the Mixer, or its track header in the sequencer. The addresses `#seq`, `#song`, `#mix` and `#sound` can be bookmarked.
-
-### 29.1.2 Right-Click Menus
-
-Right-click a thing to see what can be done with it. On a touch screen, press and hold it. An item that can't be used now is dimmed.
-
-| Where | What its menu has |
-|---|---|
-| A clip in the session grid | Edit without launching, Duplicate, Copy, Cut, Paste, Add to song, Delete |
-| A scene's cell (▶A and so on) | Launch, Add scene to song |
-| A track's name or number | Its instrument, Mute and Solo, and the way to its Mixer and Sound |
-| The piano roll | Select all notes, delete the selected ones, Fit to window. On the ruler: where the loop starts and ends. On a step in the step band: edit or clear it. On a drum lane: mute, solo or clear it |
-| A Mixer strip | Reset the slider you pressed, audio mute and solo, Edit EQ, Change instrument |
-| A card in the Sound view | Change, Bypass, move up or down, Remove; on the instrument, Keys and Drums |
-| A region, or a clip in one, in the Song view | See [Arranging](#2971-arranging) and [Editing a Region's Clips](#2972-editing-a-regions-clips) |
-
-In the piano roll, right-clicking a note deletes it instead.
+The header switches between the sequencer, Mixer, Sound and HUD. To edit a track's sound, press its instrument name in the Mixer, or its track header in the sequencer. The addresses `#seq`, `#mix` and `#sound` can be bookmarked.
 
 ## 29.2 The Sequencer
 
@@ -3146,7 +3129,7 @@ In the piano roll, right-clicking a note deletes it instead.
 
 Press a clip to launch it. To view a clip without launching it, Alt-click or Shift-click it. Drag a clip to move it, or Alt-drag to copy it. The cells at the left of each row (▶A and so on) launch scenes.
 
-A track header's menu (☰) changes the track's instrument (see [Changing the Instrument and Effects](#2951-changing-the-instrument-and-effects)), and mutes or solos the track's sequence.
+A track header's menu (☰) sets the instrument (Schwung, Move or MIDI) and MIDI channel, and mutes or solos the track's sequence.
 
 <img src="docs/working/img/web-track-menu.png" alt="A track's ☰ menu">
 
@@ -3187,7 +3170,7 @@ On a tablet, or a phone held sideways:
 
 On a narrow screen, the clip settings and effects open from the toolbar's sliders button. On a short screen, the site links move into the settings pop-up (⚙), and the grid button hides the session grid.
 
-Press and hold anything else for its [menu](#2912-right-click-menus). The Select tool shows Select all. To run the editor full screen, add the page to your home screen.
+A clip's menu adds Edit without launching, and the Select tool shows Select all. To run the editor full screen, add the page to your home screen.
 
 ## 29.4 Mixer
 
@@ -3211,23 +3194,13 @@ A module that ships its own editor page opens as that editor. The Custom UI / Ge
 
 On a track that plays a Move instrument, the Sound view shows its effects; the instrument is edited on the device.
 
-### 29.5.1 Changing the Instrument and Effects
-
-Press Change on the Instrument card, or the instrument's name in a track header's menu (☰), to pick what plays the track: a Move or Schwung instrument, a MIDI channel, another track's instrument, or None. Conductor, Audio and Slicer are in the same list. A Move instrument another track already plays is shown with that track's number and cannot be picked.
-
-Keys and Drums on the Instrument card change how the track's notes are laid out.
-
-Add and Change on an effect's card pick a module for it, or None to take it out. The arrows move an effect up or down the order.
-
-The editor asks first wherever the Move does, such as when a change would clear automation or notes.
-
 ## 29.6 The HUD
 
 The HUD (heads-up display) is dAVEBOx's screen, redrawn large and in color, with room for more, such as every knob and every lane's curve. While you edit a Move instrument, it shows Move's own screen.
 
 <img src="docs/working/img/web-hud.png" alt="The HUD on the DELAY bank: the track and clip, the page bar, every knob with its value, and the control hints.">
 
-Press HUD in the ribbon along the top, next to Mirror. It opens in its own tab, so it can stay up on another screen, for example on a tablet beside the Move.
+To open the HUD in its own window, for example on a tablet beside the Move, press Pop out.
 
 Some of the HUD works the Move:
 
@@ -3236,39 +3209,6 @@ Some of the HUD works the Move:
 - Press a pad on the bank map.
 
 Menus, lists and dialogs on the HUD are for looking at only.
-
-## 29.7 Song
-
-The Song view shows the song as a timeline, with a row per track under the regions. The session grid stays above it. Clicking the ruler plays the song from there.
-
-### 29.7.1 Arranging
-
-- To add a region, drag a clip or a scene's cell (▶A and so on) from the session grid onto the timeline. Dropping it on a region puts it in that region. A clip's menu also has Add to song.
-- Drag a region to move it, or Alt-drag to copy it. If it lands on another region, the editor asks whether to overwrite it or push later regions back.
-- Drag a region's right edge to change its length.
-- Drag along the Loop row to loop those bars.
-- Grid snaps these moves to bars; turn it off to place regions on any beat.
-- Shift-click the ruler to place the playhead without playing, for Split at playhead.
-
-The panel on the right has the picked region's length, tracks and color, and the other region edits: split, make unique, merge, insert a bar, and delete. Make unique and the merges need the transport stopped.
-
-On a touch screen, press and hold a region before dragging it. Lift the finger without moving it to use its menu instead.
-
-Right-click a region for its menu. Besides what the panel has, it can:
-
-- Copy the region. Then right-click a free bar and choose Paste, or right-click another region to paste before or after it.
-- Duplicate it, right after itself. Later regions move back.
-- Split it where you clicked.
-
-On free bars, the menu plays from there, places the playhead or pastes. On the ruler it also inserts a bar, and on the Loop row it moves the loop's start and end, or clears it.
-
-### 29.7.2 Editing a Region's Clips
-
-Double-click a track's clip in a region, or press Edit clips, to open it under the timeline in the piano roll. The track buttons above the roll switch to the region's other clips. While it is open, Play loops the region. Press Done to close it.
-
-A linked region plays a Session clip, so editing it changes that clip everywhere. The editor says so first, and offers to make the region unique instead. In a unique region, pressing a track that is not in it gives that track an empty clip. Audio and Slicer tracks are added to a region on the device.
-
-Right-click a clip in a region to edit it, take it out of the region, make the region unique, or show the Session clip it plays in the sequencer. A clip copied in the session grid can be added to a region the same way, on its own track.
 
 ---
 

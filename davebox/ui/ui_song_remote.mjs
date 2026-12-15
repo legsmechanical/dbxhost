@@ -180,6 +180,16 @@ function paste(i, w, a, ans, cut) {
 /* Undo / Redo. The song's step is this UI's (its unit on the Undo button, and
  * its refusals); a clip's is the engine's, sent as the browser always did. */
 function undo(redo, own, ans) {
+    /* a snapshot recall is the step: the button here takes it back and sends
+     * no edit, so there is no engine answer to wait for */
+    const snap = redo ? S.redoSnapshot : S.undoSnapshot;
+    if (snap) {
+        undoPress(redo);
+        repaint();
+        if ((redo ? S.redoSnapshot : S.undoSnapshot) !== snap) ans(OK);
+        else ans(NO, 'The snapshot could not be recalled');
+        return;
+    }
     const u = redo ? S.redoJs : S.undoJs;
     if (own.song && (!u || u.kind === 'song')) {
         edit(ans, () => { if (u) undoPress(redo); else if (redo) songRedo(); else songUndo(); });
@@ -194,7 +204,8 @@ const NEEDS_NOTHING = { bakecancel: 1 };
 /* One request (ui_remote_ask). undefined: not the song's; 'wait': try again. */
 export function remoteSong(q, ans) {
     const v = q.verb, un = v === 'undo' || v === 'redo';
-    if (!V[v] && !ON[v] && !un && !NEEDS_NOTHING[v]) return undefined;
+    /* own names only: a verb such as "toString" is not one */
+    if (!Object.hasOwn(V, v) && !Object.hasOwn(ON, v) && !un && !Object.hasOwn(NEEDS_NOTHING, v)) return undefined;
     if (v === 'bakecancel') { cancelResample(); ans(OK); return null; }
     const a = q.args.map((x) => parseInt(x, 10));
     if (v === 'aud' && !a[0]) { remoteSongAudDrop(); ans(OK); return null; }
@@ -204,7 +215,7 @@ export function remoteSong(q, ans) {
     const own = songFresh();
     if (!own) return 'wait';
     if (un) undo(v === 'redo', own, ans);
-    else if (V[v]) V[v](a, ans);
+    else if (Object.hasOwn(V, v)) V[v](a, ans);
     else {
         const i = S.song.sr.findIndex((x) => x.id === a[0]);
         if (i < 0) ans(NO, 'That region has changed');

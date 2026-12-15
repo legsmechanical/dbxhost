@@ -253,6 +253,29 @@ step('⭐ what the pickers list', () => {
     assert(/^synth.*~fx.*~midi/.test(wrote('ui_cat')), wrote('ui_cat'));
 });
 step('⭐ something not known is answered too', () => { assert(ask('dance')[0] === 1, 'no'); });
+step('⭐⭐ a name every object has is not a verb, and the next request is still answered', () => {
+    for (const v of ['toString', 'constructor', 'valueOf', 'hasOwnProperty', '__proto__']) assert(ask(v + ' 1 16')[0] === 1, v);
+    is(ask('cat'), [0, ''], 'after');
+});
+step('⭐⭐ Undo of a snapshot recall: taken back as the button does, and answered as done', () => {
+    owner = 2; digest();
+    const was = globalThis.host_snapshot_recall;
+    let ok = false;
+    globalThis.host_snapshot_recall = () => JSON.stringify({ ok, pending: false, restored: 1 });
+    try {
+        S.undoSnapshot = { n: 2, before: '/x/before', after: '/x/after', track: -1 };
+        let a = ask('undo');
+        assert(a[0] === 1 && S.undoSnapshot, 'a recall that failed is said: ' + JSON.stringify(a));
+        ok = true;
+        a = ask('undo');
+        const sent = rig.writes.filter(([k]) => k === 'song_undo' || k === 'undo_restore');
+        assert(!sent.length, 'no edit sent: ' + JSON.stringify(sent));
+        is(a, [0, ''], 'done');
+        assert(!S.undoSnapshot && S.redoSnapshot, 'the button turned');
+        is(ask('redo'), [0, ''], 'redo');
+        assert(S.undoSnapshot && !S.redoSnapshot, 'and back');
+    } finally { globalThis.host_snapshot_recall = was; S.undoSnapshot = null; S.redoSnapshot = null; }
+});
 finish('test_remote_ask');
 }
 main();

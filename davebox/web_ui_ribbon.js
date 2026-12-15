@@ -188,8 +188,10 @@ function renderClipRibbon() {
   });
 }
 
-/* a chip stands for the clip it would launch */
-menuFor(".clipchip", (el, at) => +el.dataset.c >= 0 ? openClipMenu(+el.dataset.t, +el.dataset.c, at) : openTrackGear(+el.dataset.t, at));
+/* a chip stands for the clip it would launch; one the song plays from a
+ * region's own copy (17 on) is no grid clip: the track's menu then */
+menuFor(".clipchip", (el, at) => { const c = +el.dataset.c;
+  return c >= 0 && c < 16 ? openClipMenu(+el.dataset.t, c, at) : openTrackGear(+el.dataset.t, at); });
 
 /* ---- wiring -------------------------------------------------------------- */
 document.getElementById("ribToggle").onclick = () => {

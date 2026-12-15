@@ -369,16 +369,18 @@ function songRender() {
 /* ---- edits: each one request to the Move -------------------------------- */
 const songDo = (text, done) => askDevice(text, { done: ok => { songGhost = null; if (done) done(ok); songRender(); } });
 
-/** The length dialed with − and +: sent once the presses pause. */
-let songLenT = 0;
+/** The length dialed with − and +: sent once the presses pause, each region's
+ * on its own. */
+const songLenT = {};
 function songLen(r, by) {
   const len = songLenWant[r.id] || r.len, nx = SONG.regs[r.i + 1];
   const step = len > BAR || (len === BAR && by > 0) ? BAR : BEAT;
   const room = (nx ? nx.start : SONG_STEPS) - r.start, want = Math.max(BEAT, Math.min(room, len + by * step));
   if (want === len) { if (by > 0) showNotice("The next region starts there"); return; }
   songLenWant[r.id] = want;
-  clearTimeout(songLenT);
-  songLenT = setTimeout(() => songDo("len " + r.id + " " + want, () => { delete songLenWant[r.id]; }), 350);
+  const id = r.id;
+  clearTimeout(songLenT[id]);
+  songLenT[id] = setTimeout(() => { delete songLenT[id]; songDo("len " + id + " " + want, () => { delete songLenWant[id]; }); }, 350);
   songInsp();
 }
 function songDelete(r) {
@@ -388,7 +390,8 @@ function songDelete(r) {
     how => go(how === "alt" ? 0 : 1), null, ["Close the gap", "Cancel", "Leave the gap"]);
 }
 function songPlace(r, to, copy) {
-  const hit = SONG.regs.some(o => (copy || o !== r) && o.start < to + r.len && o.end > to);
+  /* (by id: the regions are made anew with every message from the device) */
+  const hit = SONG.regs.some(o => (copy || o.id !== r.id) && o.start < to + r.len && o.end > to);
   const go = mode => songDo((copy ? "copy " : "move ") + r.id + " " + to + " " + mode);
   if (!hit) { go(0); return; }
   showConfirm((copy ? "Copy " : "Move ") + r.name + " to bar " + songBar(to) + "?", ["There is already a region there."],
@@ -407,6 +410,14 @@ function songLink(d, step) {
   const over = r && r.uq && (d.scene !== undefined ? M.tracks.some((x, t) => x.has[d.scene] && r.e[t]) : r.e[d.t]);
   if (!over) { go(); return; }
   showConfirm("Replace the copy in " + r.name + "?", ["Its notes there go."], go, () => { songGhost = null; songRender(); }, ["Replace", "Cancel"]);
+}
+/** Where a clip dropped on step s goes: the region there, or a new one from
+ * the bar line, or from where a region ends inside that bar. */
+function songDropAt(s) {
+  const r = songRegAt(s);
+  if (r) return r.start;
+  const a = Math.floor(s / BAR) * BAR, p = songRegAt(a);
+  return p ? p.end : a;
 }
 /** The clip menu's Add to song. */
 function songAdd(d) {
@@ -543,7 +554,7 @@ function songHit(e) {
   const h = { x, y, step, reg: null, t: -1, zone: x < TL.gut ? "names" : y < TL.rul ? "ruler" : y < tlTop() ? "loop" : y < tlLanes() ? "regions" : "lanes" };
   if (h.zone === "regions" || h.zone === "lanes") h.reg = songRegAt(step) || null;
   if (y >= tlLanes()) { h.t = Math.floor((y - tlLanes()) / TL.lane); if (h.t > 7) h.t = -1; }
-  h.edge = h.zone === "regions" && h.reg && songX(h.reg.end) - x < (e.pointerType === "touch" ? 18 : 9);
+  h.edge = h.zone === "regions" && h.reg && songX(h.reg.end) - x < (e.pointerType === "touch" || e.pointerType === "pen" ? 18 : 9);
   return h;
 }
 const songSnap = (s, n) => Math.round(s / n) * n;
@@ -573,7 +584,7 @@ const songSnap = (s, n) => Math.round(s / n) * n;
   };
   cv.addEventListener("pointerdown", e => {
     if (e.button || !M || !e.isPrimary) return;
-    tap = { h: songHit(e), x: e.clientX, y: e.clientY, touch: e.pointerType === "touch", drag: false };
+    tap = { h: songHit(e), x: e.clientX, y: e.clientY, touch: e.pointerType === "touch" || e.pointerType === "pen", drag: false };   /* (a finger or a pen) */
     if (tap.touch) { hold = setTimeout(held, 350); return; }
     try { cv.setPointerCapture(e.pointerId); } catch (_) { /* ignore */ }
     if (tap.h.reg) { songSel = tap.h.reg.id; songRender(); }
@@ -647,7 +658,7 @@ const songSnap = (s, n) => Math.round(s / n) * n;
   tl.addEventListener("dragover", e => {
     if (!clipDrag) return;
     e.preventDefault();
-    const h = songHit(e), r = songRegAt(h.step), a = r ? r.start : Math.floor(h.step / BAR) * BAR;
+    const h = songHit(e), r = songRegAt(h.step), a = songDropAt(h.step);
     songGhost = { a, len: r ? r.len : songNewLen(clipDrag, a) };
     songDraw();
   });
@@ -655,8 +666,8 @@ const songSnap = (s, n) => Math.round(s / n) * n;
   tl.addEventListener("drop", e => {
     if (!clipDrag) return;
     e.preventDefault();
-    const d = clipDrag, h = songHit(e), r = songRegAt(h.step); clipDrag = null;
-    songLink(d, r ? r.start : Math.floor(h.step / BAR) * BAR);
+    const d = clipDrag, h = songHit(e); clipDrag = null;
+    songLink(d, songDropAt(h.step));
   });
   window.addEventListener("resize", () => songRender());
 })();

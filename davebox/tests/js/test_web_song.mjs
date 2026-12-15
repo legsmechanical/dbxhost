@@ -253,6 +253,12 @@ const choose = (g, l) => { const n = g.asks().length, x = row(g, l); if (!x || x
     const n = g.asks().length;
     fire('pointerdown', X(20), 30); held(); fire('pointerup', X(20), 30); check(g.menu.title === 'Loop' && g.asks().length === n, '⚠ held on the Loop row: the menu, no loop set');
 }
+{
+    const g = load(); let held = null;
+    g.setTimeout = f => { held = f; return 1; };
+    g.els.songcv.fire('pointerdown', { clientX: X(70), clientY: REG, pointerType: 'pen' }); held && held();
+    check(held && g.menu && /^U2/.test(g.menu.title), '⚠ a pen held still has the menu too');
+}
 /* ---- clips and scenes from the grid ---- */
 {
     const g = load(), drop = (d, s) => { g.clipDrag = d; g.els.tl.fire('dragover', { clientX: X(s), clientY: 90 }); const at = { ...g.get('songGhost') }; g.els.tl.fire('drop', { clientX: X(s), clientY: 90 }); return at; };
@@ -265,6 +271,34 @@ const choose = (g, l) => { const n = g.asks().length, x = row(g, l); if (!x || x
     drop({ t: 0, c: 3 }, 70); check(g.confirms.length === 1, '⚠ with its own copy there: asked');
     g.songAdd({ t: 0, c: 1 }); check(g.asks().pop() === 'link 64 0 1' || g.confirms.length === 2, 'the menu: into the region picked');
     g.get('songSel = 0'); g.curView = 'seq'; g.songAdd({ scene: 1 }); check(g.asks().pop() === 'linkrow 192 1', 'or at the song\'s end');
+}
+/* ---- review fixes: a move while the song runs, two lengths at once, a drop mid-bar ---- */
+{
+    const g = load();
+    g.els.songcv.fire('pointerdown', { clientX: X(136), clientY: REG });
+    g.els.songcv.fire('pointermove', { clientX: X(152), clientY: REG });
+    g.push({ rui_song_pos: '1:40:0:0:12000' });                /* the song runs: every region made anew */
+    g.els.songcv.fire('pointerup', { clientX: X(152), clientY: REG });
+    check(g.asks().pop() === 'move 12 144 0' && !g.confirms.length, '⚠ a move while the song runs: not into itself');
+    g.answer(0);
+    const later = [];
+    g.setTimeout = f => { later.push(f); return later.length; };
+    g.get('songLen(SONG.regs[0], -1)'); g.get('songLen(SONG.regs[2], -1)');
+    later.forEach(f => f());
+    const sent = g.asks().filter(a => /^len /.test(a));
+    check(sent.join() === 'len 7 48', 'two regions dialed: the first goes now (' + sent.join() + ')');
+    g.answer(0);
+    check(g.asks().filter(a => /^len /.test(a)).join() === 'len 7 48,len 12 48', 'and the second after it');
+    g.answer(0);
+    check(g.get('Object.keys(songLenWant).length') === 0, 'neither left showing a length never sent');
+}
+{
+    const g = load(), drop = (d, s) => { g.clipDrag = d; g.els.tl.fire('dragover', { clientX: X(s), clientY: 90 }); const at = { ...g.get('songGhost') }; g.els.tl.fire('drop', { clientX: X(s), clientY: 90 }); return at; };
+    g.push({ rui_song_sr: '7:0:64:0:7:0;9:64:40:1:1:5;12:128:64:0:3:0;' });  /* U2 ends at 104, inside bar 7 */
+    const at = drop({ t: 1, c: 3 }, 108);
+    check(at.a === 104 && g.asks().pop() === 'link 104 1 3', '⚠ a drop where a region ends inside the bar: after it (' + at.a + ')');
+    g.answer(0);
+    check(drop({ t: 1, c: 3 }, 116).a === 112, 'a bar of its own: from the bar line');
 }
 /* ---- a region's clips ---- */
 {

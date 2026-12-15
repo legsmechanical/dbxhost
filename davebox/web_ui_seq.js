@@ -1329,14 +1329,15 @@ function selectedNotes(){ if(selSet.size) return M.notes.filter(n=>selSet.has(nK
 cv.addEventListener("pointerdown",e=>{ if(!M) return; try{cv.setPointerCapture(e.pointerId);}catch(_){}
   const [x,y]=localXY(e); ptrs.set(e.pointerId,{x,y});
   if(ptrs.size>=2){ startPinch(); return; }
-  const mouse=e.pointerType==="mouse", second=mouse && (e.button===2 || (e.ctrlKey&&MAC));
-  const mouseDel = mouse && (second || e.altKey);
+  /* (a pen's barrel button is a right-click too) */
+  const mouse=e.pointerType==="mouse", second=e.button===2 || (mouse && e.ctrlKey && MAC);
+  const mouseDel = second || (mouse && e.altKey);
   const erase = tool==="erase" || mouseDel;
   const region=regionAt(x,y); didMove=false; downAt={x,y};
   if(region==="corner") return;
   if(second && region!=="notes") return;                    /* its menu: contextmenu, below */
   /* a finger held still: a note goes, anywhere else has its menu */
-  if(!mouse && !(region==="notes"&&tool==="erase")) armLong(()=>{ if(!rollDeleteAt(x,y)) rollMenu(x,y,{x:e.clientX,y:e.clientY}); menuAte=true; });
+  if(!mouse && !second && !(region==="notes"&&tool==="erase")) armLong(()=>{ if(!rollDeleteAt(x,y)) rollMenu(x,y,{x:e.clientX,y:e.clientY}); menuAte=true; });
   if(region==="ruler"){
     if(!(isDrum()&&M.sel.lane<0)){ const lh=loopHandleAt(x);
       if(lh){ gesture="loop"; gData={mode:lh,x,ls0:loopStartSteps(),len0:gridLen()}; dragging=true; return; } }

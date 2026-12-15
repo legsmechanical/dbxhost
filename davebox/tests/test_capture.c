@@ -401,6 +401,25 @@ int main(void) {
     HX_ASSERT(inst->cap_count > 0, "disarming kept the buffer");
     hx_set_param(h, "t1_recording", "1");
     HX_ASSERT(inst->cap_count == 0, "arming dropped the buffer");
+    /* a drum lane edit, in both of its names: tN_lL_ (the active clip) and
+     * tN_cC_lL_ (a named clip: the browser editor) */
+    tap(h, 0, 36, 100, 20, 20);
+    hx_set_param(h, "t0_l1_lane_note", "38");        /* a lane's pad is not an edit */
+    HX_ASSERT(inst->cap_count > 0, "a lane's note kept the buffer");
+    hx_set_param(h, "t0_l1_note_add", "0 100 12");
+    HX_ASSERT(inst->cap_count == 0, "a drum lane note entry dropped the buffer");
+    tap(h, 0, 36, 100, 20, 20);
+    hx_set_param(h, "t0_c3_l1_note_add", "0 100 12");
+    HX_ASSERT(inst->cap_count == 0, "a named clip's drum lane entry dropped the buffer");
+    tap(h, 0, 36, 100, 20, 20);
+    hx_set_param(h, "t0_c3_l1_step_2_toggle", "100");
+    HX_ASSERT(inst->cap_count == 0, "a named clip's drum step toggle dropped the buffer");
+    tap(h, 0, 36, 100, 20, 20);
+    hx_set_param(h, "t0_c3_l1_clear", "");
+    HX_ASSERT(inst->cap_count == 0, "a named clip's drum lane clear dropped the buffer");
+    tap(h, 0, 36, 100, 20, 20);
+    hx_set_param(h, "t0_c3_l1_pfx_set", "pfx_reset 1");  /* not a note edit */
+    HX_ASSERT(inst->cap_count > 0, "a named clip's lane effect setting kept the buffer");
     hx_destroy(h);
 
     /* ---- 13. Capture reaches back 8 bars at most. Ten bars of quarter

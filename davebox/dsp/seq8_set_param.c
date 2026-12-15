@@ -849,6 +849,11 @@ static int capture_clears_on(const char *key, const char *val) {
         return 0;
     const char *op = sub + 1;
     while (*op >= '0' && *op <= '9') op++;
+    /* a drum lane of a named clip: tN_cC_lL_ (the browser editor's form) */
+    if (sub[0] == 'c' && op[0] == '_' && op[1] == 'l' && op[2] >= '0' && op[2] <= '9') {
+        op += 2;
+        while (*op >= '0' && *op <= '9') op++;
+    }
     if (!strncmp(op, "_step_", 6))
         return cap_str_ends(op, "_toggle") || cap_str_ends(op, "_add") ||
                cap_str_ends(op, "_set_notes") || cap_str_ends(op, "_clear");

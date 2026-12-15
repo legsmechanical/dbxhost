@@ -46,6 +46,12 @@ ok("aClickElsewhereCloses", !menu());
 right($('.slaunch[data-scene="1"]'));
 ok("sceneMenu", rows().join("|") === "Launch|Add scene B to song", rows().join("|"));
 pick("Launch"); ok("sceneLaunches", sent().some(s => /launch_scene=1/.test(s)));
+/* Ctrl-click on a Mac: no click follows it, so Enter's own is not eaten */
+{ const o = { clientX: 50, clientY: 50, button: 0, ctrlKey: true, pointerType: "mouse" }, sl = $('.slaunch[data-scene="1"]');
+  fire(sl, "pointerdown", o); fire(sl, "contextmenu", o); fire(sl, "pointerup", o); sent();
+  const b = menu() && [...menu().querySelectorAll("button")].find(x => x.textContent === "Launch");
+  b && b.focus(); d.dispatchEvent(new window.KeyboardEvent("keydown", { key: "Enter", bubbles: true })); b && b.click();
+  ok("ctrlClickThenEnter", !!b && sent().some(s => /launch_scene=1/.test(s))); }
 right($('.strk[data-t="2"]'));
 ok("trackMenu", !!$(".trkgear") && /Track 3/.test($(".trkgear").textContent));
 d.dispatchEvent(new window.KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
@@ -96,6 +102,11 @@ ok("holdOnANoteDeletesIt", window.eval("M.notes.length") === before - 3 && !menu
 const t4 = { ...finger, clientX: empty[0], clientY: empty[1] };
 fire(cv, "pointerdown", t4); await sleep(650); fire(cv, "pointerup", t4);
 ok("holdOnEmptyOpens", !!menu() && window.eval("M.notes.length") === before - 3);
+fire($("#top"), "pointerdown", finger); fire($("#top"), "pointerup", finger);
+/* a pen's barrel button: a right-click */
+const barrel = { clientX: empty[0], clientY: empty[1], button: 2, pointerType: "pen", isPrimary: true };
+fire(cv, "pointerdown", barrel); fire(cv, "pointerup", barrel); fire(cv, "contextmenu", barrel);
+ok("penBarrelMenu", rows()[0] === "Select all notes" && window.eval("M.notes.length") === before - 3, rows().join("|"));
 sent(); right(cv, spot.W + 60, spot.R - 6);
 ok("rulerMenu", rows().slice(0, 2).join("|") === "Loop starts here|Loop ends here", rows().join("|"));
 pick("Loop ends here"); ok("rulerSetsTheLoop", sent().some(s => /loop_set=/.test(s)));
@@ -119,6 +130,12 @@ right(strip().querySelector(".thead"));
 ok("stripMenu", rows()[0] === "Mute audio" && rows().includes("Open in Sound") && !rows().includes("Open in Mixer"), rows().join("|"));
 sent(); pick("Mute audio"); ok("stripMutes", sent().some(s => /muted=1$/.test(s)));
 right($(".clipchip")); ok("chipMenu", !!menu() || !!$(".trkgear"));
+d.dispatchEvent(new window.KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+/* the song playing a region's own copy: no grid clip to name */
+window.eval("M.tracks[0].pl=1; M.tracks[0].ac=17; M.tracks[0].qc=-1; renderClipRibbon()");
+right($('.clipchip[data-t="0"]'));
+ok("chipOfARegionCopy", !menu() && !!$(".trkgear") && /Track 1/.test($(".trkgear").textContent), menu() ? menu().textContent : "");
+d.dispatchEvent(new window.KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
 window.eval('setView("seq")'); ok("anotherViewCloses", !menu());
 
 /* ---- the Sound view ---- */

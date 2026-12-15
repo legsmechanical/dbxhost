@@ -112,7 +112,8 @@ document.addEventListener("pointerdown", e => {
   menuAte = false;
   if (menuEl && !menuEl.contains(e.target) && !(menuFrom && menuFrom.contains(e.target))) closeMenu();
   menuHoldEnd();
-  menuPress = { touch: e.pointerType === "touch" || e.pointerType === "pen", x: e.clientX, y: e.clientY, id: e.pointerId, done: false };
+  /* a finger or a pen; a pen's barrel button is a right-click, as a mouse's */
+  menuPress = { touch: (e.pointerType === "touch" || e.pointerType === "pen") && e.button !== 2, x: e.clientX, y: e.clientY, id: e.pointerId, done: false };
   if (!menuPress.touch || e.isPrimary === false) return;
   /* a slider or a list is held to be used */
   if (e.target.closest && e.target.closest(".clipmenu,input,select,textarea")) return;
@@ -137,6 +138,8 @@ document.addEventListener("dragover", e => {
 }, true);
 /* the keys are the menu's while it is up */
 document.addEventListener("keydown", e => {
+  /* no click is on its way: a Ctrl-click on a Mac sends none, so Enter's must not be eaten */
+  menuAte = false;
   if (!menuEl) { if (e.key === "Escape") closeTrackGear(); return; }
   if (e.metaKey || e.ctrlKey) return;
   const all = [...menuEl.querySelectorAll("button:not(:disabled)")], i = all.indexOf(document.activeElement);
