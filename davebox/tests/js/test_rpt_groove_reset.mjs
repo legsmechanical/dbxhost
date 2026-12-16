@@ -129,6 +129,25 @@ step('control: a MELODIC track on LIVE ARP still resets its live arp', () => {
     S.activeTrack = T;
 });
 
+step('⭐⭐ Undo of a LIVE ARP reset puts the values back; Redo resets the live arp again', () => {
+    freshDrumGroove(0, 5);
+    S.activeTrack = 1; S.trackPadMode[1] = 0; S.trackActiveClip[1] = 0; S.trackQueuedClip[1] = -1;
+    S.trackActiveBank[1] = 5;
+    const RATE = 1;
+    S.bankParams[1][5][RATE] = 5;
+    deleteJogClick();
+    assert(S.bankParams[1][5][RATE] === BANKS[5].knobs[RATE].def, 'not reset');
+    S.pendingDefaultSetParams.length = 0; sent.length = 0;
+    cc(56, 127); cc(56, 0);                                           /* Undo */
+    assert(S.bankParams[1][5][RATE] === 5, 'Undo: rate ' + S.bankParams[1][5][RATE]);
+    S.pendingDefaultSetParams.length = 0; sent.length = 0;
+    cc(49, 127); cc(56, 127); cc(56, 0); cc(49, 0);                   /* Shift + Undo: Redo */
+    assert(S.bankParams[1][5][RATE] === BANKS[5].knobs[RATE].def, 'Redo: rate ' + S.bankParams[1][5][RATE]);
+    const all = queued().concat(sent);
+    assert(all.some(x => /^t1_tarp_reset=/.test(x)), 'Redo did not reset the live arp: ' + all.join(' | '));
+    S.activeTrack = T;
+});
+
 if (failed) { console.log('FAIL: RPT GROOVE reset'); process.exit(1); }
 console.log('PASS: Delete + jog click on RPT GROOVE resets the groove');
 }

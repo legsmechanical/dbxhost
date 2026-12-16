@@ -142,6 +142,8 @@ the section into a versioned heading at release time.
   one playing.
 - **Undo in the browser editor takes back the Move's last change**: after a chord, pad mode, macro,
   sound or ARP IN change on the Move, it undid an older clip edit instead.
+- **Redo of a LIVE ARP reset resets the arp again**: the screen showed the default values while the
+  arp kept playing with the old ones.
 - **Bake includes the automation of a clip's sequencer effects**: a clip with DELAY, NOTE FX, HARMONY,
   SEQ ARP or Dir automation was baked as if its knobs stood still, and the lanes then worked on the
   baked notes a second time. The automation is now in the notes and those lanes are removed; [Undo]

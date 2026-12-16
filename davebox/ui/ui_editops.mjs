@@ -1035,9 +1035,15 @@ export function resetTarp(t) {
         int: S.tarpStepInt[t].slice(),
         loop: S.tarpStepLoopLen[t],
     };
+    /* Redo resets the DSP too: resetTarpValues is the UI's half alone, so a
+     * Redo of it once showed the defaults while the arp kept the old values. */
     markJsUndo('arp in',
         function () { tarpApplyValues(t, _before); },
-        function () { resetTarpValues(t); });
+        function () {
+            S.pendingDefaultSetParams.push({ key: 't' + t + '_tarp_reset', val: '1' });
+            resetTarpValues(t);
+            S.screenDirty = true;
+        });
     S.pendingDefaultSetParams.push({ key: 't' + t + '_tarp_reset', val: '1' });
     resetTarpValues(t);
     S.tarpHeldNotes[t].clear();      /* transient: not captured, not restored */
