@@ -1061,6 +1061,11 @@ static int capture_commit_take(seq8_instance_t *inst, int tidx, int clip) {
     if (is_drum && !drum_clip_ensure(inst, tr, clip)) return 0;   /* (from the ring; empty: not committed) */
     if (is_drum) undo_begin_drum_clip(inst, tidx, clip);
     else         undo_begin_single(inst, tidx, clip);
+    inst->cap_sel_uopen         = inst->undo_opens;
+    inst->cap_sel_prev_bpm      = (double)tr->pfx.cached_bpm;
+    inst->cap_sel_prev_clip     = tr->active_clip;
+    inst->cap_sel_prev_queued   = tr->queued_clip;
+    inst->cap_sel_prev_relaunch = tr->will_relaunch;
 
     int tempo_mode = capture_session_empty(inst) && !inst->clock_follow_on;
     int have_selector = 0;
@@ -1147,6 +1152,34 @@ static void follow_request_stop(seq8_instance_t *inst) {
     } else {
         if (inst->playing || inst->count_in_ticks > 0) ext_transport_stop(inst);
     }
+}
+
+/* Back on the post-capture selector: the capture never happened. A stopped
+ * commit wrote the clip, set the tempo, armed the clip and started the
+ * transport; all four go back. The clip comes back through its own undo step,
+ * but only while that step is still the capture's (no other edit since), and
+ * leaves no Redo behind. */
+static void set_param(void *instance, const char *key, const char *val);
+static void capture_cancel(seq8_instance_t *inst) {
+    int t = (int)inst->cap_select_track;
+    seq8_track_t *tr = &inst->tracks[t];
+    int own = inst->undo_opens == inst->cap_sel_uopen && !song_holds_undo(&inst->song)
+           && (inst->cap_take_is_drum ? inst->drum_undo_valid : inst->undo_valid);
+    inst->cap_select_active = 0;
+    if (inst->clock_follow_on) follow_request_stop(inst);
+    else if (inst->playing)    ext_transport_stop(inst);
+    if (own) {
+        set_param(inst, "undo_restore", "1");
+        inst->redo_valid = 0;
+        inst->drum_redo_valid = 0;
+    }
+    capture_apply_bpm(inst, inst->cap_sel_prev_bpm);   /* (warp never moved it) */
+    tr->active_clip   = inst->cap_sel_prev_clip;
+    tr->queued_clip   = inst->cap_sel_prev_queued;
+    tr->will_relaunch = inst->cap_sel_prev_relaunch;
+    pfx_sync_from_clip(tr);
+    inst->cap_take_count = 0;
+    inst->state_dirty = 1;
 }
 
 /* Stage B dispatch context: one per set_param call, carries the parse

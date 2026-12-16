@@ -1070,7 +1070,9 @@ One [Undo] takes back any capture. To clear the buffer, knob moves included, hol
 | Playing | Adds the buffered notes where you played them. Into an empty clip, the take keeps its beat and starts on the next bar. |
 | Stopped, empty project | Reads a tempo from your playing and offers it with nearby candidates, sizes a clip to whole bars, and starts it. |
 | Stopped, current clip empty | Fits the take to the current tempo; turn the jog to pick how many bars, or hold [Shift] and turn to fine-stretch. |
-| Stopped, current clip holds notes | Opens Session View: tap a blinking empty clip on that track to keep the take, or press [Record] to cancel. |
+| Stopped, current clip holds notes | Opens Session View: tap a blinking empty clip on that track to keep the take. [Back] cancels and clears the buffer; [Record] cancels and keeps it, so you can try again. |
+
+When the tempo or length choice is on the screen, click the jog to keep the take. [Back] cancels the capture: the clip, the tempo and the transport go back to how they were, nothing is kept, and the buffer is cleared.
 
 ### 10.3.2 What the Buffer Holds
 

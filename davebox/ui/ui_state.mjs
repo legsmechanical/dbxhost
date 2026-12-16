@@ -145,6 +145,7 @@ function dropSongUndo() {
 
 export function noteUndoUnit() {
     dropSongUndo();
+    S.undoUnitSeq++;
     S.undoAvailable = true; S.redoAvailable = false;
     S.undoSnapshot = null;  S.redoSnapshot = null;
     /* ⚠⚠ AND IT RETIRES ANY JS-ONLY UNIT. The two cannot both be pending: the Undo
@@ -781,6 +782,8 @@ export const S = {
     capturePlaceTrack: -1,           /* >=0: stopped capture awaiting a destination-clip pick on this track (Session View, empty clips blink) */
     tempoSelectTrack: 0,             /* track whose take is being tempo-chosen */
     tempoSelectClip: 0,              /* clip the take was committed into */
+    undoUnitSeq: 0,                  /* moves with every ENGINE undo unit raised (noteUndoUnit), as the engine's undo_opens does */
+    captureUndoSeq: -1,              /* undoUnitSeq when a capture's commit raised its unit: still the engine's newest? */
     pendingSceneBakePicker: false,   /* Session-View Capture tap → wait for next row/step press to pick scene → opens scene-bake confirm */
     pendingMergePlacement: false,    /* multi-track live merge stopped → wait for row/step press to pick destination scene row */
     mergeSingleTrack: -1,            /* >=0: Track-View single-clip merge armed on this track (DSP merge_solo_track); on CAPTURED → pick-destination mode */

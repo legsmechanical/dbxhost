@@ -3017,6 +3017,14 @@ typedef struct {
                                     * (0 = exact fill of the loop). Larger than the
                                     * loop pushes trailing notes off the last bar
                                     * (dropped); smaller packs the take to the front. */
+    /* What a stopped commit changed, so Back on the selector can take it all
+     * back (capture_cancel): the undo step it opened, the tempo, and the
+     * track's clip state before the commit armed and launched it. */
+    uint32_t cap_sel_uopen;
+    double   cap_sel_prev_bpm;
+    uint8_t  cap_sel_prev_clip;
+    int8_t   cap_sel_prev_queued;
+    uint8_t  cap_sel_prev_relaunch;
 
     /* AUDIO (seq8_audio.h / seq8_audio.c). au_store is per track per clip
      * (an Audio track's clips), plus one more column, AU_SLC: a Slicer

@@ -85,6 +85,14 @@ static int sp_track_record(sp_ctx_t *cx) {
         inst->cap_select_active = 0;
         return 1;
     }
+    if (!strcmp(sub, "capture_cancel")) {
+        /* tN_capture_cancel — Back after a Capture press: the selector's take
+         * is taken back whole (capture_cancel), and whatever is still
+         * buffered goes too. Nothing is written. */
+        if (inst->cap_select_active) capture_cancel(inst);
+        capture_clear(inst);
+        return 1;
+    }
 
     if (!strcmp(sub, "recording")) {
         int rv = my_atoi(val);

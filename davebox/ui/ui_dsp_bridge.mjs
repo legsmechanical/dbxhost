@@ -52,7 +52,7 @@ import { mergeStemsSettle, mergeStemsWriting } from './ui_resample.mjs';
 import { printActive } from './ui_print.mjs';
 import { Red } from '/data/UserData/schwung/shared/constants.mjs';
 
-import { S, conductorTrackIdx } from './ui_state.mjs';
+import { S, conductorTrackIdx, noteUndoUnit } from './ui_state.mjs';
 import { slotIndex, syncLinkAudioRoutingFromRoutes,
          invalidateLinkAudioRoutingCache, linkAudioRoutingJustEnabled, setSchwungLinkPublish,
          engineLoadedModule, engineLoadModule, engineSetChainParam, engineSet, engineSaveState } from './ui_engine.mjs';
@@ -680,6 +680,10 @@ export function pollDSP() {
             if (S.captureCommitAwait > 0 && _seq > 0 && _seq !== S.captureInfoSeq) {
                 S.captureInfoSeq     = _seq;
                 S.captureCommitAwait = 0;
+                /* The commit took the clip's undo snapshot itself: Undo must know
+                 * (a knob-only capture books its own checkpoint, ui_automation). */
+                noteUndoUnit(); S.undoSeqArpSnapshot = null;
+                S.captureUndoSeq = S.undoUnitSeq;
                 if (_sel) {
                     /* Open the on-device chooser (wheel to audition, click to keep):
                      * tempo (BPM) in an empty session, warp (bars) otherwise. */

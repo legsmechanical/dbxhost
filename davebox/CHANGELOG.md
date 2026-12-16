@@ -105,6 +105,9 @@ the section into a versioned heading at release time.
   the selected track when it is an Audio track, otherwise the Audio track you selected last. It
   follows that track's mute and solo. Only a project with no Audio track hears the input straight
   at the output, as every project did before.
+- **[Back] cancels a Capture**: on the tempo or length choice, the clip, the tempo and the
+  transport go back to how they were and nothing is kept; on the pick of an empty clip, nothing is
+  kept. Either way the buffer is cleared. A jog click still keeps the take.
 - **The browser editor's views are in a new order**: Sequencer, Sound, Mixer, Song. The HUD is no
   longer one of them: it is in the ribbon along the top, next to Mirror, and opens in its own tab.
 - **A drum lane's note is set for the whole track, not per clip.** Every clip on the track, and
@@ -139,6 +142,8 @@ the section into a versioned heading at release time.
   clips?" as the Move does, and a Move instrument another track already plays is not offered.
 
 ### Fixed
+- **[Undo] after a Capture takes the capture back**: after capturing notes, it could say NOTHING
+  TO UNDO, or take back an older chord, pad mode, macro or sound change instead.
 - **Deleting notes in the browser's piano roll**: dragging with the Erase tool or the right button
   deletes every note it passes, and pressing and holding a note on a touch screen deletes it. Only
   the first note went, or none.

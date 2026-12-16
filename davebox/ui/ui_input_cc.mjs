@@ -2860,11 +2860,9 @@ function _tearDownToOverview() {
     if (S.snapshotPicker) { S.snapshotPicker.confirm = null; closeSnapshotPicker(false); }
     if (S.templateManager) closeTemplateManager(false);
     if (S.globalEnumPick) closeGlobalEnumPick(false);          /* abandon, never commit */
-    if (S.tempoSelectActive) {
-        /* Keep the auditioned tempo, exactly as Back and the jog-click do. */
-        host_module_set_param('t' + S.tempoSelectTrack + '_capture_confirm', '');
-        S.tempoSelectActive = false;
-    }
+    /* A Capture's chooser or clip pick is abandoned, as every other picker
+     * here is: the capture is cancelled, exactly as Back does. */
+    if (S.tempoSelectActive || S.capturePlaceTrack >= 0) captureCancel();
     /* One merge_cancel however many merge states are up — the DSP takes one. */
     let _cancelMerge = false;
     if (S.mergeNoticePending) S.mergeNoticePending = false;
@@ -2879,7 +2877,6 @@ function _tearDownToOverview() {
         _cancelMerge = true;
     }
     if (_cancelMerge) S.pendingDefaultSetParams.push({ key: 'merge_cancel', val: '1' });
-    if (S.capturePlaceTrack >= 0)  S.capturePlaceTrack = -1;
     if (S.pendingSceneBakePicker)  S.pendingSceneBakePicker = false;
     closeSampleFlow();
     if (S.confirmBakeScene)        { S.confirmBakeScene = false; S.confirmBakeSceneCondPhase = false; }
@@ -3039,11 +3036,10 @@ function _backTap() {
         if (doorScreenUp() && !autoBankMenuOpen()) closeDoorScreen();
         S.screenDirty = true; forceRedraw(); return;
     }
-    if (S.tempoSelectActive) {
-        /* Keep the currently-auditioned tempo (same as a jog-click) and close. */
-        host_module_set_param('t' + S.tempoSelectTrack + '_capture_confirm', '');
-        S.tempoSelectActive = false; forceRedraw(); return;
-    }
+    /* Back after a Capture press cancels it: the chooser closes and the take
+     * is gone (clip, tempo and transport as they were), and so is what was
+     * buffered. Only the jog click keeps a take. */
+    if (S.tempoSelectActive) { captureCancel(); forceRedraw(); return; }
     /* Live Merge pre-capture (merge-count-in branch): Back cancels the "Rec to
      * start" notice, and aborts a running count-in. (Guards are inert when the
      * merge-count-in branch isn't integrated — the fields stay undefined.) */
@@ -3060,7 +3056,7 @@ function _backTap() {
         S.pendingDefaultSetParams.push({ key: 'merge_cancel', val: '1' });
         forceRedraw(); return;
     }
-    if (S.capturePlaceTrack >= 0)  { S.capturePlaceTrack = -1; forceRedraw(); return; }
+    if (S.capturePlaceTrack >= 0)  { captureCancel(); forceRedraw(); return; }
     /* The Sample flow steps back a level; a take running is cancelled. */
     if (S.sampleMenu)              { closeSampleFlow(); forceRedraw(); return; }
     if (S.confirmResample)         { resampleOptionsBack(); forceRedraw(); return; }
@@ -3184,6 +3180,33 @@ function _backTap() {
  * (resolved on release by _backTap, or by checkBackHold if held). Shift+Back is
  * a pre-#165-host compatibility path only (a ≥#165 host owns Shift+Back itself
  * and never delivers it here); it suspends immediately like the old behavior. */
+/* Cancel a Capture press (Back, or the escape): the engine takes back the
+ * chooser's take whole and drops what is still buffered, notes and knob
+ * sweeps both. The take's undo step goes with it, so Undo and Redo forget it
+ * too, unless another clip edit has opened a step since (then that one is
+ * the newest, and the engine leaves the clip alone). A UI-only unit raised
+ * since (a chord, a pad mode) stays, as it does not touch the clip. */
+function captureCancel() {
+    const _t = S.tempoSelectActive ? S.tempoSelectTrack
+             : S.capturePlaceTrack >= 0 ? S.capturePlaceTrack : S.activeTrack;
+    host_module_set_param('t' + _t + '_capture_cancel', '');
+    if (S.paCapturePending > 0) automationCaptureClear(_t);
+    S.capturePending = 0;
+    S.paCapturePending = 0;
+    S.capturePlaceTrack = -1;
+    if (S.tempoSelectActive) {
+        S.tempoSelectActive = false;
+        if (S.captureUndoSeq === S.undoUnitSeq) {
+            S.undoAvailable = false; S.redoAvailable = false;
+            S.pendingUndoSync = 5;      /* re-read the clip the engine put back */
+        }
+    }
+    S.captureUndoSeq = -1;
+    showActionPopup('CAPTURE', 'Cancelled');
+    invalidateLEDCache();
+    S.screenDirty = true;
+}
+
 function _handleBack(d2) {
     if (d2 === 127) {
         if (S.shiftHeld) {
