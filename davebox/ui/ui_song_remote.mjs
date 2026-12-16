@@ -191,11 +191,25 @@ function undo(redo, own, ans) {
         return;
     }
     const u = redo ? S.redoJs : S.undoJs;
+    /* a step only this UI holds (chords, pad mode, macros, a sound's values,
+     * ARP IN): the button takes it back here and sends the engine nothing —
+     * its restore would put back an older, unrelated clip edit */
+    if (u && u.kind !== 'song') { press(redo, ans); return; }
     if (own.song && (!u || u.kind === 'song')) {
         edit(ans, () => { if (u) undoPress(redo); else if (redo) songRedo(); else songUndo(); });
         return;
     }
+    /* the engine's clip step the button knows of: as the button, so what it
+     * does around the restore (the knob values riding it, the button's state)
+     * is done too */
+    if (!u && (redo ? S.redoAvailable : S.undoAvailable)) { press(redo, ans); return; }
     host_module_set_param(redo ? 'redo_restore' : 'undo_restore', '');
+    ans(OK);
+}
+
+function press(redo, ans) {
+    undoPress(redo);
+    repaint();
     ans(OK);
 }
 

@@ -5,6 +5,7 @@
  * and a track's instrument, type and effects. */
 import { rig, bootSong, step, assert, finish } from './_song_rig.mjs';
 import { soundSetGeneratorScanForTest } from '../../ui/ui_sound.mjs';
+import { markJsUndo, markJsUndoPatch, noteUndoUnit, forgetUndo } from '../../ui/ui_state.mjs';
 
 async function main() {
 const r = await bootSong();
@@ -256,6 +257,40 @@ step('⭐ something not known is answered too', () => { assert(ask('dance')[0] =
 step('⭐⭐ a name every object has is not a verb, and the next request is still answered', () => {
     for (const v of ['toString', 'constructor', 'valueOf', 'hasOwnProperty', '__proto__']) assert(ask(v + ' 1 16')[0] === 1, v);
     is(ask('cat'), [0, ''], 'after');
+});
+step('⭐⭐ Undo of a step only this UI holds (a chord, a macro): taken back here, the engine told nothing', () => {
+    owner = 1; digest();
+    let undone = 0, redone = 0;
+    for (const own of [1, 2]) {                        /* the engine's step a clip's, then the song's */
+        owner = own; digest();
+        markJsUndo('chords', () => undone++, () => redone++);
+        const sent = () => rig.writes.filter(([k]) => /^(undo|redo)_restore$|^song_(undo|redo)$/.test(k));
+        is(ask('undo'), [0, ''], 'undo');
+        assert(!sent().length, 'sent ' + JSON.stringify(sent()));
+        assert(undone === own && !S.undoJs && S.redoJs && S.redoJs.kind === 'chords', 'the button turned');
+        is(ask('redo'), [0, ''], 'redo');
+        assert(!sent().length, 'redo sent ' + JSON.stringify(sent()));
+        assert(redone === own && S.undoJs && S.undoJs.kind === 'chords' && !S.redoJs, 'and back');
+    }
+    forgetUndo();
+});
+step('⭐⭐ Undo of the engine\'s clip step the button holds: as the button, what rides on it too', () => {
+    owner = 1; digest();
+    noteUndoUnit();
+    let patch = 0;
+    markJsUndoPatch('mode', () => patch--, () => patch++);
+    is(ask('undo'), [0, ''], 'undo');
+    assert(rig.writes.some(([k]) => k === 'undo_restore'), 'restore sent');
+    assert(patch === -1 && !S.undoAvailable && S.redoAvailable, 'the patch and the button: ' + patch);
+    is(ask('redo'), [0, ''], 'redo');
+    assert(rig.writes.some(([k]) => k === 'redo_restore') && patch === 0 && S.undoAvailable && !S.redoAvailable, 'redo: ' + patch);
+    forgetUndo();
+});
+step('⭐ a step the button does not know of: the engine is still asked, as before', () => {
+    owner = 1; digest();
+    forgetUndo();
+    is(ask('undo'), [0, ''], 'undo');
+    assert(rig.writes.some(([k]) => k === 'undo_restore'), 'sent');
 });
 step('⭐⭐ Undo of a snapshot recall: taken back as the button does, and answered as done', () => {
     owner = 2; digest();
