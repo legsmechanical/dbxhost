@@ -305,10 +305,26 @@ static inline void ar_input(const seq8_instance_t *inst, int32_t *l, int32_t *r)
     *r = *r > 32767 ? 32767 : *r < -32768 ? -32768 : *r;
 }
 
+/* Monitor On with no take runs through an Audio track's own chain: the
+ * selected track when it is an Audio track, else the Audio track selected
+ * last (playing drums over a guitar keeps the guitar's effects), else the
+ * first Audio track. -1: the project has none, and the input goes straight
+ * to the output instead. */
+static int ar_mon_track(seq8_instance_t *inst) {
+    int t = (int)inst->active_track;
+    if (t < NUM_TRACKS && ar_slot(inst, t) >= 0) { inst->ar_mon_last1 = (uint8_t)(t + 1); return t; }
+    t = (int)inst->ar_mon_last1 - 1;
+    if (t >= 0 && t < NUM_TRACKS && ar_slot(inst, t) >= 0) return t;
+    for (t = 0; t < NUM_TRACKS; t++) if (ar_slot(inst, t) >= 0) return t;
+    return -1;
+}
+
 /* au_render, after every track: the input's meter; the take (the base into
  * the ring, the input into the take); the monitor — through the take's track
- * while a take runs (Monitor Rec or On), else straight to the output
- * (Monitor On: Josh, 2026-11-12, "Straight to the output"). */
+ * while a take runs (Monitor Rec or On), else, Monitor On, through the
+ * monitor track's chain (ar_mon_track; Josh, 2026-12-16, "monitor on routes it
+ * through the full chain", where it went straight to the output before), and
+ * straight to the output only when the project has no Audio track. */
 static void ar_block(seq8_instance_t *inst, int frames) {
     int16_t out[256], mon[256];
     const int16_t *in = NULL;
@@ -368,14 +384,17 @@ static void ar_block(seq8_instance_t *inst, int frames) {
         }
         memset(inst->ar_blk, 0, sizeof inst->ar_blk);
     }
-    /* through the take's track: Monitor Rec or On while its take runs, riding
-     * the track's mute and solo (au_render applies those itself: the slot is
-     * not muted), ramped in and out */
+    /* through a track's chain: the take's, Monitor Rec or On while its take
+     * runs; with no take, Monitor On, the monitor track's. Riding the track's
+     * mute and solo (au_render applies those itself: the slot is not muted),
+     * ramped in and out, so moving to another track crossfades. */
+    {
+    int mt = (!inst->offline && inst->ain_mon == AR_MON_ON && !ar_busy(inst)) ? ar_mon_track(inst) : -1;
     for (t = 0; t < NUM_TRACKS; t++) {
         au_track_t *at = &inst->au_trk[t];
         int slot = ar_slot(inst, t);
-        int open = in && slot >= 0 && !inst->offline && inst->ain_mon != AR_MON_OFF
-                && ar_busy(inst) && inst->ar_track == t;
+        int open = in && slot >= 0 && !inst->offline
+                && ((inst->ain_mon != AR_MON_OFF && ar_busy(inst) && inst->ar_track == t) || mt == t);
         int target = open && !effective_mute(inst, t) ? AR_RAMP : 0;
         if (!at->mon_g && !target) continue;
         if (slot < 0 || !in) { at->mon_g = 0; continue; }
@@ -388,10 +407,13 @@ static void ar_block(seq8_instance_t *inst, int frames) {
         }
         if (g_ext && g_ext->slot_audio_feed) g_ext->slot_audio_feed(slot, mon, (uint32_t)frames);
     }
-    /* straight to the output: Monitor On with no take running (into the mix
-     * before Master FX, as the metronome; render_block_audio adds it) */
+    }
+    /* straight to the output: Monitor On with no take running and no Audio
+     * track to run it through (into the mix before Master FX, as the
+     * metronome; render_block_audio adds it) */
     {
-        int target = in && !inst->offline && inst->ain_mon == AR_MON_ON && !ar_busy(inst) ? AR_RAMP : 0;
+        int target = in && !inst->offline && inst->ain_mon == AR_MON_ON && !ar_busy(inst)
+                  && ar_mon_track(inst) < 0 ? AR_RAMP : 0;
         inst->ar_dir_on = 0;
         if (inst->ar_dir_g || target) {
             if (!in) inst->ar_dir_g = 0;

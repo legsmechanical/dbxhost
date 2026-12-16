@@ -101,6 +101,10 @@ the section into a versioned heading at release time.
   (was 160), making room for long songs.
 
 ### Changed
+- **Monitor On plays the input through an Audio track**, with its effects, level, pan and sends:
+  the selected track when it is an Audio track, otherwise the Audio track you selected last. It
+  follows that track's mute and solo. Only a project with no Audio track hears the input straight
+  at the output, as every project did before.
 - **The browser editor's views are in a new order**: Sequencer, Sound, Mixer, Song. The HUD is no
   longer one of them: it is in the ribbon along the top, next to Mirror, and opens in its own tab.
 - **A drum lane's note is set for the whole track, not per clip.** Every clip on the track, and

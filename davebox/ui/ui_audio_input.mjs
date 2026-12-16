@@ -14,8 +14,10 @@
  * Monitor, Input and Gain are the DEVICE's (Josh, 2026-11-12: "i still want
  * the monitoring and input settings on the global menu ... the audio track
  * bank would just set those directly"): the bank sets the same values as the
- * global menu (ui_prefs inputPrefs). Monitor On with no take is heard straight
- * at the output ("Straight to the output"); during a take, through its track.
+ * global menu (ui_prefs inputPrefs). Monitor On with no take is heard through
+ * an Audio track's chain (the selected one, else the one selected last; Josh,
+ * 2026-12-16), straight at the output only with no Audio track; during a take,
+ * through its track.
  * Length and Overdub are the track's, saved with the project (t%d_ain).
  * The Move picks the source itself: line-in with a cable in, else the mic. */
 

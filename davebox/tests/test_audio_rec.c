@@ -551,15 +551,39 @@ int main(void) {
         }
         hx_destroy(h);
 
-        /* Monitor On with no take: straight to the output, not through a track;
-         * during a take: through the take's track, not the output. Rec: only
-         * while a take runs. Off: never. */
+        /* Monitor On with no take: through an Audio track's chain, never
+         * straight to the output — the selected track when it is an Audio
+         * track, else the Audio track selected last, else the first; riding
+         * that track's mute. During a take: through the take's track. Rec:
+         * only while a take runs. Off: never. */
         h = rig(1, 0); inst = (seq8_instance_t *)h->inst;
         slot = inst->tracks[T_REC].pfx.slot;
-        hx_set_param(h, "ain_mon", "2");
-        for (k = 0; k < 4; k++) { FILL(4000, 4000); BLOCK(); }
-        HX_ASSERT(hx_last_audio()[0] == 4000 && hx_last_audio()[255] == 4000, "Monitor On: the input is not at the output with no take");
-        HX_ASSERT(hx_stub_feed(slot, NULL, NULL) == 0, "Monitor On, no take: the input went through a track");
+        {
+            int slot5 = inst->tracks[T_CLICK].pfx.slot;
+            HX_ASSERT(inst->active_track != T_REC && inst->active_track != T_CLICK, "the selected track is not an Audio track");
+            hx_set_param(h, "ain_mon", "2");
+            for (k = 0; k < 4; k++) { FILL(4000, 4000); BLOCK(); }
+            HX_ASSERT(hx_last_audio()[0] == 0 && hx_last_audio()[255] == 0, "Monitor On, no take: the input went straight to the output");
+            HX_ASSERT(hx_stub_feed(slot, NULL, NULL) > 0 && hx_stub_feed_last(slot)[0] == 4000,
+                      "Monitor On, no Audio track selected yet: not through the first Audio track");
+            HX_ASSERT(hx_stub_feed(slot5, NULL, NULL) == 0, "Monitor On: fed to two tracks");
+            inst->active_track = T_CLICK;                               /* select track 6 */
+            for (k = 0; k < 4; k++) { FILL(4000, 4000); BLOCK(); }
+            HX_ASSERT(hx_stub_feed(slot5, NULL, NULL) > 0 && hx_stub_feed_last(slot5)[0] == 4000,
+                      "Monitor On: does not follow the selected Audio track");
+            HX_ASSERT(hx_stub_feed(slot, NULL, NULL) == 0, "Monitor On: the track left behind is still fed");
+            inst->active_track = 1;                                     /* a MIDI track */
+            for (k = 0; k < 4; k++) { FILL(4000, 4000); BLOCK(); }
+            HX_ASSERT(hx_stub_feed(slot5, NULL, NULL) > 0 && hx_stub_feed_last(slot5)[0] == 4000 && hx_last_audio()[0] == 0,
+                      "Monitor On on a MIDI track: not kept on the Audio track selected last");
+            hx_set_param(h, "t5_mute", "1");
+            for (k = 0; k < 4; k++) { FILL(4000, 4000); BLOCK(); }
+            HX_ASSERT(hx_stub_feed(slot5, NULL, NULL) == 0 && hx_last_audio()[0] == 0,
+                      "Monitor On: does not follow the monitor track's mute");
+            hx_set_param(h, "t5_mute", "0");
+            inst->active_track = T_REC;
+            for (k = 0; k < 4; k++) { FILL(4000, 4000); BLOCK(); }
+        }
         lb_reset(0, inst->tracks[T_CLICK].pfx.slot); g_lb_on = 0;
         snprintf(p, sizeof p, "0 128 |%s/proj/dAVEBOx/samples/on.wav", g_root);
         hx_set_param(h, "t4_au_rec_arm", p);
@@ -567,7 +591,7 @@ int main(void) {
         HX_ASSERT(hx_last_audio()[0] == 0 && hx_stub_feed_last(slot)[0] == 4000, "Monitor On, a take armed: not moved to the take's track");
         hx_set_param(h, "t4_au_rec_cancel", "");
         for (k = 0; k < 4; k++) { FILL(4000, 4000); BLOCK(); }
-        HX_ASSERT(hx_last_audio()[0] == 4000, "Monitor On: not back at the output after the take");
+        HX_ASSERT(hx_last_audio()[0] == 0 && hx_stub_feed_last(slot)[0] == 4000, "Monitor On: not back through the track after the take");
         hx_set_param(h, "ain_mon", "0");
         for (k = 0; k < 4; k++) { FILL(4000, 4000); BLOCK(); }
         HX_ASSERT(hx_last_audio()[0] == 0 && hx_stub_feed(slot, NULL, NULL) == 0, "Monitor Rec: heard with no take running");
@@ -581,6 +605,14 @@ int main(void) {
         b = hx_stub_cfeed(&n, NULL);
         HX_ASSERT(n > 0 && b[(n - 1) * 2] == 4000, "Monitor Off: the take did not record the input");
         hx_set_param(h, "t4_au_rec_cancel", "");
+        hx_destroy(h);
+
+        /* A project with no Audio track: Monitor On has no chain to run
+         * through, so the input goes straight to the output */
+        h = hx_create(NULL); inst = (seq8_instance_t *)h->inst;
+        hx_set_param(h, "ain_mon", "2");
+        for (k = 0; k < 4; k++) { FILL(4000, 4000); BLOCK(); }
+        HX_ASSERT(hx_last_audio()[0] == 4000 && hx_last_audio()[255] == 4000, "Monitor On, no Audio track: the input is not at the output");
         hx_destroy(h);
 
         /* Length 2 bars: an empty clip's take ends itself after two bars */

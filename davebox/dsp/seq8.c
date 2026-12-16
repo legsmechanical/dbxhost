@@ -2389,6 +2389,7 @@ typedef struct {
      * ain_gain dB. ar_dir_g: the direct monitor's ramp (Monitor On, no take). */
     uint8_t  ain_mon, ain_mode, ar_dir_g;
     int8_t   ain_gain;
+    uint8_t  ar_mon_last1;        /* Monitor On's track: the last Audio track selected, +1 (0 = none yet) */
     int16_t  ar_dir[256];         /* this block's direct monitor, for the output (render_block_audio) */
     uint8_t  ar_dir_on;
     uint64_t ar_pos;              /* stream position of this block's first frame */

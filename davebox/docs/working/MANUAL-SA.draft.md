@@ -2204,7 +2204,7 @@ To open the INPUT bank, hold the jog for the [bank map](#4-banks-and-the-bank-ma
 | 4 · Length | How long a take into an empty clip is | Free (default), 1, 2, 4, 8 bars |
 | 5 · Overdub | What a take into a clip with a sample does | Layer (default), Replace |
 
-Monitor Rec plays the input through the track while a take runs. On plays it always: straight to the output, and through the track while a take runs. Length Free records until you press [Record] again. With Overdub Replace, the clip's sound is left out while you record and comes back after a punch-out.
+Monitor Rec plays the input through the track while a take runs. On plays it always, through an Audio track's effects, level, pan and sends: the selected track when it is an Audio track, otherwise the Audio track you selected last, and the recording track while a take runs. It follows that track's mute and solo. In a project with no Audio track, On plays the input straight to the output. Length Free records until you press [Record] again. With Overdub Replace, the clip's sound is left out while you record and comes back after a punch-out.
 
 Monitor, Input and Gain are one setting for the whole Move, also in [Project Settings](#311-project-settings), so you can set them with no Audio track. Length and Overdub belong to the track.
 

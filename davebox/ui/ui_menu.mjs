@@ -282,8 +282,8 @@ function buildGlobalMenuItems() {
         /* THE INPUT (Josh, 2026-11-12): one set for the device, here so it can
          * be set with no Audio track at all; an Audio track's INPUT bank sets
          * the same values (ui_prefs inputPrefs, ui_audio_input). The Move picks
-         * the source by the jack. Monitor On with no take is heard straight at
-         * the output. */
+         * the source by the jack. Monitor On with no take is heard through an
+         * Audio track's chain (the engine's ar_mon_track). */
         createEnum('Monitor', {
             get: function() { return inputPrefs().mon; },
             set: function(v) { setInputMonitor(v); },
