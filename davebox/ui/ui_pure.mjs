@@ -165,13 +165,12 @@ export function bankCategoriesForMode(padMode, t) {
             { label: null,   banks: [BANK_CONFIG] },
             /* IN (2026-10-28: "pad mode bank on IN column" · "let's add an
              * input arp to it too"): PAD MODE's Layout, and LIVE ARP — a
-             * Slicer's only. An Audio track's pads play nothing, so its IN is
-             * empty and the group drops out (Josh, 2026-11-20: "take it off
-             * on audio tracks") */
-            { label: 'IN',   banks: slice ? [BANK_CHORD, 5] : [] },   /* PAD MODE: a Slice clip's (Josh, 2026-10-30) */
+             * Slicer's. An Audio track's pads play nothing (Josh, 2026-11-20:
+             * "take it off on audio tracks"), so its IN holds only INPUT, at
+             * the top (Josh, 2026-12-16: it moved there from SEQ) */
+            { label: 'IN',   banks: slice ? [BANK_CHORD, 5] : [BANK_INPUT] },   /* PAD MODE: a Slice clip's (Josh, 2026-10-30) */
             { label: 'CTRL', banks: [BANK_MACROS, BANK_AUTOMATION] },
-            /* INPUT (an Audio track's, above SAMPLE: Josh, 2026-11-12) */
-            { label: 'SEQ',  banks: slice ? [BANK_STEP, 0] : [0, BANK_INPUT] },
+            { label: 'SEQ',  banks: slice ? [BANK_STEP, 0] : [0] },
             /* REMIX on both (Josh, 2026-11-10: "it should be in the same
              * place on both track types"), before NOTE FX in signal order —
              * the remix makes the notes NOTE FX then plays with; NOTE FX
@@ -240,8 +239,9 @@ const BANK_MAP_POS = {
                 * tracks, free on both of these ("put it in a slot that
                 * neither track uses") */
                1: [3, 0], [BANK_REMIX]: [3, 2],
-               /* INPUT above SAMPLE, where a Slicer has SLICES (Josh, 2026-11-12) */
-               [BANK_INPUT]: [2, 2] },
+               /* INPUT tops IN, where a Slicer has PAD MODE (Josh, 2026-12-16;
+                * it sat above SAMPLE in SEQ from 2026-11-12) */
+               [BANK_INPUT]: [0, 0] },
 };
 const BANK_MAP_LABELS = {
     melodic: ['IN', 'CTRL', 'SEQ', 'FX'],

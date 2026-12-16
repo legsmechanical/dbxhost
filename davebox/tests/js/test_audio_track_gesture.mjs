@@ -213,11 +213,16 @@ step('⭐⭐ Yes: the engine converts, the slot keeps Schwung with no instrument
     S.clipNonEmpty[4][0] = false;
 });
 
-step('⭐⭐ the walk: an Audio track is MACROS, CLIP, INPUT, REMIX, MIX — no sequence (no STEP, NOTE FX or PAD MODE), no LIVE ARP, RPT GROOVE, HARMONY, SEQ ARP or DELAY', () => {
+step('⭐⭐ the walk: an Audio track is INPUT, MACROS, CLIP, REMIX, MIX — no sequence (no STEP, NOTE FX or PAD MODE), no LIVE ARP, RPT GROOVE, HARMONY, SEQ ARP or DELAY', () => {
     /* (an Audio clip plays its sample with the clip: what was a Loop clip —
      * Josh, 2026-10-28: "we don't need to show notes at all in loop mode") */
     const walk = P.bankCycleForMode(C.PAD_MODE_AUDIO, 4);
-    assert(JSON.stringify(walk) === JSON.stringify([C.BANK_MACROS, 0, C.BANK_INPUT, C.BANK_REMIX, C.BANK_SOUND]), 'walk: ' + walk.join());
+    assert(JSON.stringify(walk) === JSON.stringify([C.BANK_INPUT, C.BANK_MACROS, 0, C.BANK_REMIX, C.BANK_SOUND]), 'walk: ' + walk.join());
+    /* the overview's rows: IN holds INPUT alone, SEQ only the clip (Josh, 2026-12-16: INPUT moved up from SEQ) */
+    const cats = P.bankCategoriesForMode(C.PAD_MODE_AUDIO, 4);
+    const inCat = cats.find((g) => g.label === 'IN'), seqCat = cats.find((g) => g.label === 'SEQ');
+    assert(inCat && JSON.stringify(inCat.banks) === JSON.stringify([C.BANK_INPUT]), 'IN on an Audio track: ' + JSON.stringify(inCat));
+    assert(seqCat && JSON.stringify(seqCat.banks) === JSON.stringify([0]), 'SEQ on an Audio track: ' + JSON.stringify(seqCat));
     const all = P.bankListForMode(C.PAD_MODE_AUDIO, 4);
     /* no LIVE ARP: an Audio track's pads play nothing (Josh, 2026-11-20: "take it off on audio tracks") */
     assert(all.indexOf(5) < 0, 'an Audio track lists LIVE ARP: ' + all.join());
@@ -230,8 +235,10 @@ step('⭐⭐ the walk: an Audio track is MACROS, CLIP, INPUT, REMIX, MIX — no 
     /* SAMPLE is the sample's editor; there is no sound bank (Josh,
      * 2026-10-30: "putting the params on track overview is a mistake"); SLICES
      * is a Slicer's (below) */
-    assert(map[2].cells[2] && map[2].cells[2].bank === C.BANK_INPUT && !map[2].cells[2].action,
-           'an Audio track has a SLICES door, or no INPUT above SAMPLE: ' + JSON.stringify(map[2].cells[2]));
+    assert(!map[2].cells[2], 'an Audio track has a SLICES door, or something above SAMPLE: ' + JSON.stringify(map[2].cells[2]));
+    /* INPUT tops IN, and is the only bank there (Josh, 2026-12-16: moved from SEQ) */
+    assert(map[0].label === 'IN' && map[0].cells[0] && map[0].cells[0].bank === C.BANK_INPUT && !map[0].cells[0].action
+           && !map[0].cells[1] && !map[0].cells[2], 'INPUT is not alone at the top of IN: ' + JSON.stringify(map[0].cells));
     assert(map[2].cells[3] && map[2].cells[3].action === 'wave' && map[2].cells[3].name === 'SAMPLE', 'no SAMPLE door');
     assert(!map.some((c) => c.cells.some((x) => x && x.bank === C.BANK_AUDIO)), 'a pad opens the old sound bank');
     /* DELAY left Audio tracks (Josh, 2026-10-28: "let's get rid of delay");
@@ -2201,7 +2208,7 @@ step('⭐⭐ an Audio track: no sequence — pad taps and steps do nothing, no S
     /* Josh, 2026-10-28: "we don't need to show notes at all in loop mode" */
     const walk = P.bankCycleForMode(C.PAD_MODE_AUDIO, 4);
     /* no PAD MODE on an Audio track (Josh, 2026-10-30: "loop mode should always be 4 rows and has no need for the pad bank") */
-    assert(JSON.stringify(walk) === JSON.stringify([C.BANK_MACROS, 0, C.BANK_INPUT, C.BANK_REMIX, C.BANK_SOUND]), 'Loop walk: ' + walk.join());
+    assert(JSON.stringify(walk) === JSON.stringify([C.BANK_INPUT, C.BANK_MACROS, 0, C.BANK_REMIX, C.BANK_SOUND]), 'Loop walk: ' + walk.join());
     const map = P.bankPadMapForMode(C.PAD_MODE_AUDIO, 4);
     assert(!map[2].cells[0] && !map[3].cells[0] && map[2].cells[1], 'the Loop map still has STEP / NOTE FX');
     DM.computePadNoteMap();

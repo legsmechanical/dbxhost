@@ -231,24 +231,25 @@ step('⭐ speakers on, no cable: the feedback question first; Back arms nothing'
     REC = '0 2 1 0 0 0 0 0';
 });
 
-step('⭐⭐ the INPUT bank (green, above SAMPLE): its knobs set the track\'s input; the screen shows a meter', () => {
+step('⭐⭐ the INPUT bank (green, top of IN): its knobs set the track\'s input; the screen shows a meter', () => {
     S.trackPadMode[2] = PAD_MODE_AUDIO; S.auRec = null; S.sessionView = false; S.activeTrack = 2;
     INPUT = '0 0 0 0 0'; S.auIn = null; S.inputPrefs = null;
-    /* the pad map: INPUT sits above SAMPLE, green */
+    /* the pad map: INPUT tops the IN column, green (Josh, 2026-12-16: moved from SEQ) */
     const map = PURE.bankPadMapForMode(PAD_MODE_AUDIO, 2);
-    assert(map[2].cells[2] && map[2].cells[2].bank === BANK_INPUT, 'INPUT not above SAMPLE: ' + JSON.stringify(map[2].cells));
+    assert(map[0].cells[0] && map[0].cells[0].bank === BANK_INPUT, 'INPUT not at the top of IN: ' + JSON.stringify(map[0].cells));
+    assert(!map[2].cells.some((c) => c && c.bank === BANK_INPUT), 'INPUT still in SEQ');
     assert(map[2].cells[3] && map[2].cells[3].action === 'wave', 'SAMPLE moved');
-    assert(!PURE.bankPadMapForMode(PAD_MODE_SLICER, 2)[2].cells.some((c) => c && c.bank === BANK_INPUT), 'a Slicer has INPUT');
+    assert(!PURE.bankPadMapForMode(PAD_MODE_SLICER, 2).some((col) => col.cells.some((c) => c && c.bank === BANK_INPUT)), 'a Slicer has INPUT');
     S.bankMapUp = true; S.bankMapKind = 'track';
     const col = LEDS.bankMapPadColors();
     S.bankMapUp = false;
-    assert(col[PURE.bankMapPadForCell(2, 2) - 68] === 126, 'INPUT pad not green: ' + col[PURE.bankMapPadForCell(2, 2) - 68]);
+    assert(col[PURE.bankMapPadForCell(0, 0) - 68] === 126, 'INPUT pad not green: ' + col[PURE.bankMapPadForCell(0, 0) - 68]);
     /* the real gesture: hold the jog, tap the INPUT pad, let go */
     S.activeBank = 0; S.trackActiveBank[2] = 0; ticks(2);
     globalThis.onMidiMessageInternal(new Uint8Array([0x90, 9, 127]));
     cc(3, 127); ticks(3);
-    globalThis.onMidiMessageInternal(new Uint8Array([0x90, PURE.bankMapPadForCell(2, 2), 100])); ticks(1);
-    globalThis.onMidiMessageInternal(new Uint8Array([0x80, PURE.bankMapPadForCell(2, 2), 0])); ticks(1);
+    globalThis.onMidiMessageInternal(new Uint8Array([0x90, PURE.bankMapPadForCell(0, 0), 100])); ticks(1);
+    globalThis.onMidiMessageInternal(new Uint8Array([0x80, PURE.bankMapPadForCell(0, 0), 0])); ticks(1);
     cc(3, 0); globalThis.onMidiMessageInternal(new Uint8Array([0x80, 9, 0])); ticks(3);
     assert(S.activeBank === BANK_INPUT, 'the INPUT pad on the map did not open the bank: bank ' + S.activeBank);
     const turn = (k, n) => { for (let i = 0; i < Math.abs(n); i++) { cc(71 + k, n > 0 ? 1 : 127); } };

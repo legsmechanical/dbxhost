@@ -101,6 +101,8 @@ the section into a versioned heading at release time.
   (was 160), making room for long songs.
 
 ### Changed
+- **The INPUT bank is at the top of the IN column** on an Audio track's bank map, where a Slicer has
+  PAD MODE. It was in SEQ, above SAMPLE.
 - **Monitor On plays the input through an Audio track**, with its effects, level, pan and sends:
   the selected track when it is an Audio track, otherwise the Audio track you selected last. It
   follows that track's mute and solo. Only a project with no Audio track hears the input straight

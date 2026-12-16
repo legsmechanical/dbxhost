@@ -330,16 +330,16 @@ the same map. You can tap as many pads as you like before you let go.
 
 The four columns of pads are groups, and each group's banks run from top to bottom:
 
-- IN: what you play into the track. PAD MODE, LIVE ARP and RPT GROOVE.
+- IN: what you play into the track. PAD MODE, LIVE ARP, RPT GROOVE and INPUT.
 - CTRL: what moves the parameters. MACROS, AUTOMATION, and MIX at the foot.
-- SEQ: the sequence. STEP, CLIP, DRUM LANE, ALL LANES and INPUT.
+- SEQ: the sequence. STEP, CLIP, DRUM LANE and ALL LANES.
 - FX: the sequencer effects, in the order the notes pass through them. NOTE FX, HARMONY, DELAY,
   SEQ ARP and REMIX. On a drum track they act on the selected lane.
 
 A bank the track doesn't have leaves its pad dark, so a bank is always on the same pad. On a drum
 track, RPT GROOVE takes LIVE ARP's pad, DRUM LANE takes CLIP's, and ALL LANES sits below it. Audio
 and Slicer tracks put SAMPLE or SLICER on INST's pad and REMIX on DELAY's. An Audio track has
-INPUT below CLIP and nothing in IN.
+INPUT at the top of IN, on PAD MODE's pad.
 
 On a Conductor the second column is the RSPD group, which sets how the other tracks respond. See
 [The Conductor's banks](#263-the-conductors-banks).
@@ -2196,7 +2196,7 @@ You can also record into a song region's clip; see
 
 ### 19.1.3 The INPUT Bank
 
-To open the INPUT bank, hold the jog for the [bank map](#4-banks-and-the-bank-map) and tap the green pad above SAMPLE.
+To open the INPUT bank, hold the jog for the [bank map](#4-banks-and-the-bank-map) and tap the green pad at the top of the IN column.
 
 | Knob | What it does | Values |
 |---|---|---|
