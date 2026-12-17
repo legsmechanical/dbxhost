@@ -1239,6 +1239,7 @@ let selectPhase = {
      * suspended data. setChangeSeen is raised by the SET_CHANGED handler. */
     awaitSetChange: false,
     setChangeSeen: false,
+    setChangeSeenIndex: -1,  /* the set index that reload CONFIRMED open, else -1 */
     setWaitTicks: 0,
     setWaitHardTicks: 0
 };
@@ -16600,7 +16601,22 @@ function processSetChangedFlag() {
              * before resuming the tool (see tickSelectPhase) — resuming
              * earlier hands the tool a stale active-set view and its
              * set-mismatch reload never fires (hardware, 2026-08-06). */
-            selectPhase.setChangeSeen = true;
+            noteSetChangeReloaded();
+}
+
+/* Record that a SET_CHANGED reload ran, and for WHICH set: the index of a
+ * Move-confirmed open, or -1 when the identity was anything else (a pending
+ * request publishes a reload too, and that one must not release the hold).
+ * The index is what lets a launch tell "the reload for my set already ran"
+ * from "a reload ran". */
+function noteSetChangeReloaded() {
+    selectPhase.setChangeSeen = true;
+    selectPhase.setChangeSeenIndex = -1;
+    try {
+        const rec = String(getSlotParam(0, "active_set_state") || "").split("\n");
+        const idx = parseInt(rec[2], 10);
+        if (rec[0].trim() === "open" && Number.isInteger(idx)) selectPhase.setChangeSeenIndex = idx;
+    } catch (e) { /* unreadable: -1, the launch waits */ }
 }
 
 /* === Boot set-select gate: view + launch flow (state near the splash vars) === */
@@ -16612,6 +16628,7 @@ function enterSelectPhaseView() {
     selectPhase.statusLine = "";
     selectPhase.awaitSetChange = false;
     selectPhase.setChangeSeen = false;
+    selectPhase.setChangeSeenIndex = -1;
     selectPhase.setWaitTicks = 0;
     selectPhase.hookWaitTicks = 0;
     const _hpad = (typeof shadow_select_headless === "function")
@@ -16712,7 +16729,14 @@ function selectBeginLaunch(k) {
      * host's SET_CHANGED reload has run (active_set.txt and slot state are
      * rewritten there). A same-index selection skips the wait. */
     selectPhase.awaitSetChange = (k !== selectPhase.current);
-    selectPhase.setChangeSeen = false;
+    /* Move often confirms the set INSIDE the shim's 700 ms launch-settle
+     * window, so its reload has already run by the time the trigger lands.
+     * Clearing "seen" here threw that away, and every such open then sat out
+     * the ~6 s quiet timer below for a reload that had already happened
+     * (device: about half of all opens). Keep it when the reload confirmed
+     * THIS set; a reload for another set (tap one set, then another) or for a
+     * still-pending request does not count. */
+    selectPhase.setChangeSeen = selectPhase.setChangeSeen && selectPhase.setChangeSeenIndex === k;
     selectPhase.setWaitTicks = 0;
 
     /* End the phase FIRST: clear the SHM flag and the launcher's marker, so a
