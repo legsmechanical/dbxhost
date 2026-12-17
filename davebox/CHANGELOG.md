@@ -144,6 +144,10 @@ the section into a versioned heading at release time.
   clips?" as the Move does, and a Move instrument another track already plays is not offered.
 
 ### Fixed
+- **A project opens with Session View at row 1.** It kept the last project's scroll, so a project
+  with only its first rows filled looked empty until you scrolled back up.
+- **Opening a project is up to 6 seconds faster**: about half of all opens held the loading screen
+  that much longer than the project needed.
 - **[Undo] on the Capture tempo or length choice cancels the capture**, as [Back] does. It used to
   take the take out but leave the choice up, so turning the jog put the take back with no Undo.
 - **[Back] on a Capture while following Move's clock** stops the track at once and leaves nothing

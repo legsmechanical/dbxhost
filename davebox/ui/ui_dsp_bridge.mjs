@@ -1803,6 +1803,8 @@ export function restoreUiSidecar(applyDefaultsNow) {
     if (!S.currentSetUuid) return;   /* no project: nothing to read, nowhere to look */
     songProjectReset();          /* a project opens in Session, never in the last one's song */
     auRecProjectReset();         /* ...nor with its input take still landing */
+    S.sceneRow = 0;              /* ...nor scrolled to the last one's rows: a project with only
+                                  * row 1 filled looked empty until you scrolled back up */
     const uiSp = uuidToUiStatePath(S.currentSetUuid);
     let us = null;
     /* ⚠ A sidecar that EXISTS but does not parse is DAMAGED, not new. It used
