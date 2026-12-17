@@ -312,7 +312,7 @@ static inline void ar_input(const seq8_instance_t *inst, int32_t *l, int32_t *r)
  * to the output instead. */
 static int ar_mon_track(seq8_instance_t *inst) {
     int t = (int)inst->active_track;
-    if (t < NUM_TRACKS && ar_slot(inst, t) >= 0) { inst->ar_mon_last1 = (uint8_t)(t + 1); return t; }
+    if (t < NUM_TRACKS && ar_slot(inst, t) >= 0) return t;
     t = (int)inst->ar_mon_last1 - 1;
     if (t >= 0 && t < NUM_TRACKS && ar_slot(inst, t) >= 0) return t;
     for (t = 0; t < NUM_TRACKS; t++) if (ar_slot(inst, t) >= 0) return t;
@@ -330,6 +330,11 @@ static void ar_block(seq8_instance_t *inst, int frames) {
     const int16_t *in = NULL;
     int f, n = 0, t;
     if (frames <= 0 || frames > 128) return;
+    /* the Audio track selected last, kept whatever Monitor is set to and while a
+     * take runs, so Monitor On turned on later goes through the track chosen
+     * before (review, 2026-12-17: it was kept only while Monitor was On) */
+    if (inst->active_track < NUM_TRACKS && ar_slot(inst, (int)inst->active_track) >= 0)
+        inst->ar_mon_last1 = (uint8_t)(inst->active_track + 1);
     if (g_host && g_host->mapped_memory)
         in = (const int16_t *)(g_host->mapped_memory + g_host->audio_in_offset);
     /* the meter: the input as it comes, the largest since it was read */

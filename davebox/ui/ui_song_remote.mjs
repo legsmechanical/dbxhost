@@ -195,6 +195,13 @@ function undo(redo, own, ans) {
      * ARP IN): the button takes it back here and sends the engine nothing —
      * its restore would put back an older, unrelated clip edit */
     if (u && u.kind !== 'song') { press(redo, ans); return; }
+    /* the button holds a step only the OTHER way (one only this UI holds,
+     * just undone or redone): it has nothing to give this way, and neither
+     * the engine's restore nor the song's step is this one — either would
+     * put back an older, unrelated edit (a second press of the browser's
+     * always-enabled button) */
+    const other = redo ? S.undoJs : S.redoJs;
+    if (!u && other && other.kind !== 'song') { undoPress(redo); repaint(); ans(NO, redo ? 'Nothing to redo' : 'Nothing to undo'); return; }
     if (own.song && (!u || u.kind === 'song')) {
         edit(ans, () => { if (u) undoPress(redo); else if (redo) songRedo(); else songUndo(); });
         return;

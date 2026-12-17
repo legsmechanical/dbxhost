@@ -271,6 +271,17 @@ step('⭐⭐ Undo of a step only this UI holds (a chord, a macro): taken back he
         is(ask('redo'), [0, ''], 'redo');
         assert(!sent().length, 'redo sent ' + JSON.stringify(sent()));
         assert(redone === own && S.undoJs && S.undoJs.kind === 'chords' && !S.redoJs, 'and back');
+        /* a second press the other way finds nothing there: the button says so, and
+         * neither the engine's restore nor the song's step goes out (the browser's
+         * buttons are always enabled, so a double click does this) */
+        is(ask('redo'), [1, 'Nothing to redo'], 'redo with only an undo held');
+        assert(!sent().length, 'a redo with only an undo held sent ' + JSON.stringify(sent()));
+        is(ask('undo'), [0, ''], 'undo again');
+        is(ask('undo'), [1, 'Nothing to undo'], 'a second undo');
+        assert(!sent().length, 'a second undo sent ' + JSON.stringify(sent()));
+        assert(undone === own + 1 && S.redoJs && S.redoJs.kind === 'chords', 'the second undo took something back');
+        ask('redo');
+        undone = own; redone = own;                    /* the count the next pass expects */
     }
     forgetUndo();
 });

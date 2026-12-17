@@ -455,6 +455,8 @@ static int sp_globals_transport(sp_ctx_t *cx) {
         inst->move_play_inject_wait = 0;
         inst->follow_start_timeout   = 0;
         inst->follow_start_kind      = 0;
+        inst->follow_start_cancelled = 0;
+        inst->follow_cancel_left     = 0;
         inst->follow_solo            = 0;   /* drop any solo-clock fallback on mode toggle */
         inst->solo_tick_accum        = 0;
         /* Restart tempo capture so a stale estimate can't leak across toggles. */

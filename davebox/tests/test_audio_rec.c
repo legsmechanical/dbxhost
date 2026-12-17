@@ -607,6 +607,28 @@ int main(void) {
         hx_set_param(h, "t4_au_rec_cancel", "");
         hx_destroy(h);
 
+        /* The Audio track selected last is kept with Monitor Off and during a
+         * take too, so Monitor On turned on later uses it (review, 2026-12-17);
+         * a project load forgets it */
+        h = rig(1, 0); inst = (seq8_instance_t *)h->inst;
+        {
+            int slot4 = inst->tracks[T_REC].pfx.slot, slot5 = inst->tracks[T_CLICK].pfx.slot;
+            hx_set_param(h, "ain_mon", "1");                            /* Off */
+            inst->active_track = T_CLICK;                               /* select track 6 */
+            for (k = 0; k < 4; k++) { FILL(4000, 4000); BLOCK(); }
+            inst->active_track = 1;                                     /* then a MIDI track */
+            for (k = 0; k < 4; k++) { FILL(4000, 4000); BLOCK(); }
+            hx_set_param(h, "ain_mon", "2");                            /* now On */
+            for (k = 0; k < 4; k++) { FILL(4000, 4000); BLOCK(); }
+            HX_ASSERT(hx_stub_feed(slot5, NULL, NULL) > 0 && hx_stub_feed_last(slot5)[0] == 4000,
+                      "Monitor On after Off: not through the Audio track selected while it was Off");
+            HX_ASSERT(hx_stub_feed(slot4, NULL, NULL) == 0, "Monitor On after Off: through the first Audio track instead");
+            HX_ASSERT(inst->ar_mon_last1 == T_CLICK + 1, "the last Audio track is not kept");
+            hx_set_param(h, "state_load", "00000000-0000-0000-0000-00000000dead");
+            HX_ASSERT(inst->ar_mon_last1 == 0, "a project load kept the last project's Audio track");
+        }
+        hx_destroy(h);
+
         /* A project with no Audio track: Monitor On has no chain to run
          * through, so the input goes straight to the output */
         h = hx_create(NULL); inst = (seq8_instance_t *)h->inst;

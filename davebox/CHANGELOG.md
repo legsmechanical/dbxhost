@@ -144,6 +144,17 @@ the section into a versioned heading at release time.
   clips?" as the Move does, and a Move instrument another track already plays is not offered.
 
 ### Fixed
+- **[Undo] on the Capture tempo or length choice cancels the capture**, as [Back] does. It used to
+  take the take out but leave the choice up, so turning the jog put the take back with no Undo.
+- **[Back] on a Capture while following Move's clock** stops the track at once and leaves nothing
+  set to start again. If Move had not started yet, it no longer starts after the capture is
+  cancelled. A Stop pressed while Move is still starting works the same way.
+- **[Back] on a Capture after another edit says Kept**, and keeps the take's tempo with it. Before,
+  it said Cancelled, kept the take, and put the old tempo back under it.
+- **Monitor On remembers the Audio track you selected last** even when Monitor was Off or Rec at the
+  time, and forgets it when you open another project.
+- **The browser editor's Undo and Redo, pressed twice**, no longer bring back an older, unrelated
+  clip edit after taking back a chord, pad mode, macro or sound change.
 - **[Undo] after a Capture takes the capture back**: after capturing notes, it could say NOTHING
   TO UNDO, or take back an older chord, pad mode, macro or sound change instead.
 - **Deleting notes in the browser's piano roll**: dragging with the Erase tool or the right button

@@ -2268,6 +2268,13 @@ typedef struct {
     int32_t  move_play_inject_wait;   /* samples to wait between press and release */
     int32_t  follow_start_timeout;     /* samples remaining to wait for Move's clock after a start inject; <=0 = inactive */
     uint8_t  follow_start_kind;        /* what to do on timeout: 0 = none, 1 = plain play, 2 = count-in */
+    /* A stop asked for while our start press was already on its way to Move
+     * (sent, its 0xFA not back yet): 1 = the 0xFA that answers it starts
+     * nothing and toggles Move off again; 2 = that toggle waits for the press's
+     * release to finish. follow_cancel_left: samples it stays armed (the start
+     * wait it replaced), so a later start of Move's own is not swallowed. */
+    uint8_t  follow_start_cancelled;
+    int32_t  follow_cancel_left;
     /* Solo-clock fallback: if Move never starts (Link sync didn't land in the
      * window), run THIS take on a scratch internal clock at the last-known tempo.
      * Ephemeral — db's real tempo state (tick_delta/cached_bpm) is never written,
@@ -2998,6 +3005,9 @@ typedef struct {
     uint16_t cap_last_len_steps;   /* clip length written by last stopped commit */
     uint8_t  cap_last_was_stopped; /* 1 = last commit ran the stopped/tempo path */
     uint32_t cap_commit_seq;       /* bumped per successful commit (JS toast edge) */
+    uint32_t cap_cancel_seq;       /* bumped per tN_capture_cancel, with what it did: */
+    uint8_t  cap_cancel_kind;      /* 0 only the buffer (no chooser open), 1 taken back,
+                                    * 2 kept (edited since: its undo step is not the newest) */
 
     /* Tempo selector (Move-style post-capture BPM chooser). While active, the
      * frozen take lives in cap_take[] and tN_capture_retempo re-derives the
@@ -11271,6 +11281,22 @@ static void on_midi(void *instance, const uint8_t *msg, int len, int source) {
             break;
         case 0xFA: /* start */
             inst->dbg_fa_count++;
+            if (inst->clock_follow_on && inst->follow_start_cancelled) {
+                /* the start we asked for, after a stop asked for it not to
+                 * happen: Move is running, dAVEBOx stays stopped, and Move is
+                 * toggled off again (after our press's release, if that is
+                 * still going out) */
+                inst->ext_transport_running = 1;
+                inst->ext_clock_seen        = 1;
+                inst->ext_clock_last_sample = inst->ext_sample_clock;
+                inst->ext_tick_pending      = 0;
+                inst->follow_cancel_left    = 0;
+                if (inst->move_play_inject_phase == 0) {
+                    inst->move_play_inject_phase = 1;
+                    inst->follow_start_cancelled = 0;
+                } else inst->follow_start_cancelled = 2;
+                break;
+            }
             if (inst->clock_follow_on) {
                 /* Move finally started — drop any solo-clock fallback and let the
                  * real clock drive (ext_transport_start below re-anchors). */
@@ -13781,7 +13807,7 @@ static int get_param(void *instance, const char *key, char *out, int out_len) {
                         inst ? pa_cap_pending(inst, (int)inst->active_track) : 0,
                         inst ? (int)inst->pa_cap_seq : 0);
     /* Last commit + selector state:
-     * "seq stopped len select_active select_idx count warp v0 v1 ... vN"
+     * "seq stopped len select_active select_idx count warp v0 v1 ... vN | cseq ckind"
      * warp: 0 = tempo chooser (v = BPM), 1 = warp chooser (v = bar count).
      * seq increments per successful commit (JS toast fires on the edge). */
     if (!strcmp(key, "capture_info")) {
@@ -13803,6 +13829,11 @@ static int get_param(void *instance, const char *key, char *out, int out_len) {
                 pos += snprintf(out + pos, (size_t)(out_len - pos),
                                 " %.1f", inst->cap_bpm_est[c]);
         }
+        /* " | cancel_seq cancel_kind": what the last cancel did, so the UI says
+         * Cancelled or Kept by the engine's answer, not its own guess */
+        if (pos < out_len)
+            pos += snprintf(out + pos, (size_t)(out_len - pos), " | %u %d",
+                            inst->cap_cancel_seq, (int)inst->cap_cancel_kind);
         return pos;
     }
 

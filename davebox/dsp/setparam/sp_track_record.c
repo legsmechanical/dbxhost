@@ -89,8 +89,11 @@ static int sp_track_record(sp_ctx_t *cx) {
         /* tN_capture_cancel — Back after a Capture press: the selector's take
          * is taken back whole (capture_cancel), and whatever is still
          * buffered goes too. Nothing is written. */
-        if (inst->cap_select_active) capture_cancel(inst);
+        uint8_t kind = 0;
+        if (inst->cap_select_active) kind = capture_cancel(inst) ? 1 : 2;
         capture_clear(inst);
+        inst->cap_cancel_kind = kind;
+        inst->cap_cancel_seq++;
         return 1;
     }
 

@@ -141,7 +141,9 @@ step('⭐⭐ Undo of a LIVE ARP reset puts the values back; Redo resets the live
     cc(56, 127); cc(56, 0);                                           /* Undo */
     assert(S.bankParams[1][5][RATE] === 5, 'Undo: rate ' + S.bankParams[1][5][RATE]);
     S.pendingDefaultSetParams.length = 0; sent.length = 0;
+    S.tarpHeldNotes[1].add(60);                                       /* a latched note the reset drops */
     cc(49, 127); cc(56, 127); cc(56, 0); cc(49, 0);                   /* Shift + Undo: Redo */
+    assert(S.tarpHeldNotes[1].size === 0, 'Redo kept the latched notes the engine dropped');
     assert(S.bankParams[1][5][RATE] === BANKS[5].knobs[RATE].def, 'Redo: rate ' + S.bankParams[1][5][RATE]);
     const all = queued().concat(sent);
     assert(all.some(x => /^t1_tarp_reset=/.test(x)), 'Redo did not reset the live arp: ' + all.join(' | '));

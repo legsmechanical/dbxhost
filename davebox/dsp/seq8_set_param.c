@@ -468,6 +468,15 @@ static void ext_transport_stop(seq8_instance_t *inst) {
  * record count-in (count_in_ticks already armed by the caller). */
 static void follow_request_start(seq8_instance_t *inst, uint8_t kind) {
     inst->follow_play_request = 1;
+    if (inst->follow_start_cancelled == 1 && !inst->ext_transport_running) {
+        /* our earlier press is still on its way: let its 0xFA start us after
+         * all, rather than send a second press that would toggle Move off */
+        inst->follow_start_cancelled = 0;
+        inst->follow_start_timeout   = inst->follow_cancel_left > 0 ? inst->follow_cancel_left : 1;
+        inst->follow_start_kind      = kind;
+        inst->follow_cancel_left     = 0;
+        return;
+    }
     if (inst->ext_transport_running) {
         if (kind != 2 && !inst->playing) ext_transport_start(inst);
         /* count-in: leave count_in_ticks running off the live clock. */
@@ -1143,6 +1152,7 @@ static int capture_commit(seq8_instance_t *inst, int tidx, int clip) {
 /* Clock-follow: route a transport-stop gesture. Toggle Move off if it's running
  * (davebox stops on the returning 0xFC / staleness); otherwise stop locally. */
 static void follow_request_stop(seq8_instance_t *inst) {
+    int32_t waiting = inst->follow_start_timeout;
     inst->follow_play_request = 0;
     inst->follow_start_timeout = 0;
     inst->follow_start_kind    = 0;
@@ -1150,6 +1160,13 @@ static void follow_request_stop(seq8_instance_t *inst) {
         if (inst->move_play_inject_phase == 0)
             inst->move_play_inject_phase = 1;             /* toggle Move off */
     } else {
+        /* Our start press for Move: not sent yet, so drop it; already sent,
+         * so its 0xFA must not start us (case 0xFA) */
+        if (inst->move_play_inject_phase == 1) inst->move_play_inject_phase = 0;
+        else if (inst->move_play_inject_phase == 2 || waiting > 0) {
+            inst->follow_start_cancelled = 1;
+            inst->follow_cancel_left     = waiting > 0 ? waiting : 1;
+        }
         if (inst->playing || inst->count_in_ticks > 0) ext_transport_stop(inst);
     }
 }
@@ -1160,26 +1177,41 @@ static void follow_request_stop(seq8_instance_t *inst) {
  * but only while that step is still the capture's (no other edit since), and
  * leaves no Redo behind. */
 static void set_param(void *instance, const char *key, const char *val);
-static void capture_cancel(seq8_instance_t *inst) {
+static int capture_cancel(seq8_instance_t *inst) {
     int t = (int)inst->cap_select_track;
     seq8_track_t *tr = &inst->tracks[t];
     int own = inst->undo_opens == inst->cap_sel_uopen && !song_holds_undo(&inst->song)
            && (inst->cap_take_is_drum ? inst->drum_undo_valid : inst->undo_valid);
     inst->cap_select_active = 0;
-    if (inst->clock_follow_on) follow_request_stop(inst);
+    if (inst->clock_follow_on) {
+        follow_request_stop(inst);
+        /* Following Move, the stop is only asked for: until it comes back the
+         * track would play on, and the stop edge would then arm it to relaunch.
+         * Its clip state goes back now, so it stops now. */
+        if (tr->clip_playing) {
+            silence_track_from_set_param(inst, tr);
+            tr->clip_playing = 0;
+            if (!own) tr->will_relaunch = 1;   /* a kept take relaunches as a stop leaves any clip */
+        }
+    }
     else if (inst->playing)    ext_transport_stop(inst);
     if (own) {
         set_param(inst, "undo_restore", "1");
         inst->redo_valid = 0;
         inst->drum_redo_valid = 0;
+        capture_apply_bpm(inst, inst->cap_sel_prev_bpm);   /* (warp never moved it) */
+        tr->active_clip   = inst->cap_sel_prev_clip;
+        tr->queued_clip   = inst->cap_sel_prev_queued;
+        tr->will_relaunch = inst->cap_sel_prev_relaunch;
+        pfx_sync_from_clip(tr);
     }
-    capture_apply_bpm(inst, inst->cap_sel_prev_bpm);   /* (warp never moved it) */
-    tr->active_clip   = inst->cap_sel_prev_clip;
-    tr->queued_clip   = inst->cap_sel_prev_queued;
-    tr->will_relaunch = inst->cap_sel_prev_relaunch;
-    pfx_sync_from_clip(tr);
+    /* Not own: something was edited since, so the take stays in its clip — and
+     * with it the tempo it was laid out for and the clip it made active (the
+     * transport still stops). Putting the old tempo back under it would leave
+     * it playing at a tempo it was not written for (review, 2026-12-17). */
     inst->cap_take_count = 0;
     inst->state_dirty = 1;
+    return own;
 }
 
 /* Stage B dispatch context: one per set_param call, carries the parse

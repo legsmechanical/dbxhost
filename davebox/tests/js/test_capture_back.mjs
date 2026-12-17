@@ -84,6 +84,16 @@ function committed(warp) {
     delete GET.capture_info;
     assert(S.captureCommitAwait === 0, 'the poll never saw the commit');
 }
+/* The engine's answer to a cancel, on capture_info's " | cseq ckind":
+ * 1 taken back, 2 kept (edited since), 0 nothing to take back */
+let cseq = 0;
+function answer(kind) {
+    cseq++;
+    GET.capture_info = seq + ' 1 16 0 0 0 0 | ' + cseq + ' ' + kind;
+    for (let i = 0; i < 40 && S.captureCancelWait; i++) globalThis.tick();
+    delete GET.capture_info;
+    assert(!S.captureCancelWait, 'the poll never saw the answer');
+}
 function reset() {
     S.tempoSelectActive = false; S.capturePlaceTrack = -1;
     S.capturePending = 0; S.paCapturePending = 0;
@@ -115,6 +125,9 @@ await step('⭐ Back on the TEMPO chooser cancels: the engine is told, the choos
     assert(sent('t1_capture_cancel'), 'no cancel sent: ' + JSON.stringify(SENT));
     assert(!sent('t1_capture_confirm'), 'Back still KEEPS the take');
     assert(S.capturePending === 0, 'the buffer still shows input');
+    /* the popup and the button wait for the engine's answer */
+    assert(S.actionPopupLines.join(' ') !== 'CAPTURE Cancelled', 'Cancelled said before the engine answered');
+    answer(1);
     assert(!S.undoAvailable && !S.redoAvailable, 'Undo / Redo still offer the cancelled take');
     assert(S.pendingUndoSync > 0, 'the clip is not re-read after the engine put it back');
     assert(S.actionPopupLines.join(' ') === 'CAPTURE Cancelled', 'popup: ' + S.actionPopupLines.join(' '));
@@ -147,8 +160,47 @@ await step('a clip edit since the capture keeps its Undo (the engine leaves the 
     S.tempoSelectActive = true;
     S.undoUnitSeq++; S.undoAvailable = true;   /* another clip edit raised its unit */
     press(BACK);
+    answer(2);
     assert(S.undoAvailable, 'the later edit lost its Undo');
     assert(S.pendingUndoSync === 0, 'a re-read for a clip the engine did not touch');
+    assert(S.actionPopupLines.join(' ') === 'CAPTURE Kept Edited since', 'a kept take said: ' + S.actionPopupLines.join(' '));
+});
+
+await step('⭐ Back just after Stop closed the chooser in the engine: the take is kept, and Undo still offers it', () => {
+    reset();
+    committed(false);
+    assert(S.undoAvailable, 'setup: the capture is undoable');
+    press(BACK);                                   /* the chooser still up here; the engine's closed */
+    answer(0);
+    assert(S.undoAvailable, 'Undo lost the kept take');
+    assert(S.pendingUndoSync === 0, 'a re-read for a clip the engine did not touch');
+    assert(S.actionPopupLines.join(' ') === 'CAPTURE Kept', 'popup: ' + S.actionPopupLines.join(' '));
+});
+
+await step('⭐ Undo on the chooser takes the capture back as Back does; Redo there finds nothing', () => {
+    reset();
+    committed(false);
+    SENT.length = 0;
+    cc(49, 127); press(UNDO); cc(49, 0);           /* Shift + Undo = Redo */
+    assert(S.tempoSelectActive && !sent('redo_restore') && !sent('t1_capture_cancel'), 'Redo on the chooser did something: ' + JSON.stringify(SENT));
+    press(UNDO);
+    assert(!S.tempoSelectActive, 'Undo left the chooser up');
+    assert(sent('t1_capture_cancel') && !sent('undo_restore'), 'Undo on the chooser: ' + JSON.stringify(SENT));
+    answer(1);
+    assert(!S.undoAvailable && S.actionPopupLines.join(' ') === 'CAPTURE Cancelled', 'Undo on the chooser: ' + S.actionPopupLines.join(' '));
+});
+
+await step('a stale commit count is not read as a commit: a tap that wrote nothing raises no Undo unit', () => {
+    reset();
+    S.captureInfoSeq = undefined;                  /* S rebuilt under a live engine */
+    GET.capture_info = (seq + 5) + ' 1 16 0 0 0 0';
+    ticks(10);                                     /* nothing awaited: the count is adopted */
+    const u0 = S.undoUnitSeq;
+    S.captureCommitAwait = 40;                     /* a tap that commits nothing */
+    ticks(45);
+    delete GET.capture_info;
+    assert(S.undoUnitSeq === u0, 'a stale count raised an Undo unit');
+    assert(!S.tempoSelectActive && S.actionPopupLines[0] !== 'CAPTURED', 'a stale count read as a commit: ' + S.actionPopupLines.join(' '));
 });
 
 await step('⚠ CONTROL: the jog click still KEEPS the take', () => {

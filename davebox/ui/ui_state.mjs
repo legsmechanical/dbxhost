@@ -784,6 +784,8 @@ export const S = {
     tempoSelectClip: 0,              /* clip the take was committed into */
     undoUnitSeq: 0,                  /* moves with every ENGINE undo unit raised (noteUndoUnit), as the engine's undo_opens does */
     captureUndoSeq: -1,              /* undoUnitSeq when a capture's commit raised its unit: still the engine's newest? */
+    captureCancelSeq: -1,            /* capture_info's cancel sequence, as last seen (-1: not read yet) */
+    captureCancelWait: null,         /* a chooser cancel sent, its answer awaited: { from, own, ticks } */
     pendingSceneBakePicker: false,   /* Session-View Capture tap → wait for next row/step press to pick scene → opens scene-bake confirm */
     pendingMergePlacement: false,    /* multi-track live merge stopped → wait for row/step press to pick destination scene row */
     mergeSingleTrack: -1,            /* >=0: Track-View single-clip merge armed on this track (DSP merge_solo_track); on CAPTURED → pick-destination mode */

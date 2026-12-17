@@ -676,6 +676,24 @@ export function pollDSP() {
             const _vals = [];
             for (let k = 0; k < _cnt && (7 + k) < _p.length; k++)
                 _vals.push(parseFloat(_p[7 + k]));
+            /* The cancel's answer (" | cseq ckind"): 1 taken back, 2 kept (edited
+             * since), 0 nothing to take back (Stop had already kept it) */
+            const _bar = _p.indexOf('|');
+            if (_bar >= 0) {
+                const _cseq = parseInt(_p[_bar + 1], 10) | 0, _ckind = parseInt(_p[_bar + 2], 10) | 0;
+                const _w = S.captureCancelWait;
+                if (_w && _cseq !== _w.from) {
+                    S.captureCancelWait = null;
+                    if (_ckind === 1) {
+                        if (_w.own) { S.undoAvailable = false; S.redoAvailable = false; }
+                        S.pendingUndoSync = 5;      /* re-read the clip the engine put back */
+                        showActionPopup('CAPTURE', 'Cancelled');
+                    } else if (_ckind === 2) showActionPopup('CAPTURE', 'Kept', 'Edited since');
+                    else showActionPopup('CAPTURE', 'Kept');
+                    S.screenDirty = true;
+                } else if (_w && --_w.ticks <= 0) S.captureCancelWait = null;
+                if (!S.captureCancelWait) S.captureCancelSeq = _cseq;
+            }
             /* Commit edge: seq bumped since we last handled it. */
             if (S.captureCommitAwait > 0 && _seq > 0 && _seq !== S.captureInfoSeq) {
                 S.captureInfoSeq     = _seq;
@@ -708,7 +726,9 @@ export function pollDSP() {
                 }
             } else if (S.captureCommitAwait > 0) {
                 S.captureCommitAwait--;
-            }
+            } else S.captureInfoSeq = _seq;   /* no commit awaited: adopt the engine's count, so a
+                                               * stale one (S rebuilt under a live engine) is never
+                                               * read as a commit edge later (review, 2026-12-17) */
             /* Keep the live selector view in sync; close it if the DSP did
              * (e.g. transport stopped out from under it). */
             if (S.tempoSelectActive) {

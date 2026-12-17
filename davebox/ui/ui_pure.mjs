@@ -323,8 +323,8 @@ export function bankPadMapActionAt(padMode, col, row) {
     const acts = BANK_MAP_ACTIONS[bankMapFamily(padMode)];
     for (const a in acts) {
         /* no SLICES pad any more: a Slicer's one editor is the instrument
-         * pad's (the 2026-11-14 rethink); on an Audio track the INPUT bank
-         * has that pad (bankPadMapForMode puts a bank first) */
+         * pad's (the 2026-11-14 rethink); on an Audio track that pad is empty
+         * (INPUT moved to the top of IN, 2026-12-16) */
         if (a === 'slices') continue;
         if (acts[a][0] === col && acts[a][1] === row) return a;
     }

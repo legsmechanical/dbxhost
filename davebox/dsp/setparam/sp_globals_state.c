@@ -215,6 +215,7 @@ static int sp_globals_state(sp_ctx_t *cx) {
              * put back belong to the project being left. */
             resample_on_transport_stop(inst);
             ar_cancel(inst);
+            inst->ar_mon_last1     = 0;   /* Monitor On's last Audio track was the old project's */
             inst->resample_restore = 0;
             inst->playing        = 0;
             inst->count_in_ticks = 0;

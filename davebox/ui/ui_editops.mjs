@@ -1042,6 +1042,7 @@ export function resetTarp(t) {
         function () {
             S.pendingDefaultSetParams.push({ key: 't' + t + '_tarp_reset', val: '1' });
             resetTarpValues(t);
+            S.tarpHeldNotes[t].clear();   /* the engine's reset drops its latched notes too */
             S.screenDirty = true;
         });
     S.pendingDefaultSetParams.push({ key: 't' + t + '_tarp_reset', val: '1' });

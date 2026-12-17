@@ -3195,14 +3195,15 @@ function captureCancel() {
     S.paCapturePending = 0;
     S.capturePlaceTrack = -1;
     if (S.tempoSelectActive) {
+        /* What the engine did is ITS answer (capture_info's cancel field,
+         * ui_dsp_bridge): taken back, kept because something was edited since,
+         * or nothing to take back because Stop had already kept it. The popup
+         * and the Undo button wait for it (review, 2026-12-17). */
         S.tempoSelectActive = false;
-        if (S.captureUndoSeq === S.undoUnitSeq) {
-            S.undoAvailable = false; S.redoAvailable = false;
-            S.pendingUndoSync = 5;      /* re-read the clip the engine put back */
-        }
-    }
+        S.captureCancelWait = { from: S.captureCancelSeq < 0 ? 0 : S.captureCancelSeq,
+                                own: S.captureUndoSeq === S.undoUnitSeq, ticks: 200 };
+    } else showActionPopup('CAPTURE', 'Cancelled');
     S.captureUndoSeq = -1;
-    showActionPopup('CAPTURE', 'Cancelled');
     invalidateLEDCache();
     S.screenDirty = true;
 }
@@ -3482,6 +3483,14 @@ export function powerOffNow() {
 /* The Undo button; redo: with Shift. The browser's Undo and Redo come here too
  * when the step is the song's (ui_song_remote). */
 export function undoPress(redo) {
+    /* The Capture chooser is up: Undo takes the capture back, as Back does
+     * (the engine's Undo alone would leave the chooser writing takes with no
+     * step to undo them; review, 2026-12-17). Nothing is there to Redo. */
+    if (S.tempoSelectActive) {
+        if (!redo) captureCancel();
+        else showActionPopup('NOTHING TO', 'REDO');
+        S.screenDirty = true; return;
+    }
     /* A snapshot recall is an undo unit (Josh, 2026-09-05): Undo returns to
      * the hidden before-take, Redo re-applies the slot. The DSP's own
      * undo is not sent — the recall never touched a clip. */

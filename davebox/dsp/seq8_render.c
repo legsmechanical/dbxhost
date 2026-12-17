@@ -426,7 +426,14 @@ static void seq8_clock_follow_tick(seq8_instance_t *inst, int frames) {
                 g_host->midi_inject_to_move(pkt, 4);
             }
             inst->move_play_inject_phase = 0;
+            /* a cancelled start's 0xFA came while the release was going out:
+             * now toggle Move off (case 0xFA) */
+            if (inst->follow_start_cancelled == 2) { inst->follow_start_cancelled = 0; inst->move_play_inject_phase = 1; }
         }
+    }
+    if (inst->follow_start_cancelled == 1 && inst->follow_cancel_left > 0) {
+        inst->follow_cancel_left -= frames;
+        if (inst->follow_cancel_left <= 0) { inst->follow_cancel_left = 0; inst->follow_start_cancelled = 0; }
     }
 
     /* Start-timeout fallback: we injected a start but Move's clock never came in
