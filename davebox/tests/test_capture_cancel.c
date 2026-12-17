@@ -216,6 +216,26 @@ int main(void) {
         HX_ASSERT(inst->playing == 1, "follow (b): a later start was swallowed");
         hx_destroy(h);
     }
+    /* (b2) the cancel lasts only as long as the start wait it replaced: a start
+     * of Move's own after that is followed, and Move is not toggled off */
+    {
+        hx_t *h = hx_create(NULL);
+        HX_ASSERT(h, "create failed");
+        seq8_instance_t *inst = I(h);
+        hx_set_param(h, "clock_follow_on", "1");
+        four_notes(h, 1);
+        hx_clear_capture(h);
+        hx_set_param(h, "t1_capture_commit", "0");
+        hx_render(h, 1);
+        hx_set_param(h, "t1_capture_cancel", "");
+        hx_render(h, 3000);                  /* > the 9 s ceiling of the start wait */
+        HX_ASSERT(inst->follow_start_cancelled == 0, "follow (b2): the cancel outlived the start wait");
+        rt(h, 0xFA);                         /* Move started by someone else, much later */
+        HX_ASSERT(inst->playing == 1, "follow (b2): a late start of Move's own was swallowed");
+        hx_render(h, 400);
+        HX_ASSERT(move_play_presses() == 1, "follow (b2): Move was toggled off after a start of its own");
+        hx_destroy(h);
+    }
     /* (c) Back with Move running: the stop is asked for; the track stops now
      * and Move's stop, when it comes, does not arm it to relaunch */
     {
