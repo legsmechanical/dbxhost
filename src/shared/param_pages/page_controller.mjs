@@ -4826,6 +4826,26 @@ export function createController(io = {}) {
      * Skips a key that is being turned, for the same reason the value cursor
      * does (`settleUntil`): a read issued before the turn lands after it.
      */
+    /*
+     * A widget's EXTRA key the module declared live: a value with no cell that
+     * the picture needs and that moves on its own (a meter, a playhead).
+     * It is refreshed every tick like a live cell key, sharing the same
+     * MOD_FAST_READS_PER_TICK budget. On the value rotation (about one stop in
+     * twelve, so a few times a second) it would be a slideshow, and the
+     * rotation stays what reads it when it is not live.
+     * test_live_extra_keys.sh, test_live_read_cap.sh.
+     */
+    function liveExtraKeys(p) {
+        if (!vizEnabled || !s.metaIndex) return [];
+        const out = [];
+        for (const k of vizExtraKeys()) {
+            if (!k || p.keys.indexOf(k) >= 0) continue;   /* a cell key is modCache's job */
+            const m = s.metaIndex.getOrGuess(k);
+            if (m && m.live === true) out.push(k);
+        }
+        return out;
+    }
+
     function refreshModulatedValues(p) {
         const modKeys = [];
         for (const k of p.keys) {
@@ -4838,6 +4858,8 @@ export function createController(io = {}) {
              * you operate the params. */
             if (k && s.modCache[k] === true) modKeys.push(k);
         }
+        const liveExtras = liveExtraKeys(p);
+        for (const k of liveExtras) modKeys.push(k);
         if (!modKeys.length) {
             /* Nothing modulated: drop stale dots rather than leave them frozen
              * on the arc after a routing is removed. */
@@ -4868,7 +4890,7 @@ export function createController(io = {}) {
          * one never had a dot to keep, so the same `=== true` reading applies
          * or a stale value would sit on the arc forever. */
         for (const k in s.modValues) {
-            if (s.modCache[k] !== true) delete s.modValues[k];
+            if (s.modCache[k] !== true && liveExtras.indexOf(k) < 0) delete s.modValues[k];
         }
     }
 

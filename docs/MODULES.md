@@ -1731,7 +1731,13 @@ globalThis.canvas_overlay = {
   `print` and `textWidth` (`src/shared/param_pages/frame_ctx.mjs`).
 - **You are given values; you cannot read them.** There is no `getParam` on the
   draw path — one read costs more than drawing the whole page. What a picture
-  needs from a key with no cell on the page goes in `viz.extra_keys`.
+  needs from a key with no cell on the page goes in `viz.extra_keys`. Those
+  are read on the value rotation, a few times a second; declare one
+  `"live": true` in its `chain_params` entry (a meter, a playhead) and its
+  `<key>:effective` is also read every tick, handed to the widget in `values`.
+  Live keys share one such read per tick and take turns, so declare only what
+  animates. `live` applies to a widget's `viz.extra_keys`, not to a canvas
+  page's own `extra_keys`.
 - **The label is not yours.** The host draws every cell's label.
 - **One strike.** A drawer that throws is disabled for the session and the
   built-in widget draws instead; the throw is in `debug.log`.
