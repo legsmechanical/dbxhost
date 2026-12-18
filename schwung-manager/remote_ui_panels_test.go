@@ -362,8 +362,8 @@ func TestWriteRereadsTheComponent(t *testing.T) {
 	}
 }
 
-// A write to something that is not a chain component (a Move track's mixer
-// strip, say) re-reads nothing.
+// A write to something that is not a chain component (a Move track's insert,
+// say) re-reads nothing: the channel the device UI uses is left alone.
 func TestWriteOutsideTheChainRereadsNothing(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
@@ -375,11 +375,24 @@ func TestWriteOutsideTheChainRereadsNothing(t *testing.T) {
 	if err := wsjson.Write(ctx, conn, map[string]any{"type": "listen_slot", "slot": 0}); err != nil {
 		t.Fatal(err)
 	}
+	time.Sleep(100 * time.Millisecond)
+	reads := func() int {
+		host.mu.Lock()
+		defer host.mu.Unlock()
+		n := 0
+		for _, c := range host.asked {
+			n += c
+		}
+		return n
+	}
+	before := reads()
 	if err := wsjson.Write(ctx, conn, map[string]any{"type": "set_param", "slot": 0, "key": "move_fx:1:fx1:gain", "value": "0.5"}); err != nil {
 		t.Fatal(err)
 	}
 	collect(ctx, conn, 800*time.Millisecond)
-	if n := host.count("fx1:chain_params") + host.count("fx1:rate"); n != 0 {
-		t.Errorf("a write outside the chain read the chain %d times", n)
+	if n := reads() - before; n != 0 {
+		host.mu.Lock()
+		t.Errorf("a write outside the chain was followed by %d reads: %v", n, host.asked)
+		host.mu.Unlock()
 	}
 }
