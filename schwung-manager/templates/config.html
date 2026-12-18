@@ -45,6 +45,93 @@
 </section>
 {{end}}
 
+{{if .ModuleSettings}}
+<div class="page-header">
+    <h2>Module settings</h2>
+    <p>Settings an installed module declares. They are saved in the module's own folder, where Schwung keeps them too.</p>
+</div>
+{{end}}
+{{range .ModuleSettings}}
+{{$m := .}}
+{{$id := .Schema.ID}}
+<section class="info-card module-settings-section" data-module-id="{{$id}}">
+    <fieldset>
+        <legend class="legend-heading">{{.Schema.Name}}</legend>
+        {{range .Schema.Sections}}
+        {{if and .Label (ne .Label $m.Schema.Label)}}<h3 class="settings-subheading">{{.Label}}</h3>{{end}}
+        {{range .Items}}
+        <div class="setting-row{{if or (eq .Type "password") (eq .Type "textarea")}} setting-row-stacked{{end}}">
+            {{if eq .Type "bool"}}
+            <label for="mod-{{$id}}-{{.Key}}">{{.Label}}</label>
+            <div class="toggle-wrap">
+                <input type="checkbox" id="mod-{{$id}}-{{.Key}}" class="toggle-input" role="switch" data-module-setting-key="{{.Key}}" {{if settingChecked .Key $m.Values}}checked{{end}} onchange="setModuleSetting('{{$id}}', '{{.Key}}', this.checked)">
+                <label for="mod-{{$id}}-{{.Key}}" class="toggle-label"></label>
+            </div>
+
+            {{else if eq .Type "enum"}}
+            <label for="mod-{{$id}}-{{.Key}}">{{.Label}}</label>
+            <select id="mod-{{$id}}-{{.Key}}" data-module-setting-key="{{.Key}}" onchange="setModuleSetting('{{$id}}', '{{.Key}}', this.value)">
+                {{$key := .Key}}
+                {{range enumOptions .}}
+                <option value="{{.Value}}" {{if settingSelected .Value $key $m.Values}}selected{{end}}>{{.Label}}</option>
+                {{end}}
+            </select>
+
+            {{else if or (eq .Type "int") (eq .Type "float")}}
+            <label for="mod-{{$id}}-{{.Key}}">{{.Label}}</label>
+            <div class="number-input-wrap">
+                <input type="number" id="mod-{{$id}}-{{.Key}}" data-module-setting-key="{{.Key}}"
+                       value="{{settingValue .Key $m.Values}}" min="{{.Min}}" max="{{.Max}}" step="{{.Step}}">
+            </div>
+
+            {{else if eq .Type "string"}}
+            <label for="mod-{{$id}}-{{.Key}}">{{.Label}}</label>
+            <div class="text-input-wrap">
+                <input type="text" id="mod-{{$id}}-{{.Key}}" data-module-setting-key="{{.Key}}"
+                       value="{{settingValue .Key $m.Values}}" autocomplete="off" spellcheck="false">
+            </div>
+
+            {{else if eq .Type "textarea"}}
+            <label for="mod-{{$id}}-{{.Key}}">{{.Label}}</label>
+            <div class="text-input-wrap">
+                <textarea id="mod-{{$id}}-{{.Key}}" data-module-setting-key="{{.Key}}"
+                          rows="{{if .Rows}}{{.Rows}}{{else}}12{{end}}"
+                          spellcheck="false"
+                          class="settings-textarea">{{settingValue .Key $m.Values}}</textarea>
+            </div>
+            {{if .DefaultSource}}
+            <div class="textarea-actions">
+                <button type="button" class="btn-link" onclick="resetModuleTextareaToDefault('{{$id}}', '{{.Key}}')">Reset to default</button>
+            </div>
+            {{end}}
+
+            {{else if eq .Type "password"}}
+            <label for="mod-{{$id}}-{{.Key}}">{{.Label}}</label>
+            <div class="text-input-wrap password-input-wrap" data-secret-key="{{.Key}}">
+                {{$set := index $m.SecretSet .Key}}
+                <input type="password" id="mod-{{$id}}-{{.Key}}" data-module-setting-key="{{.Key}}"
+                       value="{{if $set}}••••••••{{end}}"
+                       placeholder="{{if not $set}}(not set){{end}}"
+                       autocomplete="off" spellcheck="false">
+                <button type="button" class="password-clear" aria-label="Clear"
+                        data-clear-key="{{.Key}}"
+                        {{if not $set}}hidden{{end}}>×</button>
+            </div>
+            {{if .Help}}
+            <p class="settings-help">{{.Help}}{{if .HelpUrl}} <a href="{{.HelpUrl}}" target="_blank" rel="noopener noreferrer">{{.HelpUrl}}</a>{{end}}</p>
+            {{end}}
+            <p class="requires-note">
+                <strong>Only enter this on a Wi-Fi network you trust.</strong>
+                The manager is served over plain HTTP, so anyone on the same network can read this value in transit.
+            </p>
+            {{end}}
+        </div>
+        {{end}}
+        {{end}}
+    </fieldset>
+</section>
+{{end}}
+
 <script>
 function setSetting(key, value) {
     var csrfToken = (document.cookie.match(/(^| )csrf_token=([^;]+)/) || [])[2] || '';
@@ -99,4 +186,146 @@ document.querySelectorAll('input[type="number"][data-setting-key]').forEach(func
     });
 });
 </script>
+{{if .ModuleSettings}}
+<script>
+/* Per-module settings (upstream's module-page script, one form per module).
+ * Module fields carry data-module-setting-key, never data-setting-key: the
+ * core script above binds that attribute and saves to /config/set, which
+ * would write a module's value into the host's own settings. */
+(function() {
+    var CSRF = (document.cookie.match(/(^| )csrf_token=([^;]+)/) || [])[2] || '';
+    function base(id) { return '/modules/' + encodeURIComponent(id) + '/settings/'; }
+
+    window.setModuleSetting = function(id, key, value) {
+        var fd = new FormData();
+        fd.append('key', key);
+        fd.append('value', String(value));
+        fd.append('csrf_token', CSRF);
+        return fetch(base(id) + 'set', {
+            method: 'POST', body: fd, credentials: 'same-origin',
+            headers: { 'X-CSRF-Token': CSRF }
+        }).then(function(r) { if (!r.ok) console.error('Setting failed:', id, key, r.status); });
+    };
+
+    /* Password fields: the value="••••••••" rendered server-side is a fake
+     * placeholder, not a real secret. */
+    function paintPassword(el, isSet) {
+        if (isSet) { el.value = '••••••••'; el.placeholder = ''; }
+        else { el.value = ''; el.placeholder = '(not set)'; }
+        var wrap = el.closest('.password-input-wrap');
+        if (wrap) {
+            var btn = wrap.querySelector('.password-clear');
+            if (btn) btn.hidden = !isSet;
+        }
+    }
+
+    document.querySelectorAll('.module-settings-section[data-module-id]').forEach(function(sec) {
+        var id = sec.dataset.moduleId;
+        var paused = false;
+        function field(key) { return sec.querySelector('[data-module-setting-key="' + key + '"]'); }
+
+        setInterval(function() {
+            if (paused) return;
+            fetch(base(id) + 'values', { credentials: 'same-origin' })
+                .then(function(r) { return r.json(); })
+                .then(function(values) {
+                    for (var key in values) {
+                        /* A password reports <key>__is_set, never the secret. */
+                        var isSetMatch = key.match(/^(.+)__is_set$/);
+                        if (isSetMatch) {
+                            var passEl = field(isSetMatch[1]);
+                            if (passEl && document.activeElement !== passEl) paintPassword(passEl, !!values[key]);
+                            continue;
+                        }
+                        var el = field(key);
+                        if (!el) continue;
+                        if (el.type === 'checkbox') {
+                            var checked = !!values[key];
+                            if (el.checked !== checked) el.checked = checked;
+                        } else if (el.tagName === 'SELECT' || el.type === 'number' || el.type === 'text' || el.tagName === 'TEXTAREA') {
+                            var val = String(values[key]);
+                            if (el.value !== val) el.value = val;
+                        }
+                    }
+                }).catch(function() {});
+        }, 2000);
+
+        sec.querySelectorAll('[data-module-setting-key]').forEach(function(el) {
+            el.addEventListener('focus', function() { paused = true; });
+            el.addEventListener('blur',  function() { paused = false; });
+        });
+
+        sec.querySelectorAll('input[type="number"][data-module-setting-key], input[type="text"][data-module-setting-key]').forEach(function(el) {
+            el.addEventListener('blur', function() { setModuleSetting(id, el.dataset.moduleSettingKey, el.value); });
+            el.addEventListener('keydown', function(e) { if (e.key === 'Enter') el.blur(); });
+        });
+
+        sec.querySelectorAll('textarea[data-module-setting-key]').forEach(function(el) {
+            el.addEventListener('blur', function() { setModuleSetting(id, el.dataset.moduleSettingKey, el.value); });
+            el.addEventListener('keydown', function(e) {
+                if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); el.blur(); }
+            });
+        });
+
+        sec.querySelectorAll('input[type="password"][data-module-setting-key]').forEach(function(el) {
+            var initialIsSet = el.value !== '';
+            el.dataset.dirty = '0';
+            el.addEventListener('focus', function() {
+                if (el.value === '••••••••') el.value = '';
+                el.dataset.dirty = '1';
+            });
+            var commit = function() {
+                if (el.dataset.dirty === '1' && el.value !== '') {
+                    setModuleSetting(id, el.dataset.moduleSettingKey, el.value).then(function() {
+                        paintPassword(el, true);
+                        initialIsSet = true;
+                        el.dataset.dirty = '0';
+                    });
+                } else {
+                    paintPassword(el, initialIsSet);
+                    el.dataset.dirty = '0';
+                }
+            };
+            el.addEventListener('blur', commit);
+            el.addEventListener('keydown', function(e) { if (e.key === 'Enter') { e.preventDefault(); commit(); } });
+        });
+
+        sec.querySelectorAll('.password-clear').forEach(function(btn) {
+            btn.addEventListener('click', function() {
+                var key = btn.dataset.clearKey;
+                var fd = new FormData();
+                fd.append('key', key);
+                fd.append('csrf_token', CSRF);
+                fetch(base(id) + 'clear', {
+                    method: 'POST', body: fd, credentials: 'same-origin',
+                    headers: { 'X-CSRF-Token': CSRF }
+                }).then(function(r) {
+                    if (!r.ok) { console.error('clear failed:', id, key, r.status); return; }
+                    var el = field(key);
+                    if (el) paintPassword(el, false);
+                });
+            });
+        });
+    });
+
+    window.resetModuleTextareaToDefault = function(id, key) {
+        var fd = new FormData();
+        fd.append('key', key);
+        fd.append('value', '');
+        fd.append('csrf_token', CSRF);
+        fetch(base(id) + 'set', {
+            method: 'POST', body: fd, credentials: 'same-origin',
+            headers: { 'X-CSRF-Token': CSRF }
+        }).then(function() {
+            return fetch(base(id) + 'values', { credentials: 'same-origin' });
+        }).then(function(r) { return r.json(); })
+          .then(function(values) {
+              var sec = document.querySelector('.module-settings-section[data-module-id="' + id + '"]');
+              var el = sec && sec.querySelector('[data-module-setting-key="' + key + '"]');
+              if (el && typeof values[key] === 'string') el.value = values[key];
+          }).catch(function() {});
+    };
+})();
+</script>
+{{end}}
 {{end}}

@@ -111,7 +111,8 @@ Schwung 1.10 gets here:
 - **`module.json`:** rack templates and their instance keys, a repeated hierarchy key keeping its
   first declaration (`c6c521afd`, `594dfb56d`) — what dAVEBOx's LFO targets, macros and automation
   read; `display:"big"`, `peek:false`, `commit:"release"`, `turn:"absolute"`, synced LFO rate in
-  dAVEBOx's module editor (`63297ff15`); module services (`5102af7a5`).
+  dAVEBOx's module editor (`63297ff15`); module services (`5102af7a5`); per-module settings from
+  `settings-schema.json`, on `/config`, in the files stock reads (`5199d25e2`).
 - **Shared imports** (`/data/UserData/schwung/shared/*`): Schwung's palette in `constants.mjs`
   (`ede2e44f3`); every named export a 1.10 module imports from the UI helpers (`529e63535`),
   `drawAutomatedMark` with `io.isAutomated` answered from dAVEBOx's lanes (`76db0434f`);
@@ -137,10 +138,6 @@ Schwung 1.10 gets here:
   - External MIDI to audio FX / Master FX and the forward-channel remap while a session is
     suspended (`403a1f6d9`, #707, `68e3b3745`): they change what a keyboard does by going around
     dAVEBOx's own MIDI routing.
-  - Per-module settings (`settings-schema.json`, the `/modules/<id>/settings/*` routes): this
-    host's web pages offer only what dAVEBOx itself offers on the device, and dAVEBOx has no screen
-    for a module's settings. A module still reads its `config.json`, which is Schwung's file, so a
-    value set in Schwung's manager applies in a session.
 - **Host-internal, not taken:** `host_cc_claim_set`, `host_cc_learn`, the analytics globals and
   `move_midi_cable_send` are called only by upstream's own shadow UI; no module calls them.
 - **Exact tempo while Move plays** (upstream reads it from its live model of Move's set): not
