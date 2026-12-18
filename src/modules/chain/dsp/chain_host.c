@@ -168,7 +168,7 @@ void v2_unload_synth(chain_instance_t *inst) {
     inst->mod_param_refresh_ms_synth = 0;
     inst->synth_default_forward_channel = -1;
     inst->synth_bypassed = 0;
-    inst->synth_requires_continuous = 0;
+    inst->synth_requires_continuous = 0; inst->synth_touch_observe = 0;
 
     /* The DECLARED voice list belongs to the module that is leaving, so it goes
      * with it: an id left over would name a voice in a list that no longer
@@ -601,6 +601,7 @@ int v2_load_synth(chain_instance_t *inst, const char *module_name) {
     inst->synth_default_forward_channel = -1;  /* Default: no forwarding preference */
     inst->synth_consumes_line_input = 0;       /* Default: not a line-input consumer */
     inst->synth_requires_continuous = 0;       /* Default: shim may park it on silence */
+    inst->synth_touch_observe = 0;             /* Default: no knob/jog touch edges */
     {
         char json_path[MAX_PATH_LEN];
         snprintf(json_path, sizeof(json_path), "%s/module.json", synth_path);
@@ -656,6 +657,9 @@ int v2_load_synth(chain_instance_t *inst, const char *module_name) {
                         inst->synth_requires_continuous = 1;
                     if (inst->synth_requires_continuous)
                         v2_chain_log(inst, "Synth keep-alive: exempt from silence-skip");
+                    /* Knob 0-7 / jog 9 touch edges, to this synth alone. */
+                    if (json_get_flag_in_section(json, "capabilities", "touch_observe"))
+                        inst->synth_touch_observe = 1;
                     free(json);
                 }
             }
@@ -1585,6 +1589,8 @@ static int v2_get_param_route(void *instance, const char *key, char *buf, int bu
     if (strcmp(key, "midi_fx_pre_mode") == 0) {
         return snprintf(buf, buf_len, "%d", inst->midi_fx_pre_mode ? 1 : 0);
     }
+    if (strcmp(key, "touch_observe") == 0)
+        return snprintf(buf, buf_len, "%d", inst->synth_touch_observe ? 1 : 0);
     if (strcmp(key, "midi_fx_to_host") == 0 || strcmp(key, "midi_fx_host_route") == 0)
         return snprintf(buf, buf_len, "%d", (strcmp(key, "midi_fx_to_host") == 0 ? inst->midi_fx_to_host
                                                                                : inst->midi_fx_host_route) ? 1 : 0);

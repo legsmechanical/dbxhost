@@ -17,6 +17,7 @@
 #include "ui_midi_out_ring.h"
 #include "ui_midi_dsp_ring.h"
 #include "ui_midi_out_carry.h"
+#include "touch_observe.h"      /* touch_observe_is_edge */
 
 /* ============================================================================
  * External cable-2 dispatch ring
@@ -498,6 +499,36 @@ void shadow_chain_broadcast_realtime(uint8_t status)
             pv2->on_midi(host_chain_slots[i].instance, msg, 1,
                          MOVE_MIDI_SOURCE_EXTERNAL);
         }
+    }
+}
+
+/* capabilities.touch_observe: a knob (0-7) or jog (9) touch edge from Move's
+ * own surface, copied to every active slot whose sound generator asked for
+ * it, tagged MOVE_MIDI_SOURCE_TOUCH so the chain hands it to the synth alone.
+ * Nothing is taken away from anyone: the UI and Move see the touch exactly as
+ * before. The dedup is the cable-2 dispatchers' rule: an event that stays in
+ * the mailbox for a second frame keeps its timestamp, so it fires once. */
+void shadow_chain_dispatch_touch_to_slots(const uint8_t *slot8)
+{
+    static event_dedup_entry_t dedup[EVENT_DEDUP_RING_SIZE];
+    static int dedup_head = 0;
+    const plugin_api_v2_t *pv2 = *host_plugin_v2;
+    if (!pv2 || !pv2->on_midi || !slot8) return;
+
+    if (!touch_observe_is_edge(slot8)) return;
+    if (event_dedup_check_and_record(dedup, &dedup_head, slot8)) return;
+
+    uint8_t msg[3] = { slot8[1], slot8[2], slot8[3] };
+    for (int i = 0; i < SHADOW_CHAIN_INSTANCES; i++) {
+        if (!host_chain_slots[i].touch_observe ||
+            !host_chain_slots[i].active || !host_chain_slots[i].instance)
+            continue;
+        /* This host parks a silent slot; a touch is a performance gesture,
+         * so it wakes the synth as any MIDI dispatched to a slot does. */
+        host_slot_idle[i] = 0;
+        host_slot_silence_frames[i] = 0;
+        pv2->on_midi(host_chain_slots[i].instance, msg, 3,
+                     MOVE_MIDI_SOURCE_TOUCH);
     }
 }
 

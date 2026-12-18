@@ -190,6 +190,7 @@ for keys anywhere in `module.json`).
 | `audio_in` | Module uses audio input |
 | `midi_in` | Module processes MIDI input |
 | `midi_out` | Module sends MIDI output (chain MIDI FX, generator tools) |
+| `touch_observe` | Sound generator receives raw capacitive touch edges for Knobs 1–8 (notes 0–7) and the jog wheel (note 9) in `on_midi`, in the same SPI frame, with `source == MOVE_MIDI_SOURCE_TOUCH` (5). That source is how a touch is told apart from a played note 0–9. Touches go to the synth ONLY — never to the slot's MIDI FX, LFO retrigger, audio FX or Move's track. Master-volume touch (note 8) and external-cable notes are excluded. Opt in only for latency-sensitive performance control. This host sends them in every mode, a dAVEBOx session included, as a copy: whatever the screen does with the same touch is unchanged. |
 | `aftertouch` | Module uses aftertouch |
 | `claims_master_knob` | Module handles volume knob (CC 79) instead of host |
 | `claims_edit_ccs` | Module handles Undo (CC 56), Copy (CC 60) and Delete (CC 119) while its UI is on screen; they are withheld from Move firmware for that window. Default off — see "Copy / Delete / Undo" below. |

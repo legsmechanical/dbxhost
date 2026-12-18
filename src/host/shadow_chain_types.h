@@ -72,6 +72,11 @@ typedef struct shadow_chain_slot_t {
      * `slot:parallel` (0 pins, 1 frees) — the UI's per-module "Parallel"
      * switch, which the module's own thread-safety decides. */
     int render_pinned;
+    /* 1 = the loaded sound generator declared capabilities.touch_observe:
+     * it is sent the knob 0-7 / jog 9 touch edges straight from the hardware
+     * mailbox (shadow_chain_dispatch_touch_to_slots). Refreshed one slot per
+     * frame by shadow_chain_refresh_touch_observe_tick. */
+    int touch_observe;
     char patch_name[64];
     shadow_capture_rules_t capture;  /* MIDI controls this slot captures when focused */
     slot_fade_t fade;                /* fade envelope for seamless transitions */

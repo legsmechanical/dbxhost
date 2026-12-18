@@ -160,6 +160,9 @@ the section into a versioned heading at release time.
   and the web manager did not show it. Now the session restarts it as Schwung does, the web
   manager's System page shows its state and log with Enable, Disable and Restart, and Schwung takes
   it back over when you leave, with no second copy.
+- **An instrument that asks for the knob and jog touches now gets them** in a dAVEBOx session, as
+  it does in Schwung: touching a knob or the jog wheel reaches it at once, while dAVEBOx's own
+  knob and jog behavior stays as it was.
 - **The browser connection can no longer load code onto the Move.** A request through it could
   tell the Move to load any file as an effect, and any website open in your browser could send one.
   It now refuses any request that loads a module or names a file, and refuses requests from other

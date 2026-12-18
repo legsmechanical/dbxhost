@@ -7241,6 +7241,9 @@ static void shim_pre_transfer(void *ctx, uint8_t *shadow, int size)
     /* Advance the external-dispatch ring's age counter once per frame. */
     shadow_external_dispatch_tick();
 
+    /* One slot per frame learns whether its generator takes touch edges. */
+    shadow_chain_refresh_touch_observe_tick();
+
     /* MIDI channel indicator: scan external (cable 2) MIDI_IN and MIDI_OUT for
      * note events and record the channels for the on-screen "i<IN> o<OUT>"
      * overlay. IN = what the controller sends; OUT = what Schwung emits back to
@@ -8675,6 +8678,24 @@ static void shim_post_transfer(void *ctx, uint8_t *shadow, const uint8_t *hw, in
     if (surface_live_shm && hw)
         surface_live_scan_in(surface_live_shm, &surface_live_writer,
                              hw + MIDI_IN_OFFSET, SHADOW_MIDI_IN_BYTES);
+
+    /* capabilities.touch_observe: knob 0-7 / jog 9 touch edges, copied to the
+     * opted-in sound generators straight from the RAW mailbox, before every
+     * mode gate and filter below -- so it holds in a dAVEBOx session, in
+     * overtake and with the shadow UI up alike, and a touch release reaches
+     * the DSP in this frame rather than after a UI round trip. Only a copy:
+     * nothing here changes what Move, the UI or any module already gets.
+     * The dispatcher owns the cable-0 test (cable 2 note 9 is a pitch) and
+     * publishes nothing to the UI. */
+    if (hw) {
+        const uint8_t *tsrc = hw + MIDI_IN_OFFSET;
+        for (int j = 0; j < SHADOW_MIDI_IN_BYTES; j += 8) {
+            if (tsrc[j] == 0) continue;
+            uint8_t ttype = tsrc[j + 1] & 0xF0;
+            if ((ttype != 0x90 && ttype != 0x80) || tsrc[j + 2] > 9) continue;
+            shadow_chain_dispatch_touch_to_slots(&tsrc[j]);
+        }
+    }
 
     /* The browser's presses while no module is on screen are dropped, not
      * kept for later (remote_surface_drop). The condition is the one the
