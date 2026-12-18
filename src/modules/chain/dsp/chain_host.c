@@ -327,7 +327,7 @@ static int v2_load_audio_fx_slot(chain_instance_t *inst, int slot, const char *f
     inst->current_fx_modules[slot][MAX_NAME_LEN - 1] = '\0';
 
     /* Parse chain_params from module.json for type info */
-    if (parse_chain_params(fx_dir, inst->fx_params[slot], &inst->fx_param_counts[slot]) < 0) {
+    if (parse_position_params(fx_dir, inst->fx_params[slot], &inst->fx_param_counts[slot], &inst->fx_child_keys[slot]) < 0) {
         v2_chain_log(inst, "ERROR: Failed to parse audio FX parameters");
         api->destroy_instance(fx_inst);
         dlclose(handle);
@@ -528,7 +528,7 @@ int v2_load_synth(chain_instance_t *inst, const char *module_name) {
             inst->synth_instance = NULL;
             strncpy(inst->current_synth_module, module_name, MAX_NAME_LEN - 1);
             
-            parse_chain_params(synth_path, inst->synth_params, &inst->synth_param_count);
+            parse_position_params(synth_path, inst->synth_params, &inst->synth_param_count, &inst->synth_child_keys);
             inst->mod_param_refresh_ms_synth = 0;
             return 0;
         }
@@ -543,7 +543,7 @@ int v2_load_synth(chain_instance_t *inst, const char *module_name) {
     snprintf(inst->synth_config, sizeof(inst->synth_config), "%s", pack_config ? pack_config : "");
 
     /* Parse chain_params from module.json for type info */
-    if (parse_chain_params(synth_path, inst->synth_params, &inst->synth_param_count) < 0) {
+    if (parse_position_params(synth_path, inst->synth_params, &inst->synth_param_count, &inst->synth_child_keys) < 0) {
         v2_chain_log(inst, "ERROR: Failed to parse synth parameters");
         api->destroy_instance(synth_inst);
         dlclose(handle);
@@ -742,7 +742,7 @@ int v2_load_audio_fx(chain_instance_t *inst, const char *fx_name) {
     inst->current_fx_modules[slot][MAX_NAME_LEN - 1] = '\0';
 
     /* Parse chain_params from module.json for type info */
-    if (parse_chain_params(fx_dir, inst->fx_params[slot], &inst->fx_param_counts[slot]) < 0) {
+    if (parse_position_params(fx_dir, inst->fx_params[slot], &inst->fx_param_counts[slot], &inst->fx_child_keys[slot]) < 0) {
         v2_chain_log(inst, "ERROR: Failed to parse audio FX parameters");
         api->destroy_instance(fx_inst);
         dlclose(handle);

@@ -163,6 +163,10 @@ the section into a versioned heading at release time.
 - **An instrument that asks for the knob and jog touches now gets them** in a dAVEBOx session, as
   it does in Schwung: touching a knob or the jog wheel reaches it at once, while dAVEBOx's own
   knob and jog behavior stays as it was.
+- **A chain LFO or modulation aimed at one pad, voice or part of a module now uses that parameter's
+  range**: on a module that declares its pads once and names each pad's keys from a pattern (a
+  `pad3_tune`), the chain knew nothing about those keys, so an LFO on one had no range and its value
+  showed unformatted.
 - **The browser connection can no longer load code onto the Move.** A request through it could
   tell the Move to load any file as an effect, and any website open in your browser could send one.
   It now refuses any request that loads a module or names a file, and refuses requests from other

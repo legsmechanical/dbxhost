@@ -57,6 +57,7 @@ static int chain_perm_collect_fx(chain_instance_t *inst, chain_perm_array_t *out
     out[n++] = (chain_perm_array_t)PERM_FIELD(inst->fx_on_midi);
     out[n++] = (chain_perm_array_t)PERM_OWNED(inst->fx_params, PERM_PARAMS_BYTES);
     out[n++] = (chain_perm_array_t)PERM_FIELD(inst->fx_param_counts);
+    out[n++] = (chain_perm_array_t)PERM_FIELD(inst->fx_child_keys);
     out[n++] = (chain_perm_array_t)PERM_OWNED(inst->fx_ui_hierarchy, CHAIN_UI_HIERARCHY_LEN);
     out[n++] = (chain_perm_array_t)PERM_FIELD(inst->mod_param_refresh_ms_fx);
     out[n++] = (chain_perm_array_t)PERM_FIELD(inst->fx_smoothers);
@@ -86,6 +87,10 @@ static void chain_perm_retarget_all(chain_instance_t *inst, const int *map, int 
         chain_perm_retarget(k->target, sizeof(k->target), "fx", MAX_AUDIO_FX, map, count);
     }
 }
+
+/* A rack's child-key templates and alias cache move with their module too. */
+_Static_assert(sizeof(chain_child_keys_t) <= CHAIN_PERM_MAX_ELEM,
+               "chain_child_keys_t permutes by value: over CHAIN_PERM_MAX_ELEM every fx:move is refused");
 
 /* The param-smoother is the largest per-position value field, and the permute
  * refuses (silently, as a failed move) anything over its scratch size. */

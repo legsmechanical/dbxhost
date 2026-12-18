@@ -1482,6 +1482,11 @@ For synths with multiple similar elements (tones, operators, parts), use child s
 
 The Shadow UI will show a selector (Tone 1, Tone 2, etc.) and prefix parameter keys with `child_prefix` + index (e.g., `synth:nvram_tone_0_cutofffrequency`).
 
+On this host, as in Schwung 1.10, the chain types an instance key with the metadata of the base key its
+level declares — through `child_prefix` or `child_key_template` (with `child_index_base`,
+`child_index_digits`), bounded by `child_count` — so an LFO, a modulation target, a knob mapping or a
+value readout on one instance uses the declared range, type and format.
+
 ### Example: Chord MIDI FX Hierarchy
 
 ```json

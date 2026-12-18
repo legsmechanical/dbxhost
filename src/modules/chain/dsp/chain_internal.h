@@ -191,6 +191,34 @@ typedef struct {
     float current_value; /* Current value only */
 } knob_mapping_t;
 
+/* A CHILD LEVEL'S KEY TEMPLATE -- how a module that declares a rack of
+ * instances once (32 pads, `pad{index}_{key}`) names each instance's
+ * parameters. The same rule src/shared/param_pages/child_key.mjs resolves on
+ * the UI side, so a key the editor writes is a key the chain can type.
+ * (Ported from upstream #553.) */
+#define CHAIN_CHILD_TMPL_MAX 4
+typedef struct {
+    char tmpl[48];          /* child_key_template, or "<child_prefix>{index}_{key}" */
+    int  base;              /* child_index_base */
+    int  count;             /* child_count */
+    int  digits;            /* child_index_digits, 0 = unpadded */
+} chain_child_tmpl_t;
+#define CHAIN_PARAM_ALIAS_MAX 32   /* instance keys remembered per position */
+/* One position's templates, plus the instance keys already resolved through
+ * them. An alias remembers its BASE key and is re-checked on every hit, so a
+ * parameter table replaced underneath it (a reload, the runtime chain_params
+ * refresh, an fx:move) can only cost a re-resolve, never a wrong answer. A
+ * VALUE type -- no pointers -- so the fx copies permute with their positions
+ * like fx_param_counts does, and so it must stay within CHAIN_PERM_MAX_ELEM
+ * (asserted in chain_reorder.c): a bigger element makes the permute REFUSE,
+ * i.e. every fx:move silently does nothing. */
+typedef struct {
+    chain_child_tmpl_t tmpl[CHAIN_CHILD_TMPL_MAX];
+    int ntmpl;
+    struct { char key[40]; uint32_t base_hash; int idx; } alias[CHAIN_PARAM_ALIAS_MAX];
+    int nalias, next_evict;   /* full: a ring, oldest out */
+} chain_child_keys_t;
+
 /* Chain parameter info from module.json */
 #define MAX_CHAIN_PARAMS 256
 /* The ui_hierarchy JSON cache size. Upstream's name for the 65536 this file
@@ -619,6 +647,11 @@ typedef struct chain_instance {
     /* Module parameter info */
     chain_param_info_t synth_params[MAX_CHAIN_PARAMS];
     int synth_param_count;
+    /* A rack's per-instance keys (`pad7_transpose` -> `transpose`), per
+     * position: see chain_child_keys_t. Set at every module load. */
+    chain_child_keys_t synth_child_keys;
+    chain_child_keys_t fx_child_keys[MAX_AUDIO_FX];
+    chain_child_keys_t midi_fx_child_keys[MAX_MIDI_FX];
     /* ⭑ OUT OF LINE, one block per POSITION, allocated at create and never
      * NULL (chain_alloc_position_storage). Inline they were ~1.1 MB + 64 KB
      * per position inside this struct, so reordering the FX chain would have
@@ -1261,6 +1294,13 @@ CHAIN_INTERNAL void knob_forward_value(chain_instance_t *inst, const char *targe
 CHAIN_INTERNAL int parse_chain_params(const char *module_path, chain_param_info_t *params, int *count);
 CHAIN_INTERNAL int parse_chain_params_array_json(const char *json_array, chain_param_info_t *params, int max_params);
 CHAIN_INTERNAL int parse_ui_hierarchy_cache(const char *module_path, char *out, int out_len);
+CHAIN_INTERNAL int parse_child_templates(const char *module_path, chain_child_tmpl_t *out, int max);
+CHAIN_INTERNAL int parse_child_templates_json(const char *json, chain_child_tmpl_t *out, int max);
+CHAIN_INTERNAL void chain_child_keys_load(chain_child_keys_t *ck, const char *module_path);
+CHAIN_INTERNAL int parse_position_params(const char *module_path, chain_param_info_t *params,
+                                         int *count, chain_child_keys_t *ck);
+CHAIN_INTERNAL int chain_child_key_base(const chain_child_tmpl_t *t, int n, const char *key,
+                                        char *base, int base_len);
 CHAIN_INTERNAL void smoother_reset(param_smoother_t *smoother);
 CHAIN_INTERNAL void smoother_set_target(param_smoother_t *smoother, const char *key, float value);
 CHAIN_INTERNAL int smoother_update(param_smoother_t *smoother);
