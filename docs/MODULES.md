@@ -629,6 +629,12 @@ globalThis.chain_ui = {
 ```
 
 Do not override `globalThis.init` or `globalThis.tick` in `ui_chain.js`.
+
+UI-only loads restore the host's callbacks; a callback a module leaves out is
+`null`, never the host's own. A tool launched from the Tools menu receives
+external MIDI in `onMidiMessageExternal` while it is the active tool, and stops
+when it is hidden, exited or suspended. Component editors leave external MIDI
+with the host.
 Make sure to ship `ui_chain.js` in your build/install step if you use it.
 The host itself ignores `ui_chain`; it is consumed by the Signal Chain UI when
 loading a MIDI source module.

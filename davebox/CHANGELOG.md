@@ -146,6 +146,7 @@ the section into a versioned heading at release time.
   clips?" as the Move does, and a Move instrument another track already plays is not offered.
 
 ### Fixed
+- A tool opened from the Tools menu gets external MIDI only while it is open, and gives it back when it closes; a module's screen can no longer leave its own handlers behind (Schwung 1.8).
 - **The browser connection can no longer load code onto the Move.** A request through it could
   tell the Move to load any file as an effect, and any website open in your browser could send one.
   It now refuses any request that loads a module or names a file, and refuses requests from other

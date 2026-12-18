@@ -1,5 +1,6 @@
 import * as os from 'os';
 import * as std from 'std';
+import { loadUiModule } from '/data/UserData/schwung/shared/ui_module_load.mjs';
 
 /* Import unified logger */
 import { log as unifiedLog, installConsoleOverride } from '/data/UserData/schwung/shared/logger.mjs';
@@ -3289,9 +3290,6 @@ function loadModuleUi(slot, componentKey, moduleId) {
         return false;
     }
 
-    /* Clear any previous chain_ui */
-    globalThis.chain_ui = null;
-
     /* Set up param shims before loading */
     setupModuleParamShims(slot, componentKey);
 
@@ -3302,38 +3300,21 @@ function loadModuleUi(slot, componentKey, moduleId) {
         return false;
     }
 
-    /* Save current globals before loading - module may overwrite them */
-    const savedInit = globalThis.init;
-    const savedTick = globalThis.tick;
-    const savedMidi = globalThis.onMidiMessageInternal;
-
-    const ok = shadow_load_ui_module(uiPath);
-    if (!ok) {
+    /* The helper restores every host callback whatever the script did,
+     * success, false or a throw, and a callback the script leaves out is
+     * null rather than the host's own. */
+    let loaded;
+    try {
+        loaded = loadUiModule(shadow_load_ui_module, uiPath);
+    } catch (e) {
+        debugLog("loadModuleUi: " + e);
+    }
+    if (!loaded) {
         moduleUiLoadError = true;
         clearModuleParamShims();
-        /* Restore globals in case partial load modified them */
-        globalThis.init = savedInit;
-        globalThis.tick = savedTick;
-        globalThis.onMidiMessageInternal = savedMidi;
         return false;
     }
-
-    /* Check if module used chain_ui pattern (preferred) */
-    if (globalThis.chain_ui) {
-        loadedModuleUi = globalThis.chain_ui;
-    } else {
-        /* Module used standard globals - wrap them in chain_ui object */
-        loadedModuleUi = {
-            init: (globalThis.init !== savedInit) ? globalThis.init : null,
-            tick: (globalThis.tick !== savedTick) ? globalThis.tick : null,
-            onMidiMessageInternal: (globalThis.onMidiMessageInternal !== savedMidi) ? globalThis.onMidiMessageInternal : null
-        };
-
-        /* Restore shadow UI's globals */
-        globalThis.init = savedInit;
-        globalThis.tick = savedTick;
-        globalThis.onMidiMessageInternal = savedMidi;
-    }
+    loadedModuleUi = loaded.chainUi || loaded.callbacks;
 
     /* Verify we got something useful */
     if (!loadedModuleUi || (!loadedModuleUi.tick && !loadedModuleUi.init && !loadedModuleUi.onMidiMessageInternal)) {
@@ -4966,11 +4947,6 @@ function loadOvertakeModule(moduleInfo, skipOvertake) {
         const wantLedQueue = !skipOvertake && !(moduleInfo.capabilities && moduleInfo.capabilities.skip_led_clear);
         if (wantLedQueue) activateLedQueue();
 
-        /* Save current globals before loading - module may overwrite them */
-        const savedInit = globalThis.init;
-        const savedTick = globalThis.tick;
-        const savedMidi = globalThis.onMidiMessageInternal;
-
         overtakeModulePath = moduleInfo.uiPath;
         overtakeModuleId = moduleInfo.id || "";
         setView(VIEWS.OVERTAKE_MODULE);
@@ -5120,8 +5096,14 @@ function loadOvertakeModule(moduleInfo, skipOvertake) {
 
         /* Step 4: Load the module's UI script (after DSP + shims so module can use them) */
         debugLog("loadOvertakeModule: loading " + moduleInfo.uiPath);
+        let loaded;
         if (typeof shadow_load_ui_module === "function") {
-            const result = shadow_load_ui_module(moduleInfo.uiPath);
+            try {
+                loaded = loadUiModule(shadow_load_ui_module, moduleInfo.uiPath);
+            } catch (e) {
+                debugLog("loadOvertakeModule: " + e);
+            }
+            const result = !!loaded;
             debugLog("loadOvertakeModule: shadow_load_ui_module returned " + result);
             if (!result) {
                 deactivateLedQueue();
@@ -5143,24 +5125,12 @@ function loadOvertakeModule(moduleInfo, skipOvertake) {
             return false;
         }
 
-        /* Step 5: Capture the module's callbacks */
-        overtakeModuleCallbacks = {
-            init: (globalThis.init !== savedInit) ? globalThis.init : null,
-            tick: (globalThis.tick !== savedTick) ? globalThis.tick : null,
-            onMidiMessageInternal: (globalThis.onMidiMessageInternal !== savedMidi) ? globalThis.onMidiMessageInternal : null,
-            onUnload: (typeof globalThis.onUnload === "function") ? globalThis.onUnload : null,
-            /* onResume(): optional. Called once each time the module is
-             * resumed from suspend (init() is NOT re-run). See
-             * invokeModuleOnResume for the module-facing contract. */
-            onResume: (typeof globalThis.onResume === "function") ? globalThis.onResume : null
-        };
-
-        /* Restore shadow UI's globals */
-        globalThis.init = savedInit;
-        globalThis.tick = savedTick;
-        globalThis.onMidiMessageInternal = savedMidi;
-        if (typeof globalThis.onUnload === "function") delete globalThis.onUnload;
-        if (typeof globalThis.onResume === "function") delete globalThis.onResume;
+        /* Step 5: the module's callbacks (init, tick, both MIDI handlers,
+         * onUnload, onResume — onResume runs once per resume from suspend,
+         * init() is not re-run; see invokeModuleOnResume). They stay off
+         * globalThis: the host routes external MIDI to this active owner,
+         * as it routes internal MIDI and tick. */
+        overtakeModuleCallbacks = loaded.callbacks;
 
         debugLog("loadOvertakeModule: callbacks captured - init:" + !!overtakeModuleCallbacks.init +
                  " tick:" + !!overtakeModuleCallbacks.tick +
@@ -7913,11 +7883,6 @@ function startInteractiveTool(toolModule, filePath) {
             setView(VIEWS.OVERTAKE_MODULE);
             needsRedraw = true;
 
-            /* Save current globals before loading - module may overwrite them */
-            const savedInit = globalThis.init;
-            const savedTick = globalThis.tick;
-            const savedMidi = globalThis.onMidiMessageInternal;
-
             /* Reinstall shims before loading the ES module.
              * QuickJS resolves bare global identifiers at compile time,
              * so they must exist on globalThis when shadow_load_ui_module
@@ -7969,8 +7934,14 @@ function startInteractiveTool(toolModule, filePath) {
             };
             globalThis.host_tool_file_path = filePath || "";
 
+            let loaded;
             if (typeof shadow_load_ui_module === "function") {
-                const result = shadow_load_ui_module(uiPath);
+                try {
+                    loaded = loadUiModule(shadow_load_ui_module, uiPath);
+                } catch (e) {
+                    debugLog("startInteractiveTool reconnect: " + e);
+                }
+                const result = !!loaded;
                 debugLog("startInteractiveTool reconnect: shadow_load_ui_module returned " + result);
                 if (!result) {
                     debugLog("startInteractiveTool reconnect: failed to load UI");
@@ -7991,22 +7962,7 @@ function startInteractiveTool(toolModule, filePath) {
                 return;
             }
 
-            /* Capture callbacks (same keys as loadOvertakeModule) */
-            overtakeModuleCallbacks = {
-                init: (globalThis.init !== savedInit) ? globalThis.init : null,
-                tick: (globalThis.tick !== savedTick) ? globalThis.tick : null,
-                onMidiMessageInternal: (globalThis.onMidiMessageInternal !== savedMidi) ? globalThis.onMidiMessageInternal : null,
-                onUnload: (typeof globalThis.onUnload === "function") ? globalThis.onUnload : null,
-                /* onResume(): optional. Called once each time the module is
-                 * resumed from suspend (init() is NOT re-run). See
-                 * invokeModuleOnResume for the module-facing contract. */
-                onResume: (typeof globalThis.onResume === "function") ? globalThis.onResume : null
-            };
-            globalThis.init = savedInit;
-            globalThis.tick = savedTick;
-            globalThis.onMidiMessageInternal = savedMidi;
-            if (typeof globalThis.onUnload === "function") delete globalThis.onUnload;
-            if (typeof globalThis.onResume === "function") delete globalThis.onResume;
+            overtakeModuleCallbacks = loaded.callbacks;
             debugLog("startInteractiveTool reconnect: callbacks captured - init:" + !!overtakeModuleCallbacks.init +
                      " tick:" + !!overtakeModuleCallbacks.tick +
                      " midi:" + !!overtakeModuleCallbacks.onMidiMessageInternal);
@@ -19800,6 +19756,25 @@ globalThis.onMidiMessageInternal = function(data) {
 };
 
 globalThis.onMidiMessageExternal = function(data) {
+    /* A tool owns raw external MIDI while it is active. Hide, exit and
+     * suspend clear overtakeModuleCallbacks and resume restores it, so the
+     * handler never outlives the tool and is never left on globalThis.
+     * The primary surface (dAVEBOx) parks with suspend_keeps_js and keeps
+     * playing behind Move, so it keeps its external MIDI while parked, as it
+     * did when its handler sat on globalThis — unless another tool is the
+     * active one. */
+    const owner = overtakeModuleCallbacks ||
+        (primarySurface && suspendedOvertakes[primarySurface.id] &&
+         suspendedOvertakes[primarySurface.id].callbacks) || null;
+    const onExternal = owner && owner.onMidiMessageExternal;
+    if (onExternal) {
+        try {
+            runToolCallback(() => onExternal(data));
+        } catch (e) {
+            debugLog("OVERTAKE onMidiMessageExternal exception: " + e);
+        }
+        return;
+    }
     if (dispatchCanvasMidi(data, "external")) {
         needsRedraw = true;
     }

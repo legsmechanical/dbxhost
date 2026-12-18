@@ -3461,7 +3461,7 @@ static int process_shadow_midi(JSContext *ctx, JSValue *onInternal, JSValue *onE
         uint8_t msg[3] = { shadow_ui_midi_shm[i + 1], shadow_ui_midi_shm[i + 2], shadow_ui_midi_shm[i + 3] };
         handled = 1;
         if (cable == 2) {
-            /* Re-lookup onMidiMessageExternal each time in case overtake module replaced it */
+            /* The host router dispatches to the active tool, or the surface. */
             JSValue freshExternal;
             if (getGlobalFunction(ctx, "onMidiMessageExternal", &freshExternal)) {
                 callGlobalFunction(ctx, &freshExternal, msg);
