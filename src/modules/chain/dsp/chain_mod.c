@@ -678,3 +678,108 @@ int chain_mod_refresh_target_param_cache(chain_instance_t *inst, const char *tar
  * where metadata may only expose the suffix key (e.g. cutofffrequency).
  */
 
+/* The LFO engine. Moved here from chain_host.c unchanged (it emits through
+ * chain_mod_emit_value above) to keep that file under its split ceiling. */
+/* ============================================================================
+ * LFO Engine - ticked once per render_block (~344 Hz at 128 frames / 44100 Hz)
+ * ============================================================================ */
+
+/* LFO param metadata for LFO-to-LFO modulation in slot context */
+typedef struct {
+    const char *key;
+    float min_val;
+    float max_val;
+} slot_lfo_param_meta_t;
+
+static const slot_lfo_param_meta_t slot_lfo_param_meta[] = {
+    { "depth",       -1.0f, 1.0f  },
+    { "rate_hz",      0.1f, 20.0f },
+    { "phase_offset", 0.0f, 1.0f  },
+};
+#define SLOT_LFO_PARAM_META_COUNT 3
+
+CHAIN_INTERNAL void chain_lfo_tick(chain_instance_t *inst, int frames) {
+    if (!inst) return;
+    float sample_rate = (float)(inst->host ? inst->host->sample_rate : MOVE_SAMPLE_RATE);
+
+    for (int i = 0; i < LFO_COUNT; i++) {
+        lfo_state_t *lfo = &inst->lfos[i];
+        if (!lfo->enabled || !lfo->active) continue;
+
+        /* Phase: when a transport is running, lock to song position (writing
+         * lfo->phase keeps continuity — on stop, free-run resumes from the
+         * locked phase instead of jumping). Otherwise free-run as before. */
+        double bp = -1.0;
+        if (lfo->sync && inst->host && inst->host->get_beat_position)
+            bp = inst->host->get_beat_position();
+        if (lfo->sync && bp >= 0.0) {
+            lfo->phase = lfo_synced_phase(bp, lfo->rate_div);
+        } else {
+            float rate_hz;
+            if (lfo->sync) {
+                float bpm = 120.0f;
+                if (inst->host && inst->host->get_bpm) bpm = inst->host->get_bpm();
+                rate_hz = lfo_sync_rate_hz(bpm, lfo->rate_div);
+            } else {
+                rate_hz = lfo->rate_hz;
+            }
+            lfo->phase = lfo_advance_phase(lfo->phase, rate_hz, frames, sample_rate);
+        }
+
+        /* Compute waveform with phase offset */
+        double effective_phase = fmod(lfo->phase + (double)lfo->phase_offset, 1.0);
+        float signal = lfo_compute_shape(lfo->shape, effective_phase, lfo);
+
+        /* Check for LFO-to-LFO targeting: "lfo1" or "lfo2" */
+        int target_lfo = -1;
+        if (lfo->target[0] == 'l' && lfo->target[1] == 'f' && lfo->target[2] == 'o' &&
+            lfo->target[3] >= '1' && lfo->target[3] <= '2' && lfo->target[4] == '\0') {
+            target_lfo = lfo->target[3] - '1';
+        }
+
+        if (target_lfo >= 0 && target_lfo != i) {
+            /* LFO-to-LFO: directly modify target LFO's param */
+            lfo_state_t *tgt = &inst->lfos[target_lfo];
+            const slot_lfo_param_meta_t *meta = NULL;
+            for (int j = 0; j < SLOT_LFO_PARAM_META_COUNT; j++) {
+                if (strcmp(slot_lfo_param_meta[j].key, lfo->param) == 0) {
+                    meta = &slot_lfo_param_meta[j];
+                    break;
+                }
+            }
+            if (!meta) continue;
+
+            /* Read current value for base */
+            float cur;
+            if (strcmp(lfo->param, "depth") == 0) cur = tgt->depth;
+            else if (strcmp(lfo->param, "rate_hz") == 0) cur = tgt->rate_hz;
+            else if (strcmp(lfo->param, "phase_offset") == 0) cur = tgt->phase_offset;
+            else continue;
+
+            /* Use base from lfo_base_values if not yet snapshotted.
+             * We store base in inst->lfo_base_values[i] and track validity
+             * with inst->lfo_base_valid[i]. */
+            if (!inst->lfo_base_valid[i]) {
+                inst->lfo_base_values[i] = cur;
+                inst->lfo_base_valid[i] = 1;
+            }
+
+            float base = inst->lfo_base_values[i];
+            float half_range = (meta->max_val - meta->min_val) / 2.0f;
+            float modulated = base + signal * lfo->depth * half_range;
+            if (modulated < meta->min_val) modulated = meta->min_val;
+            if (modulated > meta->max_val) modulated = meta->max_val;
+
+            if (strcmp(lfo->param, "depth") == 0) tgt->depth = modulated;
+            else if (strcmp(lfo->param, "rate_hz") == 0) tgt->rate_hz = modulated;
+            else if (strcmp(lfo->param, "phase_offset") == 0) tgt->phase_offset = modulated;
+        } else if (target_lfo < 0) {
+            /* Normal FX/synth target: emit modulation via existing runtime */
+            char source_id[8];
+            snprintf(source_id, sizeof(source_id), "lfo%d", i + 1);
+            chain_mod_emit_value(inst, source_id, lfo->target, lfo->param,
+                                 signal, lfo->depth, 0.0f, lfo->bipolar, 1 /*enabled*/);
+        }
+        /* target_lfo == i: self-targeting, skip */
+    }
+}

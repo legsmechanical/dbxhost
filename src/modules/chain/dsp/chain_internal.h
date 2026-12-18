@@ -1266,6 +1266,9 @@ CHAIN_INTERNAL void chain_mod_apply_effective_value(chain_instance_t *inst, mod_
 CHAIN_INTERNAL void chain_mod_clear_source(void *ctx, const char *source_id);
 CHAIN_INTERNAL void chain_mod_clear_target_entries(chain_instance_t *inst, const char *target, int restore_base);
 CHAIN_INTERNAL int chain_mod_emit_value(void *ctx, const char *source_id, const char *target, const char *param, float signal, float depth, float offset, int bipolar, int enabled);
+/* chain_mod.c: advance the slot's LFOs one block and emit their modulation
+ * (render_block, and "mod:tick" for a slot the shim has parked). */
+CHAIN_INTERNAL void chain_lfo_tick(chain_instance_t *inst, int frames);
 CHAIN_INTERNAL mod_target_state_t *chain_mod_find_target_entry(chain_instance_t *inst, const char *target, const char *param);
 CHAIN_INTERNAL int chain_mod_get_base_for_subkey(chain_instance_t *inst, const char *target, const char *subkey, char *buf, int buf_len);
 CHAIN_INTERNAL int chain_mod_get_modulated_for_subkey(chain_instance_t *inst, const char *target, const char *subkey, char *buf, int buf_len);

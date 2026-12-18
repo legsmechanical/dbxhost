@@ -2,6 +2,7 @@
 set -euo pipefail
 
 file="src/modules/chain/dsp/chain_host.c"
+engine="src/modules/chain/dsp/chain_mod.c"   # the LFO engine (chain_lfo_tick)
 common="src/host/lfo_common.h"
 
 if ! rg -q 'int bipolar;' "$common"; then
@@ -24,12 +25,12 @@ if ! rg -q '\\\"polarity\\\":%d' "$file"; then
   exit 1
 fi
 
-if ! rg -q 'chain_mod_emit_value\(inst, source_id, lfo->target, lfo->param,' "$file"; then
+if ! rg -q 'chain_mod_emit_value\(inst, source_id, lfo->target, lfo->param,' "$engine"; then
   echo "FAIL: slot LFO modulation emit call is missing" >&2
   exit 1
 fi
 
-if ! rg -q 'signal, lfo->depth, 0.0f, lfo->bipolar, 1 /\*enabled\*/\);' "$file"; then
+if ! rg -q 'signal, lfo->depth, 0.0f, lfo->bipolar, 1 /\*enabled\*/\);' "$engine"; then
   echo "FAIL: slot LFO modulation emit does not forward polarity mode" >&2
   exit 1
 fi
