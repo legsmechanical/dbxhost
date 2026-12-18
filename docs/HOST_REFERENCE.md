@@ -290,6 +290,14 @@ Sidecar: `src/host/link_subscriber.cpp`. SHM layout: `link_audio_in_shm_t` in `s
 - With routing off, `Schwung-Master` is active whenever publishing is on. With routing on it waits
   for Move's tracks to arrive, as before.
 
+**Move's Link peer is named after its HOSTNAME, not "Move".** `move` announces as `Move`, `move3`
+as `Move3`. The sidecar picks the peer matching `gethostname()` (lowercase alphanumerics on both
+sides, re-read on every channels event because a rename is live) in `src/host/link_move_peer.h`;
+with no match it takes the one peer publishing `N-` track channels, and refuses when there are two.
+A name filter instead misses a renamed Move, which leaves Move's tracks out of the session's buses
+in silence, and takes a second Move on the network for this one. The discovery log line names the
+peer and host it chose.
+
 The old `sendto()`-hook reception path was deleted when the public `abl_link` audio API landed (2026-03-30). Sidecar is now the only reception path; `src/host/shadow_link_audio.c` is just the SHM reader + capture buffer. See `docs/plans/2026-04-17-link-audio-official-api-migration.md`.
 
 ### Latency Comp

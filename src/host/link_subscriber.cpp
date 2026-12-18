@@ -38,7 +38,7 @@
 
 /* Shared memory layout for publisher audio */
 extern "C" {
-#include "link_peer_name.h"
+#include "link_move_peer.h"
 #include "link_audio.h"
 #include "link_audio_reorder.h"
 }
@@ -304,16 +304,34 @@ int main()
     /* Callback records channel IDs — source creation deferred to main loop */
     link.setChannelsChangedCallback([&]() {
         auto channels = link.channels();
+        /* Which peer is THIS device's Move: matched against the hostname,
+         * never a fixed name -- a Move with any other hostname announces
+         * under another name, and a second Move on the network must not be
+         * taken for ours (link_move_peer.h). Read per event, because renaming
+         * the Move renames its peer live. Our own peer ("Schwung") is never a
+         * candidate. */
+        char host[96] = "";
+        if (gethostname(host, sizeof(host) - 1) != 0) host[0] = '\0';
+        std::vector<const char *> peer_names, chan_names;
+        for (const auto& ch : channels) {
+            if (ch.peerName == "Schwung") continue;
+            peer_names.push_back(ch.peerName.c_str());
+            chan_names.push_back(ch.name.c_str());
+        }
+        int pick = lmp_choose_peer(peer_names.data(), chan_names.data(),
+                                   (int)peer_names.size(), host);
+        std::string move_peer = pick >= 0 ? peer_names[pick] : "";
         std::lock_guard<std::mutex> lock(g_pending_mu);
         g_pending_channels.clear();
         for (const auto& ch : channels) {
-            if (link_peer_is_move(ch.peerName.c_str())) {
+            if (!move_peer.empty() && ch.peerName == move_peer) {
                 g_pending_channels.push_back({ch.id, ch.peerName, ch.name});
             }
         }
         g_channels_changed = true;
-        LOG_INFO(LINK_SUB_LOG_SOURCE, "discovered %zu Move channels",
-                 g_pending_channels.size());
+        LOG_INFO(LINK_SUB_LOG_SOURCE,
+                 "discovered %zu Move channels (peer \"%s\", host \"%s\", %zu peers' channels seen)",
+                 g_pending_channels.size(), move_peer.c_str(), host, peer_names.size());
     });
 
     LOG_INFO(LINK_SUB_LOG_SOURCE, "waiting for channel discovery...");
@@ -467,35 +485,25 @@ int main()
                  * every write (would_overrun == produced, max_avail == 0)
                  * confirming no consumer. Dropping the subscription removes
                  * ~20% of Move's Link publish load. */
-                if (link_peer_is_move(pc.peerName.c_str()) && pc.name == "Main") {
+                if (pc.name == "Main") {
                     LOG_INFO(LINK_SUB_LOG_SOURCE,
-                             "skipping Move/Main (no consumer)");
+                             "skipping %s/Main (no consumer)", pc.peerName.c_str());
                     continue;
                 }
 
                 LOG_INFO(LINK_SUB_LOG_SOURCE, "subscribing to %s/%s...",
                          pc.peerName.c_str(), pc.name.c_str());
 
-                /* Resolve Move channels to fixed slot indices. Non-Move peers
-                 * get no slot (they're still subscribed for other reasons, but
-                 * don't feed /schwung-link-in). */
+                /* Resolve Move channels to fixed slot indices. */
                 /* Move publishes per-track audio with track-type suffixes:
                  * "1-MIDI" / "2-MIDI" / ... for MIDI tracks, "1-Audio" / ...
                  * for audio tracks (which Move 2.0 sets can have a mix of).
                  * The leading digit identifies the track and is enough to
                  * pick the slot regardless of the suffix. */
-                /* ⚠ The peer NAME is matched by link_peer_is_move, never by
-                 * equality: a Move that renamed itself "Move-2" at boot used to
-                 * pass discovery (substring) and fail HERE (exact), so every
-                 * channel was subscribed and none reached the ring — the mix
-                 * never rebuilt and the Move bus strips were inert (2026-09-02). */
-                int slot_idx = -1;
-                if (link_peer_is_move(pc.peerName.c_str()) && pc.name.size() >= 2) {
-                    char d = pc.name[0];
-                    if (d >= '1' && d <= '4' && pc.name[1] == '-') {
-                        slot_idx = d - '1';
-                    }
-                }
+                /* Every pending channel is already this device's Move: the
+                 * peer was chosen once, in the discovery callback, so discovery
+                 * and slot mapping cannot disagree about it. */
+                int slot_idx = lmp_track_slot(pc.name.c_str());
 
                 /* A Move track nobody will read: with routing off the rebuild
                  * is off and the shim never reads /schwung-link-in, so the

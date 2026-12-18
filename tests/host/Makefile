@@ -94,7 +94,7 @@ TARGETS = $(BUILD_DIR)/test_project_path \
           $(BUILD_DIR)/test_slot_feed \
           $(BUILD_DIR)/test_fx_midi_filter \
           $(BUILD_DIR)/test_overtake_native_led_repaint \
-          $(BUILD_DIR)/test_link_peer_name \
+          $(BUILD_DIR)/test_link_move_peer \
           $(BUILD_DIR)/test_forward_channel \
           $(BUILD_DIR)/test_link_audio_backlog_trim \
           $(BUILD_DIR)/test_link_audio_reorder \
