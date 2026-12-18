@@ -220,6 +220,42 @@ int main(void)
         }
     }
 
+    /* BRACKETS INSIDE NAMES: the saver preserves "patches" and
+     * "master_fx_chain" by copying each from its opening bracket to the
+     * matching close. A ']' or '}' inside a user-typed name is text, not
+     * structure; counting it ended the copy early and the file was rewritten
+     * as invalid JSON. Both spans must come back whole. */
+    {
+        static const char patches[] =
+            "[{\"name\":\"a ] b\",\"p\":\"C:\\\\\"},{\"name\":\"[[x\"}]";
+        static const char mfc[] =
+            "{\"fx1\":{\"module\":\"m\",\"user_preset\":{\"name\":\"Pad }\"}},"
+            "\"preset_name\":\"say \\\"}\\\" ok\"}";
+        FILE *cf = fopen(SCHWUNG_INSTALL_DIR "/shadow_chain_config.json", "w");
+        CHECK(cf != NULL, "brackets: could not write a config");
+        if (cf) {
+            fprintf(cf, "{\n  \"patches\": %s,\n  \"master_fx_chain\": %s,\n"
+                        "  \"master_fx\": \"\"\n}\n", patches, mfc);
+            fclose(cf);
+        }
+        fill_slots();
+        shadow_save_state();
+        char buf[16384] = "";
+        cf = fopen(SCHWUNG_INSTALL_DIR "/shadow_chain_config.json", "r");
+        if (cf) {
+            size_t n = fread(buf, 1, sizeof(buf) - 1, cf);
+            buf[n] = '\0';
+            fclose(cf);
+        }
+        char want_p[512], want_m[512];
+        snprintf(want_p, sizeof(want_p), "\"patches\": %s,\n", patches);
+        snprintf(want_m, sizeof(want_m), "\"master_fx_chain\": %s,\n", mfc);
+        CHECK(strstr(buf, want_p) != NULL,
+              "brackets: patches array not preserved whole:\n%s", buf);
+        CHECK(strstr(buf, want_m) != NULL,
+              "brackets: master_fx_chain not preserved whole:\n%s", buf);
+    }
+
     if (failures == 0) {
         printf("  ok   — all %d slots survive save/load, every array\n",
                SHADOW_CHAIN_INSTANCES);

@@ -116,7 +116,8 @@ TARGETS = $(BUILD_DIR)/test_project_path \
           $(BUILD_DIR)/test_direct_fanout \
           $(BUILD_DIR)/test_shim_power_gate \
           $(BUILD_DIR)/test_power_sysex_out \
-          $(BUILD_DIR)/test_render_pool
+          $(BUILD_DIR)/test_render_pool \
+          $(BUILD_DIR)/test_json_span
 
 .PHONY: all test clean
 
