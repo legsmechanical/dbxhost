@@ -10,6 +10,7 @@ import (
 	"io"
 	"log/slog"
 	"net/http/httptest"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -247,5 +248,38 @@ func TestExtrasHeartbeatReadsNothingUnwatched(t *testing.T) {
 	time.Sleep(100 * time.Millisecond)
 	if n := host.count("synth:prog") + host.count("synth:chain_params"); n != 0 {
 		t.Fatalf("an unwatched slot cost %d reads", n)
+	}
+}
+
+// The declared key list is cached per component until its MODULE changes: the
+// slot poll that sees a different module drops it, so the next push reads the
+// new module's declaration, not the old one's.
+func TestExtrasFollowAModuleSwap(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	host := extrasHost(false)
+	ru, _, done := dialExtras(t, ctx, host)
+	defer done()
+
+	cache := &slotCache{params: map[string]string{}, hierarchies: map[string]string{}, modules: map[string]string{}}
+	poll := func(want string) {
+		for cache.modules["synth"] != want {
+			if ctx.Err() != nil {
+				t.Fatalf("the slot poll never saw module %q", want)
+			}
+			ru.pollSlot(ctx, 0, cache)
+			time.Sleep(10 * time.Millisecond)
+		}
+	}
+	poll("demo")
+	if got := ru.declaredExtras(0, "synth").keys; !reflect.DeepEqual(got, []string{"prog", "peak"}) {
+		t.Fatalf("first module's extras = %v", got)
+	}
+
+	host.set("synth_module", "other")
+	host.set("synth:chain_params", `[{"key":"x","viz":{"extra_keys":["swapped"]}}]`)
+	poll("other")
+	if got := ru.declaredExtras(0, "synth").keys; !reflect.DeepEqual(got, []string{"swapped"}) {
+		t.Fatalf("after the swap, extras = %v, want the new module's [swapped]", got)
 	}
 }
