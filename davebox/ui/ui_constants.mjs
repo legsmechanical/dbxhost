@@ -6,8 +6,8 @@
  */
 
 import {
-    Red, Blue, Green, DarkBlue, Mustard, DeepGreen,
-    BrightGreen, BrightPink, RoyalBlue, DarkOlive, DeepWine
+    Red, PureBlue as Blue, Green, DarkBlue, Mustard, DeepGreen,
+    BrightGreen, BrightPink, AzureBlue as RoyalBlue, DarkOlive, DeepWine
 } from '/data/UserData/schwung/shared/constants.mjs';
 
 /* ------------------------------------------------------------------ */

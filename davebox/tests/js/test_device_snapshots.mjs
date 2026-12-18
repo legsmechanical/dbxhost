@@ -137,7 +137,7 @@ const P = await import('../../ui/ui_persistence.mjs');
 const scene = await import('../../ui/ui_scene.mjs');
 const E = await import('../../ui/ui_editops.mjs');
 globalThis.__renderForTest = await import('../../ui/ui_render.mjs');
-const { White, DarkGrey, Cyan } = await import('/data/UserData/schwung/shared/constants.mjs');
+const { White, DarkGrey2: DarkGrey, Cyan } = await import('/data/UserData/schwung/shared/constants.mjs');
 
 function ticks(n) { for (let i = 0; i < n; i++) tickmod._tickImpl(); }
 /* The test clock FOLLOWS TICKS (S.clockFollowTicks): time moves by bumping

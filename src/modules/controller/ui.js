@@ -8,7 +8,7 @@
  */
 
 import {
-    Black, White, LightGrey, Red, Blue,
+    Black, White, LightGrey, Red, PureBlue as Blue,
     MidiNoteOn, MidiNoteOff, MidiCC,
     MoveShift, MoveMainKnob, MoveUp, MoveDown,
     MovePads, MoveSteps,

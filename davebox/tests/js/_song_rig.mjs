@@ -43,7 +43,10 @@ export async function bootSong() {
     const { S } = await import('../../ui/ui_state.mjs');
     const kit = await import('../../ui/ui_movy.mjs');
     const song = await import('../../ui/ui_song.mjs');
-    const hc = await import('/data/UserData/schwung/shared/constants.mjs');
+    /* dAVEBOx's own names for its pad colors: its DarkGrey is Schwung's
+     * DarkGrey2 (the UI imports it aliased the same way). */
+    const hcNs = await import('/data/UserData/schwung/shared/constants.mjs');
+    const hc = { ...hcNs, DarkGrey: hcNs.DarkGrey2, Blue: hcNs.PureBlue, RoyalBlue: hcNs.AzureBlue };
     S.ledInitComplete = true; S.stateLoading = false; S.bootSplashMs = 0;
     S.awaitingProjectSelect = false; S.sessionView = true; S.activeTrack = 0;
     for (let i = 0; i < 8; i++) { S.trackRoute[i] = 0; S.trackChannel[i] = i + 1; S.trackPadMode[i] = 0; }

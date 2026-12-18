@@ -3,7 +3,7 @@
  * step, the side buttons, the Loop button. (ui_song.mjs is the front.) */
 import { S } from './ui_state.mjs';
 import { LED_OFF, NUM_TRACKS } from './ui_constants.mjs';
-import { DarkGrey, LightGrey, White } from '/data/UserData/schwung/shared/constants.mjs';
+import { DarkGrey2 as DarkGrey, LightGrey, White } from '/data/UserData/schwung/shared/constants.mjs';
 import { setLED } from '/data/UserData/schwung/shared/input_filter.mjs';
 import { trackClipHasContent } from './ui_scene.mjs';
 import { cachedSetLED, forceRedraw, invalidateLEDCache, trackColor, trackDimColor } from './ui_leds.mjs';

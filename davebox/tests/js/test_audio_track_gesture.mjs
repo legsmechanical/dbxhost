@@ -2491,7 +2491,7 @@ step('⭐⭐ Audio pads: the sections of the clip past the file\'s end are grey 
     S.clipLength[4][0] = 32; S.clipTPS[4][0] = 24; S.clipLoopStart[4][0] = 0;
     GET['t4_au_info_0'] = INFO(0, 8); kindSync();
     for (let i = 0; i < 6; i++) ticks(1);
-    assert([0, 15].every((i) => pad(i) && pad(i) !== HC.DarkGrey) && [16, 24, 31].every((i) => pad(i) === HC.DarkGrey),
+    assert([0, 15].every((i) => pad(i) && pad(i) !== HC.DarkGrey2) && [16, 24, 31].every((i) => pad(i) === HC.DarkGrey2),
            'the sections past the file are not grey: ' + [0, 15, 16, 24, 31].map(pad));
     /* ...and the playhead goes on through them, following the sequence (Josh,
      * 2026-10-30: "loop pad playhead should continue to follow the SEQUENCE on
@@ -2501,7 +2501,7 @@ step('⭐⭐ Audio pads: the sections of the clip past the file\'s end are grey 
         GET['t4_au_pos'] = '0 0 -1';
         S.playing = true; S.trackClipPlaying[4] = true; S.trackCurrentStep[4] = 24;   /* step 25 of 32: section 24 */
         for (let i = 0; i < 6; i++) ticks(1);
-        assert(pad(24) === HC.LightGrey && pad(16) === HC.DarkGrey && pad(31) === HC.DarkGrey,
+        assert(pad(24) === HC.LightGrey && pad(16) === HC.DarkGrey2 && pad(31) === HC.DarkGrey2,
                'the playhead stopped at the file\'s end: ' + [16, 24, 31].map(pad));
         S.playing = was[0]; S.trackClipPlaying[4] = was[1]; S.trackCurrentStep[4] = was[2];
         GET['t4_au_pos'] = '1 6000 -1';
@@ -2509,7 +2509,7 @@ step('⭐⭐ Audio pads: the sections of the clip past the file\'s end are grey 
     /* the clip within the sample: nothing grey */
     S.clipLength[4][0] = 16; kindSync();
     for (let i = 0; i < 6; i++) ticks(1);
-    assert([0, 15, 31].every((i) => pad(i) && pad(i) !== HC.DarkGrey), 'a clip within the sample greys: ' + [0, 15, 31].map(pad));
+    assert([0, 15, 31].every((i) => pad(i) && pad(i) !== HC.DarkGrey2), 'a clip within the sample greys: ' + [0, 15, 31].map(pad));
     GET['t4_au_pos'] = '1 24000 2';
     GET['t4_au_info_0'] = INFO(0, 8); kindSync(); ticks(4);
 });
@@ -2522,8 +2522,8 @@ step('⭐⭐ Audio pads: a later Start moves the clip along the sample, and what
     GET['t4_au_info_0'] = INFO(0, 8).replace(' 16 0 96000 ', ' 16 24000 96000 '); kindSync();
     for (let i = 0; i < 6; i++) ticks(1);
     assert(A.auInfo(4, 0).rstart === 24000, 'rstart not parsed: ' + A.auInfo(4, 0).rstart);
-    assert([24, 31].every((i) => pad(i) === HC.DarkGrey), 'the sections past the file are not grey: ' + [24, 31].map(pad));
-    assert([0, 8, 23].every((i) => pad(i) && pad(i) !== HC.DarkGrey), 'sections inside the file are grey: ' + [0, 8, 23].map(pad));
+    assert([24, 31].every((i) => pad(i) === HC.DarkGrey2), 'the sections past the file are not grey: ' + [24, 31].map(pad));
+    assert([0, 8, 23].every((i) => pad(i) && pad(i) !== HC.DarkGrey2), 'sections inside the file are grey: ' + [0, 8, 23].map(pad));
     GET['t4_au_pos'] = '1 24000 2';
     GET['t4_au_info_0'] = INFO(0, 8); kindSync(); ticks(4);
 });
@@ -2536,7 +2536,7 @@ step('⭐⭐ Audio step buttons: playing, the row follows the playhead page by p
     S.ledsDirtyAudio = true; ticks(2);
     const lit = Array.from({ length: 16 }, (_, i) => LEDS.get(16 + i) || 0);
     assert(lit[4] === HC.White && lit.filter((v) => v === HC.White).length === 1, 'the playhead is not on step 21 of page 2: ' + lit.join());
-    assert(lit[0] && lit[0] !== HC.DarkGrey && lit.every((v, i) => i === 4 || v === lit[0]), 'the loop\'s other steps are not dim: ' + lit.join());
+    assert(lit[0] && lit[0] !== HC.DarkGrey2 && lit.every((v, i) => i === 4 || v === lit[0]), 'the loop\'s other steps are not dim: ' + lit.join());
     S.playing = was[0]; S.trackClipPlaying[4] = was[1]; S.trackCurrentStep[4] = was[2]; S.clipLength[4][0] = was[3];
     S.ledsDirtyAudio = true; ticks(2);
 });
@@ -2569,7 +2569,7 @@ step('⭐⭐ 128 chops: Octave Up / Down steps the pad pages, 32 chops a page (a
     S.ledsDirtyAudio = true; ticks(2);
     const lit = Array.from({ length: 16 }, (_, i) => LEDS.get(16 + i) || 0);
     /* one colour, the track's dim — not DarkGrey (outside a clip), not off */
-    assert(lit[0] && lit.every((v) => v === lit[0]) && lit[0] !== HC.DarkGrey && lit[0] !== HC.White,
+    assert(lit[0] && lit.every((v) => v === lit[0]) && lit[0] !== HC.DarkGrey2 && lit[0] !== HC.White,
            'the step buttons do not light the whole loop dim: ' + lit.join());
     GET['t4_au_pos'] = '1 24000 2';
     GET['t4_au_info_0'] = INFO(1, 8); GET['t4_au_marks_0'] = MARKS8; kindSync(); ticks(6);
@@ -2843,7 +2843,7 @@ step('⭐⭐ the range is a hard edge on the pads: a slice wholly outside Start.
     A.auSetSelSlice(4, 4);
     DM.computePadNoteMap(); S.ledsDirtyAudio = true; for (let i = 0; i < 6; i++) ticks(1);
     const pad = (i) => LEDS.get(C.TRACK_PAD_BASE + i) || 0;
-    assert(pad(0) === HC.DarkGrey && pad(1) === HC.DarkGrey, 'slices outside the range are not dark grey: ' + [pad(0), pad(1)]);
+    assert(pad(0) === HC.DarkGrey2 && pad(1) === HC.DarkGrey2, 'slices outside the range are not dark grey: ' + [pad(0), pad(1)]);
     assert(pad(2) === C.TRACK_DIM_COLORS[4] && pad(3) === C.TRACK_DIM_COLORS[4], 'a slice crossing / inside the range is not the dim track colour: ' + [pad(2), pad(3)]);
     note(C.TRACK_PAD_BASE + 0, 100); note(C.TRACK_PAD_BASE + 0, 0); ticks(2);
     assert(A.auSelSlice(4) === 0 && pad(0) === C.TRACK_COLORS[4], 'a hidden slice cannot be picked (it must, to move it back): ' + pad(0));

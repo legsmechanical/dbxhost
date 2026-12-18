@@ -3,7 +3,7 @@
  * colors, and the mirror moved ahead of an edit's answer. Reads S; draws,
  * writes and lights nothing. (ui_song.mjs is the front.) */
 import { S } from './ui_state.mjs';
-import { DarkGrey, White } from '/data/UserData/schwung/shared/constants.mjs';
+import { DarkGrey2 as DarkGrey, White } from '/data/UserData/schwung/shared/constants.mjs';
 
 export const SONG_BAR = 16;              /* song steps per bar */
 

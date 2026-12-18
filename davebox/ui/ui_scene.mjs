@@ -1,6 +1,6 @@
 import { S } from './ui_state.mjs';
 import { NUM_TRACKS, LED_OFF, LED_STEP_CURSOR, PAD_MODE_DRUM } from './ui_constants.mjs';
-import { White, VividYellow, DarkGrey, Cyan } from '/data/UserData/schwung/shared/constants.mjs';
+import { White, VividYellow, DarkGrey2 as DarkGrey, Cyan } from '/data/UserData/schwung/shared/constants.mjs';
 import { devSnapOpen, devSnapLedFor } from './ui_devsnap.mjs';
 import { setLED } from '/data/UserData/schwung/shared/input_filter.mjs';
 import { paintSongSteps, songStepsOwned } from './ui_song.mjs';

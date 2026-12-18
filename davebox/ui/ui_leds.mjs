@@ -19,7 +19,7 @@ import { devSnapOpen, devSnapLedFor } from './ui_devsnap.mjs';
 import { sessStripTargets, SESS_KNOB_MODES, sessModeIsEq } from './ui_engine.mjs';
 import { seqAutoTargetForKnob, BANK_INPUT } from './ui_constants.mjs';
 import {
-    White, Red, Green, Blue, DarkBlue, LightGrey, DarkGrey, Cyan, PurpleBlue,
+    White, Red, Green, PureBlue as Blue, DarkBlue, LightGrey, DarkGrey2 as DarkGrey, Cyan, PurpleBlue,
     DeepRed, DeepGreen, DeepMagenta, Mustard, BrightPink,
     DeepBrownYellow, BrightOrange, Tan, VividYellow, Violet, MintGreen, TealGreen,
     MoveBack, MoveCopy, MoveDelete, MoveRec

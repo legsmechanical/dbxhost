@@ -36,7 +36,7 @@ import {
     closeTextEntry,
 } from '/data/UserData/schwung/shared/text_entry.mjs';
 import {
-    Blue, Cyan, Green, Lime, VividYellow, OrangeRed, Red, NeonPink, ElectricViolet,
+    PureBlue as Blue, Cyan, Green, Lime, VividYellow, OrangeRed, Red, NeonPink, ElectricViolet,
     MoveMainKnob, MoveMainButton, MoveBack,
 } from '/data/UserData/schwung/shared/constants.mjs';
 import { decodeDelta } from '/data/UserData/schwung/shared/input_filter.mjs';

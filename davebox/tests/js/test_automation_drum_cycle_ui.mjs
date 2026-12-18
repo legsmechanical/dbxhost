@@ -77,7 +77,7 @@ async function main() {
 await import('../../ui/ui.js');
 const { S } = await import('../../ui/ui_state.mjs');
 const { BANKS, BANK_AUTOMATION, PAD_MODE_DRUM } = await import('../../ui/ui_constants.mjs');
-const { White, DarkGrey } = await import('/data/UserData/schwung/shared/constants.mjs');
+const { White, DarkGrey2: DarkGrey } = await import('/data/UserData/schwung/shared/constants.mjs');
 const auto = await import('../../ui/ui_automation.mjs');
 const render = await import('../../ui/ui_render.mjs');
 const movy = await import('../../ui/ui_movy.mjs');

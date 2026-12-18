@@ -43,7 +43,7 @@ async function main() {
 await import('../../ui/ui.js');
 const { S } = await import('../../ui/ui_state.mjs');
 const { BANKS, PAD_MODE_DRUM, TRACK_PAD_BASE, TRACK_COLORS, TRACK_DIM_COLORS } = await import('../../ui/ui_constants.mjs');
-const { White, LightGrey, DarkGrey } = await import('/data/UserData/schwung/shared/constants.mjs');
+const { White, LightGrey, DarkGrey2: DarkGrey } = await import('/data/UserData/schwung/shared/constants.mjs');
 
 S.ledInitComplete = true; S.stateLoading = false; S.bootSplashMs = 0;
 S.awaitingProjectSelect = false; S.sessionView = false; S.activeTrack = 0;

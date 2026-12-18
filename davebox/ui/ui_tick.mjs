@@ -19,7 +19,7 @@ import {
     MoveBack
 } from '/data/UserData/schwung/shared/constants.mjs';
 import {
-    Red, VividYellow, Green, DarkGrey, White
+    Red, VividYellow, Green, DarkGrey2 as DarkGrey, White
 } from '/data/UserData/schwung/shared/constants.mjs';
 import { setLED, setButtonLED, setButtonLEDAnim } from '/data/UserData/schwung/shared/input_filter.mjs';
 
