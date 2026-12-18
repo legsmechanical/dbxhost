@@ -93,7 +93,9 @@ export function canvasScriptSpec(meta) {
  * Open the canvas on one param.
  *
  * `io` is davebox's half, injected so this file holds no davebox state:
- *   loadOverlay(script, ref) -> { overlay, error }   the shared evaluator
+ *   loadOverlay(script, ref) -> { overlay, error, path }   the shared evaluator
+ *                                                    (path: the script's, for
+ *                                                    ctx.sourcePath)
  *   getParam(bareKey)        -> string               a live read, in-flight aware
  *   setParam(bareKey, value)                         MUST enter the write ledger
  *   getValue() / setValue(v)                         this canvas param's own value
@@ -113,6 +115,7 @@ export function canvasEditOpen({ key, fullKey, meta, comp, slot = 0, io }) {
         key, fullKey, meta, comp, slot, io,
         crumbs: (io && Array.isArray(io.crumbs)) ? io.crumbs.slice() : [],
         script: spec.script,
+        path: String(loaded.path || ''),
         enterable: isEnterable(meta),
         overlay: loaded.overlay || null,
         error: loaded.error || (loaded.overlay ? '' : 'no canvas overlay'),
@@ -234,6 +237,23 @@ export function canvasEditOnMidi(status, d1, d2) {
 }
 
 /*
+ * EXTERNAL MIDI (a keyboard on the USB-A port), as stock hands it to a
+ * fullscreen canvas: the same onMidi, with `source: 'external'` and the bytes
+ * as they came (stock's dispatchCanvasMidi(data, "external")). A module tells
+ * the two apart by `source`, so nothing it does with the surface's own knobs
+ * is set off by a note played on a keyboard.
+ *
+ * ⚠ The caller FORWARDS, it does not consume: the sequencer underneath is
+ * still playing, and a note played into it while a canvas is up must still
+ * sound and record, as it does on stock (where Move plays it natively).
+ */
+export function canvasEditOnExternalMidi(data) {
+    if (!C || !data || !data.length) return false;
+    invoke('onMidi', { source: 'external', data: Array.from(data, (b) => b | 0) });
+    return true;
+}
+
+/*
  * Back: the module climbs first, and we close when it says it is at its top.
  *
  *   handleBack() === true   "I went up a level"     -> stay
@@ -344,13 +364,16 @@ function makeCtx(c) {
          * in `io`, because only ui_sound knows the slot and the component. */
         getParam: (k) => c.io.getParam(String(k)),
         setParam: (k, v) => c.io.setParam(String(k), String(v)),
+        /* The canvas script's own path (stock's ctx.sourcePath), for a module
+         * that loads files from beside its script. '' when none loaded. */
+        sourcePath: () => c.path,
     };
 }
 
 /** For tests: what the screen is holding, without reaching into the closure. */
 export function canvasEditState() {
     return C ? { key: C.key, fullKey: C.fullKey, comp: C.comp, slot: C.slot,
-                 script: C.script, error: C.error, opened: C.opened,
+                 script: C.script, path: C.path, error: C.error, opened: C.opened,
                  enterable: C.enterable, dead: C.dead,
                  hasOverlay: !!C.overlay } : null;
 }

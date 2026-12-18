@@ -1056,8 +1056,10 @@ export function engineLoadCardScript(comp, moduleId, scriptRef, exportRef) {
  * `viz.kind` of `custom:<name>` whose drawer is the overlay's `drawCell` /
  * `widgetKinds`). The CALLER registers it; this only loads.
  *
- * Returns { overlay, error, retry }:
+ * Returns { overlay, error, retry, path }:
  *   overlay  the live object, or null
+ *   path     the script's absolute path ('' when the directory was not found) —
+ *            what a canvas ctx answers `sourcePath()` with
  *   error    why not, for the log ("" on success)
  *   retry    true only when the module's DIRECTORY was not found — mid-install
  *            or a category not yet moved, which a later attempt can fix. A
@@ -1076,7 +1078,7 @@ export function engineLoadCanvasOverlay(comp, moduleId, script = 'canvas.js', re
     if (!dir) return { overlay: null, named: null, error: 'module dir not found', retry: true };
     const name = script || 'canvas.js';
     const path = name.startsWith('/') ? name : dir + '/' + name;
-    if (!host_file_exists(path)) return { overlay: null, named: null, error: 'no ' + name, retry: false };
+    if (!host_file_exists(path)) return { overlay: null, named: null, error: 'no ' + name, retry: false, path };
 
     const G = globalThis;
     const NAMES = ['init', 'tick', 'onMidiMessageInternal', 'onMidiMessageExternal',
@@ -1105,9 +1107,19 @@ export function engineLoadCanvasOverlay(comp, moduleId, script = 'canvas.js', re
             if (had[n]) G[n] = saved[n]; else { try { delete G[n]; } catch (e) {} }
         }
     }
-    if (!ok) return { overlay: null, named: null, error: error || name + ' failed to load', retry: false };
-    if (!overlay && !named) return { overlay: null, named: null, error: name + ' set no canvas_overlay', retry: false };
-    return { overlay, named, error: '', retry: false };
+    if (!ok) return { overlay: null, named: null, error: error || name + ' failed to load', retry: false, path };
+    if (!overlay && !named) return { overlay: null, named: null, error: name + ' set no canvas_overlay', retry: false, path };
+    return { overlay, named, error: '', retry: false, path };
+}
+
+/* The absolute path of a module's canvas script, or '' when its directory is
+ * not found — what a canvas ctx answers `sourcePath()` with. A directory
+ * lookup (module.json), never a param read: cache it, do not call per frame. */
+export function engineCanvasScriptPath(comp, moduleId, script = 'canvas.js') {
+    const dir = moduleDirFor(comp, moduleId);
+    if (!dir) return '';
+    const name = script || 'canvas.js';
+    return name.startsWith('/') ? name : dir + '/' + name;
 }
 
 /*
@@ -1203,11 +1215,16 @@ export function engineCanvasPageDrawer(slotKey, comp, moduleId, canvas) {
     let fn = null;
     if (ov && typeof ov.drawPage === 'function') {
         const draw = ov.drawPage;
+        const src = String(r.path || '');
         fn = (drawCtx, band, payload) => {
             if (pageDisabled.has(key)) return;
             const p = payload || {};
+            /* sourcePath(): the script's own path, as on every canvas ctx this
+             * host builds (stock offers it on its fullscreen canvas). */
+            const fctx = frameCtx(drawCtx, band);
+            fctx.sourcePath = () => src;
             try {
-                draw.call(ov, frameCtx(drawCtx, band), {
+                draw.call(ov, fctx, {
                     key: canvas.key,
                     values: p.values || {},
                     base: p.base || {},
@@ -1298,11 +1315,17 @@ export function engineCanvasPageHook(slotKey, comp, moduleId, canvas, hook, payl
                         initial: String(o.initial == null ? '' : o.initial) };
             return true;
         },
-        /* Upstream's "open this file in a Tool". A dAVEBOx session has no
-         * Tools to open one in, so this is the API's own "not installed"
-         * answer — false — rather than a missing method that would throw and
-         * retire the page's hooks for the visit. */
+        /* Upstream's "open this file in a Tool". Answered with the API's own
+         * "not available" — false, nothing queued — rather than a missing
+         * method that would throw and retire the page's hooks for the visit.
+         * ⚠ NOT a missing port: a tool started inside a session takes the one
+         * overtake-DSP slot dAVEBOx's engine lives in, and its exit unloads
+         * the parked session (shadow_ui.js loadOvertakeModule /
+         * exitToolOvertake), so there is no way back to dAVEBOx yet. */
         openFileInTool: () => false,
+        /* Where the page's script lives (stock's canvas ctx sourcePath), for a
+         * module that loads files beside its own script. */
+        sourcePath: () => String(r.path || ''),
     };
     try {
         const out = ov[hook](ctx, payload || {});

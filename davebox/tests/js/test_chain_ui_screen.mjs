@@ -246,6 +246,17 @@ step('a knob turn reaches the module, and its write lands on THIS slot\'s compon
         throw new Error('writes: ' + JSON.stringify(slotWrites));
 });
 
+step('⭐ the JOG TOUCH (note 9) reaches the module, as on stock, and the screen stays the module\'s', () => {
+    globalThis.__chain.length = 0;
+    /* The release is held S.touchHoldMs (the flicker filter, test_touch_hold); off, it lands at once. */
+    const hold = S.touchHoldMs; S.touchHoldMs = 0;
+    try { midi(0x90, 9, 127); ticks(1); midi(0x80, 9, 0); ticks(1); } finally { S.touchHoldMs = hold; }
+    const got = globalThis.__chain.filter((e) => e[0] === 'midi' && e[2] === 9).map((e) => e[1]);
+    if (got.join(',') !== String(0x90) + ',' + String(0x80))
+        throw new Error('jog touch reached the module as: ' + JSON.stringify(globalThis.__chain));
+    if (!onChain()) throw new Error('the jog touch took the module screen away');
+});
+
 /* A knob on the module's own screen is an EDIT, as in dAVEBOx's editor: with a
  * step held, the module's write becomes a lock (the same tN_pa_hold_write an
  * editor knob sends, test_sound_bank_knobs). */

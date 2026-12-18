@@ -150,6 +150,11 @@ the section into a versioned heading at release time.
 - A tool opened from the Tools menu can read the session's key, scale, tempo and transport (`host_get_move_info`), as it reads Move's on Schwung.
 - A module with its own screen can take the pads and steps while that screen is up, as on Schwung (`claims_surface`): its colors are no longer painted over, and dAVEBOx's come back when you leave. Play and Record reach a module's own screen too, and are its alone when it claims them.
 - A tool opened from the Tools menu gets external MIDI only while it is open, and gives it back when it closes; a module's screen can no longer leave its own handlers behind (Schwung 1.8).
+- **A module that draws its own editor screen now has My Presets and Module pages**, with the same
+  rows as dAVEBOx's own editor: load, save, Save As, delete, help, swap. After a preset list, help or
+  the swap list, Back returns to the module's screen on the page you left from.
+- **A module's full-screen view now hears a USB MIDI keyboard and the jog touch**, as on Schwung.
+  The notes you play still reach the track.
 - **The browser connection can no longer load code onto the Move.** A request through it could
   tell the Move to load any file as an effect, and any website open in your browser could send one.
   It now refuses any request that loads a module or names a file, and refuses requests from other

@@ -33,7 +33,7 @@ import {
     slotIndex, moveBusForChannel, moveBusComp, moveBusPrefix,
     faderStep, faderWire, faderFormatDb, faderGainToTravel, SHIFT_VOL_THROW, trackLevelCardText,
     PAGE_KNOB, pageFloatStep, pageIntStep, pageIntDetents, engineModuleHelp,
-    engineHostsOwnUi, engineChainUiPath } from './ui_engine.mjs';
+    engineHostsOwnUi, engineChainUiPath, engineCanvasScriptPath } from './ui_engine.mjs';
 /* MODULE buses — a splittable module's voice groups. ⚠ NOT davebox's `S.bus`,
  * which is a MIXER POSITION; ui_modbus.mjs's header says why the source keeps
  * them apart even though the screens never collide. */
@@ -142,6 +142,7 @@ import {
     canvasEditOpen, canvasEditClose, canvasEditActive, canvasEditTick,
     renderCanvasEdit, canvasEditOnMidi, canvasEditBack, canvasEditCrumb,
     canvasEditWantsPads, canvasEditAnimates, canvasEditTakeClose, isCanvasParam,
+    canvasEditOnExternalMidi,
 } from './ui_canvas.mjs';
 /* A module's own CHAIN SCREEN, opened where stock opens it: a component with
  * no ui_hierarchy whose module ships ui_chain.js. */
@@ -149,6 +150,7 @@ import {
     chainUiOpen, chainUiClose, chainUiActive, chainUiTick, chainUiMidi, chainUiBack,
     chainUiHoldsPads, chainUiTakeSwap, chainUiDead, chainUiError,
     chainUiHoldsSteps, chainUiClaimsCc, chainUiReconcileSurface,
+    chainUiTakeAction, chainUiRestorePage, chainUiPresetsChanged,
 } from './ui_chain_host.mjs';
 import { isWavPosition, wavSiblingKey }
     from '/data/UserData/schwung/shared/param_pages/wav_position.mjs';
@@ -1986,6 +1988,7 @@ export function soundExit() {
     ppAteBackPress = false; ppDivedOut = false; ppErrandView = null; wavErrand = false;
     ppFileErrand = false;
     ppSuppressOnce = false; ppRestorePage = null;
+    chainReturn = null;
     if (S.busLevelDirty) engineSaveState();
     S.active = false;
     /* ⭑ An exit NEVER touches the bank (2026-09-24): sound mode does not own it.
@@ -2676,6 +2679,12 @@ function openChainScreenIfOwed() {
             if (!automationIsParam(slot, comp, k)) return;
             automationParamEdit(track, effectiveClip(track), slot, comp + ':' + k, wire, prevWire);
         },
+        /* ⭐ THE "My Presets" AND "Module" PAGES (stock's trailing pages for a
+         * module-owned grid): dAVEBOx's own rows and actions, the very ones its
+         * editor's last two pages offer. The action runs after the call
+         * (chainAfterInput -> chainRunAction). */
+        trailingMenus: () => moduleTrailingMenus(),
+        isAction: (a) => MODULE_ACTIONS.has(a),
     } });
     if (chainUiDead()) {
         /* Could not run it: say so, and leave the block editable the way it
@@ -2723,7 +2732,75 @@ export function soundReconcileSurface() {
 
 function chainAfterInput() {
     if (chainUiTakeSwap()) { closeChainScreen(); openBrowse(); }
+    const act = chainUiTakeAction();
+    if (act) chainRunAction(act);
     S.dirty = true;
+}
+
+/*
+ * ⭐ A ROW ON THE MODULE'S OWN My Presets / Module PAGE, run as dAVEBOx's
+ * editor runs it (moduleRunAction) — and the way back.
+ *
+ * A row that opens a screen (Load, Delete, Swap, Help, the Module Menu, Buses)
+ * leaves the module's screen for it, and every one of those screens comes back
+ * to the editor's door (VIEW_EDIT: the errand crumb, a committed Load, a
+ * finished Delete). For a module that draws its own grid the door is its own
+ * screen, not dAVEBOx's grid — so the crumb below brings it back there, the
+ * script RELOADED (stock does the same: init() runs again and re-asks for the
+ * trailing rows, so a preset saved or loaded on the way is what it shows), and
+ * hands it the page to land on through its optional restorePage hook.
+ *
+ * ⚠ ADAPTED: the page is the one the row LIVES on (My Presets for the preset
+ * rows, Module for the rest), which is where the user left from — dAVEBOx's own
+ * grid lands there too (ppRestorePage). Stock hard-codes "My Presets" for
+ * Swap's way back. `enter` follows stock: back inside the menu, except after a
+ * committed Load ("finished": the jog goes back to paging).
+ *
+ * Save, Save As and Position act in place: the module's screen stays up and
+ * hears onPresetsChanged instead (trailingChanged). Remove empties the place,
+ * so there is nothing to come back to.
+ */
+let chainReturn = null;   /* { slot, comp, moduleId, page, enter, swap } */
+function chainRunAction(action) {
+    if (!chainUiActive() || S.view !== VIEW_CHAIN) return;
+    const menus = moduleTrailingMenus();
+    const pg = menus.find((m) => m && Array.isArray(m.entries) && m.entries.some((e) => e && e.action === action));
+    const from = { slot: S.slot, comp: S.comp, moduleId: S.moduleId, page: pg ? pg.name : 'My Presets',
+                   enter: true, swap: action === 'swap_module' };
+    chainReturn = action === 'remove_module' ? null : from;
+    moduleRunAction(action);
+    chainReturnSync();
+}
+/* Reconciled from the tick (ahead of ppSync, which would otherwise put
+ * dAVEBOx's own grid on a module that draws its own) and once right after the
+ * action: asks what is on screen, never which action ran. */
+function chainReturnSync() {
+    const r = chainReturn;
+    if (!r) return;
+    /* The action's screen is up: the module's screen has been left. */
+    if (S.view !== VIEW_CHAIN && chainUiActive()) chainUiClose();
+    if (S.view === VIEW_CHAIN) {
+        /* Nothing left (yet): a queued errand (the Module Menu, Buses) opens
+         * from the tick; anything else stayed in place. */
+        if (!(S.pendingAction && S.pendingAction.errand)) chainReturn = null;
+        return;
+    }
+    if (S.view === VIEW_BLOCKS) { chainReturn = null; return; }   /* left the module altogether */
+    if (S.view !== VIEW_EDIT) return;                              /* still on the errand */
+    if (S.slot !== r.slot || S.comp !== r.comp) { chainReturn = null; return; }
+    /* A module picked on the way is still settling: its id is not known yet. */
+    if (r.swap && S.pendingDiscover > 0) return;
+    chainReturn = null;
+    if (!S.moduleId) return;
+    /* A different module now: through its own door, on its first page (stock:
+     * openComponentEditor, no restore). The same module: back on the page. */
+    if (openChainScreenIfOwed() && S.moduleId === r.moduleId) chainUiRestorePage(r.page, { enter: r.enter });
+}
+/* The trailing rows changed under whoever is showing them: dAVEBOx's grid
+ * re-plans, a module's own screen is told (stock's notifyModuleUiPresetsChanged). */
+function trailingChanged() {
+    if (ppOn) paramPagesRefreshTrailing();
+    if (chainUiActive()) chainUiPresetsChanged();
 }
 
 /* ONE EXIT for every way out: Back, a swap, a retarget, leaving sound mode. */
@@ -2735,6 +2812,8 @@ function closeChainScreen(toView = VIEW_BLOCKS) {
 }
 function chainCloseIfOpen() { if (chainUiActive()) closeChainScreen(); }
 export function soundChainStateForTest() { return { view: S.view === VIEW_CHAIN, active: chainUiActive() }; }
+/* The rows dAVEBOx's own editor offers on its last two pages, for this block. */
+export function soundTrailingMenusForTest() { return moduleTrailingMenus(); }
 
 /* The failure this component reports, or null. Reads at CALL TIME against the
  * slot in scope — never a captured one. */
@@ -2911,6 +2990,7 @@ function loadUserPreset() {
     S.origState = null;
     S.presetMsg = '';
     S.pendingDiscover = 4;      /* a preset moves every param */
+    if (chainReturn) chainReturn.enter = false;   /* finished: back to paging */
     /* Loading is the END of the errand — drop straight back to the canvas
      * pages so you're looking at the sound you just chose. Staying in the list
      * makes you Back out of somewhere you're already done with. */
@@ -12316,11 +12396,44 @@ export function soundOnCC(d1, d2, decodeDelta) {
     return false;
 }
 
+/* External MIDI for the fullscreen canvas that is up, if any (stock's
+ * dispatchCanvasMidi(data, "external")). Forwarded, never consumed: ui.js plays
+ * and records the same bytes into the track as it always does. */
+export function soundCanvasExternalMidi(data) {
+    if (!S.active || S.view !== VIEW_CANVAS || !canvasEditActive()) return false;
+    canvasEditOnExternalMidi(data);
+    if (canvasEditTakeClose()) closeCanvasScreen();
+    S.dirty = true;
+    return true;
+}
+
 /* Capacitive knob touch (notes 0-7). Touch HIGHLIGHTS; a turn within that touch
  * is what reveals the zoom/picker. */
 export function soundOnNote(status, d1, d2) {
     if (!S.active) return false;
     if (status !== 0x90 && status !== 0x80) return false;
+
+    /* ⭐ A MODULE'S SCREEN GETS THE TOUCHES STOCK GIVES IT: the knob touches
+     * (0-7) and the JOG touch (9), as the notes they are — stock's shim
+     * forwards both and its canvas / chain-UI dispatch hands them on whole.
+     * Note 8 stays out, on both hosts: it is the master knob's.
+     *
+     * The jog touch is CONSUMED here: the jog is the screen's, and dAVEBOx's
+     * own meaning for it (the bank overview) would draw over a screen that
+     * owns all 64 rows. A knob touch is FORWARDED, not consumed, like every
+     * other touch below — dAVEBOx's own touch bookkeeping still runs. */
+    if (d1 <= 9 && d1 !== 8) {
+        if (S.view === VIEW_CANVAS && canvasEditActive()) {
+            canvasEditOnMidi(status, d1, d2);
+            if (canvasEditTakeClose()) closeCanvasScreen();
+            S.dirty = true;
+            if (d1 === 9) return true;
+        } else if (d1 === 9 && S.view === VIEW_CHAIN && chainUiActive()) {
+            chainUiMidi(status, d1, d2);
+            chainAfterInput();
+            return true;
+        }
+    }
 
     /* Note 8 (volume-knob touch) never arrives: ui.js drops it
      * unconditionally since the claim moved onto the Shift key (2026-08-24).
@@ -12559,7 +12672,7 @@ export function soundTick() {
      * nothing to leave open. */
     /* The chain screen draws in its own tick, which stock calls every frame
      * from the draw path: so it is redrawn every frame here too. */
-    if (S.view === VIEW_CHAIN && chainUiActive()) S.dirty = true;
+    if (S.view === VIEW_CHAIN && chainUiActive()) { chainAfterInput(); S.dirty = true; }
 
     if (S.view === VIEW_CANVAS && canvasEditActive()) {
         /* onValues is an event and may close(); a delivery redraws even a
@@ -12606,6 +12719,9 @@ export function soundTick() {
         ModBus.modBusInvalidateNames(S.modBus);
     }
 
+    /* A module's own screen coming back from a row's errand — AHEAD of ppSync,
+     * which would otherwise put dAVEBOx's grid on it for a frame. */
+    chainReturnSync();
     /* ⭑ AHEAD of discovery: when the editor is on, davebox's own bank model is
      * not what is being drawn, and running both would pay for two contracts. */
     ppSync();
@@ -13331,7 +13447,14 @@ function hostedCtx() {
          * open landed on bank 0. */
         getValue: () => String(S.hostedPage[hostedPageKey()] || '0'),
         setValue: (v) => { S.hostedPage[hostedPageKey()] = String(v); },
+        /* The canvas script's own path (stock's ctx.sourcePath). Looked up
+         * once: the ctx lives as long as this block's hosting does. */
+        sourcePath: () => {
+            if (srcPath === null) srcPath = engineCanvasScriptPath(S.comp, S.moduleId) || '';
+            return srcPath;
+        },
     };
+    let srcPath = null;
     S.hostedCtx = ctx;
     return ctx;
 }
@@ -14084,7 +14207,7 @@ function toggleFxPosition() {
      * patch, and a switch that reverted on the next launch would be worse
      * than none. The engine's half is saved with the project. */
     S.pendingAction = { t: 'slotsave' };
-    if (ppOn) paramPagesRefreshTrailing();
+    trailingChanged();
     S.dirty = true;
 }
 /* A project from before the switch: its effect's "Notes to Seq" was a Pre
@@ -14127,7 +14250,7 @@ function ppTickPresetMark() {
  * path the controller walks routinely. */
 function ppRefreshPresets() {
     S.userPresets = S.moduleId ? engineListUserPresets(S.moduleId) : [];
-    if (ppOn) paramPagesRefreshTrailing();
+    trailingChanged();
 }
 
 /* ⭐ THE PAGES AT THE END OF THE WALK — and the reason they are not optional.
@@ -14171,6 +14294,114 @@ export function soundPresetPageMatchesSpecForTest(page, spec) {
     const saved = S.presetSpec; S.presetSpec = spec;
     try { return presetPageMatchesSpec(page); } finally { S.presetSpec = saved; }
 }
+
+/* ⭐ THE TRAILING PAGES' ROWS AND ACTIONS, ONE COPY. dAVEBOx's own editor hands
+ * them to its controller through ppIo; a module that draws its own grid
+ * (ui_chain.js) gets the very same rows and actions through stock's two
+ * globals, shadow_component_trailing_menus / shadow_component_run_action
+ * (ui_chain_host.mjs). Two copies would drift — a row added to the editor and
+ * missing from the module's screen is exactly the gap this closed. */
+function moduleTrailingMenus() {
+    if (!S.moduleId) return [];      /* nothing loaded to preset or swap */
+    return [
+        /* ⭑ STOCK'S FOUR ROWS, in stock's order (photographed from a
+         * stock session: Preset / Save / Save As / Delete, with the
+         * loaded preset named beside the first and marked `*` when the
+         * sound has moved since). Save and Delete both target the
+         * preset you are ON, so they appear only when there is one —
+         * the same always-or-hasPreset filter stock applies. Save As is
+         * unconditional: it goes to the keyboard either way. */
+        { name: 'My Presets', entries: (function () {
+            const rows = [{ label: 'Preset', value: presetRowValue(),
+                            action: 'up_load' }];
+            if (presetRecord()) rows.push({ label: 'Save', action: 'up_save' });
+            rows.push({ label: 'Save As...', action: 'up_save_as' });   /* the keyboard */
+            if (presetRecord()) rows.push({ label: 'Delete...', action: 'up_delete' });   /* asks */
+            return rows;
+        })() },
+        { name: 'Module', entries: [
+            /* ⭑ THE DOOR TO THE MODULE'S OWN MENU (plan 6c3, Josh
+             * 2026-09-11: a row, not upstream's global "Param View"
+             * setting). The parameter-tree list lost its only door when
+             * the editor moved to the grid. Offered only when there is a
+             * tree to open — openMenu's own test — or it would answer
+             * "NO MENU" to a row we chose to show. */
+            ...((S.levels && (S.rootKey || S.modes))
+                ? [{ label: 'Module Menu', value: '>', action: 'module_menu' }] : []),   /* a list: the chevron */
+            /* ⭑ MODULE HELP (upstream #372 on dAVEBOx's own page): only
+             * when the module ships a help file — a row that answered
+             * "no help" would be a door to nothing. Cached per module. */
+            ...(engineModuleHelp(S.comp, S.moduleId)
+                ? [{ label: 'Module Help', value: '>', action: 'module_help' }] : []),
+            /* ⭑ BUSES: a second door to the Sound menu's Buses screen
+             * (Josh, 2026-09-26: "Just another way in to the same
+             * interface as the buses item on sound menu"). The same
+             * predicate as that row, so the two doors never disagree:
+             * only a module that splits its voices offers it. */
+            ...(ModBus.modBusDoorState(S.modBus) === 'open'
+                ? [{ label: ModBus.MODBUS_LABEL, value: '>', action: 'module_buses' }] : []),
+            /* ⭑ POSITION: Pre / Post for this MIDI FX module
+             * (fxPosOffered). The value is the engine's mirror:
+             * nothing is read from the device in here. */
+            ...(fxPosOffered()
+                ? [{ label: FX_POS_LABEL, value: GS.trackFxPre[S.track] ? 'Pre' : 'Post', action: 'fx_position' }] : []),
+            { label: 'Swap Module...', action: 'swap_module' },     /* asks which module */
+            /* ⭑ REMOVE IS THE `[ none ]` PICK, reached through the same
+             * applyModulePick — not a second way to clear a slot. */
+            { label: 'Remove Module', action: 'remove_module' },
+        ] },
+    ];
+}
+
+/* ⭑ Each action LEAVES the grid for a davebox screen, which is why every
+ * one of them exits the editor first: these screens own the display, and
+ * the reconcile in ppSync would otherwise re-enter the grid on the next
+ * tick and take the screen straight back. Same latch openParamEditor
+ * uses, and the same one stock's own hand-off uses. */
+function moduleRunAction(action) {
+    /* ⚠⚠ NO SUPPRESSION LATCH HERE, unlike openParamEditor — and the
+     * difference is where you come back to. A dive-out for an
+     * un-turnable param is meant to LAND in davebox's own editor and
+     * stay there; a preset errand is meant to return you to the grid you
+     * left. Arming the latch would have dropped you into the old editor
+     * on the way back, silently, once per errand.
+     *
+     * Nothing needs to exit the grid explicitly either: these screens
+     * set S.view, so ppSync sees the view move away and tears the editor
+     * down on the next tick — one owner for that decision, as always. */
+    clearParamPagesTouch();
+    /* ⭑ THE BROWSER, NOT davebox's HUB. Stock's up_load calls
+     * enterPresetBrowser — a list of the user's presets. openPresets()
+     * is davebox's older SOURCE menu (User Presets / Module Presets /
+     * Module Menu / Swap Module), which is a different screen with a
+     * different job, and landing on it from this row is the wrong
+     * destination. Josh: "pressing presets puts you into the earlier
+     * davebox overlay menu. that's not right." */
+    if (action === 'up_load') { openUserPresets(); ppErrandView = S.view; }
+    /* ⭑ Save and Delete act IN PLACE and never navigate, so they leave
+     * you on the page — stock closes its menu behind Save for the same
+     * reason: the changed row is visible on the page you are left
+     * looking at. */
+    else if (action === 'up_save') { overwriteUserPreset(); ppRefreshPresets(); }
+    else if (action === 'up_delete') openRecordedPresetDelete();
+    else if (action === 'fx_position') toggleFxPosition();
+    else if (action === 'remove_module') requestModulePick({ id: '', name: '[ none ]' });
+    else if (action === 'up_save_as') startSaveFlow();
+    else if (action === 'swap_module') { openBrowse(S.comp); ppErrandView = S.view; }
+    else if (action === 'module_help') { if (openModuleHelp()) ppErrandView = S.view; }
+    /* openMenu reads the engine, so it runs from the tick (like the
+     * preset hub's door); the crumb is set there, once the menu is up. */
+    else if (action === 'module_menu') S.pendingAction = { t: 'menu', errand: true };
+    /* The bus reads are TICK ONLY (see the 'modbus' action), so this
+     * queues the very same entry the Sound menu's row does. */
+    else if (action === 'module_buses') S.pendingAction = { t: 'modbus', errand: true };
+    else log('pp: unknown menu action ' + action);
+    S.dirty = true;
+}
+/* The action keys moduleRunAction knows — what a module's own screen is told
+ * when it asks to run one (shadow_component_run_action). */
+const MODULE_ACTIONS = new Set(['up_load', 'up_save', 'up_delete', 'fx_position', 'remove_module',
+    'up_save_as', 'swap_module', 'module_help', 'module_menu', 'module_buses']);
 
 function ppIo() {
     return {
@@ -14218,57 +14449,10 @@ function ppIo() {
             if (st) return st.active ? 'auto' : 'auto-off';
             return ppCtx.isParamModulated(S.slot, fullKey);
         },
-        trailingMenus: () => {
-            if (!S.moduleId) return [];      /* nothing loaded to preset or swap */
-            return [
-                /* ⭑ STOCK'S FOUR ROWS, in stock's order (photographed from a
-                 * stock session: Preset / Save / Save As / Delete, with the
-                 * loaded preset named beside the first and marked `*` when the
-                 * sound has moved since). Save and Delete both target the
-                 * preset you are ON, so they appear only when there is one —
-                 * the same always-or-hasPreset filter stock applies. Save As is
-                 * unconditional: it goes to the keyboard either way. */
-                { name: 'My Presets', entries: (function () {
-                    const rows = [{ label: 'Preset', value: presetRowValue(),
-                                    action: 'up_load' }];
-                    if (presetRecord()) rows.push({ label: 'Save', action: 'up_save' });
-                    rows.push({ label: 'Save As...', action: 'up_save_as' });   /* the keyboard */
-                    if (presetRecord()) rows.push({ label: 'Delete...', action: 'up_delete' });   /* asks */
-                    return rows;
-                })() },
-                { name: 'Module', entries: [
-                    /* ⭑ THE DOOR TO THE MODULE'S OWN MENU (plan 6c3, Josh
-                     * 2026-09-11: a row, not upstream's global "Param View"
-                     * setting). The parameter-tree list lost its only door when
-                     * the editor moved to the grid. Offered only when there is a
-                     * tree to open — openMenu's own test — or it would answer
-                     * "NO MENU" to a row we chose to show. */
-                    ...((S.levels && (S.rootKey || S.modes))
-                        ? [{ label: 'Module Menu', value: '>', action: 'module_menu' }] : []),   /* a list: the chevron */
-                    /* ⭑ MODULE HELP (upstream #372 on dAVEBOx's own page): only
-                     * when the module ships a help file — a row that answered
-                     * "no help" would be a door to nothing. Cached per module. */
-                    ...(engineModuleHelp(S.comp, S.moduleId)
-                        ? [{ label: 'Module Help', value: '>', action: 'module_help' }] : []),
-                    /* ⭑ BUSES: a second door to the Sound menu's Buses screen
-                     * (Josh, 2026-09-26: "Just another way in to the same
-                     * interface as the buses item on sound menu"). The same
-                     * predicate as that row, so the two doors never disagree:
-                     * only a module that splits its voices offers it. */
-                    ...(ModBus.modBusDoorState(S.modBus) === 'open'
-                        ? [{ label: ModBus.MODBUS_LABEL, value: '>', action: 'module_buses' }] : []),
-                    /* ⭑ POSITION: Pre / Post for this MIDI FX module
-                     * (fxPosOffered). The value is the engine's mirror:
-                     * nothing is read from the device in here. */
-                    ...(fxPosOffered()
-                        ? [{ label: FX_POS_LABEL, value: GS.trackFxPre[S.track] ? 'Pre' : 'Post', action: 'fx_position' }] : []),
-                    { label: 'Swap Module...', action: 'swap_module' },     /* asks which module */
-                    /* ⭑ REMOVE IS THE `[ none ]` PICK, reached through the same
-                     * applyModulePick — not a second way to clear a slot. */
-                    { label: 'Remove Module', action: 'remove_module' },
-                ] },
-            ];
-        },
+        /* The last two pages — My Presets and Module. Built by the same
+         * function a module's own screen gets them from (moduleTrailingMenus),
+         * so the two can never offer different rows. */
+        trailingMenus: () => moduleTrailingMenus(),
         /* ⭐ THE PRESETS PAGE SHOWS THE LIST once davebox knows the names
          * (Josh, 2026-08-31). It is a DISPLAY change only — the library keeps
          * using the level's own index and count, so the jog walks presets
@@ -14306,51 +14490,8 @@ function ppIo() {
             return bakedNamesReady() ? S.bakedNames : null;
         },
 
-        /* ⭑ Each action LEAVES the grid for a davebox screen, which is why every
-         * one of them exits the editor first: these screens own the display, and
-         * the reconcile in ppSync would otherwise re-enter the grid on the next
-         * tick and take the screen straight back. Same latch openParamEditor
-         * uses, and the same one stock's own hand-off uses. */
-        runAction: (action) => {
-            /* ⚠⚠ NO SUPPRESSION LATCH HERE, unlike openParamEditor — and the
-             * difference is where you come back to. A dive-out for an
-             * un-turnable param is meant to LAND in davebox's own editor and
-             * stay there; a preset errand is meant to return you to the grid you
-             * left. Arming the latch would have dropped you into the old editor
-             * on the way back, silently, once per errand.
-             *
-             * Nothing needs to exit the grid explicitly either: these screens
-             * set S.view, so ppSync sees the view move away and tears the editor
-             * down on the next tick — one owner for that decision, as always. */
-            clearParamPagesTouch();
-            /* ⭑ THE BROWSER, NOT davebox's HUB. Stock's up_load calls
-             * enterPresetBrowser — a list of the user's presets. openPresets()
-             * is davebox's older SOURCE menu (User Presets / Module Presets /
-             * Module Menu / Swap Module), which is a different screen with a
-             * different job, and landing on it from this row is the wrong
-             * destination. Josh: "pressing presets puts you into the earlier
-             * davebox overlay menu. that's not right." */
-            if (action === 'up_load') { openUserPresets(); ppErrandView = S.view; }
-            /* ⭑ Save and Delete act IN PLACE and never navigate, so they leave
-             * you on the page — stock closes its menu behind Save for the same
-             * reason: the changed row is visible on the page you are left
-             * looking at. */
-            else if (action === 'up_save') { overwriteUserPreset(); ppRefreshPresets(); }
-            else if (action === 'up_delete') openRecordedPresetDelete();
-            else if (action === 'fx_position') toggleFxPosition();
-            else if (action === 'remove_module') requestModulePick({ id: '', name: '[ none ]' });
-            else if (action === 'up_save_as') startSaveFlow();
-            else if (action === 'swap_module') { openBrowse(S.comp); ppErrandView = S.view; }
-            else if (action === 'module_help') { if (openModuleHelp()) ppErrandView = S.view; }
-            /* openMenu reads the engine, so it runs from the tick (like the
-             * preset hub's door); the crumb is set there, once the menu is up. */
-            else if (action === 'module_menu') S.pendingAction = { t: 'menu', errand: true };
-            /* The bus reads are TICK ONLY (see the 'modbus' action), so this
-             * queues the very same entry the Sound menu's row does. */
-            else if (action === 'module_buses') S.pendingAction = { t: 'modbus', errand: true };
-            else log('pp: unknown menu action ' + action);
-            S.dirty = true;
-        },
+        /* A row on those pages: the same runner a module's own screen uses. */
+        runAction: (action) => moduleRunAction(action),
 
         /*
          * A MODULE-OWNED PAGE (`type: "canvas"`, `as_page: true` — MonkSynth's Face).
@@ -14883,7 +15024,7 @@ function openCanvasScreen(fullKey, meta, divedFrom) {
                 const r = engineCanvasOverlayShared(
                     slotKey, S.comp, engineLoadedModule(S.slot, S.comp), script, ref) || {};
                 const ov = (ref && ref !== 'canvas_overlay') ? (r.named || r.overlay) : r.overlay;
-                return { overlay: ov || null, error: r.error || '' };
+                return { overlay: ov || null, error: r.error || '', path: r.path || '' };
             },
             getParam: (k) => settledValue(k, S.comp),
             setParam: (k, v) => queueWrite(ppBare(k) || k, v),

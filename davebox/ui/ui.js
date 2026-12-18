@@ -92,7 +92,7 @@ import { standDownBankDisplay } from './ui_state.mjs';
 import { _onCCMsg, syncCoRunShift } from './ui_input_cc.mjs';
 import { songJobLock, songAnyViewInput } from './ui_song.mjs';
 import { soundChainTakesPad, soundChainTakesStep, soundSetChainPadReplay, soundActive, soundOpen, soundResting, soundExit, soundOnCC, soundTrackModifier, soundOnNote, soundOnMidiRaw,
-         installGateMemoInvalidation, soundSeqMirror } from './ui_sound.mjs';
+         installGateMemoInvalidation, soundSeqMirror, soundCanvasExternalMidi } from './ui_sound.mjs';
 import { soundModeCovered } from './ui_render.mjs';
 import { armCardHold } from './ui_prefs.mjs';
 import { _tickImpl, applyExtMidiRemap, requestSessionExit, requestPowerOff } from './ui_tick.mjs';
@@ -1249,6 +1249,10 @@ function extCaptureWanted(t, pitch) {
 }
 globalThis.onMidiMessageExternal = function (data) { try { _onMidiExternalImpl(data); } catch (e) { captureError('onMidiExternal', e); } };
 function _onMidiExternalImpl(data) {
+    /* A fullscreen module canvas hears external MIDI as stock's does (onMidi,
+     * source 'external'), raw and before any filter here — and the bytes then
+     * go on to the track exactly as they would without it. */
+    soundCanvasExternalMidi(data);
     const status  = data[0] | 0;
     let   d1      = (data[1] ?? 0) | 0;
     const d2      = (data[2] ?? 0) | 0;

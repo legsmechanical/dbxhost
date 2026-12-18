@@ -57,7 +57,8 @@ Object.assign(MODJSON.ui_hierarchy.levels.root,
 
 const CANVAS_SRC = fs.readFileSync(path.join(FIX, 'canvas.js'), 'utf8');
 const PAGE_OK = "\nglobalThis.canvas_overlay.drawPage = function (ctx, payload) {\n"
-    + "  globalThis.__pageCalls.push({ w: ctx.width, h: ctx.height, payload: payload });\n"
+    + "  globalThis.__pageCalls.push({ w: ctx.width, h: ctx.height, payload: payload,\n"
+    + "    src: typeof ctx.sourcePath === 'function' ? ctx.sourcePath() : null });\n"
     + "  ctx.fillRect(0, 0, ctx.width, ctx.height, 1);\n"
     + "  ctx.fillRect(-40, -40, 400, 400, 1);   /* reaching outside: must be clipped */\n"
     + "};\n";
@@ -260,6 +261,8 @@ step('⭐⭐ A: jog to the module page — drawPage runs with upstream\'s payloa
     if (!payload.preset || typeof payload.preset !== 'object')
         throw new Error('a preset_browser page got no browser state: ' + JSON.stringify(payload.preset));
     if (!(w > 0 && w <= 128 && h > 0 && h < 64)) throw new Error('band ' + w + 'x' + h);
+    /* Stock's ctx.sourcePath(): the script's own path, so it can find files beside it. */
+    if (calls[0].src !== DEV_DIR + '/canvas.js') throw new Error('ctx.sourcePath() = ' + JSON.stringify(calls[0].src));
 
     /* Ink: what differs from the control is exactly the band, and nothing else. */
     const box = diffBox(controlFrame, fb);

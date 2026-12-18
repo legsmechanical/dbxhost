@@ -648,6 +648,12 @@ external MIDI in `onMidiMessageExternal` while it is the active tool, and stops
 when it is hidden, exited or suspended. Component editors leave external MIDI
 with the host.
 Make sure to ship `ui_chain.js` in your build/install step if you use it.
+
+In dAVEBOx's module screen, `shadow_component_trailing_menus()` / `shadow_component_run_action()`
+(docs/API.md, "Trailing pages for a module-owned param grid") answer with dAVEBOx's own My Presets
+and Module rows — the ones its editor offers. A row that opens a screen brings the module back
+reloaded, with `restorePage(name, { enter })` naming the page the row was on; Save and Save As call
+`onPresetsChanged()`.
 The host itself ignores `ui_chain`; it is consumed by the Signal Chain UI when
 loading a MIDI source module.
 
@@ -1581,6 +1587,11 @@ Behavior notes:
 - Set `show_value: false` for button-style canvas entries that should not show a value.
 - The loaded script should expose `globalThis.canvas_overlay` (or `globalThis.canvas_overlays`) with hooks such as `onOpen`, `onMidi`, `onValues`, `tick`, `draw`, `onClose`, `onExit`.
 - Take meter / playhead values from the bounded `onValues` payload rather than reading on the draw path.
+- In dAVEBOx's module canvas, `onMidi` also receives external MIDI (a USB-A keyboard) as
+  `{ source: "external", data }` — the note still plays on the track — and the jog touch (note 9)
+  and knob touches (notes 0–7) as internal notes, as on stock. Every canvas `ctx` dAVEBOx builds
+  (fullscreen, page, page hooks, hosted bank editor) answers `ctx.sourcePath()` with the script's
+  own path.
 
 **Text from a page (`ctx.openTextEntry`, `onTextEntry`).** From a page's hooks,
 `ctx.openTextEntry({ title, initial })` opens the on-screen keyboard over the page — a search, a
@@ -1589,8 +1600,9 @@ name. It opens when the hook returns, and the answer comes back through the page
 Cancelling answers too, with `text: null`. It returns `false` (and opens nothing) when a keyboard
 is already up. In dAVEBOx's module editor the keyboard is the shared one (the Save As keyboard) and
 the answer is delivered on the tick after it closes; a Back that cancels it does not also leave the
-page. **`ctx.openFileInTool(path, toolId)`** exists and returns `false` there: a dAVEBOx session has
-no Tools to open a file in.
+page. **`ctx.openFileInTool(path, toolId)`** exists and returns `false` there, as does
+`host_open_file_in_tool` on a module's own screen (`ui_chain.js`): a tool launched from inside a
+dAVEBOx session cannot return to it.
 
 **A canvas as a page (`as_page: true`).** Instead of a cell you click into, the canvas becomes a
 page in the level's jog rotation carrying that level's own knobs; add `preset_browser: true` and it

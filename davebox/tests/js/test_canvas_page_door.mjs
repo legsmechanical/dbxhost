@@ -56,7 +56,7 @@ const PAGE_OK = "\nglobalThis.canvas_overlay.drawPage = function (ctx, payload) 
     + "  if (m.data[1] === 3 && globalThis.__askLyrics)\n"
     + "    ctx.openTextEntry({ title: 'Lyrics', initial: 'old words' });\n"
     + "  if (globalThis.__callDiveMethods) globalThis.__dive = [ctx.shiftHeld(), ctx.measureText('abc'),\n"
-    + "      ctx.getValue(), typeof ctx.setValue, typeof ctx.random()];\n"
+    + "      ctx.getValue(), typeof ctx.setValue, typeof ctx.random(), ctx.sourcePath()];\n"
     + "};\n"
     + "globalThis.canvas_overlay.onTextEntry = function (ctx, p) {\n"
     + "  globalThis.__hooks.push(['onTextEntry', p.text, p.cancelled]);\n"
@@ -261,13 +261,14 @@ step('⭐ the state onMidi moved reaches drawPage (upstream #534): a cursor the 
         throw new Error('drawPage got state ' + JSON.stringify(last.payload.state) + ', the hooks counted 3');
 });
 
-step('a dive script\'s methods work from a page hook (shiftHeld, measureText, getValue, setValue, random)', () => {
+step('a dive script\'s methods work from a page hook (shiftHeld, measureText, getValue, setValue, random, sourcePath)', () => {
     globalThis.__callDiveMethods = true; globalThis.__dive = null; globalThis.__hooks.length = 0;
     cc(14, 1); ticks(2);
     globalThis.__callDiveMethods = false;
     if (!globalThis.__dive) throw new Error('the hook threw before recording — ' + engineLog.slice(-2).join(' | '));
-    const [shift, w, val, setv, rnd] = globalThis.__dive;
-    if (shift !== false || w !== 17 || typeof val !== 'string' || setv !== 'function' || rnd !== 'number')
+    const [shift, w, val, setv, rnd, src] = globalThis.__dive;
+    if (shift !== false || w !== 17 || typeof val !== 'string' || setv !== 'function' || rnd !== 'number'
+        || src !== DEV_DIR + '/canvas.js')
         throw new Error('unexpected ' + JSON.stringify(globalThis.__dive));
     if (engineLog.some(m => m.indexOf('disabled after throw') >= 0))
         throw new Error('the page was retired: ' + engineLog.join(' | '));

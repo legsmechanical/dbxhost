@@ -15,12 +15,22 @@
  * Shims"; src/shadow/shadow_ui.js loadModuleUi / unloadModuleUi):
  *
  *     globalThis.chain_ui = { init, tick, onMidiMessageInternal,
- *                             onMidiMessageExternal, handleBack }
+ *                             onMidiMessageExternal, handleBack,
+ *                             onPresetsChanged, restorePage }
  *     — or plain init/tick/onMidiMessageInternal globals, which stock wraps
  *     tick()          draws; called once per frame from the draw path
  *     handleBack()    true = "I went up a level", else the host leaves
  *     host_pad_block  raised = the pads are the module's; it hands each one
  *                     back with move_midi_inject_to_move, which PLAYS it
+ *     shadow_component_trailing_menus() / shadow_component_run_action(a)
+ *                     the "My Presets" and "Module" pages stock appends to a
+ *                     grid it draws itself, handed to a module that draws its
+ *                     own (docs/API.md, "Trailing pages for a module-owned
+ *                     param grid"). Here they are dAVEBOx's OWN rows and
+ *                     actions — the ones its editor's last two pages offer.
+ *     onPresetsChanged()  a Save / Save As changed what My Presets shows
+ *     restorePage(name, { enter })  the module was reopened after a row took
+ *                     it away (Load, Delete, Swap, Help): land on that page
  *
  * ⚠⚠ THE SHIMS ARE SCOPED TO EACH CALL, NOT TO THE SCREEN'S LIFETIME. Stock
  * installs `host_module_get_param` & co. while the module's screen is up,
@@ -43,6 +53,13 @@
  * EDIT is queued and handed to dAVEBOx after the call, for the same reason the
  * pad replay is (the automation path writes dAVEBOx's DSP). Which of those
  * writes is a parameter (and not a module's private key) is dAVEBOx's call.
+ *
+ * ⚠⚠ AND SO IS A ROW'S ACTION. A row may open a screen (the preset list, the
+ * module picker, help), and that screen is dAVEBOx's: run inside the call, it
+ * would read and write dAVEBOx's own DSP through the module's shims. The shim
+ * only RECORDS the action; dAVEBOx takes it (chainUiTakeAction) after the call,
+ * as it takes a swap. The menus are built by dAVEBOx too, so that one call is
+ * made with dAVEBOx's own bindings back in place (`outside`).
  *
  * ⚠ ONE STRIKE, as on the canvas screen: a hook that throws disables the
  * script, the screen SAYS which hook died, and Back still leaves.
@@ -130,6 +147,10 @@ export function chainUiPathIn(dir, readFile, exists) {
  *                             prevWire for this write. Reading it is a blocking
  *                             round trip, so it is read only when wanted;
  *                             otherwise prevWire is ''.
+ *   trailingMenus() -> [{name, entries}] (optional)  the rows for
+ *                             shadow_component_trailing_menus; [] without it
+ *   isAction(action) -> bool  (optional)  whether runAction knows this key —
+ *                             what shadow_component_run_action answers
  *
  * Writes the script makes while it LOADS and in its init() are not edits: they
  * are the module setting itself up, not the user turning anything.
@@ -141,7 +162,8 @@ export function chainUiOpen({ path, slot, comp, io, caps }) {
     if (!path || !io || typeof io.load !== 'function') return false;
     H = { path, slot, comp, io, ui: null, padBlock: false, dead: false,
           surface: surfaceBitsOf(caps), ccs: claimedCcsOf(caps),
-          error: '', replay: [], edits: [], wantsSwap: false, lastTick: -Infinity, opening: true };
+          error: '', replay: [], edits: [], wantsSwap: false, action: null,
+          lastTick: -Infinity, opening: true };
     const G = globalThis;
     const had = {}, saved = {};
     for (const n of LOAD_NAMES) { had[n] = Object.prototype.hasOwnProperty.call(G, n); saved[n] = G[n]; }
@@ -259,6 +281,29 @@ export function chainUiTakeSwap() {
     return true;
 }
 
+/* A trailing row's action the module asked for (shadow_component_run_action),
+ * or null. Consumed by the asking. dAVEBOx runs it, outside any hosted call. */
+export function chainUiTakeAction() {
+    if (!H || !H.action) return null;
+    const a = H.action;
+    H.action = null;
+    return a;
+}
+
+/* The module was reopened after a row's action took it away: hand it the page
+ * to land on (stock's restoreModuleUiPage). Optional on the module's side. */
+export function chainUiRestorePage(name, opts) {
+    if (!H || !name) return;
+    invoke('restorePage', String(name), opts || {});
+}
+
+/* What My Presets shows has changed under the module (a Save / Save As, a
+ * Position flip): it rebuilds its own trailing pages. Optional. */
+export function chainUiPresetsChanged() {
+    if (!H) return;
+    invoke('onPresetsChanged');
+}
+
 export function chainUiDead() { return !!(H && H.dead); }
 export function chainUiError() { return H ? H.error : ''; }
 
@@ -270,14 +315,15 @@ export function chainUiStateForTest() {
 
 /* ── the scoped call ─────────────────────────────────────────────────────── */
 
-function invoke(hook, arg) {
+function invoke(hook, ...args) {
     if (!H || H.dead || !H.ui) return undefined;
     const fn = H.ui[hook];
     if (typeof fn !== 'function') return undefined;
     let r;
     const h = H;
     scoped(() => {
-        try { r = arg === undefined ? fn() : fn(arg); }
+        /* Called ON the chain_ui object, as stock calls loadedModuleUi.x(). */
+        try { r = fn.apply(h.ui, args); }
         catch (e) { h.error = hook + ' error: ' + e; h.dead = true; h.padBlock = false; r = undefined; }
     });
     drainAfterCall(h);
@@ -335,9 +381,38 @@ function scopedCall(body) {
             return true;
         },
         host_swap_module: () => { h.wantsSwap = true; },
+        /* Stock opens the tool and leaves the module's screen. Answered with
+         * the API's own "not opened" here: a tool started inside a session
+         * takes the one overtake-DSP slot dAVEBOx's engine lives in, and its
+         * exit unloads the parked session (shadow_ui.js loadOvertakeModule /
+         * exitToolOvertake), so nothing would come back to. */
         host_open_file_in_tool: () => false,
+        /* The two trailing pages. The rows are dAVEBOx's, built with its own
+         * bindings in place; [] when it offers none. */
+        shadow_component_trailing_menus: () => {
+            if (typeof h.io.trailingMenus !== 'function') return [];
+            let m = null;
+            try { m = outside(() => h.io.trailingMenus()); } catch (e) { m = null; }
+            return Array.isArray(m) ? m : [];
+        },
+        /* true = the action is one dAVEBOx will run (stock's "a screen took
+         * over" answer, given for every action it knows); it runs after the
+         * call. A second ask in the same call replaces the first. */
+        shadow_component_run_action: (action) => {
+            if (!action || typeof action !== 'string') return false;
+            if (typeof h.io.isAction === 'function' && !outside(() => h.io.isAction(action))) return false;
+            h.action = action;
+            return true;
+        },
     };
     const had = {}, saved = {};
+    /* dAVEBOx's own code, called from inside a hosted call, with its own
+     * bindings back in place for the duration. */
+    const outside = (fn) => {
+        for (const n in shims) { if (had[n]) G[n] = saved[n]; else { try { delete G[n]; } catch (e) {} } }
+        try { return fn(); }
+        finally { for (const n in shims) G[n] = shims[n]; }
+    };
     for (const n in shims) { had[n] = Object.prototype.hasOwnProperty.call(G, n); saved[n] = G[n]; G[n] = shims[n]; }
     try { body(); }
     finally {
