@@ -2480,9 +2480,9 @@ full-screen waveform for a sample marker, the jog moves the marker, knob 8 zooms
 
 The last two pages are the same for every module.
 
-My Presets holds the module's own presets; the list auditions each as you scroll. To delete a
-preset, hold [Shift] and press the jog on it. On the page, Delete... deletes the preset you are on,
-after a confirm.
+My Presets holds the module's own presets; the list opens on the preset the sound is on and
+auditions each as you scroll. To delete a preset, hold [Shift] and press the jog on it. On the
+page, Delete... deletes the preset you are on, after a confirm.
 
 Module holds Module Menu (the full parameter list), Module Help, Buses, Swap Module, Remove Module
 and, on a MIDI effect, Position. Remove Module is the way to empty an effect slot.

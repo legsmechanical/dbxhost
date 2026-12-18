@@ -163,7 +163,7 @@ import { evaluateVisibility, normalizeVisibilityConditionKey }
  * grew this module for exactly this bookkeeping), so the `*` means the same
  * thing on both. hashState makes a record persistable where the old full-blob
  * copy was not; isModified carries the rule that an unknown read is NOT a `*`. */
-import { hashState, isModified }
+import { hashState, isModified, cursorForPreset }
     from '/data/UserData/schwung/shared/param_pages/current_preset.mjs';
 
 /* ⚠ Created at module load, and it reads NOTHING from ppCtx yet — the binding
@@ -2828,7 +2828,12 @@ function openPresets() {
 
 function openUserPresets() {
     S.userPresets = engineListUserPresets(S.moduleId);
-    S.userIdx = S.userPresets.length ? 1 : SAVE_ROW;
+    /* On the preset the sound is already on, not the top of the list. Matched
+     * by PATH, as the record's Save and Delete are: two files may carry one
+     * name. A record whose file is gone opens on the first preset, as before. */
+    const rec = presetRecord();
+    S.userIdx = cursorForPreset(S.userPresets.map((p) => p.path), rec && rec.path,
+                                S.userPresets.length ? 1 : SAVE_ROW, 1);
     S.confirmDel = false;
     S.confirmDelPage = false;
     S.view = VIEW_PRESET_LIST;
