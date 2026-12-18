@@ -62,11 +62,46 @@ export function footerHint(verb, action) {
 let lastAnnouncedIndex = -1;
 let lastAnnouncedLabel = "";
 
+/*
+ * THE DRAW SURFACE, injectable (as upstream's): drawMenuList, the arrows and
+ * drawScrollbar take a `ctx` of { fillRect, print, setPixel?, textWidth? } and
+ * default to this adapter over the device globals. The param-pages engine
+ * already hands its ctx to drawMenuList (page_controller's menu page,
+ * enum_list); before this the list ignored it and drew on the device, so a
+ * module rendering the engine into a surface of its own got the header and
+ * footer there and the list body on the screen.
+ *
+ * The globals are resolved at CALL time, so a probe that swaps them still
+ * sees every draw, and with the default ctx every pixel is the one the
+ * globals drew before.
+ */
+const DEVICE_CTX = {
+    fillRect: (x, y, w, h, color) => fill_rect(x, y, w, h, color),
+    print: (x, y, text, color) => print(x, y, text, color),
+    setPixel: (x, y, color) => set_pixel(x, y, color),
+    textWidth: (text) => (typeof text_width === 'function'
+        ? text_width(String(text))
+        : String(text).length * DEFAULT_CHAR_WIDTH),
+};
+
+/* A ctx from the param-page engine has no setPixel; a 1x1 fill is the same
+ * pixel. */
+function px(ctx, x, y, color) {
+    if (ctx.setPixel) ctx.setPixel(x, y, color);
+    else ctx.fillRect(x, y, 1, 1, color);
+}
+
 /* Filled-bar header (P7 restyle): white bar, BLACK text — the davebox
  * drawKitHeader treatment (UI_LANGUAGE §4), so host-native screens read as
  * the same app as the module's own chrome. The bar's bottom edge replaces
  * the old separate rule line (which sat at TITLE_RULE_Y = 12). */
-export function drawMenuHeader(title, titleRight = "") {
+/* `inverted` is accepted for Schwung's signature, where it fills the header
+ * band (the "touched" look) instead of drawing it as text on black. This
+ * fork's header IS the filled band at rest (the dAVEBOx kit header, above), so
+ * an inverted header already looks the way it asks to, and the argument
+ * changes nothing. */
+// eslint-disable-next-line no-unused-vars
+export function drawMenuHeader(title, titleRight = "", inverted = false) {
     fill_rect(0, 0, SCREEN_WIDTH, TITLE_RULE_Y - 1, 1);
     print(2, TITLE_Y, title, 0);
 
@@ -77,8 +112,47 @@ export function drawMenuHeader(title, titleRight = "") {
     }
 }
 
+/* A hint's KEY: the text before its colon ("Back: exit" -> "Back"), else its
+ * first word. Schwung's footer decides where a hint sits from this. */
+function hintKey(h) {
+    const s = String(h).trim();
+    const colon = s.indexOf(':');
+    if (colon > 0) return s.slice(0, colon).trim();
+    const sp = s.indexOf(' ');
+    return sp > 0 ? s.slice(0, sp) : s;
+}
+
+/*
+ * An ORDERED ARRAY of hint strings, Schwung's footer shape (upstream draws them
+ * as [KEY] ACTION pills): the hints flow from the left in the order given, and
+ * a BACK hint is pulled to the right edge with its room reserved first, so a
+ * middle hint that does not fit is the one dropped, never Back. Here the pills
+ * are this footer's text, so the array becomes the { left, right } pair below:
+ * left = the flowing hints two spaces apart, right = the Back hint.
+ */
+function footerFromHints(hints) {
+    const list = hints.map((h) => (h === undefined || h === null) ? "" : String(h).trim())
+                      .filter(Boolean);
+    const backIdx = list.findIndex((h) => /^back$/i.test(hintKey(h)));
+    const right = backIdx >= 0 ? list[backIdx] : "";
+    const flow = backIdx >= 0 ? list.filter((_, i) => i !== backIdx) : list;
+    const measure = DEVICE_CTX.textWidth;
+    const limit = SCREEN_WIDTH - 2 - (right ? measure(right) + DEFAULT_LABEL_GAP : 0);
+    let left = "";
+    for (const h of flow) {
+        const next = left ? left + "  " + h : h;
+        if (2 + measure(next) > limit) break;
+        left = next;
+    }
+    return { left, right };
+}
+
 export function drawMenuFooter(text, y = FOOTER_TEXT_Y) {
     if (!text) return;
+    if (Array.isArray(text)) {
+        text = footerFromHints(text);
+        if (!text.left && !text.right) return;
+    }
     fill_rect(0, FOOTER_RULE_Y, SCREEN_WIDTH, 1, 1);
     if (typeof text === 'object' && (text.left !== undefined || text.right !== undefined)) {
         /* { left: "Back: exit", right: "Jog: browse" } */
@@ -154,25 +228,46 @@ export function drawConfirmModal({
     drawDialogYesNoRow(selectedIndex === 1, labels);
 }
 
-export function drawArrowUp(x, y) {
-    set_pixel(x + 2, y, 1);
-    set_pixel(x + 1, y + 1, 1);
-    set_pixel(x + 3, y + 1, 1);
+/* Shared "Save As" name preview (Schwung's drawNamePreview): header + quoted
+ * name + an Edit / OK choice. Upstream calls it "the same widget as
+ * drawConfirmModal, different labels", so here it is exactly that — this
+ * fork's confirm modal, whose choice is the normative button row.
+ * `selectedIndex` 0 = Edit, 1 = OK; the footer is accepted and, as on the
+ * modal, expressed by the buttons rather than drawn. */
+export function drawNamePreview({
+    name,
+    selectedIndex,
+    title = "Save As",
+    labels = ["Edit", "OK"],
+    footer = "Back: cancel"   /* eslint-disable-line no-unused-vars */
+}) {
+    drawMenuHeader(title);
+    print(LIST_LABEL_X, LIST_TOP_Y + 4, '"' + truncateText(String(name ?? ""), 20) + '"', 1);
+    drawDialogYesNoRow(selectedIndex === 1, labels);
+}
+
+export function drawArrowUp(x, y, ctx = DEVICE_CTX) {
+    px(ctx, x + 2, y, 1);
+    px(ctx, x + 1, y + 1, 1);
+    px(ctx, x + 3, y + 1, 1);
     for (let i = 0; i < 5; i++) {
-        set_pixel(x + i, y + 2, 1);
+        px(ctx, x + i, y + 2, 1);
     }
 }
 
-export function drawArrowDown(x, y) {
+export function drawArrowDown(x, y, ctx = DEVICE_CTX) {
     for (let i = 0; i < 5; i++) {
-        set_pixel(x + i, y, 1);
+        px(ctx, x + i, y, 1);
     }
-    set_pixel(x + 1, y + 1, 1);
-    set_pixel(x + 3, y + 1, 1);
-    set_pixel(x + 2, y + 2, 1);
+    px(ctx, x + 1, y + 1, 1);
+    px(ctx, x + 3, y + 1, 1);
+    px(ctx, x + 2, y + 2, 1);
 }
 
 export function drawMenuList({
+    /* The draw surface — see DEVICE_CTX. Every row, divider and arrow goes
+     * through it. */
+    ctx = DEVICE_CTX,
     items,
     selectedIndex,
     listArea,
@@ -258,13 +353,13 @@ export function drawMenuList({
                 const captionW = item.label.length * DEFAULT_CHAR_WIDTH;
                 const captionX = labelX;
                 /* Line left of caption */
-                fill_rect(areaLeftX, midY, captionX - 2 - areaLeftX, 1, 1);
-                print(captionX, midY - 3, item.label, 1);
+                ctx.fillRect(areaLeftX, midY, captionX - 2 - areaLeftX, 1, 1);
+                ctx.print(captionX, midY - 3, item.label, 1);
                 /* Line right of caption */
                 const rightStart = captionX + captionW + 2;
-                fill_rect(rightStart, midY, Math.max(0, areaRightX - rightStart), 1, 1);
+                ctx.fillRect(rightStart, midY, Math.max(0, areaRightX - rightStart), 1, 1);
             } else {
-                fill_rect(areaLeftX + 2, midY, areaRightX - areaLeftX - 4, 1, 1);
+                ctx.fillRect(areaLeftX + 2, midY, areaRightX - areaLeftX - 4, 1, 1);
             }
             continue;
         }
@@ -331,8 +426,8 @@ export function drawMenuList({
         }
 
         if (isSelected) {
-            fill_rect(areaLeftX, y - highlightOffset, areaRightX - areaLeftX, itemHighlightHeight, 1);
-            print(labelX, y, `${labelPrefix}${label}`, 0);
+            ctx.fillRect(areaLeftX, y - highlightOffset, areaRightX - areaLeftX, itemHighlightHeight, 1);
+            ctx.print(labelX, y, `${labelPrefix}${label}`, 0);
             if (displayValue) {
                 /* Show brackets around value when in edit mode */
                 const shownValue = editMode ? `[${displayValue}]` : displayValue;
@@ -340,12 +435,12 @@ export function drawMenuList({
                 const editValueX = (editMode && valueAlignRight)
                     ? resolvedValueX - (1 * DEFAULT_CHAR_WIDTH)  /* Shift left for right bracket */
                     : resolvedValueX;
-                print(editValueX, y, shownValue, 0);
+                ctx.print(editValueX, y, shownValue, 0);
             }
         } else {
-            print(labelX, y, `${labelPrefix}${label}`, 1);
+            ctx.print(labelX, y, `${labelPrefix}${label}`, 1);
             if (displayValue) {
-                print(resolvedValueX, y, displayValue, 1);
+                ctx.print(resolvedValueX, y, displayValue, 1);
             }
         }
 
@@ -354,17 +449,103 @@ export function drawMenuList({
             if (subLabel) {
                 const subY = y + subLabelOffset;
                 const subX = labelX + (2 * DEFAULT_CHAR_WIDTH);
-                print(subX, subY, subLabel, isSelected ? 0 : 1);
+                ctx.print(subX, subY, subLabel, isSelected ? 0 : 1);
             }
         }
     }
 
     if (startIdx > 0) {
-        drawArrowUp(indicatorX, resolvedTopY);
+        drawArrowUp(indicatorX, resolvedTopY, ctx);
     }
     if (endIdx < totalItems) {
-        drawArrowDown(indicatorX, resolvedBottomY - 2);
+        drawArrowDown(indicatorX, resolvedBottomY - 2, ctx);
     }
+}
+
+/*
+ * THE ONE SCROLLBAR (Schwung's, exported for a module's own scrolling surface).
+ *
+ * ⚠ FORK: this fork's own lists (drawMenuList) and drawScrollableText still
+ * draw the up/down arrows, the dAVEBOx UI language; nothing in the fork calls
+ * this. It is here so a module written for Schwung that imports it draws the
+ * bar it was written against instead of failing to link.
+ * A SCROLLBAR, NOT ARROWS — it says everything they said and
+ * two things more, in a narrower column.
+ *
+ * The arrows report only "there is more, that way". The bar reports that, plus
+ * HOW MUCH more and WHERE you are in it, which is the question a 47-model list
+ * actually raises. Keeping both would be drawing the same fact twice.
+ *
+ * It is also cheaper in the only currency this screen has. The arrows are 5px
+ * wide at indicatorX and force a 10px per-row clearance on the two rows they
+ * touch, so a value on those rows is truncated to make room for a glyph beside
+ * it. The bar owns ONE column at the far edge and overlaps no row, so that
+ * reservation goes away entirely.
+ *
+ * THE THUMB HAS A 2px FLOOR. At 47 items in 5 rows its true height is 1.4px and
+ * a 1px thumb is indistinguishable from a tick of the track: it would report
+ * position and lose extent, which is half of what a bar is for.
+ *
+ * EXPORTED, because a list is not the only thing that scrolls. This lived
+ * inline in drawMenuList and `scrollable_text.mjs` went on drawing the arrows
+ * it replaced — so the help viewer's topic LIST wore a bar and the help TEXT
+ * one row further in wore arrows, in the same session, on the same jog. One
+ * screen cannot be told it is two different products. Any new scrolling
+ * surface calls this; nothing draws its own.
+ *
+ * @param {number} topY        first row's y (the track starts here)
+ * @param {number} bottomY     hard floor — the track never runs past it
+ * @param {number} rowHeight   pitch between rows
+ * @param {number} rowInk      ink height of ONE row (glyphs, not the pitch)
+ * @param {number} windowRows  how many rows the window holds
+ * @param {number} total       total rows
+ * @param {number} startIdx    index of the first visible row
+ * @param {number} [visible]   how many are drawn right now (defaults to the window)
+ */
+export function drawScrollbar({
+    ctx = DEVICE_CTX,
+    topY,
+    bottomY,
+    rowHeight,
+    rowInk,
+    windowRows,
+    total,
+    startIdx,
+    visible = windowRows,
+    /* The right edge of the surface the bar belongs to -- the screen, unless
+     * the list was drawn into a caller's rect. */
+    rightX = SCREEN_WIDTH,
+}) {
+    /* Nothing to scroll: no bar, and the row budget it would have cost is
+     * given back. */
+    if (!(startIdx > 0 || startIdx + visible < total)) return;
+
+    const trackX = rightX - 2;
+    /*
+     * THE TRACK COVERS THE ROWS, NOT THE RECT.
+     *
+     * Run to bottomY and it overhangs: the rect is 10..54 but the last row's
+     * glyphs end at 52, so the final dot sat two rows below anything it was
+     * measuring, flush at the top and adrift at the bottom. Reported from a
+     * whole-screen render — and only visible there, which is why the earlier
+     * crop missed it.
+     *
+     * Measured on the WINDOW, not on the rows currently visible. At the end of
+     * a list keepOffLastRow draws one row fewer, and a track that shortened as
+     * you reached the bottom would read as the list itself shrinking.
+     */
+    const trackBottom = Math.min(bottomY, topY + (windowRows - 1) * rowHeight + rowInk);
+    const trackH = trackBottom - topY;
+    if (trackH <= 0) return;
+    /* Dotted, so the track reads as the extent of the list and the thumb as a
+     * solid object on it. A solid track would make a second rule down the edge
+     * of every scrolling screen. */
+    for (let y = topY; y < trackBottom; y += 2) px(ctx, trackX, y, 1);
+    const thumbH = Math.max(2, Math.round((visible / total) * trackH));
+    const maxStart = total - visible;
+    const ty = topY + (maxStart > 0
+        ? Math.round((startIdx / maxStart) * (trackH - thumbH)) : 0);
+    ctx.fillRect(trackX, ty, 1, thumbH, 1);
 }
 
 export const menuLayoutDefaults = {

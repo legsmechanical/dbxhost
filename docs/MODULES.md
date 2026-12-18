@@ -2140,6 +2140,15 @@ Import path from modules: `../../shared/<file>.mjs`
 | `chain_ui_views.mjs` | Shadow UI view components |
 | `parse_move_manual.mjs` | Move manual content parsing |
 
+How this host honours them: every name Schwung exports from these files links here.
+`menu_layout.mjs` draws this host's own look (a filled header bar, a text footer and scroll
+arrows), so a Schwung-written screen keeps its layout but not upstream's pixels:
+`drawMenuList({ ctx })` draws into the ctx it is given; `drawMenuFooter([...hints])` lays the
+hints out from the left with a Back hint at the right edge; `drawMenuHeader`'s `inverted` changes
+nothing (the header is already the filled band); `drawNamePreview` is the confirm dialog with
+Edit / OK; `drawScrollbar` draws upstream's bar; `scrollable_text.visibleLinesFor` measures at
+this file's 10px line pitch.
+
 ### Common Imports
 
 ```javascript

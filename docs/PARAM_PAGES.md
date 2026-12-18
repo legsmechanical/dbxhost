@@ -17,9 +17,9 @@ means what it meant in upstream's earlier design and is answered in
 `paramPagesLayout()` is therefore unconditional here.
 
 - Consequence: `LAYOUT_LIST` is imported and re-exported but unreachable from
-  this host. Reaching it needs this fork's `menu_layout.mjs` `drawMenuList` to
-  take an injectable draw ctx first (upstream's does; this fork's draws
-  through the device globals `print`/`fill_rect`). That is its own pass.
+  this host. `drawMenuList` now takes upstream's injectable `ctx` (it used to
+  draw only through the device globals, ignoring the ctx this engine hands
+  it), so that is no longer the obstacle; choosing the layout is.
 - Consequence: the screen reader keeps getting the hierarchy editor, exactly
   as upstream's `paramPagesEnabled()` intends, and for the same reason.
 
@@ -30,8 +30,10 @@ items, preset and menu pages laid out inside that rect, under whichever of the
 header and bank bar it draws; `drawMenuList` takes the horizontal extent as
 `listArea.leftX/rightX`, defaulting to the screen. With no rect the draw is
 unchanged, and dAVEBOx passes none. `tests/host/test_door_body_honours_rect.sh`,
-`tests/host/test_list_bodies_honour_rect.sh` (the second routes the device
-globals into its log, since this fork's lists draw through them).
+`tests/host/test_list_bodies_honour_rect.sh` (the second still routes the device
+globals into its log; with `drawMenuList` honouring the ctx, the list rows now
+reach the ctx directly, and the header and footer still draw through the
+globals).
 
 **One chain editor is wired: the SLOT chain.** `enterHierarchyEditorWith` is
 the seam. Master FX opens through a different function in this fork and still
@@ -1074,6 +1076,14 @@ through `paramEditorOpenedFromGrid` and has its own `lfoTargetFromGrid` /
 
 ### Every scrolling list draws a SCROLLBAR, and no list draws arrows
 
+> ⚠ **FORK: upstream's design, not this fork's lists.** This fork's
+> `drawMenuList` still draws the up/down ARROWS (the dAVEBOx look), and
+> `tests/host/test_list_scrollbar.sh` was not imported. `drawScrollbar` itself
+> IS exported from `menu_layout.mjs`, exactly as upstream draws it, so a module
+> written for Schwung that imports it for its own scrolling surface links and
+> draws the bar; `tests/host/test_shared_ui_module_exports.sh` pins that. The
+> rest of this section describes upstream.
+
 One dotted column at `SCREEN_WIDTH - 2`, solid thumb, in `drawMenuList` — so
 every list in the tree has it: main menu, settings, slots, patches, tools,
 store, chain views, the enum picker, the hierarchy editor and the file browser.
@@ -1120,6 +1130,14 @@ pins the phantom-thumb case on pixels because the draw calls cannot see it.
 renderer is stateless, so nothing in it can know what a value was a moment ago.
 `observe(state, key, value, now, ms)` returns `{from, to, t, moving}`; a first
 sighting is stamped already-past, because an arrival is not a change.
+
+`activity(state, now)` (upstream #543) asks the whole store, per key against
+that key's OWN duration, `{moving, streaming}`: `moving` = some transition is
+still running (redraw), `streaming` = some key has been re-stamped without a
+break for longer than its duration, a value that never rests (throttle).
+`settled()` cannot tell the two apart and answers exactly as before. Nothing in
+this fork calls it yet; a module drawing its own page may.
+`tests/host/test_anim_activity.sh` (upstream's).
 
 Animated today: the waveform morph (100ms), the enum square's resize, and the
 trigger flash. Time is passed IN, never read — no `Date.now()` anywhere in the

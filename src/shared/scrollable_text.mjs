@@ -14,6 +14,21 @@ const LINE_HEIGHT = 10;
 const MAX_CHARS_PER_LINE = 20;
 
 /**
+ * How many lines fit between topY and bottomY (Schwung's visibleLinesFor) — a
+ * caller passes the result as `visibleLines` rather than counting rows by hand.
+ *
+ * ⚠ FORK: measured at THIS file's line pitch (10px), because it must agree
+ * with the rows drawScrollableText below actually draws. Upstream's text uses
+ * the list pitch (9px) and its formula is the same with that number.
+ *
+ * @param {number} topY     first line's y
+ * @param {number} bottomY  the floor (a footer rule, an action button)
+ */
+export function visibleLinesFor(topY, bottomY) {
+    return Math.max(1, Math.floor((bottomY - topY) / LINE_HEIGHT));
+}
+
+/**
  * Word-wrap text into lines
  * @param {string} text - Text to wrap
  * @param {number} maxChars - Max characters per line
