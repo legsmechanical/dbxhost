@@ -12603,6 +12603,7 @@ export function soundTick() {
     }
     if (ppOn) {
         tickParamPages();
+        ppTickPresetMark();
         /* Holding Mute — or Delete (Josh, 2026-09-02: you should see what a
          * Delete+touch would clear) — paints the rings with automation status
          * (spec §3): unlit = none, red = active, white = deactivated. Every
@@ -14057,6 +14058,27 @@ function fxPosMigrate() {
 }
 export function soundFxPositionForTest() { return { offered: fxPosOffered(), pre: !!GS.trackFxPre[S.track] }; }
 
+/* ⭑ THE `*` AFTER A KNOB EDIT. The Preset row's modified mark is worked out
+ * when the trailing pages are built — on entry, and after a Save, Load or
+ * Delete — so a knob turned in the grid left the row reading unmodified until
+ * the editor was left and re-entered. Each edit is noted here; once the hand
+ * has rested PRESET_MARK_SETTLE_MS the soundTick rebuilds the trailing pages
+ * ONCE, and only while the grid is still on the component that was edited and
+ * a preset is loaded (no record, no mark to show). One state read per settle,
+ * never one per detent. */
+const PRESET_MARK_SETTLE_MS = 500;
+let ppPresetEdit = null;   /* { slot, comp, at } of the latest grid edit, until served */
+function ppNotePresetEdit() {
+    ppPresetEdit = { slot: S.slot, comp: S.comp, at: nowMs() };
+}
+function ppTickPresetMark() {
+    const e = ppPresetEdit;
+    if (!e || nowMs() - e.at < PRESET_MARK_SETTLE_MS) return;
+    ppPresetEdit = null;
+    if (!ppOn || S.slot !== e.slot || S.comp !== e.comp || !presetRecord()) return;
+    paramPagesRefreshTrailing();
+}
+
 /* Re-read the user presets and rebuild the trailing pages from them.
  *
  * ⚠ THE DISK SCAN LIVES HERE AND NOWHERE ELSE. trailingMenus() runs on every
@@ -14115,8 +14137,10 @@ function ppIo() {
          * the ONE owner of what that means (record, lock, override) is
          * ui_automation.mjs. The target is "<slot>:<comp>:<key>", and the
          * controller's fullKey is already "<comp>:<key>". */
-        onParamEdit: (fullKey, wire, prevWire, meta) =>
-            automationParamEdit(S.track, effectiveClip(S.track), S.slot, fullKey, wire, prevWire),
+        onParamEdit: (fullKey, wire, prevWire, meta) => {
+            ppNotePresetEdit();
+            automationParamEdit(S.track, effectiveClip(S.track), S.slot, fullKey, wire, prevWire);
+        },
         /* A held step makes a turn a LOCK (automationParamEdit), and the value
          * the module then reports is not the lock -- a scaled lane plays a
          * scaled one -- so the editor must not reseed the knob from it. */
