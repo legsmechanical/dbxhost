@@ -134,8 +134,23 @@ static void steady_on_tick(transport_source_state_t *s) {
             s->settled = 0;
         }
     }
-    const double spt = steady_fit(s, s->ring_len);
+    double spt = steady_fit(s, s->ring_len);
     if (!(spt > 0.0)) return;
+    /* A SMALL REAL CHANGE: too small for one beat to see, but the settled
+     * full window disagrees with the held tempo. Holding on would step the
+     * held value toward the new tempo each time the mixed window crosses the
+     * deadband -- seconds of steps -- and leave it short of the new tempo for
+     * good, because a settled window never snaps again. So the window
+     * restarts at the last beat, as for a large change, and refills with the
+     * new tempo alone; the held value moves once the growing window can tell
+     * the difference and snaps to the fit when it is full again. */
+    if (s->settled && s->ring_len == TRANSPORT_BPM_WINDOW + 1
+        && steady_disagrees(s, spt, s->ring_len)) {
+        s->ring_len = beat;
+        s->settled = 0;
+        spt = steady_fit(s, beat);
+        if (!(spt > 0.0)) return;
+    }
     const double bpm = (60.0 * g_sample_rate) / (spt * TRANSPORT_PPQN);
     if (bpm < 20.0 || bpm > 999.0) return;
     /* While the window fills, the held value only has to be as good as the

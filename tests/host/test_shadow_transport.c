@@ -194,6 +194,29 @@ int main(void) {
         expect_near((double)shadow_transport_bpm(), 140.5, 0.15, "follows a half-BPM nudge");
     }
 
+    /* --- a SMALL change lands ON the new tempo: one beat cannot see a 1-BPM
+     *     nudge, and a settled window used to step toward it for seconds and
+     *     stop short (120 -> 121 held 120.934 for good) --- */
+    {
+        static float seen[32 * 24];
+        shadow_transport_init(44100);
+        clock_reset();
+        shadow_transport_on_realtime(TRANSPORT_SRC_MOVE, 0xFA);
+        run_clock(TRANSPORT_SRC_MOVE, 120.0, 20 * 24, 0, NULL);
+        expect_near((double)shadow_transport_bpm(), 120.0, 0.01, "settled on 120 first");
+        run_clock(TRANSPORT_SRC_MOVE, 121.0, 32 * 24, 0, seen);
+        expect_near((double)seen[8 * 24], 121.0, 0.15, "a 1-BPM nudge is taken within 8 beats");
+        expect_near((double)seen[32 * 24 - 1], 121.0, 0.01, "and lands on 121, not short of it");
+        int steps = 0;
+        for (int t = 1; t < 32 * 24; t++) if (seen[t] != seen[t - 1]) steps++;
+        if (seen[0] != 120.0f && fabs(seen[0] - 120.0f) > 0.01f) steps++;
+        if (steps > 3) {
+            char msg[96];
+            snprintf(msg, sizeof msg, "a 1-BPM nudge moved the held tempo %d times (a staircase)", steps);
+            fail(msg);
+        }
+    }
+
     /* --- a restart at the same tempo answers at once, and before any clock
      *     has run there is no tempo at all (never a guess) --- */
     {
