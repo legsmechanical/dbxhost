@@ -242,6 +242,21 @@ int main(void) {
         release(inst);
     }
 
+    /* A name is a name, never a path. "../outside" resolves to a real plugin
+     * the wrapper built beside midi_fx/ — loadable, so only the name check
+     * stands between the write and the dlopen(). The plain name beside it is
+     * the control: the same plugin under midi_fx/ still loads. */
+    {
+        chain_instance_t *inst = fresh_instance();
+        expect_int("a name with '..' refused", v2_load_midi_fx_slot(inst, 0, "../outside"), -1);
+        expect_slot_empty(inst, 0);
+        expect_int("a name carrying a path refused", v2_load_midi_fx_slot(inst, 0, "mfxa/../mfxa"), -1);
+        expect_slot_empty(inst, 0);
+        expect_int("a plain name still loads", v2_load_midi_fx_slot(inst, 0, "mfxa"), 0);
+        expect_slot_holds(inst, 0, "mfxa");
+        release(inst);
+    }
+
     if (failures) {
         fprintf(stderr, "FAIL: %d midi_fx slot check(s) failed\n", failures);
         return 1;

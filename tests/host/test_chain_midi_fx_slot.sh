@@ -69,6 +69,11 @@ for name in mfxa mfxb; do
      -o "$work/midi_fx/$name/dsp.so"
 done
 
+# A real plugin OUTSIDE midi_fx/: a name that walks out of the tree must not
+# reach it (the test asks for "../outside").
+mkdir -p "$work/outside"
+cp "$work/midi_fx/mfxa/dsp.so" "$work/outside/dsp.so"
+
 bin="build/tests/test_chain_midi_fx_slot"
 mkdir -p "$(dirname "$bin")"
 

@@ -8,6 +8,7 @@
 #include <unistd.h>
 #include <dlfcn.h>
 #include "module_dlopen.h"   /* MODULE_DLOPEN_FLAGS: module code is never unmapped */
+#include "module_path_guard.h" /* a loader dlopen()s only inside the module trees */
 #include <sys/stat.h>
 #include <math.h>
 #include <time.h>
@@ -992,6 +993,11 @@ int shadow_send_fx_slot_load(int bus, int slot, const char *dsp_path) {
         return 0;
     }
 
+    if (!module_path_allowed(dsp_path)) {
+        fprintf(stderr, "Send FX[%d][%d]: refused %s: not inside a module tree\n", bus, slot, dsp_path);
+        return -1;
+    }
+
     shadow_send_fx_slot_unload(bus, slot);
 
     s->handle = dlopen(dsp_path, MODULE_DLOPEN_FLAGS);
@@ -1116,6 +1122,11 @@ int shadow_move_fx_slot_load(int slot, int block, const char *dsp_path) {
         return 0;
     }
 
+    if (!module_path_allowed(dsp_path)) {
+        fprintf(stderr, "Move FX[%d][%d]: refused %s: not inside a module tree\n", slot, block, dsp_path);
+        return -1;
+    }
+
     shadow_move_fx_slot_unload(slot, block);
 
     s->handle = dlopen(dsp_path, MODULE_DLOPEN_FLAGS);
@@ -1209,6 +1220,13 @@ int shadow_master_fx_slot_load_with_config(int slot, const char *dsp_path, const
     /* Already loaded? (skip check if config_json provided) */
     if (!config_json && strcmp(s->module_path, dsp_path) == 0 && s->instance) {
         return 0;
+    }
+
+    /* A path from outside the module trees is refused BEFORE the unload, so
+     * a refused write leaves the loaded effect playing (module_path_guard.h). */
+    if (!module_path_allowed(dsp_path)) {
+        fprintf(stderr, "Shadow master FX[%d]: refused %s: not inside a module tree\n", slot, dsp_path);
+        return -1;
     }
 
     shadow_master_fx_slot_unload(slot);

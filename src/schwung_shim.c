@@ -11,6 +11,7 @@
 #include <stdint.h>
 #include <dlfcn.h>
 #include "host/module_dlopen.h"   /* MODULE_DLOPEN_FLAGS: module code is never unmapped */
+#include "host/module_path_guard.h" /* a loader dlopen()s only inside the module trees */
 #include <sys/mman.h>
 #include <sys/stat.h>
 #include <dirent.h>
@@ -2086,6 +2087,14 @@ static inline void snap_cache_reset(void) {
 }
 
 static void shadow_overtake_dsp_load(const char *path) {
+    /* Refused BEFORE anything is torn down, so a load from outside the module
+     * trees leaves the running module as it was (module_path_guard.h). */
+    if (path && path[0] && !module_path_allowed(path)) {
+        char msg[512];
+        snprintf(msg, sizeof(msg), "Overtake DSP: refused %s: not inside a module tree", path);
+        shadow_log(msg);
+        return;
+    }
     shadow_overtake_rui_reset();
     /* Unload previous if any */
     if (overtake_dsp_handle) {

@@ -280,9 +280,10 @@ func (s *surfaceSink) push(pkts [][4]byte) error {
 }
 
 // surfaceOriginOK: whether a connection may drive the surface. The socket
-// accepts any origin (a module's page, a script, the tests), so without this
-// ANY website open in a browser on the same WiFi could press the Move's pads —
-// a page can open a socket to move.local. The Screen view connects from the
+// itself admits a browser page only from the address it reached the manager by
+// (the library's Origin == Host check, see ServeHTTP), which a site that
+// re-points its own name at the Move still passes; pressing pads asks for a
+// local name on top of that. The Screen view connects from the
 // page the manager served, so its Origin is the address it reached the
 // manager by: the request's own Host, and a name or address on the local
 // network (a site that re-points its own name at the Move — DNS rebinding —

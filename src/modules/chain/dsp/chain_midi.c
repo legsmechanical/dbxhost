@@ -105,6 +105,15 @@ int v2_load_midi_fx_slot(chain_instance_t *inst, int slot, const char *fx_name) 
         return 0;
     }
 
+    /* A name, never a path: the loader appends it to modules/midi_fx/, so a
+     * '/' or '..' would walk out of that tree and dlopen() any dsp.so on the
+     * disk. The synth and audio FX loaders (chain_host.c valid_module_name)
+     * and the bus loader (chain_bus.c) refuse the same shapes. */
+    if (strstr(fx_name, "..") || strchr(fx_name, '/') || strchr(fx_name, '\\')) {
+        v2_chain_log(inst, "Invalid MIDI FX name");
+        return -1;
+    }
+
     /* Build path to MIDI FX - in modules/midi_fx/ */
     char fx_path[MAX_PATH_LEN];
     char fx_dir[MAX_PATH_LEN];

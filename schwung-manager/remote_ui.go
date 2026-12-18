@@ -478,9 +478,14 @@ func (ru *RemoteUI) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		compression = websocket.CompressionDisabled
 	}
 	conn, err := websocket.Accept(w, r, &websocket.AcceptOptions{
-		// Allow any origin — the server is on a local network device.
-		InsecureSkipVerify: true,
-		CompressionMode:    compression,
+		// The library's own origin check, left ON: a browser page may connect
+		// only from the address it reached the manager by (Origin host ==
+		// Host), so a website open in a browser on the same network cannot
+		// open this socket and write parameters. Every legitimate page is
+		// served by the manager itself (its own pages, a module's web UI);
+		// a client that is not a browser sends no Origin and is admitted.
+		// Driving the surface asks more (surfaceOriginOK).
+		CompressionMode: compression,
 	})
 	if err != nil {
 		ru.logger.Error("websocket accept failed", "err", err)
@@ -1087,6 +1092,11 @@ func (ru *RemoteUI) handleSetParam(ctx context.Context, c *ruClient, msg wsMessa
 	slot := ru.slotFromMsg(msg)
 	if msg.Key == "" {
 		ru.sendError(ctx, c, "set_param requires key")
+		return
+	}
+	if reason := browserWriteRefusal(msg.Key); reason != "" {
+		ru.logger.Warn("set_param refused", "slot", slot, "key", msg.Key, "reason", reason)
+		ru.sendError(ctx, c, "set_param refused: "+reason)
 		return
 	}
 	// Mixer wire keys (chain:<n>:/move_fx:<n>:) carry their own address —
@@ -1839,6 +1849,11 @@ func (ru *RemoteUI) handleSetMasterFxParam(ctx context.Context, c *ruClient, msg
 	}
 	if msg.Key == "" {
 		ru.sendError(ctx, c, "set_master_fx_param requires key")
+		return
+	}
+	if reason := browserWriteRefusal(msg.Key); reason != "" {
+		ru.logger.Warn("set_master_fx_param refused", "key", msg.Key, "reason", reason)
+		ru.sendError(ctx, c, "set_master_fx_param refused: "+reason)
 		return
 	}
 	// All master FX params go through slot 0.

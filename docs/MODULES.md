@@ -494,6 +494,13 @@ That means:
 - Available since schwung-manager landed the Remote UI custom
   HTML support. Bump `min_host_version` in your catalog entry if your
   module depends on it.
+- On this host the socket refuses writes that would make the host load
+  code or open a file by the name it is given — any `…:module` key (a
+  chain, Master FX, send FX or Move FX position), `load_file`,
+  `overtake_dsp:load`, and the running tool's file-path keys — with an
+  `error` reply. Loading modules and choosing files happen on the device.
+  A page may open the socket only from the address it reached the manager
+  by, so a page must be served by the manager (as `web_ui.html` is).
 
 ### Remote UI for overtake tools (the Tool tab)
 

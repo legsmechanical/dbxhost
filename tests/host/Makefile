@@ -27,6 +27,9 @@
 #   - test_param_lane_policy — WHICH keys may take that lane: the lifecycle
 #     and blob exclusions, each with a near-miss control, so an exclusion
 #     cannot quietly widen into a whole-prefix ban.
+#   - test_module_path_guard — which paths the FX-bus and overtake module
+#     loaders may dlopen(): only inside the module trees, symlinks and '..'
+#     resolved, each refusal beside a control that must pass.
 #   - test_render_pool — the fork-join pool under the per-slot chain render:
 #     the longest-first plan with pinned slots on the caller's lane, every
 #     task exactly once per round, the bail that poisons and skips the task
@@ -101,6 +104,7 @@ TARGETS = $(BUILD_DIR)/test_project_path \
           $(BUILD_DIR)/test_shadow_param_queue \
           $(BUILD_DIR)/test_shadow_param_lane \
           $(BUILD_DIR)/test_param_lane_policy \
+          $(BUILD_DIR)/test_module_path_guard \
           $(BUILD_DIR)/test_dirty_policy \
           $(BUILD_DIR)/test_loaded_set_policy \
           $(BUILD_DIR)/test_set_request \
@@ -170,6 +174,15 @@ $(BUILD_DIR)/test_sa_master_volume: test_sa_master_volume.c ../../src/host/sa_ma
 
 $(BUILD_DIR)/test_stem_take: test_stem_take.c ../../src/host/stem_take.c | $(BUILD_DIR)
 	$(CC) $(CFLAGS) $(DEPFLAGS) $(INCLUDES) -I../../src $(filter %.c,$^) -o $@ $(LDFLAGS)
+
+# The build's own module roots point into the build directory, so the test can
+# create real trees there and check module_path_allowed() — the compiled-in
+# list — admits BOTH (a fork's Master FX lives in the stock tree).
+$(BUILD_DIR)/test_module_path_guard: test_module_path_guard.c | $(BUILD_DIR)
+	$(CC) $(CFLAGS) $(DEPFLAGS) $(INCLUDES) \
+	  -DSCHWUNG_INSTALL_DIR='"$(CURDIR)/$(BUILD_DIR)/mpg/install"' \
+	  -DSCHWUNG_STOCK_DIR='"$(CURDIR)/$(BUILD_DIR)/mpg/stock"' \
+	  $< -o $@ $(LDFLAGS)
 
 $(BUILD_DIR)/test_spawn_command: test_spawn_command.c ../../src/host/spawn_command.c | $(BUILD_DIR)
 	$(CC) $(CFLAGS) $(DEPFLAGS) $(INCLUDES) $(filter %.c,$^) -o $@ $(LDFLAGS)
