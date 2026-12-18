@@ -16,6 +16,9 @@ printf x > "$B/modules/chain/dsp.so"; printf x > "$B/modules/audio_fx/verb/x"; p
 STT_FILES="stt/bin/schwung-stt stt/stt-run.sh stt/addon.sh"
 for f in $STT_FILES; do mkdir -p "$B/$(dirname "$f")"; printf x > "$B/$f"; done
 cp src/stt/addon.json "$B/stt/addon.json"   # the real pin: the release refuses one without a hash
+# the redistributed libraries' own notices, which scripts/build.sh stages
+NOTICES="ESPEAK_NG_LICENSE.txt FLITE_LICENSE.txt SONIC_LICENSE.txt"
+mkdir -p "$B/licenses"; for f in $NOTICES; do printf x > "$B/licenses/$f"; done
 mkdir -p "$B/tests/host"; printf x > "$B/tests/host/t.sh"; for i in 0 1 2; do printf x > "$B/splash-$i.hex"; done
 D="$T/dist"; mkdir -p "$D"; printf '{"id":"davebox-sound","version":"9.9"}' > "$D/module.json"; printf x > "$D/dsp.so"; printf x > "$D/ui.js"
 printf 'HEAL' > "$T/heal"
@@ -87,6 +90,15 @@ BUILD_DIR="$B" HEAL_BIN="$T/heal" DAVEBOX_DIST="$D" MANUAL_HTML="$T/manual.html"
 grep -q "stale build output" "$T/log7" && [ ! -e "$T/out7/davebox-sa-module.tar.gz" ] \
     && ok "...nor with an old build's model left in build/" || bad "built with a stale stt/model: $(cat "$T/log7")"
 rm -rf "$B/stt/model"
+for f in $NOTICES; do
+    has "davebox-sa/payload/licenses/$f" && ok "payload/licenses/$f ships" || bad "payload/licenses/$f missing — a redistributed library shipped without its notice"
+done
+mv "$B/licenses/SONIC_LICENSE.txt" "$T/sonic.aside"
+BUILD_DIR="$B" HEAL_BIN="$T/heal" DAVEBOX_DIST="$D" MANUAL_HTML="$T/manual.html" SA_VERSION=1.2.3 bash \
+    standalone/scripts/build-sa-release.sh "$T/out8" > "$T/log8" 2>&1
+grep -q "SONIC_LICENSE.txt missing" "$T/log8" && [ ! -e "$T/out8/davebox-sa-module.tar.gz" ] \
+    && ok "...and a release WITHOUT one of them refuses to build" || bad "built without SONIC_LICENSE.txt: $(cat "$T/log8")"
+mv "$T/sonic.aside" "$B/licenses/SONIC_LICENSE.txt"
 for f in LICENSE THIRD_PARTY_LICENSES.md licenses/GPL-2.0.txt licenses/GPL-3.0.txt; do
     has "davebox-sa/payload/$f" && ok "payload/$f ships (the shim is GPL-3.0-or-later as conveyed)" || bad "payload/$f missing — a GPL binary shipped without its licence"
 done

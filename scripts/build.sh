@@ -612,14 +612,21 @@ if [ ! -f ./build/lib/.tts_bundled ]; then
         ./scripts/verify-espeak-bundle.sh ./build/lib ./build/espeak-ng-data || true
     fi
 
-    # License files
-    cp /usr/share/doc/libespeak-ng1/copyright ./build/licenses/ESPEAK_NG_LICENSE.txt 2>/dev/null || true
-    cp /usr/share/doc/libflite1/copyright ./build/licenses/FLITE_LICENSE.txt 2>/dev/null || true
-
     touch ./build/lib/.tts_bundled
 else
     echo "Skipping TTS bundle (already present)"
 fi
+
+# License files for the libraries redistributed in build/lib. NOT optional, and
+# on EVERY build rather than inside the one-time bundle above, so a build dir
+# bundled before a notice was added still gets it: they ship beside GPL-3.0
+# (eSpeak NG), BSD (Flite) and Apache-2.0 (sonic) binaries, and a `|| true`
+# here produced a build missing them that looked identical to a good one.
+# sonic's Debian copyright file only points at common-licenses for the Apache
+# text; licenses/Apache-2.0.txt (staged above, unconditionally) is that text.
+cp /usr/share/doc/libespeak-ng1/copyright ./build/licenses/ESPEAK_NG_LICENSE.txt
+cp /usr/share/doc/libflite1/copyright ./build/licenses/FLITE_LICENSE.txt
+cp /usr/share/doc/libsonic0/copyright ./build/licenses/SONIC_LICENSE.txt
 
 # pcaudio stub (satisfies eSpeak-NG's libpcaudio symbols without pulling in
 # the full libpcaudio->libpulse->libX11 dependency chain)

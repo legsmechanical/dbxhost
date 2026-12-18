@@ -54,6 +54,39 @@ for f in PARAKEET_LICENSE.txt SILERO_VAD_LICENSE.txt Apache-2.0.txt ONNXRUNTIME_
 done
 grep -q '^### Silero VAD' THIRD_PARTY_LICENSES.md && ok "voice detector section" || bad "no Silero VAD section"
 
+# The vendored GPL-2.0 text is the licence itself (gnu.org's gpl-2.0.txt), not
+# a Markdown rendering of it.
+head -1 licenses/GPL-2.0.txt | grep -q "^ *GNU GENERAL PUBLIC LICENSE$" \
+  && ! grep -q '^====\|^_Version' licenses/GPL-2.0.txt \
+  && ok "licenses/GPL-2.0.txt is the plain licence text" || bad "licenses/GPL-2.0.txt is not the verbatim licence text"
+
+# The libraries redistributed in build/lib carry their own notices: eSpeak NG
+# (GPL-3.0), Flite (BSD), sonic (Apache-2.0, whose text is licenses/Apache-2.0.txt).
+# A copy that may fail silently produces a release missing one that looks
+# identical to a good one.
+for want in ESPEAK_NG_LICENSE.txt FLITE_LICENSE.txt SONIC_LICENSE.txt; do
+  line=$(grep -E "^ *cp .*build/licenses/$want" scripts/build.sh || true)
+  if [ -z "$line" ]; then
+    bad "build.sh does not stage licenses/$want"
+  elif printf '%s' "$line" | grep -q '|| true\|2>/dev/null'; then
+    bad "build.sh stages licenses/$want so that it may fail silently -- a missing notice must fail the build"
+  else
+    ok "build.sh stages licenses/$want unconditionally"
+  fi
+  grep -q "$want" standalone/scripts/build-sa-release.sh \
+    && ok "the release refuses to build without $want" || bad "build-sa-release.sh does not check for $want"
+done
+
+# schwung-manager ships in the release and statically links the Go standard
+# library (BSD-3-Clause: a binary must reproduce the notice) and
+# nhooyr.io/websocket (ISC).
+grep -q '^| `schwung-manager`' THIRD_PARTY_LICENSES.md && ok "schwung-manager is in the artifact table" || bad "schwung-manager missing from the artifact table"
+grep -q "^## Go standard library" THIRD_PARTY_LICENSES.md && grep -q "Copyright 2009 The Go Authors" THIRD_PARTY_LICENSES.md \
+  && ok "Go standard library section with its notice" || bad "no Go standard library section / notice"
+for dep in $(sed -n 's/^require \([^ ]*\) .*/\1/p; /^require (/,/^)/{s/^[[:space:]]*\([^ (][^ ]*\) v.*/\1/p;}' schwung-manager/go.mod); do
+  grep -q "^## $dep" THIRD_PARTY_LICENSES.md && ok "Go dependency $dep has a section" || bad "Go dependency $dep (schwung-manager/go.mod) has no section in THIRD_PARTY_LICENSES.md"
+done
+
 sed -n 1,30p src/lib/jack2/shadow/JackShadowDriver.cpp | grep -q "License: MIT" \
   && bad "JackShadowDriver.cpp claims MIT (it is GPL-2.0-or-later)" \
   || ok "JackShadowDriver.cpp does not claim MIT"

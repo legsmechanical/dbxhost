@@ -98,6 +98,11 @@ mkdir -p "$P/help"; cp "$MANUAL_HTML" "$P/help/manual.html"
 mkdir -p "$P/licenses"
 cp "$REPO_ROOT/LICENSE" "$REPO_ROOT/THIRD_PARTY_LICENSES.md" "$P/"
 cp "$REPO_ROOT/licenses/GPL-2.0.txt" "$REPO_ROOT/licenses/GPL-3.0.txt" "$REPO_ROOT/licenses/Apache-2.0.txt" "$P/licenses/"
+# The redistributed libraries' own notices come from the build (scripts/build.sh
+# copies them from the build image): refuse a tarball without them.
+for f in ESPEAK_NG_LICENSE.txt FLITE_LICENSE.txt SONIC_LICENSE.txt; do
+    [ -s "$P/licenses/$f" ] || { echo "ERROR: $f missing from the build's licenses/ — rebuild with scripts/build.sh" >&2; exit 1; }
+done
 printf '%s\n' "$SA_VERSION" > "$P/sa-version.txt"
 # Every release ships with the debug log ON (Josh, 2026-09-28: "some
 # reasonable logging always on (even for testers)"; kept for 1.0, 2026-10-20).
