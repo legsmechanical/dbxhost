@@ -148,6 +148,7 @@ the section into a versioned heading at release time.
 ### Fixed
 - Tools and modules that use Schwung's named colors get Schwung's whole palette, at Schwung's colors: a tool importing a newer color name no longer fails to open, and eight names no longer paint a different color than on Schwung. dAVEBOx's own colors are unchanged.
 - A tool opened from the Tools menu can read the session's key, scale, tempo and transport (`host_get_move_info`), as it reads Move's on Schwung.
+- In the browser's Sound view, a module's own editor is as tall as it is, instead of a fixed box that cut off a tall editor or left empty space under a short one. An effect on a Move track now shows its own editor and name there, and an editor now shows the values a knob moved for it (a macro) without reopening it. A module installed among utilities or other modules has its editor found too, and a Master FX editor opened in its own tab drives the Master FX instead of the first track (Schwung 1.10).
 - A module with its own screen can take the pads and steps while that screen is up, as on Schwung (`claims_surface`): its colors are no longer painted over, and dAVEBOx's come back when you leave. Play and Record reach a module's own screen too, and are its alone when it claims them.
 - A tool opened from the Tools menu gets external MIDI only while it is open, and gives it back when it closes; a module's screen can no longer leave its own handlers behind (Schwung 1.8).
 - **A module that draws its own editor screen now has My Presets and Module pages**, with the same

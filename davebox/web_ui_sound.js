@@ -633,18 +633,42 @@ function sndPanelUrl(c) {
     "&component=" + encodeURIComponent(c.comp);
 }
 
-/** The module's own panel, in its own connection. Sized by CSS (full column
- * width, 60vh) rather than by width/height attributes: obxd and osirus both
- * declare a 980px layout, so a fixed 520px box was guaranteed to clip them. */
+/** The module's own panel, in its own connection. Full column width by CSS
+ * rather than by width/height attributes: obxd and osirus both declare a 980px
+ * layout, so a fixed 520px box was guaranteed to clip them. Its height starts
+ * at the CSS guess (60vh) and then follows what the page reports
+ * (sndPanelHeight). Sandboxed as stock's Remote UI sandboxes a module panel:
+ * scripts and its own origin (its socket, its storage), nothing more. */
 function sndMountPanel(c, url) {
   c.rendered = "panel";
   c.body.innerHTML = "";
   const frame = document.createElement("iframe");
   frame.className = "sndpanel";
+  frame.setAttribute("sandbox", "allow-scripts allow-same-origin");
   frame.src = sndPanelUrl(c);
   frame.setAttribute("title", c.comp === "synth" ? "Instrument editor" : "Effect editor");
   c.body.appendChild(frame);
 }
+
+/* A module's panel measures itself (schwung-remote-api.js posts
+ * {type:"height"} to the page it is framed in) so its frame can be sized to the
+ * content instead of 60vh: a tall panel was cropped with no way to scroll to
+ * the rest, a short one sat over empty space. Only a panel frame this view
+ * mounted is listened to, and the height is clamped both ways, as stock's
+ * Remote UI clamps it: a module that mis-measures looks wrong rather than
+ * producing a 40000px frame or a sliver. */
+function sndPanelHeight(e) {
+  const d = e && e.data;
+  if (!d || d.type !== "height") return;
+  const h = Number(d.height);
+  if (!isFinite(h) || h <= 0) return;
+  for (const f of document.querySelectorAll("iframe.sndpanel")) {
+    if (f.contentWindow !== e.source) continue;
+    f.style.height = Math.min(Math.max(Math.round(h), 200), 4000) + "px";
+    return;
+  }
+}
+window.addEventListener("message", sndPanelHeight);
 
 function sndMountEditor(c) {
   if (c.editor) { c.editor.updateValues(c.values, c.hierarchy, c.chainParams); return; }

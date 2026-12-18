@@ -70,6 +70,11 @@ type RemoteUI struct {
 	// Guarded by mu.
 	moduleNames map[string]string
 
+	// refetchMu guards refetchTimers: one debounce timer per "slot|component".
+	// See scheduleComponentRefetch.
+	refetchMu     sync.Mutex
+	refetchTimers map[string]*time.Timer
+
 	// toolKick delivers a shim-pushed "rui_poll" digest (notify ring, F4 push
 	// path) to toolTickLoop so it services Tool-tab clients immediately instead
 	// of waiting for the next poll tick. Buffered(1); a pending kick is replaced
@@ -672,10 +677,17 @@ func (ru *RemoteUI) handleSubscribe(ctx context.Context, c *ruClient, msg wsMess
 	// the slot settings when it is the instrument. Served as the whole slot,
 	// an effect's page read the instrument's values too — Osirus's 150, one
 	// by one — every time it connected.
-	if msg.Component != "" && isChainComponent(msg.Component) {
+	//
+	// A Move track's insert block (move_fx:<n>:fx<k>) is such a component too:
+	// the Sound view embeds an effect's panel there with this address, and
+	// served as "the whole of slot 0" the panel got the first track's
+	// instrument and never its own metadata or values.
+	if msg.Component != "" && (isChainComponent(msg.Component) || isBusInsertComponent(msg.Component)) {
 		comp := msg.Component
-		ru.sendSlotInfo(ctx, c, slot)
-		mod, ok := ru.readParam(slot, comp+"_module", 2)
+		if isChainComponent(comp) {
+			ru.sendSlotInfo(ctx, c, slot)
+		}
+		mod, ok := ru.componentModule(slot, comp)
 		if ok && mod == "" {
 			return
 		}
@@ -722,6 +734,11 @@ func (ru *RemoteUI) handleSubscribe(ctx context.Context, c *ruClient, msg wsMess
 			continue
 		}
 		if comp != "synth" {
+			// An audio/MIDI FX may ship its own web_ui.html too; the client
+			// renders it inside that component's section.
+			if url := ru.findModuleWebUI(modID); url != "" {
+				ru.sendCustomUI(ctx, c, slot, comp, url)
+			}
 			ru.sendHierarchy(ctx, c, slot, comp, "")
 			ru.sendChainParams(ctx, c, slot, comp)
 		}
@@ -1189,8 +1206,57 @@ func (ru *RemoteUI) handleSetParam(ctx context.Context, c *ruClient, msg wsMessa
 				// Read shm once and fan out to all subscribers of this slot.
 				ru.broadcastInitialParamValues(ctx, slot, comp, ru.subscribedClients(slot))
 			}()
+		} else if isChainComponent(comp) {
+			ru.scheduleComponentRefetch(ctx, slot, comp)
 		}
 	}
+}
+
+// refetchDebounce is how long after the LAST write of a gesture the component's
+// params are re-read. Long enough that a knob drag produces one re-read at the
+// end rather than one per sample, short enough to read as immediate.
+var refetchDebounce = 250 * time.Millisecond
+
+// scheduleComponentRefetch re-reads a component's params shortly after a write
+// and pushes them to every subscriber.
+//
+// The manager does NOT poll params (that starved the device UI of the shared
+// param channel), and the notify ring carries what the HOST announces — so
+// after a set_param the browser knows the key it just wrote and nothing a
+// module moved in answer to it. A MACRO changes several params, and the ones
+// it moved stayed stale on screen until the page was reloaded (upstream's
+// case: a delay's TIME knob drives repeat_rate, and the readout computed from
+// repeat_rate sat at the old delay while the echo audibly moved).
+//
+// Debounced rather than immediate, and coalesced per component, because a knob
+// drag is a stream of writes and each re-read is a full param sweep over the
+// same channel the device UI is using. One sweep per gesture, not per sample.
+// The preset re-read above has always done the same for the one case anybody
+// had hit.
+func (ru *RemoteUI) scheduleComponentRefetch(ctx context.Context, slot uint8, comp string) {
+	k := fmt.Sprintf("%d|%s", slot, comp)
+
+	ru.refetchMu.Lock()
+	defer ru.refetchMu.Unlock()
+	if ru.refetchTimers == nil {
+		ru.refetchTimers = make(map[string]*time.Timer)
+	}
+	if t, ok := ru.refetchTimers[k]; ok {
+		// Still within the window — push it out rather than stacking a second.
+		t.Reset(refetchDebounce)
+		return
+	}
+	ru.refetchTimers[k] = time.AfterFunc(refetchDebounce, func() {
+		ru.refetchMu.Lock()
+		delete(ru.refetchTimers, k)
+		ru.refetchMu.Unlock()
+
+		clients := ru.subscribedClients(slot)
+		if len(clients) == 0 {
+			return
+		}
+		ru.broadcastInitialParamValues(ctx, slot, comp, clients)
+	})
 }
 
 func (ru *RemoteUI) handleGetHierarchy(ctx context.Context, c *ruClient, msg wsMessage) {
@@ -1218,6 +1284,11 @@ func (ru *RemoteUI) handleGetHierarchy(ctx context.Context, c *ruClient, msg wsM
 				return
 			}
 			module = mod
+		} else if isBusInsertComponent(comp) {
+			// A Move track's insert block names its module by dsp PATH; the
+			// id behind it is what a card shows and looks a panel up by.
+			// Without it an effect there never got its own panel or name.
+			module, _ = ru.componentModule(slot, comp)
 		}
 		ru.sendHierarchy(ctx, c, slot, comp, module)
 		ru.sendChainParams(ctx, c, slot, comp)
@@ -1235,10 +1306,11 @@ func (ru *RemoteUI) handleGetHierarchy(ctx context.Context, c *ruClient, msg wsM
 		if err != nil || modID == "" {
 			continue
 		}
-		if comp == "synth" {
-			if url := ru.findModuleWebUI(modID); url != "" {
-				ru.sendCustomUI(ctx, c, slot, comp, url)
-			}
+		// Any component may ship a web_ui.html, not just the synth: an audio
+		// or MIDI FX gets its panel too (the client keys custom UIs by
+		// component).
+		if url := ru.findModuleWebUI(modID); url != "" {
+			ru.sendCustomUI(ctx, c, slot, comp, url)
 		}
 		ru.sendHierarchy(ctx, c, slot, comp, "")
 		ru.sendChainParams(ctx, c, slot, comp)
@@ -1356,6 +1428,12 @@ func (ru *RemoteUI) handleSubscribeMasterFx(ctx context.Context, c *ruClient) {
 			continue
 		}
 		compName := "master_fx:" + fxSlot
+		// A Master FX position is an ordinary audio FX in a different place,
+		// so it may ship a web_ui.html exactly as it does in a chain slot.
+		// Its module key holds a dsp PATH, hence masterFxModuleID.
+		if url := ru.findModuleWebUI(masterFxModuleID(modID)); url != "" {
+			ru.sendCustomUI(ctx, c, 0, compName, url)
+		}
 		ru.sendHierarchy(ctx, c, 0, compName, "")
 		ru.sendChainParams(ctx, c, 0, compName)
 		ru.sendInitialParamValues(ctx, c, 0, compName)
@@ -2017,8 +2095,63 @@ func (ru *RemoteUI) getParamWithRetry(slot uint8, key string, maxRetries int) st
 	return raw
 }
 
-// moduleCategoryDirs lists the subdirectories under modules/ to search.
-var moduleCategoryDirs = []string{"", "sound_generators", "audio_fx", "midi_fx", "tools", "overtake"}
+// moduleCategoryDirs lists the subdirectories under modules/ to search: the
+// bare modules/ root (built-ins) and every directory a module can be installed
+// into. findModuleDir, findModuleWebUI and moduleDisplayName all read it, so a
+// module installed under utilities/ or other/ (component_type "utility", or
+// one the installer does not know) has its panel, its assets and its name
+// found like any other.
+var moduleCategoryDirs = []string{"", "sound_generators", "audio_fx", "midi_fx", "utilities", "overtake", "tools", "other"}
+
+// isBusInsertComponent: an insert block of a bus rather than a chain
+// position — a Move track's "move_fx:<1-4>:fx<1-4>" or the master bus's
+// "master_fx:fx<1-4>". These are addressed on position 0, by their own prefix,
+// and answer "<comp>:module" (a dsp path) instead of "<comp>_module".
+func isBusInsertComponent(comp string) bool {
+	rest := comp
+	switch {
+	case strings.HasPrefix(rest, "move_fx:"):
+		rest = rest[len("move_fx:"):]
+		if len(rest) < 2 || rest[0] < '1' || rest[0] > '4' || rest[1] != ':' {
+			return false
+		}
+		rest = rest[2:]
+	case strings.HasPrefix(rest, "master_fx:"):
+		rest = rest[len("master_fx:"):]
+	default:
+		return false
+	}
+	return len(rest) == 3 && rest[:2] == "fx" && rest[2] >= '1' && rest[2] <= '4'
+}
+
+// componentModule reads which module is loaded at a component, as a module id.
+// ok=false: the read never got an answer, so the position is unknown — not
+// empty.
+func (ru *RemoteUI) componentModule(slot uint8, comp string) (string, bool) {
+	if isBusInsertComponent(comp) {
+		v, ok := ru.readParam(slot, comp+":module", 2)
+		return masterFxModuleID(v), ok
+	}
+	return ru.readParam(slot, comp+"_module", 2)
+}
+
+// masterFxModuleID turns what the shim stores for a bus insert position (the
+// master bus, a Move track's insert) into a module id.
+//
+// A chain slot's "<comp>_module" holds an id ("4k-eq"), but a bus position is
+// loaded by PATH and reading its key back returns that path. So the same
+// module is "4k-eq" on a track and ".../modules/audio_fx/4k-eq/4k-eq.so" on
+// the master bus, which is why findModuleWebUI found no panel there.
+//
+// The id is the directory the dsp lives in, which is how every module is laid
+// out. A value with no separator is passed through unchanged, so this keeps
+// working if the shim ever stores an id.
+func masterFxModuleID(v string) string {
+	if v == "" || !strings.ContainsAny(v, "/") {
+		return v
+	}
+	return filepath.Base(filepath.Dir(v))
+}
 
 // findModuleWebUI checks if a module has a web_ui.html file and returns its
 // URL path (e.g. "/api/remote-ui/module-assets/braids/web_ui.html"), or "".
@@ -2482,10 +2615,8 @@ func (ru *RemoteUI) pollSlot(ctx context.Context, slot uint8, cache *slotCache) 
 			ru.invalidateExtraKeys(slot, comp)
 			ru.broadcastSlotInfo(ctx, slot)
 			if modID != "" {
-				if comp == "synth" {
-					if url := ru.findModuleWebUI(modID); url != "" {
-						ru.broadcastCustomUI(ctx, slot, comp, url)
-					}
+				if url := ru.findModuleWebUI(modID); url != "" {
+					ru.broadcastCustomUI(ctx, slot, comp, url)
 				}
 				ru.broadcastHierarchy(ctx, slot, comp)
 				ru.broadcastChainParams(ctx, slot, comp)
@@ -2566,6 +2697,12 @@ func (ru *RemoteUI) pollMasterFx(ctx context.Context, cache *slotCache) {
 			cache.modules[fxSlot] = modID
 			ru.broadcastMasterFxInfo(ctx)
 			if modID != "" {
+				// Swapping the module swaps its panel; sent BEFORE the
+				// hierarchy so a position that gains one does not paint
+				// generated rows first.
+				if url := ru.findModuleWebUI(masterFxModuleID(modID)); url != "" {
+					ru.broadcastMasterFxCustomUI(ctx, compName, url)
+				}
 				ru.broadcastMasterFxHierarchy(ctx, compName)
 				ru.broadcastMasterFxChainParams(ctx, compName)
 			}
@@ -2589,6 +2726,15 @@ func (ru *RemoteUI) pollMasterFx(ctx context.Context, cache *slotCache) {
 func (ru *RemoteUI) broadcastMasterFxInfo(ctx context.Context) {
 	for _, c := range ru.masterFxSubscribedClients() {
 		ru.sendMasterFxInfo(ctx, c)
+	}
+}
+
+// broadcastMasterFxCustomUI tells every Master FX subscriber that a position
+// has a custom panel. Separate from broadcastCustomUI, which addresses slot
+// subscribers: a client can follow the master bus without any chain slot.
+func (ru *RemoteUI) broadcastMasterFxCustomUI(ctx context.Context, compName, url string) {
+	for _, c := range ru.masterFxSubscribedClients() {
+		ru.sendCustomUI(ctx, c, 0, compName, url)
 	}
 }
 

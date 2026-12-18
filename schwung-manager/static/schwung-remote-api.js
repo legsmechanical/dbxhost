@@ -32,6 +32,70 @@
     // (and carries the slot); window.top === window.self is the fallback.
     var query = new URLSearchParams(window.location.search);
     var standalone = query.get("schwungStandalone") === "1" || window.top === window.self;
+    // Which chain component this page edits. The host page appends it to the
+    // panel's URL — an effect's page is opened with ?component=fx1..fx4 (or
+    // midi_fx1, a bus insert such as master_fx:fx1) — so the page addresses
+    // the right parameter prefix. Defaults to synth for pages predating it.
+    var component = query.get("component") || "synth";
+
+    // Tell the page we are embedded in how tall this page actually is, so its
+    // frame can be sized to the content instead of to a guess (60vh). Every
+    // embedded module gets this without opting in — the alternative is each
+    // module posting its own height, which means the ones that never do stay
+    // cropped. Runs whenever the page is FRAMED, whichever transport it uses:
+    // dAVEBOx's Sound view embeds a panel on its own connection
+    // (?schwungStandalone=1), and that frame needs the height as much as one
+    // bridged through the parent. A popped-out window is not framed and
+    // reports nothing.
+    //
+    // MEASURE THE BODY, NOT documentElement. documentElement.scrollHeight is
+    // never LESS than the viewport it is in — the frame — so once the parent
+    // sizes the frame, that height is measured and reported straight back and
+    // can only ratchet up. The body grows with content and can be shorter than
+    // its container. Body margins are added back because the rect excludes
+    // them; documentElement remains the fallback for a body that measures
+    // nothing (everything absolutely positioned). Rounded up, because a
+    // fractional height the parent floors reintroduces a 1px scrollbar, which
+    // changes the width, which can change the height — a loop that never
+    // settles.
+    function reportHeightToParent() {
+        var lastHeight = 0;
+        function contentHeight() {
+            var b = document.body;
+            if (!b) return document.documentElement.scrollHeight;
+            var h = b.scrollHeight;
+            if (!h) return document.documentElement.scrollHeight;
+            var cs = window.getComputedStyle ? window.getComputedStyle(b) : null;
+            if (cs) {
+                h += (parseFloat(cs.marginTop) || 0) + (parseFloat(cs.marginBottom) || 0);
+            }
+            return h;
+        }
+        function reportHeight() {
+            var h = Math.ceil(contentHeight());
+            if (!h || Math.abs(h - lastHeight) < 2) return;
+            lastHeight = h;
+            window.parent.postMessage({ type: "height", height: h }, "*");
+        }
+        if (typeof ResizeObserver === "function") {
+            // The BODY is what changes with content; documentElement only
+            // changes when the frame does, which caused the ratchet above.
+            var ro = new ResizeObserver(reportHeight);
+            ro.observe(document.documentElement);
+            if (document.body) ro.observe(document.body);
+            else window.addEventListener("DOMContentLoaded", function () {
+                if (document.body) ro.observe(document.body);
+            });
+        } else {
+            window.addEventListener("resize", reportHeight);
+        }
+        window.addEventListener("load", reportHeight);
+        // Fonts and late layout land after load; a few cheap re-checks cost
+        // nothing and save a permanently short frame.
+        setTimeout(reportHeight, 100);
+        setTimeout(reportHeight, 600);
+    }
+    if (window.parent && window.parent !== window) reportHeightToParent();
 
     if (!standalone) {
         // ----------------------------------------------------------------
@@ -61,6 +125,8 @@
         }
 
         window.schwungRemote = {
+            /** Chain component this page drives ("synth", "fx1", …). */
+            component: component,
             /**
              * Get the current value of a parameter.
              * @param {string} key - Parameter key, e.g. "synth:cutoff"
@@ -143,6 +209,10 @@
     // and route sets on slot 0 (the manager dispatches by the overtake_dsp: key
     // prefix), rather than a per-slot subscribe.
     var isTool = query.get("tool") === "1";
+    // Master FX pop-out: subscribe_master_fx, and writes go through
+    // set_master_fx_param — the key already carries its "master_fx:fxN:"
+    // prefix, so there is no slot to address.
+    var isMasterFx = query.get("master_fx") === "1";
 
     // Compression is turned off for iPhone and iPad: there the socket failed
     // every few seconds while desktop browsers held it. iPadOS reports itself as
@@ -157,16 +227,16 @@
     var wsUrl = (window.location.protocol === "https:" ? "wss://" : "ws://") +
         window.location.host + "/ws/remote-ui" + (deflate === "0" ? "?deflate=0" : "");
 
-    // Which chain component this page edits. An effect's page is opened with
-    // ?component=fx1..fx4 (or midi_fx1) beside slot=N — the same module can sit
-    // in any position — and its structure (hierarchy, chain_params) is THAT
-    // component's. Without it, an effect panel was handed the instrument's
-    // chain_params, found none of its own keys and treated every knob as 0..1.
-    var component = query.get("component") || "synth";
+    // An effect's page is opened with ?component=fx1..fx4 (or midi_fx1) beside
+    // slot=N — the same module can sit in any position — and its structure
+    // (hierarchy, chain_params) is THAT component's (see `component` above).
+    // Without it, an effect panel was handed the instrument's chain_params,
+    // found none of its own keys and treated every knob as 0..1.
     // A page opened FOR one component (?component=) subscribes to that one
     // only: the server then reads just its values, not every module on the
     // slot. Without the query it is the whole slot, as before.
-    var subscribeMsg = query.get("component")
+    var subscribeMsg = isMasterFx ? { type: "subscribe_master_fx" }
+        : query.get("component")
         ? { type: "subscribe", slot: slot, component: component }
         : { type: "subscribe", slot: slot };
 
@@ -313,6 +383,14 @@
 
         setParam: function (key, value) {
             if (ws && ws.readyState === WebSocket.OPEN) {
+                if (isMasterFx) {
+                    ws.send(JSON.stringify({
+                        type: "set_master_fx_param",
+                        key: key,
+                        value: String(value)
+                    }));
+                    return;
+                }
                 ws.send(JSON.stringify({
                     type: "set_param",
                     slot: isTool ? 0 : slot,

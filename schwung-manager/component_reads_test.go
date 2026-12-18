@@ -46,6 +46,11 @@ type fakeHost struct {
 	singleOnly map[string]bool // keys the bulk resolver cannot resolve ("?")
 	frame      time.Duration
 	singles    map[string]int // single (type 2) reads only, by key
+	// takeSets answers writes (type 1) the way the host does: the value is
+	// stored, and onSet (if any) runs with h.mu held — a module moving other
+	// params in answer, as a macro does. Off, a write is never taken.
+	takeSets bool
+	onSet    func(h *fakeHost, key, val string)
 }
 
 func (h *fakeHost) bulkCount() int { h.mu.Lock(); defer h.mu.Unlock(); return h.bulk }
@@ -56,6 +61,24 @@ func (h *fakeHost) serve(ctx context.Context, s *ShmParams) {
 	var last uint32
 	for ctx.Err() == nil {
 		rt := s.data[paramOffRequestType]
+		if rt == 1 && h.takeSets {
+			req := binary.LittleEndian.Uint32(s.data[paramOffRequestID:])
+			raw := s.data[paramOffKey : paramOffKey+paramKeyLen]
+			key := string(raw[:strings.IndexByte(string(raw), 0)])
+			vraw := s.data[paramOffValue:]
+			val := string(vraw[:strings.IndexByte(string(vraw), 0)])
+			h.mu.Lock()
+			h.answers[key] = val
+			if h.onSet != nil {
+				h.onSet(h, key, val)
+			}
+			h.mu.Unlock()
+			binary.LittleEndian.PutUint32(s.data[paramOffResponseID:], req)
+			s.data[paramOffResponseReady] = 1
+			s.data[paramOffRequestType] = 0
+			last = req
+			continue
+		}
 		if rt != 2 && (rt != 3 || h.noBulk) {
 			time.Sleep(100 * time.Microsecond)
 			continue

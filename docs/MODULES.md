@@ -363,6 +363,11 @@ Available since host **0.9.8** — set `min_host_version` accordingly
 in your `module.json` and catalog entry if your module depends on
 this system.
 
+⚠ **This host does not serve the module detail page, nor the
+`/modules/<id>/settings/*` endpoints behind it**, so there is no web
+form for these settings here. A module still reads its own
+`config.json` and `secrets/` as described below.
+
 ### Schema fragment
 
 ```json
@@ -488,10 +493,26 @@ is loaded as the synth component of a shadow slot. The iframe
 replaces the auto-generated knob/slider UI for that component;
 the slot's FX and MIDI FX sections still render below it.
 
-**Synth slot only.** The iframe path is detected on the `synth`
-component of a shadow slot (`remote_ui.go` only checks there).
-Audio FX, MIDI FX, and master FX modules cannot supply a custom
-web UI — they always use the auto-generated controls.
+**Any component can supply one** — the synth, an audio FX in any of
+this host's four FX positions (`fx1` … `fx4`), the MIDI FX (`midi_fx1`),
+an insert on a Move track (`move_fx:<n>:fx<k>`) or a Master FX position
+(`master_fx:fx1` … `master_fx:fx4`). The manager appends
+`?component=<comp>` to the panel's URL and exposes it as
+`schwungRemote.component`, so build your keys from it — an FX panel
+must write `fx1:mix`, not `synth:mix`. A page opened with `?master_fx=1`
+subscribes to the master bus and writes through `set_master_fx_param`.
+A module installed under `modules/utilities/` or `modules/other/` has its
+panel and assets found like any other.
+
+**The panel is sized to its content.** `schwung-remote-api.js` reports the
+page's body height to the page it is framed in — on either transport, so a
+panel the host frames on its own connection is sized too — and the frame
+follows it, clamped to 200–4000 px. A popped-out window reports nothing.
+
+**Values a write moves are re-read.** After a write to a chain
+component the manager re-reads that component's values once the gesture
+has been quiet for 250 ms and pushes them, so params a macro moved do not
+stay stale on screen.
 
 ### File layout
 
