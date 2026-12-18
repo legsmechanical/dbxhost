@@ -879,8 +879,6 @@ func (app *App) handleConfig(w http.ResponseWriter, r *http.Request) {
 		"Active":   "config",
 		"Sections": sections,
 		"Values":   values,
-		// Every installed module that ships a settings-schema.json.
-		"ModuleSettings": moduleSettingsViews(app.basePath),
 	}
 	app.render(w, r, "config.html", data)
 }
@@ -1404,13 +1402,10 @@ func main() {
 	mux.HandleFunc("GET /config/values", app.handleConfigValues)
 	mux.HandleFunc("POST /config/set", app.handleConfigSetSetting)
 
-	// Per-module settings: a form per module on /config. These endpoints
-	// are the JSON read/write API it polls and posts to — upstream's paths.
-	// Values and secrets are stored inside the module's install directory,
-	// which is stock's (module_config.go).
-	mux.HandleFunc("GET /modules/{id}/settings/values", app.handleConfigModuleValues)
-	mux.HandleFunc("POST /modules/{id}/settings/set", app.handleConfigModuleSet)
-	mux.HandleFunc("POST /modules/{id}/settings/clear", app.handleConfigModuleClearSecret)
+	// Per-module settings live inline on the module detail page
+	// (/modules/{id}). These endpoints are the JSON read/write
+	// API the page polls and posts to. Values and secrets are
+	// stored inside the module's install directory.
 
 	// System.
 	mux.HandleFunc("GET /system", app.handleSystem)
