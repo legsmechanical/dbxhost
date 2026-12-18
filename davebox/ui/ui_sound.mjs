@@ -2671,6 +2671,15 @@ function openChainScreenIfOwed() {
     chainUiOpen({ path, slot, comp, caps: engineModuleCaps(S.comp, S.moduleId), io: {
         load: (p) => shadow_load_ui_module(p),
         shiftHeld: () => !!GS.shiftHeld,
+        /* The module's own grid marks what dAVEBOx automates, with the circle
+         * dAVEBOx's own editor draws (its isModulated below answers the same
+         * way): filled = the lane plays, empty = switched off. A key the
+         * module's controller asks without a component is this screen's. */
+        isAutomated: (fullKey) => {
+            const k = fullKey.indexOf(':') >= 0 ? fullKey : comp + ':' + fullKey;
+            const st = automationStateFor(track, effectiveClip(track), slot + ':' + k);
+            return st ? (st.active ? 'auto' : 'auto-off') : false;
+        },
         replayPad: (st, d1, d2) => { if (chainPadReplay) chainPadReplay(st, d1, d2); },
         /* A parameter the module's screen changed is an edit, exactly as a
          * knob in dAVEBOx's own editor (ppIo's onParamEdit): a held step makes

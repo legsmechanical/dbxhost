@@ -31,6 +31,12 @@
  *     onPresetsChanged()  a Save / Save As changed what My Presets shows
  *     restorePage(name, { enter })  the module was reopened after a row took
  *                     it away (Load, Delete, Swap, Help): land on that page
+ *     io.isAutomated (param_pages, upstream #541)  a module that draws its own
+ *                     grid with the library builds its own controller, whose
+ *                     io cannot know dAVEBOx's lanes. dAVEBOx's answer is the
+ *                     library's host automation source for the duration of
+ *                     each call (setHostAutomation), so the module's grid marks
+ *                     what dAVEBOx automates; scoped like the shims below.
  *
  * ⚠⚠ THE SHIMS ARE SCOPED TO EACH CALL, NOT TO THE SCREEN'S LIFETIME. Stock
  * installs `host_module_get_param` & co. while the module's screen is up,
@@ -66,6 +72,7 @@
  */
 
 import { setLedGate } from '/data/UserData/schwung/shared/input_filter.mjs';
+import { setHostAutomation } from '/data/UserData/schwung/shared/param_pages/page_controller.mjs';
 
 /* The one open screen, or null. */
 let H = null;
@@ -414,8 +421,13 @@ function scopedCall(body) {
         finally { for (const n in shims) G[n] = shims[n]; }
     };
     for (const n in shims) { had[n] = Object.prototype.hasOwnProperty.call(G, n); saved[n] = G[n]; G[n] = shims[n]; }
+    /* dAVEBOx's lanes, answered with dAVEBOx's own bindings in place. */
+    const prevAuto = setHostAutomation(typeof h.io.isAutomated === 'function'
+        ? (fullKey) => outside(() => h.io.isAutomated(String(fullKey)))
+        : null);
     try { body(); }
     finally {
+        setHostAutomation(prevAuto);
         for (const n in shims) {
             if (had[n]) G[n] = saved[n]; else { try { delete G[n]; } catch (e) {} }
         }

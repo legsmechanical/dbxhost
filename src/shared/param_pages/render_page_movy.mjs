@@ -2347,6 +2347,20 @@ function drawAutoMark(ctx, x, y, on, filled) {
     if (filled) ctx.fillRect(x + 1, y + 1, 2, 2, on);
 }
 
+/*
+ * UPSTREAM'S LANE MARK (#541): a solid 2x2 at the top-right of the label, for a
+ * param a SEQUENCER LANE drives, beside any modulation tilde. Drawn for an
+ * `isAutomated` answer of `true`. Exported (as upstream exports it) so a module
+ * written for Schwung that imports it by name links here.
+ *
+ * This fork's own automation mark is the circle above, in the tilde's place,
+ * for an answer of "auto" / "auto-off" from either hook: that is the mark
+ * dAVEBOx draws for its lanes on every screen, so it keeps it.
+ */
+export function drawAutomatedMark(ctx, x, y, on) {
+    ctx.fillRect(x, y, 2, 2, on);
+}
+
 /* schwung-movy renderer/label.ts drawWaveMark (the modulation tilde), ported. */
 function drawWaveMark(ctx, x, y, on) {
     ctx.fillRect(x, y, 1, 1, on);
@@ -2403,7 +2417,7 @@ function drawWaveMark(ctx, x, y, on) {
  * shortening it as well would put two changes in one option, and `LBL_H` is odd
  * precisely so a 5-row face gets one clear row above and below.
  */
-export function drawLabelCell(ctx, g, col, lblY, label, displayValue, showValue, inverted, modulated) {
+export function drawLabelCell(ctx, g, col, lblY, label, displayValue, showValue, inverted, modulated, automated = false) {
     const cellX = cellLeft(g, col);
     let text = String((showValue ? displayValue : label) ?? "");
     /* Trim MEASURED, never by character count — the face is proportional (I is
@@ -2453,6 +2467,14 @@ export function drawLabelCell(ctx, g, col, lblY, label, displayValue, showValue,
         else
             drawWaveMark(ctx, wx, lblY + 1, onStrip ? 0 : 1);
     }
+    if (automated === true) {
+        /* Upstream #541, verbatim: one clear column past whatever it follows
+         * (the text at rest, the strip's shoulder when inverted), clamped
+         * inside the cell; polarity follows what it lands on. */
+        const ax = Math.min(tx + tw + (strip ? 2 : 1), cellX + g.cellW - 2);
+        const onStrip = strip && ax <= tx + tw;
+        drawAutomatedMark(ctx, ax, lblY, onStrip ? 0 : 1);
+    }
 }
 
 /* --------------------------------------------------------------- one row */
@@ -2491,7 +2513,7 @@ function resolveGeom(geom) {
  */
 export function drawKnobRow(ctx, o, row, rowY, lblY, geom) {
     const g = resolveGeom(geom);
-    const { page, metaIndex, values, touched, modulated, viz, modValues, decorations } = o;
+    const { page, metaIndex, values, touched, modulated, automated, viz, modValues, decorations } = o;
     /*
      * EVERY held knob inverts, not just the one the header follows. A single
      * index could not express two fingers: touching a second knob overwrote it
@@ -2831,7 +2853,8 @@ export function drawKnobRow(ctx, o, row, rowY, lblY, geom) {
             (cellText === null || cellText === undefined) ? displayValue(raw, meta) : String(cellText),
             g.cellW - 2);
         drawLabelCell(ctx, g, col, lblY, label, display, isTouched, isTouched,
-                      modulated ? (modulated(key) || false) : false);
+                      modulated ? (modulated(key) || false) : false,
+                      automated ? automated(key) === true : false);
     }
 }
 
@@ -3024,6 +3047,7 @@ export function drawFooter(ctx, hints, o = {}) {
  * @param {number} [o.touched]   physical knob 0-7 currently held, or -1
  * @param {Array}  [o.pageGroups] one bank id per page, for the bank bar
  * @param {Function} [o.modulated] (key) => boolean
+ * @param {Function} [o.automated] (key) => true for upstream's lane mark (the 2x2); a host lane wears the circle through o.modulated
  * @param {Array}  [o.viz]       resolved graphic groups (viz.mjs resolveViz)
  * @param {Array}  [o.footer]    [key, action] hint pairs, most important first
  */

@@ -15,6 +15,12 @@
  *                               true = a modulation source drives it (tilde);
  *                               "auto" / "auto-off" = the host's own automation,
  *                               active / deactivated (filled / empty circle)
+ *   isAutomated(fullKey)     -> false | true | "auto" | "auto-off"  (optional)
+ *                               true = a sequencer lane drives it (upstream
+ *                               #541: the 2x2 mark, and the :base/:effective
+ *                               motion); "auto" / "auto-off" = the same circle
+ *                               isModulated draws, one mark per fact. Absent:
+ *                               asks setHostAutomation's source, if any.
  *   now()                    -> ms            (optional, injectable clock)
  *
  * What is left for the real binding is genuinely thin: route MIDI to the
@@ -562,6 +568,23 @@ function canvasHasExtraKeys(p) {
               p.canvas.extraKeys.length && Array.isArray(p.keys));
 }
 
+/*
+ * THE HOST'S AUTOMATION, for a controller the host did not build.
+ *
+ * A module that draws its own screen builds its own controller with its own io,
+ * and that io cannot know about the HOST'S sequencer lanes. A host that plays
+ * lanes installs a source here while such a screen is drawing (dAVEBOx does, around
+ * each call into a module's own chain screen); a controller whose io has no
+ * isAutomated asks it, with the full key. Returns the previous source, so an
+ * install can be undone exactly. null = none (the default: nothing is marked).
+ */
+let hostAutomation = null;
+export function setHostAutomation(fn) {
+    const prev = hostAutomation;
+    hostAutomation = (typeof fn === "function") ? fn : null;
+    return prev;
+}
+
 export function createController(io = {}) {
     const getParamLive = io.getParam || (() => null);
     /*
@@ -596,6 +619,11 @@ export function createController(io = {}) {
      * library cannot answer that — it is host state — so it is injected, and
      * defaults to "no" for callers that have no modulation. */
     const isModulated = io.isModulated || (() => false);
+    /* Optional: is this param driven by a SEQUENCER LANE (upstream #541)?
+     * See the io list at the top for the answers. Asked on the same rotation
+     * stop as isModulated, never per draw. */
+    const isAutomated = io.isAutomated
+        || ((k) => (hostAutomation ? hostAutomation(k) : false));
     /*
      * Optional: a host that RECORDS parameter edits (automation, undo
      * journals, p-locks) needs to hear about them at the moment the value
@@ -762,6 +790,9 @@ export function createController(io = {}) {
         /* key -> last-read modulation flag, refreshed on the read cursor
          * rather than per cell per draw. See tick(). */
         modCache: Object.create(null),
+        /* key -> last-read automation answer (isAutomated), same cadence.
+         * Kept apart: a boolean lane draws its own mark beside the tilde. */
+        autoCache: Object.create(null),
         /* Selected child per child-level, by level key. See childResolve(). */
         childIndex: Object.create(null),
         /*
@@ -2494,7 +2525,7 @@ export function createController(io = {}) {
         const keys = [];
         for (const key of p.keys) {
             if (!key) continue;
-            if (s.modCache[key] === true) keys.push(fullKey(key) + ":base");
+            if (moving(key)) keys.push(fullKey(key) + ":base");
             keys.push(fullKey(key));
         }
         keys.push(`${s.prefix}:preset_name`);
@@ -2860,6 +2891,8 @@ export function createController(io = {}) {
             const m = isModulated(fullKey(key));
             const _lm = s.metaIndex ? s.metaIndex.getOrGuess(key) : null;
             s.modCache[key] = (typeof m === "string") ? m : (!!m || !!(_lm && _lm.live === true));
+            const a = isAutomated(fullKey(key));
+            s.autoCache[key] = (a === "auto" || a === "auto-off") ? a : !!a;
         }
 
         /* The pointer wants the base — what the user set — so ask for it
@@ -2906,7 +2939,7 @@ export function createController(io = {}) {
          * through SHM instead of polling for them. Until then this is a
          * priced choice, not a free one.
          */
-        if (s.modCache[key] === true) raw = getParam(fullKey(key) + ":base");
+        if (moving(key)) raw = getParam(fullKey(key) + ":base");
         /*
          * "" counts as a MISS, not as a value.
          *
@@ -4987,7 +5020,7 @@ export function createController(io = {}) {
              * case — one automated param marks many as driven — and the
              * symptom is what Josh reported, playing automation stalling while
              * you operate the params. */
-            if (k && s.modCache[k] === true) modKeys.push(k);
+            if (k && moving(k)) modKeys.push(k);
         }
         const liveExtras = liveExtraKeys(p);
         for (const k of liveExtras) modKeys.push(k);
@@ -5021,8 +5054,26 @@ export function createController(io = {}) {
          * one never had a dot to keep, so the same `=== true` reading applies
          * or a stale value would sit on the arc forever. */
         for (const k in s.modValues) {
-            if (s.modCache[k] !== true && liveExtras.indexOf(k) < 0) delete s.modValues[k];
+            if (!moving(k) && liveExtras.indexOf(k) < 0) delete s.modValues[k];
         }
+    }
+
+    /* Does something other than the knob move this value -- a modulation
+     * target or a lane the MODULE plays -- so the pointer wants `:base` and the
+     * dot `:effective`? `=== true` on both: a host lane ("auto"/"auto-off") is
+     * written by the host itself, nothing serves its `:base`, and asking costs
+     * a round trip per key (see the read at the rotation stop). */
+    function moving(k) { return s.modCache[k] === true || s.autoCache[k] === true; }
+
+    /* The ONE mark in the tilde's place: a host lane's circle wins over a
+     * tilde (as the host's own editor draws it, which never asks its chain
+     * once a lane answers), from whichever hook said so; then the tilde. Two
+     * hooks answering for one lane cannot draw two marks. */
+    function markOf(k) {
+        const m = s.modCache[k], a = s.autoCache[k];
+        if (typeof m === "string") return m;
+        if (typeof a === "string") return a;
+        return m || false;
     }
 
     function setLayout(layout) { s.layout = layout; }
@@ -5237,7 +5288,8 @@ export function createController(io = {}) {
                  * an LFO is routed to it, which is false — and made the two
                  * automation states indistinguishable. Both renderers coerce
                  * for themselves (render_page.mjs does its own `!!`). */
-                modulated: (key) => s.modCache[key] || false,
+                modulated: markOf,
+                automated: (key) => s.autoCache[key] === true,
                 modValues: s.modValues,
                 pageGroups: pageGroups(),
                 pageLabel: pageLabel(),
@@ -5449,7 +5501,9 @@ export function createController(io = {}) {
             touched: s.touched, decorations: s.decorations,
             layout: s.layout, revealValues: s.revealValues, rect,
             /* ⚠ NOT `!!` — see the note at the movy call site above. */
-            modulated: (key) => s.modCache[key] || false,
+            /* The dial layout has no lane mark of its own, so a boolean
+             * lane keeps wearing the modulation one there (upstream). */
+            modulated: (key) => markOf(key) || s.autoCache[key] === true,
             /* The live values, so a module-supplied widget can draw what the
              * param is ACTUALLY doing rather than where its knob was left. */
             modValues: s.modValues,
@@ -6037,6 +6091,7 @@ export function createController(io = {}) {
                  * most divable cells wear nothing here. */
                 divable: !!(meta && meta.divable),
                 modulated: !!s.modCache[key],
+                automated: s.autoCache[key] || false,
                 touched: s.touchOrder ? s.touchOrder.indexOf(slot) >= 0 : s.touched === slot,
                 /* A sequencer's parameter lock for this SLOT. */
                 decoration: dec || null,
@@ -6104,6 +6159,8 @@ export function createController(io = {}) {
          *  it. Read-only view of the cache the renderer uses — the injected
          *  isModulated is deliberately NOT called during a draw. */
         isModulatedCached: (key) => s.modCache[key] || false,
+        /** Same, for isAutomated (upstream #541). */
+        isAutomatedCached: (key) => s.autoCache[key] || false,
         /** Which instance of `level` is focused, zero-based. The editor
          *  hand-off needs it: without it the editor re-asks which child,
          *  when the grid already knows. */

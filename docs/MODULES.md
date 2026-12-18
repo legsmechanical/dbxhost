@@ -2148,6 +2148,10 @@ hints out from the left with a Back hint at the right edge; `drawMenuHeader`'s `
 nothing (the header is already the filled band); `drawNamePreview` is the confirm dialog with
 Edit / OK; `drawScrollbar` draws upstream's bar; `scrollable_text.visibleLinesFor` measures at
 this file's 10px line pitch.
+In a dAVEBOx session a module that draws its own grid with `param_pages` gets dAVEBOx's
+automation lanes marked on it with no hook of its own (the circle dAVEBOx's editor draws: filled
+= playing, empty = switched off); an `io.isAutomated` the module supplies itself keeps
+Schwung's meaning and its 2x2 mark, and `drawAutomatedMark` is exported.
 
 ### Common Imports
 

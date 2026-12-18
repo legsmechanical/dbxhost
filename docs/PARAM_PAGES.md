@@ -892,6 +892,17 @@ as a line ORDER.
   the strings `"auto"` and `"auto-off"` draw a **circle** in the tilde's place — filled for
   active automation, empty for automation that exists but is deactivated. The engine keeps
   the value as returned and never calls the hook during a draw (same cache as before).
+- **`io.isAutomated(fullKey)`** (upstream #541) is asked beside it, on the same rotation
+  stop. `true` keeps upstream's meaning: a lane the module plays, with the `:base` /
+  `:effective` motion and upstream's 2x2 at the top-right of the label (`drawAutomatedMark`,
+  exported), beside any tilde. `"auto"` / `"auto-off"` mean what they mean from
+  `isModulated`: the circle, and no `:base` read, since the host writes those lanes
+  itself. One mark per fact: a circle from either hook is drawn once, and wins over a
+  tilde. An io with no `isAutomated` asks the source a host installs with
+  `setHostAutomation(fn)`; dAVEBOx installs its lanes there around each call into a
+  module's own chain screen, so a module that builds its own controller marks what dAVEBOx
+  automates. `tests/host/test_automated_mark.sh`,
+  `davebox/tests/js/test_chain_ui_automated_mark.mjs`.
 - **`paramPagesFullKeyAt(slot)`** names the parameter under physical knob `slot` on the
   current page, prefix and child resolved — exactly what `setParam` would be called with —
   so a host can look up its own state for each of the eight knobs without re-deriving the
