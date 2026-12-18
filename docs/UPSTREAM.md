@@ -41,8 +41,8 @@ whole discipline — a **watermark** plus a short table, replacing the 11-patch 
 
 | | |
 |---|---|
-| **Last upstream commit reviewed** | `b7f13bb3` — *catalog: add Quilt (#626)*, 2026-10-05 (two past tag `v1.7.3`, `911136d7`) |
-| **Reviewed on** | 2026-10-05 (`v1.5.0`..`b7f13bb3`, 75 commits; ported 2026-10-07). ⚠ Upstream rewrote its history: `v1.5.0` is `9d58e8f79` there now, the `66e5a854` of the previous window. |
+| **Last upstream commit reviewed** | `527176883` — *Catalog: add MooniVibe (#751)*, 2026-12-14 (upstream at `v1.10.0`, `753ee1ab6`, plus catalog commits) |
+| **Reviewed on** | 2026-12-17 (`e4b9c447a`..`527176883`, 122 commits; ported the same day). ⚠ Upstream rewrote its history again: the previous watermark `b7f13bb3` is `e4b9c447a` there now. |
 | **Merge base** | `a46f32b2` — *Merge pull request #179: bump host to 0.11.6*, 2026-07-19 |
 
 To advance it:
@@ -86,6 +86,69 @@ one: it says the commit was seen and the decision is owed. What is not allowed i
 fork splits the shadow UI differently from upstream — there is no `shadow_ui_global_grid.mjs`
 here, and the settings live in `shadow_ui_settings.mjs` — so "upstream's file is absent" says
 nothing about the capability. Rows below that rest on a filename alone are marked as such.
+
+### Reviewed 2026-12-17 — `e4b9c447a` → `527176883` (122 commits, 5 of them merges)
+
+Every commit in the window has a row (checked by script: 122 hashes, 122 listed). Same admission
+rule as the window below: a port is in only if a dAVEBOx SA session executes the changed code, or a
+module dAVEBOx hosts would hit the gap in dAVEBOx's own editor. Ports are covered by tests and
+mutation-checked; device status is in each row.
+
+⚠ Upstream rewrote its history again: the previous watermark `b7f13bb3` is `e4b9c447a` there now
+(tree-equal, verified). Hashes in this window are the new ones.
+
+| Upstream | What | Decision |
+|---|---|---|
+| `533e1ee2b` #667 | `shadow_config.json`: a `]` or `}` inside a JSON string (a patch name, Master FX state) ended the bracket-counted copy and wrote invalid JSON | **Ported** `592a6fee3` — `json_span.h` and `test_json_span.c` whole, both `shadow_state.c` call sites; plus a `test_slot_state_roundtrip.c` case through `shadow_save_state()`. Not taken: the `shadow_ui.js` `user_preset` hunk (host screen). Reach: the shim saves this file in every session. |
+| `042ac5b9c` #676 | External MIDI no longer reads as Move's controls / held steps; p-lock refusals say why | **Ported: the shim half** `f8400bef5` — cable-0 gate in `midi_monitor()`; `test_midi_monitor_cable0_only.sh` trimmed to the fork's three writes (Shift, volume touch, held pads). Reach: a USB-A controller's CC 49 latched `shadow_shift_held`, which dAVEBOx reads. Not taken: `step_plock.h` and the p-lock refusal (upstream's live song model). |
+| `6affb9868` #712 | Move→Schwung picks the Move peer matching `gethostname()` | **Ported** `112216990` — `link_move_peer.h` replaces `link_peer_name.h`; three `link_subscriber.cpp` call sites; the fork's own "Schwung" peer skipped; one extra test case (a lone "Move-2" on host "move"). Reach: every Move track in a session. Test Move's hostname is `move`. ⚠ An mDNS rename of the peer while `hostname` stays "move", with another Move named "Move" present, would pick the other one — unverified. |
+| `162cecc88`, `8834d10a9` | `get_bpm()` steady while Move plays: a 16-beat sample-time fit replaces the per-beat wall-clock reading | **Ported** `084fc2eec` — the fit in `shadow_transport.c` (EMA kept for phase only), the wall-clock measurement removed from `shadow_sampler.c`; `sampler_get_bpm` keeps this fork's ranking (declared tempo below a running Move clock, above the set tempo). Not taken: `move_model_sync_tempo` (no live model). Reach: tempo-synced FX under Clock Follow bent pitch every beat or two. |
+| `26ca9ff1e` #625 | A literal `null` in `knobs[]` is an empty knob, not a gap the next knob closes | **Ported** `5996d04d1` — `page_plan`, `page_controller`, `validate_contract` hunks and docs; `shadow_ui.js` hunks not taken (host screen). The `ui_discover.mjs` `knobEntries` twin left as is: its banks are addressed by key and share no knob index with the grid. Reach: dAVEBOx's module editor. |
+| `badaefd4e` #657 | A gating enum re-planned the grid on every write | **Ported** `12e883378` — `plannedGates`; a visibility re-plan reuses the last trailing menus (dAVEBOx's trailing rows read `<comp>:state`). Reach: dAVEBOx's module editor. |
+| `48cbaec68`, `1229c98c2` (merge `8dd584c9f` #694) | A knob turn continues from the value the instrument now reports; held steps skipped; compared on the wire | **Ported, with this fork's held-step guard** `04a4c666e` — optional `io.heldStep()` (upstream's name), answered by dAVEBOx's editor with its held step, because a held-step turn writes a LOCK and a scaled lane then plays a scaled value. Behaviour change: during automation playback a turn continues from the played value. |
+| `1545a2b02` #668, `e14dc63e1` #670 | A widget extra key declared `"live": true` is read every tick; the one-live-read-per-tick budget pinned | **Ported** `4d9a61ffb` — #670's test kept, plus a block for this fork's bulk prefetch (round trips per tick ≤ 2). Reach: module meters / playheads in dAVEBOx's full-size widgets. |
+| `ee48a0b73` #681 | Preset lists open on the preset already loaded | **Ported onto dAVEBOx's surface** `829496ce4` — `cursorForPreset` in `current_preset.mjs`; dAVEBOx's `openUserPresets` matches the loaded record by path. Host hunks not taken (host screens). Same session, upstream's `tickUserPresetStale` idea (outside this window) on dAVEBOx's surface: `7c3f99b2c`, the `*` after a grid edit. |
+| `131338f9f` #692 | Third-party licences: every notice the tarball owes | **Ported, hand-applied** `e5e3e8548` — `GPL-2.0.txt` is the licence text; eSpeak NG / Flite / sonic notices copied unconditionally; `build-sa-release.sh` refuses a tarball missing one; Go stdlib and `nhooyr.io/websocket` in `THIRD_PARTY_LICENSES.md`. |
+| `a4d13d60b` #756 | Docs: the shared utilities table; the v1 entry-point comment | **Ported** `567f85ac9` — this tree had the same two stale table rows; both header copies; test taken whole. Not taken: upstream's threading-contract comment block. |
+| `4d6d730d0` #638, `43ce15801` #666 | Remote UI loads modules from the browser; refuses loads the server did not offer | **#638 not taken — decision owed** (whether the browser should load modules behind dAVEBOx's pickers; #666 must come with it). The hole #666 closes existed here without #638 — any `…:module` write reached `dlopen(value)` — and is closed by this fork's own `b0367e3f6`: the manager refuses module/path keys, the loaders only `dlopen` a real path inside the module trees, the socket checks Origin. |
+| `83d5a3db0` #747 | Manager requires Move Manager's sign-in (`open_tool_cmd = 2`) | **Decision owed** — showing the code means dAVEBOx stepping aside from Move's screen. The socket's origin check (`b0367e3f6`) is in. |
+| `8055d0870` #720 | Web manager settings reach the device | **Decision owed** — keep the Config page's host rows (then take the adopt logic) or remove them; this fork has the revert bug (`shadow_ui.js` writes startup values over manager edits). Separately, `applyShmSetting` returns early on `app.shm == nil`. |
+| `50944531d` #744 | Song Mode: Shift+Step 2/3/13 belong to the tool | **Decision owed** — in SA, Shift+Step 13 is dAVEBOx's door to the host Tools menu. |
+| `403a1f6d9` | External MIDI reaches audio FX and Master FX without a THRU slot | **Decision owed** — reachable only while the session is suspended. |
+| `527fcaa75` #691 | Speech synthesis moves into a `schwung-tts` sidecar | **Decision owed** — dAVEBOx never speaks, but `davebox-shim.so` links eSpeak (GPL-3.0); port the sidecar or build SA without `SCREEN_READER`. Runtime: stock 1.10's sidecar exits with MoveOriginal; no SHM clash. |
+| `2b474068b` #749 | Module services: a supervised background process | **Decision owed** — a stock module's service survives the session sweep (only `schwung-manager` is killed by name), unsupervised. No catalog module declares one yet. |
+| `af210159b` #707, `68e3b3745` | Remap external (cable-2) MIDI to the slot's forward channel | **Deferred, after 2.5** — reachable only while the session is suspended; forced-channel modules are silent there. |
+| `900eaf3e9` #641, `da23e0e11` #664 | One standalone launch at a time; the lock in `/dev/shm`; a tool launch clears the boot strike | **Compatible** — stock 1.10's script holds its own lock for the whole session; harmless to users. ⚠ `standalone/scripts/install-sa.sh` copies this fork's `launch-standalone.sh` over stock's on a developer install, so the test Move runs a different launch path than users — decision owed. |
+| `31cb37b17` #733, `9514be720` #735 | Heal keeps the stock Move binary; the stock one is the ELF | **Compatible** — stock 1.10's heal still blesses this fork's helpers. **Deferred, after 2.5:** an ELF check before running `/opt/move/MoveOriginal`. |
+| `ec30c269a` #661, `5cde0269a` #673 | "My Presets" on Master FX / Send positions | **Not taken — host screen**; dAVEBOx has its own My Presets for `master_fx:` / `send_fx:`. |
+| `ef1ca7d67` #672 | Preserve host MIDI handlers across UI-only module loads | **Not taken** — dAVEBOx's loaders save and restore `onMidiMessageExternal` themselves. |
+| `959ea31db` #674 | An empty track's sends survive | **N/A** — `slot:empty_send` is not in this fork; dAVEBOx's sends are `move_fx:N:send_a/b`. |
+| `6051483c0` #682 | Long preset names scroll | **Not taken — host screens.** |
+| `faebd16ca` #662 | Delete + jog click removes a device | **N/A** — `chain_editor_chrome.mjs` not in this fork. |
+| `2799cd900` (merge `e0d9b4eb4` #696) | Set switch: mutes no longer land in the outgoing set's save | **N/A** — the bug is in `move_model_sync.c`, not carried. |
+| `8f4c386f4` (merge `a505f3f22` #701) | List editor: Back from a category | **N/A** — `hier_back.mjs` not carried. |
+| `89ab6404f` #714 | A new slot preset noted by auto-save | **Not taken — host patch browser**; dAVEBOx's side is `slotSeenLoaded`. |
+| `2709216d8` #740 | Step menu on Move 2.2 | **N/A** — `step_menu.c` not carried; dAVEBOx does its own chance. |
+| `b83ee40ba` #743 | Scene edit knob | **N/A** — no scenes here. |
+| `960edb6f2` #631 | Mirror: a fading finger on every control | **Already here** (`72163f0dc`). |
+| `0db8aa679` #633 | `claims_ccs` on a module's own screen | **Not taken — host view**; dAVEBOx's module screen passes buttons itself. |
+| `707c14d6e` #640 | Widgets in Master FX, sends and a bus | **Not taken** — dAVEBOx's widget loader already reads each bus's `chain_params`. |
+| `7654ddf78` #652, `e8f677de3` #663 | List bodies inside the caller's rect | **Not reached** — dAVEBOx's editor never passes a smaller rect. |
+| `fc65a374d` #658 | Per-knob filter for a backwards encoder | **Not taken** — host grid only, off by default. |
+| `faa16bcf9` #669 | Remote UI: every chain position | **Not taken** — built on upstream's 8-position chains and #638. |
+| `67a1e90c9` #683 | Manager serves a module page named `index.html` | **Not reached** — this fork only serves `web_ui.html`; the same `ServeFile` bug matters only with #512's `web_ui` field. |
+| `0a7d66020` #700 | Set Pages editor in the manager | **N/A** — set pages were deleted from this fork; dAVEBOx owns projects. |
+| `2fef2674f` #742 | Module surface claims | **Not taken — later decision**: dAVEBOx's module screen would need its own `claims_surface`; no local module declares it. |
+| `0fa5feeb6` #752, `fb2422cf0` #757 | External surfaces: LCXL 3; E16 / EC4 notice a swap | **N/A** — no external-surface code here (deferred as its own project). |
+| `4a2c048b2` #635 | `open_tool_cmd` launches a standalone tool | **N/A** — here `open_tool_cmd` is the session's own boot path. |
+| `eeac6ae86` #636 | Docs: shm files a standalone tool may rely on | **N/A** — tools run with Move stopped; not dAVEBOx's case. |
+| `a8409bc7a` #650 | `install.sh` root SSH failure message | **N/A** — the SA installer is `install-sa.sh`. |
+| `f5721ae67` #642 | Speaker EQ moved to `speaker_eq.c` | **Not taken** — a bit-identical refactor. |
+| `c1f7df8c8` #678 | Move model arenas | **N/A** — no `move_model.c`. |
+| `53eb2abce`, `8458612c2` (merge `7e33a1fdd` #695), `2ec084e82` #728 | `tts.json` single writer; `/schwung-tts` docs | **Not reached** — overtake skips Shift+Menu, the only path that changes the settings; #728 only with #691. |
+| `d4a862f44` | Tests: `usleep` under `-std=c11` | **N/A** — `test_align_capture.c` not carried. |
+| `a3139eeab` #675, `63787de8b` #677, `35f401c38` #679, `5e7212a9a`, `acaa34f92` #697 (merge), `c247e4301`, `673e67ab6` #709, `7175f155a` #713, `b9815aeee` #721, `9c54d4489` #739, `753ee1ab6` #750 | Releases 1.8.0 – 1.10.0 | **Skipped** — release tooling. `src/host/version.txt` stays 1.7.3: a bump would claim host APIs this fork has not ported. ⚠ 10 catalog modules now ask for more than 1.7.3; dAVEBOx loads them anyway, and whether this host has the 1.8–1.10 APIs they use is not surveyed. |
+| `527176883` #751, `02945403e` #755, `a69c5f20f` #754, `a574ad8b2` #753, `8ac055d04` #745, `f5dddf680` #737, `0caa85969` #741, `b5267110a` #736, `09acfbbed` #734, `187f55df6` #732, `878f8a643` #729, `842f3e04e` #730, `af068aa85` #731, `90e5223fa` #727, `4294e35b8` #725, `1a7ed4b20` #726, `5cb5f5063` #723, `175eb17ca` #724, `cd168db5c` #722, `42ad0f4e5` #719, `2edec3c9a` #715, `871b5e8e7` #718, `e9483b26f` #717, `558aabb8e` #655, `7215b85f9` #699, `b3c1e4689` #702, `8515a72ff` #704, `eb9360024` #710, `538b63e83` #708, `91eaa34ec` #706, `fbef7127c` #705, `b8926a6e1` #703, `05649750c` #693, `f288066e1` #685, `956a1f6d7` #687, `7baaa82f4` #671, `b623b1c59` #686, `6486683fe` #684, `a34c7cbbc` #659, `9dca92b56` #654, `c4c0b6c58` #653, `5e98252a1` #651, `72d9a4106` #656, `586aebd43` #648, `e877ed64b` #634, `4a526610c` #632, `b3ab206f1` #606 | Catalog entries and descriptions | **Skipped** — catalog only (this fork fetches the catalog by URL). |
 
 ### Reviewed 2026-10-05 — `v1.5.0` → `v1.7.3` (75 commits, 1 of them a merge)
 
@@ -140,7 +203,7 @@ carries but dAVEBOx never drives is left alone, even where upstream fixed a real
 | `087dc325` #578, `d91c8917` #583, `9d8623a8` #599, `cfeb2b0a` #602, `25d362d3` #610, `8328fb76` #615, `1dda92e9` #618, `911136d7` #621 | Releases 1.6.0 – 1.7.3 | **Skipped** — upstream release tooling. |
 | `89099a14` #554, `7bd9bf9a` #535, `7ff38da3` #555, `1b2ff7d4` #563, `a31b3d19` #584, `f0b22b2f` #585, `ba3b39d3` #590, `aaa9d1d2` #608, `a8386b56` #593, `2467bcc2` #603, `4fc9fdad` #613, `b7f13bb3` #626 | Catalog entries | **Skipped** — catalog only. |
 
-**One past the watermark, unread:** `443466ab` #606 (catalog: SetBfree) — catalog-only by its title.
+**One past the watermark, unread:** `443466ab` #606 (catalog: SetBfree) — catalog-only by its title. Listed in the 2026-12-17 window as `b3ab206f1`.
 
 #### Module compatibility at 1.7.3
 

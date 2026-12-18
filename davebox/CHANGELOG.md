@@ -144,6 +144,33 @@ the section into a versioned heading at release time.
   clips?" as the Move does, and a Move instrument another track already plays is not offered.
 
 ### Fixed
+- **The browser connection can no longer load code onto the Move.** A request through it could
+  tell the Move to load any file as an effect, and any website open in your browser could send one.
+  It now refuses any request that loads a module or names a file, and refuses requests from other
+  websites, and the Move loads instruments and effects only from its own module folders.
+- **A `]` or `}` in a preset or effect name no longer breaks the saved setup**: the file that keeps
+  your Master FX and slots between launches was cut short at that character and could not be read
+  back.
+- **A USB MIDI controller can no longer hold [Shift] down**: its CC 49 was read as the Move's own
+  [Shift], and some of its notes as the volume knob's touch and the pads.
+- **Tempo-synced effects hold a steady tempo while dAVEBOx follows Move's clock**: delays and other
+  synced effects bent in pitch every beat or two.
+- **Move tracks reach dAVEBOx's buses on a Move with any name.** On a Move renamed to, say, "Move3",
+  they never went through the buses and the Move bus controls did nothing; with a second Move on the
+  network, dAVEBOx could pick up that one instead.
+- **A knob turn continues from the value the module is playing**: when a module or automation had
+  moved a parameter, the next turn jumped back to where your hand left it. While you hold a step
+  the knob still edits the step's lock.
+- **The Preset row on My Presets shows `*` as soon as you turn a knob**, not only after you left
+  the editor and came back.
+- **My Presets opens on the preset that is loaded**, not on the first one.
+- **A knob a module leaves empty stays empty** in the editor: the knobs after it slid over and
+  landed on the wrong parameters.
+- **Turning a knob that shows or hides others no longer stutters**: the page was rebuilt on every
+  step of the turn.
+- **A module's live display in the editor (a meter or a playhead) moves smoothly**: it updated a
+  few times a second.
+- **The release includes every third-party licence notice it owes.**
 - **A project opens with Session View at row 1.** It kept the last project's scroll, so a project
   with only its first rows filled looked empty until you scrolled back up.
 - **Opening a project is up to 6 seconds faster**: about half of all opens held the loading screen
