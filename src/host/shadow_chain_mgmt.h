@@ -536,8 +536,4 @@ int shadow_handle_slot_param_get(int slot, const char *key, char *buf, int buf_l
 int shadow_param_publish_response(uint32_t req_id);
 void shadow_inprocess_handle_param_request(void);
 
-/* One slot per frame: cache whether its generator declared
- * capabilities.touch_observe (shadow_chain_dispatch_touch_to_slots reads it). */
-void shadow_chain_refresh_touch_observe_tick(void);
-
 #endif /* SHADOW_CHAIN_MGMT_H */

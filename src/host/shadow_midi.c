@@ -17,7 +17,6 @@
 #include "ui_midi_out_ring.h"
 #include "ui_midi_dsp_ring.h"
 #include "ui_midi_out_carry.h"
-#include "touch_observe.h"      /* touch_observe_is_edge */
 
 /* ============================================================================
  * External cable-2 dispatch ring
@@ -499,36 +498,6 @@ void shadow_chain_broadcast_realtime(uint8_t status)
             pv2->on_midi(host_chain_slots[i].instance, msg, 1,
                          MOVE_MIDI_SOURCE_EXTERNAL);
         }
-    }
-}
-
-/* capabilities.touch_observe: a knob (0-7) or jog (9) touch edge from Move's
- * own surface, copied to every active slot whose sound generator asked for
- * it, tagged MOVE_MIDI_SOURCE_TOUCH so the chain hands it to the synth alone.
- * Nothing is taken away from anyone: the UI and Move see the touch exactly as
- * before. The dedup is the cable-2 dispatchers' rule: an event that stays in
- * the mailbox for a second frame keeps its timestamp, so it fires once. */
-void shadow_chain_dispatch_touch_to_slots(const uint8_t *slot8)
-{
-    static event_dedup_entry_t dedup[EVENT_DEDUP_RING_SIZE];
-    static int dedup_head = 0;
-    const plugin_api_v2_t *pv2 = *host_plugin_v2;
-    if (!pv2 || !pv2->on_midi || !slot8) return;
-
-    if (!touch_observe_is_edge(slot8)) return;
-    if (event_dedup_check_and_record(dedup, &dedup_head, slot8)) return;
-
-    uint8_t msg[3] = { slot8[1], slot8[2], slot8[3] };
-    for (int i = 0; i < SHADOW_CHAIN_INSTANCES; i++) {
-        if (!host_chain_slots[i].touch_observe ||
-            !host_chain_slots[i].active || !host_chain_slots[i].instance)
-            continue;
-        /* This host parks a silent slot; a touch is a performance gesture,
-         * so it wakes the synth as any MIDI dispatched to a slot does. */
-        host_slot_idle[i] = 0;
-        host_slot_silence_frames[i] = 0;
-        pv2->on_midi(host_chain_slots[i].instance, msg, 3,
-                     MOVE_MIDI_SOURCE_TOUCH);
     }
 }
 
@@ -1059,18 +1028,6 @@ void shadow_dispatch_cable2_channeled_slots(void)
 
     uint8_t *in_src = *host_global_mmap_addr + MIDI_IN_OFFSET;
 
-    /* If any THRU slot exists, shadow_dispatch_direct_external_midi already
-     * fires FX_BROADCAST + master-FX forward this frame; skip them here to
-     * avoid double-dispatching audio FX (e.g. ducker) on the same event. */
-    int has_direct = 0;
-    for (int s = 0; s < SHADOW_CHAIN_INSTANCES; s++) {
-        if (host_chain_slots[s].channel == -1 &&
-            host_chain_slots[s].forward_channel == -2) {
-            has_direct = 1;
-            break;
-        }
-    }
-
     /* 8-byte stride (USB-MIDI + timestamp); don't break on zero. */
     for (int i = 0; i + 8 <= SHADOW_MIDI_IN_BYTES; i += 8) {
         uint8_t header = in_src[i];
@@ -1143,35 +1100,10 @@ void shadow_dispatch_cable2_channeled_slots(void)
                 host_slot_fx_silence_frames[s] = 0;
             }
 
-            /* Remap to the slot's forward channel, exactly as the MIDI_OUT
-             * echo path does. Without it a module that forces a channel
-             * (JV-880's default_forward_channel 1, Patch mode) ignored an
-             * external keyboard on any other channel -- and the echo copy that
-             * WOULD have been remapped is dropped as a duplicate of this one,
-             * so the note vanished (schwung-jv880#4). THRU slots never get
-             * here, and THRU resolves to the original channel anyway. */
-            uint8_t msg[3] = { shadow_chain_remap_channel(s, status), d1, d2 };
+            uint8_t msg[3] = { status, d1, d2 };
             if (shadow_chain_apply_transpose(s, msg))
                 pv2->on_midi(host_chain_slots[s].instance, msg, 3,
                              MOVE_MIDI_SOURCE_EXTERNAL);
-        }
-
-        /* Audio-FX and Master-FX need every cable-2 voice event regardless of
-         * which slot's receive_channel matched. Done here only when no THRU
-         * slot exists — otherwise shadow_dispatch_direct_external_midi already
-         * broadcast this frame. */
-        if (!has_direct) {
-            for (int s = 0; s < SHADOW_CHAIN_INSTANCES; s++) {
-                if (!host_chain_slots[s].active || !host_chain_slots[s].instance)
-                    continue;
-                uint8_t msg[3] = { status, d1, d2 };
-                pv2->on_midi(host_chain_slots[s].instance, msg, 3,
-                             MOVE_MIDI_SOURCE_FX_BROADCAST);
-            }
-            if (host_master_fx_forward_midi) {
-                uint8_t msg[3] = { status, d1, d2 };
-                host_master_fx_forward_midi(msg, 3, MOVE_MIDI_SOURCE_EXTERNAL);
-            }
         }
     }
 }

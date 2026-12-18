@@ -149,7 +149,6 @@ import {
 import {
     chainUiOpen, chainUiClose, chainUiActive, chainUiTick, chainUiMidi, chainUiBack,
     chainUiHoldsPads, chainUiTakeSwap, chainUiDead, chainUiError,
-    chainUiHoldsSteps, chainUiClaimsCc, chainUiReconcileSurface,
     chainUiTakeAction, chainUiRestorePage, chainUiPresetsChanged,
 } from './ui_chain_host.mjs';
 import { isWavPosition, wavSiblingKey }
@@ -2668,7 +2667,7 @@ function openChainScreenIfOwed() {
     const path = engineChainUiPath(S.comp, S.moduleId);
     if (!path) return false;
     const slot = S.slot, comp = S.comp, track = S.track;
-    chainUiOpen({ path, slot, comp, caps: engineModuleCaps(S.comp, S.moduleId), io: {
+    chainUiOpen({ path, slot, comp, io: {
         load: (p) => shadow_load_ui_module(p),
         shiftHeld: () => !!GS.shiftHeld,
         /* The module's own grid marks what dAVEBOx automates, with the circle
@@ -2722,23 +2721,6 @@ export function soundChainTakesPad(status, d1, d2) {
     chainUiMidi(status, d1, d2);
     chainAfterInput();
     return true;
-}
-
-/* Does the module screen take this step button? Only while it claims the
- * steps (claims_surface "steps"): then every step press is the module's and
- * none edits the track underneath, as stock replays no tap to Move. */
-export function soundChainTakesStep(status, d1, d2) {
-    if (!S.active || S.view !== VIEW_CHAIN || !chainUiActive() || !chainUiHoldsSteps()) return false;
-    chainUiMidi(status, d1, d2);
-    chainAfterInput();
-    return true;
-}
-
-/* Once a frame, from the tick: the module screen's surface claim is in force
- * only while that screen is the one up. True = a surface came back to
- * dAVEBOx, which then repaints its pads and steps. */
-export function soundReconcileSurface() {
-    return chainUiReconcileSurface(!!(S.active && S.view === VIEW_CHAIN && chainUiActive()));
 }
 
 function chainAfterInput() {
@@ -10945,25 +10927,21 @@ export function soundOnCC(d1, d2, decodeDelta) {
      */
     /*
      * ⭐ A MODULE'S CHAIN SCREEN gets what stock gives it: every CC but Back.
-     * dAVEBOx keeps Volume and Note/Session, because the sequencer is still
-     * running under it. Shift and Mute go to the module AND on to dAVEBOx
-     * (Shift+Volume is the track level everywhere; the module reads Mute for
-     * its own gestures). Play and Record do the same — on stock they reach the
-     * module's screen AND Move's transport — unless the module CLAIMS them
-     * (claims_ccs), when they are the module's alone, as a claim withholds
-     * them from Move there. Shift+jog leaves, as on the canvas.
+     * dAVEBOx keeps the same few the canvas screen keeps — Volume, Note/
+     * Session, Play, Record — because the sequencer is still running under
+     * it. Shift and Mute go to the module AND on to dAVEBOx (Shift+Volume is
+     * the track level everywhere; the module reads Mute for its own gestures).
+     * Shift+jog leaves, as on the canvas.
      */
     if (S.view === VIEW_CHAIN && chainUiActive()) {
         if (d1 === 14 && GS.shiftHeld && d2 !== 0) {
             /* Closes and does NOT consume, as on the canvas: the turn goes on
              * to dAVEBOx, so the gesture that gets you out also moves you on. */
             closeChainScreen();
-        } else if (d1 !== 79 && d1 !== 50 && d1 !== 51) {
+        } else if (d1 !== 79 && d1 !== 50 && d1 !== 51 && d1 !== 85 && d1 !== 86) {
             chainUiMidi(0xB0, d1, d2);
             chainAfterInput();
-            const shared = d1 === 49 || d1 === 88 ||
-                ((d1 === 85 || d1 === 86) && !chainUiClaimsCc(d1));
-            if (!shared) return true;
+            if (d1 !== 49 && d1 !== 88) return true;
         }
     } else
     if (S.view === VIEW_CANVAS && canvasEditActive() &&

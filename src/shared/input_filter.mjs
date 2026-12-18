@@ -115,15 +115,7 @@ const buttonAnim = new Array(128).fill(0);
  * — nothing is cached then, so a caller keeping its own cache must not either.
  * An unchanged (cached) colour returns true: the hardware already shows it.
  * `anim` is the animation channel (0 = set at once; see the note above). */
-/* A gate a host may install over the note LEDs: called with the note, it
- * answers false for a write that must not go out — a surface a module's own
- * screen has taken. A refused write is reported as sent and leaves the cache
- * as it was, so whoever painted under the claim repaints once it lifts. */
-let ledGate = null;
-export function setLedGate(fn) { ledGate = typeof fn === 'function' ? fn : null; }
-
 export function setLED(note, color, force = false, anim = 0) {
-    if (ledGate && ledGate(note) === false) return true;
     anim &= 0x0F;
     if (!force && ledCache[note] === color && ledAnim[note] === anim) return true;
     const sent = move_midi_internal_send([0x09, MidiNoteOn | anim, note, color]);

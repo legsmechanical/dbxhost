@@ -2743,16 +2743,6 @@ static JSValue js_host_get_device_ip(JSContext *ctx, JSValueConst this_val,
     return JS_NewString(ctx, best);
 }
 
-/* shadow_overtake_move_inject_active() -> 1. Upstream's capability sentinel
- * (#293): an overtake DSP's midi_inject_to_move reaches Move while the
- * takeover is active. True here: the shared inject ring this host gives an
- * overtake DSP is never diverted during a takeover (shadow_drain_midi_inject). */
-static JSValue js_shadow_overtake_move_inject_active(JSContext *ctx, JSValueConst this_val,
-                                                     int argc, JSValueConst *argv) {
-    (void)this_val; (void)argc; (void)argv;
-    return JS_NewInt32(ctx, 1);
-}
-
 static JSValue js_host_vol_block(JSContext *ctx, JSValueConst this_val,
                                   int argc, JSValueConst *argv) {
     (void)this_val;
@@ -3476,10 +3466,6 @@ static void init_javascript(JSRuntime **prt, JSContext **pctx) {
     /* Register pad block function */
     JS_SetPropertyStr(ctx, global_obj, "host_pad_block", JS_NewCFunction(ctx, js_host_pad_block, "host_pad_block", 1));
     JS_SetPropertyStr(ctx, global_obj, "host_vol_block", JS_NewCFunction(ctx, js_host_vol_block, "host_vol_block", 1));
-    /* Upstream's name for the same claim (#291): an overtake tool takes CC 79
-     * and the master-touch note 8 from Move. One flag, two names. */
-    JS_SetPropertyStr(ctx, global_obj, "shadow_set_overtake_suppress_master_volume", JS_NewCFunction(ctx, js_host_vol_block, "shadow_set_overtake_suppress_master_volume", 1));
-    JS_SetPropertyStr(ctx, global_obj, "shadow_overtake_move_inject_active", JS_NewCFunction(ctx, js_shadow_overtake_move_inject_active, "shadow_overtake_move_inject_active", 0));
     JS_SetPropertyStr(ctx, global_obj, "host_get_device_ip", JS_NewCFunction(ctx, js_host_get_device_ip, "host_get_device_ip", 0));
 
     /* Build facts a module needs to run on more than one host (param namespaces
@@ -3564,7 +3550,7 @@ static int process_shadow_midi(JSContext *ctx, JSValue *onInternal, JSValue *onE
         uint8_t msg[3] = { shadow_ui_midi_shm[i + 1], shadow_ui_midi_shm[i + 2], shadow_ui_midi_shm[i + 3] };
         handled = 1;
         if (cable == 2) {
-            /* The host router dispatches to the active tool, or the surface. */
+            /* Re-lookup onMidiMessageExternal each time in case overtake module replaced it */
             JSValue freshExternal;
             if (getGlobalFunction(ctx, "onMidiMessageExternal", &freshExternal)) {
                 callGlobalFunction(ctx, &freshExternal, msg);

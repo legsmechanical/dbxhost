@@ -817,10 +817,6 @@ typedef struct chain_instance {
      * the ~0.5 s probe interval -- which reads to the user as the input being
      * gated (upstream #515). */
     int synth_requires_continuous;
-    /* 1 = the sound generator declared capabilities.touch_observe: knob 0-7
-     * and jog 9 touch edges (MOVE_MIDI_SOURCE_TOUCH) go to it and nothing else
-     * in the slot (v2_on_midi). The shim asks for it as get_param "touch_observe". */
-    int synth_touch_observe;
     
     /*
      * Scratch for chain_mod_refresh_target_param_cache's parse.

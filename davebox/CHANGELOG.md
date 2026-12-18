@@ -146,17 +146,14 @@ the section into a versioned heading at release time.
   clips?" as the Move does, and a Move instrument another track already plays is not offered.
 
 ### Fixed
-- While dAVEBOx is suspended, a USB MIDI keyboard reaches every Schwung slot's audio effects and Master FX (a ducker keyed to it now fires), and a module that forces its MIDI channel hears the keyboard on any channel, as on Schwung.
-- A tool from the Tools menu that takes the volume knob for itself, checks that its notes reach Move, or shows the Move's network address now does so as on Schwung (`shadow_set_overtake_suppress_master_volume`, `shadow_overtake_move_inject_active`, `host_get_device_ip`).
+- A module that shows the Move's network address (`host_get_device_ip()`) now gets it, as on Schwung.
 - A module that draws its own knob page now shows which of its parameters you automate in dAVEBOx, with the same filled or empty circle as dAVEBOx's own editor. A module that imports Schwung's automation mark now loads.
 - A module that draws its own screen with Schwung's shared helpers now loads in dAVEBOx when it uses the newer ones (a scrollbar, a save-name preview, a footer given as a list of hints, a "Head: Tail" fit, a big value, an "is anything moving" check); before, the whole module UI failed to load. A footer given as a list of hints now prints them, rather than the list as raw text.
 - A module's knob page in the sound editor now honours four things a module can say about a parameter, as on Schwung: `display: "big"` shows the value in big digits (a trig condition, a swing percentage) with no option panel over it; `peek: false` turns an option without the panel; `commit: "release"` tells the module only where you let go of the knob; and `turn: "absolute"` turns a two-option choice by direction. A module LFO picture synced to a note value now draws at the speed it plays.
-- Tools and modules that use Schwung's named colors get Schwung's whole palette, at Schwung's colors: a tool importing a newer color name no longer fails to open, and eight names no longer paint a different color than on Schwung. dAVEBOx's own colors are unchanged.
-- A tool opened from the Tools menu can read the session's key, scale, tempo and transport (`host_get_move_info`), as it reads Move's on Schwung.
+- Modules that use Schwung's named colors get Schwung's whole palette, at Schwung's colors: a module importing a newer color name no longer fails to open, and eight names no longer paint a different color than on Schwung. dAVEBOx's own colors are unchanged.
+- A module can read the session's key, scale, tempo and transport (`host_get_move_info`), as it reads Move's on Schwung.
 - A module that declares its own settings (an API key, a mode) can be set up from the browser again: the Settings page lists each one below the host's settings, and a value set there is the one Schwung shows and the module uses (Schwung 1.10).
 - In the browser's Sound view, a module's own editor is as tall as it is, instead of a fixed box that cut off a tall editor or left empty space under a short one. An effect on a Move track now shows its own editor and name there, and an editor now shows the values a knob moved for it (a macro) without reopening it. A module installed among utilities or other modules has its editor found too, and a Master FX editor opened in its own tab drives the Master FX instead of the first track (Schwung 1.10).
-- A module with its own screen can take the pads and steps while that screen is up, as on Schwung (`claims_surface`): its colors are no longer painted over, and dAVEBOx's come back when you leave. Play and Record reach a module's own screen too, and are its alone when it claims them.
-- A tool opened from the Tools menu gets external MIDI only while it is open, and gives it back when it closes; a module's screen can no longer leave its own handlers behind (Schwung 1.8).
 - **A module that draws its own editor screen now has My Presets and Module pages**, with the same
   rows as dAVEBOx's own editor: load, save, Save As, delete, help, swap. After a preset list, help or
   the swap list, Back returns to the module's screen on the page you left from.
@@ -167,9 +164,6 @@ the section into a versioned heading at release time.
   and the web manager did not show it. Now the session restarts it as Schwung does, the web
   manager's System page shows its state and log with Enable, Disable and Restart, and Schwung takes
   it back over when you leave, with no second copy.
-- **An instrument that asks for the knob and jog touches now gets them** in a dAVEBOx session, as
-  it does in Schwung: touching a knob or the jog wheel reaches it at once, while dAVEBOx's own
-  knob and jog behavior stays as it was.
 - **A chain LFO or modulation aimed at one pad, voice or part of a module now uses that parameter's
   range**: on a module that declares its pads once and names each pad's keys from a pattern (a
   `pad3_tune`), the chain knew nothing about those keys, so an LFO on one had no range and its value

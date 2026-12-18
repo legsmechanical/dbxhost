@@ -133,11 +133,6 @@ void shadow_chain_dispatch_midi_to_slot_direct(int slot, const uint8_t *pkt, int
  * status byte). For internally generated transport clock. */
 void shadow_chain_broadcast_realtime(uint8_t status);
 
-/* Copy a raw MIDI_IN slot (8 bytes) that is a knob 0-7 / jog 9 touch edge on
- * cable 0 to every active slot whose loaded generator declared
- * capabilities.touch_observe, as MOVE_MIDI_SOURCE_TOUCH. */
-void shadow_chain_dispatch_touch_to_slots(const uint8_t *slot8);
-
 /* Dispatch external MIDI from MIDI_IN cable 2 directly to slots configured
  * for passthrough (receive=All, forward=THRU).  Bypasses Move's MIDI_OUT
  * channel remapping so that MPE per-note expression data stays on the

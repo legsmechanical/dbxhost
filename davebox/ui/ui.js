@@ -91,7 +91,7 @@ import { applyBankPick, heldStepJog, bankMapArmable, bankMapScreenNow, bankMapBe
 import { standDownBankDisplay } from './ui_state.mjs';
 import { _onCCMsg, syncCoRunShift } from './ui_input_cc.mjs';
 import { songJobLock, songAnyViewInput } from './ui_song.mjs';
-import { soundChainTakesPad, soundChainTakesStep, soundSetChainPadReplay, soundActive, soundOpen, soundResting, soundExit, soundOnCC, soundTrackModifier, soundOnNote, soundOnMidiRaw,
+import { soundChainTakesPad, soundSetChainPadReplay, soundActive, soundOpen, soundResting, soundExit, soundOnCC, soundTrackModifier, soundOnNote, soundOnMidiRaw,
          installGateMemoInvalidation, soundSeqMirror, soundCanvasExternalMidi } from './ui_sound.mjs';
 import { soundModeCovered } from './ui_render.mjs';
 import { armCardHold } from './ui_prefs.mjs';
@@ -752,11 +752,6 @@ function _dispatchBelowJogRouter(data, status, d1, d2) {
     if (d1 >= TRACK_PAD_BASE && d1 < TRACK_PAD_BASE + 32 && !_modulePadReplaying) {
         const _k = status & 0xF0;
         if ((_k === 0x90 || _k === 0x80 || _k === 0xA0) && soundChainTakesPad(status, d1, d2)) return;
-    }
-    /* ...and the step buttons, while it claims them (claims_surface "steps"). */
-    if (d1 >= 16 && d1 <= 31) {
-        const _k = status & 0xF0;
-        if ((_k === 0x90 || _k === 0x80) && soundChainTakesStep(status, d1, d2)) return;
     }
 
     /* Pad pressure arrives as poly aftertouch (0xA0) with the pad note in d1.

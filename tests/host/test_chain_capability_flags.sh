@@ -18,7 +18,6 @@ cc -std=gnu11 -Wall -I"$stub" -Isrc -Isrc/host \
 
 fail=0
 for site in "src/modules/chain/dsp/chain_host.c:requires_continuous_processing" \
-            "src/modules/chain/dsp/chain_host.c:touch_observe" \
             "src/modules/chain/dsp/chain_midi.c:pre_capable"; do
   f="${site%%:*}"; k="${site#*:}"
   ctx="$(grep -n "\"$k\"" "$f" | grep -v '^\s*[0-9]*:\s*/\?\*' || true)"

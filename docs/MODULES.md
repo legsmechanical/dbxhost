@@ -190,13 +190,11 @@ for keys anywhere in `module.json`).
 | `audio_in` | Module uses audio input |
 | `midi_in` | Module processes MIDI input |
 | `midi_out` | Module sends MIDI output (chain MIDI FX, generator tools) |
-| `touch_observe` | Sound generator receives raw capacitive touch edges for Knobs 1–8 (notes 0–7) and the jog wheel (note 9) in `on_midi`, in the same SPI frame, with `source == MOVE_MIDI_SOURCE_TOUCH` (5). That source is how a touch is told apart from a played note 0–9. Touches go to the synth ONLY — never to the slot's MIDI FX, LFO retrigger, audio FX or Move's track. Master-volume touch (note 8) and external-cable notes are excluded. Opt in only for latency-sensitive performance control. This host sends them in every mode, a dAVEBOx session included, as a copy: whatever the screen does with the same touch is unchanged. |
 | `aftertouch` | Module uses aftertouch |
 | `claims_master_knob` | Module handles volume knob (CC 79) instead of host |
 | `claims_edit_ccs` | Module handles Undo (CC 56), Copy (CC 60) and Delete (CC 119) while its UI is on screen; they are withheld from Move firmware for that window. Default off — see "Copy / Delete / Undo" below. |
 | `claims_ccs` | A list of CC numbers the module handles while its UI is on screen; they are withheld from Move firmware for that window. See "Claiming buttons" below. |
 | `claims_edit_ccs` | Shorthand for `claims_ccs: [56, 60, 119]` — Undo, Copy and Delete. Default off. |
-| `claims_surface` | A list of surfaces the module takes while its own screen is up: `"pads"`, `"steps"`. Presses and LEDs both, given back on every exit. See "Claiming the pads and steps" below. |
 | `pre_capable` | (MIDI FX) The module GENERATES notes of its own — a pattern or step generator — so sending its output somewhere besides its own synth makes sense. A hint: stock's per-slot Pre/Post row is offered regardless. |
 | `raw_midi` | Skip host MIDI transforms (velocity curve, aftertouch filter); module may also bypass internal MIDI filters when set |
 | `raw_ui` | Module owns UI input handling; host won't intercept Back to return to menu (use `host_return_to_menu()` to exit) |
@@ -772,12 +770,6 @@ globalThis.chain_ui = {
 ```
 
 Do not override `globalThis.init` or `globalThis.tick` in `ui_chain.js`.
-
-UI-only loads restore the host's callbacks; a callback a module leaves out is
-`null`, never the host's own. A tool launched from the Tools menu receives
-external MIDI in `onMidiMessageExternal` while it is the active tool, and stops
-when it is hidden, exited or suspended. Component editors leave external MIDI
-with the host.
 Make sure to ship `ui_chain.js` in your build/install step if you use it.
 
 In dAVEBOx's module screen, `shadow_component_trailing_menus()` / `shadow_component_run_action()`
@@ -891,32 +883,6 @@ module, and a module gets the bare buttons only.
 Press/release pairing is latched per button: whoever receives the press also
 receives the release, even if the claim changes mid-hold. Neither Move nor the
 module can be left believing a button is still held.
-
-#### Claiming the pads and steps (`capabilities.claims_surface`)
-
-A module that draws its own screen (`ui_chain.js`) and paints the pads or step
-buttons can take them for as long as that screen is up:
-
-```json
-{ "capabilities": { "claims_surface": ["pads"] } }
-```
-
-- **`"pads"`** sends every pad press to the module, as `host_pad_block` does,
-  without the module raising it.
-- **`"steps"`** sends every step press to the module; none reaches the
-  sequencer underneath. Only claim the steps if the module uses them.
-- **The LEDs are the module's** while it holds them: nothing else repaints them
-  over its colours, and on every exit they are given back and repainted.
-- **`onSurfaceClaimed(bits)`**, optional, in `globalThis.chain_ui`: called each
-  time the module gains a surface it did not hold, with `bits` = `1` pads,
-  `2` steps — its cue to paint them.
-
-Unknown surface names are ignored. In a dAVEBOx session the surfaces are
-dAVEBOx's, so it is dAVEBOx that stands aside and repaints.
-
-**Play and Record on a module's own screen.** They reach the module, as every
-CC does, and still reach the transport, unless the module lists them in
-`claims_ccs`, which makes them the module's alone.
 
 #### Pad presses in a canvas UI
 

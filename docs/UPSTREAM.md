@@ -100,37 +100,49 @@ mutation-checked; device status is in each row.
 #### Module compatibility at 1.10 (pass of 2026-12-18)
 
 The rule for this pass: anything upstream changed on the host side that a module can declare, call,
-import or rely on is ported, whatever window it landed in. What a module written for Schwung 1.10
-gets here:
+import or rely on is ported, **unless it conflicts with dAVEBOx's own design** — dAVEBOx is an
+integrated environment, not a Schwung that runs a sequencer. A declaration dAVEBOx does not honour
+degrades: the module loads and runs, and does not get that one thing. What a module written for
+Schwung 1.10 gets here:
 
 - **ABI: unchanged.** Plugin, audio FX and MIDI FX headers as at 1.7.3. `MOVE_MIDI_SOURCE_DIRECT`
-  moved from 5 to 64 (`5dce46265`) so upstream's `MOVE_MIDI_SOURCE_TOUCH` keeps its value 5.
-- **`module.json`:** `capabilities.touch_observe` (`c5aa30760`); `claims_surface` and `claims_ccs`
-  on a module's own screen (`87095f5c6`); rack templates and their instance keys, a repeated
-  hierarchy key keeping its first declaration (`c6c521afd`, `594dfb56d`); `display:"big"`,
-  `peek:false`, `commit:"release"`, `turn:"absolute"`, synced LFO rate (`63297ff15`); module
-  services (`5102af7a5`); per-module settings from `settings-schema.json`, on `/config`, in the
-  files stock reads (`5199d25e2`).
+  moved from 5 to 64 (`5dce46265`): upstream's header gives 5 to `MOVE_MIDI_SOURCE_TOUCH`, and this
+  host must not mean something else by it.
+- **`module.json`:** rack templates and their instance keys, a repeated hierarchy key keeping its
+  first declaration (`c6c521afd`, `594dfb56d`) — what dAVEBOx's LFO targets, macros and automation
+  read; `display:"big"`, `peek:false`, `commit:"release"`, `turn:"absolute"`, synced LFO rate in
+  dAVEBOx's module editor (`63297ff15`); module services (`5102af7a5`); per-module settings from
+  `settings-schema.json`, on `/config`, in the files stock reads (`5199d25e2`).
 - **Shared imports** (`/data/UserData/schwung/shared/*`): Schwung's palette in `constants.mjs`
   (`ede2e44f3`); every named export a 1.10 module imports from the UI helpers (`529e63535`),
-  `drawAutomatedMark` with `io.isAutomated` honoured (`76db0434f`); `text_scroll.fitScrollWindow`
-  (`c3f408211`); `ui_module_load.mjs` (`453387179`). Pinned by
-  `tests/host/test_shared_ui_module_exports.sh`.
-- **JS globals:** `host_get_move_info()` reads what the session publishes (`6e3fa10ec`);
-  `shadow_set_overtake_suppress_master_volume`, `shadow_overtake_move_inject_active`,
-  `host_get_device_ip` (`9c37eb09e`); `shadow_component_trailing_menus` /
-  `shadow_component_run_action` on a module's own screen (`a81ae7065`).
-- **Inputs:** external MIDI, the jog touch and `sourcePath()` on a canvas (`a81ae7065`); external
-  MIDI to audio FX and Master FX, remapped to the forward channel (`a4b72f2ba`, while a session is
-  suspended).
+  `drawAutomatedMark` with `io.isAutomated` answered from dAVEBOx's lanes (`76db0434f`);
+  `text_scroll.fitScrollWindow` (`c3f408211`). Pinned by `tests/host/test_shared_ui_module_exports.sh`.
+- **JS globals:** `host_get_move_info()` reads what dAVEBOx publishes (`6e3fa10ec`);
+  `host_get_device_ip`; `shadow_component_trailing_menus` / `shadow_component_run_action` on a
+  module's own screen, answered with dAVEBOx's own My Presets and Module rows (`a81ae7065`).
+- **Inputs:** external MIDI, the jog touch and `sourcePath()` on a canvas (`a81ae7065`) — copies;
+  the note still plays and records on the track.
 - **Web:** `index.html` pages, `viz.extra_keys` (`f1909527a`, `56935cc64`); a panel at every
   position (`8e4b51494`).
+- **Not taken — dAVEBOx's design** (each was ported, then reverted the same day):
+  - `claims_surface` (#742) and `claims_ccs` on a module's own screen (#633): while a sound is
+    edited the steps stay in reach, so a parameter can be locked while it is explored; pads play and
+    record on the track; Play and Record are dAVEBOx's transport. A module declaring them gets its
+    screen without them.
+  - `capabilities.touch_observe` (#530): see that row.
+  - Everything that assumes a tool runs inside a session — the tool's external-MIDI handover
+    (#672, `ui_module_load.mjs`), `shadow_set_overtake_suppress_master_volume` (#291),
+    `shadow_overtake_move_inject_active` (#293). dAVEBOx offers no Tools from inside a session.
+    `ctx.openFileInTool` / `host_open_file_in_tool` answer `false` for the same reason; that is the
+    answer, not a gap.
+  - External MIDI to audio FX / Master FX and the forward-channel remap while a session is
+    suspended (`403a1f6d9`, #707, `68e3b3745`): they change what a keyboard does by going around
+    dAVEBOx's own MIDI routing.
 - **Host-internal, not taken:** `host_cc_claim_set`, `host_cc_learn`, the analytics globals and
   `move_midi_cable_send` are called only by upstream's own shadow UI; no module calls them.
 - **Exact tempo while Move plays** (upstream reads it from its live model of Move's set): not
   taken. This fork carries no such model; dAVEBOx declares its exact tempo every block, except under
   Clock Follow, where `get_bpm()` is the steady 16-beat fit.
-- **Open:** `ctx.openFileInTool` / `host_open_file_in_tool` return `false` (see 1.7.3 below).
 
 | Upstream | What | Decision |
 |---|---|---|
@@ -149,14 +161,14 @@ gets here:
 | `83d5a3db0` #747 | Manager requires Move Manager's sign-in (`open_tool_cmd = 2`) | **Decision owed** — showing the code means dAVEBOx stepping aside from Move's screen. The socket's origin check (`b0367e3f6`) is in. |
 | `8055d0870` #720 | Web manager settings reach the device | **Decision owed** — keep the Config page's host rows (then take the adopt logic) or remove them; this fork has the revert bug (`shadow_ui.js` writes startup values over manager edits). Separately, `applyShmSetting` returns early on `app.shm == nil`. |
 | `50944531d` #744 | Song Mode: Shift+Step 2/3/13 belong to the tool | **Decision owed** — in SA, Shift+Step 13 is dAVEBOx's door to the host Tools menu. |
-| `403a1f6d9` | External MIDI reaches audio FX and Master FX without a THRU slot | **Ported** — `shadow_midi.c` as upstream; `tests/host/test_cable2_fx_broadcast.{c,sh}` adapted to this fork's link points. Reach: while a session is suspended, and outside one. |
+| `403a1f6d9` | External MIDI reaches audio FX and Master FX without a THRU slot | **Not taken — dAVEBOx's design** (ported and reverted 2026-12-18): reachable only while a session is suspended, where it changes what a keyboard does by going around dAVEBOx's own MIDI routing |
 | `527fcaa75` #691 | Speech synthesis moves into a `schwung-tts` sidecar | **Decision owed** — dAVEBOx never speaks, but `davebox-shim.so` links eSpeak (GPL-3.0); port the sidecar or build SA without `SCREEN_READER`. Runtime: stock 1.10's sidecar exits with MoveOriginal; no SHM clash. |
 | `2b474068b` #749 | Module services: a supervised background process | **Ported** (services part only) — during a session this host's manager supervises stock's module services through stock's own `services.json`, `services/<id>.{pid,log}` (`-services-base`, default `/data/UserData/schwung`): adopts by pid file, restarts with upstream's backoff and limits, same `/api/services`; status and switches on the System page (no module pages here). Install/update/uninstall hooks not carried: this manager installs nothing. Sign-in, CSRF changes, `open_tool_cmd = 2`, display-server listen and `install.sh` parts of the squash **skipped**. Go tests ported (Linux-only ones run in the container); not run on a device. |
-| `af210159b` #707, `68e3b3745` | Remap external (cable-2) MIDI to the slot's forward channel | **Ported** — as upstream, with its pin (`tests/host/test_cable2_remaps_forward_channel.sh`). Reach: while a session is suspended, and outside one. |
+| `af210159b` #707, `68e3b3745` | Remap external (cable-2) MIDI to the slot's forward channel | **Not taken — dAVEBOx's design** (ported and reverted 2026-12-18): as `403a1f6d9` |
 | `900eaf3e9` #641, `da23e0e11` #664 | One standalone launch at a time; the lock in `/dev/shm`; a tool launch clears the boot strike | **Compatible** — stock 1.10's script holds its own lock for the whole session; harmless to users. ⚠ `standalone/scripts/install-sa.sh` copies this fork's `launch-standalone.sh` over stock's on a developer install, so the test Move runs a different launch path than users — decision owed. |
 | `31cb37b17` #733, `9514be720` #735 | Heal keeps the stock Move binary; the stock one is the ELF | **Compatible** — stock 1.10's heal still blesses this fork's helpers. **Deferred, after 2.5:** an ELF check before running `/opt/move/MoveOriginal`. |
 | `ec30c269a` #661, `5cde0269a` #673 | "My Presets" on Master FX / Send positions | **Not taken — host screen**; dAVEBOx has its own My Presets for `master_fx:` / `send_fx:`. |
-| `ef1ca7d67` #672 | Preserve host MIDI handlers across UI-only module loads | **Ported** `453387179` — `ui_module_load.mjs`; a tool from the Tools menu owns external MIDI only while it is active, and dAVEBOx's loaders keep saving and restoring their own handlers |
+| `ef1ca7d67` #672 | Preserve host MIDI handlers across UI-only module loads | **Not taken — dAVEBOx's design** (ported and reverted 2026-12-18): it is about a tool's external MIDI, and dAVEBOx offers no Tools from inside a session; dAVEBOx's loaders save and restore their own handlers |
 | `959ea31db` #674 | An empty track's sends survive | **N/A** — `slot:empty_send` is not in this fork; dAVEBOx's sends are `move_fx:N:send_a/b`. |
 | `6051483c0` #682 | Long preset names scroll | **Not taken — host screens.** |
 | `faebd16ca` #662 | Delete + jog click removes a device | **N/A** — `chain_editor_chrome.mjs` not in this fork. |
@@ -166,14 +178,14 @@ gets here:
 | `2709216d8` #740 | Step menu on Move 2.2 | **N/A** — `step_menu.c` not carried; dAVEBOx does its own chance. |
 | `b83ee40ba` #743 | Scene edit knob | **N/A** — no scenes here. |
 | `960edb6f2` #631 | Mirror: a fading finger on every control | **Already here** (`72163f0dc`). |
-| `0db8aa679` #633 | `claims_ccs` on a module's own screen | **Ported** `87095f5c6` — `claims_ccs` on a module's own screen (`ui_chain_host.mjs`); Play and Record reach it |
+| `0db8aa679` #633 | `claims_ccs` on a module's own screen | **Not taken — dAVEBOx's design** (ported and reverted 2026-12-18): Play and Record are dAVEBOx's transport; dAVEBOx's module screen passes buttons itself |
 | `707c14d6e` #640 | Widgets in Master FX, sends and a bus | **Not taken** — dAVEBOx's widget loader already reads each bus's `chain_params`. |
 | `7654ddf78` #652, `e8f677de3` #663 | List bodies inside the caller's rect | **Ported** `c3f408211` — list pages stay inside the module's rect; `text_scroll` gains `fitScrollWindow`. Reach: a module's own screen that draws a list in a smaller rect |
 | `fc65a374d` #658 | Per-knob filter for a backwards encoder | **Not taken** — host grid only, off by default. |
 | `faa16bcf9` #669 | Remote UI: every chain position | **Covered on dAVEBOx's Sound view** `8e4b51494` — a module's web panel at every one of dAVEBOx's positions (synth, FX, Master FX, Move-track inserts), sized to itself, with upstream's #253/#273/#274/#363 panel fixes. Upstream's 8-position chains and #638 not carried |
 | `67a1e90c9` #683 | Manager serves a module page named `index.html` | **Ported** `f1909527a`, `56935cc64`, `701e03172` — a module page named `index.html` is served; `viz.extra_keys` are pumped to a module's web panel and dropped on a module swap |
 | `0a7d66020` #700 | Set Pages editor in the manager | **N/A** — set pages were deleted from this fork; dAVEBOx owns projects. |
-| `2fef2674f` #742 | Module surface claims | **Ported** `87095f5c6`, `591f07d51` — `claims_surface` on dAVEBOx's module screen: pads and steps go to the module, its LED writes pass the shared `setLED` gate; dAVEBOx repaints on release |
+| `2fef2674f` #742 | Module surface claims | **Not taken — dAVEBOx's design** (ported and reverted 2026-12-18): while a sound is edited the steps stay in reach (to lock a parameter as it is explored) and pads play and record on the track; a module declaring it gets its screen without them |
 | `0fa5feeb6` #752, `fb2422cf0` #757 | External surfaces: LCXL 3; E16 / EC4 notice a swap | **N/A** — no external-surface code here (deferred as its own project). |
 | `4a2c048b2` #635 | `open_tool_cmd` launches a standalone tool | **N/A** — here `open_tool_cmd` is the session's own boot path. |
 | `eeac6ae86` #636 | Docs: shm files a standalone tool may rely on | **N/A** — tools run with Move stopped; not dAVEBOx's case. |
@@ -263,11 +275,8 @@ carries but dAVEBOx never drives is left alone, even where upstream fixed a real
   - `ctx.sourcePath()`: **works** on every canvas ctx (fullscreen, page, page hooks, hosted bank
     editor). Upstream has it on the fullscreen canvas only.
   - (The four above: `a81ae7065`.)
-  - `ctx.openFileInTool` / `host_open_file_in_tool`: **return `false` — a decision is owed.** A
-    tool started from inside a session replaces the one overtake DSP (dAVEBOx's engine), and the
-    tool's exit (`exitToolOvertake`) unloads that DSP and evicts every parked module, dAVEBOx
-    included. So no tool can come back to dAVEBOx. Returning needs a host change: a second DSP
-    slot, or a tool exit that leaves the parked primary surface alone.
+  - `ctx.openFileInTool` / `host_open_file_in_tool`: **return `false`, by design.** dAVEBOx offers
+    no Tools from inside a session: a tool with its own DSP would replace dAVEBOx's engine.
 - **Nothing crashes or refuses to load.**
 
 
@@ -288,7 +297,7 @@ changes to "Ported" with the commit.
 | `1dfd31f5` | Shim → shadow_ui MIDI delivered in arrival order (both sides walk a ring) | **Ported** (ui_midi_ring.h whole; MIDI_BUFFER_SIZE for SHADOW_UI_MIDI_BYTES; the knob-detent reserve rewritten for the cursor — one acquire load at (wr + RESERVE*4); sizing test dropped; 3-byte dispatch + pad trace kept). Was: **Port owed before release.** Lowest-free-slot producer + index-order consumer reorder a burst of pad/button/knob/external MIDI reaching dAVEBOx. ⚠ The fork-only knob-detent reserve (`shadow_ui_midi_policy.h`) is index-based and must be redone for a ring cursor. |
 | `7776fa11` #519 | param_pages: skip the re-plan when the contract is byte-identical | **Ported** (cherry-pick, 3-way (line offsets only; reviewed against the fork controller, full host + davebox suites pass)). Was: **Port owed before release, hand-merge** (`page_controller.mjs:1106`/`:1171`). Each wasted reload is ≈65 ms on a large module on the preset/selection settle path of dAVEBOx's module editor. |
 | `ae715afc` #511 | viz: LP>HP drawn as two corners; LFO shapes EXP DN/UP, SQU UP/DN, RAMP DN | **Ported** (cherry-pick, clean). Was: **Port owed before release.** Applies cleanly. Without it those names draw as a sine and LP>HP as a band-pass in dAVEBOx's editor. |
-| `6f696f63` #530 | `touch_observe` (knob/jog touch edges to the synth, MIDI source 5); fullscreen canvas `extra_keys` + `fullscreen_live_ms` + `onValues` | **Split.** `onValues`/`fullscreen_live_ms`: **ported** into dAVEBOx's canvas dive (`davebox/ui/ui_canvas.mjs`, `onValues` as `{ values, nowMs }`, interval ≥ 50 ms). Do NOT take the draw-path ctx strip (`DRAW_PATH_HOOKS`); older read-in-draw modules rely on it here. `touch_observe`: **Ported** (2026-12-18) — a catalog module now declares it. Adapted: the raw scan sits at the top of `shim_post_transfer`, before every mode gate, so it reaches slots in a dAVEBOx session; a touch wakes a parked slot (this host parks silent slots and wakes them on any dispatched MIDI); the fork's `MOVE_MIDI_SOURCE_DIRECT` moved from 5 to 64 so TOUCH keeps upstream's 5; the jog-touch UI forward on the display walk was not taken (the fork's `canvas_input` route already carries it); the chain_host.c split budget was kept by moving the LFO engine to chain_mod.c. Was: not taken — no module declared it. |
+| `6f696f63` #530 | `touch_observe` (knob/jog touch edges to the synth, MIDI source 5); fullscreen canvas `extra_keys` + `fullscreen_live_ms` + `onValues` | **Split.** `onValues`/`fullscreen_live_ms`: **ported** into dAVEBOx's canvas dive (`davebox/ui/ui_canvas.mjs`, `onValues` as `{ values, nowMs }`, interval ≥ 50 ms). Do NOT take the draw-path ctx strip (`DRAW_PATH_HOOKS`); older read-in-draw modules rely on it here. `touch_observe`: **Not taken — dAVEBOx's design.** dAVEBOx's knobs and jog are almost never on the instrument's own parameters (they edit clip settings, other tracks, dAVEBOx's banks), so a touch copied to every opted-in synth would fire its touch action while the user does something else, and nothing records it, so it sits outside dAVEBOx's recording and undo. A port would need the touch only while that synth's own page is up on dAVEBOx's knobs, and it to be recordable. |
 | `e63dc2a0` #542 | A held step's lock value drives the graphic, not the live value | **Ported** (cherry-pick, clean — parity, not triggerable in dAVEBOx today). Was: **Optional.** Clean apply; not triggerable in dAVEBOx today (its lane-focus decoration never lands in `modValues`). |
 | `407d3041` #540 | Slot mute/solo follows Move's track, live and from `Song.abl` at boot/set load | **Not taken.** Every dAVEBOx project keeps Move's mixer neutral, so the Song.abl sync would force every slot unmuted/unsoloed on every load and wipe dAVEBOx's own slot Mute/Solo. The live half is inert in overtake. If ever taken, it must skip dbx-host sessions. |
 | `d72a3cf8` | Solo is additive (several slots soloed) | **Not taken — a product decision.** Here solo is exclusive by design (`shadow_chain_set_solo`, `shadow_recount_solo`), across chain slots AND Move FX buses; a port adapts both families. |

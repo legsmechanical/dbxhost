@@ -71,50 +71,10 @@
  * script, the screen SAYS which hook died, and Back still leaves.
  */
 
-import { setLedGate } from '/data/UserData/schwung/shared/input_filter.mjs';
 import { setHostAutomation } from '/data/UserData/schwung/shared/param_pages/page_controller.mjs';
 
 /* The one open screen, or null. */
 let H = null;
-
-/*
- * ⭐ THE SURFACES THE MODULE TAKES — capabilities.claims_surface (Schwung's
- * contract, docs/MODULES.md "Claiming the pads and steps"). On stock a module
- * that declares ["pads"] or ["pads", "steps"] takes them from MOVE while its
- * screen is up: presses go to the module only, Move's LED writes for them are
- * stripped, Move's colours come back on every exit, and the module hears
- * onSurfaceClaimed(bits) when it gains one. In a dAVEBOx session the pads and
- * steps are dAVEBOx's, so it is dAVEBOx that stands aside: its own writes to
- * a claimed surface are refused (the gate below), presses go to the module,
- * and on release dAVEBOx repaints. A write the MODULE makes always passes:
- * the gate is open while a hosted call runs.
- *
- * The claim is RE-DERIVED each frame (chainUiReconcileSurface), never tracked
- * at exits, for stock's reason: the exits cannot be enumerated.
- */
-export const SURFACE_PADS = 1, SURFACE_STEPS = 2;
-const SURFACE_BITS = { pads: SURFACE_PADS, steps: SURFACE_STEPS };
-let surfaceOwned = 0;     /* the bits in force this frame */
-let callDepth = 0;        /* > 0 while a hosted call runs: the module paints */
-const surfaceNote = (n, bits) =>
-    ((bits & SURFACE_PADS) && n >= 68 && n <= 99) || ((bits & SURFACE_STEPS) && n >= 16 && n <= 31);
-setLedGate((note) => surfaceOwned === 0 || callDepth > 0 || !surfaceNote(note, surfaceOwned));
-
-/* The surface bits a module.json's capabilities declare; unknown names are
- * ignored, as stock ignores them. */
-export function surfaceBitsOf(caps) {
-    let bits = 0;
-    const list = caps && caps.claims_surface;
-    if (Array.isArray(list)) for (const n of list) bits |= SURFACE_BITS[String(n)] || 0;
-    return bits;
-}
-/* The CCs a module claims (claims_ccs, plus claims_edit_ccs' Undo/Copy/Delete). */
-function claimedCcsOf(caps) {
-    const out = new Set();
-    if (caps && Array.isArray(caps.claims_ccs)) for (const c of caps.claims_ccs) out.add(c | 0);
-    if (caps && caps.claims_edit_ccs) { out.add(56); out.add(60); out.add(119); }
-    return out;
-}
 
 /* The globals a script may assign at load, saved and restored around it. */
 const LOAD_NAMES = ['init', 'tick', 'onMidiMessageInternal', 'onMidiMessageExternal', 'chain_ui'];
@@ -165,10 +125,9 @@ export function chainUiPathIn(dir, readFile, exists) {
  * Reads and writes go to the host's own shadow_get/set_param for `slot` and
  * `comp`, captured before the call's shims go in.
  */
-export function chainUiOpen({ path, slot, comp, io, caps }) {
+export function chainUiOpen({ path, slot, comp, io }) {
     if (!path || !io || typeof io.load !== 'function') return false;
     H = { path, slot, comp, io, ui: null, padBlock: false, dead: false,
-          surface: surfaceBitsOf(caps), ccs: claimedCcsOf(caps),
           error: '', replay: [], edits: [], wantsSwap: false, action: null,
           lastTick: -Infinity, opening: true };
     const G = globalThis;
@@ -255,31 +214,8 @@ export function chainUiBack() {
     return invoke('handleBack') === true;
 }
 
-/* Does the module hold the pads (host_pad_block raised, or claims_surface
- * "pads" in force, script alive)? */
-export function chainUiHoldsPads() {
-    return !!(H && !H.dead && (H.padBlock || (surfaceOwned & SURFACE_PADS)));
-}
-/* Does it hold the step buttons (claims_surface "steps" in force)? */
-export function chainUiHoldsSteps() { return !!(H && !H.dead && (surfaceOwned & SURFACE_STEPS)); }
-/* Did the module claim this CC (claims_ccs)? A claimed CC is the module's
- * alone; an unclaimed one it shares with dAVEBOx. */
-export function chainUiClaimsCc(cc) { return !!(H && !H.dead && H.ccs.has(cc | 0)); }
-
-/*
- * Once a frame: the surfaces in force are the module's claim while its screen
- * is ON SCREEN (`onScreen`) and alive, else none. Returns true when a surface
- * was RELEASED, which is dAVEBOx's cue to repaint. Gaining one calls the
- * module's onSurfaceClaimed(bits), its cue to repaint.
- */
-export function chainUiReconcileSurface(onScreen) {
-    const want = (onScreen && H && !H.dead) ? H.surface : 0;
-    if (want === surfaceOwned) return false;
-    const gained = want & ~surfaceOwned, released = surfaceOwned & ~want;
-    surfaceOwned = want;
-    if (gained) invoke('onSurfaceClaimed', want);
-    return released !== 0;
-}
+/* Does the module hold the pads (host_pad_block raised, script alive)? */
+export function chainUiHoldsPads() { return !!(H && H.padBlock && !H.dead); }
 
 /* The module asked to be swapped (host_swap_module). Consumed by the asking. */
 export function chainUiTakeSwap() {
@@ -340,10 +276,6 @@ function invoke(hook, ...args) {
 /* The host bindings a chain script expects, with dAVEBOx's meaning for each.
  * Installed for the duration of `body`, then restored exactly. */
 function scoped(body) {
-    callDepth++;
-    try { scopedCall(body); } finally { callDepth--; }
-}
-function scopedCall(body) {
     const G = globalThis;
     const h = H;
     /* The host's real bindings, taken before the shims replace them. */
