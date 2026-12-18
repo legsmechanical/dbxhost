@@ -47,8 +47,8 @@ done
 # too, the saving is gone and nothing says so — the suite stays green at the old
 # cost, which is exactly what happened on the first attempt.
 tickbody=$(awk '/^export function soundTick\(\) \{/{g=1} g{print} g && /^\}$/{exit}' "$f")
-if printf '%s\n' "$tickbody" | grep -Fq "ppModReadsDrop();" && \
-   ! printf '%s\n' "$tickbody" | grep -Fq "PP_MOD_SWEEP_TICKS"; then
+if grep -Fq "ppModReadsDrop();" <<<"$tickbody" && \
+   ! grep -Fq "PP_MOD_SWEEP_TICKS" <<<"$tickbody"; then
   echo "FAIL: the tick empties the modulation cache unconditionally — that is the"
   echo "      per-tick lifetime that measured as a NO-OP (still 1.78 reads/tick)"
   fail=1
@@ -93,8 +93,8 @@ fi
 # shadow_set_param makes "which call site wrote?" a question nobody has to ask.
 need "        ppCondReadsDrop();" \
      "something invalidates on the way to the engine"
-if ! awk '/^export function installGateMemoInvalidation\(\) \{/{f=1} f{print} f && /^\}$/{exit}' "$f" \
-     | grep -Fq "globalThis.shadow_set_param = function"; then
+inst=$(awk '/^export function installGateMemoInvalidation\(\) \{/{f=1} f{print} f && /^\}$/{exit}' "$f")
+if ! grep -Fq "globalThis.shadow_set_param = function" <<<"$inst"; then
   echo "FAIL: the invalidation no longer wraps shadow_set_param — a write that"
   echo "      bypasses queueWrite (reload_level, the preset scan) leaves gates stale"
   fail=1
@@ -113,7 +113,7 @@ fi
 qw=$(awk '/^function queueWrite\(key, val, comp, slot\) \{/{f=1} f{print} f && /^\}$/{exit}' "$f")
 if [ -z "$qw" ]; then
   echo "FAIL: queueWrite not found"; fail=1
-elif ! printf '%s\n' "$qw" | grep -Fq "ppCondReadsDrop();"; then
+elif ! grep -Fq "ppCondReadsDrop();" <<<"$qw"; then
   echo "FAIL: a write does not empty the gate memo — a gate driven by the param"
   echo "      just written would answer from the value before the write"
   fail=1
@@ -127,8 +127,12 @@ fi
 # ⭑ The addressing is IN the key, so a mid-tick retarget cannot be answered from
 # the old track without anyone remembering to clear. The bus rides along because
 # every bus sets S.slot = 0, which is also a real track slot.
+# Captured, never piped into grep -q: under pipefail the producer can take
+# SIGPIPE when grep -q stops reading at its match, and a negated check then
+# fails on a line that is there (the suite flaked on line 51 this way).
+keydef=$(grep -F "const ppCondReadKey" -A 2 "$f")
 for part in "S.slot" "S.comp" "S.bus ? S.bus.id"; do
-  if ! grep -F "const ppCondReadKey" -A 2 "$f" | grep -Fq "$part"; then
+  if ! grep -Fq "$part" <<<"$keydef"; then
     echo "FAIL: the memo key does not carry $part — a gate could be answered from"
     echo "      a different track, component or bus"
     fail=1
