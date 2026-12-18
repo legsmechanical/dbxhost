@@ -17,6 +17,12 @@ cd "$(dirname "$0")/../.."
 # lands after RELEASE_COMMIT_IDLE_MS of stillness, never on the first detent.
 # While it waits, the read rotation must not put the old device value back.
 #
+# The EDIT REPORT (io.onParamEdit, what a recorder writes down) follows the
+# write, not the knob: one report, made just before the one write, carrying
+# the value the turn started from. A recording of every option passed would
+# replay exactly what the module asked never to hear. While a step is held
+# each turn still reports at once (a step holds one value; the last wins).
+#
 # NO APOSTROPHES inside the node script: single-quoted bash string.
 
 if ! command -v node >/dev/null 2>&1; then
@@ -39,7 +45,7 @@ function rig(extra) {
   ];
   const HIER = { modes: null, levels: { root: { label: "T", knobs: ["tgt", "mode"],
     params: CHAIN.map((p) => ({ key: p.key })) } } };
-  const state = { clock: 1000, store: { tgt: "0", mode: "0" }, writes: [] };
+  const state = { clock: 1000, store: { tgt: "0", mode: "0" }, writes: [], step: -1 };
   const io = {
     getParam: (k) => {
       const b = String(k).replace(/^[^:]+:/, "");
@@ -54,6 +60,11 @@ function rig(extra) {
     },
     announce: () => {},
     now: () => state.clock,
+    onParamEdit: (k, wire, prev) => {
+      const b = String(k).replace(/^[^:]+:/, "");
+      state.writes.push("edit:" + b + "=" + wire + "<" + prev);
+    },
+    heldStep: () => state.step,
   };
   const ctl = createController(io);
   ctl.load({ prefix: "synth" });
@@ -65,6 +76,8 @@ const turn = (r, key, n) => {
   for (let i = 0; i < n; i++) { r.state.clock += 40; r.ctl.onKnobTurn(r.state.slot(key), 1, r.state.clock); }
 };
 const tgtWrites = (r) => r.state.writes.filter((w) => w.startsWith("tgt="));
+const tgtEdits = (r) => r.state.writes.filter((w) => w.startsWith("edit:tgt="));
+const tgtLog = (r) => r.state.writes.filter((w) => w.startsWith("tgt=") || w.startsWith("edit:tgt="));
 
 /* ---- peek: false --------------------------------------------------------- */
 {
@@ -87,6 +100,7 @@ const tgtWrites = (r) => r.state.writes.filter((w) => w.startsWith("tgt="));
   turn(plain, "tgt", 16);
   plain.ctl.tick();
   if (tgtWrites(plain).length < 2) bad("an undeclared enum stopped writing per detent: " + tgtWrites(plain));
+  if (tgtEdits(plain).length < 8) bad("an undeclared enum stopped reporting every edit: " + tgtEdits(plain));
 
   const r = rig({ tgt: { commit: "release" } });
   const slot = r.state.slot("tgt");
@@ -96,6 +110,7 @@ const tgtWrites = (r) => r.state.writes.filter((w) => w.startsWith("tgt="));
   if (!shown || shown.index < 1) bad("the peek did not follow the turn while the write waited");
   for (let i = 0; i < 20; i++) { r.state.clock += 100; r.ctl.tick(); }
   if (tgtWrites(r).length) bad("a release-committed key wrote while held: " + tgtWrites(r));
+  if (tgtEdits(r).length) bad("a release-committed key reported edits while held: " + tgtEdits(r));
   /* The rotation must not undo the turn from the device, which still says 0. */
   if (!r.ctl.state || !r.ctl.state.values) bad("the test cannot see the cell value");
   else if (r.ctl.state.values.tgt === "0") bad("the read rotation put the old value back mid-turn");
@@ -103,6 +118,10 @@ const tgtWrites = (r) => r.state.writes.filter((w) => w.startsWith("tgt="));
   const w = tgtWrites(r);
   if (w.length !== 1) bad("the release should write exactly once, got " + JSON.stringify(w));
   else if (w[0] === "tgt=0") bad("the release wrote the old value");
+  /* ONE report, right before the write, from where the turn began. */
+  const log = tgtLog(r);
+  if (log.length !== 2 || log[0] !== "edit:" + w[0] + "<0" || log[1] !== w[0])
+    bad("the release should report once, then write: " + JSON.stringify(log));
 
   /* No release ever seen: the idle backstop lands it, and not before. */
   const n = rig({ tgt: { commit: "release" } });
@@ -111,8 +130,18 @@ const tgtWrites = (r) => r.state.writes.filter((w) => w.startsWith("tgt="));
   if (tgtWrites(n).length) bad("the backstop fired before RELEASE_COMMIT_IDLE_MS");
   n.state.clock += 400; n.ctl.tick();
   if (tgtWrites(n).length !== 1) bad("with no release the value never landed: " + tgtWrites(n));
+  if (tgtEdits(n).length !== 1) bad("the backstop write was not reported once: " + JSON.stringify(tgtLog(n)));
+
+  /* A step held: each turn reports at once (the step keeps the last one). */
+  const h = rig({ tgt: { commit: "release" } });
+  h.state.step = 3;
+  h.ctl.onKnobTouch(h.state.slot("tgt"), true);
+  turn(h, "tgt", 16);
+  if (tgtEdits(h).length < 8) bad("with a step held the turn stopped reporting: " + tgtEdits(h));
+  h.ctl.onKnobTouch(h.state.slot("tgt"), false);
+  if (tgtWrites(h).length !== 1) bad("with a step held the write stopped waiting for release: " + tgtWrites(h));
 }
 
 if (fail) process.exit(1);
-console.log("PASS: peek:false declines the peek; commit:release writes once, where the hand stops");
+console.log("PASS: peek:false declines the peek; commit:release writes and reports once, where the hand stops");
 '

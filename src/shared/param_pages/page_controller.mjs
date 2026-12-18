@@ -635,6 +635,12 @@ export function createController(io = {}) {
      *       order, before the (possibly throttled) write. prevWire is the
      *       value the parameter held before this edit — the "resting" value
      *       a recorder wants for the first edit of a gesture.
+     *       ⚠ A `commit: "release"` key reports ONCE, with the value the
+     *       module is told and the value the turn started from, right before
+     *       that write: the module asked never to hear the values a turn
+     *       passes, so a recorder must not play them back either. Not while
+     *       a step is held (heldStep): a step holds one value, so each turn
+     *       reports at once, as before, and the last one is the step's.
      *   onParamTouch(fullKey, down)  the knob's capacitive touch and release,
      *       resolved to the parameter under it. A release is the end of a
      *       gesture; a touch with no parameter under it fires nothing.
@@ -819,6 +825,9 @@ export function createController(io = {}) {
         settleUntil: Object.create(null),
         /* key -> ms of the last detent, for `commit: "release"` keys only. */
         releaseTurnMs: Object.create(null),
+        /* key -> { prev, meta } for a `commit: "release"` turn whose edit
+         * report waits for the write (see reportReleaseEdit). */
+        releaseEdit: Object.create(null),
         tickCount: 0,
         /* Tick at which the neighbour-prefetch lane may resume; armed on every
          * page change so the arrived page gets one whole pass to itself. See
@@ -1294,6 +1303,7 @@ export function createController(io = {}) {
             s.knobStates = Object.create(null);
             s.lastWriteMs = Object.create(null);
             s.pendingWrite = Object.create(null);
+            s.releaseEdit = Object.create(null);
             return true;
         }
         s.contractUnresolved = false;
@@ -1433,6 +1443,7 @@ export function createController(io = {}) {
         s.knobStates = Object.create(null);
         s.lastWriteMs = Object.create(null);
         s.pendingWrite = Object.create(null);
+        s.releaseEdit = Object.create(null);
         /* A rebuild after a module finishes loading shifts every index, so land
          * by name rather than by position; a first load lands on a grid. */
         s.pageIndex = oldPages.length ? reanchor(oldPages, oldIndex, s.pages) : firstGrid(s.pages);
@@ -1487,6 +1498,7 @@ export function createController(io = {}) {
         s.values = Object.create(null);
         s.knobStates = Object.create(null);
         s.pendingWrite = Object.create(null);
+        s.releaseEdit = Object.create(null);
         warmCurrentPage();
     }
 
@@ -1815,6 +1827,7 @@ export function createController(io = {}) {
                 if (t - s.releaseTurnMs[key] < RELEASE_COMMIT_IDLE_MS) continue;
                 delete s.releaseTurnMs[key];
             }
+            reportReleaseEdit(key, s.pendingWrite[key]);
             setParam(fullKey(key), s.pendingWrite[key]);
                 replanIfCondition(key);
             s.lastWriteMs[key] = t;
@@ -1826,9 +1839,19 @@ export function createController(io = {}) {
      * swap, visible_if re-plan) must never silently drop one. */
     function flushDueWritesUnconditionally() {
         for (const key in s.pendingWrite) {
+            reportReleaseEdit(key, s.pendingWrite[key]);
             setParam(fullKey(key), s.pendingWrite[key]);
                 replanIfCondition(key);
         }
+    }
+
+    /* The deferred edit report of a `commit: "release"` turn (see
+     * io.onParamEdit), made just before its one write. Nothing waiting: no-op. */
+    function reportReleaseEdit(key, wire) {
+        const e = s.releaseEdit[key];
+        if (!e) return;
+        delete s.releaseEdit[key];
+        if (onParamEdit && String(wire) !== String(e.prev)) onParamEdit(fullKey(key), wire, e.prev, e.meta);
     }
 
     /* Give up a header claim made by a turn once the hand has moved on. Held
@@ -2134,6 +2157,7 @@ export function createController(io = {}) {
                 if (k === idxParam) continue;
                 delete s.values[k];
                 delete s.pendingWrite[k];
+                delete s.releaseEdit[k];
                 delete s.knobStates[k];
             }
         }
@@ -4157,8 +4181,14 @@ export function createController(io = {}) {
             s.peek = null;
         }
 
-        /* The edit hook fires HERE, on every change — see io.onParamEdit. */
-        if (onParamEdit) onParamEdit(fullKey(key), wire, s.values[key], meta);
+        /* The edit hook fires HERE, on every change — see io.onParamEdit —
+         * except a `commit: "release"` turn with no step held, which reports
+         * once, at its write (reportReleaseEdit). */
+        if (meta.commit === "release" && !stepHeld()) {
+            if (!s.releaseEdit[key]) s.releaseEdit[key] = { prev: s.values[key], meta };
+        } else if (onParamEdit) {
+            onParamEdit(fullKey(key), wire, s.values[key], meta);
+        }
         s.values[key] = wire;
         s.settleUntil[key] = s.tickCount + SETTLE_TICKS;
         /*
@@ -4232,6 +4262,7 @@ export function createController(io = {}) {
         s.settleUntil[key] = s.tickCount + SETTLE_TICKS;
         s.lastWriteMs[key] = now();
         delete s.pendingWrite[key];
+        delete s.releaseEdit[key];
         delete s.knobStates[key];
         setParam(fullKey(key), wire);
         replanIfCondition(key);
@@ -4477,6 +4508,7 @@ export function createController(io = {}) {
             if (key) delete s.triggerKnobLastMs[key];
             if (key) delete s.releaseTurnMs[key];
             if (key && s.pendingWrite[key] !== undefined) {
+                reportReleaseEdit(key, s.pendingWrite[key]);
                 setParam(fullKey(key), s.pendingWrite[key]);
                 replanIfCondition(key);
                 s.lastWriteMs[key] = now();
