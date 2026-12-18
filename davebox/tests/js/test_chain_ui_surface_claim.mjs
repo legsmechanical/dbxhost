@@ -28,8 +28,8 @@ const SCRIPT = `(function () {
   function onMidiMessageInternal(d) { globalThis.__got.push(['midi', d[0], d[1], d[2]]); }
   function onSurfaceClaimed(bits) {
     globalThis.__claims.push(bits);
-    move_midi_internal_send([0x09, 0x90, 68, 5]);    /* the module repaints its pad */
-    move_midi_internal_send([0x09, 0x90, 16, 5]);    /* and a step */
+    __setLED(68, 5);    /* the module repaints its pad, through the shared setLED as modules do */
+    __setLED(16, 5);    /* and a step */
   }
   globalThis.chain_ui = { init: init, tick: tick, onMidiMessageInternal: onMidiMessageInternal,
                           onSurfaceClaimed: onSurfaceClaimed };
@@ -116,6 +116,8 @@ const tickmod = await import('../../ui/ui_tick.mjs');
 const render = await import('../../ui/ui_render.mjs');
 const chainHost = await import('../../ui/ui_chain_host.mjs');
 const leds = await import('../../ui/ui_leds.mjs');
+/* The module's own import of the shared LED helper: the same instance dAVEBOx paints through. */
+globalThis.__setLED = (await import('/data/UserData/schwung/shared/input_filter.mjs')).setLED;
 /* Every draw is a fresh frame unless a step says otherwise: the screen's frame
  * limit reads this clock (pinned on its own below). */
 let fakeMs = 0;
