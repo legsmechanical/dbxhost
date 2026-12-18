@@ -101,6 +101,8 @@ the section into a versioned heading at release time.
   (was 160), making room for long songs.
 
 ### Changed
+- **The launch screen reads "Schwung base 1.10.0"**, the Schwung this build has been brought up to
+  date with. It still said 1.7.3.
 - **The INPUT bank is at the top of the IN column** on an Audio track's bank map, where a Slicer has
   PAD MODE. It was in SEQ, above SAMPLE.
 - **Monitor On plays the input through an Audio track**, with its effects, level, pan and sends:
