@@ -3,8 +3,12 @@
 // Suspending the session lands on this menu, and the menu is how the session
 // resumes. A tool picked from it would take the one engine slot the session's
 // engine lives in, and closing that tool would evict the parked session. So in
-// a session the menu lists what the session parked and nothing else, and
-// launchToolConfirmed refuses any other tool by any path.
+// a session the menu lists what the session parked and the session's own
+// module (hidden from browsing; staged by its launcher), and nothing else, and
+// launchToolConfirmed refuses any other tool by any path. The own module is
+// listed with nothing parked too -- a load that failed, or an error the UI
+// recovered from by parking on this menu -- or the menu is empty and the
+// session has no way back but a restart.
 //
 // Runs the REAL enterToolsMenu (both halves: shadow_ui.js and the scan in
 // shadow_ui_tools.mjs) and launchToolConfirmed out of shadow_ui.js,
@@ -41,13 +45,17 @@ const assert = (c, m) => { if (!c) throw new Error(m); };
 const TOOLS = [
     { id: 'wave-edit', name: 'Wave Edit', tool_config: { interactive: true, skip_file_browser: true } },
     { id: 'davebox-sa', name: 'dAVEBOx', standalone: true },
+    { id: 'davebox-sound', name: 'dAVEBOx', hidden: true,
+      tool_config: { interactive: true, skip_file_browser: true, overtake: true } },
 ];
+const BOOT_CMD = '/data/UserData/schwung/open_tool_cmd.json';
+const STAGED = JSON.stringify({ tool_id: 'davebox-sound', file_path: '' });
 const OVERTAKES = [
     { id: 'davebox', name: 'dAVEBOx' },
     { id: 'drum-machine', name: 'Drum Machine' },
 ];
 
-function rig(session, parked) {
+function rig(session, parked, bootCmd = null) {
     const sb = { console, toolModules: [], toolsMenuIndex: 3, launched: [], said: [] };
     sb.globalThis = sb;
     sb.suspendedOvertakes = {};
@@ -61,18 +69,25 @@ function rig(session, parked) {
     sb.startInteractiveTool = (t) => sb.launched.push('interactive:' + t.id);
     sb.enterToolFileBrowser = (t) => sb.launched.push('browser:' + t.id);
     sb.host_system_cmd = (c) => sb.launched.push('cmd:' + c);
+    sb.files = bootCmd === null ? {} : { [BOOT_CMD]: bootCmd };
+    sb.host_read_file = (p) => (p in sb.files ? sb.files[p] : null);
     vm.createContext(sb);
     sb.scanList = TOOLS;
-    sb.scanForToolModules = () => sb.scanList.map((t) => Object.assign({}, t));
+    sb.scanForToolModules = (includeHidden) => sb.scanList
+        .filter((t) => includeHidden || !t.hidden).map((t) => Object.assign({}, t));
     vm.runInContext(
         'var toolModules = globalThis.toolModules, toolsMenuIndex = globalThis.toolsMenuIndex;\n' +
         'var ctx = { get toolModules() { return toolModules; }, set toolModules(v) { toolModules = v; },\n' +
         '  get toolsMenuIndex() { return toolsMenuIndex; }, set toolsMenuIndex(v) { toolsMenuIndex = v; },\n' +
         '  setView: function () {}, VIEWS: { TOOLS: 1 }, needsRedraw: false };\n' +
+        'var setView = ctx.setView, VIEWS = ctx.VIEWS;\n' +
+        extractFn('sessionBootToolId') + '\n' + extractFn('sessionToolsMenu') + '\n' +
+        extractFn('parkOnToolsMenu') + '\n' +
         extractFn('enterToolsMenu', toolsSource, '_enterToolsMenu') + '\n' +
         extractFn('enterToolsMenu') + '\n' + extractFn('launchToolConfirmed') + '\n' +
         'globalThis.menu = function () { said.length = 0; enterToolsMenu(); return { list: toolModules, index: toolsMenuIndex, said: said.slice() }; };\n' +
-        'globalThis.launch = launchToolConfirmed;', sb);
+        'globalThis.launch = launchToolConfirmed;\n' +
+        'globalThis.park = function () { parkOnToolsMenu(); return { list: toolModules, index: toolsMenuIndex }; };', sb);
     return sb;
 }
 const ids = (m) => m.list.filter((e) => e.type !== 'divider').map((e) => e.id);
@@ -119,6 +134,42 @@ step('⭐ in a session the parked session itself still resumes', () => {
     const sb = rig(true, ['davebox']);
     sb.launch(Object.assign({ kind: 'overtake' }, OVERTAKES[0]));
     assert(sb.launched.join(' ') === 'overtake:davebox', 'launched: ' + sb.launched);
+});
+
+step('control: a session with nothing parked and nothing staged has no entry to offer', () => {
+    const m = rig(true, []).menu();
+    assert(ids(m).join(',') === '', 'listed: ' + ids(m));
+});
+
+step('⭐⭐ in a session with NOTHING parked the menu still offers the session own module', () => {
+    const m = rig(true, [], STAGED).menu();
+    assert(ids(m).join(',') === 'davebox-sound', 'listed: ' + ids(m));
+    assert(m.list[0].suspended === false, 'an unparked module was marked parked');
+    assert(m.said.join('|') === 'Tools, dAVEBOx', 'spoken: ' + JSON.stringify(m.said));
+});
+
+step('⭐ ...and selecting it starts it, where any other tool is still refused', () => {
+    const sb = rig(true, [], STAGED);
+    const m = sb.menu();
+    sb.launch(m.list[0]);
+    sb.launch(Object.assign({ kind: 'tool' }, TOOLS[0]));
+    assert(sb.launched.join(' ') === 'interactive:davebox-sound', 'launched: ' + sb.launched);
+});
+
+step('⭐ parked AND staged, the session own module is listed once, as the parked one', () => {
+    const m = rig(true, ['davebox-sound'], STAGED).menu();
+    assert(ids(m).join(',') === 'davebox-sound', 'listed: ' + ids(m));
+    assert(m.list[0].suspended === true, 'the parked entry is not marked parked');
+});
+
+step('control: with no session an error park lists the browsable tools', () => {
+    const p = rig(false, [], STAGED).park();
+    assert(ids(p).join(',') === 'wave-edit,davebox-sa', 'listed: ' + ids(p));
+});
+
+step('⭐⭐ in a session an error park lists the way back and nothing it would refuse', () => {
+    const p = rig(true, [], STAGED).park();
+    assert(ids(p).join(',') === 'davebox-sound', 'listed: ' + ids(p));
 });
 
 if (failed) { console.error('test_tools_menu_in_session: FAIL'); process.exit(1); }

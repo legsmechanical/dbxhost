@@ -7429,9 +7429,11 @@ function generateNewFilePath(dir) {
  * skip_file_browser+interactive / file browser / standalone / fallback)
  * must be preserved here. */
 function launchToolConfirmed(tool) {
-    /* In a live session only the parked session itself may start: anything
-     * else would replace the engine the session lives in (enterToolsMenu). */
-    if (standaloneSessionActive() && !(tool && tool.id && suspendedOvertakes[tool.id])) {
+    /* In a live session only the session's own module may start, parked or
+     * not: anything else would replace the engine the session lives in
+     * (enterToolsMenu). */
+    if (standaloneSessionActive() && !(tool && tool.id
+            && (suspendedOvertakes[tool.id] || tool.id === sessionBootToolId()))) {
         debugLog("TOOLS SELECT: refused in a session: " + (tool && tool.id));
         announce("Not available during a session");
         return;
@@ -17543,8 +17545,53 @@ function scanForToolModules(includeHidden) { return _scanForToolModules(includeH
  * does become visible (select gate, error recovery). */
 function parkOnToolsMenu() {
     toolModules = scanForToolModules();
+    /* In a session, the same list enterToolsMenu shows there: an error that
+     * parks here must still offer the way back, and nothing that is refused. */
+    if (standaloneSessionActive()) toolModules = sessionToolsMenu(toolModules, []);
     toolsMenuIndex = 0;
     setView(VIEWS.TOOLS);
+}
+
+/* The module the live session runs, as its launcher staged it for the boot
+ * open (selectOpenBootTool reads the same file). Null when none is staged. */
+function sessionBootToolId() {
+    try {
+        const raw = host_read_file("/data/UserData/schwung/open_tool_cmd.json");
+        const cmd = raw ? JSON.parse(raw) : null;
+        return (cmd && typeof cmd.tool_id === "string" && cmd.tool_id) ? cmd.tool_id : null;
+    } catch (e) {
+        return null;
+    }
+}
+
+/* ⭐ INSIDE A LIVE SESSION THIS MENU IS ONLY THE WAY BACK. It is where
+ * suspending the session lands, and it is how the session resumes, so it lists
+ * what this session parked and the session's own module, and nothing else. The
+ * own module is listed even when nothing is parked -- a load that failed, or an
+ * error the UI recovered from by parking here -- or the menu is empty and the
+ * session has no way back but a restart. It is `hidden` from browsing, so it is
+ * resolved hidden-inclusive, as the boot open resolves it. A tool started here
+ * would take the one engine slot the session's engine lives in, and closing it
+ * would evict the parked session (launchToolConfirmed refuses one by any other
+ * path). */
+function sessionToolsMenu(tools, overtakes) {
+    const bootId = sessionBootToolId();
+    const out = [];
+    const listed = {};
+    const add = (e, kind) => {
+        if (!e || !e.id || listed[e.id]) return;
+        const parked = !!suspendedOvertakes[e.id];
+        if (!parked && e.id !== bootId) return;
+        listed[e.id] = true;
+        out.push(Object.assign({}, e, { kind: kind, suspended: parked }));
+    };
+    for (const t of (Array.isArray(tools) ? tools : [])) if (!t.standalone) add(t, 'tool');
+    for (const o of (Array.isArray(overtakes) ? overtakes : [])) add(o, 'overtake');
+    const want = Object.keys(suspendedOvertakes).concat(bootId ? [bootId] : []);
+    if (want.some((id) => !listed[id])) {
+        for (const h of scanForToolModules(true)) if (!h.standalone) add(h, 'tool');
+    }
+    return out;
 }
 
 function enterToolsMenu() {
@@ -17574,20 +17621,16 @@ function enterToolsMenu() {
                 if (h.id === sid) { tools.push(h); listedIds[sid] = true; break; }
             }
         }
-        /* ⭐ INSIDE A LIVE SESSION THIS MENU IS ONLY THE WAY BACK. It is where
-         * suspending the session lands, and it is how the session resumes, so
-         * it lists what this session parked and nothing else. A tool started
-         * here would take the one engine slot the session's engine lives in,
-         * and closing it would evict the parked session (launchToolConfirmed
-         * refuses one by any other path). */
+        /* In a session: what it parked and its own module (sessionToolsMenu). */
+        if (standaloneSessionActive()) {
+            toolModules = sessionToolsMenu(tools, overtakes);
+            toolsMenuIndex = 0;
+            return;
+        }
         if (!Array.isArray(overtakes) || overtakes.length === 0) {
             toolModules = tools.map(function(t) {
                 return Object.assign({}, t, { kind: 'tool', suspended: !!(t.id && suspendedOvertakes[t.id]) });
             });
-            if (standaloneSessionActive()) {
-                toolModules = toolModules.filter(function(e) { return e.suspended; });
-                toolsMenuIndex = 0;
-            }
             return;
         }
         const merged = [];
@@ -17601,13 +17644,6 @@ function enterToolsMenu() {
             merged.push(Object.assign({}, o, { kind: 'overtake', suspended: isSuspended }));
         }
         toolModules = merged;
-        /* Same rule as the no-overtakes branch above: in a session only what
-         * this session parked. */
-        if (standaloneSessionActive()) {
-            toolModules = merged.filter(function(e) { return e && e.type !== 'divider' && e.suspended; });
-            toolsMenuIndex = 0;
-            return;
-        }
         if (toolsMenuIndex == null || toolsMenuIndex < 0 || toolsMenuIndex >= merged.length
             || (merged[toolsMenuIndex] && merged[toolsMenuIndex].type === 'divider')) {
             toolsMenuIndex = 0;
