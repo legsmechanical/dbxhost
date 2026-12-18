@@ -1393,6 +1393,10 @@ Each entry in `params` is either:
 - **Navigation link**: `{"level": "advanced", "label": "Advanced Settings"}`
 
 **Important:** Use `key` (not `param`) for editable parameter objects. Metadata (type, min, max) can come from either the hierarchy or `chain_params`.
+On this host, as in Schwung 1.10, the chain's metadata for a component is the hierarchy's inline
+params — a key declared on several levels keeps its first declaration — plus every `float`, `int` or
+`enum` entry of `chain_params` the hierarchy does not declare. That table is what the chain serves as
+`chain_params` when the module does not answer that key itself.
 
 **`reload_level`** (chain_params flag, opt-in): set `"reload_level": true` on
 an editable param whose edit changes *which params the component exposes* — a

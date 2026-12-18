@@ -167,6 +167,10 @@ the section into a versioned heading at release time.
   range**: on a module that declares its pads once and names each pad's keys from a pattern (a
   `pad3_tune`), the chain knew nothing about those keys, so an LFO on one had no range and its value
   showed unformatted.
+- **The LFO target list and macro picker offer all of a module's parameters**: a module that shows
+  the same control on several of its pages offered only its few global settings, and an LFO on any
+  page parameter had no range; one that declares its global settings apart from its pages left
+  those out. Both now come through whole.
 - **The browser connection can no longer load code onto the Move.** A request through it could
   tell the Move to load any file as an effect, and any website open in your browser could send one.
   It now refuses any request that loads a module or names a file, and refuses requests from other

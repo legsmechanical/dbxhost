@@ -563,19 +563,70 @@ static int parse_hierarchy_params(const char *json, chain_param_info_t *out_para
         }
     }
 
-    /* Validate no duplicate keys */
+    /* A KEY DECLARED ON SEVERAL LEVELS KEEPS ITS FIRST DECLARATION.
+     *
+     * This was a fatal "duplicate" that discarded the WHOLE hierarchy, and it
+     * fired on a module doing exactly what the contract asks: a drum module
+     * lists its pad selector and a link switch on each of its pad levels,
+     * because each page shows them. The -1 dropped every inline definition and
+     * the chain fell back to `chain_params` -- its globals alone -- so not one
+     * pad parameter could be modulated or typed. Keeping the first is what the
+     * UI does too. (Upstream #553.) */
+    int kept = 0;
     for (int i = 0; i < param_count; i++) {
-        for (int j = i + 1; j < param_count; j++) {
-            if (strcmp(out_params[i].key, out_params[j].key) == 0) {
-                char msg[256];
-                snprintf(msg, sizeof(msg), "ERROR: Duplicate parameter key '%s' in ui_hierarchy", out_params[i].key);
-                chain_log(msg);
-                return -1; /* Signal error */
-            }
-        }
+        int dup = 0;
+        for (int j = 0; j < kept && !dup; j++)
+            dup = (strcmp(out_params[j].key, out_params[i].key) == 0);
+        if (dup) continue;
+        if (kept != i) memcpy(&out_params[kept], &out_params[i], sizeof(out_params[0]));
+        kept++;
     }
 
-    return param_count;
+    return kept;
+}
+
+/* Append the chain_params entries the hierarchy did not declare. Through the
+ * same brace-aware parser the hierarchy uses: the flat legacy loop ends an
+ * object at its first '}', so an entry carrying nested objects (a kit
+ * filepath with its browser hooks) came out typed FLOAT and its hooks' keys became
+ * phantom parameters. Only the types C models are taken -- a filepath is not a
+ * knob. Anything past MAX_CHAIN_PARAMS is dropped with a log line. */
+static void merge_chain_params(const char *json, chain_param_info_t *params, int *count)
+{
+    const char *cp = strstr(json, "\"chain_params\"");
+    const char *a = cp ? strchr(cp, '[') : NULL;
+    if (!a) return;
+    const int declared = *count;
+    int dropped = 0;
+    const char *p = a + 1;
+    int depth = 0, in_str = 0;
+    const char *obj = NULL;
+    for (; *p; p++) {
+        if (in_str) { if (*p == '\\' && p[1]) p++; else if (*p == '"') in_str = 0; continue; }
+        if (*p == '"') { in_str = 1; continue; }
+        if (*p == ']' && depth == 0) break;
+        if (*p == '{') { if (depth++ == 0) obj = p; continue; }
+        if (*p != '}' || --depth != 0 || !obj) continue;
+        const char *end = p + 1;
+        const char *tp = bounded_strstr(obj, end, "\"type\"");
+        const char *tv = tp ? strchr(tp + 6, '"') : NULL;
+        if (!tv || tv >= end) continue;
+        tv++;
+        if (strncmp(tv, "float\"", 6) && strncmp(tv, "int\"", 4) && strncmp(tv, "enum\"", 5)) continue;
+        chain_param_info_t tmp;
+        if (parse_param_object(obj, &tmp) != 0 || !tmp.key[0]) continue;
+        int known = 0;
+        for (int k = 0; k < declared && !known; k++) known = !strcmp(params[k].key, tmp.key);
+        if (known) continue;
+        if (*count >= MAX_CHAIN_PARAMS) { dropped++; continue; }
+        memcpy(&params[(*count)++], &tmp, sizeof tmp);
+    }
+    if (dropped) {
+        char msg[128];
+        snprintf(msg, sizeof msg, "chain_params merge: %d param(s) past the %d-entry table were dropped",
+                 dropped, MAX_CHAIN_PARAMS);
+        chain_log(msg);
+    }
 }
 
 /*
@@ -619,17 +670,19 @@ int parse_chain_params(const char *module_path, chain_param_info_t *params, int 
                      i, params[i].key, params[i].name, params[i].type);
             chain_log(log_msg);
         }
-        if (*count > 0) {
-            free(json);
-            return 0;
-        }
-        /* count == 0: hierarchy had no inline params (string refs only).
-         * Fall through to chain_params for metadata. */
-        chain_log("No inline params in ui_hierarchy, falling through to chain_params");
+        if (*count < 0) *count = 0;
+        /* AND chain_params IS MERGED IN, not skipped: a module may declare
+         * its rack in the hierarchy and its globals (a kit, a master level)
+         * only in chain_params. A key both declare keeps the hierarchy's. */
+    } else {
+        *count = 0;
     }
-
-    /* Fall back to legacy chain_params */
-    *count = 0;
+    const int declared = *count;
+    if (declared > 0) {
+        merge_chain_params(json, params, count);
+        free(json);
+        return 0;
+    }
 
     /* Find chain_params array */
     const char *chain_params_str = strstr(json, "\"chain_params\"");
@@ -781,7 +834,10 @@ int parse_chain_params(const char *module_path, chain_param_info_t *params, int 
             }
         }
 
-        if (p->key[0]) {
+        int known = 0;
+        for (int k = 0; k < declared && !known; k++)
+            known = (strcmp(params[k].key, p->key) == 0);
+        if (p->key[0] && !known) {
             (*count)++;
         }
 
@@ -1107,7 +1163,7 @@ int parse_child_templates_json(const char *json, chain_child_tmpl_t *out, int ma
                     if (!has_tmpl) snprintf(t.tmpl, sizeof t.tmpl, "%s{index}_{key}", prefix);
                     t.base = json_int_in(level, hi, "child_index_base", 0);
                     t.digits = json_int_in(level, hi, "child_index_digits", 0);
-                    int dup = 0;          /* dr32's three pad levels share one template */
+                    int dup = 0;          /* several pad levels share one template */
                     for (int k = 0; k < n && !dup; k++)
                         dup = !strcmp(out[k].tmpl, t.tmpl) && out[k].base == t.base &&
                               out[k].count == t.count && out[k].digits == t.digits;
