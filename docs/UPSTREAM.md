@@ -270,7 +270,8 @@ carries but dAVEBOx never drives is left alone, even where upstream fixed a real
     `onPresetsChanged` / `restorePage` (#396): **work** on dAVEBOx's module screen (`ui_chain.js`,
     reached by TRACK CONFIG → the block → click). The rows are dAVEBOx's own editor's.
   - external MIDI to a fullscreen canvas's `onMidi` with `source: "external"`: **works** (the note
-    still plays on the track).
+    still plays on the track). **Adapted:** after dAVEBOx's MIDI In channel filter and only for the
+    track the canvas's module sits on (none on a session bus); upstream hands it everything, raw.
   - the jog touch (note 9) to a fullscreen canvas and to a module's own screen: **works**.
   - `ctx.sourcePath()`: **works** on every canvas ctx (fullscreen, page, page hooks, hosted bank
     editor). Upstream has it on the fullscreen canvas only.

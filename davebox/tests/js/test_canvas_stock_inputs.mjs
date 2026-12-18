@@ -122,6 +122,33 @@ async function main() {
                'with the canvas up:\n  ' + out.join('\n  ') + '\nwithout:\n  ' + control.join('\n  '));
     });
 
+    step('⭐⭐ dAVEBOx\'s MIDI In channel filter comes first: a note the project ignores never reaches the canvas', () => {
+        const was = S.midiInChannel;
+        try {
+            S.midiInChannel = 5;
+            got.length = 0;
+            external(0x90, 64, 100); external(0x80, 64, 0);          /* channel 1: filtered out */
+            assert(!got.length, 'a filtered-out note reached the canvas: ' + JSON.stringify(got));
+            external(0x94, 64, 100); external(0x84, 64, 0);          /* channel 5: the project\'s */
+            const ext = got.map((m) => m.data.join(','));
+            assert(ext.join(' ') === '148,64,100 132,64,0', 'control: the channel it listens on: ' + JSON.stringify(got));
+        } finally { S.midiInChannel = was; }
+        ticks(2);
+    });
+
+    step('⭐⭐ only the track its module sits on: a note routed to another track never reaches the canvas', () => {
+        const was = S.activeTrack;
+        got.length = 0;
+        try {
+            S.activeTrack = 0;                                        /* the keyboard plays track 1 */
+            external(0x90, 65, 100); external(0x80, 65, 0);
+        } finally { S.activeTrack = was; }
+        assert(!got.length, 'another track\'s note reached the canvas: ' + JSON.stringify(got));
+        external(0x90, 65, 100); external(0x80, 65, 0);              /* control: its own track */
+        assert(got.length === 2, 'control: its own track\'s note: ' + JSON.stringify(got));
+        ticks(2);
+    });
+
     step('⭐⭐ the JOG TOUCH (note 9) reaches the canvas, both edges, as an internal note', () => {
         got.length = 0;
         const hold = S.touchHoldMs; S.touchHoldMs = 0;   /* the flicker filter holds a release (test_touch_hold) */

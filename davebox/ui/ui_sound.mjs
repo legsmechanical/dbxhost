@@ -12387,9 +12387,18 @@ export function soundOnCC(d1, d2, decodeDelta) {
 
 /* External MIDI for the fullscreen canvas that is up, if any (stock's
  * dispatchCanvasMidi(data, "external")). Forwarded, never consumed: ui.js plays
- * and records the same bytes into the track as it always does. */
-export function soundCanvasExternalMidi(data) {
+ * and records the same bytes into the track as it always does.
+ *
+ * ⭐ dAVEBOx's ROUTING FIRST. ui.js calls this only for a message its MIDI In
+ * channel filter passed, with the track the message is routed to; the canvas
+ * hears it only if that is the track its module sits on. A session bus (Master
+ * FX, a Send) belongs to no track, so its canvas hears no keyboard. Stock hands
+ * every canvas everything, raw — on a host with one surface that is the same
+ * thing; here it let a canvas react to notes the project ignores, and a canvas
+ * off the playing track react to that track's notes. */
+export function soundCanvasExternalMidi(data, track) {
     if (!S.active || S.view !== VIEW_CANVAS || !canvasEditActive()) return false;
+    if (soundIsGlobal() || S.track < 0 || S.track !== track) return false;
     canvasEditOnExternalMidi(data);
     if (canvasEditTakeClose()) closeCanvasScreen();
     S.dirty = true;

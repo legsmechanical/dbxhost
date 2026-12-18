@@ -1696,7 +1696,9 @@ Behavior notes:
 - The loaded script should expose `globalThis.canvas_overlay` (or `globalThis.canvas_overlays`) with hooks such as `onOpen`, `onMidi`, `onValues`, `tick`, `draw`, `onClose`, `onExit`.
 - Take meter / playhead values from the bounded `onValues` payload rather than reading on the draw path.
 - In dAVEBOx's module canvas, `onMidi` also receives external MIDI (a USB-A keyboard) as
-  `{ source: "external", data }` — the note still plays on the track — and the jog touch (note 9)
+  `{ source: "external", data }` — the note still plays on the track. It hears what dAVEBOx
+  routes to the track its module sits on: after the project's MIDI In channel filter, and
+  nothing on a session bus (Master FX, a Send). Stock hands a canvas everything. The jog touch (note 9)
   and knob touches (notes 0–7) as internal notes, as on stock. Every canvas `ctx` dAVEBOx builds
   (fullscreen, page, page hooks, hosted bank editor) answers `ctx.sourcePath()` with the script's
   own path.

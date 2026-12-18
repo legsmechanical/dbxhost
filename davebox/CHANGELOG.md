@@ -158,7 +158,9 @@ the section into a versioned heading at release time.
   rows as dAVEBOx's own editor: load, save, Save As, delete, help, swap. After a preset list, help or
   the swap list, Back returns to the module's screen on the page you left from.
 - **A module's full-screen view now hears a USB MIDI keyboard and the jog touch**, as on Schwung.
-  The notes you play still reach the track.
+  The notes you play still reach the track. It hears what reaches the track its module sits on:
+  notes on a channel your MIDI In setting ignores, or played to another track, don't reach it, and
+  a Master FX or Send module's view hears none.
 - **A module that runs a background service keeps it looked after during a dAVEBOx session.** The
   service already kept running when you launched dAVEBOx, but nothing restarted it if it crashed.
   Now the session restarts it as Schwung does, and Schwung takes it back over when you leave, with

@@ -1244,10 +1244,6 @@ function extCaptureWanted(t, pitch) {
 }
 globalThis.onMidiMessageExternal = function (data) { try { _onMidiExternalImpl(data); } catch (e) { captureError('onMidiExternal', e); } };
 function _onMidiExternalImpl(data) {
-    /* A fullscreen module canvas hears external MIDI as stock's does (onMidi,
-     * source 'external'), raw and before any filter here — and the bytes then
-     * go on to the track exactly as they would without it. */
-    soundCanvasExternalMidi(data);
     const status  = data[0] | 0;
     let   d1      = (data[1] ?? 0) | 0;
     const d2      = (data[2] ?? 0) | 0;
@@ -1277,6 +1273,12 @@ function _onMidiExternalImpl(data) {
     } else {
         if (S.midiInChannel !== 0 && msgCh !== S.midiInChannel) return;
     }
+
+    /* A fullscreen module canvas hears external MIDI as stock's does (onMidi,
+     * source 'external'), but after dAVEBOx's channel filter and only for the
+     * track its module sits on (soundCanvasExternalMidi). The bytes then go on
+     * to the track exactly as they would without it. */
+    soundCanvasExternalMidi(data, t);
 
     /* Audio: chop k is note k inside, but a keyboard's drum pads start at 36,
      * so external note 36 is chop 1 (Josh, 2026-10-28: 128 chops). Notes
