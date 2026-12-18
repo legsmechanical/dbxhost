@@ -1780,14 +1780,19 @@ static int overtake_set_slot_param(int slot, const char *key, const char *value)
  * and only when it is absent maps the fixed-name /schwung-move-info segment,
  * which on a device that also runs stock Schwung is stock's, abandoned at
  * whatever set it last saw. Audio-thread safe: a seqlocked copy. */
-static move_info_shm_t g_move_info;
+/* The store lives in a shared segment of this host's own (SHM_MOVE_INFO) so
+ * shadow_ui can answer host_get_move_info() from it too; until the segment is
+ * mapped at init, a local copy serves. Never the fixed-name /schwung-move-info:
+ * on a device that also runs stock Schwung, that one is stock's. */
+static move_info_shm_t g_move_info_local;
+static move_info_shm_t *g_move_info = &g_move_info_local;
 __attribute__((visibility("default")))
-int schwung_move_info(void *out, size_t cap) { return move_info_store_get(&g_move_info, out, cap); }
+int schwung_move_info(void *out, size_t cap) { return move_info_store_get(g_move_info, out, cap); }
 
 /* Host extension (move_host_ext_v1_t.set_move_info): the overtake DSP
  * publishes what schwung_move_info() answers, or withdraws it (NULL). */
 static void overtake_set_move_info(const void *info, size_t size) {
-    move_info_store_put(&g_move_info, (const move_info_t *)info, size);
+    move_info_store_put(g_move_info, (const move_info_t *)info, size);
 }
 
 /* Host extension (move_host_ext_v1_t.set_tempo): an overtake DSP that runs
@@ -2099,7 +2104,7 @@ static void shadow_overtake_dsp_load(const char *path) {
     /* Unload previous if any */
     if (overtake_dsp_handle) {
         shadow_log("Overtake DSP: unloading previous before loading new");
-        move_info_store_put(&g_move_info, NULL, 0);   /* the next module publishes its own */
+        move_info_store_put(g_move_info, NULL, 0);   /* the next module publishes its own */
         midi_fx_offline_cancel();                     /* its offline job, if any, ends unread */
         offline_take_set_engine("", "");              /* and its offline take: no copy of it now */
         /* Stop new off-RT snapshot reads and drain any in flight before freeing. */
@@ -2254,7 +2259,7 @@ static void shadow_overtake_dsp_unload(void) {
     if (!overtake_dsp_handle) return;
     /* Its declared tempo goes with it, and what it published for move_info. */
     shadow_transport_declare_bpm(0.0f);
-    move_info_store_put(&g_move_info, NULL, 0);
+    move_info_store_put(g_move_info, NULL, 0);
     midi_fx_offline_cancel();
     /* ...and so does its entry for the slots' generated MIDI FX output: it
      * lives in the instance about to be destroyed. First, before anything is
@@ -4438,6 +4443,13 @@ static void init_shadow_shm(void)
     if (audio_live_shm) audio_live_init(audio_live_shm);
 
     /* Create/open control shared memory - DON'T zero it, shadow_poc owns the state */
+    /* What schwung_move_info() answers, where shadow_ui can read it as well
+     * (host_get_move_info). Created zeroed: nothing published. */
+    {
+        move_info_shm_t *mi = (move_info_shm_t *)shadow_shm_map(SHM_MOVE_INFO, sizeof(move_info_shm_t), 1, 1);
+        if (mi) __atomic_store_n(&g_move_info, mi, __ATOMIC_RELEASE);
+    }
+
     shadow_control = (shadow_control_t *)shadow_shm_map(SHM_SHADOW_CONTROL,
                                                         CONTROL_BUFFER_SIZE, 1, 0);
     if (shadow_control) {

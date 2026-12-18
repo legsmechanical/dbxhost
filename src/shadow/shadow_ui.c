@@ -34,6 +34,8 @@
 #include "host/fx_bus_key.h"
 #include "host/shadow_shm_util.h"
 #include "host/ui_publish_shm.h"
+#define MOVE_INFO_NO_READER
+#include "host/move_info.h"
 #include "host/js_host_common.h"
 #include "host/shadow_midi_inject_writer.h"
 #include "host/ui_midi_ring.h"
@@ -3030,12 +3032,6 @@ static JSValue js_host_sampler_set_external_stop(JSContext *ctx, JSValueConst th
     return JS_TRUE;
 }
 
-/* host_get_move_info() -> null.
- *
- * Upstream (#573) answers this with what Move's own set says, read from a live
- * model of the set this fork does not carry. The binding exists here so a
- * module written against it gets the documented "this Schwung does not provide
- * it" answer instead of a ReferenceError that retires its page hooks. */
 /*
  * host_ui_publish(json) -- publish a JSON description of what this module's UI
  * shows, for remote viewers (see ui_publish_shm.h; display_server streams it as
@@ -3099,10 +3095,59 @@ static JSValue js_host_ui_publish(JSContext *ctx, JSValueConst this_val,
     return JS_NewBool(ctx, seen != 0 && now - seen < UI_PUBLISH_VIEWER_MS);
 }
 
+/* host_get_move_info() -> the session's key, scale, tempo and transport
+ * (host/move_info.h), as upstream's binding answers them, or null while
+ * nothing is published. Upstream fills it from a live model of Move's set;
+ * here it is what the overtake DSP that owns the session publishes
+ * (set_move_info), the same store schwung_move_info() answers native modules
+ * from, shared with this process through SHM_MOVE_INFO. Every field keeps the
+ * header's UNKNOWN convention. Mapped on first use; a seqlock copy. */
+static const volatile move_info_shm_t *g_move_info_shm;
 static JSValue js_host_get_move_info(JSContext *ctx, JSValueConst this_val,
                                      int argc, JSValueConst *argv) {
-    (void)ctx; (void)this_val; (void)argc; (void)argv;
-    return JS_NULL;
+    (void)this_val; (void)argc; (void)argv;
+    if (!g_move_info_shm) {
+        static int tries;
+        if (tries++ % 64) return JS_NULL;          /* not there yet: retry now and then */
+        g_move_info_shm = (const volatile move_info_shm_t *)shadow_shm_map(SHM_MOVE_INFO,
+                                                        sizeof(move_info_shm_t), 0, 0);
+        if (!g_move_info_shm) return JS_NULL;
+    }
+    move_info_t mi;
+    if (!move_info_copy(g_move_info_shm, &mi, sizeof mi)) return JS_NULL;
+    JSValue o = JS_NewObject(ctx);
+    JS_SetPropertyStr(ctx, o, "valid", JS_NewBool(ctx, mi.valid));
+    JS_SetPropertyStr(ctx, o, "changes", JS_NewInt64(ctx, mi.changes));
+    JS_SetPropertyStr(ctx, o, "playing", JS_NewInt32(ctx, mi.playing));
+    JS_SetPropertyStr(ctx, o, "metronomeOn", JS_NewInt32(ctx, mi.metronome_on));
+    JS_SetPropertyStr(ctx, o, "midiClockSync", JS_NewInt32(ctx, mi.midi_clock_sync));
+    JS_SetPropertyStr(ctx, o, "inputMonitoring", JS_NewInt32(ctx, mi.input_monitoring));
+    JS_SetPropertyStr(ctx, o, "rootNote", JS_NewInt32(ctx, mi.root_note));
+    JS_SetPropertyStr(ctx, o, "selectedTrack", JS_NewInt32(ctx, mi.selected_track));
+    JS_SetPropertyStr(ctx, o, "globalQuant", JS_NewInt32(ctx, mi.global_quant));
+    JS_SetPropertyStr(ctx, o, "globalQuantName", JS_NewStringLen(ctx, mi.global_quant_name, strnlen(mi.global_quant_name, sizeof mi.global_quant_name)));
+    JS_SetPropertyStr(ctx, o, "tsUpper", JS_NewInt32(ctx, mi.ts_upper));
+    JS_SetPropertyStr(ctx, o, "tsLower", JS_NewInt32(ctx, mi.ts_lower));
+    JS_SetPropertyStr(ctx, o, "tempo", JS_NewFloat64(ctx, mi.tempo));
+    JS_SetPropertyStr(ctx, o, "groove", JS_NewFloat64(ctx, mi.groove));
+    JS_SetPropertyStr(ctx, o, "masterDb", JS_NewFloat64(ctx, mi.master_db));
+    JS_SetPropertyStr(ctx, o, "songBeats", JS_NewFloat64(ctx, mi.song_beats));
+    JS_SetPropertyStr(ctx, o, "scale", JS_NewStringLen(ctx, mi.scale, strnlen(mi.scale, sizeof mi.scale)));
+    JSValue tracks = JS_NewArray(ctx);
+    for (int t = 0; t < MOVE_INFO_TRACKS; t++) {
+        const move_info_track_t *T = &mi.track[t];
+        JSValue to = JS_NewObject(ctx);
+        JS_SetPropertyStr(ctx, to, "name", JS_NewStringLen(ctx, T->name, strnlen(T->name, sizeof T->name)));
+        JS_SetPropertyStr(ctx, to, "colorId", JS_NewInt32(ctx, T->color_id));
+        JS_SetPropertyStr(ctx, to, "type", JS_NewInt32(ctx, T->type));
+        JS_SetPropertyStr(ctx, to, "muted", JS_NewInt32(ctx, T->muted));
+        JS_SetPropertyStr(ctx, to, "soloed", JS_NewInt32(ctx, T->soloed));
+        JS_SetPropertyStr(ctx, to, "selected", JS_NewInt32(ctx, T->selected));
+        JS_SetPropertyStr(ctx, to, "volumeDb", JS_NewFloat64(ctx, T->volume_db));
+        JS_SetPropertyUint32(ctx, tracks, (uint32_t)t, to);
+    }
+    JS_SetPropertyStr(ctx, o, "tracks", tracks);
+    return o;
 }
 
 

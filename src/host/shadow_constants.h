@@ -24,6 +24,7 @@
 #define SHM_SHADOW_UI_MIDI SCHWUNG_SHM_PREFIX "ui-midi"  /* MIDI to shadow UI */
 #define SHM_SHADOW_DISPLAY SCHWUNG_SHM_PREFIX "display"  /* Shadow display buffer */
 #define SHM_SHADOW_CONTROL SCHWUNG_SHM_PREFIX "control"  /* Control flags/state */
+#define SHM_MOVE_INFO SCHWUNG_SHM_PREFIX "move-info"   /* What schwung_move_info() answers (move_info_store.h) */
 #define SHM_SHADOW_MOVEIN SCHWUNG_SHM_PREFIX "movein"   /* Move's audio for shadow */
 #define SHM_SHADOW_UI SCHWUNG_SHM_PREFIX "ui"       /* Shadow UI state */
 #define SHM_SHADOW_PARAM SCHWUNG_SHM_PREFIX "param"        /* Shadow param requests */
