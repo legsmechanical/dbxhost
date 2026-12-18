@@ -1426,18 +1426,6 @@ a.update-available:focus {
 .module-settings-section {
     margin-top: var(--space-lg);
 }
-/* Services card on the System page. */
-.service-actions {
-    display: flex;
-    flex-wrap: wrap;
-    gap: var(--space-sm);
-}
-.service-section .log-display:empty { display: none; }
-.notice-warn {
-    padding: var(--space-sm) var(--space-md);
-    border-left: 3px solid #b58900;
-    background: rgba(181, 137, 0, 0.08);
-}
 .settings-subheading {
     font-size: 0.95rem;
     font-weight: 600;

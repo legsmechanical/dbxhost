@@ -1,21 +1,23 @@
 // schwung-manager/service_app.go
 //
 // Module services as the rest of this manager sees them: upstream's JSON API
-// (#749), and the System page's Services card with its switches.
+// (#749), for the device itself only.
 //
-// Upstream puts the switches and the log on the module page. This manager has
-// no module pages, so the System page carries them; the API is upstream's,
-// route for route, so an installer or script written for stock Schwung works
-// against a dAVEBOx session unchanged.
+// This host's web pages offer only what dAVEBOx offers on the device, and
+// dAVEBOx has no screen for services, so there is no Services card: a
+// service is switched on where its module is installed (Schwung's manager,
+// the same services.json). During a session this manager only keeps the
+// enabled ones running (service_supervisor.go). The API is upstream's, route
+// for route, so an installer run over SSH works against a session unchanged;
+// from the network it is refused, because upstream gates it behind a Move
+// sign-in this manager does not have.
 package main
 
 import (
 	"encoding/json"
 	"errors"
-	"fmt"
 	"net"
 	"net/http"
-	"net/url"
 	"strings"
 )
 
@@ -25,14 +27,23 @@ import (
 // own install dir, so the services root is a setting of its own.
 const defaultServicesBase = "/data/UserData/schwung"
 
-// registerServiceRoutes adds the service API and the System page's actions.
-// CSRF comes from the handler chain like every other route; a request from the
-// device itself to the API skips it (serviceAPIFromDeviceSkipsCSRF).
+// registerServiceRoutes adds the service API, answered only for the device
+// itself (deviceOnly). A request from the device also skips CSRF
+// (serviceAPIFromDeviceSkipsCSRF).
 func (app *App) registerServiceRoutes(mux *http.ServeMux) {
-	mux.HandleFunc("GET /api/services", app.handleAPIServices)
-	mux.HandleFunc("POST /api/services/{id}/{action}", app.handleAPIServiceAction)
-	mux.HandleFunc("POST /system/services/{id}/{action}", app.handleSystemServiceAction)
-	mux.HandleFunc("GET /system/services/{id}/log", app.handleSystemServiceLog)
+	mux.HandleFunc("GET /api/services", deviceOnly(app.handleAPIServices))
+	mux.HandleFunc("POST /api/services/{id}/{action}", deviceOnly(app.handleAPIServiceAction))
+}
+
+// deviceOnly refuses a request that did not come over loopback.
+func deviceOnly(h http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if !requestFromDevice(r) {
+			writeServiceJSON(w, http.StatusForbidden, map[string]string{"error": "the service API answers the device itself only"})
+			return
+		}
+		h(w, r)
+	}
 }
 
 // serviceAPIFromDeviceSkipsCSRF lets a POST to /api/services/ that comes from
@@ -110,54 +121,4 @@ func writeServiceJSON(w http.ResponseWriter, status int, v any) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)
 	json.NewEncoder(w).Encode(v)
-}
-
-// handleSystemServiceAction is the System page's Enable, Disable, Restart and
-// Forget (Disable of a module no longer on disk), back to the page with a
-// flash.
-func (app *App) handleSystemServiceAction(w http.ResponseWriter, r *http.Request) {
-	id, action := r.PathValue("id"), r.PathValue("action")
-	if !serviceIDRe.MatchString(id) {
-		http.NotFound(w, r)
-		return
-	}
-	found, err := app.serviceAction(id, action)
-	if !found {
-		http.NotFound(w, r)
-		return
-	}
-	msg := map[string]string{
-		"enable":  "Service enabled",
-		"disable": "Service disabled",
-		"restart": "Service restarted",
-	}[action]
-	if err != nil {
-		msg = "Service " + action + " failed: " + err.Error()
-	} else {
-		app.logger.Info("service action", "id", id, "action", action)
-	}
-	http.Redirect(w, r, "/system?flash="+url.QueryEscape(fmt.Sprintf("%s: %s", id, msg)), http.StatusSeeOther)
-}
-
-// serviceLogLines is how much of a service's log the System page shows.
-const serviceLogLines = 50
-
-// handleSystemServiceLog answers the last lines of one service's log, as text.
-func (app *App) handleSystemServiceLog(w http.ResponseWriter, r *http.Request) {
-	if app.services == nil {
-		http.NotFound(w, r)
-		return
-	}
-	p := app.services.logPath(r.PathValue("id"))
-	if p == "" {
-		http.NotFound(w, r)
-		return
-	}
-	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
-	lines := tailLines(p, serviceLogLines)
-	if len(lines) == 0 {
-		fmt.Fprint(w, "(no log yet)")
-		return
-	}
-	fmt.Fprint(w, strings.Join(lines, "\n"))
 }

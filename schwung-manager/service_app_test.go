@@ -1,7 +1,7 @@
-// Upstream's service API and page tests (#749), adapted: this manager has no
-// sign-in and no module pages. The API is upstream's; from the network it
-// sits behind CSRF like every other POST here, and from the device it is
-// open, as upstream's is. The switches and the log live on the System page.
+// Upstream's service API tests (#749), adapted: this manager has no sign-in
+// and no Services card. The API is upstream's and answers the device itself
+// only (an installer over SSH); from the network it is refused. The System
+// page shows no services: dAVEBOx has no screen for them.
 package main
 
 import (
@@ -13,7 +13,6 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-	"time"
 )
 
 func newServiceAPIApp(t *testing.T) (*App, http.Handler) {
@@ -97,50 +96,42 @@ func TestServiceAPIListAndActionsFromDevice(t *testing.T) {
 	}
 }
 
-// From the network a POST needs the CSRF token, as every POST to this manager
-// does (upstream: sign-in, which this manager does not have). A GET of the
-// list is open, as every GET here is.
-func TestServiceAPIFromNetworkNeedsCSRF(t *testing.T) {
+// From the network the API answers nothing, with or without a CSRF token:
+// upstream gates it behind a Move sign-in this manager does not have.
+func TestServiceAPIIsDeviceOnly(t *testing.T) {
 	app, h := newServiceAPIApp(t)
 	plantServiceModule(t, svcBase(app), "utilities", "api", `{"exec":"service.sh"}`, heartbeatScript)
-	rec := wired(h, httptest.NewRequest("POST", "/api/services/api/enable", nil), fromNetwork)
-	if rec.Code != http.StatusForbidden {
+	if rec := wired(h, httptest.NewRequest("POST", "/api/services/api/enable", nil), fromNetwork); rec.Code != http.StatusForbidden {
 		t.Fatalf("enable from the network without a token = %d, want 403", rec.Code)
+	}
+	r := httptest.NewRequest("POST", "/api/services/api/enable",
+		strings.NewReader(url.Values{"csrf_token": {"tok"}}.Encode()))
+	r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	r.AddCookie(&http.Cookie{Name: "csrf_token", Value: "tok"})
+	r.Header.Set("X-CSRF-Token", "tok")
+	if rec := wired(h, r, fromNetwork); rec.Code != http.StatusForbidden {
+		t.Fatalf("enable from the network WITH a token = %d, want 403", rec.Code)
 	}
 	if _, ok := recordOf(t, app, "api"); ok {
 		t.Fatal("a refused request wrote a record")
 	}
-	// The System page's own form: cookie and token agree.
-	r := httptest.NewRequest("POST", "/system/services/api/enable",
-		strings.NewReader(url.Values{"csrf_token": {"tok"}}.Encode()))
-	r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-	r.AddCookie(&http.Cookie{Name: "csrf_token", Value: "tok"})
-	if rec := wired(h, r, fromNetwork); rec.Code != http.StatusSeeOther {
-		t.Fatalf("form enable with a token = %d %s", rec.Code, rec.Body)
+	if rec := wired(h, httptest.NewRequest("GET", "/api/services", nil), fromNetwork); rec.Code != http.StatusForbidden {
+		t.Errorf("list from the network = %d, want 403", rec.Code)
 	}
-	waitState(t, app, "api", svcRunning)
+	// The System page's old switches are gone.
+	for _, path := range []string{"/system/services/api/enable", "/system/services/api/log"} {
+		method := "POST"
+		if strings.HasSuffix(path, "/log") {
+			method = "GET"
+		}
+		if rec := wired(h, httptest.NewRequest(method, path, nil), fromDevice); rec.Code == http.StatusOK || rec.Code == http.StatusSeeOther {
+			t.Errorf("%s %s still answers (%d)", method, path, rec.Code)
+		}
+	}
 	// Loopback skips CSRF for the service API only.
 	if rec := wired(h, httptest.NewRequest("POST", "/files/mkdir", nil), fromDevice); rec.Code != http.StatusForbidden {
 		t.Errorf("a non-service POST from the device skipped CSRF (%d)", rec.Code)
 	}
-	if rec := wired(h, httptest.NewRequest("GET", "/api/services", nil), fromNetwork); rec.Code != http.StatusOK {
-		t.Errorf("list from the network = %d", rec.Code)
-	}
-}
-
-// The System page's form posts redirect back to the page with a flash.
-func TestServiceFormActionRedirects(t *testing.T) {
-	app, _ := newServiceAPIApp(t)
-	plantServiceModule(t, svcBase(app), "utilities", "form", `{"exec":"service.sh"}`, heartbeatScript)
-	r := httptest.NewRequest("POST", "/system/services/form/enable", nil)
-	r.SetPathValue("id", "form")
-	r.SetPathValue("action", "enable")
-	w := httptest.NewRecorder()
-	app.handleSystemServiceAction(w, r)
-	if w.Code != http.StatusSeeOther || !strings.HasPrefix(w.Header().Get("Location"), "/system?flash=") {
-		t.Fatalf("= %d %q", w.Code, w.Header().Get("Location"))
-	}
-	waitState(t, app, "form", svcRunning)
 }
 
 func renderSystem(t *testing.T, app *App) string {
@@ -153,136 +144,6 @@ func renderSystem(t *testing.T, app *App) string {
 	return w.Body.String()
 }
 
-func serviceLog(t *testing.T, app *App, id string) string {
-	t.Helper()
-	r := httptest.NewRequest("GET", "/system/services/"+id+"/log", nil)
-	r.SetPathValue("id", id)
-	w := httptest.NewRecorder()
-	app.handleSystemServiceLog(w, r)
-	return w.Body.String()
-}
-
-// Upstream's module-page state test, on the System page: each state with the
-// right words and controls, and the log.
-func TestSystemPageServiceStates(t *testing.T) {
-	app, _ := newServiceAPIApp(t)
-	app.services.clock = newSvcFakeClock()
-	dir := plantServiceModule(t, svcBase(app), "utilities", "page", `{"exec":"service.sh"}`,
-		"#!/bin/sh\necho hello-from-service\nwhile true; do sleep 0.05; done\n")
-
-	type check struct {
-		name     string
-		setup    func()
-		want     []string
-		wantNone []string
-	}
-	checks := []check{
-		{"not enabled", func() {},
-			[]string{"Services", "Service found, not enabled", `action="/system/services/page/enable"`},
-			[]string{`/services/page/disable"`}},
-		{"update adds", func() {
-			saveServiceRecords(svcBase(app), serviceRecords{"page": {UpdateAdded: true}})
-		}, []string{"This update adds a background service", `/services/page/enable"`}, nil},
-		{"running", func() {
-			if err := app.services.Enable("page"); err != nil {
-				t.Fatal(err)
-			}
-			waitState(t, app, "page", svcRunning)
-			waitUntil(t, "log line", 5*time.Second, func() bool {
-				b, _ := os.ReadFile(filepath.Join(svcBase(app), "services", "page.log"))
-				return strings.Contains(string(b), "hello-from-service")
-			})
-		}, []string{"Running since", `/services/page/disable"`, `/services/page/restart"`, `hx-get="/system/services/page/log"`},
-			[]string{"Service found, not enabled", "This update adds a background service"}},
-		{"stopped", func() {
-			if err := app.services.Disable("page"); err != nil {
-				t.Fatal(err)
-			}
-		}, []string{"Stopped", `/services/page/enable"`}, []string{`/services/page/disable"`}},
-	}
-	for _, c := range checks {
-		c.setup()
-		body := renderSystem(t, app)
-		for _, w := range c.want {
-			if !strings.Contains(body, w) {
-				t.Errorf("%s: page lacks %q", c.name, w)
-			}
-		}
-		for _, w := range c.wantNone {
-			if strings.Contains(body, w) {
-				t.Errorf("%s: page has %q", c.name, w)
-			}
-		}
-	}
-	if got := serviceLog(t, app, "page"); !strings.Contains(got, "hello-from-service") {
-		t.Errorf("log view = %q, want the service's output", got)
-	}
-
-	// failed, exited and invalid
-	os.WriteFile(filepath.Join(dir, "service.sh"), []byte("#!/bin/sh\nexit 2\n"), 0o755)
-	if err := app.services.Enable("page"); err != nil {
-		t.Fatal(err)
-	}
-	waitState(t, app, "page", svcFailed)
-	body := renderSystem(t, app)
-	for _, w := range []string{"Failed", "crashed 5 times", `/services/page/restart"`} {
-		if !strings.Contains(body, w) {
-			t.Errorf("failed: page lacks %q", w)
-		}
-	}
-
-	os.WriteFile(filepath.Join(dir, "service.sh"), []byte("#!/bin/sh\nexit 0\n"), 0o755)
-	if err := app.services.Restart("page"); err != nil {
-		t.Fatal(err)
-	}
-	waitState(t, app, "page", svcExited)
-	if body := renderSystem(t, app); !strings.Contains(body, "Exited") {
-		t.Error("exited: page lacks Exited")
-	}
-
-	os.WriteFile(filepath.Join(dir, "module.json"),
-		[]byte(`{"id":"page","name":"page","service":{"exec":"/bin/sh"}}`), 0o644)
-	body = renderSystem(t, app)
-	if !strings.Contains(body, "refused") || !strings.Contains(body, "relative") {
-		t.Error("invalid: page does not say why the service is refused")
-	}
-	if strings.Contains(body, `/services/page/enable"`) {
-		t.Error("invalid: page offers Enable")
-	}
-
-	// missing: the module folder is gone, the record is kept, Forget offered.
-	os.RemoveAll(dir)
-	body = renderSystem(t, app)
-	if !strings.Contains(body, "Module not installed") || !strings.Contains(body, "Forget this service") {
-		t.Error("missing: page does not offer Forget")
-	}
-}
-
-func TestSystemPageNoServices(t *testing.T) {
-	app, _ := newServiceAPIApp(t)
-	plantServiceModule(t, svcBase(app), "utilities", "plain", "", "")
-	if body := renderSystem(t, app); !strings.Contains(body, "No installed module runs a background service") {
-		t.Error("system page does not say there are no services")
-	}
-}
-
-func TestSystemPageListsServices(t *testing.T) {
-	app, _ := newServiceAPIApp(t)
-	plantServiceModule(t, svcBase(app), "utilities", "sysa", `{"exec":"service.sh"}`, heartbeatScript)
-	plantServiceModule(t, svcBase(app), "tools", "sysb", `{"exec":"service.sh"}`, heartbeatScript)
-	if err := app.services.Enable("sysb"); err != nil {
-		t.Fatal(err)
-	}
-	waitState(t, app, "sysb", svcRunning)
-	body := renderSystem(t, app)
-	for _, want := range []string{"Services", "sysa name", "sysb name",
-		"Service found, not enabled", "Running", "Restarts"} {
-		if !strings.Contains(body, want) {
-			t.Errorf("system page lacks %q", want)
-		}
-	}
-}
-
 // An id that is not a module id is refused by the API before it reaches a
 // path.
 func TestServiceAPIRefusesBadIDs(t *testing.T) {
@@ -292,14 +153,29 @@ func TestServiceAPIRefusesBadIDs(t *testing.T) {
 		if rec.Code != http.StatusNotFound {
 			t.Errorf("POST enable %q = %d, want 404", id, rec.Code)
 		}
-		if rec := wired(h, httptest.NewRequest("GET", "/system/services/"+id+"/log", nil), fromDevice); rec.Code != http.StatusNotFound {
-			t.Errorf("GET log %q = %d, want 404", id, rec.Code)
-		}
 	}
 	if _, err := os.Stat(filepath.Join(svcBase(app), "services")); err == nil {
 		t.Error("a refused id created the services folder")
 	}
 	if got := app.services.logPath("../x"); got != "" {
 		t.Errorf("logPath for a bad id = %q, want empty", got)
+	}
+}
+
+// The System page carries no Services card, whatever is installed or running.
+func TestSystemPageHasNoServicesCard(t *testing.T) {
+	app, _ := newServiceAPIApp(t)
+	plantServiceModule(t, svcBase(app), "utilities", "sysa", `{"exec":"service.sh"}`, heartbeatScript)
+	plantServiceModule(t, svcBase(app), "tools", "sysb", `{"exec":"service.sh"}`, heartbeatScript)
+	if err := app.services.Enable("sysb"); err != nil {
+		t.Fatal(err)
+	}
+	waitState(t, app, "sysb", svcRunning)
+	body := renderSystem(t, app)
+	for _, gone := range []string{"services-heading", "/system/services/", "sysa name", "sysb name",
+		"Service found, not enabled", "No installed module runs a background service"} {
+		if strings.Contains(body, gone) {
+			t.Errorf("system page still shows %q", gone)
+		}
 	}
 }

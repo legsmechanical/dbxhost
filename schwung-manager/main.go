@@ -1134,7 +1134,6 @@ func (app *App) handleSystem(w http.ResponseWriter, r *http.Request) {
 		"DiskPercent": 0,
 		"Flash":       r.URL.Query().Get("flash"),
 		"Active":      "system",
-		"Services":    app.services.List(),
 	}
 	if diskTotal > 0 {
 		data["DiskPercent"] = int((diskTotal - diskFree) * 100 / diskTotal)

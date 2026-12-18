@@ -159,10 +159,9 @@ the section into a versioned heading at release time.
 - **A module's full-screen view now hears a USB MIDI keyboard and the jog touch**, as on Schwung.
   The notes you play still reach the track.
 - **A module that runs a background service keeps it looked after during a dAVEBOx session.** The
-  service already kept running when you launched dAVEBOx, but nothing restarted it if it crashed,
-  and the web manager did not show it. Now the session restarts it as Schwung does, the web
-  manager's System page shows its state and log with Enable, Disable and Restart, and Schwung takes
-  it back over when you leave, with no second copy.
+  service already kept running when you launched dAVEBOx, but nothing restarted it if it crashed.
+  Now the session restarts it as Schwung does, and Schwung takes it back over when you leave, with
+  no second copy. A service is still switched on and off in Schwung's own manager.
 - **A chain LFO or modulation aimed at one pad, voice or part of a module now uses that parameter's
   range**: on a module that declares its pads once and names each pad's keys from a pattern (a
   `pad3_tune`), the chain knew nothing about those keys, so an LFO on one had no range and its value

@@ -159,8 +159,10 @@ replaces Schwung at boot instead of running beside it. The test module in
 > adopted, not started again; a crash is restarted with the same backoff and
 > limits; and when the session ends, Schwung Manager adopts it back. Launching
 > or leaving a session does not stop a service. The same API answers on
-> `:7700` (open from the device, CSRF token from the network), and the status,
-> switches and log are on the manager's System page. Installs, updates and
+> `:7700` for the device itself only (an installer over SSH); from the network
+> it is refused, since this host has no sign-in. There is no Services card:
+> this host's web pages offer only what dAVEBOx offers on the device, so a
+> service is switched on and off in Schwung's own manager. Installs, updates and
 > uninstalls happen only in Schwung's own manager, so the rules above about
 > them apply there.
 
