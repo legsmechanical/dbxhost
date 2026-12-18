@@ -29,8 +29,13 @@
 #define MOVE_MIDI_SOURCE_EXTERNAL 2
 #define MOVE_MIDI_SOURCE_HOST 3  /* Host-generated (clock, etc) */
 #define MOVE_MIDI_SOURCE_FX_BROADCAST 4  /* Broadcast to audio FX only (skip synth) */
-#define MOVE_MIDI_SOURCE_DIRECT 5  /* To the slot's synth and audio FX, SKIPPING its MIDI FX
-                                    * (move_host_ext_v1_t.midi_send_slot_direct) */
+/* To the slot's synth and audio FX, SKIPPING its MIDI FX
+ * (move_host_ext_v1_t.midi_send_slot_direct). This host's own source: the
+ * chain rewrites it to EXTERNAL before any module sees it. Its value sits far
+ * from Schwung's, which number theirs upward from 0 (TOUCH took 5), so a
+ * module built against Schwung's header never receives a value that means
+ * something else here. */
+#define MOVE_MIDI_SOURCE_DIRECT 64
 
 /* Clock status identifiers for host_api_v1.get_clock_status() */
 #define MOVE_CLOCK_STATUS_UNAVAILABLE 0  /* Clock output not available/configured */
