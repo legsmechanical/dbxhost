@@ -9169,18 +9169,22 @@ static void shim_post_transfer(void *ctx, uint8_t *shadow, const uint8_t *hw, in
                     }
                 } else if (overtake_mode == 1) {
                     filter = 1;
-                    if (cin == 0x0B && type == 0xB0 && d1 == CC_MASTER_KNOB) {
+                    /* A runtime volume claim holds both back here too, as
+                     * upstream's suppress_master_volume does at mode 1. */
+                    int vol_claimed1 = shadow_control && shadow_control->vol_block;
+                    if (cin == 0x0B && type == 0xB0 && d1 == CC_MASTER_KNOB && !vol_claimed1) {
                         filter = 0;
                     }
                     if ((cin == 0x09 || cin == 0x08) &&
                         (type == 0x90 || type == 0x80) &&
-                        d1 == 8) {
+                        d1 == 8 && !vol_claimed1) {
                         filter = 0;
                     }
                     /* Same per-CC passthrough list applies at mode 1 (tool
                      * with skipOvertake) so hardware buttons the module
                      * doesn't claim reach Move firmware unchanged. */
-                    if (cin == 0x0B && type == 0xB0 && d1 < 128 && overtake_passthrough_ccs[d1]) {
+                    if (cin == 0x0B && type == 0xB0 && d1 < 128 && overtake_passthrough_ccs[d1] &&
+                        !(vol_claimed1 && d1 == CC_MASTER_KNOB)) {
                         filter = 0;
                     }
                 } else {

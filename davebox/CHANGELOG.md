@@ -146,6 +146,7 @@ the section into a versioned heading at release time.
   clips?" as the Move does, and a Move instrument another track already plays is not offered.
 
 ### Fixed
+- A tool from the Tools menu that takes the volume knob for itself, checks that its notes reach Move, or shows the Move's network address now does so as on Schwung (`shadow_set_overtake_suppress_master_volume`, `shadow_overtake_move_inject_active`, `host_get_device_ip`).
 - A module that draws its own knob page now shows which of its parameters you automate in dAVEBOx, with the same filled or empty circle as dAVEBOx's own editor. A module that imports Schwung's automation mark now loads.
 - A module that draws its own screen with Schwung's shared helpers now loads in dAVEBOx when it uses the newer ones (a scrollbar, a save-name preview, a footer given as a list of hints, a "Head: Tail" fit, a big value, an "is anything moving" check); before, the whole module UI failed to load. A footer given as a list of hints now prints them, rather than the list as raw text.
 - A module's knob page in the sound editor now honours four things a module can say about a parameter, as on Schwung: `display: "big"` shows the value in big digits (a trig condition, a swing percentage) with no option panel over it; `peek: false` turns an option without the panel; `commit: "release"` tells the module only where you let go of the knob; and `turn: "absolute"` turns a two-option choice by direction. A module LFO picture synced to a note value now draws at the speed it plays.

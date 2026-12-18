@@ -349,6 +349,11 @@ host_vol_block(bool)          // [FORK-ONLY] Claim the master volume knob: suppr
                               // Runtime complement to capabilities.claims_master_knob.
                               // Auto-cleared when overtake ends; clear it yourself
                               // when you stop wanting the knob.
+shadow_set_overtake_suppress_master_volume(v) // Upstream's name for the same claim (#291): one flag.
+shadow_overtake_move_inject_active() // -> 1: an overtake DSP's midi_inject_to_move reaches Move
+                              // while the takeover is active (upstream #293)
+host_get_device_ip()          // "192.168.1.42", or "" with no usable LAN address (loopback,
+                              // 169.254/16 and the USB-C gadget skipped; wlan* preferred)
 host_edit_cc_block(bool)      // [FORK-ONLY] Claim Undo (56) / Copy (60) / Delete (119)
                               // so they reach the module instead of Move firmware.
                               // Runtime complement to capabilities.claims_edit_ccs,

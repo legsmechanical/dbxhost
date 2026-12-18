@@ -21,6 +21,10 @@
 #include <limits.h>
 #include <time.h>
 #include <dirent.h>
+#include <ifaddrs.h>
+#include <net/if.h>
+#include <arpa/inet.h>
+#include <netinet/in.h>
 
 #include "quickjs.h"
 #include "quickjs-libc.h"
@@ -2700,6 +2704,55 @@ static JSValue js_host_pad_block(JSContext *ctx, JSValueConst this_val,
  * the runtime complement to the static capabilities.claims_master_knob.
  * Tools MUST clear it when they stop wanting the knob — it is not scoped to a
  * co-run session and nothing clears it on their behalf. */
+/* host_get_device_ip() -> "192.168.1.42", or "" when the device has no usable
+ * LAN address (upstream's binding, verbatim). Skips loopback, down interfaces,
+ * 169.254/16 link-local and the USB-C gadget, which only the computer holding
+ * the cable can reach; prefers wlan*. */
+static JSValue js_host_get_device_ip(JSContext *ctx, JSValueConst this_val,
+                                      int argc, JSValueConst *argv) {
+    (void)this_val; (void)argc; (void)argv;
+
+    struct ifaddrs *ifs = NULL;
+    if (getifaddrs(&ifs) != 0) return JS_NewString(ctx, "");
+
+    char best[INET_ADDRSTRLEN] = "";
+    int best_rank = -1;
+
+    for (struct ifaddrs *ifa = ifs; ifa; ifa = ifa->ifa_next) {
+        if (!ifa->ifa_addr || ifa->ifa_addr->sa_family != AF_INET) continue;
+        if (ifa->ifa_flags & IFF_LOOPBACK) continue;
+        if (!(ifa->ifa_flags & IFF_UP) || !(ifa->ifa_flags & IFF_RUNNING)) continue;
+
+        const struct sockaddr_in *sin = (const struct sockaddr_in *)ifa->ifa_addr;
+        uint32_t host_order = ntohl(sin->sin_addr.s_addr);
+        if ((host_order & 0xffff0000u) == 0xa9fe0000u) continue;   /* 169.254/16 */
+
+        const char *name = ifa->ifa_name ? ifa->ifa_name : "";
+        if (strncmp(name, "usb", 3) == 0) continue;                /* USB-C gadget */
+
+        int rank = (strncmp(name, "wlan", 4) == 0) ? 2 : 1;
+        if (rank <= best_rank) continue;
+
+        char buf[INET_ADDRSTRLEN];
+        if (!inet_ntop(AF_INET, &sin->sin_addr, buf, sizeof(buf))) continue;
+        snprintf(best, sizeof(best), "%s", buf);
+        best_rank = rank;
+    }
+
+    freeifaddrs(ifs);
+    return JS_NewString(ctx, best);
+}
+
+/* shadow_overtake_move_inject_active() -> 1. Upstream's capability sentinel
+ * (#293): an overtake DSP's midi_inject_to_move reaches Move while the
+ * takeover is active. True here: the shared inject ring this host gives an
+ * overtake DSP is never diverted during a takeover (shadow_drain_midi_inject). */
+static JSValue js_shadow_overtake_move_inject_active(JSContext *ctx, JSValueConst this_val,
+                                                     int argc, JSValueConst *argv) {
+    (void)this_val; (void)argc; (void)argv;
+    return JS_NewInt32(ctx, 1);
+}
+
 static JSValue js_host_vol_block(JSContext *ctx, JSValueConst this_val,
                                   int argc, JSValueConst *argv) {
     (void)this_val;
@@ -3423,6 +3476,11 @@ static void init_javascript(JSRuntime **prt, JSContext **pctx) {
     /* Register pad block function */
     JS_SetPropertyStr(ctx, global_obj, "host_pad_block", JS_NewCFunction(ctx, js_host_pad_block, "host_pad_block", 1));
     JS_SetPropertyStr(ctx, global_obj, "host_vol_block", JS_NewCFunction(ctx, js_host_vol_block, "host_vol_block", 1));
+    /* Upstream's name for the same claim (#291): an overtake tool takes CC 79
+     * and the master-touch note 8 from Move. One flag, two names. */
+    JS_SetPropertyStr(ctx, global_obj, "shadow_set_overtake_suppress_master_volume", JS_NewCFunction(ctx, js_host_vol_block, "shadow_set_overtake_suppress_master_volume", 1));
+    JS_SetPropertyStr(ctx, global_obj, "shadow_overtake_move_inject_active", JS_NewCFunction(ctx, js_shadow_overtake_move_inject_active, "shadow_overtake_move_inject_active", 0));
+    JS_SetPropertyStr(ctx, global_obj, "host_get_device_ip", JS_NewCFunction(ctx, js_host_get_device_ip, "host_get_device_ip", 0));
 
     /* Build facts a module needs to run on more than one host (param namespaces
      * a typeof probe cannot see, plus which install this is) */
