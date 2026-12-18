@@ -280,6 +280,9 @@ import { announcePage, announceTouch, announceTurn, announcePageContents } from 
 
 /** Ticks a key ignores incoming reads after being turned (~200 ms at 44 Hz). */
 export const SETTLE_TICKS = 9;
+/* knob state `seen` while a write's answer has not been read yet -- see
+ * noteReadForKnob. A unique object, so no report can ever equal it. */
+const KNOB_ECHO = Object.freeze({ echo: true });
 
 /**
  * Ticks the neighbour-prefetch lane stays shut after a page change.
@@ -1809,6 +1812,53 @@ export function createController(io = {}) {
      * would leave the rotation reading the same value later, seeing no change,
      * and never revealing the pages that key gates.
      */
+    /*
+     * WHAT THE KNOB HAS ALREADY SEEN. A turned knob's state carries `seen`:
+     * the report from the module that its value already accounts for. A pause
+     * reseeds the knob only when the module's report has MOVED from that --
+     * never merely because the report differs from the knob, because a module
+     * that rounds (prints "%.2f", an integer, a 7-bit step) always differs
+     * from the finer value the knob stepped to, and reseeding on that threw
+     * the hand's progress away on every pause: a slow fine turn never moved.
+     *
+     * After the knob writes, `seen` is KNOB_ECHO until the first read that
+     * lands after the write has settled. That read is the module's ANSWER to
+     * the write when it is the written value as the module would print or
+     * hold it: the same enum option, or a number within half a unit of the
+     * finest decimal the module has ever printed for the key (one report's
+     * own decimals lie: "%g" prints 0.105 and then "0") or half a 7-bit step
+     * of the range. Then
+     * it becomes `seen` and nothing reseeds. Anything further away is the
+     * module putting the value somewhere else (a snap-back, a reset the write
+     * set off): `seen` becomes the written value, the report differs from it,
+     * and the next pause reseeds from the report.
+     */
+    function answersWrite(raw, st, meta) {
+        if (!meta) return false;
+        if (meta.kind === KIND_ENUM) {
+            const idx = enumIndexOf(meta, raw);
+            return idx >= 0 && idx === Math.round(Number(st.value));
+        }
+        const num = Number(raw), want = Number(st.wire);
+        if (!isFinite(num) || !isFinite(want)) return false;
+        const decimals = meta.readDecimals || 0;
+        const range = (isFinite(meta.max) && isFinite(meta.min)) ? Math.abs(meta.max - meta.min) : 0;
+        const tol = Math.max(0.5 * Math.pow(10, -decimals), range / 254);
+        return Math.abs(num - want) <= tol * (1 + 1e-9);
+    }
+    function printedDecimals(raw) {
+        const t = String(raw), dot = t.indexOf(".");
+        return (dot < 0 || !isFinite(Number(t))) ? 0 : t.length - dot - 1;
+    }
+    function noteReadForKnob(key, raw) {
+        const meta = s.metaIndex ? s.metaIndex.getOrGuess(key) : null;
+        if (meta) meta.readDecimals = Math.max(meta.readDecimals || 0, printedDecimals(raw));
+        const st = s.knobStates[key];
+        if (!st || st.seen !== KNOB_ECHO || s.pendingWrite[key]
+            || (s.settleUntil[key] || 0) > s.tickCount) return;
+        st.seen = answersWrite(raw, st, meta) ? raw : st.wire;
+    }
+
     function acceptValue(key, raw, meta) {
         if (raw === null || raw === undefined) return false;
         if (raw === "" && meta.kind !== KIND_OPAQUE) return false;
@@ -1828,6 +1878,7 @@ export function createController(io = {}) {
          * params it hides or reveals are not otherwise reachable. */
         const changed = s.values[key] !== raw;
         s.values[key] = raw;
+        noteReadForKnob(key, raw);
         if (changed) replanIfCondition(key);
         return true;
     }
@@ -2632,7 +2683,7 @@ export function createController(io = {}) {
                 const meta = s.metaIndex ? s.metaIndex.getOrGuess(k) : null;
                 const miss = gv === "" && !(meta && meta.kind === KIND_OPAQUE);
                 if (miss) delete s.values[k];
-                else if (gv !== null && gv !== undefined) s.values[k] = gv;
+                else if (gv !== null && gv !== undefined) { s.values[k] = gv; noteReadForKnob(k, gv); }
                 if (s.values[k] !== before) replanIfCondition(k);
                 return null;
             }
@@ -2657,7 +2708,7 @@ export function createController(io = {}) {
              * simply means the lane tries it again — and nothing revisits a
              * key that IS in s.values, so caching either would blank that cell
              * for good. */
-            if (v !== null && v !== undefined && v !== "") s.values[warm.key] = v;
+            if (v !== null && v !== undefined && v !== "") { s.values[warm.key] = v; noteReadForKnob(warm.key, v); }
             return null;
         }
 
@@ -2714,7 +2765,7 @@ export function createController(io = {}) {
             if (!ek) return null;
             const ev = getParam(fullKey(ek));
             const was = s.values[ek];
-            if (ev !== null && ev !== undefined) s.values[ek] = ev;
+            if (ev !== null && ev !== undefined) { s.values[ek] = ev; noteReadForKnob(ek, ev); }
             /* This lane stores straight into s.values rather than going
              * through acceptValue -- see the tri-state note above, which is
              * deliberately different here. So the condition re-plan is made
@@ -3874,6 +3925,8 @@ export function createController(io = {}) {
                 start = isFinite(num) ? num : 0;
             }
             st = s.knobStates[key] = knobInit(start);
+            st.seen = raw;
+            meta.readDecimals = Math.max(meta.readDecimals || 0, printedDecimals(raw));
         } else if ((s.settleUntil[key] || 0) <= s.tickCount && !s.pendingWrite[key]
                    && s.values[key] !== undefined && !stepHeld()) {
             /*
@@ -3919,15 +3972,18 @@ export function createController(io = {}) {
              * test_knob_turn_follows_live_value.sh.
              */
             const raw = s.values[key];
-            if (meta.kind === KIND_ENUM) {
-                const idx = enumIndexOf(meta, raw);
-                if (idx >= 0 && idx !== Math.round(Number(st.value)))
-                    st = s.knobStates[key] = knobInit(idx);
-            } else {
-                const num = Number(raw);
-                if (isFinite(num) && formatParamForSet(num, meta)
-                                     !== formatParamForSet(st.value, meta))
-                    st = s.knobStates[key] = knobInit(num);
+            if (st.seen !== KNOB_ECHO && raw !== st.seen) {
+                if (meta.kind === KIND_ENUM) {
+                    const idx = enumIndexOf(meta, raw);
+                    if (idx >= 0 && idx !== Math.round(Number(st.value)))
+                        st = s.knobStates[key] = knobInit(idx);
+                } else {
+                    const num = Number(raw);
+                    if (isFinite(num) && formatParamForSet(num, meta)
+                                         !== formatParamForSet(st.value, meta))
+                        st = s.knobStates[key] = knobInit(num);
+                }
+                st.seen = raw;
             }
         }
 
@@ -3945,6 +4001,8 @@ export function createController(io = {}) {
          */
         const value = knobStep(st, meta, direction, t, fine);
         const wire = formatParamForSet(value, meta);
+        st.seen = KNOB_ECHO;   /* the next settled read is the module's answer */
+        st.wire = wire;
 
         /*
          * THE PEEK: an enum's option list, raised by the turn itself.

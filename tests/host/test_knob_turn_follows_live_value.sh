@@ -53,6 +53,11 @@ cd "$(dirname "$0")/../.."
 #      accumulate.
 #   5. Under a held step (io.heldStep >= 0) a pause does NOT reseed: the lock
 #      continues from the hand, whatever the module reports meanwhile.
+#   6. A module that ROUNDS what it reports ("%.2f", whole numbers, 7-bit
+#      steps) does not stall or speed up a slow turn: the report that answers
+#      the knob's own write is not the module moving the value. Reseeding
+#      because the rounded report differs from the knob's finer value froze a
+#      slow fine turn and doubled a coarse one on a whole-number printer.
 
 if ! command -v node >/dev/null 2>&1; then echo "FAIL: node is required" >&2; exit 1; fi
 
@@ -236,6 +241,46 @@ Promise.all([
     const v2 = w2.filter(([k]) => k === "amount").map(([, x]) => Number(x))[0];
     if (!(v2 < 0.05)) fail("held control: after release the detent did not follow the reported 0, wrote " + v2);
     else ok("held control: after release the detent followed the reported value " + v2);
+  }
+
+  /* ---- 6. a module that ROUNDS its report does not stall a slow turn -- */
+  {
+    const rounding = (label, report, fine, max, n, lo, hi) => {
+      const HR = JSON.stringify({ modes: null, levels: { root: { label: "S",
+          knobs: ["amount", "b"], params: [{ key: "amount" }, { key: "b" }] } } });
+      const CR = JSON.stringify([
+        { key: "amount", name: "Amount", type: "float", min: 0, max: max },
+        { key: "b", name: "B", type: "float", min: 0, max: 1 } ]);
+      const sr = { amount: 0.5 * max, b: 0 };
+      let tr = 0;
+      const cr = C.createController({
+        getParam: (k) => {
+          const b = String(k).replace(/^[^:]+:/, "");
+          if (b === "ui_hierarchy") return HR;
+          if (b === "chain_params") return CR;
+          return b in sr ? report(Number(sr[b])) : "0";
+        },
+        setParam: (k, v) => { sr[String(k).replace(/^[^:]+:/, "")] = v; },
+        announce: () => {}, now: () => tr * 16,
+      });
+      cr.load({ slot: 0, component: "synth" });
+      const TR = () => { tr++; cr.tick(); };
+      for (let i = 0; i < 40; i++) TR();
+      const ks = (cr.page.keys || []).indexOf("amount");
+      for (let d = 0; d < n; d++) {
+        cr.onKnobTurn(ks, 1, undefined, fine ? { fine: true } : undefined);
+        for (let i = 0; i < 40; i++) TR();   /* every pause outlives the settle window */
+      }
+      const v = Number(sr.amount);
+      if (!(v >= lo && v <= hi)) fail("rounding " + label + ": " + n + " slow detents from " + (0.5 * max) + " reached " + v + ", expected " + lo + ".." + hi);
+      else ok("rounding " + label + ": " + n + " slow detents reached " + v);
+    };
+    rounding("%.2f, fine", (v) => v.toFixed(2), true, 1, 60, 0.525, 0.535);
+    rounding("%.2f, coarse", (v) => v.toFixed(2), false, 1, 60, 0.79, 0.81);
+    rounding("whole numbers, fine", (v) => String(Math.round(v)), true, 100, 60, 52.5, 53.5);
+    rounding("whole numbers, coarse (not double speed)", (v) => String(Math.round(v)), false, 100, 30, 64, 66);
+    rounding("7-bit steps, fine", (v) => (Math.round(v * 127) / 127).toFixed(4), true, 1, 60, 0.525, 0.54);
+    rounding("CONTROL: %.3f, fine", (v) => v.toFixed(3), true, 1, 60, 0.525, 0.535);
   }
 
   if (failures) process.exitCode = 1;
