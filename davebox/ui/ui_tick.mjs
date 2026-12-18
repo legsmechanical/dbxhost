@@ -105,7 +105,7 @@ import { closeAudioEditor, closeAudioPanel, auEditorFollowClip } from './ui_audi
 import { applyInstrChoice, readConductorClip } from './ui_dsp_bridge.mjs';
 import { INSTR_NONE, PAD_MODE_AUDIO, PAD_MODE_SLICER, padSampled } from './ui_constants.mjs';
 import { bankListForMode } from './ui_pure.mjs';
-import { soundTrackTypeChanged, soundEnterGlobalMacros, soundGlobalMacros } from './ui_sound.mjs';
+import { soundTrackTypeChanged, soundEnterGlobalMacros, soundGlobalMacros, soundReconcileSurface } from './ui_sound.mjs';
 import { flatUndoCapture, flatUndoArm, leaveUndoArm, flatUndoTick, flatCopySourceFx, convertUndoTaken } from './ui_flatten_undo.mjs';
 
 const BANK_DISPLAY_MS = 1000;
@@ -583,6 +583,10 @@ export function prerollGateTicks(countInDurMs, pressedDurMs, maxTicks) {
 let _tickGapLogMs = -1e9;
 export function _tickImpl() {
     lowBatteryTick();   /* first: a later stage throwing must not keep it down */
+    /* A module screen's surface claim (claims_surface) is re-derived every
+     * frame, ahead of any painting, so every way out of that screen gives the
+     * pads and steps back; when one comes back dAVEBOx repaints it. */
+    if (soundReconcileSurface()) { invalidateLEDCache(); forceRedraw(); }
     /* Dictation's own upkeep, keyboard or not: a take cancelled by the
      * keyboard closing still has a sampler to put back once it stops, a jack
      * message to deliver, and a cap. No host call when nothing is owed. */
