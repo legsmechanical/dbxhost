@@ -206,6 +206,13 @@ export function drawMenuList({
     const itemHighlightHeight = getSubLabel ? (lineHeight + subLabelOffset + 2) : highlightHeight;
     const resolvedTopY = listArea?.topY ?? topY;
     const resolvedBottomY = listArea?.bottomY ?? indicatorBottomY;
+    /* THE HORIZONTAL EXTENT a row may paint: the selection highlight, the
+     * divider rules and the right-aligned value run to it. The whole screen
+     * unless the caller says otherwise, which is every caller but one -- the
+     * param-pages lists, which a module can embed in a rect of its own and
+     * which otherwise painted their highlight across the module's chrome. */
+    const areaLeftX = listArea?.leftX ?? 0;
+    const areaRightX = listArea?.rightX ?? SCREEN_WIDTH;
     const computedMaxVisible = maxVisible > 0
         ? maxVisible
         : Math.max(1, Math.floor((resolvedBottomY - resolvedTopY) / itemHeight));
@@ -251,13 +258,13 @@ export function drawMenuList({
                 const captionW = item.label.length * DEFAULT_CHAR_WIDTH;
                 const captionX = labelX;
                 /* Line left of caption */
-                fill_rect(0, midY, captionX - 2, 1, 1);
+                fill_rect(areaLeftX, midY, captionX - 2 - areaLeftX, 1, 1);
                 print(captionX, midY - 3, item.label, 1);
                 /* Line right of caption */
                 const rightStart = captionX + captionW + 2;
-                fill_rect(rightStart, midY, SCREEN_WIDTH - rightStart, 1, 1);
+                fill_rect(rightStart, midY, Math.max(0, areaRightX - rightStart), 1, 1);
             } else {
-                fill_rect(2, midY, SCREEN_WIDTH - 4, 1, 1);
+                fill_rect(areaLeftX + 2, midY, areaRightX - areaLeftX - 4, 1, 1);
             }
             continue;
         }
@@ -290,12 +297,12 @@ export function drawMenuList({
                 valueXFloor = labelX + minLabelWidth;
             }
 
-            resolvedValueX = SCREEN_WIDTH - (fullValue.length * DEFAULT_CHAR_WIDTH) - valuePaddingRight;
+            resolvedValueX = areaRightX - (fullValue.length * DEFAULT_CHAR_WIDTH) - valuePaddingRight;
             if (resolvedValueX < valueXFloor) {
                 resolvedValueX = valueXFloor;
             }
 
-            const maxValueWidth = Math.max(0, SCREEN_WIDTH - valuePaddingRight - resolvedValueX);
+            const maxValueWidth = Math.max(0, areaRightX - valuePaddingRight - resolvedValueX);
             const maxValueChars = Math.floor(maxValueWidth / DEFAULT_CHAR_WIDTH);
             if (maxValueChars > 0 && fullValue.length > maxValueChars) {
                 if (isSelected && scrollSelectedValue) {
@@ -324,7 +331,7 @@ export function drawMenuList({
         }
 
         if (isSelected) {
-            fill_rect(0, y - highlightOffset, SCREEN_WIDTH, itemHighlightHeight, 1);
+            fill_rect(areaLeftX, y - highlightOffset, areaRightX - areaLeftX, itemHighlightHeight, 1);
             print(labelX, y, `${labelPrefix}${label}`, 0);
             if (displayValue) {
                 /* Show brackets around value when in edit mode */

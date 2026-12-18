@@ -23,6 +23,16 @@ means what it meant in upstream's earlier design and is answered in
 - Consequence: the screen reader keeps getting the hierarchy editor, exactly
   as upstream's `paramPagesEnabled()` intends, and for the same reason.
 
+**Every list-shaped body stays inside the caller's `rect`, on all four sides**
+(upstream #652, #663). A module that embeds the controller and passes
+`render(ctx, { rect, bands })` gets the knob list, the section picker and the
+items, preset and menu pages laid out inside that rect, under whichever of the
+header and bank bar it draws; `drawMenuList` takes the horizontal extent as
+`listArea.leftX/rightX`, defaulting to the screen. With no rect the draw is
+unchanged, and dAVEBOx passes none. `tests/host/test_door_body_honours_rect.sh`,
+`tests/host/test_list_bodies_honour_rect.sh` (the second routes the device
+globals into its log, since this fork's lists draw through them).
+
 **One chain editor is wired: the SLOT chain.** `enterHierarchyEditorWith` is
 the seam. Master FX opens through a different function in this fork and still
 goes to the list; `paramPagesChromeFor()` returns null and is the one place
