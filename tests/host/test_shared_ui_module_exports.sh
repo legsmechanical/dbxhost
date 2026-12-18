@@ -163,6 +163,7 @@ const printed = () => dev.filter((e) => e[0] === "p").map((e) => ({ x: e[1], t: 
 
 /* ---- visibleLinesFor ------------------------------------------------------- */
 if (visibleLinesFor(14, 54) !== 4) bad("visibleLinesFor(14, 54) is " + visibleLinesFor(14, 54) + ", want 4 at the 10px text pitch");
+if (visibleLinesFor(10, 55) !== 4) bad("visibleLinesFor(10, 55) is " + visibleLinesFor(10, 55) + ", want 4: this file draws a line every 10px");
 if (visibleLinesFor(14, 15) !== 1) bad("visibleLinesFor never answers fewer than one line");
 
 if (fail) process.exit(1);

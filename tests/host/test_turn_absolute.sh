@@ -47,6 +47,28 @@ st = knobInit(1);
 v = gesture(st, declared, -1, 1000);
 if (v !== 0) bad("turn:absolute ignored a counter-clockwise turn from 1");
 
+/* Not on a brush: three detents leave it, the fourth switches it. */
+st = knobInit(0);
+for (let i = 0; i < 3; i++) v = knobStep(st, declared, 1, 1000 + i * 40);
+if (v !== 0) bad("turn:absolute switched before four detents");
+v = knobStep(st, declared, 1, 1200);
+if (v !== 1) bad("turn:absolute did not switch on the fourth detent");
+
+/* A two-value INT declares it too (a 0..1 int never enters the enum path):
+ * it still lands by direction and stays, never creeping past 1. */
+{
+  const flag = { type: "int", min: 0, max: 1, step: 1, turn: "absolute" };
+  const s2 = knobInit(0);
+  let w = 0;
+  for (let g = 0; g < 3; g++) w = gesture(s2, flag, 1, 1000 + g * 1000);
+  if (w !== 1) bad("a declared 0..1 int clockwise landed on " + w + ", want 1");
+  w = gesture(s2, flag, -1, 9000);
+  if (w !== 0) bad("a declared 0..1 int counter-clockwise landed on " + w + ", want 0");
+  const s3 = knobInit(0);
+  for (let i = 0; i < 3; i++) w = knobStep(s3, flag, 1, 1000 + i * 40);
+  if (w !== 0) bad("a declared 0..1 int switched before four detents");
+}
+
 /* THE DECLARATION IS WHAT THIS ENGINE ALREADY DOES: undeclared lands on the
  * same values, detent for detent, in every direction sequence. */
 for (const seq of [[1, 1, 1, 1, 1, 1, 1, 1], [1, 1, 1, 1, -1, -1, -1, -1], [-1, 1, -1, 1, 1, 1, 1, 1]]) {
