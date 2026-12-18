@@ -48,6 +48,9 @@ grep -q "\.touch_observe" <<<"$disp" || fail "dispatcher does not read the per-s
 grep -q "MOVE_MIDI_SOURCE_TOUCH" <<<"$disp" || fail "dispatcher does not tag touches MOVE_MIDI_SOURCE_TOUCH"
 grep -q "MOVE_MIDI_SOURCE_HOST" <<<"$disp" && fail "dispatcher sends touches as HOST -- the chain cannot tell them from clock"
 grep -q "shadow_ui_midi_publish" <<<"$disp" && fail "dispatcher publishes to the UI"
+# This host parks silent slots; a touch to a parked synth must wake it, or a
+# touch-driven sound starts up to half a second late (adapted from upstream).
+grep -q "host_slot_idle\[i\] = 0;" <<<"$disp" || fail "dispatcher does not wake a parked slot it sends a touch to"
 
 tick=$(strip_comments src/host/shadow_chain_mgmt.c | awk '/^void shadow_chain_refresh_touch_observe_tick/,/^}/')
 [ -n "$tick" ] || fail "shadow_chain_refresh_touch_observe_tick is gone"
