@@ -83,6 +83,22 @@ type RemoteUI struct {
 	// (FX knob drags) bump the rev per set_param, and servicing every kick with
 	// a 64KB read + full push melts the WiFi link. Guarded by mu.
 	lastToolFull time.Time
+
+	// extrasMu guards the viz.extra_keys pump's state, all keyed by
+	// "slot|component": the declared key list (so a push costs one read per key
+	// and not a chain_params read on top of them; invalidated when the slot
+	// poller sees that component's module change), when it last pushed, whether
+	// a push is in flight, and the last value sent for each key.
+	extrasMu    sync.Mutex
+	extrasKeys  map[string]extrasDecl
+	extrasLast  map[string]time.Time
+	extrasBusy  map[string]bool
+	extrasValue map[string]string
+
+	// slotLoaded is the last poll's loaded components per slot (guarded by
+	// mu), so the extras heartbeat walks the positions that exist without a
+	// read of its own. Written by pollSlot.
+	slotLoaded map[uint8][]string
 }
 
 // ruClient represents a single WebSocket connection.
@@ -390,6 +406,7 @@ func (ru *RemoteUI) Start(ctx context.Context) {
 	go ru.refreshLoop(ctx)
 	go ru.toolTickLoop(ctx)
 	go ru.setRingConnectLoop(ctx)
+	go ru.extrasHeartbeatLoop(ctx)
 }
 
 // setRingConnectLoop connects the web param set ring EAGERLY at startup,
@@ -819,14 +836,22 @@ func (ru *RemoteUI) sendInitialParamValues(ctx context.Context, c *ruClient, slo
 		}
 	}
 
-	raw, err := ru.shm.GetParam(slot, comp+":chain_params")
-	if err != nil || raw == "" {
+	all, ok := ru.readChainParams(slot, comp)
+	if !ok {
 		return
 	}
-	var all []chainParam
-	if json.Unmarshal([]byte(raw), &all) != nil {
-		return
+
+	// Then the EXTRA KEYS (remote_ui_extras.go), before the declared sweep:
+	// they are what a module's own panel draws with, and the ordinary
+	// controls can populate a beat later. A live one read here is not read
+	// again by the sweep, which would put its base back over it.
+	if xb := ru.fetchExtraKeysFrom(slot, comp, all, have); len(xb) > 0 {
+		ru.writeJSON(ctx, c, wsParamUpdate{Type: "param_update", Slot: slot, Params: xb})
+		for k := range xb {
+			have[k] = true
+		}
 	}
+
 	var params []chainParam
 	for _, p := range all {
 		if p.Key != "" && !have[comp+":"+p.Key] {
@@ -1021,11 +1046,24 @@ func (ru *RemoteUI) broadcastInitialParamValues(ctx context.Context, slot uint8,
 		}
 		return
 	}
+	// The extra keys ride along, read once for every client too, and AFTER the
+	// snapshot: it may carry a live extra's base under the same key.
+	var extraParams map[string]string
+	if declared, ok := ru.readChainParams(slot, comp); ok {
+		have := make(map[string]bool, len(allParams))
+		for k := range allParams {
+			have[k] = true
+		}
+		extraParams = ru.fetchExtraKeysFrom(slot, comp, declared, have)
+	}
 	for _, c := range clients {
 		if len(hierParams) > 0 {
 			ru.writeJSON(ctx, c, wsParamUpdate{Type: "param_update", Slot: slot, Params: hierParams})
 		}
 		ru.writeJSON(ctx, c, wsParamUpdate{Type: "param_update", Slot: slot, Params: allParams})
+		if len(extraParams) > 0 {
+			ru.writeJSON(ctx, c, wsParamUpdate{Type: "param_update", Slot: slot, Params: extraParams})
+		}
 	}
 	ru.logger.Info("initial params: sent via 'state' (coalesced)", "slot", slot, "comp", comp, "count", len(allParams), "clients", len(clients))
 }
@@ -2083,6 +2121,11 @@ func (ru *RemoteUI) notifyLoop(ctx context.Context) {
 	// ("master_fx:fxN") rather than sharing the chain-slot maps above.
 	var lastResendMasterFx time.Time
 	pendingMasterFxResend := make(map[string]bool) // comp -> needs full re-send
+	// A change to ANY of a component's params can move its derived extra keys,
+	// and no write ever names those — see pushExtraKeys. Collected here and
+	// flushed on their own throttle, because they are what a module's own
+	// panel draws with.
+	pendingExtras := make(map[uint8]map[string]bool) // slot -> comp -> extras stale
 
 	for {
 		select {
@@ -2097,7 +2140,8 @@ func (ru *RemoteUI) notifyLoop(ctx context.Context) {
 		}
 
 		changes := ring.Drain()
-		if len(changes) == 0 && len(pendingResend) == 0 && len(pendingMasterFxResend) == 0 {
+		if len(changes) == 0 && len(pendingResend) == 0 && len(pendingMasterFxResend) == 0 &&
+			len(pendingExtras) == 0 {
 			continue
 		}
 
@@ -2176,6 +2220,12 @@ func (ru *RemoteUI) notifyLoop(ctx context.Context) {
 					slotChanges[c.Slot] = m
 				}
 				m[c.Key] = c.Value
+				if i := strings.Index(c.Key, ":"); i > 0 && isChainComponent(c.Key[:i]) {
+					if pendingExtras[c.Slot] == nil {
+						pendingExtras[c.Slot] = make(map[string]bool)
+					}
+					pendingExtras[c.Slot][c.Key[:i]] = true
+				}
 				if i := strings.LastIndex(c.Key, ":"); i >= 0 && c.Key[i+1:] == "preset" {
 					// Only re-push full state when the preset VALUE actually
 					// changed. Some modules (e.g. jv880) re-assert preset on the
@@ -2235,6 +2285,33 @@ func (ru *RemoteUI) notifyLoop(ctx context.Context) {
 					if subscribed {
 						ru.writeJSONTry(ctx, c, update)
 					}
+				}
+			}
+		}
+
+		// Flush the derived values. Cheap (one read per declared extra key, and
+		// most components declare none), so this runs on its own short throttle
+		// rather than sharing the preset re-send's.
+		if len(pendingExtras) > 0 {
+			for slot, comps := range pendingExtras {
+				subs := ru.subscribedClients(slot)
+				if len(subs) == 0 {
+					delete(pendingExtras, slot)
+					continue // nobody is looking: never touch the param channel
+				}
+				for comp := range comps {
+					// The gate is shared with the heartbeat, so the two never
+					// have a push of the same component in flight at once. A
+					// component still inside the throttle stays pending and
+					// goes on a later drain.
+					if !ru.extrasGate(slot, comp, extrasRefreshThrottle) {
+						continue
+					}
+					delete(comps, comp)
+					go ru.pushExtraKeys(ctx, slot, comp, subs)
+				}
+				if len(comps) == 0 {
+					delete(pendingExtras, slot)
 				}
 			}
 		}
@@ -2386,11 +2463,6 @@ func (ru *RemoteUI) activeSlotsAndMasterFx() ([]uint8, bool) {
 	return slots, hasMasterFx
 }
 
-// chainParam is the minimal structure we parse from chain_params JSON.
-type chainParam struct {
-	Key string `json:"key"`
-}
-
 // pollSlot checks for module/hierarchy changes only (infrequent).
 // Param value updates come via the notify ring — NO per-param polling here,
 // which was starving shadow_ui.js of the shared param channel.
@@ -2405,6 +2477,9 @@ func (ru *RemoteUI) pollSlot(ctx context.Context, slot uint8, cache *slotCache) 
 		// Detect module change (loaded/unloaded/swapped).
 		if prev, ok := cache.modules[comp]; !ok || prev != modID {
 			cache.modules[comp] = modID
+			// A different module declares different extra keys — the one
+			// event that can make the cached list wrong.
+			ru.invalidateExtraKeys(slot, comp)
 			ru.broadcastSlotInfo(ctx, slot)
 			if modID != "" {
 				if comp == "synth" {
@@ -2430,6 +2505,16 @@ func (ru *RemoteUI) pollSlot(ctx context.Context, slot uint8, cache *slotCache) 
 			}
 		}
 	}
+
+	// What is loaded, for the extras heartbeat. A component this tick could
+	// not read keeps its cached state, as above.
+	var loaded []string
+	for _, comp := range componentPrefixes {
+		if cache.modules[comp] != "" {
+			loaded = append(loaded, comp)
+		}
+	}
+	ru.setSlotLoaded(slot, loaded)
 }
 
 // broadcastSlotInfo sends slot_info to all subscribers of a slot.

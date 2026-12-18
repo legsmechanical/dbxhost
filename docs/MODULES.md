@@ -495,6 +495,17 @@ That means:
 - Available since schwung-manager landed the Remote UI custom
   HTML support. Bump `min_host_version` in your catalog entry if your
   module depends on it.
+- **Extra keys reach the page.** A value a widget names but that owns no
+  cell — `viz.extra_keys` / `viz.extraKeys`, or an `as_page` canvas param's
+  own `extra_keys` / `extraKeys`, under the device's cap of four per
+  declaration and 16 per component — arrives through `onParamChange` like
+  any other `"<component>:<key>"`: with the initial values, after any change
+  to the component's params (an extra key is derived, so no write names it),
+  and on a 500 ms heartbeat for what no write announces (the transport, a
+  worker thread). Only values that moved are re-sent. A widget extra declared
+  `"live": true` in `chain_params` is carried the same way, read as
+  `<key>:effective` with the plain key as the fallback — at the heartbeat's
+  pace, not the device's every tick.
 - On this host the socket refuses writes that would make the host load
   code or open a file by the name it is given — any `…:module` key (a
   chain, Master FX, send FX or Move FX position), `load_file`,
