@@ -14112,6 +14112,10 @@ function ppIo() {
          * controller's fullKey is already "<comp>:<key>". */
         onParamEdit: (fullKey, wire, prevWire, meta) =>
             automationParamEdit(S.track, effectiveClip(S.track), S.slot, fullKey, wire, prevWire),
+        /* A held step makes a turn a LOCK (automationParamEdit), and the value
+         * the module then reports is not the lock -- a scaled lane plays a
+         * scaled one -- so the editor must not reseed the knob from it. */
+        heldStep: () => GS.heldStep,
         onParamTouch: (fullKey, down) => {
             S.touchedFullKey = down ? fullKey : null;
             /* Mute + touch: automation off/on for this parameter (kept, not

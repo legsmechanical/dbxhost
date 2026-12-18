@@ -594,6 +594,25 @@ export function createController(io = {}) {
     const onParamEdit  = io.onParamEdit  || null;
     const onParamTouch = io.onParamTouch || null;
     /*
+     * Optional: the step the host's sequencer has HELD, or -1.
+     *
+     *   heldStep() -> number
+     *
+     * While a step is held a knob turn edits that step's LOCK, and a host may
+     * route it there rather than to the parameter's live value -- so what the
+     * read cursor reports is not what the hand is editing, and a knob is never
+     * reseeded from it (see the reseed in onKnobTurn). Absent, or throwing,
+     * means no step is held.
+     */
+    const heldStepOf = typeof io.heldStep === "function" ? io.heldStep : null;
+    const stepHeld = () => {
+        if (!heldStepOf) return false;
+        try {
+            const v = heldStepOf();
+            return typeof v === "number" && v >= 0;
+        } catch (e) { return false; }
+    };
+    /*
      * Optional: how the HOST wants a value read on a given surface.
      *
      *   formatValue(fullKey, raw, surface) -> string | null
@@ -3855,6 +3874,61 @@ export function createController(io = {}) {
                 start = isFinite(num) ? num : 0;
             }
             st = s.knobStates[key] = knobInit(start);
+        } else if ((s.settleUntil[key] || 0) <= s.tickCount && !s.pendingWrite[key]
+                   && s.values[key] !== undefined && !stepHeld()) {
+            /*
+             * THE INSTRUMENT MOVED THE VALUE, NOT THE KNOB: a knob state may
+             * outlive a value the loaded module no longer holds, because the
+             * module rewrites the parameter BY ITSELF while the grid stands on
+             * the page -- an internal transition reset, a quantizer, a guard
+             * that re-runs, or automation playing it. The read cursor follows
+             * the change (it re-reads into s.values), but s.knobStates[key]
+             * still holds what the hand last stepped to -- so the first detent
+             * after touching the knob again steps FROM the stale value and
+             * writes it straight back, undoing the change the user just
+             * watched happen.
+             *
+             * revalue() handles "a change made from OUTSIDE this controller",
+             * but nobody calls it here: the change can be CAUSED by a write
+             * this controller made (a sister parameter whose write retriggers
+             * the module's shaper). We do not know WHICH values changed, so
+             * rather than a page-wide read storm this reconciles ONE knob --
+             * the one being turned -- against the value the read cursor
+             * already carries.
+             *
+             * Guards, each load-bearing:
+             *  - settleUntil: a value inside its own settle window is the
+             *    write this gesture just made, still in flight -- adopting the
+             *    last pre-write read would undo the user's own detent.
+             *  - pendingWrite: same, before it has even been flushed.
+             *  - no step held (io.heldStep): a turn under a held step edits
+             *    the step's LOCK. Reseeding from what the parameter reports
+             *    could put the base value back into the lock on any pause
+             *    longer than the settle window.
+             *  - the difference must survive the WIRE: the knob state carries
+             *    a remainder finer than the decimals a float is written with
+             *    (a shift-fine detent on a 0..0.5 float is 0.00025), so
+             *    0.20025 against the "0.200" it just wrote is not the module
+             *    moving anything. Comparing raw numbers threw that remainder
+             *    away on every pause, and a slow fine turn never moved.
+             * A realized difference ALWAYS reseeds to the reported value, for
+             * enums (resolved through the wire format, unknown names ignored)
+             * and floats/ints alike: knobInit's homing state makes the first
+             * detent continue exactly from where the sound is -- the same
+             * property the seeding branch above promises.
+             * test_knob_turn_follows_live_value.sh.
+             */
+            const raw = s.values[key];
+            if (meta.kind === KIND_ENUM) {
+                const idx = enumIndexOf(meta, raw);
+                if (idx >= 0 && idx !== Math.round(Number(st.value)))
+                    st = s.knobStates[key] = knobInit(idx);
+            } else {
+                const num = Number(raw);
+                if (isFinite(num) && formatParamForSet(num, meta)
+                                     !== formatParamForSet(st.value, meta))
+                    st = s.knobStates[key] = knobInit(num);
+            }
         }
 
         /*
