@@ -175,12 +175,27 @@ int main(void)
           "an unload clears the templates and the cache");
     CHECK(!find_param_by_key(inst, "synth", "pad3_x"), "after an unload nothing resolves");
 
-    /* A module whose module.json cannot be read leaves no templates behind. */
+    /* A module whose params cannot be parsed leaves no templates behind, even
+     * when its rack itself is readable: the same module.json grown past the
+     * parameter parser's size limit (the template reader allows more). */
+    char big_dir[] = "/tmp/schwung-child-key-big-XXXXXX";
+    char big_path[512];
+    if (!mkdtemp(big_dir)) { perror("mkdtemp"); return 1; }
+    snprintf(big_path, sizeof big_path, "%s/module.json", big_dir);
     {
+        FILE *bf = fopen(big_path, "w");
+        if (!bf) { perror("big module.json"); return 1; }
+        fputs("{ \"description\": \"", bf);
+        for (int i = 0; i < 70000; i++) fputc('x', bf);
+        fputs("\",", bf);
+        fputs(strchr(RACK_JSON, '{') + 1, bf);
+        fclose(bf);
         int n = 0;
+        chain_child_tmpl_t probe[CHAIN_CHILD_TMPL_MAX];
+        CHECK(parse_child_templates(big_dir, probe, CHAIN_CHILD_TMPL_MAX) == 2,
+              "control: the oversized module's racks are readable");
         load_into(inst->synth_params, &inst->synth_param_count, &inst->synth_child_keys, dir);
-        CHECK(parse_position_params("/nonexistent/module", inst->synth_params, &n,
-                                    &inst->synth_child_keys) < 0 &&
+        CHECK(parse_position_params(big_dir, inst->synth_params, &n, &inst->synth_child_keys) < 0 &&
               inst->synth_child_keys.ntmpl == 0, "a failed load keeps no rack");
         inst->synth_param_count = 0;
     }
@@ -227,6 +242,8 @@ int main(void)
 
     unlink(path);
     rmdir(dir);
+    unlink(big_path);
+    rmdir(big_dir);
     for (int s = 0; s < MAX_AUDIO_FX; s++) free(inst->fx_params[s]);
     free(inst);
 

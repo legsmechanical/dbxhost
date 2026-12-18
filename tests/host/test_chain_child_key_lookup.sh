@@ -24,3 +24,21 @@ cc -std=gnu11 -Wall -Wextra -Wno-unused-parameter -Wno-unused-function \
   src/modules/chain/dsp/chain_json.c -o "$bin"
 
 "$bin"
+
+# The WIRING: the unit above runs the loader, but only a module load that calls
+# it gives a slot templates. Every synth and audio-FX parse in chain_host.c goes
+# through parse_position_params (a bare parse_chain_params there would load a
+# module with no rack), and the MIDI FX load reads its templates beside its
+# parse.
+dsp=src/modules/chain/dsp
+fail() { echo "FAIL: $*" >&2; exit 1; }
+if command grep -q 'parse_chain_params(' "$dsp/chain_host.c"; then
+  fail "chain_host.c parses a position's params without its rack templates (use parse_position_params)"
+fi
+n=$(command grep -c 'parse_position_params(synth_path, inst->synth_params, &inst->synth_param_count, &inst->synth_child_keys)' "$dsp/chain_host.c" || true)
+[ "$n" -eq 2 ] || fail "both synth loads must read the rack templates (found $n)"
+n=$(command grep -c 'parse_position_params(fx_dir, inst->fx_params\[slot\], &inst->fx_param_counts\[slot\], &inst->fx_child_keys\[slot\])' "$dsp/chain_host.c" || true)
+[ "$n" -eq 2 ] || fail "both audio-FX loads must read the rack templates (found $n)"
+command grep -q 'chain_child_keys_load(&inst->midi_fx_child_keys\[slot\], fx_dir);' "$dsp/chain_midi.c" \
+  || fail "the MIDI FX load does not read its rack templates"
+echo "PASS: every slot module load reads its rack templates"
