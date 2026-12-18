@@ -101,6 +101,9 @@ the section into a versioned heading at release time.
   (was 160), making room for long songs.
 
 ### Changed
+- **During a session the Tools menu offers only dAVEBOx, to resume it.** Suspending dAVEBOx lands
+  on that menu, and it used to list every other tool too; one with its own sound engine would have
+  replaced dAVEBOx's and unloaded the session when you closed it.
 - **The launch screen reads "Schwung base 1.10.0"**, the Schwung this build has been brought up to
   date with. It still said 1.7.3.
 - **The INPUT bank is at the top of the IN column** on an Audio track's bank map, where a Slicer has

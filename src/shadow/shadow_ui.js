@@ -7429,6 +7429,13 @@ function generateNewFilePath(dir) {
  * skip_file_browser+interactive / file browser / standalone / fallback)
  * must be preserved here. */
 function launchToolConfirmed(tool) {
+    /* In a live session only the parked session itself may start: anything
+     * else would replace the engine the session lives in (enterToolsMenu). */
+    if (standaloneSessionActive() && !(tool && tool.id && suspendedOvertakes[tool.id])) {
+        debugLog("TOOLS SELECT: refused in a session: " + (tool && tool.id));
+        announce("Not available during a session");
+        return;
+    }
     if (tool.kind === 'overtake') {
         debugLog("TOOLS SELECT overtake: " + tool.id);
         announce(`Loading ${tool.name || tool.id}`);
@@ -17567,10 +17574,20 @@ function enterToolsMenu() {
                 if (h.id === sid) { tools.push(h); listedIds[sid] = true; break; }
             }
         }
+        /* ⭐ INSIDE A LIVE SESSION THIS MENU IS ONLY THE WAY BACK. It is where
+         * suspending the session lands, and it is how the session resumes, so
+         * it lists what this session parked and nothing else. A tool started
+         * here would take the one engine slot the session's engine lives in,
+         * and closing it would evict the parked session (launchToolConfirmed
+         * refuses one by any other path). */
         if (!Array.isArray(overtakes) || overtakes.length === 0) {
             toolModules = tools.map(function(t) {
                 return Object.assign({}, t, { kind: 'tool', suspended: !!(t.id && suspendedOvertakes[t.id]) });
             });
+            if (standaloneSessionActive()) {
+                toolModules = toolModules.filter(function(e) { return e.suspended; });
+                toolsMenuIndex = 0;
+            }
             return;
         }
         const merged = [];
@@ -17584,6 +17601,13 @@ function enterToolsMenu() {
             merged.push(Object.assign({}, o, { kind: 'overtake', suspended: isSuspended }));
         }
         toolModules = merged;
+        /* Same rule as the no-overtakes branch above: in a session only what
+         * this session parked. */
+        if (standaloneSessionActive()) {
+            toolModules = merged.filter(function(e) { return e && e.type !== 'divider' && e.suspended; });
+            toolsMenuIndex = 0;
+            return;
+        }
         if (toolsMenuIndex == null || toolsMenuIndex < 0 || toolsMenuIndex >= merged.length
             || (merged[toolsMenuIndex] && merged[toolsMenuIndex].type === 'divider')) {
             toolsMenuIndex = 0;
