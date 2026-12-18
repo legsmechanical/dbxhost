@@ -176,6 +176,13 @@ int main(void) {
             steady_case(TRANSPORT_SRC_MOVE, tempos[i], 7);     /* a tick a block late, often */
         }
         steady_case(TRANSPORT_SRC_INTERNAL, 120.0, 7);
+        /* Found by a sweep of 4542 tempo / late-tick cases: these two fill
+         * the window with the held tempo still a deadband off the fit. That
+         * first full window must SNAP, not be taken for a small real change
+         * and restarted -- or the window restarts every 16 beats and never
+         * settles (123.99 moved twice; 286.05 ended at 286.815). */
+        steady_case(TRANSPORT_SRC_MOVE, 123.99, 3);
+        steady_case(TRANSPORT_SRC_MOVE, 286.05, 3);
     }
 
     /* --- a real tempo change is still followed --- */
