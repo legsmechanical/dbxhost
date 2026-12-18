@@ -363,10 +363,13 @@ Available since host **0.9.8** — set `min_host_version` accordingly
 in your `module.json` and catalog entry if your module depends on
 this system.
 
-⚠ **This host does not serve the module detail page, nor the
-`/modules/<id>/settings/*` endpoints behind it**, so there is no web
-form for these settings here. A module still reads its own
-`config.json` and `secrets/` as described below.
+**On this host the form is on the Settings page (`/config`)**, one
+section per installed module that ships a schema, below the host's own
+settings; there is no module detail page. The endpoints are upstream's
+(`/modules/<id>/settings/values|set|clear`), and the files are the same
+ones: this host's `modules/<category>/` links into Schwung's tree, so a
+value set here is the `config.json` Schwung's manager shows and your
+module reads, and the other way round.
 
 ### Schema fragment
 
