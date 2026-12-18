@@ -2906,8 +2906,24 @@ function deleteUserPreset() {
     let ok = false;
     try { ok = (os.remove(p.path) === 0); } catch (e) { ok = false; }
     S.presetMsg = ok ? 'DELETED' : 'DELETE FAILED';
+    if (ok) dropPresetRecordsFor(p.path);
     S.userPresets = engineListUserPresets(S.moduleId);
     if (S.userIdx > S.userPresets.length) S.userIdx = S.userPresets.length;
+}
+
+/* ⭑ A DELETED FILE TAKES ITS NAME WITH IT. Every record that names the file —
+ * this component's and any other track's or bus's that loaded the same preset —
+ * is dropped, so no Preset row goes on naming a file that is gone. The sounds
+ * stay as they are; only the name they came from is forgotten. (Deleting the
+ * loaded preset from the list once left its name on the Preset row, and that
+ * row's Delete then failed on the missing file and kept it for good.) */
+function dropPresetRecordsFor(path) {
+    let dropped = false;
+    for (const k of Object.keys(GS.presetRec)) {
+        const r = GS.presetRec[k];
+        if (r && r.path === path) { delete GS.presetRec[k]; dropped = true; }
+    }
+    if (dropped) writeSidecar();
 }
 
 /* Save NEVER overwrites — a name collision gets a number, matching the host so
@@ -2965,10 +2981,13 @@ function deleteRecordedPreset() {
     if (!r) { S.presetMsg = 'NO PRESET'; return; }
     let ok = false;
     try { ok = (os.remove(r.path) === 0); } catch (e) { ok = false; }
-    S.presetMsg = ok ? 'DELETED' : 'DELETE FAILED';
-    if (!ok) return;
+    /* A file already gone (removed some other way) has nothing left to
+     * delete: the name goes, and the row says the file is gone. */
+    const gone = !ok && !host_file_exists(r.path);
+    S.presetMsg = ok ? 'DELETED' : (gone ? 'ALREADY GONE' : 'DELETE FAILED');
+    if (!ok && !gone) return;
     /* The sound stays; only the file it came from is gone. */
-    setPresetRecord(null);
+    dropPresetRecordsFor(r.path);
     S.userPresets = engineListUserPresets(S.moduleId);
 }
 
@@ -2976,7 +2995,7 @@ function deleteRecordedPreset() {
  * list's own DELETE? screen, on the preset the page is on. Yes deletes it, No
  * or Back keeps it, and either way you are back on the page. A preset the list
  * no longer shows (its file already gone) has nothing to ask about: the delete
- * says why it failed, as before. */
+ * says the file is already gone and forgets its name. */
 function openRecordedPresetDelete() {
     const r = presetRecord();
     if (!r) { S.presetMsg = 'NO PRESET'; return; }
@@ -9038,7 +9057,7 @@ function runActionBody(a) {
     else if (a.t === 'usrlist') openUserPresets();
     else if (a.t === 'baked')   openBaked();
     else if (a.t === 'usrload') loadUserPreset();
-    else if (a.t === 'usrdel')  deleteUserPreset();
+    else if (a.t === 'usrdel')  { deleteUserPreset(); ppRefreshPresets(); }
     else if (a.t === 'updel')   { closeRecordedPresetDelete(); deleteRecordedPreset(); ppRefreshPresets(); }
     else if (a.t === 'usrsave') startSaveFlow();
     /* ⚠ REFRESH AFTER THE SAVE, like its siblings. Josh, 2026-09-02: "the name
