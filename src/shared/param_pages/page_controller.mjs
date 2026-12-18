@@ -828,6 +828,9 @@ export function createController(io = {}) {
         /* key -> { prev, meta } for a `commit: "release"` turn whose edit
          * report waits for the write (see reportReleaseEdit). */
         releaseEdit: Object.create(null),
+        /* key -> true while that key's waiting `commit: "release"` write was
+         * turned under a held step (see lockWriteLapsed). */
+        releaseUnderStep: Object.create(null),
         tickCount: 0,
         /* Tick at which the neighbour-prefetch lane may resume; armed on every
          * page change so the arrived page gets one whole pass to itself. See
@@ -1304,6 +1307,7 @@ export function createController(io = {}) {
             s.lastWriteMs = Object.create(null);
             s.pendingWrite = Object.create(null);
             s.releaseEdit = Object.create(null);
+            s.releaseUnderStep = Object.create(null);
             return true;
         }
         s.contractUnresolved = false;
@@ -1444,6 +1448,7 @@ export function createController(io = {}) {
         s.lastWriteMs = Object.create(null);
         s.pendingWrite = Object.create(null);
         s.releaseEdit = Object.create(null);
+        s.releaseUnderStep = Object.create(null);
         /* A rebuild after a module finishes loading shifts every index, so land
          * by name rather than by position; a first load lands on a grid. */
         s.pageIndex = oldPages.length ? reanchor(oldPages, oldIndex, s.pages) : firstGrid(s.pages);
@@ -1499,6 +1504,7 @@ export function createController(io = {}) {
         s.knobStates = Object.create(null);
         s.pendingWrite = Object.create(null);
         s.releaseEdit = Object.create(null);
+        s.releaseUnderStep = Object.create(null);
         warmCurrentPage();
     }
 
@@ -1818,15 +1824,38 @@ export function createController(io = {}) {
      * Nothing else would ever write it out. Cheap when there is nothing
      * pending — the common case — since it is only object-key iteration.
      */
+    /*
+     * A `commit: "release"` turn made under a held step edits that step's
+     * LOCK. The recorder already has it (onParamEdit fires on every turn
+     * while a step is held), and the one write it waits for is the module
+     * hearing the lock while the step is still down. Lift the step first and
+     * that write would land as the parameter's OWN value -- the lock written
+     * over the base, with no edit reported. So it is dropped, and the knob
+     * state with it: the next turn starts from what the module reports, not
+     * from the lock. True when it dropped one.
+     */
+    function lockWriteLapsed(key) {
+        if (!s.releaseUnderStep[key]) return false;
+        if (stepHeld()) return false;
+        delete s.releaseUnderStep[key];
+        delete s.pendingWrite[key];
+        delete s.releaseEdit[key];
+        delete s.releaseTurnMs[key];
+        delete s.knobStates[key];
+        return true;
+    }
+
     function flushDueWrites() {
         const t = now();
         for (const key in s.pendingWrite) {
+            if (lockWriteLapsed(key)) continue;
             if (t - (s.lastWriteMs[key] || 0) < SETPARAM_THROTTLE_MS) continue;
             if (s.releaseTurnMs[key] !== undefined) {
                 if (keyUnderFinger(key)) continue;
                 if (t - s.releaseTurnMs[key] < RELEASE_COMMIT_IDLE_MS) continue;
                 delete s.releaseTurnMs[key];
             }
+            delete s.releaseUnderStep[key];
             reportReleaseEdit(key, s.pendingWrite[key]);
             setParam(fullKey(key), s.pendingWrite[key]);
                 replanIfCondition(key);
@@ -1839,6 +1868,8 @@ export function createController(io = {}) {
      * swap, visible_if re-plan) must never silently drop one. */
     function flushDueWritesUnconditionally() {
         for (const key in s.pendingWrite) {
+            if (lockWriteLapsed(key)) continue;
+            delete s.releaseUnderStep[key];
             reportReleaseEdit(key, s.pendingWrite[key]);
             setParam(fullKey(key), s.pendingWrite[key]);
                 replanIfCondition(key);
@@ -2169,6 +2200,7 @@ export function createController(io = {}) {
                 delete s.values[k];
                 delete s.pendingWrite[k];
                 delete s.releaseEdit[k];
+                delete s.releaseUnderStep[k];
                 delete s.knobStates[k];
             }
         }
@@ -4219,7 +4251,11 @@ export function createController(io = {}) {
          * never saw.
          */
         const releaseCommit = meta.commit === "release";
-        if (releaseCommit) s.releaseTurnMs[key] = t;
+        if (releaseCommit) {
+            s.releaseTurnMs[key] = t;
+            if (stepHeld()) s.releaseUnderStep[key] = true;
+            else delete s.releaseUnderStep[key];
+        }
         /* Throttled — see SETPARAM_THROTTLE_MS. A miss is never lost: it is
          * left in pendingWrite for tick() to flush once the window passes,
          * and onKnobTouch(false) flushes immediately on release. */
@@ -4278,6 +4314,7 @@ export function createController(io = {}) {
         s.lastWriteMs[key] = now();
         delete s.pendingWrite[key];
         delete s.releaseEdit[key];
+        delete s.releaseUnderStep[key];
         delete s.knobStates[key];
         setParam(fullKey(key), wire);
         replanIfCondition(key);
@@ -4521,8 +4558,10 @@ export function createController(io = {}) {
              * strand the feature.
              */
             if (key) delete s.triggerKnobLastMs[key];
+            if (key) lockWriteLapsed(key);
             if (key) delete s.releaseTurnMs[key];
             if (key && s.pendingWrite[key] !== undefined) {
+                delete s.releaseUnderStep[key];
                 reportReleaseEdit(key, s.pendingWrite[key]);
                 setParam(fullKey(key), s.pendingWrite[key]);
                 replanIfCondition(key);

@@ -140,6 +140,34 @@ const tgtLog = (r) => r.state.writes.filter((w) => w.startsWith("tgt=") || w.sta
   if (tgtEdits(h).length < 8) bad("with a step held the turn stopped reporting: " + tgtEdits(h));
   h.ctl.onKnobTouch(h.state.slot("tgt"), false);
   if (tgtWrites(h).length !== 1) bad("with a step held the write stopped waiting for release: " + tgtWrites(h));
+
+  /* The step lifted BEFORE the knob: the waiting write was the lock, and the
+   * recorder already has it. Written now it would land as the parameter s own
+   * value, so nothing is written, and the next turn starts from the device. */
+  const l = rig({ tgt: { commit: "release" } });
+  l.state.step = 3;
+  l.ctl.onKnobTouch(l.state.slot("tgt"), true);
+  turn(l, "tgt", 16);
+  const lockEdits = tgtEdits(l).length;
+  l.state.step = -1;
+  l.ctl.onKnobTouch(l.state.slot("tgt"), false);
+  for (let i = 0; i < 20; i++) { l.state.clock += 100; l.ctl.tick(); }
+  if (tgtWrites(l).length) bad("a lock turned under a step was written as the base once the step lifted: " + tgtWrites(l));
+  if (tgtEdits(l).length !== lockEdits) bad("the lifted lock reported again as a base edit: " + JSON.stringify(tgtLog(l)));
+  l.ctl.onKnobTouch(l.state.slot("tgt"), true);
+  turn(l, "tgt", 4);
+  l.ctl.onKnobTouch(l.state.slot("tgt"), false);
+  const after = tgtWrites(l);
+  if (after.length !== 1 || after[0] !== "tgt=1")
+    bad("the turn after a lifted lock did not start from the device value 0: " + JSON.stringify(after));
+
+  /* Same, with no release seen: the idle backstop must not write it either. */
+  const b = rig({ tgt: { commit: "release" } });
+  b.state.step = 3;
+  turn(b, "tgt", 16);
+  b.state.step = -1;
+  for (let i = 0; i < 20; i++) { b.state.clock += 100; b.ctl.tick(); }
+  if (tgtWrites(b).length) bad("the backstop wrote a lifted lock as the base: " + tgtWrites(b));
 }
 
 if (fail) process.exit(1);
