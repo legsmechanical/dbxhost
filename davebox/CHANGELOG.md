@@ -164,6 +164,9 @@ the section into a versioned heading at release time.
 - **The Preset row on My Presets shows `*` as soon as you turn a knob**, not only after you left
   the editor and came back.
 - **My Presets opens on the preset that is loaded**, not on the first one.
+- **A deleted preset is no longer named as the one a sound came from.** Deleting the loaded preset
+  from the list left the Preset row naming it, its Delete could not clear it, and Save wrote the
+  file back. Other tracks that had loaded the same preset forget its name too.
 - **A knob a module leaves empty stays empty** in the editor: the knobs after it slid over and
   landed on the wrong parameters.
 - **Turning a knob that shows or hides others no longer stutters**: the page was rebuilt on every
