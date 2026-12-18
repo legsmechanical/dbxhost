@@ -94,11 +94,19 @@ const modeSlot = (() => {
   return 0;
 })();
 
+/* A write that repeats the value the plan was built from plans nothing
+ * (test_visible_if_replan_no_host_reads.sh), and this host gates an enum at
+ * ENUM_DELTA_DIV (4) detents per option, with a reversal costing up to 7. So a
+ * turn that must CHANGE the gate is a short gesture of 8 detents in one
+ * direction, inside one tick: the two-option value lands on its far end. */
+const flip = (dir) => { for (let i = 0; i < 8; i++) ctl.onKnobTurn(modeSlot, dir, clock); };
+
 /* ---- CONTROL: the hook is wired and a turn really does re-plan ---------- */
 {
   evals = 0;
-  clock += 20; ctl.onKnobTurn(modeSlot, 1, clock);
+  clock += 20; flip(1);
   clock += 20; ctl.tick();
+  ok(mode === "reverb", "control: the gesture moved the gate (" + mode + ")");
   ok(evals > 0, "control: a turn of the gate knob costs a planning pass (" + evals + " evaluations)");
 }
 const ONE_PASS = evals;
@@ -109,43 +117,46 @@ const ONE_PASS = evals;
   /* An encoder sweep: a burst of detents inside ONE tick. This codebase already
    * has the law written down — a continuous cell emits 255x2 CCs per sweep — so
    * 112 is not a stress figure, it is Tuesday. */
-  for (let i = 0; i < 112; i++) ctl.onKnobTurn(modeSlot, i % 2 ? 1 : -1, clock);
+  for (let i = 0; i < 112; i++) ctl.onKnobTurn(modeSlot, -1, clock);
   const duringBurst = evals;
   ok(duringBurst === 0,
      "⭐ 112 writes inside one tick plan NOTHING while the burst is arriving (" + duringBurst + ")");
 
   clock += 20; ctl.tick();
+  ok(mode === "delay", "control: the burst moved the gate back (" + mode + ")");
   ok(evals === ONE_PASS,
      "⭐⭐ the whole burst costs ONE pass (" + evals + " evaluations, one pass = " + ONE_PASS + ")");
 }
 
 /* ---- and the cost does not grow with the burst -------------------------- */
 {
-  /* THE property, stated as one: 1 detent and 112 detents cost the same. Before
-   * this change the 112-detent burst cost 2 passes where a single turn cost 1
-   * — the write throttle had already capped it, which is why the pre-change
-   * number is 2 and not 112 (see the header). A burst that costs strictly more
-   * than a single turn is the regression this guards.
+  /* THE property, stated as one: a short turn and 112 detents cost the same,
+   * when each changes the gate once. Before coalescing the 112-detent burst
+   * cost 2 passes where a single turn cost 1 — the write throttle had already
+   * capped it, which is why the pre-change number is 2 and not 112 (see the
+   * header). A burst that costs strictly more than a single turn is the
+   * regression this guards.
    * (No apostrophes in here: the whole script is one single-quoted shell arg.) */
   clock += 20; ctl.tick();
   evals = 0;
-  clock += 20; ctl.onKnobTurn(modeSlot, 1, clock);
+  clock += 400; flip(1);
   clock += 20; ctl.tick();
   const one = evals;
+  ok(one > 0, "control: the short turn changed the gate and planned (" + one + ")");
 
   clock += 20; ctl.tick();
   evals = 0;
-  for (let i = 0; i < 112; i++) ctl.onKnobTurn(modeSlot, i % 2 ? 1 : -1, clock);
+  for (let i = 0; i < 112; i++) ctl.onKnobTurn(modeSlot, i < 56 ? 1 : -1, clock);
   clock += 20; ctl.tick();
   ok(evals === one,
-     "112 detents cost exactly what 1 detent costs (" + evals + " vs " + one + ")");
+     "112 detents cost exactly what a short turn costs (" + evals + " vs " + one + ")");
 }
 
 /* ---- it must still actually happen, and before anything is drawn -------- */
 {
   clock += 20; ctl.tick();
   evals = 0;
-  clock += 20; ctl.onKnobTurn(modeSlot, 1, clock);
+  clock += 400; flip(mode === "delay" ? 1 : -1);
   ok(evals === 0, "a pending plan is not run by the write itself");
   clock += 20; ctl.tick();
   ok(evals === ONE_PASS, "⭐ and the tick DOES run it — a deferred plan that never happens is worse");
