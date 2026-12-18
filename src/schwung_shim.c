@@ -6510,6 +6510,15 @@ void midi_monitor()
         unsigned char midi_1 = *(byte + 2);
         unsigned char midi_2 = *(byte + 3);
 
+        /* MOVE'S OWN CONTROLS ONLY. Everything below tracks the state of a
+         * physical control -- Shift, the volume touch, held pads -- and every
+         * one of them arrives on cable 0. Without this test, external MIDI on
+         * USB-A (cable 2) was read as those controls: a CC 49 of 127 held
+         * Shift, note 8 touched the volume knob, and notes 68-99 drove the
+         * held-pad counter. Every post-transfer scan already filters to
+         * cable 0; this was the one that did not. */
+        if (cable != 0x00) continue;
+
         if (code_index_number == 2 || code_index_number == 1 || (cable == 0xf && code_index_number == 0xb && midi_0 == 176))
         {
             continue;
