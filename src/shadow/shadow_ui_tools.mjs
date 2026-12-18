@@ -113,12 +113,16 @@ export function scanForToolModules(includeHidden) {
 
 /* ---- Enter -------------------------------------------------------------- */
 
-export function enterToolsMenu() {
+/* `quiet`: the caller finishes the list (merges, filters) and announces the
+ * entry it leaves the cursor on; announced here, the first scanned tool could
+ * name an entry the finished list does not show. */
+export function enterToolsMenu(opts) {
     const { setView, VIEWS } = ctx;
     ctx.toolModules = scanForToolModules();
     ctx.toolsMenuIndex = 0;
     setView(VIEWS.TOOLS);
     ctx.needsRedraw = true;
+    if (opts && opts.quiet) return;
     if (ctx.toolModules.length > 0) {
         announce("Tools, " + ctx.toolModules[0].name);
     } else {

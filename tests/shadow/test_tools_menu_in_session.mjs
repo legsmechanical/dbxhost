@@ -6,7 +6,8 @@
 // a session the menu lists what the session parked and nothing else, and
 // launchToolConfirmed refuses any other tool by any path.
 //
-// Runs the REAL enterToolsMenu and launchToolConfirmed out of shadow_ui.js,
+// Runs the REAL enterToolsMenu (both halves: shadow_ui.js and the scan in
+// shadow_ui_tools.mjs) and launchToolConfirmed out of shadow_ui.js,
 // with each control (no session) beside the assertion it makes meaningful.
 import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
@@ -15,19 +16,20 @@ import { fileURLToPath } from 'node:url';
 const here = path.dirname(fileURLToPath(import.meta.url));
 const repoRoot = path.resolve(here, '../..');
 const source = readFileSync(path.join(repoRoot, 'src/shadow/shadow_ui.js'), 'utf8');
-function extractFn(name) {
-    const re = new RegExp(`(^|\\n)function\\s+${name}\\s*\\(`);
-    const m = re.exec(source);
+const toolsSource = readFileSync(path.join(repoRoot, 'src/shadow/shadow_ui_tools.mjs'), 'utf8');
+function extractFn(name, src = source, as = name) {
+    const re = new RegExp(`(^|\\n)(?:export\\s+)?function\\s+${name}\\s*\\(`);
+    const m = re.exec(src);
     if (!m) throw new Error(`function ${name} not found`);
     const start = m.index + (m[1] ? 1 : 0);
-    let i = source.indexOf('{', start);
+    let i = src.indexOf('{', start);
     let depth = 1, pos = i + 1;
-    while (depth > 0 && pos < source.length) {
-        const c = source[pos++];
+    while (depth > 0 && pos < src.length) {
+        const c = src[pos++];
         if (c === '{') depth++;
         else if (c === '}') depth--;
     }
-    return source.slice(start, pos);
+    return src.slice(start, pos).replace(/^(export\s+)?function\s+\w+/, 'function ' + as);
 }
 
 let failed = 0;
@@ -51,9 +53,7 @@ function rig(session, parked) {
     sb.suspendedOvertakes = {};
     for (const id of parked) sb.suspendedOvertakes[id] = { dspPath: 'x' };
     sb.standaloneSessionActive = () => session;
-    sb._enterToolsMenu = () => { sb.toolModules = TOOLS.map((t) => Object.assign({}, t)); };
     sb.scanForOvertakeModules = () => OVERTAKES.map((o) => Object.assign({}, o));
-    sb.scanForToolModules = () => TOOLS.map((t) => Object.assign({}, t));
     sb.debugLog = () => {};
     sb.announce = (m) => sb.said.push(m);
     sb.loadOvertakeModule = (t) => sb.launched.push('overtake:' + t.id);
@@ -62,10 +62,16 @@ function rig(session, parked) {
     sb.enterToolFileBrowser = (t) => sb.launched.push('browser:' + t.id);
     sb.host_system_cmd = (c) => sb.launched.push('cmd:' + c);
     vm.createContext(sb);
+    sb.scanList = TOOLS;
+    sb.scanForToolModules = () => sb.scanList.map((t) => Object.assign({}, t));
     vm.runInContext(
         'var toolModules = globalThis.toolModules, toolsMenuIndex = globalThis.toolsMenuIndex;\n' +
+        'var ctx = { get toolModules() { return toolModules; }, set toolModules(v) { toolModules = v; },\n' +
+        '  get toolsMenuIndex() { return toolsMenuIndex; }, set toolsMenuIndex(v) { toolsMenuIndex = v; },\n' +
+        '  setView: function () {}, VIEWS: { TOOLS: 1 }, needsRedraw: false };\n' +
+        extractFn('enterToolsMenu', toolsSource, '_enterToolsMenu') + '\n' +
         extractFn('enterToolsMenu') + '\n' + extractFn('launchToolConfirmed') + '\n' +
-        'globalThis.menu = function () { enterToolsMenu(); return { list: toolModules, index: toolsMenuIndex }; };\n' +
+        'globalThis.menu = function () { said.length = 0; enterToolsMenu(); return { list: toolModules, index: toolsMenuIndex, said: said.slice() }; };\n' +
         'globalThis.launch = launchToolConfirmed;', sb);
     return sb;
 }
@@ -74,6 +80,7 @@ const ids = (m) => m.list.filter((e) => e.type !== 'divider').map((e) => e.id);
 step('control: with no session the menu lists every tool and overtake module', () => {
     const m = rig(false, []).menu();
     assert(ids(m).join(',') === 'wave-edit,davebox-sa,davebox,drum-machine', 'listed: ' + ids(m));
+    assert(m.said.join('|') === 'Tools, Wave Edit', 'spoken: ' + JSON.stringify(m.said));
 });
 
 step('⭐⭐ in a session the menu lists only the parked session', () => {
@@ -81,14 +88,16 @@ step('⭐⭐ in a session the menu lists only the parked session', () => {
     assert(ids(m).join(',') === 'davebox', 'listed: ' + ids(m));
     assert(m.list[0].suspended === true, 'the entry is not marked as the parked one');
     assert(m.index === 0, 'the cursor was left at ' + m.index);
+    assert(m.said.join('|') === 'Tools, dAVEBOx', 'spoken (once, the entry shown): ' + JSON.stringify(m.said));
 });
 
 step('⭐ ...and with no overtake modules installed, the same', () => {
     const sb = rig(true, ['wave-edit']);
     sb.scanForOvertakeModules = () => [];
-    sb._enterToolsMenu = () => { sb.toolModules = TOOLS.concat([{ id: 'sampler', name: 'Sampler' }]).map((t) => Object.assign({}, t)); };
+    sb.scanList = [{ id: 'sampler', name: 'Sampler' }].concat(TOOLS);
     const m = sb.menu();
     assert(ids(m).join(',') === 'wave-edit', 'listed: ' + ids(m));
+    assert(m.said.join('|') === 'Tools, Wave Edit', 'spoken: ' + JSON.stringify(m.said));
 });
 
 step('control: with no session a tool launches', () => {

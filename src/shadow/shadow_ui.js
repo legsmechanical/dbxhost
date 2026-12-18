@@ -17548,7 +17548,7 @@ function parkOnToolsMenu() {
 }
 
 function enterToolsMenu() {
-    _enterToolsMenu();
+    _enterToolsMenu({ quiet: true });
     try {
         const overtakes = scanForOvertakeModules();
         let tools = Array.isArray(toolModules) ? toolModules : [];
@@ -17614,6 +17614,11 @@ function enterToolsMenu() {
         }
     } catch (e) {
         debugLog("enterToolsMenu overtake merge failed: " + e);
+    } finally {
+        /* Spoken from the FINISHED list: in a session the scan's first tool
+         * is filtered out, and naming it said a tool the screen does not show. */
+        const sel = Array.isArray(toolModules) ? toolModules[toolsMenuIndex] : null;
+        announce(sel && sel.name ? "Tools, " + sel.name : "Tools, no tools installed");
     }
 }
 
