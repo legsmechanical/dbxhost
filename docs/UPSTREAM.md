@@ -97,6 +97,41 @@ mutation-checked; device status is in each row.
 ⚠ Upstream rewrote its history again: the previous watermark `b7f13bb3` is `e4b9c447a` there now
 (tree-equal, verified). Hashes in this window are the new ones.
 
+#### Module compatibility at 1.10 (pass of 2026-12-18)
+
+The rule for this pass: anything upstream changed on the host side that a module can declare, call,
+import or rely on is ported, whatever window it landed in. What a module written for Schwung 1.10
+gets here:
+
+- **ABI: unchanged.** Plugin, audio FX and MIDI FX headers as at 1.7.3. `MOVE_MIDI_SOURCE_DIRECT`
+  moved from 5 to 64 (`5dce46265`) so upstream's `MOVE_MIDI_SOURCE_TOUCH` keeps its value 5.
+- **`module.json`:** `capabilities.touch_observe` (`c5aa30760`); `claims_surface` and `claims_ccs`
+  on a module's own screen (`87095f5c6`); rack templates and their instance keys, a repeated
+  hierarchy key keeping its first declaration (`c6c521afd`, `594dfb56d`); `display:"big"`,
+  `peek:false`, `commit:"release"`, `turn:"absolute"`, synced LFO rate (`63297ff15`); module
+  services (`5102af7a5`); per-module settings from `settings-schema.json`, on `/config`, in the
+  files stock reads (`5199d25e2`).
+- **Shared imports** (`/data/UserData/schwung/shared/*`): Schwung's palette in `constants.mjs`
+  (`ede2e44f3`); every named export a 1.10 module imports from the UI helpers (`529e63535`),
+  `drawAutomatedMark` with `io.isAutomated` honoured (`76db0434f`); `text_scroll.fitScrollWindow`
+  (`c3f408211`); `ui_module_load.mjs` (`453387179`). Pinned by
+  `tests/host/test_shared_ui_module_exports.sh`.
+- **JS globals:** `host_get_move_info()` reads what the session publishes (`6e3fa10ec`);
+  `shadow_set_overtake_suppress_master_volume`, `shadow_overtake_move_inject_active`,
+  `host_get_device_ip` (`9c37eb09e`); `shadow_component_trailing_menus` /
+  `shadow_component_run_action` on a module's own screen (`a81ae7065`).
+- **Inputs:** external MIDI, the jog touch and `sourcePath()` on a canvas (`a81ae7065`); external
+  MIDI to audio FX and Master FX, remapped to the forward channel (`a4b72f2ba`, while a session is
+  suspended).
+- **Web:** `index.html` pages, `viz.extra_keys` (`f1909527a`, `56935cc64`); a panel at every
+  position (`8e4b51494`).
+- **Host-internal, not taken:** `host_cc_claim_set`, `host_cc_learn`, the analytics globals and
+  `move_midi_cable_send` are called only by upstream's own shadow UI; no module calls them.
+- **Exact tempo while Move plays** (upstream reads it from its live model of Move's set): not
+  taken. This fork carries no such model; dAVEBOx declares its exact tempo every block, except under
+  Clock Follow, where `get_bpm()` is the steady 16-beat fit.
+- **Open:** `ctx.openFileInTool` / `host_open_file_in_tool` return `false` (see 1.7.3 below).
+
 | Upstream | What | Decision |
 |---|---|---|
 | `533e1ee2b` #667 | `shadow_config.json`: a `]` or `}` inside a JSON string (a patch name, Master FX state) ended the bracket-counted copy and wrote invalid JSON | **Ported** `592a6fee3` — `json_span.h` and `test_json_span.c` whole, both `shadow_state.c` call sites; plus a `test_slot_state_roundtrip.c` case through `shadow_save_state()`. Not taken: the `shadow_ui.js` `user_preset` hunk (host screen). Reach: the shim saves this file in every session. |
@@ -121,7 +156,7 @@ mutation-checked; device status is in each row.
 | `900eaf3e9` #641, `da23e0e11` #664 | One standalone launch at a time; the lock in `/dev/shm`; a tool launch clears the boot strike | **Compatible** — stock 1.10's script holds its own lock for the whole session; harmless to users. ⚠ `standalone/scripts/install-sa.sh` copies this fork's `launch-standalone.sh` over stock's on a developer install, so the test Move runs a different launch path than users — decision owed. |
 | `31cb37b17` #733, `9514be720` #735 | Heal keeps the stock Move binary; the stock one is the ELF | **Compatible** — stock 1.10's heal still blesses this fork's helpers. **Deferred, after 2.5:** an ELF check before running `/opt/move/MoveOriginal`. |
 | `ec30c269a` #661, `5cde0269a` #673 | "My Presets" on Master FX / Send positions | **Not taken — host screen**; dAVEBOx has its own My Presets for `master_fx:` / `send_fx:`. |
-| `ef1ca7d67` #672 | Preserve host MIDI handlers across UI-only module loads | **Not taken** — dAVEBOx's loaders save and restore `onMidiMessageExternal` themselves. |
+| `ef1ca7d67` #672 | Preserve host MIDI handlers across UI-only module loads | **Ported** `453387179` — `ui_module_load.mjs`; a tool from the Tools menu owns external MIDI only while it is active, and dAVEBOx's loaders keep saving and restoring their own handlers |
 | `959ea31db` #674 | An empty track's sends survive | **N/A** — `slot:empty_send` is not in this fork; dAVEBOx's sends are `move_fx:N:send_a/b`. |
 | `6051483c0` #682 | Long preset names scroll | **Not taken — host screens.** |
 | `faebd16ca` #662 | Delete + jog click removes a device | **N/A** — `chain_editor_chrome.mjs` not in this fork. |
@@ -131,14 +166,14 @@ mutation-checked; device status is in each row.
 | `2709216d8` #740 | Step menu on Move 2.2 | **N/A** — `step_menu.c` not carried; dAVEBOx does its own chance. |
 | `b83ee40ba` #743 | Scene edit knob | **N/A** — no scenes here. |
 | `960edb6f2` #631 | Mirror: a fading finger on every control | **Already here** (`72163f0dc`). |
-| `0db8aa679` #633 | `claims_ccs` on a module's own screen | **Not taken — host view**; dAVEBOx's module screen passes buttons itself. |
+| `0db8aa679` #633 | `claims_ccs` on a module's own screen | **Ported** `87095f5c6` — `claims_ccs` on a module's own screen (`ui_chain_host.mjs`); Play and Record reach it |
 | `707c14d6e` #640 | Widgets in Master FX, sends and a bus | **Not taken** — dAVEBOx's widget loader already reads each bus's `chain_params`. |
-| `7654ddf78` #652, `e8f677de3` #663 | List bodies inside the caller's rect | **Not reached** — dAVEBOx's editor never passes a smaller rect. |
+| `7654ddf78` #652, `e8f677de3` #663 | List bodies inside the caller's rect | **Ported** `c3f408211` — list pages stay inside the module's rect; `text_scroll` gains `fitScrollWindow`. Reach: a module's own screen that draws a list in a smaller rect |
 | `fc65a374d` #658 | Per-knob filter for a backwards encoder | **Not taken** — host grid only, off by default. |
-| `faa16bcf9` #669 | Remote UI: every chain position | **Not taken** — built on upstream's 8-position chains and #638. |
-| `67a1e90c9` #683 | Manager serves a module page named `index.html` | **Not reached** — this fork only serves `web_ui.html`; the same `ServeFile` bug matters only with #512's `web_ui` field. |
+| `faa16bcf9` #669 | Remote UI: every chain position | **Covered on dAVEBOx's Sound view** `8e4b51494` — a module's web panel at every one of dAVEBOx's positions (synth, FX, Master FX, Move-track inserts), sized to itself, with upstream's #253/#273/#274/#363 panel fixes. Upstream's 8-position chains and #638 not carried |
+| `67a1e90c9` #683 | Manager serves a module page named `index.html` | **Ported** `f1909527a`, `56935cc64`, `701e03172` — a module page named `index.html` is served; `viz.extra_keys` are pumped to a module's web panel and dropped on a module swap |
 | `0a7d66020` #700 | Set Pages editor in the manager | **N/A** — set pages were deleted from this fork; dAVEBOx owns projects. |
-| `2fef2674f` #742 | Module surface claims | **Not taken — later decision**: dAVEBOx's module screen would need its own `claims_surface`; no local module declares it. |
+| `2fef2674f` #742 | Module surface claims | **Ported** `87095f5c6`, `591f07d51` — `claims_surface` on dAVEBOx's module screen: pads and steps go to the module, its LED writes pass the shared `setLED` gate; dAVEBOx repaints on release |
 | `0fa5feeb6` #752, `fb2422cf0` #757 | External surfaces: LCXL 3; E16 / EC4 notice a swap | **N/A** — no external-surface code here (deferred as its own project). |
 | `4a2c048b2` #635 | `open_tool_cmd` launches a standalone tool | **N/A** — here `open_tool_cmd` is the session's own boot path. |
 | `eeac6ae86` #636 | Docs: shm files a standalone tool may rely on | **N/A** — tools run with Move stopped; not dAVEBOx's case. |
@@ -216,7 +251,8 @@ carries but dAVEBOx never drives is left alone, even where upstream fixed a real
   (works); `extra_keys` on a knobless `as_page` canvas (works); `ctx.openTextEntry` /
   `onTextEntry` (works, in dAVEBOx's editor); `ctx.openFileInTool` (returns `false`, as does
   `host_open_file_in_tool` on a module's own screen — see below);
-  `peek: false` / `commit: "release"` and `io.turnDoor` (ignored — degrade gracefully).
+  `peek: false` / `commit: "release"` (work, `63297ff15`); `io.turnDoor` (ignored — a host LFO
+  screen dAVEBOx never opens).
 - **Older surface, checked against stock 1.10 (`527176883`) on 2026-12-18:**
   - `shadow_component_trailing_menus()` / `shadow_component_run_action()` and the `chain_ui` hooks
     `onPresetsChanged` / `restorePage` (#396): **work** on dAVEBOx's module screen (`ui_chain.js`,
@@ -226,7 +262,7 @@ carries but dAVEBOx never drives is left alone, even where upstream fixed a real
   - the jog touch (note 9) to a fullscreen canvas and to a module's own screen: **works**.
   - `ctx.sourcePath()`: **works** on every canvas ctx (fullscreen, page, page hooks, hosted bank
     editor). Upstream has it on the fullscreen canvas only.
-  - (The four above: `681377e9f`.)
+  - (The four above: `a81ae7065`.)
   - `ctx.openFileInTool` / `host_open_file_in_tool`: **return `false` — a decision is owed.** A
     tool started from inside a session replaces the one overtake DSP (dAVEBOx's engine), and the
     tool's exit (`exitToolOvertake`) unloads that DSP and evicts every parked module, dAVEBOx
@@ -252,7 +288,7 @@ changes to "Ported" with the commit.
 | `1dfd31f5` | Shim → shadow_ui MIDI delivered in arrival order (both sides walk a ring) | **Ported** (ui_midi_ring.h whole; MIDI_BUFFER_SIZE for SHADOW_UI_MIDI_BYTES; the knob-detent reserve rewritten for the cursor — one acquire load at (wr + RESERVE*4); sizing test dropped; 3-byte dispatch + pad trace kept). Was: **Port owed before release.** Lowest-free-slot producer + index-order consumer reorder a burst of pad/button/knob/external MIDI reaching dAVEBOx. ⚠ The fork-only knob-detent reserve (`shadow_ui_midi_policy.h`) is index-based and must be redone for a ring cursor. |
 | `7776fa11` #519 | param_pages: skip the re-plan when the contract is byte-identical | **Ported** (cherry-pick, 3-way (line offsets only; reviewed against the fork controller, full host + davebox suites pass)). Was: **Port owed before release, hand-merge** (`page_controller.mjs:1106`/`:1171`). Each wasted reload is ≈65 ms on a large module on the preset/selection settle path of dAVEBOx's module editor. |
 | `ae715afc` #511 | viz: LP>HP drawn as two corners; LFO shapes EXP DN/UP, SQU UP/DN, RAMP DN | **Ported** (cherry-pick, clean). Was: **Port owed before release.** Applies cleanly. Without it those names draw as a sine and LP>HP as a band-pass in dAVEBOx's editor. |
-| `6f696f63` #530 | `touch_observe` (knob/jog touch edges to the synth, MIDI source 5); fullscreen canvas `extra_keys` + `fullscreen_live_ms` + `onValues` | **Split.** `onValues`/`fullscreen_live_ms`: **port owed before release** into dAVEBOx's canvas dive (`davebox/ui/ui_canvas.mjs`) — upstream's MODULES.md now sends meter/playhead authors to it, and a canvas relying on it freezes here. Do NOT take the draw-path ctx strip (`DRAW_PATH_HOOKS`); older read-in-draw modules rely on it here. `touch_observe`: **Ported** (2026-12-18) — a catalog module now declares it. Adapted: the raw scan sits at the top of `shim_post_transfer`, before every mode gate, so it reaches slots in a dAVEBOx session; a touch wakes a parked slot (this host parks silent slots and wakes them on any dispatched MIDI); the fork's `MOVE_MIDI_SOURCE_DIRECT` moved from 5 to 64 so TOUCH keeps upstream's 5; the jog-touch UI forward on the display walk was not taken (the fork's `canvas_input` route already carries it); the chain_host.c split budget was kept by moving the LFO engine to chain_mod.c. Was: not taken — no module declared it. |
+| `6f696f63` #530 | `touch_observe` (knob/jog touch edges to the synth, MIDI source 5); fullscreen canvas `extra_keys` + `fullscreen_live_ms` + `onValues` | **Split.** `onValues`/`fullscreen_live_ms`: **ported** into dAVEBOx's canvas dive (`davebox/ui/ui_canvas.mjs`, `onValues` as `{ values, nowMs }`, interval ≥ 50 ms). Do NOT take the draw-path ctx strip (`DRAW_PATH_HOOKS`); older read-in-draw modules rely on it here. `touch_observe`: **Ported** (2026-12-18) — a catalog module now declares it. Adapted: the raw scan sits at the top of `shim_post_transfer`, before every mode gate, so it reaches slots in a dAVEBOx session; a touch wakes a parked slot (this host parks silent slots and wakes them on any dispatched MIDI); the fork's `MOVE_MIDI_SOURCE_DIRECT` moved from 5 to 64 so TOUCH keeps upstream's 5; the jog-touch UI forward on the display walk was not taken (the fork's `canvas_input` route already carries it); the chain_host.c split budget was kept by moving the LFO engine to chain_mod.c. Was: not taken — no module declared it. |
 | `e63dc2a0` #542 | A held step's lock value drives the graphic, not the live value | **Ported** (cherry-pick, clean — parity, not triggerable in dAVEBOx today). Was: **Optional.** Clean apply; not triggerable in dAVEBOx today (its lane-focus decoration never lands in `modValues`). |
 | `407d3041` #540 | Slot mute/solo follows Move's track, live and from `Song.abl` at boot/set load | **Not taken.** Every dAVEBOx project keeps Move's mixer neutral, so the Song.abl sync would force every slot unmuted/unsoloed on every load and wipe dAVEBOx's own slot Mute/Solo. The live half is inert in overtake. If ever taken, it must skip dbx-host sessions. |
 | `d72a3cf8` | Solo is additive (several slots soloed) | **Not taken — a product decision.** Here solo is exclusive by design (`shadow_chain_set_solo`, `shadow_recount_solo`), across chain slots AND Move FX buses; a port adapts both families. |
@@ -341,7 +377,7 @@ What a module written for Schwung 1.5 can declare or call, and what it gets here
 | `2ecdb741` #508 | Release: version-agreement test, `release.json` bump | **Skipped** — release tooling for upstream's own release process. |
 | `35260e0b` #510 | Docs: `BOOT_TARGETS.md` design note | **Skipped** — docs only. |
 | `1491fe1d` #400 | `shadow_ui.js`: clear the loaded-preset record (`currentUserPresets`) when a chain position changes hands, so an incoming module's My Presets page didn't read the outgoing module's name | **Already here, independently.** dAVEBOx never uses the host's `enterComponentSelect`/`currentUserPresets` path (it picks through `applyModulePick`, `davebox/ui/ui_sound.mjs:7596`) — it has its own `presetRecord()`/`setPresetRecord()` (`ui_sound.mjs:2178`), keyed by `slot:comp` and immune to this bug **by construction**: the accessor checks `r.mod !== S.moduleId` and drops the stale record lazily on every read, rather than needing an eager clear on the swap gesture. No port needed. |
-| `485740bc` #396 | `shadow_ui.js` + `component_load_gate.mjs`: a chain component that draws its own param grid (ships `ui_chain.js`) now gets the host's trailing "My Presets"/"Module" pages too | **Ported onto dAVEBOx's own surface** `681377e9f` (2026-12-18). Was: not applicable — written before dAVEBOx ran a module's `ui_chain.js`. Now the two globals are installed by `ui_chain_host.mjs` for each hosted call, and answer with dAVEBOx's own rows and actions (`moduleTrailingMenus` / `moduleRunAction` in `ui_sound.mjs`, the same ones its editor's last two pages use). The action runs after the hosted call returns. A row that opens a screen comes back to the module's screen, reloaded, with `restorePage(name, { enter })`; Save and Save As call `onPresetsChanged`. Adapted: the restore names the page the row is on (upstream says "My Presets" for Swap); the answer is `true` for every action dAVEBOx knows, since the action has not run yet when it returns (upstream: `false` for Save or Delete with no preset loaded); bus positions get the rows dAVEBOx's editor gives them. **Screen:** TRACK CONFIG → the block → click. `davebox/tests/js/test_chain_ui_trailing_pages.mjs`. |
+| `485740bc` #396 | `shadow_ui.js` + `component_load_gate.mjs`: a chain component that draws its own param grid (ships `ui_chain.js`) now gets the host's trailing "My Presets"/"Module" pages too | **Ported onto dAVEBOx's own surface** `a81ae7065` (2026-12-18). Was: not applicable — written before dAVEBOx ran a module's `ui_chain.js`. Now the two globals are installed by `ui_chain_host.mjs` for each hosted call, and answer with dAVEBOx's own rows and actions (`moduleTrailingMenus` / `moduleRunAction` in `ui_sound.mjs`, the same ones its editor's last two pages use). The action runs after the hosted call returns. A row that opens a screen comes back to the module's screen, reloaded, with `restorePage(name, { enter })`; Save and Save As call `onPresetsChanged`. Adapted: the restore names the page the row is on (upstream says "My Presets" for Swap); the answer is `true` for every action dAVEBOx knows, since the action has not run yet when it returns (upstream: `false` for Save or Delete with no preset loaded); bus positions get the rows dAVEBOx's editor gives them. **Screen:** TRACK CONFIG → the block → click. `davebox/tests/js/test_chain_ui_trailing_pages.mjs`. |
 | `820e2db1` #465 | `src/shared/param_pages/page_controller.mjs`: coalesce `replanIfCondition` writes to one `planPages()` per tick (an encoder sweep on DR32's send-effect page cost 112 full replans in one 10.6 ms tick) | **Already here.** `dbxhost/src/shared/param_pages/page_controller.mjs` — the shared file `davebox/ui/ui_sound.mjs`'s `createParamPagesBinding` runs on — already has `replanOwed`/`flushReplan()`/`replanNow()` at the same call sites (`tick()` line ~2106, `replanIfCondition` ~3645). No drift, no port needed. ⚠ **Corrected 2026-09-24: the feature was here, Charles's review commit `ba6803c2` (on the same PR) was NOT** — ported then, see "Corrections to our own PRs". |
 | `0aee5d89` #500 | `src/host/shadow_resample.c` + `shadow_dbus.c` + `shim_worker.c`: delete the screen-reader-text sampler-source classifier (a bare substring match that never saw a true positive and gated a resample-bridge mode, `mode 1`, that no shipped UI could select) and its dead 4th argument; fix a real JS/C disagreement on migrating the retired mode-1 value | **Applicable & worth porting — needs Josh.** `dbxhost/src/host/shadow_resample.c` carries the identical pre-fix code: `native_resample_bridge_mode_from_text`, the same mode-1 hole, and (unverified here) the same JS `parseResampleBridgeMode` migration gap in `src/shadow/shadow_ui.js`. This is host-level audio-input routing plumbing with no screen of its own — it runs in the background regardless of which UI has focus, so the gate's "name the dAVEBOx screen" question doesn't apply the way it does to a UI port. It is real dead-code removal plus a correctness fix (mode-1 backward-compat migration agreement between the C boot-time reader and the JS runtime reader) on a shared audio-routing path both installs carry. Low urgency (no live bug observed — mode 1 is equally unreachable here), but it is a genuine simplification+bugfix on live host code, not chrome. Filed on the board. |
 | `2e406933` #504 | New `clip_regions.c`/`clip_state.c`/`editor_bar_announce.h` + `schwung-manager/clip_debug.go`: decode which Move Session-view clip is playing per track and where in it, from the cable-0 LED stream, behind a `clip_state_on` diagnostic toggle | **Not applicable.** This decodes Move's own native **Session-view clip launch** grid (`move_ui_mode`, pad LED channels 9/14) — a surface dAVEBOx does not co-run with; dAVEBOx takes over the pads for its own sequencer and never puts Move in native Session mode while it holds the surface. Diagnostic/telemetry feature (`schwung-manager` debug endpoint) with no dAVEBOx-reachable behavior. |
