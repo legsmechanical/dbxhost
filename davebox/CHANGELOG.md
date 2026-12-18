@@ -155,6 +155,11 @@ the section into a versioned heading at release time.
   the swap list, Back returns to the module's screen on the page you left from.
 - **A module's full-screen view now hears a USB MIDI keyboard and the jog touch**, as on Schwung.
   The notes you play still reach the track.
+- **A module that runs a background service keeps it looked after during a dAVEBOx session.** The
+  service already kept running when you launched dAVEBOx, but nothing restarted it if it crashed,
+  and the web manager did not show it. Now the session restarts it as Schwung does, the web
+  manager's System page shows its state and log with Enable, Disable and Restart, and Schwung takes
+  it back over when you leave, with no second copy.
 - **The browser connection can no longer load code onto the Move.** A request through it could
   tell the Move to load any file as an effect, and any website open in your browser could send one.
   It now refuses any request that loads a module or names a file, and refuses requests from other
