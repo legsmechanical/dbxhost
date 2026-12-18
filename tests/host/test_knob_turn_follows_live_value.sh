@@ -283,6 +283,60 @@ Promise.all([
     rounding("CONTROL: %.3f, fine", (v) => v.toFixed(3), true, 1, 60, 0.525, 0.535);
   }
 
+  /* ---- 7/8. a module that HOLDS the value on a coarse grid ------------- */
+  {
+    const held = (label, store, pause, n) => {
+      const HR = JSON.stringify({ modes: null, levels: { root: { label: "S",
+          knobs: ["amount", "b"], params: [{ key: "amount" }, { key: "b" }] } } });
+      const CR = JSON.stringify([
+        { key: "amount", name: "Amount", type: "float", min: 0, max: 1 },
+        { key: "b", name: "B", type: "float", min: 0, max: 1 } ]);
+      const sr = { amount: 0.5, b: 0 };
+      const ws = [];
+      let tr = 0;
+      const cr = C.createController({
+        getParam: (k) => {
+          const b = String(k).replace(/^[^:]+:/, "");
+          if (b === "ui_hierarchy") return HR;
+          if (b === "chain_params") return CR;
+          return b in sr ? Number(sr[b]).toFixed(4) : "0";
+        },
+        setParam: (k, v) => {
+          const b = String(k).replace(/^[^:]+:/, "");
+          if (b === "amount") { ws.push(Number(v)); sr.amount = store(Number(v)); } else sr[b] = v;
+        },
+        announce: () => {}, now: () => tr * 16,
+      });
+      cr.load({ slot: 0, component: "synth" });
+      const TR = () => { tr++; cr.tick(); };
+      for (let i = 0; i < 40; i++) TR();
+      const ks = (cr.page.keys || []).indexOf("amount");
+      for (let d = 0; d < n; d++) { cr.onKnobTurn(ks, 1); for (let i = 0; i < pause; i++) TR(); }
+      for (let i = 0; i < 40; i++) TR();
+      return { v: Number(sr.amount), ws };
+    };
+    /* 7. A slow turn (every pause outlives the settle window) walks a
+     *    16/32/64-position param as far as a brisk one. Reseeding on the
+     *    snap stalled it on the position it started from. */
+    for (const steps of [16, 32, 64]) {
+      const snap = (v) => Math.round(v * steps) / steps;
+      const slow = held(steps + " positions, slow", snap, 40, 60).v;
+      const brisk = held(steps + " positions, brisk", snap, 2, 60).v;
+      if (!(slow > 0.75) || Math.abs(slow - brisk) > 1 / steps + 1e-9)
+        fail("a slow turn on a " + steps + "-position param reached " + slow + ", a brisk one " + brisk);
+      else ok("a slow turn on a " + steps + "-position param reached " + slow + " (brisk " + brisk + ")");
+    }
+    /* 8. A write the module answers by putting the value FAR away (a guard
+     *    that sends anything past 0.6 back to 0.2) still reseeds: the next
+     *    detent continues from 0.2, not from where the hand was. */
+    const r = held("guard", (v) => (v > 0.6 ? 0.2 : v), 40, 30);
+    const past = r.ws.findIndex((w) => w > 0.6);
+    const next = past >= 0 ? r.ws[past + 1] : undefined;
+    if (past < 0) fail("guard: the turn never crossed 0.6: " + JSON.stringify(r.ws));
+    else if (!(next < 0.3)) fail("guard: after the module put the value back at 0.2 the next detent wrote " + next);
+    else ok("guard: after the module put the value back at 0.2 the next detent wrote " + next);
+  }
+
   if (failures) process.exitCode = 1;
   else console.error("ALL PASS");
 }).catch((e) => { console.error("FAIL: " + (e && e.stack || e)); process.exit(1); });

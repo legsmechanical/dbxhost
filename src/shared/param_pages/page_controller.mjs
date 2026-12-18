@@ -1940,7 +1940,18 @@ export function createController(io = {}) {
         const decimals = meta.readDecimals || 0;
         const range = (isFinite(meta.max) && isFinite(meta.min)) ? Math.abs(meta.max - meta.min) : 0;
         const tol = Math.max(0.5 * Math.pow(10, -decimals), range / 254);
-        return Math.abs(num - want) <= tol * (1 + 1e-9);
+        const off = Math.abs(num - want);
+        if (off <= tol * (1 + 1e-9)) return true;
+        /* A module that HOLDS the value on a coarse grid (16, 32, 64
+         * positions) answers a small write by snapping to the nearest
+         * position -- often the one it was already on. That report is no
+         * further from the write than the module was before it, so it is the
+         * module taking the write, not putting the value somewhere else.
+         * Reseeding on it threw the hand's progress away on every pause, and
+         * a slow turn never left the position it started on. */
+        const from = Number(st.from);
+        return st.from !== undefined && st.from !== "" && isFinite(from)
+            && off <= (Math.abs(want - from) + tol) * (1 + 1e-9);
     }
     function printedDecimals(raw) {
         const t = String(raw), dot = t.indexOf(".");
@@ -4103,6 +4114,10 @@ export function createController(io = {}) {
          */
         const value = knobStep(st, meta, direction, t, fine);
         const wire = formatParamForSet(value, meta);
+        /* The report this run of writes started from: answersWrite measures
+         * a snap against it. Kept across quick detents, which write again
+         * before any answer lands. */
+        if (st.seen !== KNOB_ECHO) st.from = st.seen;
         st.seen = KNOB_ECHO;   /* the next settled read is the module's answer */
         st.wire = wire;
 
