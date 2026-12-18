@@ -86,6 +86,7 @@ step('⭐⭐ in a session the menu lists only the parked session', () => {
 step('⭐ ...and with no overtake modules installed, the same', () => {
     const sb = rig(true, ['wave-edit']);
     sb.scanForOvertakeModules = () => [];
+    sb._enterToolsMenu = () => { sb.toolModules = TOOLS.concat([{ id: 'sampler', name: 'Sampler' }]).map((t) => Object.assign({}, t)); };
     const m = sb.menu();
     assert(ids(m).join(',') === 'wave-edit', 'listed: ' + ids(m));
 });
