@@ -102,6 +102,8 @@ static const char *MERGE_JSON =
     "    { \"key\": \"label\", \"name\": \"Label\", \"type\": \"string\" },\n"
     "    { \"key\": \"mode\", \"name\": \"Mode\", \"type\": \"enum\", \"options\": [\"A\", \"B\", \"C\"],\n"
     "      \"meta\": { \"hint\": { \"x\": 1 } }, \"default\": \"B\" },\n"
+    "    { \"key\": \"wide\", \"name\": \"Wide\", \"type\": \"integer\", \"min\": 0, \"max\": 9 },\n"
+    "    { \"key\": \"shape\", \"name\": \"Shape {\", \"type\": \"enum\", \"options\": [\"(\", \"{\"] },\n"
     "    { \"key\": \"master\", \"name\": \"Master\", \"type\": \"float\", \"min\": -60, \"max\": 6 }\n"
     "  ]\n"
     "} }\n";
@@ -193,7 +195,16 @@ int main(void)
         CHECK(!find_param_info(p, n, "sample") && !find_param_info(p, n, "label") &&
               !find_param_info(p, n, "phantom"),
               "no filepath or string knob, and no phantom from a nested object");
-        CHECK(n == 4, "cutoff, shared, mode, master (n=%d)", n);
+        /* Only the exact type names the chain models: "integer" is not "int",
+         * though the param parser would read it as one by its prefix. */
+        CHECK(!find_param_info(p, n, "wide"), "a type the chain does not model is not merged");
+        /* A brace inside a string is text: the walk must not count it, or
+         * the object never closes and every entry after it is lost. */
+        chain_param_info_t *shape = find_param_info(p, n, "shape");
+        CHECK(shape && shape->type == KNOB_TYPE_ENUM && shape->option_count == 2,
+              "an entry with a brace in its strings is parsed (%d options)",
+              shape ? shape->option_count : -1);
+        CHECK(n == 5, "cutoff, shared, mode, shape, master (n=%d)", n);
         remove_module(dir);
     }
 
