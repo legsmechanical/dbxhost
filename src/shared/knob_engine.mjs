@@ -313,6 +313,12 @@ export function knobStep(state, meta, delta, nowMs, fine = false) {
      * Its own branch, above the enum one, for the reason it always was: an
      * int 0..1 never enters that branch and would accumulate on the numeric
      * path.
+     *
+     * A module's `turn: "absolute"` (upstream #543) needs no branch of its
+     * own here. Upstream keeps the toggle as its default and lets a declaring
+     * param take the switch's rule instead; on this engine every two-way
+     * already turns by direction, so the declaration asks for what it gets.
+     * tests/host/test_turn_absolute.sh pins both.
      */
     if (isTwoWayMeta(meta)) {
         const div = fine ? 1 : ENUM_DELTA_DIV;

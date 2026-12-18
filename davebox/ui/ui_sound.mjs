@@ -1223,6 +1223,8 @@ export function soundPPForTest() {
         focusDec: ppFocusDec,
         /* ...and what the editor's controller actually holds. */
         decorations: ppOn ? paramPagesDecorations() : null,
+        /* Whether the enum peek is up over the grid right now. */
+        peek: ppOn ? paramPagesOverlayShown() : false,
         /* ⭑ The TERMS, so a test can prove which one decided. A control that
          * asserts only `!applies` passes for any reason at all — including a
          * precondition it lost by accident. */

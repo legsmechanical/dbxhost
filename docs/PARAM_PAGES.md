@@ -251,6 +251,13 @@ grid still flips it (`flipsOnClick`) — a click has no direction.
 `tests/host/test_two_way_knob_direction.sh` pins the direction, the gate, the
 no-wrap and the reversal cost.
 
+**A module may declare `turn: "absolute"` (upstream #543).** Upstream keeps the
+toggle as its default and lets a declaring two-option enum take the switch's
+rule — clockwise to the second option, counter-clockwise to the first. On this
+engine that rule IS the default, so the declaration needs no branch: a
+declaring param turns exactly as an undeclared one does.
+`tests/host/test_turn_absolute.sh`.
+
 ### A knob page drawn as a LIST has three states, and said none of them
 
 `footerHints()` had no branch for `knobsAsList` at all and fell through to the
@@ -526,6 +533,42 @@ that is not a boolean: `Mix/Reverb`, `Saw/Square`, `Legato/Trig`, `Time/Rate`,
 word is exactly what a peek is for. 212 are switches and stop; 134 keep peeking.
 `tests/host/test_enum_peek.sh` pins both sides.
 
+**A host may decline the peek per key — `io.allowEnumPeek(fullKey, meta)`.**
+The list rule above is a fact about the layout; a grid cell whose box already
+fits the whole option is the same case, but only the host knows how it draws
+its cells. Absent, or `null` for a key, and the rules above decide. It is asked
+LAST, only of a turn that would otherwise peek, and `true` cannot force a peek
+past the list, `drawnWide` or `drawnAsSwitch` gates. Named apart from
+`ctl.enumPeek()`, the getter a frame owner draws from.
+`tests/host/test_enum_peek_hook.sh`.
+
+**A declared BIG enum does not peek (`drawnBig`).** `display: "big"` draws the
+option in the big face only when every option fits, so the cell is legible by
+construction — the list case again, decided in the controller because a MODULE
+declaring it has no `allowEnumPeek` to reach for. It asks the renderer's
+`widgetKindFor`, never the declaration: an unfitting one falls back to the enum
+square and still peeks, and so does the dial layout, which draws no big cell.
+`tests/host/test_big_enum_no_peek.sh`.
+
+**A param may decline its own peek — `peek: false`.** The contract's version of
+`allowEnumPeek`, for an enum whose square already says everything: two short
+words that flip on the next detent, where the panel on every flip covered the
+page to show the one other word. It travels with the declaration, so every
+host drawing the contract agrees.
+`tests/host/test_declared_peek_and_release_commit.sh`.
+
+**A param may commit on RELEASE — `commit: "release"`.** The cell, the header
+and the peek follow the knob; the device hears only where it stops. For a key
+whose every value is a consequence rather than a position: a modulation target
+turned as an enum would otherwise re-route to every option it passes, one frame
+each. The value waits in `pendingWrite`, which the release already flushes;
+`RELEASE_COMMIT_IDLE_MS` (1 s of stillness) backstops a turn the cap sensor
+never saw. While it waits the read rotation skips the key, or the device's old
+value would be put back under the finger.
+
+dAVEBOx's module editor is this controller, so all four reach a module there:
+`davebox/tests/js/test_module_param_opt_ins.mjs` drives the real gestures.
+
 Known and not fixed: 933 of 958 enum cells peek, and the peek is instant while
 the enum square's resize and the waveform morph take ~100ms — so those two
 animations are covered by the list at the moment they play. A short delay before
@@ -748,6 +791,20 @@ and can never have one, so the frame advertised a door that does not open.
 The span bound is load-bearing: an earlier version bounded at 128 and drew 1392
 params big across 60 modules, including `volume [0..100]` and `tune [0..127]`,
 which are sweeps where an arc is the honest picture.
+
+**A param may declare `display: "big"`** — the value is read, not aimed,
+whatever it looks like. `isCountedQuantity` concedes the principle for a closed
+list of names; the declaration lets anything in. It lifts the span cap and the
+enum refusal for the declaring param only, and `widgetKindFor` asks it before
+the enum square. The cell draws the reading the page already has — the host's
+`formatValue` text, else the option (`short_options` first), else
+`bigNumberText` — instead of recomputing it (`bigValueText`). The digit count
+gives way to a MEASURED width asked of the widest text the cell can ever show
+and of the glyphs the face has (`0-9 + - : % / .` and the note names `A-G #`),
+so a declaration that cannot fit keeps the widget it would otherwise have had
+rather than smearing into its neighbour, and a cell cannot change widget as it
+is turned. A host reading that fails the same test at draw time falls back to
+the option or the number. `tests/host/test_big_value_declared.sh`.
 
 ### A momentary fires from the KNOB too, and it LATCHES per gesture
 

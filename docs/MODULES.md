@@ -2035,6 +2035,52 @@ chain_params entry. The shadow UI's enum cycle path is independent of this
 setting (it auto-detects from the plugin's `get_param` echo), so most modules
 don't need to set it.
 
+### `display: "big"` — a value that is read, not aimed
+
+```json
+{ "key": "cond", "name": "Condition", "type": "enum",
+  "options": ["1:1", "1:2", "2:2", "3:4"], "display": "big" }
+```
+
+The cell draws the value in the big face instead of an arc or an enum square.
+Small counted ints already get it without asking; this is for everything else
+of the same shape — a trig condition, a swing percentage, a clip length.
+Optional and inert when absent.
+
+- It works on enums too, and draws the option (`short_options` first).
+  Turning it raises no option panel: the cell already shows the answer.
+- The text a host supplies through `formatValue` wins when it fits, so `54%`
+  can carry its unit.
+- **It must fit.** The face spells `0-9 + - : % / .` and the note names `A-G #`, and the widest thing the
+  cell can ever show must fit in 30px. If it does not, the cell keeps the
+  widget it would have had — an option list with a word in it stays an enum
+  square — so a declaration can never smear into the next cell.
+
+### `turn: "absolute"` — a two-option choice that has an order
+
+A two-option enum drawn as a box TOGGLES on a turn, either way, because the box
+shows a state and not a direction. If your two options are ordered — Chromatic
+then In Key, Off then Latch — declare `"turn": "absolute"` and clockwise lands
+on the second option and stays there, counter-clockwise on the first. It still
+draws as the box; only the knob changes. Optional and inert when absent.
+
+In a dAVEBOx session every two-option enum already turns by direction, so the
+declaration lands exactly where it asks and an undeclared one does too.
+
+### `peek: false` and `commit: "release"` — how an enum answers a turn
+
+- **`"peek": false`** — turning this enum never raises the option panel over
+  the page. For an enum whose cell already says everything (two short words
+  that flip on the next detent).
+- **`"commit": "release"`** — the cell, the header and the panel follow the
+  knob, but the module is told only where the hand lets go (or after a second
+  of stillness, if the knob's touch was never seen). For a key whose every
+  value is a consequence rather than a position — a modulation target turned
+  as an enum would otherwise re-route to every option it passes.
+
+Both are optional and inert when absent. dAVEBOx's module editor honours all
+four declarations above, as stock Schwung's knob grid does.
+
 ### Knob Acceleration
 
 All chain / master-FX / slot / patch param knob edits share one acceleration

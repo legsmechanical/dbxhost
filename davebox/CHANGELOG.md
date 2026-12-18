@@ -146,6 +146,7 @@ the section into a versioned heading at release time.
   clips?" as the Move does, and a Move instrument another track already plays is not offered.
 
 ### Fixed
+- A module's knob page in the sound editor now honours four things a module can say about a parameter, as on Schwung: `display: "big"` shows the value in big digits (a trig condition, a swing percentage) with no option panel over it; `peek: false` turns an option without the panel; `commit: "release"` tells the module only where you let go of the knob; and `turn: "absolute"` turns a two-option choice by direction. A module LFO picture synced to a note value now draws at the speed it plays.
 - Tools and modules that use Schwung's named colors get Schwung's whole palette, at Schwung's colors: a tool importing a newer color name no longer fails to open, and eight names no longer paint a different color than on Schwung. dAVEBOx's own colors are unchanged.
 - A tool opened from the Tools menu can read the session's key, scale, tempo and transport (`host_get_move_info`), as it reads Move's on Schwung.
 - A module that declares its own settings (an API key, a mode) can be set up from the browser again: the Settings page lists each one below the host's settings, and a value set there is the one Schwung shows and the module uses (Schwung 1.10).
