@@ -36,10 +36,10 @@ echo "$shim" | awk '/^static void shadow_overtake_dsp_unload\(void\) \{/,/^}/' |
 fn="$(code "$P" | awk '/^float sampler_get_bpm\(/,/^}/')"
 [ -n "$fn" ] || say "sampler_get_bpm not found in $P"
 ln() { echo "$fn" | grep -n "$1" | head -1 | cut -d: -f1; }
-d="$(ln 'shadow_transport_declared_bpm()')"; c="$(ln 'sampler_clock_active')"; s="$(ln 's_set_tempo_ptr')"
+d="$(ln 'shadow_transport_declared_bpm()')"; c="$(ln 'shadow_transport_source() == TRANSPORT_SRC_MOVE')"; s="$(ln 's_set_tempo_ptr')"
 [ -n "$d" ] || say "sampler_get_bpm never reads the declared tempo"
 if [ -n "$d" ] && [ -n "$c" ] && [ -n "$s" ]; then
-    [ "$c" -lt "$d" ] || say "the declared tempo is consulted before a running MIDI clock"
+    [ "$c" -lt "$d" ] || say "the declared tempo is consulted before a running Move clock"
     [ "$d" -lt "$s" ] || say "the declared tempo is consulted after the Set's tempo"
 else
     say "could not order the tempo sources (clock=$c declared=$d set=$s)"

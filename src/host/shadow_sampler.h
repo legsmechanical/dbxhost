@@ -123,10 +123,6 @@ extern int sampler_fallback_target;
 extern int sampler_clock_received;
 extern int sampler_transport_playing;
 
-extern struct timespec sampler_clock_last_beat;
-extern int sampler_clock_beat_ticks;
-extern float sampler_measured_bpm;
-extern float sampler_last_known_bpm;
 extern int sampler_clock_active;
 extern int sampler_clock_stale_frames;
 

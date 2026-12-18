@@ -21,7 +21,7 @@ void   shadow_transport_init(uint32_t sample_rate);
 void   shadow_transport_on_realtime(transport_src_t src, uint8_t status);
 void   shadow_transport_advance_block(int frames);   /* once per audio block */
 double shadow_transport_beat_position(void);         /* beats; < 0 = no transport */
-float  shadow_transport_bpm(void);                   /* 0 = unknown */
+float  shadow_transport_bpm(void);                   /* STEADY (held over a window); 0 = unknown */
 int    shadow_transport_source(void);                /* active transport_src_t */
 
 /* Last transport that measured a tempo, and that tempo — retained after the
@@ -32,8 +32,9 @@ float  shadow_transport_last_bpm(void);
 
 /* The internal source's DECLARED tempo: a sequencer that runs its own clock
  * knows its tempo exactly, and says so, instead of leaving the host to measure
- * it from block-quantized ticks (which swings a couple of BPM about the true
- * value) or to know nothing at all while that sequencer is stopped. 0 (or
+ * it from block-quantized ticks (a 16-beat fit, so a step change lands only
+ * after about a beat) or to know nothing at all while that sequencer is
+ * stopped. 0 (or
  * anything under 20) withdraws it. Applies to the internal source only — a
  * running Move transport is still measured. Survives stop; cleared by init. */
 void   shadow_transport_declare_bpm(float bpm);

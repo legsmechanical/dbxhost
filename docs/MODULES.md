@@ -2309,6 +2309,16 @@ typedef struct host_api_v1 {
 } host_api_v1_t;
 ```
 
+**`get_bpm()` is steady.** On a steady tempo it returns the same value on every
+call, so it is safe to derive a delay time from it every block. While a clock
+runs (Move's transport, or an internal overtake sequencer's), that clock is
+**measured over a 16-beat window in sample time and held**: the value moves
+only when the window disagrees with it by more than the window can be wrong
+(~0.1 % at 120 BPM). A step change lands within about a beat. It used to time
+each beat of Move's clock on the wall clock, which can only see a tick in the
+SPI frame it arrives in — a steady 120 BPM read 120.19, 119.49, 120.19 … — and
+a tempo-synced delay bent its pitch on every change while Move played.
+
 **Tempo while stopped:** `get_bpm()` retains the last-playing transport's tempo
 after it stops (so a synced LFO that switches from phase-lock to free-run keeps
 the same rate). It updates from emitted clock, so changing an internal

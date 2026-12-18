@@ -62,11 +62,8 @@ int sampler_preroll_target_pulses = 0;
 int sampler_preroll_fallback_blocks = 0;
 int sampler_preroll_fallback_target = 0;
 
-/* Tempo detection: MIDI clock BPM measurement */
-struct timespec sampler_clock_last_beat = {0, 0};
-int sampler_clock_beat_ticks = 0;
-float sampler_measured_bpm = 0.0f;
-float sampler_last_known_bpm = 0.0f;
+/* Tempo detection: MIDI clock activity. The TEMPO of that clock is measured
+ * by shadow_transport.c, not here -- see sampler_get_bpm(). */
 int sampler_clock_active = 0;
 int sampler_clock_stale_frames = 0;
 
@@ -358,11 +355,20 @@ static int sampler_read_settings_tempo(void) {
     return bpm;
 }
 
-/* Get best available BPM using fallback chain */
+/* Get best available BPM using fallback chain.
+ *
+ * This is what every module's host->get_bpm() returns, so it must be STEADY
+ * while the tempo is: a tempo-synced delay resizes its line on every change,
+ * and resizing a delay line bends the pitch of what is in it. It used to time
+ * each beat of Move's clock on the wall clock, which can only see a tick in
+ * the SPI frame it arrives in -- 120 BPM read 120.19, 119.49, 120.19 ... and
+ * tempo-synced delays warbled every beat or two while Move played. Every
+ * clock tempo below now comes from shadow_transport.c, which measures over a
+ * window in sample time and holds the result (or, for an internal sequencer
+ * that declares its tempo, answers with that exactly). */
 float sampler_get_bpm(tempo_source_t *source) {
-    /* 0. Internal transport (an overtake sequencer driving the clock).
-     * Cable-0 (Move) clock is already covered by the measured-clock check
-     * below, so only the internal source needs delegation. */
+    /* 0. Internal transport (an overtake sequencer driving the clock). It is
+     * only the active source while Move's own transport is stopped. */
     if (shadow_transport_source() == TRANSPORT_SRC_INTERNAL) {
         float tbpm = shadow_transport_bpm();
         if (tbpm >= 20.0f) {
@@ -371,10 +377,13 @@ float sampler_get_bpm(tempo_source_t *source) {
         }
     }
 
-    /* 1. Active MIDI clock */
-    if (sampler_clock_active && sampler_measured_bpm >= 20.0f) {
-        if (source) *source = TEMPO_SOURCE_CLOCK;
-        return sampler_measured_bpm;
+    /* 1. Move's transport running: its clock, measured and held. */
+    if (shadow_transport_source() == TRANSPORT_SRC_MOVE) {
+        float tbpm = shadow_transport_bpm();
+        if (tbpm >= 20.0f) {
+            if (source) *source = TEMPO_SOURCE_CLOCK;
+            return tbpm;
+        }
     }
 
     /* 1a. An internal sequencer's DECLARED tempo, whether or not it is
@@ -408,10 +417,11 @@ float sampler_get_bpm(tempo_source_t *source) {
         return set_tempo;
     }
 
-    /* 3. Last measured clock BPM */
-    if (sampler_last_known_bpm >= 20.0f) {
+    /* 3. Last measured clock BPM (Move's, retained after it stopped) */
+    float last_bpm = shadow_transport_last_bpm();
+    if (last_bpm >= 20.0f) {
         if (source) *source = TEMPO_SOURCE_LAST_CLOCK;
-        return sampler_last_known_bpm;
+        return last_bpm;
     }
 
     /* 4. Settings file tempo */
@@ -1083,23 +1093,6 @@ void sampler_on_clock(uint8_t status) {
         /* MIDI Clock tick */
         sampler_clock_active = 1;
         sampler_clock_stale_frames = 0;
-        sampler_clock_beat_ticks++;
-
-        /* Measure BPM every 24 ticks (one beat) */
-        if (sampler_clock_beat_ticks >= 24) {
-            struct timespec now;
-            clock_gettime(CLOCK_MONOTONIC, &now);
-            if (sampler_clock_last_beat.tv_sec > 0) {
-                double elapsed = (now.tv_sec - sampler_clock_last_beat.tv_sec)
-                               + (now.tv_nsec - sampler_clock_last_beat.tv_nsec) / 1e9;
-                if (elapsed > 0.1 && elapsed < 10.0) {
-                    sampler_measured_bpm = 60.0f / (float)elapsed;
-                    sampler_last_known_bpm = sampler_measured_bpm;
-                }
-            }
-            sampler_clock_last_beat = now;
-            sampler_clock_beat_ticks = 0;
-        }
 
         /* Preroll-specific: count pulses for preroll countdown */
         if (sampler_state == SAMPLER_PREROLL) {
