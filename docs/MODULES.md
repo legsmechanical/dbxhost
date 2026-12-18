@@ -1848,7 +1848,6 @@ Import path from modules: `../../shared/<file>.mjs`
 | `menu_render.mjs` | Menu rendering with scroll support |
 | `menu_layout.mjs` | Title/list/footer menu layout helpers |
 | `text_scroll.mjs` | Marquee scrolling for long text |
-| `move_display.mjs` | Display utilities |
 | `filepath_browser.mjs` | Reusable filesystem browser helpers for `chain_params` type `filepath` |
 | `logger.mjs` | Unified logging utilities |
 | `screen_reader.mjs` | Screen reader announce/announceMenuItem/announceView helpers |
@@ -1857,7 +1856,8 @@ Import path from modules: `../../shared/<file>.mjs`
 | `store_utils.mjs` | Module Store catalog fetching and install/remove functions |
 | `scrollable_text.mjs` | Scrollable text component |
 | `sound_generator_ui.mjs` | Sound generator UI helpers |
-| `chain_param_utils.mjs` | Chain parameter handling utilities |
+| `knob_engine.mjs` | Knob turns to parameter values (`knobInit`, `knobStep`), for float, int and enum |
+| `param_format.mjs` | Parameter values to display text and to `set_param` strings, using the `chain_params` metadata |
 | `chain_ui_views.mjs` | Shadow UI view components |
 | `parse_move_manual.mjs` | Move manual content parsing |
 
