@@ -630,6 +630,96 @@ Promise.all([
         fail("an empty answer was stored as a value");
     }
 
+    /* ---- an authored HOLE (knobs[] null) is a dead knob ------------------
+     *
+     * The planner keeps the hole; everything after it here has to treat that
+     * slot as nothing: no read, no write on a turn, a null cell, a draw and a
+     * list layout that do not trip over it -- and the knob after the hole
+     * still drives its own key, not its neighbour.
+     */
+    {
+      const f = (key) => ({ key, name: key, type: "float", min: 0, max: 1 });
+      const contract = {
+        "synth:chain_params": JSON.stringify(["gain", "pan", "s1", "s2", "s3"].map(f)),
+        "synth:ui_hierarchy": JSON.stringify({ levels: { root: { label: "Mix",
+            knobs: ["gain", "pan", null, null, "s1", "s2", "s3"] } } }),
+      };
+      const values = { "synth:gain": "0.5", "synth:pan": "0.5", "synth:s1": "0.5",
+                       "synth:s2": "0.5", "synth:s3": "0.5" };
+      const reads = [], writes = [];
+      const ctl = C.createController({
+        getParam: (k) => { reads.push(k); return k in contract ? contract[k] : (k in values ? values[k] : ""); },
+        setParam: (k, v) => { writes.push([k, v]); values[k] = String(v); },
+      });
+      ctl.load({ slot: 0, component: "synth" });
+      for (let i = 0; i < 40; i++) ctl.tick();
+
+      if (ctl.keyAt(2) !== null || ctl.keyAt(3) !== null) fail("holes: knobs 3-4 should carry no key");
+      if (ctl.keyAt(4) !== "s1") fail("holes: knob 5 should be s1, got " + ctl.keyAt(4));
+      if (reads.some((k) => /null|undefined/.test(k))) fail("holes: a hole was read: " + reads.find((k) => /null|undefined/.test(k)));
+
+      ctl.onKnobTurn(2, 1); ctl.onKnobTouch(2, false);
+      for (let i = 0; i < 4; i++) ctl.tick();
+      if (writes.length) fail("holes: turning a hole wrote " + JSON.stringify(writes));
+
+      ctl.onKnobTouch(4, true); ctl.onKnobTurn(4, 1); ctl.onKnobTouch(4, false);
+      for (let i = 0; i < 4; i++) ctl.tick();
+      if (!writes.some(([k]) => k === "synth:s1")) fail("holes: knob 5 did not write s1: " + JSON.stringify(writes));
+      if (writes.some(([k]) => k !== "synth:s1")) fail("holes: knob 5 wrote a neighbour: " + JSON.stringify(writes));
+
+      const vm = ctl.describePage();
+      if (vm.cells.length !== 7 || vm.cells[2] !== null || vm.cells[3] !== null || !vm.cells[4])
+        fail("holes: view model cells should be null at the holes, got " + JSON.stringify(vm.cells.map((c) => c && c.key)));
+      const ctx = { fillRect: () => {}, print: () => {}, textWidth: () => 0, drawLine: () => {}, setPixel: () => {} };
+      ctl.render(ctx, { title: "T" });
+      /* The list layout here draws through the shared menu primitives,
+       * which call the display globals rather than the ctx. */
+      const G = ["print", "fill_rect", "set_pixel", "clear_screen", "text_width"];
+      const saved = G.map((g) => globalThis[g]);
+      G.forEach((g) => { globalThis[g] = g === "text_width" ? () => 0 : () => {}; });
+      try {
+        ctl.setLayout(C.LAYOUT_LIST);
+        ctl.render(ctx, { title: "T" });
+      } finally {
+        G.forEach((g, i) => { if (saved[i] === undefined) delete globalThis[g]; else globalThis[g] = saved[i]; });
+      }
+    }
+
+    /* ---- the two settle paths walk a holed page too ---------------------
+     *
+     * metaUnsettled runs on the META_RETRY_INTERVAL_TICKS cadence and
+     * contractLooksUnsettled after a contract settle comes due. Both walk the
+     * page keys and getOrGuess(null) throws, so a LEADING hole (which an
+     * every() cannot short-circuit past) has to be skipped by each of them.
+     */
+    {
+      const f = (key) => ({ key, name: key, type: "float", min: 0, max: 1 });
+      let clock = 1000, chainDown = false;
+      const contract = {
+        "synth:chain_params": JSON.stringify(["gain", "pan"].map(f)),
+        "synth:ui_hierarchy": JSON.stringify({ levels: { root: { label: "Mix",
+            knobs: [null, "gain", "pan"] } } }),
+      };
+      const ctl = C.createController({
+        getParam: (k) => (k === "synth:chain_params" && chainDown) ? null
+                       : (k in contract ? contract[k] : "0.5"),
+        setParam: () => {},
+        now: () => clock,
+      });
+      ctl.load({ slot: 0, component: "synth" });
+      if (ctl.keyAt(0) !== null || ctl.keyAt(1) !== "gain") fail("leading hole: knob 1 should be empty, knob 2 gain");
+      try {
+        for (let i = 0; i < C.META_RETRY_INTERVAL_TICKS + 20; i++) { clock += 10; ctl.tick(); }
+      } catch (e) { fail("leading hole: the metadata re-settle threw: " + e.message); }
+      /* A chain_params read that fails on the same component books a settle. */
+      chainDown = true;
+      ctl.load({ slot: 0, component: "synth" });
+      chainDown = false;
+      try {
+        for (let i = 0; i < 20; i++) { clock += C.CONTRACT_SETTLE_MS; ctl.tick(); }
+      } catch (e) { fail("leading hole: the contract settle threw: " + e.message); }
+    }
+
     /* ---- an UNHELD turn-claim has to expire ------------------------------
      *
      * A claim made by touch is released by the note-off. A claim made by a

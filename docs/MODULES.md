@@ -1198,11 +1198,35 @@ Modules expose a navigable parameter hierarchy to the Shadow UI via `ui_hierarch
 |-------|-------------|
 | `name` / `label` | Display name for the level |
 | `params` | Array of parameter items (see below) |
-| `knobs` | Array of parameter keys mapped to physical knobs 1-8. A level's `knobs` need not appear in its own `params` — a menu-root or page-select level may map knobs to the parameters of the page it fronts. A mapped knob is suppressed only while its own listed param is hidden by a `visible_if` that evaluates false. |
+| `knobs` | Array of parameter keys mapped to physical knobs 1-8. A level's `knobs` need not appear in its own `params` — a menu-root or page-select level may map knobs to the parameters of the page it fronts. A mapped knob is suppressed only while its own listed param is hidden by a `visible_if` that evaluates false. A `null` entry leaves that knob empty (see below). |
 | `list_param` / `count_param` / `name_param` | For preset browser levels |
 | `items_param` / `select_param` | For dynamic item selection levels |
 | `child_prefix` / `child_count` / `child_label` | For repeated elements (see below) |
 | `visible_if` | Optional conditional visibility rule for this level |
+
+#### `null` in `knobs` — a knob with nothing on it
+
+`knobs` is positional: entry *n* is knob *n+1* (entries 8-15 are knobs 1-8 of the
+level's second page, and so on). A literal `null` keeps that position empty, so
+you can put a group where it belongs instead of where the count happens to land:
+
+```json
+"knobs": ["gain", "pan", null, null, "send1", "send2", "send3"]
+```
+
+puts Volume and Pan on knobs 1-2 and the three sends together on row two
+(knobs 5-7). Without the holes the sends land on knobs 3-5 — two beside Pan, one
+alone underneath.
+
+- The empty knob draws as a gap, does nothing when turned, and is never read.
+- A trailing `null` describes nothing and is dropped.
+- Params from `params[]` that are on no knob still fill the page, **after** your
+  last knob, never into a hole you left.
+- A page with a hole is treated as hand-laid-out: the planner does not move an
+  envelope or other group across the row break on that page (see the
+  one-row rule in `docs/PARAM_PAGES.md`).
+- Only an explicit `null` makes a hole. A key hidden by `visible_if` still closes
+  up as before.
 
 ### Parameter Item Types
 
