@@ -31,7 +31,7 @@ if ! command -v node >/dev/null 2>&1; then
 fi
 
 node --input-type=module -e '
-import { createController, RELEASE_COMMIT_IDLE_MS } from "./src/shared/param_pages/page_controller.mjs";
+import { createController, RELEASE_COMMIT_IDLE_MS, AFTER_WRITE_HOLD_MS } from "./src/shared/param_pages/page_controller.mjs";
 
 let fail = 0;
 const bad = (m) => { console.log("FAIL: " + m); fail++; };
@@ -162,37 +162,87 @@ const tgtLog = (r) => r.state.writes.filter((w) => w.startsWith("tgt=") || w.sta
   if (after.length !== 1 || after[0] !== "tgt=1")
     bad("the turn after a lifted lock did not start from the device value 0: " + JSON.stringify(after));
 
-  /* The module takes a write some ticks after it is sent (on its next
-   * render). The turn itself is covered by the settle window, but its write
-   * goes out at the release or after RELEASE_COMMIT_IDLE_MS of stillness, past
-   * that window: the next read put the old value back on the cell for a few
-   * ticks, and the knob could reseed from it. */
-  for (const how of ["release", "idle"]) {
+  /* The module takes a write some time after it is sent (on its next
+   * render, or later). The turn itself is covered by the settle window, but
+   * its write goes out at the release or after RELEASE_COMMIT_IDLE_MS of
+   * stillness, past that window: the next read put the old value back on the
+   * cell until the module caught up, and the knob could reseed from it. A
+   * settle window counted in ticks is not enough on its own -- the length of a tick
+   * on the device depends on the reads it waits for -- so the second pair
+   * takes the write 300 ms late, well past 9 ticks. */
+  const CASES = [
+    { how: "release", lag: 4, dt: 50 }, { how: "idle", lag: 4, dt: 50 },
+    { how: "release", lag: 15, dt: 20 }, { how: "idle", lag: 15, dt: 20 },
+  ];
+  for (const c of CASES) {
+    const tag = c.how + " (taken " + c.lag * c.dt + " ms late)";
     const m = rig({ tgt: { commit: "release" } });
-    m.state.lag = 4;
+    m.state.lag = c.lag;
     const ms = m.state.slot("tgt");
     const lagTick = () => {
       for (const q of m.state.queue) if (--q.in === 0) m.state.store[q.b] = q.v;
       m.state.queue = m.state.queue.filter((q) => q.in > 0);
       m.ctl.tick();
     };
-    if (how === "release") m.ctl.onKnobTouch(ms, true);
+    if (c.how === "release") m.ctl.onKnobTouch(ms, true);
     turn(m, "tgt", 16);
-    for (let i = 0; i < 12; i++) { m.state.clock += 50; lagTick(); }
-    if (how === "release") m.ctl.onKnobTouch(ms, false);
-    else { m.state.clock += 500; lagTick(); }
+    for (let i = 0; i < 12; i++) { m.state.clock += c.dt; lagTick(); }
+    if (c.how === "release") m.ctl.onKnobTouch(ms, false);
+    else { m.state.clock += RELEASE_COMMIT_IDLE_MS; lagTick(); }
     const first = tgtWrites(m);
     const want = first.length === 1 ? first[0].slice(4) : "";
-    if (first.length !== 1 || want === "0") bad(how + ": the setup did not write a new value once: " + first);
+    if (first.length !== 1 || want === "0") bad(tag + ": the setup did not write a new value once: " + first);
     const seen = [];
-    for (let i = 0; i < 12; i++) { m.state.clock += 50; lagTick(); seen.push(m.ctl.state.values.tgt); }
+    for (let i = 0; i < 2 * c.lag + 12; i++) { m.state.clock += c.dt; lagTick(); seen.push(m.ctl.state.values.tgt); }
+    if (m.state.store.tgt !== want) bad(tag + ": the module never took the write: " + m.state.store.tgt);
     if (seen.some((v) => v !== want))
-      bad(how + ": a module slow to take the write " + want + " showed the old value after it: " + seen.join(","));
+      bad(tag + ": a module slow to take the write " + want + " showed the old value after it: " + seen.join(","));
     m.ctl.onKnobTouch(ms, true);
     turn(m, "tgt", 16);
     m.ctl.onKnobTouch(ms, false);
     const last = tgtWrites(m).slice(-1)[0].slice(4);
-    if (!(Number(last) > Number(want))) bad(how + ": the next turn did not continue from " + want + ": wrote " + last);
+    if (!(Number(last) > Number(want))) bad(tag + ": the next turn did not continue from " + want + ": wrote " + last);
+  }
+
+  /* ...but a module that does NOT take the value -- it holds another one -- is
+   * shown as it is once the hold runs out, not held on the written value. */
+  {
+    const r = rig({ tgt: { commit: "release" } });
+    r.ctl.onKnobTouch(r.state.slot("tgt"), true);
+    turn(r, "tgt", 16);
+    r.state.lag = 0;
+    r.ctl.onKnobTouch(r.state.slot("tgt"), false);
+    const w = tgtWrites(r);
+    const want = w.length ? w[w.length - 1].slice(4) : "";
+    r.state.store.tgt = "0";             /* the module refused it */
+    const early = [], late = [];
+    const t0 = r.state.clock;
+    for (let i = 0; i < 40; i++) {
+      r.state.clock += 20; r.ctl.tick();
+      (r.state.clock - t0 < AFTER_WRITE_HOLD_MS ? early : late).push(r.ctl.state.values.tgt);
+    }
+    if (!want || want === "0") bad("refused: the setup did not write a new value: " + w);
+    if (early.some((v) => v !== want)) bad("refused: the written value " + want + " was not held while the module might still take it: " + early.join(","));
+    if (late[late.length - 1] !== "0") bad("refused: the value the module holds (0) never came back once the hold ran out: " + late.join(","));
+  }
+
+  /* ...and once a read HAS answered the write, the hold is over: a change the
+   * module makes next (an LFO, a recall) shows at once, not half a second on. */
+  {
+    const r = rig({ tgt: { commit: "release" } });
+    r.ctl.onKnobTouch(r.state.slot("tgt"), true);
+    turn(r, "tgt", 16);
+    r.ctl.onKnobTouch(r.state.slot("tgt"), false);
+    const t0 = r.state.clock;
+    for (let i = 0; i < 15; i++) { r.state.clock += 10; r.ctl.tick(); }
+    r.state.store.tgt = "0";
+    let shown = -1;
+    for (let i = 0; i < 25; i++) {
+      r.state.clock += 10; r.ctl.tick();
+      if (shown < 0 && r.ctl.state.values.tgt === "0") shown = r.state.clock - t0;
+    }
+    if (shown < 0 || shown >= AFTER_WRITE_HOLD_MS)
+      bad("answered: a change after the module took the write was held back: shown at " + shown + " ms");
   }
 
   /* Same, with no release seen: the idle backstop must not write it either. */

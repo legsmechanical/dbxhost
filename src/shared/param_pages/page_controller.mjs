@@ -348,6 +348,20 @@ export const SETPARAM_THROTTLE_MS = 20;
  * screen and never on the device.
  */
 export const RELEASE_COMMIT_IDLE_MS = 1000;
+/*
+ * How long a write sent AFTER its turn (a `commit: "release"` key's, at the
+ * release or the idle backstop) holds its cell against reads that do not yet
+ * carry it.
+ *
+ * A module can take a write some time after it is sent, and the settle window
+ * is counted in ticks, whose length on the device depends on how many reads a
+ * tick waits for: 9 of them were measured at roughly 50-90 ms with an editor
+ * open. A module slower than that put the old value back on the cell until it
+ * caught up. So the cell keeps the written value until a read answers it, or
+ * for this long, whichever comes first: a module that truly holds another
+ * value still shows it, half a second later.
+ */
+export const AFTER_WRITE_HOLD_MS = 500;
 
 /**
  * How many modulated params get a live re-read per tick.
@@ -823,6 +837,9 @@ export function createController(io = {}) {
         modCursor: 0,
         /* key -> tick at which reads may resume */
         settleUntil: Object.create(null),
+        /* key -> { wire, until } for a write sent after its turn, held until a
+         * read answers it (see AFTER_WRITE_HOLD_MS). */
+        echoWait: Object.create(null),
         /* key -> ms of the last detent, for `commit: "release"` keys only. */
         releaseTurnMs: Object.create(null),
         /* key -> { prev, meta } for a `commit: "release"` turn whose edit
@@ -1308,6 +1325,7 @@ export function createController(io = {}) {
             s.pendingWrite = Object.create(null);
             s.releaseEdit = Object.create(null);
             s.releaseUnderStep = Object.create(null);
+            s.echoWait = Object.create(null);
             return true;
         }
         s.contractUnresolved = false;
@@ -1449,6 +1467,7 @@ export function createController(io = {}) {
         s.pendingWrite = Object.create(null);
         s.releaseEdit = Object.create(null);
         s.releaseUnderStep = Object.create(null);
+        s.echoWait = Object.create(null);
         /* A rebuild after a module finishes loading shifts every index, so land
          * by name rather than by position; a first load lands on a grid. */
         s.pageIndex = oldPages.length ? reanchor(oldPages, oldIndex, s.pages) : firstGrid(s.pages);
@@ -1505,6 +1524,7 @@ export function createController(io = {}) {
         s.pendingWrite = Object.create(null);
         s.releaseEdit = Object.create(null);
         s.releaseUnderStep = Object.create(null);
+        s.echoWait = Object.create(null);
         warmCurrentPage();
     }
 
@@ -1859,7 +1879,7 @@ export function createController(io = {}) {
             reportReleaseEdit(key, s.pendingWrite[key]);
             setParam(fullKey(key), s.pendingWrite[key]);
                 replanIfCondition(key);
-            settleAfterWrite(key);
+            settleAfterWrite(key, s.pendingWrite[key]);
             s.lastWriteMs[key] = t;
             delete s.pendingWrite[key];
         }
@@ -1867,13 +1887,44 @@ export function createController(io = {}) {
 
     /* A write sent after the turn that made it -- a `commit: "release"` one
      * goes out at the release or after RELEASE_COMMIT_IDLE_MS, long past the
-     * turn's settle window -- gets a settle window of its own. Without it the
+     * turn's settle window -- gets a settle window of its own, and then holds
+     * its cell until a read answers it (AFTER_WRITE_HOLD_MS). Without them the
      * next read can reach the module before it has taken the write, put the
-     * old value back on the cell for a few ticks, and reseed the knob from it.
+     * old value back on the cell, and reseed the knob from it.
      * Not after flushDueWritesUnconditionally: the fresh read that follows it
-     * is the warm, which a settle window does not hold off. */
-    function settleAfterWrite(key) {
+     * is the warm, which neither holds off. */
+    function settleAfterWrite(key, wire) {
         s.settleUntil[key] = s.tickCount + SETTLE_TICKS;
+        s.echoWait[key] = { wire, until: now() + AFTER_WRITE_HOLD_MS };
+    }
+
+    /* Does a read carry the value that was written? An enum compares as an
+     * option (an index written may read back as the option's name). */
+    function writeAnswered(raw, wire, meta) {
+        if (meta && meta.kind === KIND_ENUM) {
+            const a = enumIndexOf(meta, raw);
+            return a >= 0 && a === enumIndexOf(meta, wire);
+        }
+        const num = Number(raw), want = Number(wire);
+        if (String(raw).trim() !== "" && isFinite(num) && isFinite(want)) {
+            const decimals = (meta && meta.readDecimals) || 0;
+            const range = (meta && isFinite(meta.max) && isFinite(meta.min)) ? Math.abs(meta.max - meta.min) : 0;
+            const tol = Math.max(0.5 * Math.pow(10, -decimals), range / 254);
+            return Math.abs(num - want) <= tol * (1 + 1e-9);
+        }
+        return String(raw) === String(wire);
+    }
+
+    /* True while a read must not replace a write still waiting to be taken:
+     * the read does not carry it and the hold has not run out. */
+    function heldForEcho(key, raw, meta) {
+        const w = s.echoWait[key];
+        if (!w) return false;
+        if (writeAnswered(raw, w.wire, meta) || now() >= w.until) {
+            delete s.echoWait[key];
+            return false;
+        }
+        return true;
     }
 
     /** Every pending write, ignoring the throttle window — a rebuild (module
@@ -2015,6 +2066,7 @@ export function createController(io = {}) {
     function acceptValue(key, raw, meta) {
         if (raw === null || raw === undefined) return false;
         if (raw === "" && meta.kind !== KIND_OPAQUE) return false;
+        if (heldForEcho(key, raw, meta)) return false;
 
         /* First successful read repairs a guessed range, once — and teaches an
          * enum which wire format its plugin speaks. This is THE read detection
@@ -2838,7 +2890,7 @@ export function createController(io = {}) {
                 const meta = s.metaIndex ? s.metaIndex.getOrGuess(k) : null;
                 const miss = gv === "" && !(meta && meta.kind === KIND_OPAQUE);
                 if (miss) delete s.values[k];
-                else if (gv !== null && gv !== undefined) { s.values[k] = gv; noteReadForKnob(k, gv); }
+                else if (gv !== null && gv !== undefined && !heldForEcho(k, gv, meta)) { s.values[k] = gv; noteReadForKnob(k, gv); }
                 if (s.values[k] !== before) replanIfCondition(k);
                 return null;
             }
@@ -4253,6 +4305,7 @@ export function createController(io = {}) {
         }
         s.values[key] = wire;
         s.settleUntil[key] = s.tickCount + SETTLE_TICKS;
+        delete s.echoWait[key];
         /*
          * `commit: "release"` — the cell, the header and the peek follow the
          * knob, but the DEVICE hears only where it stops.
@@ -4326,6 +4379,7 @@ export function createController(io = {}) {
         const wire = enumWireValue(meta, i);
         s.values[key] = wire;
         s.settleUntil[key] = s.tickCount + SETTLE_TICKS;
+        delete s.echoWait[key];
         s.lastWriteMs[key] = now();
         delete s.pendingWrite[key];
         delete s.releaseEdit[key];
@@ -4580,7 +4634,7 @@ export function createController(io = {}) {
                 reportReleaseEdit(key, s.pendingWrite[key]);
                 setParam(fullKey(key), s.pendingWrite[key]);
                 replanIfCondition(key);
-                settleAfterWrite(key);
+                settleAfterWrite(key, s.pendingWrite[key]);
                 s.lastWriteMs[key] = now();
                 delete s.pendingWrite[key];
             }
