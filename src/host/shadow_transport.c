@@ -90,9 +90,9 @@ static void steady_reset(transport_source_state_t *s) {
  * either end shifts the estimate by a whole block over the span; in a fit it
  * carries ~1/n of that. Times are taken relative to the oldest so the doubles
  * stay small. */
-static double steady_fit(const transport_source_state_t *s, int n) {
+static double steady_fit_at(const transport_source_state_t *s, int skip, int n) {
     const int cap = TRANSPORT_BPM_WINDOW + 1;
-    int idx = (s->ring_head + cap - n) % cap;
+    int idx = (s->ring_head + 2 * cap - skip - n) % cap;
     const unsigned long long t0 = s->tick_at[idx];
     /* One pass: the index sums are closed-form, so only the time sums are
      * accumulated. This runs on the SPI callback, once per tick. */
@@ -108,12 +108,32 @@ static double steady_fit(const transport_source_state_t *s, int n) {
     return (n * sit - si * st) / (n * sii - si * si);
 }
 
+static double steady_fit(const transport_source_state_t *s, int n) {
+    return steady_fit_at(s, 0, n);
+}
+
 /* Does a tempo (as samples per tick, over n ticks) disagree with the held one
  * by more than n ticks can be wrong? */
 static int steady_disagrees(const transport_source_state_t *s, double spt, int n) {
     const double bpm = (60.0 * g_sample_rate) / (spt * TRANSPORT_PPQN);
     const double deadband = TRANSPORT_BPM_DEADBAND_BLOCKS * TRANSPORT_TICK_QUANTUM / (spt * (n - 1));
     return fabs(bpm - s->steady_bpm) > deadband * s->steady_bpm;
+}
+
+/* Do the newer and the older half of a filling window disagree by more than
+ * the two halves can be wrong between them? On a steady clock they cannot:
+ * each half is off by under a block over its span, which the summed deadband
+ * exceeds. A tempo change inside the window makes them disagree. The halves
+ * share the tick at the boundary. */
+static int steady_halves_disagree(const transport_source_state_t *s) {
+    const int n_new = s->ring_len / 2;
+    const int n_old = s->ring_len - n_new + 1;
+    const double spt_new = steady_fit_at(s, 0, n_new);
+    const double spt_old = steady_fit_at(s, n_new - 1, n_old);
+    if (!(spt_new > 0.0) || !(spt_old > 0.0)) return 0;
+    const double band = TRANSPORT_BPM_DEADBAND_BLOCKS * TRANSPORT_TICK_QUANTUM
+                        * (1.0 / (spt_new * (n_new - 1)) + 1.0 / (spt_old * (n_old - 1)));
+    return fabs(spt_new - spt_old) > band * spt_old;
 }
 
 static void steady_on_tick(transport_source_state_t *s) {
@@ -133,6 +153,16 @@ static void steady_on_tick(transport_source_state_t *s) {
             s->ring_len = beat;
             s->settled = 0;
         }
+    }
+    /* A SMALL REAL CHANGE WHILE THE WINDOW FILLS: the held value follows the
+     * filling window, so a change one beat cannot see would be followed by a
+     * window that mixes both tempos -- the held value stepping toward the new
+     * tempo for the rest of the fill and landing only once the full window
+     * has turned over, some 26 beats later. When the window's two halves
+     * disagree, the window restarts at the last beat, as for a large change. */
+    if (s->steady_bpm > 0.0 && !s->settled && s->ring_len >= 2 * beat
+        && steady_halves_disagree(s)) {
+        s->ring_len = beat;
     }
     double spt = steady_fit(s, s->ring_len);
     if (!(spt > 0.0)) return;

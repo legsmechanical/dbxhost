@@ -224,6 +224,28 @@ int main(void) {
         }
     }
 
+    /* --- a small change WHILE THE WINDOW FILLS lands as fast: the held value
+     *     followed the filling window, which mixed both tempos, so a 1-BPM
+     *     nudge 6 beats in stepped toward 121 six times and landed only ~26
+     *     beats later --- */
+    {
+        static float seen[32 * 24];
+        shadow_transport_init(44100);
+        clock_reset();
+        shadow_transport_on_realtime(TRANSPORT_SRC_MOVE, 0xFA);
+        run_clock(TRANSPORT_SRC_MOVE, 120.0, 6 * 24, 0, NULL);
+        run_clock(TRANSPORT_SRC_MOVE, 121.0, 32 * 24, 0, seen);
+        expect_near((double)seen[8 * 24], 121.0, 0.15, "a 1-BPM nudge inside the first window is taken within 8 beats");
+        expect_near((double)seen[32 * 24 - 1], 121.0, 0.01, "and lands on 121");
+        int steps = 0;
+        for (int t = 1; t < 32 * 24; t++) if (seen[t] != seen[t - 1]) steps++;
+        if (steps > 3) {
+            char msg[96];
+            snprintf(msg, sizeof msg, "a 1-BPM nudge inside the first window moved the held tempo %d times", steps);
+            fail(msg);
+        }
+    }
+
     /* --- a restart at the same tempo answers at once, and before any clock
      *     has run there is no tempo at all (never a guess) --- */
     {

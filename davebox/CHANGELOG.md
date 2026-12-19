@@ -198,7 +198,8 @@ the section into a versioned heading at release time.
 - **A USB MIDI controller can no longer hold [Shift] down**: its CC 49 was read as the Move's own
   [Shift], and some of its notes as the volume knob's touch and the pads.
 - **Tempo-synced effects hold a steady tempo while dAVEBOx follows Move's clock**: delays and other
-  synced effects bent in pitch every beat or two.
+  synced effects bent in pitch every beat or two. A tempo change on Move is taken within a few beats,
+  early in a session too.
 - **Move tracks reach dAVEBOx's buses on a Move with any name.** On a Move renamed to, say, "Move3",
   they never went through the buses and the Move bus controls did nothing; with a second Move on the
   network, dAVEBOx could pick up that one instead.
