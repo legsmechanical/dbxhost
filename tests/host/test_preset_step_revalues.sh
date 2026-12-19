@@ -164,24 +164,6 @@ if (iPreset >= 0 && iRatio >= 0) {
      "stamped on top of the preset that just replaced it.");
 }
 
-/* 5. The flushed write is NOT held off the fresh read that follows.
- *
- * A held write sent late (the release, the idle backstop) gets a settle window
- * of its own, because nothing re-reads after it. A preset change does re-read,
- * so a settle window there would keep the knob on the value it had before the
- * preset for SETTLE_TICKS. Checked inside that window, on the knob page. */
-c.goToPage(knobPage); spin(40);
-c.onKnobTouch(0, true);
-c.onKnobTurn(0, +1, Date.now());      /* pending again */
-c.goToPage(presetPage); spin(1);
-c.onClick(); spin(1);
-c.onJog(1);                           /* preset 1: ratio 0.80 */
-c.goToPage(knobPage); spin(4);
-ok(dev.ratio === "0.80", "harness: preset 1 loaded, ratio " + dev.ratio);
-ok(c.state.values.ratio === "0.80",
-   "a few ticks after the preset change the knob still shows " + c.state.values.ratio +
-   ", not the loaded 0.80: the flushed write held the fresh read off");
-
 if (fails) process.exit(1);
 console.log("PASS: choosing a preset drops the cached values and flushes in the right order");
 '

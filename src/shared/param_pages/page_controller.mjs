@@ -1870,7 +1870,8 @@ export function createController(io = {}) {
      * turn's settle window -- gets a settle window of its own. Without it the
      * next read can reach the module before it has taken the write, put the
      * old value back on the cell for a few ticks, and reseed the knob from it.
-     * Not after flushDueWritesUnconditionally, which a fresh read follows. */
+     * Not after flushDueWritesUnconditionally: the fresh read that follows it
+     * is the warm, which a settle window does not hold off. */
     function settleAfterWrite(key) {
         s.settleUntil[key] = s.tickCount + SETTLE_TICKS;
     }
@@ -1885,8 +1886,8 @@ export function createController(io = {}) {
             setParam(fullKey(key), s.pendingWrite[key]);
                 replanIfCondition(key);
             /* No settleAfterWrite: every caller reads the page afresh next
-             * (a module swap, a re-plan, a preset change), and holding this
-             * key's read off would show the value it had before. */
+             * (a module swap, a re-plan, a preset change) through the warm,
+             * which a settle window does not hold off. */
         }
     }
 
