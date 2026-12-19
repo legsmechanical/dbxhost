@@ -403,23 +403,37 @@ func TestExtrasReachBusInsertPanels(t *testing.T) {
 	}
 }
 
-// A page on position 0 with no Move-track block open: the heartbeat never
-// asks those blocks anything.
-func TestExtrasHeartbeatSkipsUnopenedBusInserts(t *testing.T) {
+// A page on position 0 with no Move-track block open (the first track's
+// instrument, say) costs those blocks nothing: the heartbeat never asks them,
+// and neither a change on the notify ring nor a write to one re-reads it for
+// a page that is not showing it.
+func TestUnopenedBusInsertsCostNoReads(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	host := busInsertHost()
 	ru, conn, done := dialExtras(t, ctx, host)
 	defer done()
+	notify := newFakeNotify()
+	ru.notifyRing = notify.ring
+	go ru.notifyLoop(ctx)
 	if err := wsjson.Write(ctx, conn, map[string]any{"type": "subscribe", "slot": 0}); err != nil {
 		t.Fatal(err)
 	}
-	values(ctx, t, conn, 500*time.Millisecond)
+	// (no read here: a read that times out closes the socket)
+	time.Sleep(500 * time.Millisecond)
 	for i := 0; i < 3; i++ {
 		ru.extrasHeartbeatTick(ctx)
 	}
-	time.Sleep(100 * time.Millisecond)
-	if n := host.count("move_fx:2:fx3:meter") + host.count("move_fx:2:fx3:chain_params"); n != 0 {
+	notify.push(0, "move_fx:2:fx3:drive", "0.5")
+	if err := wsjson.Write(ctx, conn, map[string]any{"type": "set_param", "slot": 0, "key": "move_fx:2:fx3:drive", "value": "0.6"}); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(3 * refetchDebounce)
+	n := 0
+	for _, k := range []string{"meter", "chain_params", "mix", "ui_hierarchy"} {
+		n += host.count("move_fx:2:fx3:" + k)
+	}
+	if n != 0 {
 		t.Fatalf("an unopened Move-track block cost %d reads", n)
 	}
 }
