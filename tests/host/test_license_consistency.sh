@@ -27,6 +27,9 @@ grep -E '^[^#]*cp .*(libespeak|libsonic|espeak-ng-data|ESPEAK_NG_LICENSE)' scrip
   && bad "build.sh bundles eSpeak NG or its helpers" || ok "build.sh bundles no eSpeak NG, sonic or eSpeak data"
 grep -n -i 'espeak' Dockerfile scripts/bootstrap-build-deps.sh >/dev/null \
   && bad "a build image still installs eSpeak NG" || ok "no build image installs eSpeak NG"
+hits=$(git grep -n -i '"espeak"\|eSpeak-NG' -- src schwung-manager ':!*.build-arm' | grep -v '^src/host/tts_engine_dispatch.c:[0-9]*: \*')
+[ -z "$hits" ] && ok "nothing offers or reports eSpeak as an engine (settings, menus, bindings, manager)" \
+  || bad "eSpeak is still offered or reported: $hits"
 grep -q '^| `schwung-shim.so` → `/usr/lib/davebox-shim.so` | MIT |' THIRD_PARTY_LICENSES.md \
   && ok "the doc conveys the shim as MIT" || bad "THIRD_PARTY_LICENSES.md does not say the shim is MIT"
 grep -q "^## eSpeak NG" THIRD_PARTY_LICENSES.md && bad "the doc still has an eSpeak NG section for a library not shipped" || ok "no eSpeak NG section"
