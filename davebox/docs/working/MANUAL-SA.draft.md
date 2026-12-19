@@ -503,7 +503,8 @@ anywhere and answer Yes to QUIT dAVEBOx?, or choose Quit in Project Settings. Ei
 
 To use Move while dAVEBOx keeps playing in the background, choose Suspend session in Project
 Settings. To come back, hold [Shift] and hold [Step 13] for half a second, or press [Shift] +
-[Step 13] twice quickly, or pick dAVEBOx SA in the Tools menu.
+[Step 13] twice quickly, or open the Tools menu and pick dAVEBOx. While a session is suspended, the
+Tools menu offers only dAVEBOx.
 
 If dAVEBOx is your boot default, a reboot returns to dAVEBOx. To go back, hold [Back] at power-on
 and pick Schwung.
@@ -2463,7 +2464,8 @@ row shows the track's page bar: the page you are on is solid, the page playing i
 ### 20.5.2 Modules With Their Own Screen
 
 Some modules draw their own editor in Schwung, and dAVEBOx shows that same screen. If the module
-takes the pads, a pad goes to the module first and still plays and records on the track.
+takes the pads, a pad goes to the module first and still plays and records on the track. Notes
+from a USB MIDI keyboard reach the module too, when they reach its track.
 
 The module's knobs record automation like any editor knob.
 
@@ -3494,7 +3496,8 @@ The ribbon along the top links to the other pages of the [web manager](#313-dave
 - Projects: back up and restore projects. See [Backing Up and Moving Projects](#55-backing-up-and-moving-projects).
 - Files: upload and download files.
 - Help: this manual and the Quick Start.
-- Config: dAVEBOx's own settings.
+- Config: settings of the modules you installed, for those that have any, such as an API key.
+  Schwung's own settings are in [Host Settings](#3121-host-settings) on the Move.
 - System: the version and system status.
 
 The header holds a BPM field, a settings pop-up (⚙) for tempo, key, scale, swing and launch quantize, and Undo and Redo (Cmd-Z and Cmd-Shift-Z). A key or scale change follows the same rule as on the Move: when a melodic clip holds notes, Transpose clips? asks first. Yes moves every melodic clip into the new key; No leaves the key as it was.
