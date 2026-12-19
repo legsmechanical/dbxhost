@@ -18,7 +18,6 @@ import (
 	"os/signal"
 	"path/filepath"
 	"sort"
-	"strconv"
 	"strings"
 	"sync"
 	"syscall"
@@ -41,7 +40,7 @@ var staticFS embed.FS
 // Domain types
 // ---------------------------------------------------------------------------
 
-// SettingsSection describes a section of settings from settings-schema.json.
+// SettingsSection describes a section of a module's settings-schema.json.
 type SettingsSection struct {
 	ID    string         `json:"id"`
 	Label string         `json:"label"`
@@ -50,11 +49,10 @@ type SettingsSection struct {
 
 // SettingsItem describes a single setting within a section.
 //
-// The core Schwung settings schema (shared/settings-schema.json) uses a
-// subset of these fields (key/label/type/options/values/min/max/step).
-// Per-module schemas (modules/<...>/<id>/settings-schema.json) may
-// additionally declare Default, DefaultSource, Rows, Help, HelpUrl for
-// richer rendering of password/textarea/string fields.
+// A module's schema (modules/<...>/<id>/settings-schema.json) uses
+// key/label/type/options/values/min/max/step, and may also declare Default,
+// DefaultSource, Rows, Help, HelpUrl for richer rendering of
+// password/textarea/string fields.
 type SettingsItem struct {
 	Key     string   `json:"key"`
 	Label   string   `json:"label"`
@@ -69,7 +67,7 @@ type SettingsItem struct {
 	// directory whose contents are used as the default value for a
 	// string/textarea field when no value has been saved. Lets a module
 	// ship a long default (e.g. an LLM system prompt) as a plain text
-	// file rather than inlining it in JSON. Ignored for core schema.
+	// file rather than inlining it in JSON.
 	DefaultSource string `json:"default_source,omitempty"`
 	// Rows hints the rendered row count for textarea fields.
 	Rows int `json:"rows,omitempty"`
@@ -760,20 +758,6 @@ func writeJSONFile(path string, m map[string]any) error {
 	return os.WriteFile(path, append(pretty, '\n'), 0644)
 }
 
-// jsonBool extracts a bool from a map key, with a default.
-func jsonBool(m map[string]any, key string, def bool) bool {
-	v, ok := m[key]
-	if !ok {
-		return def
-	}
-	switch b := v.(type) {
-	case bool:
-		return b
-	default:
-		return def
-	}
-}
-
 // jsonFloat extracts a float64 from a map key, with a default.
 func jsonFloat(m map[string]any, key string, def float64) float64 {
 	v, ok := m[key]
@@ -788,141 +772,19 @@ func jsonFloat(m map[string]any, key string, def float64) float64 {
 	}
 }
 
-// loadSettingsSchema reads and parses the settings-schema.json file.
-func (app *App) loadSettingsSchema() ([]SettingsSection, error) {
-	schemaPath := filepath.Join(app.basePath, "shared", "settings-schema.json")
-	data, err := os.ReadFile(schemaPath)
-	if err != nil {
-		return nil, fmt.Errorf("reading settings schema: %w", err)
-	}
-	var sections []SettingsSection
-	if err := json.Unmarshal(data, &sections); err != nil {
-		return nil, fmt.Errorf("parsing settings schema: %w", err)
-	}
-	return sections, nil
-}
-
-// settingsKeyMapping maps schema keys to their config file keys.
-// Keys not listed here are assumed to match 1:1 with shadow_config.json.
-var settingsToShadowConfig = map[string]string{
-	"overlay_knobs":          "overlay_knobs_mode",
-	"screen_reader_debounce": "tts_debounce_ms",
-	"resample_bridge":        "resample_bridge_mode",
-	"link_audio_publish":     "link_audio_publish",
-	"pad_typing":             "pad_typing",
-	"text_preview":           "text_preview",
-	"browser_preview":        "browser_preview",
-	"filebrowser_enabled":    "filebrowser_enabled",
-	"screen_reader_enabled":  "screen_reader_enabled",
-	"screen_reader_speed":    "screen_reader_speed",
-	"screen_reader_pitch":    "screen_reader_pitch",
-	"screen_reader_volume":   "screen_reader_volume",
-}
-
-// settingsToFeatures maps schema keys to features.json keys.
-var settingsToFeatures = map[string]string{
-	"display_mirror":         "display_mirror_enabled",
-	"link_audio_routing":     "link_audio_enabled",
-	"skipback_seconds":       "skipback_seconds",
-	"midi_indicator_enabled": "midi_indicator_enabled",
-}
-
+// handleConfig renders the Settings page: the settings each installed module
+// declares in its own settings-schema.json. The host's own settings are not
+// here: dAVEBOx offers them on the Move (its menu's Host Settings row), and
+// this host's web pages offer only what dAVEBOx offers on the device.
 func (app *App) handleConfig(w http.ResponseWriter, r *http.Request) {
-	sections, err := app.loadSettingsSchema()
-	if err != nil {
-		app.logger.Error("failed to load settings schema", "err", err)
-		http.Error(w, "Failed to load settings schema", http.StatusInternalServerError)
-		return
-	}
-
-	shadowPath := filepath.Join(app.basePath, "shadow_config.json")
-	featuresPath := filepath.Join(app.basePath, "config", "features.json")
-
-	sc := readJSONFile(shadowPath)
-	ft := readJSONFile(featuresPath)
-
-	// Build merged values map using schema keys.
-	values := make(map[string]any)
-
-	// Map features.json into schema keys.
-	for schemaKey, featKey := range settingsToFeatures {
-		if schemaKey == "skipback_seconds" {
-			// skipback_seconds (number) — fall back to 30 if missing/invalid
-			if v, ok := ft[featKey]; ok {
-				if n, ok2 := v.(float64); ok2 {
-					values[schemaKey] = n
-				} else {
-					values[schemaKey] = float64(30)
-				}
-			} else {
-				values[schemaKey] = float64(30)
-			}
-		} else if schemaKey == "link_audio_routing" {
-			// link_audio_enabled -> link_audio_routing (bool)
-			values[schemaKey] = jsonBool(ft, featKey, false)
-		} else {
-			values[schemaKey] = jsonBool(ft, featKey, false)
-		}
-	}
-
-	// Map shadow_config.json into schema keys.
-	for schemaKey, scKey := range settingsToShadowConfig {
-		if v, ok := sc[scKey]; ok {
-			values[schemaKey] = v
-		}
-	}
-
 	data := map[string]any{
-		"Title":    "Settings",
-		"Flash":    r.URL.Query().Get("flash"),
-		"Active":   "config",
-		"Sections": sections,
-		"Values":   values,
+		"Title":  "Settings",
+		"Flash":  r.URL.Query().Get("flash"),
+		"Active": "config",
 		// Every installed module that ships a settings-schema.json.
 		"ModuleSettings": moduleSettingsViews(app.basePath),
 	}
 	app.render(w, r, "config.html", data)
-}
-
-func (app *App) handleConfigValues(w http.ResponseWriter, r *http.Request) {
-	sections, _ := app.loadSettingsSchema()
-	shadowConfig := readJSONFile(filepath.Join(app.basePath, "shadow_config.json"))
-	features := readJSONFile(filepath.Join(app.basePath, "config", "features.json"))
-
-	values := make(map[string]any)
-	for _, section := range sections {
-		for _, item := range section.Items {
-			configKey := item.Key
-			if mapped, ok := settingsToShadowConfig[item.Key]; ok {
-				configKey = mapped
-			}
-			if v, ok := shadowConfig[configKey]; ok {
-				values[item.Key] = v
-			}
-			if featKey, ok := settingsToFeatures[item.Key]; ok {
-				if v, ok := features[featKey]; ok {
-					values[item.Key] = v
-				}
-			}
-		}
-	}
-
-	// Overlay with live values from shared memory (source of truth for device state).
-	if app.shmConfig() != nil {
-		values["display_mirror"] = app.shmConfig().DisplayMirror()
-		values["overlay_knobs"] = float64(app.shmConfig().OverlayKnobsMode())
-		values["screen_reader_enabled"] = app.shmConfig().TTSEnabled()
-		values["screen_reader_speed"] = float64(app.shmConfig().TTSSpeed())
-		values["screen_reader_pitch"] = float64(app.shmConfig().TTSPitch())
-		values["screen_reader_volume"] = float64(app.shmConfig().TTSVolume())
-		values["screen_reader_debounce"] = float64(app.shmConfig().TTSDebounce())
-		if s := app.shmConfig().SkipbackSeconds(); s > 0 {
-			values["skipback_seconds"] = float64(s)
-		}
-	}
-
-	w.Header().Set("Content-Type", "application/json")
-	json.NewEncoder(w).Encode(values)
 }
 
 func boolToInt(v bool) int {
@@ -930,177 +792,6 @@ func boolToInt(v bool) int {
 		return 1
 	}
 	return 0
-}
-
-func (app *App) handleConfigSetSetting(w http.ResponseWriter, r *http.Request) {
-	key := r.FormValue("key")
-	value := r.FormValue("value")
-	if key == "" {
-		http.Error(w, `{"ok":false,"error":"missing key"}`, http.StatusBadRequest)
-		return
-	}
-
-	sections, err := app.loadSettingsSchema()
-	if err != nil {
-		app.logger.Error("failed to load settings schema for set", "err", err)
-		http.Error(w, `{"ok":false,"error":"schema load error"}`, http.StatusInternalServerError)
-		return
-	}
-
-	// Find the schema item for this key so we know the type.
-	var item *SettingsItem
-	for _, section := range sections {
-		for i := range section.Items {
-			if section.Items[i].Key == key {
-				item = &section.Items[i]
-				break
-			}
-		}
-		if item != nil {
-			break
-		}
-	}
-	if item == nil {
-		http.Error(w, `{"ok":false,"error":"unknown setting key"}`, http.StatusBadRequest)
-		return
-	}
-
-	shadowPath := filepath.Join(app.basePath, "shadow_config.json")
-	featuresPath := filepath.Join(app.basePath, "config", "features.json")
-
-	if featKey, isFeat := settingsToFeatures[key]; isFeat {
-		// Feature flag — read, update, write features.json.
-		ft := readJSONFile(featuresPath)
-		switch key {
-		case "skipback_seconds":
-			val, err := strconv.Atoi(value)
-			if err != nil || val < 30 {
-				val = 30
-			}
-			if val > 300 {
-				val = 300
-			}
-			ft[featKey] = val
-		default:
-			ft[featKey] = value == "true"
-		}
-		if err := writeJSONFile(featuresPath, ft); err != nil {
-			http.Error(w, `{"ok":false,"error":"write failed"}`, http.StatusInternalServerError)
-			return
-		}
-		// Also write to shadow_config.json for live sync with shadow UI.
-		sc := readJSONFile(shadowPath)
-		switch item.Type {
-		case "enum":
-			if n, err := strconv.ParseFloat(value, 64); err == nil {
-				sc[key] = n
-			} else {
-				sc[key] = value
-			}
-		case "int":
-			n, _ := strconv.Atoi(value)
-			sc[key] = n
-		default:
-			sc[key] = value == "true"
-		}
-		writeJSONFile(shadowPath, sc)
-	} else {
-		// Shadow config — read, update, write shadow_config.json.
-		sc := readJSONFile(shadowPath)
-		scKey := key
-		if mapped, ok := settingsToShadowConfig[key]; ok {
-			scKey = mapped
-		}
-		switch item.Type {
-		case "bool":
-			sc[scKey] = value == "true"
-		case "enum":
-			if n, err := strconv.ParseFloat(value, 64); err == nil {
-				sc[scKey] = n
-			} else {
-				sc[scKey] = value
-			}
-		case "int":
-			n, _ := strconv.Atoi(value)
-			sc[scKey] = n
-		case "float":
-			f, _ := strconv.ParseFloat(value, 64)
-			sc[scKey] = f
-		}
-		if err := writeJSONFile(shadowPath, sc); err != nil {
-			http.Error(w, `{"ok":false,"error":"write failed"}`, http.StatusInternalServerError)
-			return
-		}
-
-		// Sync filebrowser flag file (checked by shim-entrypoint.sh at boot).
-		if key == "filebrowser_enabled" {
-			flagPath := filepath.Join(app.basePath, "filebrowser_enabled")
-			if value == "true" {
-				os.WriteFile(flagPath, []byte("1"), 0644)
-			} else {
-				os.Remove(flagPath)
-			}
-		}
-	}
-
-	app.logger.Info("config setting updated", "key", key, "value", value)
-
-	// Apply to shared memory for instant effect (no JS tick() involvement).
-	app.applyShmSetting(key, value)
-
-	// JSON response for AJAX callers.
-	if r.Header.Get("X-CSRF-Token") != "" {
-		w.Header().Set("Content-Type", "application/json")
-		w.Write([]byte(`{"ok":true}`))
-		return
-	}
-	// Fallback redirect for non-AJAX.
-	http.Redirect(w, r, "/config", http.StatusSeeOther)
-}
-
-// applyShmSetting writes a config setting directly to shared memory for
-// instant effect. This bypasses the JS tick() path entirely, avoiding the
-// SIGABRT that occurred when syncSettingsFromConfigFile() was called from tick().
-func (app *App) applyShmSetting(key, value string) {
-	if app.shm == nil {
-		return
-	}
-	switch key {
-	case "display_mirror":
-		app.shmConfig().SetDisplayMirror(value == "true")
-	case "overlay_knobs":
-		if v, err := strconv.Atoi(value); err == nil {
-			app.shmConfig().SetOverlayKnobsMode(uint8(v))
-		}
-	case "screen_reader_enabled":
-		app.shmConfig().SetTTSEnabled(value == "true")
-	case "screen_reader_speed":
-		if v, err := strconv.ParseFloat(value, 32); err == nil {
-			app.shmConfig().SetTTSSpeed(float32(v))
-		}
-	case "screen_reader_pitch":
-		if v, err := strconv.Atoi(value); err == nil {
-			app.shmConfig().SetTTSPitch(uint16(v))
-		}
-	case "screen_reader_volume":
-		if v, err := strconv.Atoi(value); err == nil {
-			app.shmConfig().SetTTSVolume(uint8(v))
-		}
-	case "screen_reader_debounce":
-		if v, err := strconv.Atoi(value); err == nil {
-			app.shmConfig().SetTTSDebounce(uint16(v))
-		}
-	case "skipback_seconds":
-		if v, err := strconv.Atoi(value); err == nil {
-			if v < 30 {
-				v = 30
-			}
-			if v > 300 {
-				v = 300
-			}
-			app.shmConfig().SetSkipbackSeconds(uint16(v))
-		}
-	}
 }
 
 // -- System --
@@ -1396,8 +1087,6 @@ func main() {
 
 	// Config.
 	mux.HandleFunc("GET /config", app.handleConfig)
-	mux.HandleFunc("GET /config/values", app.handleConfigValues)
-	mux.HandleFunc("POST /config/set", app.handleConfigSetSetting)
 
 	// Per-module settings: a form per module on /config. These endpoints
 	// are the JSON read/write API it polls and posts to — upstream's paths.

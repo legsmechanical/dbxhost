@@ -101,6 +101,9 @@ the section into a versioned heading at release time.
   (was 160), making room for long songs.
 
 ### Changed
+- **The browser editor's Settings page shows module settings only.** The Schwung settings it also
+  listed (display, audio, screen reader, file browser) are changed on the Move, from the menu's Host
+  Settings; changes made on the page could be undone seconds later or never take effect.
 - **The screen reader speaks with Flite only.** eSpeak NG is no longer included, and the TTS Engine
   setting is gone. Its licence (GPL-3.0) covered the part of dAVEBOx that loads into the Move's own
   software and every module; without it, everything that loads there is MIT.

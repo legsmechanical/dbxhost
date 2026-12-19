@@ -15,18 +15,14 @@ set -euo pipefail
 # enable them (the internal flag has no other writer).
 
 host_js="src/shadow/shadow_ui.js"
-schema="src/shared/settings-schema.json"
 db_engine="davebox/ui/ui_engine.mjs"
 db_bridge="davebox/ui/ui_dsp_bridge.mjs"
 
-# 1. The user-facing row must not come back (in either mirror of the schema).
+# 1. The user-facing row must not come back. (The web Config page has no host
+#    rows at all: tests/host/test_config_page_has_no_host_rows.sh.)
 if grep -qE '\{ *key: *"link_audio_routing"' "$host_js"; then
   echo "FAIL: the Move->Schwung Global Settings row is back in $host_js." >&2
   echo "      Link Audio routing is derived from track routing now." >&2
-  exit 1
-fi
-if grep -q '"key": *"link_audio_routing"' "$schema"; then
-  echo "FAIL: link_audio_routing is back in $schema (the web-manager mirror)." >&2
   exit 1
 fi
 

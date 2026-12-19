@@ -1999,9 +1999,10 @@ const MASTER_FX_SETTINGS_ITEMS_BASE = [
     { key: "delete", label: "[Delete]", type: "action" }
 ];
 
-/* Global Settings — hierarchical sections for Shift+Vol+Step2 menu.
- * The canonical schema is also in shared/settings-schema.json for the
- * schwung-manager web UI. Keep both in sync when adding settings. */
+/* Global Settings — hierarchical sections for Shift+Vol+Step2 menu (in a
+ * dAVEBOx session: its menu's Host Settings row). This is the only place
+ * they are offered: the web manager's Settings page shows module settings
+ * only. */
 const GLOBAL_SETTINGS_SECTIONS = [
     {
         id: "display", label: "Display",

@@ -197,7 +197,7 @@ func stockAndFork(t *testing.T) (string, string) {
 	if err := os.Symlink(filepath.Join(stock, "modules", "tools", "tool-mod"), filepath.Join(fork, "modules", "tools", "tool-mod")); err != nil {
 		t.Fatal(err)
 	}
-	// The core settings schema /config renders above the modules.
+	// A core schema left behind by an old install is not rendered.
 	os.MkdirAll(filepath.Join(fork, "shared"), 0o755)
 	os.WriteFile(filepath.Join(fork, "shared", "settings-schema.json"),
 		[]byte(`[{"id":"display","label":"Display","items":[{"key":"label","label":"Core label","type":"int","min":0,"max":9}]}]`), 0o644)
@@ -358,13 +358,37 @@ func TestConfigPageListsModuleSettings(t *testing.T) {
 	if strings.Contains(body, `data-module-id="plain"`) {
 		t.Error("a module with no schema got a section")
 	}
-	// The core form's own controls must not pick module fields up: the core
-	// script binds [data-setting-key], so a module field carrying it would be
-	// saved into the HOST's settings.
-	if strings.Contains(fx, `data-setting-key=`) {
-		t.Error("a module field carries data-setting-key, which the core settings script writes to /config/set")
+	// The page has no host rows: dAVEBOx offers the host's settings on the
+	// Move (Host Settings), and the web pages offer only what it offers there.
+	for _, gone := range []string{`Core label`, `data-setting-key=`, `/config/set`, `/config/values`} {
+		if strings.Contains(body, gone) {
+			t.Errorf("/config still carries the host settings (%q)", gone)
+		}
 	}
-	if !strings.Contains(body, `Core label`) {
-		t.Error("the core settings are gone from /config")
+}
+
+// With no module that declares settings, the page says so and points at the
+// Move for the host's own settings.
+func TestConfigPageWithNoModuleSettings(t *testing.T) {
+	dir := t.TempDir()
+	app := &App{basePath: dir, logger: slog.New(slog.NewTextHandler(io.Discard, nil))}
+	tmpl, err := loadTemplates()
+	if err != nil {
+		t.Fatal(err)
+	}
+	app.tmpl = tmpl
+	rec := httptest.NewRecorder()
+	settingsMux(app).ServeHTTP(rec, httptest.NewRequest("GET", "/config", nil))
+	body := rec.Body.String()
+	if rec.Code != 200 {
+		t.Fatalf("/config = %d", rec.Code)
+	}
+	for _, want := range []string{"No installed module declares settings.", "Host Settings"} {
+		if !strings.Contains(body, want) {
+			t.Errorf("/config lacks %q", want)
+		}
+	}
+	if strings.Contains(body, "setSetting(") || strings.Contains(body, "data-setting-key=") {
+		t.Error("/config still carries the host settings form")
 	}
 }

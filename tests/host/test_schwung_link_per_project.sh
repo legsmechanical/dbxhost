@@ -14,7 +14,6 @@ set -euo pipefail
 # next load silently undoes it), so the host row must stay gone.
 
 host_js="src/shadow/shadow_ui.js"
-schema="src/shared/settings-schema.json"
 menu="davebox/ui/ui_menu.mjs"
 engine="davebox/ui/ui_engine.mjs"
 persist="davebox/ui/ui_persistence.mjs"
@@ -23,11 +22,10 @@ state="davebox/ui/ui_state.mjs"
 fail=0
 die() { echo "FAIL: $*" >&2; fail=1; }
 
-# 1. No host row, in either mirror of the schema.
+# 1. No host row. (The web Config page has no host rows at all:
+#    tests/host/test_config_page_has_no_host_rows.sh.)
 grep -qE '\{ *key: *"link_audio_publish"' "$host_js" &&
   die "the Schwung->Link row is back in $host_js; it is a Project Setting now."
-grep -q '"key": *"link_audio_publish"' "$schema" &&
-  die "link_audio_publish is back in $schema (the web-manager mirror)."
 # ...but the mechanism stays: the module drives the host flag.
 grep -q 'master_fx:link_audio_publish' "$engine" ||
   die "$engine no longer writes master_fx:link_audio_publish."

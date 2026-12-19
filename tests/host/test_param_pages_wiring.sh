@@ -27,9 +27,9 @@ cd "$(dirname "$0")/../.."
 #   1. The Param View DECLARATION is read from src/shadow/shadow_ui_global_grid.mjs
 #      upstream -- Global Settings is a synthesised module contract there. This
 #      fork's Global Settings is still the GLOBAL_SETTINGS_SECTIONS literal in
-#      shadow_ui.js plus src/shared/settings-schema.json, so the same assertion
-#      is made against those two files instead. That is a PATH adaptation: the
-#      thing asserted (key "param_view", options ["List","Knobs"]) is identical.
+#      shadow_ui.js, so the same assertion is made against that file instead.
+#      That is a PATH adaptation: the thing asserted (key "param_view", options
+#      ["List","Knobs"]) is identical. (The web Config page has no host rows.)
 #
 #   2. "BOTH chain editors honour the setting" -- enterMasterFxHierarchyEditorWith.
 #      This fork wires the SLOT chain only; Master FX still opens the list. See
@@ -113,20 +113,12 @@ want(/view === VIEWS\.PARAM_PAGES && paramPagesActive\(\)[\s\S]{0,200}handlePara
      "the view never receives MIDI");
 
 /* ---- the setting is real and persists --------------------------------- */
-/* FORK: the DECLARATION is read from the two homes this fork keeps it in --
- * the GLOBAL_SETTINGS_SECTIONS literal that drives the on-device menu, and
- * settings-schema.json that drives the schwung-manager web UI. Upstream reads
- * one synthesised-contract file instead; the assertion is the same one. Both
- * are checked because the two go out of sync silently -- the header comment
- * above GLOBAL_SETTINGS_SECTIONS says exactly that.
+/* FORK: the DECLARATION is read from the GLOBAL_SETTINGS_SECTIONS literal that
+ * drives the on-device menu. Upstream reads one synthesised-contract file
+ * instead; the assertion is the same one. The web Config page has no host rows.
  * NO APOSTROPHES in this node script: it is a single-quoted bash string. */
 want(/key: "param_view"[\s\S]{0,120}options: \["List", "Knobs"\]/,
      "the Param View setting is not in the on-device Global Settings menu");
-{
-  const schema = fs.readFileSync("src/shared/settings-schema.json", "utf8");
-  if (!/"key": "param_view"[\s\S]{0,140}"options": \["List", "Knobs"\]/.test(schema))
-    fail("the Param View setting is not in settings-schema.json — the web UI would not offer it");
-}
 want(/let paramViewGlobal = [01];/, "the Param View global is gone — the view module reads it through param_view_get_mode");
 want(/globalThis\.param_view_get_mode/, "the view module reads the setting through a global that is not defined");
 want(/function saveParamViewConfig/, "the setting does not persist");
