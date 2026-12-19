@@ -190,8 +190,8 @@ The launcher runs as `ableton` and cannot stop a systemd unit, so `davebox-heal`
 caller-supplied string reaches `execl` — and both the unit name and the `systemctl` path are
 compile-time constants, so the helper cannot be aimed at any other service.
 
-⚠ Upstream's `launch-standalone.sh` has this same hole on this image: it kills `MoveLauncher`
-but nothing stops systemd from restarting it.
+⚠ Stock's `launch-standalone.sh` before Schwung 1.10 has this same hole on this image: it kills
+`MoveLauncher` but nothing stops systemd from restarting it. 1.10's pauses the unit first.
 
 ## Saving stock Schwung's state before we take over
 
