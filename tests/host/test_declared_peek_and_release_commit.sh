@@ -45,7 +45,7 @@ function rig(extra) {
   ];
   const HIER = { modes: null, levels: { root: { label: "T", knobs: ["tgt", "mode"],
     params: CHAIN.map((p) => ({ key: p.key })) } } };
-  const state = { clock: 1000, store: { tgt: "0", mode: "0" }, writes: [], step: -1 };
+  const state = { clock: 1000, store: { tgt: "0", mode: "0" }, writes: [], step: -1, lag: 0, queue: [] };
   const io = {
     getParam: (k) => {
       const b = String(k).replace(/^[^:]+:/, "");
@@ -56,7 +56,8 @@ function rig(extra) {
     setParam: (k, v) => {
       const b = String(k).replace(/^[^:]+:/, "");
       state.writes.push(b + "=" + v);
-      state.store[b] = String(v);
+      if (state.lag) state.queue.push({ b, v: String(v), in: state.lag });
+      else state.store[b] = String(v);
     },
     announce: () => {},
     now: () => state.clock,
@@ -160,6 +161,39 @@ const tgtLog = (r) => r.state.writes.filter((w) => w.startsWith("tgt=") || w.sta
   const after = tgtWrites(l);
   if (after.length !== 1 || after[0] !== "tgt=1")
     bad("the turn after a lifted lock did not start from the device value 0: " + JSON.stringify(after));
+
+  /* The module takes a write some ticks after it is sent (on its next
+   * render). The turn itself is covered by the settle window, but its write
+   * goes out at the release or after RELEASE_COMMIT_IDLE_MS of stillness, past
+   * that window: the next read put the old value back on the cell for a few
+   * ticks, and the knob could reseed from it. */
+  for (const how of ["release", "idle"]) {
+    const m = rig({ tgt: { commit: "release" } });
+    m.state.lag = 4;
+    const ms = m.state.slot("tgt");
+    const lagTick = () => {
+      for (const q of m.state.queue) if (--q.in === 0) m.state.store[q.b] = q.v;
+      m.state.queue = m.state.queue.filter((q) => q.in > 0);
+      m.ctl.tick();
+    };
+    if (how === "release") m.ctl.onKnobTouch(ms, true);
+    turn(m, "tgt", 16);
+    for (let i = 0; i < 12; i++) { m.state.clock += 50; lagTick(); }
+    if (how === "release") m.ctl.onKnobTouch(ms, false);
+    else { m.state.clock += 500; lagTick(); }
+    const first = tgtWrites(m);
+    const want = first.length === 1 ? first[0].slice(4) : "";
+    if (first.length !== 1 || want === "0") bad(how + ": the setup did not write a new value once: " + first);
+    const seen = [];
+    for (let i = 0; i < 12; i++) { m.state.clock += 50; lagTick(); seen.push(m.ctl.state.values.tgt); }
+    if (seen.some((v) => v !== want))
+      bad(how + ": a module slow to take the write " + want + " showed the old value after it: " + seen.join(","));
+    m.ctl.onKnobTouch(ms, true);
+    turn(m, "tgt", 16);
+    m.ctl.onKnobTouch(ms, false);
+    const last = tgtWrites(m).slice(-1)[0].slice(4);
+    if (!(Number(last) > Number(want))) bad(how + ": the next turn did not continue from " + want + ": wrote " + last);
+  }
 
   /* Same, with no release seen: the idle backstop must not write it either. */
   const b = rig({ tgt: { commit: "release" } });

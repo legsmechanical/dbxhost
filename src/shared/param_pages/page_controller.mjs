@@ -1859,9 +1859,19 @@ export function createController(io = {}) {
             reportReleaseEdit(key, s.pendingWrite[key]);
             setParam(fullKey(key), s.pendingWrite[key]);
                 replanIfCondition(key);
+            settleAfterWrite(key);
             s.lastWriteMs[key] = t;
             delete s.pendingWrite[key];
         }
+    }
+
+    /* A write sent after the turn that made it -- a `commit: "release"` one
+     * goes out at the release or after RELEASE_COMMIT_IDLE_MS, long past the
+     * turn's settle window -- gets a settle window of its own. Without it the
+     * next read can reach the module before it has taken the write, put the
+     * old value back on the cell for a few ticks, and reseed the knob from it. */
+    function settleAfterWrite(key) {
+        s.settleUntil[key] = s.tickCount + SETTLE_TICKS;
     }
 
     /** Every pending write, ignoring the throttle window — a rebuild (module
@@ -1873,6 +1883,7 @@ export function createController(io = {}) {
             reportReleaseEdit(key, s.pendingWrite[key]);
             setParam(fullKey(key), s.pendingWrite[key]);
                 replanIfCondition(key);
+            settleAfterWrite(key);
         }
     }
 
@@ -4565,6 +4576,7 @@ export function createController(io = {}) {
                 reportReleaseEdit(key, s.pendingWrite[key]);
                 setParam(fullKey(key), s.pendingWrite[key]);
                 replanIfCondition(key);
+                settleAfterWrite(key);
                 s.lastWriteMs[key] = now();
                 delete s.pendingWrite[key];
             }
