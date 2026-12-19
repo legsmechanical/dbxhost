@@ -104,6 +104,9 @@ type RemoteUI struct {
 	// mu), so the extras heartbeat walks the positions that exist without a
 	// read of its own. Written by pollSlot.
 	slotLoaded map[uint8][]string
+	// the Master FX positions ("master_fx:fxN") the last poll found a module
+	// at; read by the extra keys' heartbeat
+	masterFxLoaded map[string]bool
 }
 
 // ruClient represents a single WebSocket connection.
@@ -136,6 +139,10 @@ type ruClient struct {
 	surfaceOK bool
 	// whether this client is subscribed to master FX
 	masterFxSub bool
+	// the Move-track insert blocks (move_fx:<n>:fx<k>, on position 0) this
+	// client subscribed to one at a time: a module's panel for that block. The
+	// extra keys' heartbeat asks these, and only while one is open.
+	busPanels map[string]bool
 	// whether this client is subscribed to the mixer surface (the 8 unified
 	// positions in the chain:<n>:/move_fx:<n>: wire namespace — see mixerkeys.go)
 	mixerSub bool
@@ -664,7 +671,19 @@ func (ru *RemoteUI) handleSubscribe(ctx context.Context, c *ruClient, msg wsMess
 
 	c.mu.Lock()
 	c.subs[slot] = true
+	busPanel := slot == 0 && isBusInsertComponent(msg.Component) && strings.HasPrefix(msg.Component, "move_fx:")
+	if busPanel {
+		if c.busPanels == nil {
+			c.busPanels = make(map[string]bool)
+		}
+		c.busPanels[msg.Component] = true
+	}
 	c.mu.Unlock()
+	// A panel opens after its block's module changed, and nothing else
+	// watches a Move track's blocks: read its declaration afresh.
+	if busPanel {
+		ru.invalidateExtraKeys(slot, msg.Component)
+	}
 
 	ru.logger.Info("ws subscribe", "slot", slot, "component", msg.Component)
 
@@ -1136,6 +1155,9 @@ func (ru *RemoteUI) handleUnsubscribe(c *ruClient, msg wsMessage) {
 	slot := ru.slotFromMsg(msg)
 	c.mu.Lock()
 	delete(c.subs, slot)
+	if slot == 0 {
+		c.busPanels = nil
+	}
 	c.mu.Unlock()
 	ru.logger.Info("ws unsubscribe", "slot", slot)
 }
@@ -1206,8 +1228,9 @@ func (ru *RemoteUI) handleSetParam(ctx context.Context, c *ruClient, msg wsMessa
 				// Read shm once and fan out to all subscribers of this slot.
 				ru.broadcastInitialParamValues(ctx, slot, comp, ru.subscribedClients(slot))
 			}()
-		} else if isChainComponent(comp) {
-			ru.scheduleComponentRefetch(ctx, slot, comp)
+		} else if rc, ok := extrasComponentOf(msg.Key); ok {
+			// a chain position, or a Move track's insert block
+			ru.scheduleComponentRefetch(ctx, slot, rc)
 		}
 	}
 }
@@ -1251,7 +1274,7 @@ func (ru *RemoteUI) scheduleComponentRefetch(ctx context.Context, slot uint8, co
 		delete(ru.refetchTimers, k)
 		ru.refetchMu.Unlock()
 
-		clients := ru.subscribedClients(slot)
+		clients := ru.componentWatchers(slot, comp)
 		if len(clients) == 0 {
 			return
 		}
@@ -1976,6 +1999,12 @@ func (ru *RemoteUI) handleSetMasterFxParam(ctx context.Context, c *ruClient, msg
 	if err := ru.setParam(0, msg.Key, msg.Value); err != nil {
 		ru.logger.Error("set_master_fx_param failed", "key", msg.Key, "err", err)
 		ru.sendError(ctx, c, "set_master_fx_param failed: "+err.Error())
+		return
+	}
+	// What the write moved besides its own key (a macro), as for a chain
+	// position.
+	if comp, ok := extrasComponentOf(msg.Key); ok && strings.HasPrefix(comp, "master_fx:") {
+		ru.scheduleComponentRefetch(ctx, 0, comp)
 	}
 }
 
@@ -2339,6 +2368,12 @@ func (ru *RemoteUI) notifyLoop(ctx context.Context) {
 				}
 				if c.Slot == 0 && strings.HasPrefix(c.Key, "master_fx:") {
 					masterFxChanges[c.Key] = c.Value
+					if comp, ok := extrasComponentOf(c.Key); ok {
+						if pendingExtras[0] == nil {
+							pendingExtras[0] = make(map[string]bool)
+						}
+						pendingExtras[0][comp] = true
+					}
 					// A device-initiated master-FX preset load reshuffles every
 					// param internally; the notify ring carries only the index,
 					// so mark the comp ("master_fx:fxN") for a full re-send.
@@ -2353,11 +2388,11 @@ func (ru *RemoteUI) notifyLoop(ctx context.Context) {
 					slotChanges[c.Slot] = m
 				}
 				m[c.Key] = c.Value
-				if i := strings.Index(c.Key, ":"); i > 0 && isChainComponent(c.Key[:i]) {
+				if comp, ok := extrasComponentOf(c.Key); ok {
 					if pendingExtras[c.Slot] == nil {
 						pendingExtras[c.Slot] = make(map[string]bool)
 					}
-					pendingExtras[c.Slot][c.Key[:i]] = true
+					pendingExtras[c.Slot][comp] = true
 				}
 				if i := strings.LastIndex(c.Key, ":"); i >= 0 && c.Key[i+1:] == "preset" {
 					// Only re-push full state when the preset VALUE actually
@@ -2427,12 +2462,12 @@ func (ru *RemoteUI) notifyLoop(ctx context.Context) {
 		// rather than sharing the preset re-send's.
 		if len(pendingExtras) > 0 {
 			for slot, comps := range pendingExtras {
-				subs := ru.subscribedClients(slot)
-				if len(subs) == 0 {
-					delete(pendingExtras, slot)
-					continue // nobody is looking: never touch the param channel
-				}
 				for comp := range comps {
+					subs := ru.componentWatchers(slot, comp)
+					if len(subs) == 0 {
+						delete(comps, comp)
+						continue // nobody is looking: never touch the param channel
+					}
 					// The gate is shared with the heartbeat, so the two never
 					// have a push of the same component in flight at once. A
 					// component still inside the throttle stays pending and
@@ -2692,9 +2727,13 @@ func (ru *RemoteUI) pollMasterFx(ctx context.Context, cache *slotCache) {
 			continue
 		}
 
+		ru.setMasterFxLoaded(compName, modID != "")
+
 		// Detect module change.
 		if prev, exists := cache.modules[fxSlot]; !exists || prev != modID {
 			cache.modules[fxSlot] = modID
+			// the declared extra keys belonged to the previous module
+			ru.invalidateExtraKeys(0, compName)
 			ru.broadcastMasterFxInfo(ctx)
 			if modID != "" {
 				// Swapping the module swaps its panel; sent BEFORE the

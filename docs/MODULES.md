@@ -630,7 +630,8 @@ That means:
   cell — `viz.extra_keys` / `viz.extraKeys`, or an `as_page` canvas param's
   own `extra_keys` / `extraKeys`, under the device's cap of four per
   declaration and 16 per component — arrives through `onParamChange` like
-  any other `"<component>:<key>"`: with the initial values, after any change
+  any other `"<component>:<key>"`, wherever the module sits (a chain
+  position, an effect on a Move track, the Master FX): with the initial values, after any change
   to the component's params (an extra key is derived, so no write names it),
   and on a 500 ms heartbeat for what no write announces (the transport, a
   worker thread). Only values that moved are re-sent. A widget extra declared

@@ -481,6 +481,93 @@ func (ru *RemoteUI) extrasHeartbeatTick(ctx context.Context) {
 			go ru.pushExtraKeys(ctx, slot, comp, subs)
 		}
 	}
+	// The bus insert blocks: a Move track's effects and the Master FX, which
+	// no chain slot's poll lists.
+	for comp, subs := range ru.busInsertWatchers() {
+		if len(ru.declaredExtras(0, comp).keys) == 0 {
+			continue
+		}
+		if !ru.extrasGate(0, comp, extrasHeartbeat) {
+			continue
+		}
+		go ru.pushExtraKeys(ctx, 0, comp, subs)
+	}
+}
+
+// extrasComponentOf names the component a written key belongs to, when that
+// component can declare extra keys: a chain position ("fx1:time" -> "fx1"), a
+// Move track's insert block ("move_fx:2:fx3:time" -> "move_fx:2:fx3") or a
+// Master FX position ("master_fx:fx1:time" -> "master_fx:fx1").
+func extrasComponentOf(key string) (string, bool) {
+	if i := strings.Index(key, ":"); i > 0 && isChainComponent(key[:i]) {
+		return key[:i], true
+	}
+	segs := 0
+	switch {
+	case strings.HasPrefix(key, "move_fx:"):
+		segs = 3
+	case strings.HasPrefix(key, "master_fx:"):
+		segs = 2
+	default:
+		return "", false
+	}
+	parts := strings.SplitN(key, ":", segs+1)
+	if len(parts) != segs+1 || parts[segs] == "" {
+		return "", false
+	}
+	comp := strings.Join(parts[:segs], ":")
+	if !isBusInsertComponent(comp) {
+		return "", false
+	}
+	return comp, true
+}
+
+// componentWatchers is who sees a component's values: a Master FX position's
+// go to the Master FX subscribers, a Move track's insert block's to the pages
+// open for that block, and a chain position's to the slot's subscribers.
+func (ru *RemoteUI) componentWatchers(slot uint8, comp string) []*ruClient {
+	switch {
+	case strings.HasPrefix(comp, "master_fx:"):
+		return ru.masterFxSubscribedClients()
+	case strings.HasPrefix(comp, "move_fx:"):
+		return ru.busInsertWatchers()[comp]
+	}
+	return ru.subscribedClients(slot)
+}
+
+// busInsertWatchers maps each bus insert block someone is looking at to the
+// clients looking: the Move-track blocks a page subscribed to, and every loaded
+// Master FX position while a page follows the Master FX.
+func (ru *RemoteUI) busInsertWatchers() map[string][]*ruClient {
+	ru.mu.Lock()
+	defer ru.mu.Unlock()
+	out := make(map[string][]*ruClient)
+	for c := range ru.clients {
+		c.mu.Lock()
+		if c.subs[0] {
+			for comp := range c.busPanels {
+				out[comp] = append(out[comp], c)
+			}
+		}
+		if c.masterFxSub {
+			for comp, loaded := range ru.masterFxLoaded {
+				if loaded {
+					out[comp] = append(out[comp], c)
+				}
+			}
+		}
+		c.mu.Unlock()
+	}
+	return out
+}
+
+func (ru *RemoteUI) setMasterFxLoaded(comp string, loaded bool) {
+	ru.mu.Lock()
+	defer ru.mu.Unlock()
+	if ru.masterFxLoaded == nil {
+		ru.masterFxLoaded = make(map[string]bool)
+	}
+	ru.masterFxLoaded[comp] = loaded
 }
 
 // loadedSlotComps is the last poll's loaded components for a slot.

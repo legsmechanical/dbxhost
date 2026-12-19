@@ -283,3 +283,168 @@ func TestExtrasFollowAModuleSwap(t *testing.T) {
 		t.Fatalf("after the swap, extras = %v, want the new module's [swapped]", got)
 	}
 }
+
+// busInsertHost is an effect at a Move track's insert block and another at a
+// Master FX position, each with a widget naming the extra key "meter" and a
+// "mix" param a write to "drive" moves (a macro).
+func busInsertHost() *fakeHost {
+	ans := map[string]string{}
+	for _, comp := range []string{"move_fx:2:fx3", "master_fx:fx1"} {
+		ans[comp+":module"] = "/data/UserData/schwung/modules/audio_fx/demo/demo.so"
+		ans[comp+":ui_hierarchy"] = `{"levels":{"root":{"params":["drive","mix"]}}}`
+		ans[comp+":chain_params"] = `[
+			{"key":"drive","name":"Drive","type":"float"},
+			{"key":"mix","name":"Mix","type":"float"},
+			{"key":"view","type":"string","access":"read","viz":{"kind":"custom:meter","extra_keys":["meter"]}}
+		]`
+		ans[comp+":drive"] = "0.1"
+		ans[comp+":mix"] = "0.2"
+		ans[comp+":view"] = "v"
+		ans[comp+":meter"] = "A"
+	}
+	for _, fx := range []string{"fx2", "fx3", "fx4"} {
+		ans["master_fx:"+fx+":module"] = ""
+	}
+	h := &fakeHost{asked: map[string]int{}, answers: ans, takeSets: true}
+	h.onSet = func(h *fakeHost, key, val string) {
+		if comp, ok := strings.CutSuffix(key, ":drive"); ok {
+			h.answers[comp+":mix"] = "0.9" // the module's macro, under h.mu
+		}
+	}
+	return h
+}
+
+func (ru *RemoteUI) busInsertLoaded(comp string) bool {
+	ru.mu.Lock()
+	defer ru.mu.Unlock()
+	return ru.masterFxLoaded[comp]
+}
+
+// subscribeBusInsert opens the page a bus insert block's panel opens: a Move
+// track's block subscribes to that one component on position 0, the Master FX
+// pop-out to the Master FX.
+func subscribeBusInsert(ctx context.Context, t *testing.T, conn *websocket.Conn, comp string) {
+	t.Helper()
+	msg := map[string]any{"type": "subscribe", "slot": 0, "component": comp}
+	if strings.HasPrefix(comp, "master_fx:") {
+		msg = map[string]any{"type": "subscribe_master_fx"}
+	}
+	if err := wsjson.Write(ctx, conn, msg); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(ctx, t, conn, comp+":meter", "A", 3*time.Second)
+}
+
+// A module's panel on a Move track's insert block or on the Master FX is kept
+// current as one on a chain position is: its extra keys follow a change to the
+// block's params and the heartbeat, and a write's side effects (a macro) reach
+// it. All three skipped these blocks: a meter or a macro's targets sat at the
+// values the panel opened with.
+func TestExtrasReachBusInsertPanels(t *testing.T) {
+	for _, comp := range []string{"move_fx:2:fx3", "master_fx:fx1"} {
+		comp := comp
+		t.Run(comp+"/a change", func(t *testing.T) {
+			t.Parallel()
+			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+			defer cancel()
+			host := busInsertHost()
+			ru, conn, done := dialExtras(t, ctx, host)
+			defer done()
+			notify := newFakeNotify()
+			ru.notifyRing = notify.ring
+			go ru.notifyLoop(ctx)
+			subscribeBusInsert(ctx, t, conn, comp)
+
+			host.set(comp+":meter", "B")
+			notify.push(0, comp+":drive", "0.5")
+			waitFor(ctx, t, conn, comp+":meter", "B", 2*time.Second)
+		})
+		t.Run(comp+"/the heartbeat", func(t *testing.T) {
+			t.Parallel()
+			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+			defer cancel()
+			host := busInsertHost()
+			ru, conn, done := dialExtras(t, ctx, host)
+			defer done()
+			subscribeBusInsert(ctx, t, conn, comp)
+			if strings.HasPrefix(comp, "master_fx:") {
+				cache := &slotCache{params: map[string]string{}, hierarchies: map[string]string{}, modules: map[string]string{}}
+				for !ru.busInsertLoaded(comp) {
+					if ctx.Err() != nil {
+						t.Fatal("the Master FX poll never saw the effect")
+					}
+					ru.pollMasterFx(ctx, cache)
+					time.Sleep(10 * time.Millisecond)
+				}
+			}
+			go ru.extrasHeartbeatLoop(ctx)
+
+			host.set(comp+":meter", "C")
+			waitFor(ctx, t, conn, comp+":meter", "C", 2*time.Second)
+		})
+		t.Run(comp+"/a write's side effects", func(t *testing.T) {
+			t.Parallel()
+			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+			defer cancel()
+			host := busInsertHost()
+			_, conn, done := dialExtras(t, ctx, host)
+			defer done()
+			subscribeBusInsert(ctx, t, conn, comp)
+
+			msg := map[string]any{"type": "set_param", "slot": 0, "key": comp + ":drive", "value": "0.7"}
+			if strings.HasPrefix(comp, "master_fx:") {
+				msg = map[string]any{"type": "set_master_fx_param", "key": comp + ":drive", "value": "0.7"}
+			}
+			if err := wsjson.Write(ctx, conn, msg); err != nil {
+				t.Fatal(err)
+			}
+			waitFor(ctx, t, conn, comp+":mix", "0.9", 2*time.Second)
+		})
+	}
+}
+
+// A page on position 0 with no Move-track block open: the heartbeat never
+// asks those blocks anything.
+func TestExtrasHeartbeatSkipsUnopenedBusInserts(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	host := busInsertHost()
+	ru, conn, done := dialExtras(t, ctx, host)
+	defer done()
+	if err := wsjson.Write(ctx, conn, map[string]any{"type": "subscribe", "slot": 0}); err != nil {
+		t.Fatal(err)
+	}
+	values(ctx, t, conn, 500*time.Millisecond)
+	for i := 0; i < 3; i++ {
+		ru.extrasHeartbeatTick(ctx)
+	}
+	time.Sleep(100 * time.Millisecond)
+	if n := host.count("move_fx:2:fx3:meter") + host.count("move_fx:2:fx3:chain_params"); n != 0 {
+		t.Fatalf("an unopened Move-track block cost %d reads", n)
+	}
+}
+
+func TestExtrasComponentOf(t *testing.T) {
+	for key, want := range map[string]string{
+		"fx1:time":              "fx1",
+		"synth:cut":             "synth",
+		"move_fx:2:fx3:time":    "move_fx:2:fx3",
+		"move_fx:4:fx1:a:b":     "move_fx:4:fx1",
+		"master_fx:fx1:time":    "master_fx:fx1",
+		"master_fx:fx4:a:b":     "master_fx:fx4",
+		"move_fx:2:volume":      "",
+		"move_fx:5:fx1:time":    "",
+		"move_fx:2:fx3":         "",
+		"move_fx:2:fx3:":        "",
+		"master_fx:fx5:time":    "",
+		"master_fx:fx1":         "",
+		"master_fx:volume":      "",
+		"chain:1:volume":        "",
+		"overtake_dsp:rui_poll": "",
+	} {
+		got, ok := extrasComponentOf(key)
+		if got != want || ok != (want != "") {
+			t.Errorf("extrasComponentOf(%q) = %q, %v; want %q", key, got, ok, want)
+		}
+	}
+}
