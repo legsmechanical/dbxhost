@@ -1869,7 +1869,8 @@ export function createController(io = {}) {
      * goes out at the release or after RELEASE_COMMIT_IDLE_MS, long past the
      * turn's settle window -- gets a settle window of its own. Without it the
      * next read can reach the module before it has taken the write, put the
-     * old value back on the cell for a few ticks, and reseed the knob from it. */
+     * old value back on the cell for a few ticks, and reseed the knob from it.
+     * Not after flushDueWritesUnconditionally, which a fresh read follows. */
     function settleAfterWrite(key) {
         s.settleUntil[key] = s.tickCount + SETTLE_TICKS;
     }
@@ -1883,7 +1884,9 @@ export function createController(io = {}) {
             reportReleaseEdit(key, s.pendingWrite[key]);
             setParam(fullKey(key), s.pendingWrite[key]);
                 replanIfCondition(key);
-            settleAfterWrite(key);
+            /* No settleAfterWrite: every caller reads the page afresh next
+             * (a module swap, a re-plan, a preset change), and holding this
+             * key's read off would show the value it had before. */
         }
     }
 
