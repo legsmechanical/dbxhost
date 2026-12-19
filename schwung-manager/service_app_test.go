@@ -34,6 +34,7 @@ const fromNetwork = "192.168.1.20:50000"
 // wired sends a request through the handler from the given address.
 func wired(h http.Handler, r *http.Request, remote string) *httptest.ResponseRecorder {
 	r.RemoteAddr = remote
+	r.Host = "move.local:7700" // the manager answers the network only under the device's own names
 	w := httptest.NewRecorder()
 	h.ServeHTTP(w, r)
 	return w

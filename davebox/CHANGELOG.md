@@ -183,6 +183,11 @@ the section into a versioned heading at release time.
   tell the Move to load any file as an effect, and any website open in your browser could send one.
   It now refuses any request that loads a module or names a file, and refuses requests from other
   websites, and the Move loads instruments and effects only from its own module folders.
+- **A website can no longer reach the browser editor by pretending to be the Move.** A page could
+  give itself a name that points at the Move's address, and your browser then let it read, change
+  and delete files through the editor. The editor now answers only the Move's own names (move.local
+  and the like) and its address, and it takes changes only from its own pages, not from Move Manager
+  or another page served by the Move. Signing in is still not needed.
 - **A `]` or `}` in a preset or effect name no longer breaks the saved setup**: the file that keeps
   your Master FX and slots between launches was cut short at that character and could not be read
   back.

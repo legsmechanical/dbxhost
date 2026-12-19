@@ -941,6 +941,31 @@ Mirror Display on for the session — this fork's `mirrorOn` wrapper in
 - Animation (status channel 6-10 pulse, 11-15 blink) is drawn at an assumed
   120 BPM: no tempo reaches the page.
 
+## Who the manager answers
+
+The manager has **no sign-in** (upstream's Move Manager sign-in, #747, is not
+taken: Move draws the code on its own screen, which a session would have to
+leave). Two checks stand in for what sign-in also stopped:
+
+- **Host** (`middleware/host.go`, `OwnHostOnly`, on the main server and the
+  mirror's https door): from the network a request is answered only when its
+  Host is `localhost`, a loopback address, one of the device's own interface
+  addresses, or a single-label `.local` name; anything else gets 421. That is
+  what stops a DNS-rebinding page, which would otherwise pass both the CSRF
+  token and the remote UI socket's origin check. Any `.local` name is accepted
+  (upstream takes `move.local` and `<hostname>.local`): it resolves over
+  multicast DNS on the local network only, and a renamed Move (`move-2.local`)
+  stays reachable. A connection from the device itself is never refused.
+- **Origin** (`middleware/security.go`, `fromThisOrigin`): a POST, PUT or
+  DELETE must carry `Origin` equal to `http://<Host>`, or without it a
+  `Referer` on that origin; with neither (a script) the token check alone
+  applies. Pages on other ports of the Move are same-site and could read the
+  `csrf_token` cookie. `Referrer-Policy` is `same-origin`, never
+  `no-referrer`, under which browsers send `Origin: null` on the manager's own
+  form posts.
+
+What is left is the local network itself: anyone on it can open the editor.
+
 ## Module Install / Update
 
 **schwung-manager (web UI at `http://move.local:7700`) is the single
