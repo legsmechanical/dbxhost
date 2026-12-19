@@ -1,5 +1,5 @@
 /*
- * TTS Engine - Dual-engine dispatcher (eSpeak-NG + Flite)
+ * TTS Engine - speech for the screen reader (Flite)
  */
 
 #ifndef TTS_ENGINE_H
@@ -50,11 +50,5 @@ float tts_get_speed(void);
 
 /* Get TTS pitch */
 float tts_get_pitch(void);
-
-/* Switch TTS engine: "espeak" or "flite" */
-void tts_set_engine(const char *engine_name);
-
-/* Get current TTS engine name */
-const char *tts_get_engine(void);
 
 #endif /* TTS_ENGINE_H */

@@ -2457,31 +2457,18 @@ static JSValue js_tts_get_volume(JSContext *ctx, JSValueConst this_val,
     return JS_NewInt32(ctx, shadow_control->tts_volume);
 }
 
-/* tts_set_engine(name) - Write engine choice to shared memory (0=espeak, 1=flite) */
+/* tts_set_engine(name) / tts_get_engine() - kept for modules that call them.
+ * Flite is the only engine, so a set changes nothing and a get says "flite". */
 static JSValue js_tts_set_engine(JSContext *ctx, JSValueConst this_val,
                                    int argc, JSValueConst *argv) {
-    (void)this_val;
-    if (argc < 1 || !shadow_control) return JS_UNDEFINED;
-
-    const char *name = JS_ToCString(ctx, argv[0]);
-    if (!name) return JS_UNDEFINED;
-
-    if (strcmp(name, "flite") == 0) {
-        shadow_control->tts_engine = 1;
-    } else {
-        shadow_control->tts_engine = 0;  /* default: espeak */
-    }
-
-    JS_FreeCString(ctx, name);
+    (void)ctx; (void)this_val; (void)argc; (void)argv;
     return JS_UNDEFINED;
 }
 
-/* tts_get_engine() -> string - Read engine choice from shared memory */
 static JSValue js_tts_get_engine(JSContext *ctx, JSValueConst this_val,
                                    int argc, JSValueConst *argv) {
     (void)this_val; (void)argc; (void)argv;
-    if (!shadow_control) return JS_NewString(ctx, "espeak");
-    return JS_NewString(ctx, shadow_control->tts_engine == 1 ? "flite" : "espeak");
+    return JS_NewString(ctx, "flite");
 }
 
 /* tts_set_debounce(ms) - Write debounce time to shared memory */

@@ -243,7 +243,7 @@ typedef struct shadow_control_t {
     volatile float tts_speed;         /* TTS speed multiplier (0.5-6.0) */
     volatile uint8_t overlay_knobs_mode; /* 0=shift, 1=jog_touch, 2=off, 3=native */
     volatile uint8_t display_mirror;     /* 0=off, 1=on (stream display to browser) */
-    volatile uint8_t tts_engine;         /* 0=espeak-ng, 1=flite */
+    volatile uint8_t tts_engine;         /* always 1 = Flite (0 was eSpeak, no longer built) */
     volatile uint8_t pin_challenge_active; /* 0=none, 1=challenge detected, 2=submitted */
     volatile uint8_t display_overlay;     /* 0=off, 1=rect overlay on native, 2=fullscreen */
     volatile uint8_t overlay_rect_x;      /* Overlay rect left edge (pixels, 0-127) */

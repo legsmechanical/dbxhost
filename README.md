@@ -206,9 +206,8 @@ target here.
 
 MIT, as inherited from Schwung — see [LICENSE](LICENSE).
 
-Two shipped binaries carry stricter licenses: `schwung-shim.so` links eSpeak NG
-for the screen reader and is GPL-3.0-or-later, and `link-subscriber` (Ableton
-Link) is GPL-2.0-or-later. See [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md).
+One shipped program carries a stricter license: `link-subscriber` (Ableton Link)
+is GPL-2.0-or-later. See [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md).
 
 dAVEBOx was built by AI goblins and designed by a human who is not Dave. It
 comes with no warranty: if it breaks your Move, makes your child cry or cleans

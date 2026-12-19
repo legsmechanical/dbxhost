@@ -16,9 +16,6 @@ RUN apt-get update && apt-get install -y \
     python3-pillow \
     libdbus-1-dev:arm64 \
     libsystemd-dev:arm64 \
-    libespeak-ng1:arm64 \
-    libespeak-ng-dev:arm64 \
-    espeak-ng-data \
     libflite1:arm64 \
     flite1-dev:arm64 \
     && rm -rf /var/lib/apt/lists/*

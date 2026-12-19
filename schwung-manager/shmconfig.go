@@ -43,7 +43,7 @@ const (
 	offTTSSpeed       = 28 // float32
 	offOverlayKnobs   = 32 // uint8
 	offDisplayMirror  = 33 // uint8
-	offTTSEngine      = 34 // uint8
+	offTTSEngine      = 34 // uint8, always 1 (Flite); not read or written here
 	offPinChallenge   = 35 // uint8
 	offDisplayOverlay = 36 // uint8
 	offOverlayRectX   = 37 // uint8
@@ -144,9 +144,6 @@ func (s *ShmConfig) SetOverlayKnobsMode(v uint8) { s.setU8(offOverlayKnobs, v) }
 
 func (s *ShmConfig) TTSEnabled() bool     { return s.getU8(offTTSEnabled) != 0 }
 func (s *ShmConfig) SetTTSEnabled(v bool) { s.setU8(offTTSEnabled, boolU8(v)) }
-
-func (s *ShmConfig) TTSEngine() uint8     { return s.getU8(offTTSEngine) }
-func (s *ShmConfig) SetTTSEngine(v uint8) { s.setU8(offTTSEngine, v) }
 
 func (s *ShmConfig) TTSSpeed() float32     { return s.getF32(offTTSSpeed) }
 func (s *ShmConfig) SetTTSSpeed(v float32) { s.setF32(offTTSSpeed, v) }

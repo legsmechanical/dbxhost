@@ -189,23 +189,6 @@ static void flite_save_state(void) {
 static void flite_save_config(void) {
     const char *config_path = SCHWUNG_INSTALL_DIR "/config/tts.json";
 
-    /* Read existing engine choice to preserve it */
-    char engine_name[16] = "espeak";
-    FILE *fr = fopen(config_path, "r");
-    if (fr) {
-        char buf[512];
-        size_t len = fread(buf, 1, sizeof(buf) - 1, fr);
-        fclose(fr);
-        buf[len] = '\0';
-        const char *ek = strstr(buf, "\"engine\"");
-        if (ek) {
-            const char *colon = strchr(ek, ':');
-            if (colon && strstr(colon, "\"flite\"")) {
-                strcpy(engine_name, "flite");
-            }
-        }
-    }
-
     FILE *f = fopen(config_path, "w");
     if (!f) {
         unified_log("tts_engine", LOG_LEVEL_ERROR, "Failed to save TTS config");
@@ -213,7 +196,7 @@ static void flite_save_config(void) {
     }
 
     fprintf(f, "{\n");
-    fprintf(f, "  \"engine\": \"%s\",\n", engine_name);
+    fprintf(f, "  \"engine\": \"flite\",\n");
     fprintf(f, "  \"speed\": %.2f,\n", tts_speed);
     fprintf(f, "  \"pitch\": %.1f,\n", tts_pitch);
     fprintf(f, "  \"volume\": %d\n", tts_volume);

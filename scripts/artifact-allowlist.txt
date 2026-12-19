@@ -34,15 +34,8 @@ _ZGTtdlPv
 _ZGTtnam
 __cxa_pure_virtual
 
-# --- espeak-ng and flite: the TTS engines are loaded as shared libraries at
-# --- runtime, so the shim references their entry points without linking them.
-espeak_Initialize
-espeak_SetParameter
-espeak_SetSynthCallback
-espeak_SetVoiceByName
-espeak_Synchronize
-espeak_Synth
-espeak_Terminate
+# --- flite: the TTS engine is loaded as a shared library at runtime, so the
+# --- shim references its entry points without linking them.
 delete_wave
 feat_set_float
 flite_init

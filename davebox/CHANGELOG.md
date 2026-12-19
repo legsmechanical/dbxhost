@@ -101,6 +101,9 @@ the section into a versioned heading at release time.
   (was 160), making room for long songs.
 
 ### Changed
+- **The screen reader speaks with Flite only.** eSpeak NG is no longer included, and the TTS Engine
+  setting is gone. Its licence (GPL-3.0) covered the part of dAVEBOx that loads into the Move's own
+  software and every module; without it, everything that loads there is MIT.
 - **During a session the Tools menu offers only dAVEBOx, to resume it.** Suspending dAVEBOx lands
   on that menu, and it used to list every other tool too; one with its own sound engine would have
   replaced dAVEBOx's and unloaded the session when you closed it.

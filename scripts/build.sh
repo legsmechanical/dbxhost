@@ -222,7 +222,6 @@ fi
         for dep in \
             /usr/include/dbus-1.0/dbus/dbus.h \
             /usr/lib/aarch64-linux-gnu/dbus-1.0/include/dbus/dbus-arch-deps.h \
-            /usr/include/espeak-ng/speak_lib.h \
             /usr/include/flite/flite.h; do
         if [ ! -f "$dep" ]; then
             echo "Missing screen reader dependency: $dep"
@@ -262,12 +261,11 @@ mkdir -p ./build/shadow/
 mkdir -p ./build/bin/
 mkdir -p ./build/lib/
 mkdir -p ./build/licenses/
-# Licence texts ship UNCONDITIONALLY. schwung-shim.so links libespeak-ng
-# (GPL-3.0-or-later) and link-subscriber compiles in Ableton Link
-# (GPL-2.0-or-later), so a tarball without these is non-compliant while
+# Licence texts ship UNCONDITIONALLY. link-subscriber compiles in Ableton Link
+# (GPL-2.0-or-later), so a tarball without its text is non-compliant while
 # looking identical to a good one -- never `|| true` here.
 cp LICENSE THIRD_PARTY_LICENSES.md ./build/
-cp licenses/GPL-2.0.txt licenses/GPL-3.0.txt ./build/licenses/
+cp licenses/GPL-2.0.txt ./build/licenses/
 cp licenses/Apache-2.0.txt ./build/licenses/
 mkdir -p ./build/modules/chain/
 
@@ -283,11 +281,11 @@ fi
 # src/shared/param_pages' font_tamzen6x12.mjs is generated from them.)
 
 if [ "$SCREEN_READER_ENABLED" = "1" ]; then
-    echo "Screen reader build: enabled (dual engine: eSpeak-NG + Flite)"
-    SHIM_TTS_SRC="src/host/tts_engine_dispatch.c src/host/tts_engine_espeak.c src/host/tts_engine_flite.c"
+    echo "Screen reader build: enabled (Flite)"
+    SHIM_TTS_SRC="src/host/tts_engine_dispatch.c src/host/tts_engine_flite.c"
     SHIM_DEFINES="-DENABLE_SCREEN_READER=1"
     SHIM_INCLUDES="-Isrc -I/usr/include -I/usr/include/dbus-1.0 -I/usr/lib/aarch64-linux-gnu/dbus-1.0/include -I/usr/include/flite"
-    SHIM_LIBS="-L/usr/lib/aarch64-linux-gnu -ldl -lrt -lpthread -ldbus-1 -lsystemd -lm -lespeak-ng -lflite -lflite_cmu_us_kal -lflite_usenglish -lflite_cmulex"
+    SHIM_LIBS="-L/usr/lib/aarch64-linux-gnu -ldl -lrt -lpthread -ldbus-1 -lsystemd -lm -lflite -lflite_cmu_us_kal -lflite_usenglish -lflite_cmulex"
 else
     echo "Screen reader build: disabled"
     SHIM_TTS_SRC="src/host/tts_engine_stub.c"
@@ -568,74 +566,34 @@ cp -u src/stt/stt-run.sh src/stt/addon.sh src/stt/addon.json build/stt/
 bash davebox/scripts/check-glibc.sh build/stt/bin/schwung-stt 2.34 >/dev/null \
     || { echo "ERROR: build/stt/bin/schwung-stt needs a glibc newer than the Move's" >&2; exit 1; }
 
-# Always bundle TTS runtime libraries and data (even when screen reader is compiled
-# as disabled) so the screen reader can be enabled at runtime without rebuilding.
+# eSpeak NG is not built or shipped (GPL-3.0-or-later: linking it made the shim
+# a GPL-3.0 combined work). Builds are incremental, so clear what an older
+# build bundled for it; rsync --delete in the release and installer then drops
+# it from the tarball and the device.
+rm -rf ./build/espeak-ng-data ./build/lib/libespeak-ng.so.* ./build/lib/libsonic.so.* \
+       ./build/lib/libpcaudio.so.0 ./build/lib/.tts_bundled \
+       ./build/licenses/ESPEAK_NG_LICENSE.txt ./build/licenses/SONIC_LICENSE.txt \
+       ./build/licenses/GPL-3.0.txt
+
+# Always bundle the Flite runtime libraries (even when the screen reader is
+# compiled as disabled) so it can be enabled at runtime without rebuilding.
 # Skip if already bundled (libs don't change between builds).
-if [ ! -f ./build/lib/.tts_bundled ]; then
-    echo "Bundling TTS runtime libraries..."
-
-    # eSpeak-NG libraries
-    cp -L /usr/lib/aarch64-linux-gnu/libespeak-ng.so.* ./build/lib/ 2>/dev/null || true
-    # libsonic (needed by eSpeak-NG for time-stretching/pitch-shifting)
-    cp -L /usr/lib/aarch64-linux-gnu/libsonic.so.* ./build/lib/ 2>/dev/null || true
-
-    # Flite libraries
+if [ ! -f ./build/lib/.flite_bundled ]; then
+    echo "Bundling Flite runtime libraries..."
     cp -L /usr/lib/aarch64-linux-gnu/libflite.so.* ./build/lib/ 2>/dev/null || true
     cp -L /usr/lib/aarch64-linux-gnu/libflite_cmu_us_kal.so.* ./build/lib/ 2>/dev/null || true
     cp -L /usr/lib/aarch64-linux-gnu/libflite_usenglish.so.* ./build/lib/ 2>/dev/null || true
     cp -L /usr/lib/aarch64-linux-gnu/libflite_cmulex.so.* ./build/lib/ 2>/dev/null || true
-
-    # eSpeak-NG data (English only, ~1.6MB instead of ~13MB)
-    echo "Bundling eSpeak-NG data files..."
-    ESPEAK_SRC=""
-    if [ -d /usr/lib/aarch64-linux-gnu/espeak-ng-data ]; then
-        ESPEAK_SRC=/usr/lib/aarch64-linux-gnu/espeak-ng-data
-    elif [ -d /usr/share/espeak-ng-data ]; then
-        ESPEAK_SRC=/usr/share/espeak-ng-data
-    fi
-
-    if [ -n "$ESPEAK_SRC" ]; then
-        mkdir -p ./build/espeak-ng-data/
-        cp "$ESPEAK_SRC"/phontab "$ESPEAK_SRC"/phonindex "$ESPEAK_SRC"/phondata ./build/espeak-ng-data/
-        cp "$ESPEAK_SRC"/phondata-manifest ./build/espeak-ng-data/ 2>/dev/null || true
-        cp "$ESPEAK_SRC"/intonations ./build/espeak-ng-data/
-        cp "$ESPEAK_SRC"/en_dict ./build/espeak-ng-data/
-        cp -r "$ESPEAK_SRC"/voices ./build/espeak-ng-data/
-        mkdir -p ./build/espeak-ng-data/lang/gmw/
-        cp "$ESPEAK_SRC"/lang/gmw/en* ./build/espeak-ng-data/lang/gmw/ 2>/dev/null || true
-    else
-        echo "Warning: eSpeak-NG data directory not found"
-    fi
-
-    # Verify eSpeak-NG bundle if script is available
-    if [ -f ./scripts/verify-espeak-bundle.sh ]; then
-        ./scripts/verify-espeak-bundle.sh ./build/lib ./build/espeak-ng-data || true
-    fi
-
-    touch ./build/lib/.tts_bundled
+    touch ./build/lib/.flite_bundled
 else
-    echo "Skipping TTS bundle (already present)"
+    echo "Skipping Flite bundle (already present)"
 fi
 
-# License files for the libraries redistributed in build/lib. NOT optional, and
-# on EVERY build rather than inside the one-time bundle above, so a build dir
-# bundled before a notice was added still gets it: they ship beside GPL-3.0
-# (eSpeak NG), BSD (Flite) and Apache-2.0 (sonic) binaries, and a `|| true`
-# here produced a build missing them that looked identical to a good one.
-# sonic's Debian copyright file only points at common-licenses for the Apache
-# text; licenses/Apache-2.0.txt (staged above, unconditionally) is that text.
-cp /usr/share/doc/libespeak-ng1/copyright ./build/licenses/ESPEAK_NG_LICENSE.txt
+# Flite's licence notice ships beside its libraries. NOT optional, and on EVERY
+# build rather than inside the one-time bundle above, so a build dir bundled
+# before a notice was added still gets it: a `|| true` here produced a build
+# missing it that looked identical to a good one.
 cp /usr/share/doc/libflite1/copyright ./build/licenses/FLITE_LICENSE.txt
-cp /usr/share/doc/libsonic0/copyright ./build/licenses/SONIC_LICENSE.txt
-
-# pcaudio stub (satisfies eSpeak-NG's libpcaudio symbols without pulling in
-# the full libpcaudio->libpulse->libX11 dependency chain)
-if needs_rebuild build/lib/libpcaudio.so.0 src/host/pcaudio_stub.c; then
-    echo "Building pcaudio stub library..."
-    "${CROSS_PREFIX}gcc" ${SCHWUNG_CFLAGS} -shared -fPIC -o ./build/lib/libpcaudio.so.0 src/host/pcaudio_stub.c
-else
-    echo "Skipping pcaudio stub (up to date)"
-fi
 
 echo "Building Signal Chain module..."
 
@@ -1003,8 +961,6 @@ if [ -f "./libs/curl/curl" ]; then
 else
     echo "Warning: libs/curl/curl not found - downloads will not work without it"
 fi
-
-# eSpeak-NG data directory is copied to build/espeak-ng-data/ above
 
 echo "Build complete!"
 echo "Host binary: build/schwung"

@@ -2040,8 +2040,6 @@ const GLOBAL_SETTINGS_SECTIONS = [
         id: "accessibility", label: "Screen Reader",
         items: [
             { key: "screen_reader_enabled", label: "Screen Reader", type: "bool" },
-            { key: "screen_reader_engine", label: "TTS Engine", type: "enum",
-              options: ["eSpeak-NG", "Flite"], values: ["espeak", "flite"] },
             { key: "screen_reader_speed", label: "Voice Speed", type: "float", min: 0.5, max: 6.0, step: 0.1 },
             { key: "screen_reader_pitch", label: "Voice Pitch", type: "float", min: 80, max: 180, step: 5 },
             { key: "screen_reader_volume", label: "Voice Vol", type: "int", min: 0, max: 100, step: 5 },
@@ -14008,13 +14006,6 @@ function getMasterFxSettingValue(setting) {
     if (setting.key === "screen_reader_enabled") {
         return (typeof tts_get_enabled === "function" && tts_get_enabled()) ? "On" : "Off";
     }
-    if (setting.key === "screen_reader_engine") {
-        if (typeof tts_get_engine === "function") {
-            const eng = tts_get_engine();
-            return eng === "flite" ? "Flite" : "eSpeak-NG";
-        }
-        return "eSpeak-NG";
-    }
     if (setting.key === "screen_reader_speed") {
         if (typeof tts_get_speed === "function") {
             return tts_get_speed().toFixed(1) + "x";
@@ -14155,16 +14146,6 @@ function adjustMasterFxSetting(setting, delta) {
         /* Toggle boolean */
         const current = typeof tts_get_enabled === "function" ? tts_get_enabled() : true;
         tts_set_enabled(!current);
-        return;
-    }
-
-    if (setting.key === "screen_reader_engine" && typeof tts_set_engine === "function") {
-        const current = typeof tts_get_engine === "function" ? tts_get_engine() : "espeak";
-        const values = setting.values;
-        let idx = values.indexOf(current);
-        if (idx < 0) idx = 0;
-        const nextIdx = (idx + (delta > 0 ? 1 : values.length - 1)) % values.length;
-        tts_set_engine(values[nextIdx]);
         return;
     }
 

@@ -31,7 +31,7 @@ fake_nm() {                      # $1 = symbols, one per line
 }
 
 # 1. an artifact carrying only allowlisted names passes
-fake_nm "'         U __gmon_start__' '         U espeak_Synth' '         U malloc@GLIBC_2.17'"
+fake_nm "'         U __gmon_start__' '         U flite_init' '         U malloc@GLIBC_2.17'"
 if "$CHK" "$tmp/artifact.so" "$tmp/nm" >/dev/null 2>&1; then
     ok "an artifact with only allowlisted + versioned symbols passes"
 else
@@ -77,11 +77,18 @@ grep -q 'grep -v -x -F -f' "$CHK" \
   || bad "the allowlist match lost -x: a blank or comment line now matches every symbol, and the check can never fail"
 
 # ---- the allowlist says WHO provides each name ------------------------------
-if grep -q "say who provides it" "$CHK" && grep -q "espeak-ng and flite" "$ALLOW"; then
+if grep -q "say who provides it" "$CHK" && grep -q "flite: the TTS engine is loaded" "$ALLOW"; then
     ok "the allowlist explains who resolves each entry at runtime"
 else
     bad "the allowlist has lost its rationale — entries become decoration"
 fi
+
+# ---- eSpeak NG is not built, so none of its names may pass the shim's check
+# (a re-added -lespeak-ng would then fail the build instead of shipping a
+# GPL-3.0 combined work).
+grep -q '^espeak_' "$ALLOW" \
+  && bad "the allowlist still admits eSpeak NG symbols" \
+  || ok "no eSpeak NG symbol is allowlisted"
 
 # ---- both builds actually call it -------------------------------------------
 grep -q 'check-artifact.sh" build/schwung-shim.so' scripts/build.sh \

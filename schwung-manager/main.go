@@ -814,7 +814,6 @@ var settingsToShadowConfig = map[string]string{
 	"browser_preview":        "browser_preview",
 	"filebrowser_enabled":    "filebrowser_enabled",
 	"screen_reader_enabled":  "screen_reader_enabled",
-	"screen_reader_engine":   "screen_reader_engine",
 	"screen_reader_speed":    "screen_reader_speed",
 	"screen_reader_pitch":    "screen_reader_pitch",
 	"screen_reader_volume":   "screen_reader_volume",
@@ -913,11 +912,6 @@ func (app *App) handleConfigValues(w http.ResponseWriter, r *http.Request) {
 		values["display_mirror"] = app.shmConfig().DisplayMirror()
 		values["overlay_knobs"] = float64(app.shmConfig().OverlayKnobsMode())
 		values["screen_reader_enabled"] = app.shmConfig().TTSEnabled()
-		if app.shmConfig().TTSEngine() == 1 {
-			values["screen_reader_engine"] = "flite"
-		} else {
-			values["screen_reader_engine"] = "espeak"
-		}
 		values["screen_reader_speed"] = float64(app.shmConfig().TTSSpeed())
 		values["screen_reader_pitch"] = float64(app.shmConfig().TTSPitch())
 		values["screen_reader_volume"] = float64(app.shmConfig().TTSVolume())
@@ -1080,12 +1074,6 @@ func (app *App) applyShmSetting(key, value string) {
 		}
 	case "screen_reader_enabled":
 		app.shmConfig().SetTTSEnabled(value == "true")
-	case "screen_reader_engine":
-		if value == "flite" {
-			app.shmConfig().SetTTSEngine(1)
-		} else {
-			app.shmConfig().SetTTSEngine(0)
-		}
 	case "screen_reader_speed":
 		if v, err := strconv.ParseFloat(value, 32); err == nil {
 			app.shmConfig().SetTTSSpeed(float32(v))

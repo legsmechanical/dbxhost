@@ -71,6 +71,11 @@ grep -q '"sha256": *"[0-9a-f]\{64\}"' "$BUILD_DIR/stt/addon.json" \
 for f in stt/lib stt/model; do
     [ ! -e "$BUILD_DIR/$f" ] || { echo "ERROR: $BUILD_DIR/$f is a stale build output -- the runtime is the add-on now" >&2; exit 1; }
 done
+# eSpeak NG (GPL-3.0-or-later) is not shipped: an old build's copy would put it
+# back in the tarball. scripts/build.sh clears it; refuse one that did not.
+for f in "$BUILD_DIR"/espeak-ng-data "$BUILD_DIR"/lib/libespeak-ng.so* "$BUILD_DIR"/lib/libsonic.so* "$BUILD_DIR"/lib/libpcaudio.so*; do
+    [ ! -e "$f" ] || { echo "ERROR: $f is a stale build output -- eSpeak NG is not shipped (rebuild with scripts/build.sh)" >&2; exit 1; }
+done
 [ -d "$BUILD_DIR/modules/chain" ] || { echo "ERROR: $BUILD_DIR/modules/chain missing (the owned chain host)" >&2; exit 1; }
 
 stage="$(mktemp -d)"; trap 'rm -rf "$stage"' EXIT
@@ -91,16 +96,16 @@ cp -R "$DAVEBOX_DIST" "$P/modules/tools/davebox-sound"
 cp "$HEAL_BIN" "$P/bin/heal"; chmod 755 "$P/bin/heal"
 mkdir -p "$P/help"; cp "$MANUAL_HTML" "$P/help/manual.html"
 # Licences come from the REPO, not the build dir, so no stale or partial build
-# can drop them: schwung-shim.so links libespeak-ng (GPL-3.0-or-later) and
-# link-subscriber is GPL-2.0-or-later, so a tarball without these texts is
+# can drop them: link-subscriber is GPL-2.0-or-later and the speech-to-text
+# helper links Apache-2.0 sherpa-onnx, so a tarball without these texts is
 # non-compliant while looking identical to a good one. set -e makes a missing
 # file fatal. See THIRD_PARTY_LICENSES.md.
 mkdir -p "$P/licenses"
 cp "$REPO_ROOT/LICENSE" "$REPO_ROOT/THIRD_PARTY_LICENSES.md" "$P/"
-cp "$REPO_ROOT/licenses/GPL-2.0.txt" "$REPO_ROOT/licenses/GPL-3.0.txt" "$REPO_ROOT/licenses/Apache-2.0.txt" "$P/licenses/"
-# The redistributed libraries' own notices come from the build (scripts/build.sh
-# copies them from the build image): refuse a tarball without them.
-for f in ESPEAK_NG_LICENSE.txt FLITE_LICENSE.txt SONIC_LICENSE.txt; do
+cp "$REPO_ROOT/licenses/GPL-2.0.txt" "$REPO_ROOT/licenses/Apache-2.0.txt" "$P/licenses/"
+# The redistributed Flite libraries' notice comes from the build (scripts/build.sh
+# copies it from the build image): refuse a tarball without it.
+for f in FLITE_LICENSE.txt; do
     [ -s "$P/licenses/$f" ] || { echo "ERROR: $f missing from the build's licenses/ — rebuild with scripts/build.sh" >&2; exit 1; }
 done
 printf '%s\n' "$SA_VERSION" > "$P/sa-version.txt"

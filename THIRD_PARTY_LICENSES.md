@@ -13,17 +13,16 @@ up in.
 
 **The source code is MIT.** That does not change anywhere below.
 
-Some of the *binaries* built from it combine that MIT source with copyleft
-libraries, and a binary is licensed by everything that went into it. Two
-different situations, which must not be conflated:
+A binary is licensed by everything that went into it, so linking and shipping
+side by side are different situations, which must not be conflated:
 
-**Linked — the binary is a combined work.** `schwung-shim.so` (installed on the
-device as `/usr/lib/davebox-shim.so`) is dynamically linked against
-`libespeak-ng` (GPL-3.0-or-later) for the screen reader — see `SHIM_LIBS` in
-`scripts/build.sh`. MIT is GPL-compatible, so this combination is permitted,
-but the resulting binary is conveyed under GPL-3.0-or-later and recipients get
-GPL rights over it. The MIT source remains MIT and can be reused as MIT by
-anyone who does not link eSpeak.
+**Linked — the binary is a combined work.** No shipped binary links a GPL
+library. `schwung-shim.so` (installed on the device as
+`/usr/lib/davebox-shim.so`), which is loaded into Move's own program and every
+native module, links only Flite (BSD-style) for the screen reader — see
+`SHIM_LIBS` in `scripts/build.sh` — so it is MIT. Releases up to 2.0.1 also
+linked eSpeak NG (GPL-3.0-or-later), and their shim was conveyed under
+GPL-3.0-or-later; eSpeak NG is no longer built or shipped.
 
 **Aggregated — separate programs sharing a tarball.** `link-subscriber` is a
 standalone program the host never links; it exchanges audio with the shim over
@@ -33,11 +32,9 @@ shared memory only. It keeps its own licence and imposes nothing on the rest.
 |---|---|---|
 | `schwung` (host) | MIT | QuickJS (MIT), stb, curl — no copyleft |
 | `schwung-manager` (web manager) | MIT | Go; statically links the Go standard library (BSD-3-Clause) and nhooyr.io/websocket (ISC) — see below |
-| `schwung-shim.so` → `/usr/lib/davebox-shim.so` | **GPL-3.0-or-later** | MIT source **linked** against eSpeak NG; also Flite (BSD) |
+| `schwung-shim.so` → `/usr/lib/davebox-shim.so` | MIT | MIT source linked against Flite (BSD-style) |
 | `link-subscriber` (when built with `libs/link`) | **GPL-2.0-or-later** | Ableton Link compiled in (header-only) |
-| `lib/libespeak-ng.so.*` | **GPL-3.0-or-later** | Redistributed unmodified (`licenses/ESPEAK_NG_LICENSE.txt`) |
 | `lib/libflite*.so.*` | BSD-style | Redistributed unmodified (`licenses/FLITE_LICENSE.txt`) |
-| `lib/libsonic.so.*` | Apache-2.0 | Redistributed unmodified (`licenses/SONIC_LICENSE.txt`, `licenses/Apache-2.0.txt`) |
 | `bin/heal` (`davebox-heal`), `modules/chain` | MIT | This repo's own code |
 | `modules/tools/davebox-sound` (`dsp.so`) | MIT, with MPL-2.0 files | Own code **linked** with Bungee + Eigen (MPL-2.0, file-level, unmodified), PFFFT (BSD-style) and the static libstdc++/libgcc (GCC Runtime Library Exception) |
 | `stt/bin/schwung-stt` (speech-to-text helper) | MIT | This repo's own code (`src/stt/`), dynamically linked to sherpa-onnx (Apache-2.0) — a separate program, never linked into the host |
@@ -46,10 +43,6 @@ shared memory only. It keeps its own licence and imposes nothing on the rest.
 Corresponding source for the GPL components is available from each project's
 upstream repository, linked in its section below; `libs/link` is a git
 submodule of this repository.
-
-**Not third-party:** `lib/libpcaudio.so.0` is Schwung's own stub
-(`src/host/pcaudio_stub.c`), written to satisfy eSpeak NG's symbols without
-pulling in the libpulse/libX11 chain. It contains no pcaudiolib code.
 
 **Not shipped:** `src/lib/jack2/` (vendored jack2 headers and
 `JackShadowDriver`, GPL-2.0-or-later / LGPL-2.1-or-later) is in the tree but
@@ -259,70 +252,6 @@ is therefore GPL-2.0-or-later and is distributed as such. It is a separate
 program from `schwung` / `schwung-shim.so`, which do not link Link and
 communicate with it only through the `/schwung-link-in` and `/schwung-pub-audio`
 shared-memory segments.
-
----
-
-## eSpeak NG
-
-**Used in:** Text-to-speech for screen-reader accessibility
-**Location:** Dynamically linked (`lib/libespeak-ng.so.1`), with phoneme and
-voice data in `espeak-ng-data/`
-**Version:** 1.51
-**Upstream:** https://github.com/espeak-ng/espeak-ng
-
-**Copyright:**
-```
-Copyright Holders: Jonathan Duddington 2005-2014, Gilles Casse 2007,
-Ross Bencina 1999-2002, Phil Burk 1999-2002, Sun Microsystems, Inc. 2008,
-Bill Cox 2010, Nicolas Pitre 2010, The NetBSD Foundation, Inc. 2000,
-Reece H. Dunn 2013-2016
-```
-
-**License:** GPL-3.0-or-later
-
-```
-This program is free software: you can redistribute it and/or modify
-it under the terms of the GNU General Public License as published by
-the Free Software Foundation; either version 3 of the License, or
-(at your option) any later version.
-
-This program is distributed in the hope that it will be useful,
-but WITHOUT ANY WARRANTY; without even the implied warranty of
-MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
-GNU General Public License for more details.
-```
-
-The full upstream copyright file — which also covers the separately-licensed
-`ieee80.c` (Apple) and `compat/getopt.c` (NetBSD Foundation) — ships as
-`licenses/ESPEAK_NG_LICENSE.txt`.
-
-eSpeak NG is a shared library loaded by Schwung's TTS path. It is redistributed
-unmodified under GPL-3.0-or-later.
-
----
-
-## sonic
-
-**Used in:** Time-stretching and pitch-shifting for eSpeak NG
-**Location:** Dynamically linked (`lib/libsonic.so.0`), redistributed from Debian
-**Author:** Bill Cox
-**Upstream:** https://github.com/waywardgeek/sonic
-
-**License:** Apache-2.0
-
-```
-Licensed under the Apache License, Version 2.0 (the "License");
-you may not use this file except in compliance with the License.
-You may obtain a copy of the License at
-
-    http://www.apache.org/licenses/LICENSE-2.0
-
-Unless required by applicable law or agreed to in writing, software
-distributed under the License is distributed on an "AS IS" BASIS,
-WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-See the License for the specific language governing permissions and
-limitations under the License.
-```
 
 ---
 
@@ -581,16 +510,12 @@ OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
 **The source code is MIT** and is not a derivative of any copyleft component
 listed above. Anyone may take that source under MIT terms.
 
-One shipped binary is a combined work: `schwung-shim.so` links `libespeak-ng`
-(GPL-3.0-or-later), so **that binary is conveyed under GPL-3.0-or-later**.
-Recipients of the binary get GPL rights over it, and the corresponding source
-must be available — which it is, publicly, at this repository.
+No shipped binary links a GPL library. `link-subscriber` (GPL-2.0-or-later) is
+a separate program in the same tarball — mere aggregation — and imposes nothing
+on anything else. Its corresponding source is available, publicly, at this
+repository (`libs/link` is a submodule).
 
-`link-subscriber` (GPL-2.0-or-later) and `lib/libespeak-ng.so.*`
-(GPL-3.0-or-later, unmodified) are separate programs/libraries in the same
-tarball — mere aggregation — and impose nothing on anything else.
-
-The full GPL texts ship as `licenses/GPL-2.0.txt` and `licenses/GPL-3.0.txt`.
+The full GPL text ships as `licenses/GPL-2.0.txt`.
 
 **If you redistribute this release**, ship this file and `LICENSE`, keep the
 `licenses/` directory intact, and keep the GPL-licensed artifacts identifiable
@@ -606,4 +531,3 @@ so their source obligations can be met.
 - **Daniel Stenberg** - curl HTTP library
 - **Ableton** - Move hardware platform, and Ableton Link
 - **Cycling '74** - JackMoveDriver, and the Move MIDI emulator the `/mirror` device view follows
-- **The eSpeak NG contributors** - eSpeak NG speech synthesis

@@ -106,8 +106,7 @@ The shim owns these subsystems:
   each ioctl returns to MoveOriginal.
 - **Screen reader / TTS** — D-Bus filter captures Move's
   `com.ableton.move.ScreenReader.text` signals, debounces them, and
-  hands off to the TTS engine (`tts_engine_dispatch.c`,
-  espeak/Flite).
+  hands off to the TTS engine (`tts_engine_dispatch.c`, Flite).
 - **Realtime safety** — every code path on the SPI callback is
   non-allocating and non-blocking; logging uses a snapshot drained by
   a background thread. See `docs/REALTIME_SAFETY.md`.
