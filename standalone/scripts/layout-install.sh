@@ -80,7 +80,10 @@ for stale in bin/filebrowser bin/display_ctl bin/jack_midi_connect lib/jack \
              licenses/FILEBROWSER_LICENSE.txt shadow/shadow_poc scripts/post-update.sh \
              host/fonts host/logo-circle.png host/logo-splash.png host/logo-text.png \
              host/schwung-print.png start.sh stop.sh \
-             stt/lib stt/model licenses/MOONSHINE_LICENSE.txt licenses/SILERO_VAD_LICENSE.txt; do
+             stt/lib stt/model licenses/MOONSHINE_LICENSE.txt licenses/SILERO_VAD_LICENSE.txt \
+             espeak-ng-data lib/libespeak-ng.so.1 lib/libespeak-ng.so.1.1.51 \
+             lib/libsonic.so.0 lib/libsonic.so.0.2.0 lib/libpcaudio.so.0 lib/.tts_bundled \
+             licenses/ESPEAK_NG_LICENSE.txt licenses/SONIC_LICENSE.txt licenses/GPL-3.0.txt; do
     p="$DBX_DIR/$stale"
     [ -L "$p" ] && continue
     if [ -e "$p" ]; then rm -rf "$p"; echo "      retired: $stale (no longer shipped)"; fi

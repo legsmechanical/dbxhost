@@ -31,6 +31,11 @@ printf 'stock\n' > "$STOCK/bin/display_ctl"; ln -s "$STOCK/bin/display_ctl" "$DB
 mkdir -p "$DBX/stt/lib" "$DBX/stt/model" "$DBX/stt/bin" "$DBX/addons/dictation/model" "$DBX/licenses"   # dictation before its add-on
 touch "$DBX/stt/lib/libonnxruntime.so" "$DBX/stt/model/encoder_model.ort" "$DBX/stt/bin/schwung-stt" \
       "$DBX/licenses/MOONSHINE_LICENSE.txt" "$DBX/addons/dictation/model/encoder.int8.onnx"
+mkdir -p "$DBX/espeak-ng-data/voices" "$DBX/lib"           # eSpeak NG, dropped after 2.4.1
+touch "$DBX/espeak-ng-data/voices/en" "$DBX/lib/libespeak-ng.so.1" "$DBX/lib/libespeak-ng.so.1.1.51" \
+      "$DBX/lib/libsonic.so.0" "$DBX/lib/libsonic.so.0.2.0" "$DBX/lib/libpcaudio.so.0" \
+      "$DBX/licenses/ESPEAK_NG_LICENSE.txt" "$DBX/licenses/SONIC_LICENSE.txt" "$DBX/licenses/GPL-3.0.txt" \
+      "$DBX/lib/libflite.so.1"
 printf 'stale\n' > "$DBX/help/old.md"                     # help is MIRRORED: must go
 printf 'copy\n' > "$DBX/presets/local.json"               # a real copy of a shared dir: moved aside
 ln -s "$STOCK/active_set.txt" "$DBX/active_set.txt"       # private state as a link: un-linked
@@ -46,6 +51,12 @@ sh "$SRC/scripts/layout-install.sh" "$SRC" "$DBX" "$STOCK" > "$T/out" 2>&1 || { 
 [ ! -e "$DBX/stt/lib" ] && [ ! -e "$DBX/stt/model" ] && [ ! -e "$DBX/licenses/MOONSHINE_LICENSE.txt" ] && [ -e "$DBX/stt/bin/schwung-stt" ] \
     && ok "RETIRE: the speech runtime + model the release used to carry go (the add-on has them); the helper stays" || bad "old stt/lib|model survived: $(ls "$DBX/stt" 2>/dev/null | tr '\n' ' ')"
 [ -f "$DBX/addons/dictation/model/encoder.int8.onnx" ] && ok "...and an installed add-on (addons/) is never touched by an update" || bad "layout-install removed the dictation add-on"
+left=""; for f in espeak-ng-data lib/libespeak-ng.so.1 lib/libespeak-ng.so.1.1.51 lib/libsonic.so.0 \
+    lib/libsonic.so.0.2.0 lib/libpcaudio.so.0 licenses/ESPEAK_NG_LICENSE.txt licenses/SONIC_LICENSE.txt licenses/GPL-3.0.txt; do
+    [ -e "$DBX/$f" ] && left="$left $f"
+done
+[ -z "$left" ] && [ -e "$DBX/lib/libflite.so.1" ] && ok "RETIRE: eSpeak NG's data, libraries and notices leave an existing install; Flite stays" \
+    || bad "eSpeak leftovers survived:$left (or Flite was removed)"
 [ -L "$DBX/bin/display_ctl" ] && [ -f "$STOCK/bin/display_ctl" ] && ok "...but a retired NAME that is a symlink is left alone, and its target untouched" || bad "retire followed or removed a symlink"
 [ -f "$DBX/bin/schwung-heal" ] && ok "bin/ gained the payload's files beside it" || bad "bin merge failed"
 [ ! -f "$DBX/help/old.md" ] && [ -f "$DBX/help/ch1.md" ] && ok "help/ is MIRRORED (stale page gone, new page in)" || bad "help mirror"
