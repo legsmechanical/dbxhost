@@ -7,9 +7,17 @@
  * makes — in a loop. Every frame must arrive once, in order. The old drain
  * (reset write_idx, memset) loses frames here within milliseconds.
  *
- * ⚠ What this does NOT prove: the ARM64 barriers. The build host orders these
- * accesses more strongly than the Move's CPU, so a deleted __sync_synchronize()
- * can still pass here. Only the device proves them.
+ * ⚠ What this does NOT prove: the ARM64 barriers. An x86 build host orders these
+ * accesses more strongly than the Move's CPU, and even an arm64 one shows a
+ * missing barrier only by chance, so a deleted __sync_synchronize() can still
+ * pass here. Only the device proves them.
+ *
+ * The END-OF-RUN check needs its own ordering: producer_done is a release store
+ * after the last push and an acquire load before each take. As a plain volatile,
+ * an arm64 consumer could see done=1 before the final write_idx, find the ring
+ * "empty" and report frames lost (code 1) that were never lost -- the host
+ * suite failed that way once under load. A real loss is still caught: every
+ * frame carries its id, so a gap fails as code 2 on the next frame.
  */
 #include <pthread.h>
 #include <signal.h>
@@ -23,7 +31,7 @@
 
 #define FRAMES 300000
 static shadow_midi_dsp_t ring;
-static volatile int producer_done = 0;
+static int producer_done = 0;          /* release/acquire, see above */
 static int bad = 0;
 static uint32_t discarded = 0;
 
@@ -36,7 +44,7 @@ static void *producer(void *arg) {
                          (uint8_t)((id >> 7) & 0x7F), (uint8_t)(1 + id % 8) };
         while (!ui_midi_dsp_push(&ring, f, 4)) { /* full: retry */ }
     }
-    producer_done = 1;
+    __atomic_store_n(&producer_done, 1, __ATOMIC_RELEASE);
     return NULL;
 }
 
@@ -45,7 +53,7 @@ static void *consumer(void *arg) {
     uint32_t expect = 0;
     uint8_t buf[SHADOW_MIDI_DSP_BUFFER_SIZE];
     while (expect < FRAMES) {
-        int done = producer_done;
+        int done = __atomic_load_n(&producer_done, __ATOMIC_ACQUIRE);
         uint16_t n = ui_midi_dsp_take(&ring, buf, &discarded);
         if (n == 0) {
             if (done && ui_midi_dsp_used(&ring) == 0) { bad = 1; break; }   /* frames lost */

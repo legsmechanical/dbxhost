@@ -26,7 +26,11 @@
 
 #define MSGS 200000
 static shadow_midi_out_t ring;
-static volatile int producer_done = 0;
+/* Release after the last push, acquire before the end check: as a plain
+ * volatile, an arm64 consumer could see done=1 before the final write_idx and
+ * report messages lost (code 1) that were never lost. A real loss still fails
+ * on the id check of the next message. */
+static int producer_done = 0;
 static int bad = 0;
 
 static unsigned rnd(unsigned *s) { *s = *s * 1103515245u + 12345u; return (*s >> 16) & 0x7fff; }
@@ -43,7 +47,7 @@ static void *producer(void *arg) {
         }
         while (!ui_midi_out_push(&ring, msg, (uint16_t)(4 * pk))) { /* full: retry */ }
     }
-    producer_done = 1;
+    __atomic_store_n(&producer_done, 1, __ATOMIC_RELEASE);
     return NULL;
 }
 
@@ -55,7 +59,7 @@ static void *consumer(void *arg) {
     while (expect < MSGS) {
         uint16_t n = ui_midi_out_used(&ring);
         __sync_synchronize();                       /* as the shim's ingest */
-        if (n == 0) { if (producer_done && ui_midi_out_used(&ring) == 0 && expect < MSGS) { bad = 1; break; } continue; }
+        if (n == 0) { if (__atomic_load_n(&producer_done, __ATOMIC_ACQUIRE) && ui_midi_out_used(&ring) == 0 && expect < MSGS) { bad = 1; break; } continue; }
         ui_midi_out_copy(&ring, buf, n);
         if (rnd(&seed) % 5 == 0) continue;          /* DEFER: no commit, same bytes next time */
         ui_midi_out_commit(&ring, n);
