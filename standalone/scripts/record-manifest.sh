@@ -16,7 +16,7 @@
 # config.sh, so this file carries no second copy of it.
 
 DBX_DIR="${DBX_DIR:-/data/UserData/daveboxSA}"
-STOCK_STUB=/data/UserData/schwung/modules/tools/davebox-sa/standalone
+STOCK_STUB="${STOCK_DIR:-/data/UserData/schwung}/modules/tools/davebox-sa/standalone"
 
 cd "$DBX_DIR" || exit 0
 

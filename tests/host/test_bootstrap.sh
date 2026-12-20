@@ -134,6 +134,36 @@ rc=$(run)
 [ "$rc" = 0 ] && [ ! -f "$T/f/mod/bin/heal.new" ] && grep -q "old-helper" "$T/f/mod/bin/heal" \
     && ok "dev stamp: the payload is not laid and its helper is not staged" || bad "rc=$rc: $(cat "$T/out")"
 
+echo "the install records the owned-file manifest the launch preflight checks (a catalog install had none):"
+mk blesses
+cp standalone/scripts/record-manifest.sh standalone/scripts/preflight.sh "$T/f/mod/payload/scripts/"
+mkdir -p "$T/f/mod/payload/modules/tools/davebox-sound" "$T/f/mod/payload/modules/chain"
+printf 'ui-1\n' > "$T/f/mod/payload/modules/tools/davebox-sound/ui.js"
+printf 'chain\n' > "$T/f/mod/payload/modules/chain/dsp.so"
+printf '#!/bin/sh\n# launcher stub for %s\n' "$T/f/dbx" > "$T/f/mod/standalone"; chmod 755 "$T/f/mod/standalone"
+printf '0.1.0\n' > "$T/f/mod/payload/sa-version.txt"
+rc=$(run); M="$T/f/dbx/.owned-manifest"
+ui="$T/f/dbx/modules/tools/davebox-sound/ui.js"
+[ "$rc" = 0 ] && [ -s "$M" ] && ok "a fresh install writes .owned-manifest" || bad "rc=$rc, no manifest: $(cat "$T/out")"
+grep -q "^$(md5sum < "$ui" | cut -d' ' -f1) $ui\$" "$M" 2>/dev/null && ok "...pinning the laid module files by hash" || bad "ui.js not pinned: $(cat "$M" 2>/dev/null)"
+grep -q " $T/f/stock/modules/tools/davebox-sa/standalone\$" "$M" 2>/dev/null && ok "...and the launcher stub in stock's tree" || bad "stub not pinned: $(cat "$M" 2>/dev/null)"
+[ "$(cat "$T/f/dbx/.owned-dirs" 2>/dev/null)" = "$(. standalone/config.sh && echo "$DBX_OWNED_MODULE_DIRS")" ] \
+    && ok "...over the owned dirs config.sh declares" || bad ".owned-dirs: $(cat "$T/f/dbx/.owned-dirs" 2>/dev/null)"
+grep -q "recorded the owned-file manifest" "$T/out" && ok "...and the log says so" || bad "silent: $(cat "$T/out")"
+# The real preflight against that install: the manifest is found and every pin holds.
+DBX_DIR="$T/f/dbx" STOCK_DIR="$T/f/stock" sh "$T/f/dbx/scripts/preflight.sh" "$T/pf.log" > /dev/null 2>&1
+if grep -q "no owned-file manifest" "$T/pf.log"; then bad "the preflight still finds no manifest"
+elif grep -qE "manifest names a missing file|changed since install" "$T/pf.log"; then bad "the preflight fails a pin: $(grep -E 'missing file|changed since' "$T/pf.log")"
+else ok "the launch preflight finds the manifest and every pin holds"; fi
+echo "  an upgrade records the NEW files; a dev install's manifest is left alone:"
+printf 'ui-2\n' > "$T/f/mod/payload/modules/tools/davebox-sound/ui.js"; printf '0.2.0\n' > "$T/f/mod/payload/sa-version.txt"
+rc=$(run)
+[ "$rc" = 0 ] && grep -q "^$(printf 'ui-2\n' | md5sum | cut -d' ' -f1) $ui\$" "$M" && ok "0.1.0 -> 0.2.0: the manifest pins the upgraded ui.js" || bad "stale manifest after the upgrade: $(cat "$M")"
+printf '{"version":"3b281910","host":1,"davebox":1,"installed":"x","by":"install-sa"}\n' > "$T/f/dbx/sa-build.json"
+printf 'dev-manifest\n' > "$M"
+rc=$(run)
+[ "$rc" = 0 ] && [ "$(cat "$M")" = "dev-manifest" ] && ok "dev stamp: nothing laid, the manifest untouched" || bad "a dev install's manifest was rewritten"
+
 echo "a stock heal that cannot bless (pre-#419):"
 mk cannot
 rc=$(run)

@@ -111,6 +111,26 @@ if [ "$lay" = 1 ]; then
             say "WARNING: could not stage the payload's helper -- keeping the installed one"
         fi
     fi
+    # ⚠ RECORD WHAT WAS LAID, LAST — the owned-file manifest the launch preflight
+    # checks against. The developer installers (install-host.sh, install_sound.sh)
+    # always ended with this step; bootstrap never did, so every catalog install
+    # ran with no manifest: the preflight logged "no owned-file manifest … (re-run
+    # install-host.sh)" and the check that catches a stock update overwriting our
+    # modules never ran for a single user. The launcher stub is already in place
+    # here (the manager laid it before the launch), so the snapshot is current.
+    if [ -r "$DBX_DIR/scripts/record-manifest.sh" ]; then
+        # config.sh sets DBX_DIR itself, so the destination is fixed BEFORE it is sourced.
+        ( _dirs_file="$DBX_DIR/.owned-dirs"
+          [ -r "$HERE/config.sh" ] && . "$HERE/config.sh" && [ -n "${DBX_OWNED_MODULE_DIRS:-}" ] \
+              && printf '%s\n' "$DBX_OWNED_MODULE_DIRS" > "$_dirs_file" )
+        if _rec="$(DBX_DIR="$DBX_DIR" STOCK_DIR="$STOCK_DIR" sh "$DBX_DIR/scripts/record-manifest.sh" 2>&1)"; then
+            say "recorded the owned-file manifest:${_rec#*manifest:}"
+        else
+            say "WARNING: could not record the owned-file manifest: $_rec"
+        fi
+    else
+        say "WARNING: no record-manifest.sh in the install -- the launch preflight cannot check our modules"
+    fi
 else
     say "install present ($have)"
 fi
