@@ -35,6 +35,8 @@
 #     task exactly once per round, the bail that poisons and skips the task
 #     a stuck helper still holds, and the serial-equivalent counter.
 #
+#   - test_native_host — a session without Move: the power button's reports and
+#     their answer, and the volume knob (see src/host/native_host.h).
 #   - test_shim_power_gate — the POWER button: the SysEx always goes to Move;
 #     a claimed press is Move's own prompt announcement, only in mode 2. And
 #     the bytes were APPENDED.
@@ -116,6 +118,7 @@ TARGETS = $(BUILD_DIR)/test_project_path \
           $(BUILD_DIR)/test_direct_fanout \
           $(BUILD_DIR)/test_shim_power_gate \
           $(BUILD_DIR)/test_power_sysex_out \
+          $(BUILD_DIR)/test_native_host \
           $(BUILD_DIR)/test_render_pool \
           $(BUILD_DIR)/test_json_span
 
@@ -228,6 +231,9 @@ $(BUILD_DIR)/test_power_sysex_out: test_power_sysex_out.c ../../src/host/shadow_
 
 $(BUILD_DIR)/test_shim_power_gate: test_shim_power_gate.c ../../src/host/shim_power_gate.h ../../src/host/shadow_constants.h | $(BUILD_DIR)
 	$(CC) $(CFLAGS) $(DEPFLAGS) $(INCLUDES) $< -o $@ $(LDFLAGS)
+
+$(BUILD_DIR)/test_native_host: test_native_host.c ../../src/host/native_host.h ../../src/host/master_volume_curve.h | $(BUILD_DIR)
+	$(CC) $(CFLAGS) $(DEPFLAGS) $(INCLUDES) $< -o $@ $(LDFLAGS) -lm
 
 # Header-only units: name the headers so a FIRST build (no .d yet) still
 # rebuilds when they change.

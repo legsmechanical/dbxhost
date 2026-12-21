@@ -34,6 +34,9 @@ echo "checking the install-dir contract against config.sh (DBX_DIR=$DBX_DIR)"
 check "launch.sh carries DBX_DIR"      "$HERE/scripts/launch.sh"   "DBX_DIR=$DBX_DIR"
 check "davebox-heal.c fallback define" "$HERE/src/davebox-heal.c"  "\"$DBX_DIR\""
 check "launch.sh LD_PRELOAD soname"    "$HERE/scripts/launch.sh"   "LD_PRELOAD=$DBX_SHIM_SONAME"
+check "heal.c installs the native host" "$HERE/src/davebox-heal.c"  '#define NATIVE_DIR   "/usr/lib/davebox-native"'
+check "launch.sh runs that native host" "$HERE/scripts/launch.sh"  "/usr/lib/davebox-native/MoveOriginal"
+check "uninstall.sh native host"       "$HERE/uninstall/uninstall.sh" "/usr/lib/davebox-native"
 check "heal.c installs that soname"    "$HERE/src/davebox-heal.c"  "/usr/lib/$DBX_SHIM_SONAME"
 check "bless.sh carries DBX_DIR"       "$HERE/scripts/install-privileged.sh" "DBX_DIR=$DBX_DIR"
 check "bless.sh heal name"             "$HERE/scripts/install-privileged.sh" "DBX_HEAL_NAME=$DBX_HEAL_NAME"
@@ -134,6 +137,8 @@ check "select-list names by the tag"   "$HERE/scripts/select-list.sh"        "im
 check "song folder prefix"             "$HERE/scripts/project_name.py"       'SONG_PREFIX = "Move-Set-"'
 check "name tag file (python)"         "$HERE/scripts/project_name.py"       'NAME_FILE = "name.txt"'
 check "name tag file (davebox)"        "$REPO/davebox/ui/ui_persistence.mjs" "PROJECT_NAME_FILE = 'name.txt'"
+check "mode tag file"                  "$HERE/scripts/project_mode.py"       'MODE_FILE = "mode.txt"'
+check "launch.sh asks for the mode"    "$HERE/scripts/launch.sh"             'project-cmd.sh" host-mode'
 check "project-cmd names by the tag"   "$HERE/scripts/project-cmd.sh"        "import project_name as pn"
 
 # An unreadable song: project-cmd's list says WHY in three words, and the

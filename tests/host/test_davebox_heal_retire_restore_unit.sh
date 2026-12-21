@@ -25,7 +25,7 @@ gcc -O0 -std=c11 -D_POSIX_C_SOURCE=200809L -D_GNU_SOURCE -Wall -Wextra -Werror \
     -DHEAL_TESTING -DDBX_DIR="\"$T/dbx\"" -DHEAL_DIR="\"$T/heal\"" \
     -DSYSTEMCTL="\"$T/systemctl\"" -DRESTORE_UNIT_PATH="\"$T/etc/davebox-restore.service\"" \
     -DRESTORE_WANTS_PATH="\"$T/etc/wants/davebox-restore.service\"" \
-    -DDST_SHIM="\"$T/usr/davebox-shim.so\"" -DSHIM_UID="$(id -u)" -DSHIM_GID="$(id -g)" \
+    -DNATIVE_DIR="\"$T/usr/davebox-native\"" -DDST_SHIM="\"$T/usr/davebox-shim.so\"" -DSHIM_UID="$(id -u)" -DSHIM_GID="$(id -g)" \
     -o "$T/heal-bin" standalone/src/davebox-heal.c || { echo "FAIL: build"; exit 1; }
 U="$T/etc/davebox-restore.service"; W="$T/etc/wants/davebox-restore.service"
 device() {  # $1 = with-unit | no-unit

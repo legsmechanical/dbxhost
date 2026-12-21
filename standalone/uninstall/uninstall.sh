@@ -49,7 +49,7 @@
 # the same keep-list. A leftover symlink at the old name is removed.
 #
 # Overridable for tests only: DBX_DIR DBX_DIR_OLD STOCK_DIR SETS_DIR BOOT_ROOT
-# SHM_DIR SESSION_LOCK PROC_DIR STOCK_HEAL SHIM_PATH UNIT_PATH DONE_FILE MOD_DIR.
+# SHM_DIR SESSION_LOCK PROC_DIR STOCK_HEAL SHIM_PATH NATIVE_DIR UNIT_PATH DONE_FILE MOD_DIR.
 
 set -u
 
@@ -64,6 +64,7 @@ SESSION_LOCK="${SESSION_LOCK:-$SHM_DIR/.dbxhost-session.lock}"
 PROC_DIR="${PROC_DIR:-/proc}"
 STOCK_HEAL="${STOCK_HEAL:-$STOCK_DIR/bin/schwung-heal}"
 SHIM_PATH="${SHIM_PATH:-/usr/lib/davebox-shim.so}"
+NATIVE_DIR="${NATIVE_DIR:-/usr/lib/davebox-native}"
 UNIT_PATH="${UNIT_PATH:-/etc/systemd/system/davebox-restore.service}"
 DONE_FILE="${DONE_FILE:-/data/UserData/.dbx-uninstall.done}"
 MOD_DIR="${MOD_DIR:-$(cd "$(dirname "$0")" && pwd)}"
@@ -166,7 +167,7 @@ tree_has_install() {
 
 anything_installed() {
     [ -d "$SA_MOD_DIR" ] || [ -d "$BOOT_ROOT/davebox" ] ||
-        [ -e "$SHIM_PATH" ] || [ -e "$UNIT_PATH" ] || [ -L "$DBX_DIR_OLD" ] && return 0
+        [ -e "$SHIM_PATH" ] || [ -e "$NATIVE_DIR" ] || [ -e "$UNIT_PATH" ] || [ -L "$DBX_DIR_OLD" ] && return 0
     tree_has_install "$DBX_DIR" && return 0
     old_tree && tree_has_install "$DBX_DIR_OLD" && return 0
     return 1
@@ -225,18 +226,18 @@ step_sets() {
 
 step_root() {
     say "Root-owned files:"
-    if [ ! -e "$SHIM_PATH" ] && [ ! -e "$UNIT_PATH" ]; then say "  none"; return 0; fi
+    if [ ! -e "$SHIM_PATH" ] && [ ! -e "$NATIVE_DIR" ] && [ ! -e "$UNIT_PATH" ]; then say "  none"; return 0; fi
     _h="$(pick_helper || true)"
     if [ "$DRY" = 1 ]; then
-        say "  would: remove $SHIM_PATH and the davebox-restore unit${_h:+ (via $_h)}"
+        say "  would: remove $SHIM_PATH, $NATIVE_DIR and the davebox-restore unit${_h:+ (via $_h)}"
         [ -n "$_h" ] || say "  (no blessed helper yet — the run blesses one first)"
         return 0
     fi
     [ -n "$_h" ] && "$_h" --uninstall-root 2>&1 | sed 's/^/  /'
-    if [ -e "$SHIM_PATH" ] || [ -e "$UNIT_PATH" ]; then
+    if [ -e "$SHIM_PATH" ] || [ -e "$NATIVE_DIR" ] || [ -e "$UNIT_PATH" ]; then
         say "  NOT REMOVED (no helper could do it). Harmless: nothing uses them now."
         say "  To remove by hand, as root:"
-        say "    systemctl disable davebox-restore.service; rm -f $UNIT_PATH $SHIM_PATH; systemctl daemon-reload"
+        say "    systemctl disable davebox-restore.service; rm -f $UNIT_PATH $SHIM_PATH; rm -rf $NATIVE_DIR; systemctl daemon-reload"
         PROBLEMS=$((PROBLEMS + 1))
     else
         say "  removed"

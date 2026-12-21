@@ -866,9 +866,34 @@ setsid --wait bash -c '
     # the same lifecycle -- clear it alongside so a fallback log line never
     # mixes loads from two different Move processes.
     rm -f "$DBX_DIR/move_loaded_set.txt" "$DBX_DIR/move_loaded_history.txt"
-    ts "starting Move"
-    echo "run LD_PRELOAD=davebox-shim.so /opt/move/MoveOriginal"
-    env LD_PRELOAD=davebox-shim.so /opt/move/MoveOriginal
+    # WHICH HOST: a project runs with Move or without it (project_mode.py). Asked
+    # here, before every start, because a switch between the two kinds is a
+    # relaunch and this is the only place both a first start and a relaunch pass
+    # through. No answer, or no stand-in installed, means Move: it can open any
+    # project.
+    _host_mode="$(sh "$DBX_DIR/scripts/project-cmd.sh" host-mode 2>/dev/null || true)"
+    case "$_host_mode" in
+      "native "*)
+        if [ -x /usr/lib/davebox-native/MoveOriginal ]; then _native=1; else
+          _native=0; echo "WARNING: this project runs without Move, but the native host is not installed: opening it with Move"
+        fi ;;
+      *) _native=0 ;;
+    esac
+    if [ "$_native" = 1 ]; then
+      # With no Move there is no "About to load" line for the reader to distill,
+      # so the answer is written here, in the reader format: load 1, the slot,
+      # the song folder. The reader never competes for the file, because that
+      # line is the only thing it acts on.
+      echo "1 ${_host_mode#native }" > "$DBX_DIR/move_loaded_set.txt.tmp" \
+        && mv -f "$DBX_DIR/move_loaded_set.txt.tmp" "$DBX_DIR/move_loaded_set.txt"
+      ts "starting the native host (no Move)"
+      echo "run LD_PRELOAD=davebox-shim.so /usr/lib/davebox-native/MoveOriginal"
+      env LD_PRELOAD=davebox-shim.so /usr/lib/davebox-native/MoveOriginal
+    else
+      ts "starting Move"
+      echo "run LD_PRELOAD=davebox-shim.so /opt/move/MoveOriginal"
+      env LD_PRELOAD=davebox-shim.so /opt/move/MoveOriginal
+    fi
     if [ -f "$DBX_DIR/relaunch_requested" ]; then
       rm -f "$DBX_DIR/relaunch_requested"
       # Kill the session sidecars BEFORE wiping SHM. They survive MoveOriginal

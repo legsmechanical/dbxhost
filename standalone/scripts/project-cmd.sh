@@ -35,6 +35,10 @@
 #   color <index> <n>    set (n < 0: clear) the pad-color palette index
 #   rename <index> <name> write the project's name tag; moves nothing, so the
 #                     OPEN project renames in place too (see project_name.py)
+#   set-mode <index> move|native   whether the project runs Move
+#                     (project_mode.py). Read at the next launch of it.
+#   host-mode       print "<mode> <slot id> <song folder>" for the project the
+#                     next launch opens. Run from launch.sh before each start.
 #   export <zip> all|<id>...   write a portable archive (project_archive.py)
 #   import <zip>    bring an archive's projects in as NEW projects on free pads
 #   library-sync    move anything still living IN the library into the store,
@@ -467,6 +471,7 @@ import json, os, re, sys
 sys.path.insert(0, os.environ["DBX_PY_DIR"])
 import project_pad as pp
 import project_name as pn
+import project_mode as pm
 import state_subdir as ss
 projects_dir, settings, out = sys.argv[1], sys.argv[2], sys.argv[3]
 cur = 0
@@ -503,7 +508,7 @@ if os.path.isdir(projects_dir):
         # pad and refuses the load. See state_subdir.song_status.
         broken = ss.song_status(p)
         projects.append({"uuid": u, "name": name, "index": idx, "color": color,
-                         "broken": broken})
+                         "broken": broken, "mode": pm.mode_of(p)})
 # Unindexed projects sort last, stably.
 projects.sort(key=lambda x: (x["index"] is None, x["index"] if x["index"] is not None else 0, x["name"]))
 tmp = out + ".tmp"
@@ -1293,6 +1298,45 @@ PYEOF
     do_list
 }
 
+# Whether a project runs Move. Nothing about the project changes but the tag.
+do_set_mode() { # index move|native
+    case "${1:-}" in *[!0-9]*|"") die "set-mode needs a numeric index" ;; esac
+    case "${2:-}" in move|native) ;; *) die "set-mode needs move or native" ;; esac
+    python3 - "$PROJECTS_DIR" "$1" "$2" <<'PYEOF' || die "set-mode failed"
+import os, sys
+sys.path.insert(0, os.environ["DBX_PY_DIR"])
+import library_slots as sl, project_mode as pm, project_pad as pp
+projects_dir, idx, mode = sys.argv[1], int(sys.argv[2]), sys.argv[3]
+for pid in sl.project_ids(projects_dir):
+    p = os.path.join(projects_dir, pid)
+    if pp.pad_of(p) == idx:
+        pm.set_mode(p, mode)
+        print("project-cmd: index %d is now %s" % (idx, mode))
+        sys.exit(0)
+sys.exit("project-cmd: ERROR: no project at index %d" % idx)
+PYEOF
+    do_list
+}
+
+# Which program the next start of the session runs, and what it is opening.
+# Prints nothing when that cannot be told, which the launcher takes as Move.
+do_host_mode() {
+    python3 - "$LIBRARY_DIR" "$SETTINGS_JSON" <<'PYEOF'
+import os, re, sys
+sys.path.insert(0, os.environ["DBX_PY_DIR"])
+import project_mode as pm
+library, settings = sys.argv[1], sys.argv[2]
+try:
+    with open(settings, encoding="utf-8", errors="replace") as f:
+        m = re.search(r'"currentSongIndex":\s*(-?\d+)', f.read())
+except OSError:
+    m = None
+got = pm.boot_host(library, int(m.group(1))) if m else None
+if got:
+    print("%s %s %s" % got)
+PYEOF
+}
+
 # (do_prune is GONE — Phase C. It reclaimed orphaned HOST state dirs from the
 # parallel $DBX_DIR/set_state root, with a four-root liveness test and a
 # refuse-rather-than-guess sweep, because a deleted set could leave its routing
@@ -1602,10 +1646,12 @@ case "${1:-}" in
     slot-of) shift; do_slot_of "${1:-}" ;;
     switch-slot) _require_own_tree switch-slot; shift; do_switch_slot "${1:-}" "${2:-}" ;;
     rename) _require_own_tree rename; shift; do_rename "${1:-}" "${2:-}" ;;
+    set-mode) _require_own_tree set-mode; shift; do_set_mode "${1:-}" "${2:-}" ;;
+    host-mode) do_host_mode ;;
     repair-indices) _require_own_tree repair-indices; do_repair_indices ;;
     fix-order) _require_own_tree fix-order; shift; do_fix_order "${1:-}" ;;
     template-set) _require_own_tree template-set; shift; do_template_set "${1:-}" "${2:-}" "${3:-}" "${4:-}" "${5:-}" ;;
     template-clear) _require_own_tree template-clear; shift; do_template_clear "${1:-}" ;;
     template-rename) _require_own_tree template-rename; shift; do_template_rename "${1:-}" "${2:-}" ;;
-    *) die "usage: project-cmd.sh list|new <name>|new-at <index> [name]|copy <src> <dst>|delete <index>|switch <index>|color <index> <n>|rename <index> <name>|library-sync|repair-indices|fix-order [uuid]|template-set <id> <entry-or-project> <ui.json> <prefix> [name]|template-clear <id>|template-rename <id> <name>" ;;
+    *) die "usage: project-cmd.sh list|new <name>|new-at <index> [name]|copy <src> <dst>|delete <index>|switch <index>|color <index> <n>|rename <index> <name>|set-mode <index> <mode>|host-mode|library-sync|repair-indices|fix-order [uuid]|template-set <id> <entry-or-project> <ui.json> <prefix> [name]|template-clear <id>|template-rename <id> <name>" ;;
 esac

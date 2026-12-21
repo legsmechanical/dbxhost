@@ -700,6 +700,21 @@ else
     echo "Skipping seq-midi-bridge (up to date)"
 fi
 
+# Build the native host: what a project without Move runs in
+# MoveOriginal's place, with the same shim preloaded. -rdynamic is load-bearing:
+# the shim recognises it by a symbol it exports (src/host/native_host.h).
+if needs_rebuild build/davebox-native-host \
+    src/native/davebox_native_host.c src/host/native_host.h src/host/shim_thread.h \
+    src/lib/schwung_spi_lib.h; then
+    echo "Building native host..."
+    "${CROSS_PREFIX}gcc" ${SCHWUNG_CFLAGS} -g -O2 -Wall -Wextra -rdynamic \
+        src/native/davebox_native_host.c \
+        -o build/davebox-native-host \
+        -Isrc -lpthread || { echo "ERROR: native host build failed" >&2; exit 1; }
+else
+    echo "Skipping native host (up to date)"
+fi
+
 # Build display server (live display SSE streaming to browser)
 if needs_rebuild build/display-server \
     src/host/display_server.c src/host/unified_log.c src/host/unified_log.h \
@@ -803,6 +818,9 @@ if [ -d ./standalone ]; then
     # and its name tag. project-cmd.sh and select-list.sh import it; without it
     # every project verb dies on the import and the picker names nothing.
     cp ./standalone/scripts/project_name.py ./build/scripts/
+    # project_mode.py: the ONE place that spells whether a project runs Move
+    # (<state>/mode.txt). The list verb and the launcher's host choice import it.
+    cp ./standalone/scripts/project_mode.py ./build/scripts/
     # project_template.py: saved project templates (Set as Template, New from
     # one). project-cmd.sh's list imports it, so without it EVERY list dies on
     # the import and the picker is empty.

@@ -55,7 +55,7 @@ find . -type f | while read -r f; do
     chmod --reference="$f" "$dst.deploying" 2>/dev/null || chmod 755 "$dst.deploying"
     mv -f "$dst.deploying" "$dst"
 done
-chmod +x "$DBX_DIR/schwung" "$DBX_DIR/shadow/shadow_ui" 2>/dev/null || true
+chmod +x "$DBX_DIR/schwung" "$DBX_DIR/davebox-native-host" "$DBX_DIR/shadow/shadow_ui" 2>/dev/null || true
 chmod +x "$DBX_DIR"/scripts/*.sh "$DBX_DIR/bless.sh" 2>/dev/null || true
 echo "      payload in place"
 # The bug-report page goes with its payload: a payload without the file takes

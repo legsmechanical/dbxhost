@@ -45,7 +45,7 @@ OUT="${1:-$REPO_ROOT}"
 ID="$DBX_LAUNCHER_ID"
 SA_VERSION="${SA_VERSION:-$(sed -n 's/.*"version": *"\([^"]*\)".*/\1/p' "$HERE/module/module.json" | head -1)}"
 
-for f in "$BUILD_DIR/schwung" "$BUILD_DIR/shadow/shadow_ui" "$BUILD_DIR/scripts/layout-install.sh" \
+for f in "$BUILD_DIR/schwung" "$BUILD_DIR/davebox-native-host" "$BUILD_DIR/shadow/shadow_ui" "$BUILD_DIR/scripts/layout-install.sh" \
          "$BUILD_DIR/scripts/bootstrap.sh" "$BUILD_DIR/scripts/config.sh" "$HEAL_BIN" \
          "$DAVEBOX_DIST/module.json" "$DAVEBOX_DIST/dsp.so" "$DAVEBOX_DIST/ui.js"; do
     [ -e "$f" ] || { echo "ERROR: missing $f — build the host (build-host.sh), heal (build-heal.sh) and davebox (davebox/scripts/build_sound.sh) first" >&2; exit 1; }

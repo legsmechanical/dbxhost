@@ -26,7 +26,7 @@ mkdir -p "$T/dbx" "$T/heal" "$T/usr"
 build() {
     gcc -O0 -std=c11 -D_POSIX_C_SOURCE=200809L -D_GNU_SOURCE -Wall -Wextra -Werror \
         -DHEAL_TESTING -DDBX_DIR="\"$T/dbx\"" -DHEAL_DIR="\"$T/heal\"" \
-        -DDST_SHIM="\"$T/usr/davebox-shim.so\"" -DSYSTEMCTL=\"/bin/true\" \
+        -DNATIVE_DIR="\"$T/usr/davebox-native\"" -DDST_SHIM="\"$T/usr/davebox-shim.so\"" -DSYSTEMCTL=\"/bin/true\" \
         -o "$1" standalone/src/davebox-heal.c || { echo "FAIL: build"; exit 1; }
 }
 build "$T/heal-bin"

@@ -31,7 +31,7 @@ STUB
     gcc -O0 -std=c11 -D_POSIX_C_SOURCE=200809L -Wall -Wextra -Werror \
         -DHEAL_TESTING -DDBX_DIR="\"$T/dbx\"" -DHEAL_DIR="\"$T/heal\"" \
         -DSYSTEMCTL="\"$T/systemctl-unused\"" -DSHUTDOWN_BIN="\"$T/shutdown\"" -DXMOS_POWER_BIN="\"$T/xmos\"" \
-        -DDST_SHIM="\"$T/usr/davebox-shim.so\"" -DSHIM_UID="$(id -u)" -DSHIM_GID="$(id -g)" \
+        -DNATIVE_DIR="\"$T/usr/davebox-native\"" -DDST_SHIM="\"$T/usr/davebox-shim.so\"" -DSHIM_UID="$(id -u)" -DSHIM_GID="$(id -g)" \
         -o "$T/heal-bin" standalone/src/davebox-heal.c || { echo "FAIL: build"; exit 1; }
     : > "$T/shutdown.log"
 }

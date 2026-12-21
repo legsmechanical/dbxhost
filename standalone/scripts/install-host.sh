@@ -142,7 +142,7 @@ fi
 
 # A clean exit does not prove the payload exists (observed: the Go step died on a
 # full Docker disk with no artifacts left behind). Check the artifacts as well.
-for a in build/schwung build/schwung-shim.so build/shadow/shadow_ui build/schwung-manager build/display-server; do
+for a in build/schwung build/schwung-shim.so build/shadow/shadow_ui build/schwung-manager build/display-server build/davebox-native-host; do
     [ -f "$REPO_ROOT/$a" ] || { echo "ERROR: missing $a — build did not produce it" >&2; exit 1; }
 done
 [ -f "$HERE/build/$DBX_HEAL_NAME" ] || {

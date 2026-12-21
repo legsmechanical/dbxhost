@@ -32,7 +32,8 @@
  * crash mid-write cannot leave a half-written library.
  *
  * Actions: with no argument it mirrors the shim (and installs a staged update
- * of itself, and removes the boot-recovery unit earlier builds installed).
+ * of itself, installs the stand-in that native projects run instead of Move,
+ * and removes the boot-recovery unit earlier builds installed).
  * --poweroff tells the XMOS to start its power-off (/opt/move/MoveXmosPower
  * shutdown) and then halts the OS (/sbin/shutdown -h now), for dAVEBOx's SAVE &
  * POWER OFF once the session has ended.
@@ -80,6 +81,7 @@
 #include <sys/stat.h>
 #include <sys/wait.h>
 #include <sys/types.h>
+#include <sys/xattr.h>
 #include <unistd.h>
 
 /* Hardcoded, never taken from input.
@@ -97,6 +99,22 @@
 #ifndef DST_SHIM
 #define DST_SHIM     "/usr/lib/davebox-shim.so"
 #endif
+/* The stand-in a native project runs instead of Move (src/native/).
+ * Two things about where it goes:
+ *   - a directory of its own in /usr/lib, root-owned. Written into a directory
+ *     ableton owns, root would be creating a file somewhere ableton can swap
+ *     for a link at any moment;
+ *   - the file is NAMED MoveOriginal, because the launcher, the relaunch and the
+ *     shim all find the host process by that name.
+ * It carries exactly the capabilities MoveOriginal carries, and nothing else is
+ * privileged about it. That grants ableton nothing new: the shim above already
+ * runs as ableton's code inside a process holding those three. */
+#define SRC_NATIVE   DBX_DIR "/davebox-native-host"
+#ifndef NATIVE_DIR
+#define NATIVE_DIR   "/usr/lib/davebox-native"
+#endif
+#define DST_NATIVE   NATIVE_DIR "/MoveOriginal"
+
 /* Where this binary LIVES (2026-09-05): inside the launcher module's dir in
  * STOCK's tools tree — because that is the one place stock's own schwung-heal
  * will bless a staged helper (charlesvestal/schwung#419: `bin/heal.new` →
@@ -178,9 +196,19 @@
 #endif
 
 #ifndef HEAL_UNINSTALL_ONLY  /* copying is install-only */
-/* owner_uid/owner_gid < 0 means "leave as created" (used for our own binary). */
+/* The security.capability value MoveOriginal ships with, byte for byte (read off
+ * the device): revision 2, effective, permitted = ipc_lock (14), sys_nice (23),
+ * sys_resource (24), nothing inheritable. */
+static const unsigned char HOST_CAPS[20] = {
+    0x01, 0x00, 0x00, 0x02,   0x00, 0x40, 0x80, 0x01,   0, 0, 0, 0,
+    0, 0, 0, 0,   0, 0, 0, 0
+};
+#define CAPS_XATTR "security.capability"
+
+/* owner_uid/owner_gid < 0 means "leave as created" (used for our own binary).
+ * `host_caps` = give the copy MoveOriginal's capabilities. */
 static int copy_atomic(const char *src, const char *dst, mode_t perms,
-                       int owner_uid, int owner_gid) {
+                       int owner_uid, int owner_gid, int host_caps) {
     /* ⚠ Both ends of this copy sit in directories ableton can write, and this
      * runs as root. So neither path may be FOLLOWED:
      *   - src: a symlink heal.new -> /etc/shadow would have root copy a file
@@ -256,6 +284,15 @@ static int copy_atomic(const char *src, const char *dst, mode_t perms,
     }
     if (fchmod(dfd, perms) < 0) {
         fprintf(stderr, "davebox-heal: fchmod %s: %s\n", tmp, strerror(errno));
+        close(dfd); unlink(tmp);
+        return -1;
+    }
+
+    /* After the last write AND after the chown: the kernel drops a file's
+     * capabilities on either. On the fd, before the rename, so no moment exists
+     * when the installed name is there without them. */
+    if (host_caps && fsetxattr(dfd, CAPS_XATTR, HOST_CAPS, sizeof HOST_CAPS, 0) < 0) {
+        fprintf(stderr, "davebox-heal: capabilities on %s: %s\n", tmp, strerror(errno));
         close(dfd); unlink(tmp);
         return -1;
     }
@@ -490,7 +527,8 @@ static int settings_umount(void) { return unbind_dir(SA_SETTINGS, SETTINGS_DIR, 
 
 /* Undo every root-owned thing an install made (2026-09-27, the uninstaller):
  * the Sets and settings bind mounts, the retired boot-recovery unit if an
- * earlier build left one, and the mirrored shim in /usr/lib. All three paths are the compile-time constants
+ * earlier build left one, and the mirrored shim and the native stand-in in
+ * /usr/lib. Every path is one of the compile-time constants
  * above; nothing is taken from input. Idempotent — "already gone" is success,
  * so a half-finished uninstall can simply be run again.
  *
@@ -535,6 +573,11 @@ static int uninstall_root(void) {
     }
     int rc = retire_restore_unit();
     if (unlink_if_present(DST_SHIM) != 0) rc = -1;
+    if (unlink_if_present(DST_NATIVE) != 0) rc = -1;
+    if (rmdir(NATIVE_DIR) < 0 && errno != ENOENT) {
+        fprintf(stderr, "davebox-heal: rmdir %s: %s\n", NATIVE_DIR, strerror(errno));
+        rc = -1;
+    }
     if (rc == 0) fprintf(stderr, "davebox-heal: root-owned files removed\n");
     return rc;
 }
@@ -601,6 +644,44 @@ static int dst_owner_ok(const char *path) {
     struct stat st;
     if (stat(path, &st) < 0) return 0;
     return (st.st_uid == SHIM_UID && st.st_gid == SHIM_GID) ? 1 : 0;
+}
+
+/* 1 if the installed stand-in is whole apart from its bytes: a plain file,
+ * root's, 0755, with exactly the capabilities above. Any of these can be lost
+ * with the bytes intact, and each loss is silent: no capabilities means no
+ * real-time audio thread and an LD_PRELOAD that behaves differently. */
+static int dst_native_ok(void) {
+    struct stat st;
+    if (lstat(DST_NATIVE, &st) < 0) return 0;
+    if (!S_ISREG(st.st_mode) || (st.st_mode & 07777) != 0755) return 0;
+    if (st.st_uid != SHIM_UID || st.st_gid != SHIM_GID) return 0;
+    unsigned char have[sizeof HOST_CAPS + 8];
+    ssize_t n = lgetxattr(DST_NATIVE, CAPS_XATTR, have, sizeof have);
+    return n == (ssize_t)sizeof HOST_CAPS && memcmp(have, HOST_CAPS, sizeof HOST_CAPS) == 0;
+}
+
+/* Install the stand-in, or repair it. 0 = in place, or this payload has none. */
+static int native_install(void) {
+    struct stat st;
+    if (stat(SRC_NATIVE, &st) < 0) return 0;
+    if (dst_native_ok() && !needs_copy(SRC_NATIVE, DST_NATIVE)) return 0;
+    if (mkdir(NATIVE_DIR, 0755) < 0 && errno != EEXIST) {
+        fprintf(stderr, "davebox-heal: mkdir %s: %s\n", NATIVE_DIR, strerror(errno));
+        return -1;
+    }
+    /* The umask is the caller's; the file must stay reachable by ableton. */
+    if (lstat(NATIVE_DIR, &st) < 0 || !S_ISDIR(st.st_mode) || chmod(NATIVE_DIR, 0755) < 0) {
+        fprintf(stderr, "davebox-heal: %s is not a usable directory\n", NATIVE_DIR);
+        return -1;
+    }
+    if (copy_atomic(SRC_NATIVE, DST_NATIVE, 0755, SHIM_UID, SHIM_GID, 1) != 0) return -1;
+    if (!dst_native_ok()) {
+        fprintf(stderr, "davebox-heal: %s did not keep its owner, mode or capabilities\n", DST_NATIVE);
+        (void)unlink_if_present(DST_NATIVE);   /* the launcher keys on its presence */
+        return -1;
+    }
+    fprintf(stderr, "davebox-heal: native host installed\n");
+    return 0;
 }
 
 #endif
@@ -670,7 +751,7 @@ int main(int argc, char **argv) {
     {
         struct stat nst;
         if (stat(SELF_STAGED, &nst) == 0) {
-            if (copy_atomic(SELF_STAGED, SELF_PATH, 04755, -1, -1) == 0) {
+            if (copy_atomic(SELF_STAGED, SELF_PATH, 04755, -1, -1, 0) == 0) {
                 unlink(SELF_STAGED);
                 fprintf(stderr, "davebox-heal: self-updated from staged binary\n");
                 /* Re-exec from the new inode. Continuing after renaming over
@@ -693,7 +774,7 @@ int main(int argc, char **argv) {
      * it and leaving it broken would not be healing anything. */
     if (needs_copy(SRC_SHIM, DST_SHIM) || !dst_setuid_ok(DST_SHIM) ||
         !dst_owner_ok(DST_SHIM)) {
-        if (copy_atomic(SRC_SHIM, DST_SHIM, 04755, SHIM_UID, SHIM_GID) == 0) {
+        if (copy_atomic(SRC_SHIM, DST_SHIM, 04755, SHIM_UID, SHIM_GID, 0) == 0) {
             fprintf(stderr, "davebox-heal: shim mirrored\n");
         } else {
             rc = 2;
@@ -709,6 +790,11 @@ int main(int argc, char **argv) {
                 DST_SHIM);
         rc = 2;
     }
+
+    /* Only projects without Move need it, so a failure is said and never refuses
+     * the launch: the launcher opens those projects with Move instead. */
+    if (native_install() != 0)
+        fprintf(stderr, "davebox-heal: WARNING: the native host is not installed\n");
 
     /* An earlier build's boot-recovery unit goes on the first launch of this
      * one. Best effort: a failure is said and never refuses the launch — a

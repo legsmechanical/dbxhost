@@ -116,6 +116,7 @@ jobs:
             build/schwung \
             build/schwung-shim.so \
             build/display-server \
+            build/davebox-native-host \
             build/modules/chain/dsp.so ; do
             printf '%-48s ' "$f"
             test -f "$f" || { echo "MISSING"; exit 1; }

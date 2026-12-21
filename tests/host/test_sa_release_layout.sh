@@ -9,7 +9,7 @@ fail=0; ok(){ echo "  ok   — $1"; }; bad(){ echo "  FAIL — $1"; fail=1; }
 command -v rsync >/dev/null || { echo "SKIP: rsync missing"; exit 0; }
 T="$(mktemp -d)"; trap 'rm -rf "$T"' EXIT
 B="$T/build"; mkdir -p "$B/shadow" "$B/scripts" "$B/bin" "$B/modules/chain" "$B/modules/audio_fx/verb" "$B/presets" "$B/patches" "$B/help"
-printf x > "$B/schwung"; printf x > "$B/link-subscriber"; chmod +x "$B/link-subscriber"; printf x > "$B/shadow/shadow_ui"; printf x > "$B/bin/schwung-heal"
+printf x > "$B/schwung"; printf x > "$B/davebox-native-host"; printf x > "$B/link-subscriber"; chmod +x "$B/link-subscriber"; printf x > "$B/shadow/shadow_ui"; printf x > "$B/bin/schwung-heal"
 cp standalone/scripts/layout-install.sh standalone/scripts/bootstrap.sh "$B/scripts/"; cp standalone/config.sh "$B/scripts/config.sh"
 cp standalone/scripts/install-privileged.sh "$B/bless.sh"
 printf x > "$B/modules/chain/dsp.so"; printf x > "$B/modules/audio_fx/verb/x"; printf x > "$B/presets/p"; printf x > "$B/help/a.md"
@@ -44,6 +44,7 @@ has "davebox-sa/payload/sa-version.txt" && ok "sa-version.txt present" || bad "n
 tar -xzf "$tb" -C "$T" davebox-sa/payload/sa-version.txt && [ "$(cat "$T/davebox-sa/payload/sa-version.txt")" = "1.2.3" ] && ok "...and carries the release version" || bad "wrong version"
 has "davebox-sa/payload/modules/chain/dsp.so" && ok "the owned chain host ships" || bad "no chain"
 has "davebox-sa/payload/modules/tools/davebox-sound/ui.js" && has "davebox-sa/payload/modules/tools/davebox-sound/dsp.so" && ok "the sequencer module ships from davebox/dist" || bad "davebox-sound missing"
+has "davebox-sa/payload/davebox-native-host" && ok "the native host ships" || bad "no native host in the payload"
 has "davebox-sa/payload/bless.sh" && ok "bless.sh rides along for a pre-#419 stock host" || bad "no bless.sh"
 printf '%s\n' "$L" | grep -q "payload/presets/" && bad "presets shipped (shared content — a link, never a copy)" || ok "no presets in the payload"
 printf '%s\n' "$L" | grep -q "payload/patches/" && bad "patches shipped" || ok "no patches in the payload"

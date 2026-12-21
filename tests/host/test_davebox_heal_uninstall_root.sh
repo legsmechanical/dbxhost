@@ -24,7 +24,7 @@ build() {  # $1 = output, rest = extra flags
         -DHEAL_TESTING -DDBX_DIR="\"$T/dbx\"" -DHEAL_DIR="\"$T/heal\"" \
         -DSYSTEMCTL="\"$T/systemctl\"" -DRESTORE_UNIT_PATH="\"$T/etc/davebox-restore.service\"" \
         -DRESTORE_WANTS_PATH="\"$T/etc/wants/davebox-restore.service\"" \
-        -DDST_SHIM="\"$T/usr/davebox-shim.so\"" -DSETS_DIR="\"$T/Sets\"" -DSETTINGS_DIR="\"$T/settings\"" \
+        -DNATIVE_DIR="\"$T/usr/davebox-native\"" -DDST_SHIM="\"$T/usr/davebox-shim.so\"" -DSETS_DIR="\"$T/Sets\"" -DSETTINGS_DIR="\"$T/settings\"" \
         "$@" -o "$out" standalone/src/davebox-heal.c
 }
 build "$T/heal-full" || { echo "FAIL: build (full)"; exit 1; }
