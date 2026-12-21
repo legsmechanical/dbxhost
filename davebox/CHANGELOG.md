@@ -13,6 +13,9 @@ the section into a versioned heading at release time.
 - **An install from the module catalog now checks its own files at every launch.** If a Schwung
   update replaces part of dAVEBOx, a notice at the bottom of the screen says so. That check never
   ran on a catalog install: the log instead told you to run a developer script.
+- **The browser editor's Launch quant list is in the right order.** It ran backwards: choosing
+  **1 bar** launched clips on the next 1/16, and **1/16** waited a whole bar. Only **Off** and
+  **1/4** did what they said.
 
 ## [2.5.0] — 2026-12-19
 

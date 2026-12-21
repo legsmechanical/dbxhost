@@ -663,7 +663,8 @@ function renderGlobals(){
     R.setParam(P+"bpm",String(v)); afterEdit(); };
   const el=document.getElementById("globalpanel");
   const opt=(arr,sel)=>arr.map((n,i)=>`<option value="${i}"${i===sel?" selected":""}>${n}</option>`).join("");
-  const QUANT=["Off","1 bar","1/2","1/4","1/8","1/16"];
+  /* In the engine's order: the list position IS launch_quant (0=Now … 5=1-bar). */
+  const QUANT=["Off","1/16","1/8","1/4","1/2","1 bar"];
   el.innerHTML=
     `<div class="kv"><span>Key</span><span><select id="gKey">${opt(KEY_NAMES,g.key)}</select></span></div>`+
     `<div class="kv"><span>Scale</span><span><select id="gScale">${opt(SCALE_NAMES,g.scale)}</select></span></div>`+
