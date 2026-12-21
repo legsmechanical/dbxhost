@@ -138,23 +138,4 @@ static inline float native_volume_turn(float pos, int detents)
     return pos;
 }
 
-/* Saving it: a pwrite per detent would put a file write in most frames of a
- * spin. At most one per NATIVE_VOLUME_SAVE_MS while it moves, and one after it
- * stops so the value on disk is always the last one. */
-#define NATIVE_VOLUME_SAVE_MS 250
-
-typedef struct {
-    int dirty;
-    uint64_t last_ms;
-} native_volume_save_t;
-
-static inline int native_volume_save_due(native_volume_save_t *s, int moved, uint64_t now_ms)
-{
-    if (moved) s->dirty = 1;
-    if (!s->dirty || now_ms - s->last_ms < NATIVE_VOLUME_SAVE_MS) return 0;
-    s->dirty = 0;
-    s->last_ms = now_ms;
-    return 1;
-}
-
 #endif /* NATIVE_HOST_H */

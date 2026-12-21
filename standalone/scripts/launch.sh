@@ -753,12 +753,17 @@ setsid --wait bash -c '
   # dAVEBOx stays the single AUTHOR: this copies the record, it never writes
   # one of its own. Two request records that can disagree is the exact shape
   # deleted on 2026-09-16.
+  #
+  # The same record is then left for dAVEBOx itself, as relaunch_pick.txt. The
+  # module restarts too, so without it the new one knows a project is open but
+  # not that anybody asked for it, and puts the picker up over the project that
+  # was just picked. It reads the record once and blanks it.
   install_relaunch_request() {
-    rm -f "$DBX_DIR/intended_set.txt"
+    rm -f "$DBX_DIR/intended_set.txt" "$DBX_DIR/relaunch_pick.txt"
     if [ -f "$DBX_DIR/relaunch_request.txt" ]; then
       { cat "$DBX_DIR/relaunch_request.txt"; echo 0; } > "$DBX_DIR/intended_set.txt.tmp" \
         && mv -f "$DBX_DIR/intended_set.txt.tmp" "$DBX_DIR/intended_set.txt"
-      rm -f "$DBX_DIR/relaunch_request.txt"
+      mv -f "$DBX_DIR/relaunch_request.txt" "$DBX_DIR/relaunch_pick.txt"
       echo "installed relaunch request for $(sed -n 1p "$DBX_DIR/intended_set.txt") (n0=0)"
     fi
   }
@@ -829,7 +834,7 @@ setsid --wait bash -c '
   rm -f "$DBX_DIR/relaunch_requested"
   # A request from a CRASHED session must never be judged against a cold boot
   # load: it would name a project nobody asked for this time round.
-  rm -f "$DBX_DIR/intended_set.txt" "$DBX_DIR/relaunch_request.txt"
+  rm -f "$DBX_DIR/intended_set.txt" "$DBX_DIR/relaunch_request.txt" "$DBX_DIR/relaunch_pick.txt"
 
   # S1: background reader that distills MoveOriginal own "About to load ..."
   # boot line into $DBX_DIR/move_loaded_set.txt (contract and lifecycle at the
@@ -1072,7 +1077,7 @@ setsid --wait bash -c '
   rm -f "$DBX_DIR/boot_tool.json"
   rm -f "$DBX_DIR/select_list.json" "$DBX_DIR/select_hook_result.json"
   rm -f "$DBX_DIR/fresh_session"
-  rm -f "$DBX_DIR/intended_set.txt" "$DBX_DIR/relaunch_request.txt"
+  rm -f "$DBX_DIR/intended_set.txt" "$DBX_DIR/relaunch_request.txt" "$DBX_DIR/relaunch_pick.txt"
   # Leave no standing open-tool command behind for the stock host to act on.
   rm -f /data/UserData/schwung/open_tool_cmd.json
   # ⭐ POWER OFF (SAVE & POWER OFF in dAVEBOx, scripts/power-off.sh). Everything

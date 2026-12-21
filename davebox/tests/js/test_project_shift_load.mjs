@@ -274,6 +274,33 @@ step('the RELAUNCH door (after a failed open) stops first too', () => {
     S.forceRelaunchNextLoad = false; S.pendingProjectRelaunch = null;
 });
 
+/* A project that runs without Move (mode "native"): the session has to start a
+ * different program, or has no Move to press a set pad on. Either way it is the
+ * relaunch, never the in-place switch. */
+for (const [label, from, to, relaunch] of [
+    ['Move to Move switches in place', 'move', 'move', false],
+    ['a list with no modes in it switches in place', undefined, undefined, false],
+    ['Move to native relaunches', 'move', 'native', true],
+    ['native to Move relaunches', 'native', 'move', true],
+    ['native to native relaunches', 'native', 'native', true],
+]) step(label, () => {
+    settle();
+    const p = S.projectPadPicker = mkPicker(0); S.shiftHeld = true; S.playing = false;
+    p.byIndex[0].mode = from; p.byIndex[1].mode = to;
+    projectPadPickerTap(1);
+    const got = [S.pendingProjectRelaunch, _pendPad()];
+    S.pendingProjectRelaunch = null; S.pendingProjectSwitch = null;
+    if (relaunch ? (got[0] !== 1 || got[1] === 1) : (got[0] !== null || got[1] !== 1))
+        throw new Error('relaunch/switch = ' + JSON.stringify(got));
+});
+step('the native project already open is not relaunched, only closed over', () => {
+    settle();
+    const p = S.projectPadPicker = mkPicker(0); S.shiftHeld = true; S.playing = false;
+    p.byIndex[0].mode = 'native';
+    projectPadPickerTap(0);
+    if (S.pendingProjectRelaunch !== null || S.pendingProjectSwitch !== null) throw new Error('it asked for a load');
+});
+
 if (failed) process.exit(1);
 console.log('test_project_shift_load: PASS');
 }

@@ -1,3 +1,4 @@
+import { nowMs } from './ui_clock.mjs';
 import { createProject, anyTemplates, templatesKnown, templateNameTaken, cleanTemplateName, armTemplateSet,
          newTemplateId, templateSaveReady, deleteTemplate, renameTemplate, SAVE_ROW, LIST_ROW } from './ui_template.mjs';
 import { S, conductorTrackIdx } from './ui_state.mjs';
@@ -475,7 +476,10 @@ export function checkProjectOpened() {
      * nobody had asked for. It raised this screen, cleared the pending picker,
      * and ~1 s later the late-answer branch above loaded that project with no
      * pick. Every launch came up on the old project, too fast to read. */
-    if (S.awaitingProjectSelect) return;
+    if (S.awaitingProjectSelect) {
+        if (S.relaunchPick) answerRelaunchPick(id);
+        return;
+    }
 
     /* ⭑ The verdict is a STATE now, not a name to decode. `none` means Move is
      * not holding a project, and `reason` says which sentence to show. Under
@@ -1187,6 +1191,39 @@ const INTENDED_SET = '/data/UserData/daveboxSA/intended_set.txt';
  * pointless (the dying shim would still eat one) and would give two records a
  * chance to disagree — the shape deliberately removed on 2026-09-16. */
 const RELAUNCH_REQUEST = '/data/UserData/daveboxSA/relaunch_request.txt';
+/* The other half: the pick, handed to the module that starts after a restart
+ * (launch.sh leaves it there on a relaunch, and only then). */
+const RELAUNCH_PICK = '/data/UserData/daveboxSA/relaunch_pick.txt';
+/* Longer than the host takes to give up on a request (8 s) and say so. Past
+ * it the watchdog puts the picker up. */
+const RELAUNCH_PICK_MS = 15000;
+
+/* init(), awaiting a selection: was this session started BY a pick? Read once,
+ * then blanked — a resume runs init() again and must not find it. */
+export function takeRelaunchPick() {
+    S.relaunchPick = false;
+    const L = String(host_read_file(RELAUNCH_PICK) || '').split('\n');
+    const uuid = (L[0] || '').trim();
+    if (!uuid) return false;
+    host_write_file(RELAUNCH_PICK, '');
+    S.requestedSet = { uuid: uuid, index: parseInt(L[1], 10), name: (L[2] || '').trim(),
+                       projectId: '' };
+    S.relaunchPick = true;
+    S.selectHandoffUntil = nowMs() + RELAUNCH_PICK_MS;   /* holds the watchdog off */
+    return true;
+}
+
+/* The host's answer to that pick. Only the project that was asked for loads;
+ * anything else is a picker, as if there had been no pick. */
+function answerRelaunchPick(id) {
+    if (S.selectHandoffUntil === 0) { S.relaunchPick = false; return; }   /* ran out */
+    if (id.state === 'pending' || !S.ledInitComplete) return;   /* init() is not over */
+    S.relaunchPick = false;
+    S.selectHandoffUntil = 0;
+    if (id.state === 'none') enterProjectOpenFailed(id.index, id.name, id.reason || 'unknown');
+    else if (S.requestedSet && id.uuid === S.requestedSet.uuid) loadSelectedCurrentProject();
+    else S.requestedSet = null;
+}
 
 function _pppRunList() {
     /* host_system_cmd blocks (system()), so the refreshed list is readable
@@ -1632,6 +1669,12 @@ function _pppRefuseUnreadable(why) {
                        SONG_UNREADABLE_LINE[why] || SONG_UNREADABLE_LINE.invalid);
 }
 
+/* Does this pad's project run without Move? (standalone/scripts/project_mode.py) */
+function _pppIsNative(p, k) {
+    const pr = p.byIndex[k];
+    return !!pr && pr.mode === 'native';
+}
+
 function _pppLoad(p, k) {
     /* Before anything closes the picker or saves: the refusal leaves you on
      * the pad you pressed, with the reason on screen. */
@@ -1718,8 +1761,12 @@ function _pppLoad(p, k) {
      * (measured on a freshly created, never-opened set, 4.2 s, no restart).
      * The relaunch was a leftover — and the route every first load of a new
      * project failed on, because nothing the module remembered survived it.
-     * Only the explicit one-shot below still relaunches. */
-    if (_forceRelaunch) {
+     * Only the explicit one-shot below still relaunches.
+     *
+     * ...and any load INTO or OUT OF a project that runs without Move: which
+     * program runs is decided when the session starts it, and with no Move
+     * there is nothing to press a set pad on. */
+    if (_forceRelaunch || _pppIsNative(p, k) || _pppIsNative(p, p.current)) {
         /* The relaunch route. It still needs the project ON a slot and a
          * request NAMING that slot: the relaunch is how Move re-reads its set
          * list, not a substitute for identity. */

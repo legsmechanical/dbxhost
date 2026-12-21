@@ -79,6 +79,10 @@ fi
     && bad "relaunch_request.txt was left behind — it would be carried again next relaunch" \
     || ok "the carried record is consumed, so it cannot be re-installed later"
 
+[ "$(cat "$T/relaunch_pick.txt" 2>/dev/null)" = "$(printf '%s\n1\nProject 8' "$SLOT")" ] \
+    && ok "…and handed to the module that starts next, which loads it instead of asking" \
+    || bad "relaunch_pick.txt is not the request: the restarted module would ask again"
+
 case "$out" in
     *"installed relaunch request"*) ok "the carry announces itself in the launch log" ;;
     *) bad "the carry is silent — a failure here is invisible in launch.log" ;;
@@ -94,6 +98,12 @@ install_relaunch_request >/dev/null 2>&1
 [ -f "$T/intended_set.txt" ] \
     && bad "a stale request survived a relaunch that asked for nothing" \
     || ok "with nothing to carry, the stale request is cleared rather than inherited"
+[ -f "$T/relaunch_pick.txt" ] \
+    && bad "a stale pick survived: the module would load a project nobody asked for" \
+    || ok "…and so is the pick"
+[ "$(grep -c 'rm -f .*relaunch_request.txt" "$DBX_DIR/relaunch_pick.txt"' "$L")" = 2 ] \
+    && ok "a pick never outlives its session: cleared at entry and at exit" \
+    || bad "launch.sh does not clear relaunch_pick.txt at both ends of the session"
 
 # ── 3. ORDERING, which is what makes the explicit 0 true ────────────────────
 echo "the ordering the explicit n0 depends on:"

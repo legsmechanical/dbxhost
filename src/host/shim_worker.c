@@ -355,6 +355,7 @@ static void *worker_main(void *arg) {
         if (tick % 7 == 0 || shadow_set_tracking_forced_pending())
             shadow_poll_current_set();
         if (worker_hooks.private_mailbox_service) worker_hooks.private_mailbox_service();
+        if (worker_hooks.native_volume_save) worker_hooks.native_volume_save();
         shadow_save_state_service();   /* the slot mix mutators only ask */
         shadow_mix_log_service();      /* ...and only count; the log is here */
         tick++;

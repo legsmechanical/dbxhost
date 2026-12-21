@@ -50,7 +50,9 @@
 #include "host/shadow_constants.h"
 #include "host/display_pull.h"
 #include "host/link_audio_conceal.h"
+#include "host/master_volume_curve.h"
 #include "host/mix_soft_clip.h"
+#include "host/native_host.h"
 #include "host/mix_glide.h"
 #include "host/surface_live_shm.h"
 #include "host/shadow_ui_midi_policy.h"
@@ -170,6 +172,9 @@ static inline int audio_live_wanted(void) {
     return audio_live_shm && shadow_control && shadow_control->display_mirror;
 }
 static uint8_t shadow_display_mode = 0;
+/* 1 = this process is the stand-in, not Move (host/native_host.h). Set once in
+ * the constructor, before any thread or callback exists. */
+static int shim_native = 0;
 
 static shadow_ui_state_t *shadow_ui_state = NULL;
 
@@ -2954,7 +2959,10 @@ static void shadow_inprocess_mix_from_buffer(void) {
     int any_capture = (sampler_source == SAMPLER_SOURCE_RESAMPLE);
     int any_send_fx = (shadow_send_fx_bus_active(0) || shadow_send_fx_bus_active(1));
 
-    if (!any_slot && !any_mfx && !any_overtake_dsp && !any_la_rebuild && !any_capture && !any_send_fx) {
+    /* Never in native mode: nobody else's audio is in the mailbox to leave
+     * alone, and an overtake module's own sound is not one of the conditions. */
+    if (!shim_native &&
+        !any_slot && !any_mfx && !any_overtake_dsp && !any_la_rebuild && !any_capture && !any_send_fx) {
         int16_t *mailbox_audio = (int16_t *)(global_mmap_addr + AUDIO_OUT_OFFSET);
         memcpy(native_bridge_move_component, mailbox_audio, AUDIO_BUFFER_SIZE);
         /* The mirror's audio. No unity_view is built on this path, so Move's
@@ -3789,7 +3797,11 @@ skip_la_rebuild:
      * Under rebuild_from_la, mailbox is already the ME reconstruction and FX
      * run on mailbox directly (preserving existing behavior — Task 8 revisits). */
     int16_t me_unity_i16[FRAMES_PER_BLOCK * 2];
-    if (!rebuild_from_la) {
+    if (shim_native) {
+        /* Here the ME bus IS the whole mix, as la_acc is under the rebuild, so
+         * it gets the same shoulder instead of a clamp (mix_soft_clip.h). */
+        mix_soft_clip_block(me_unity, me_unity_i16, FRAMES_PER_BLOCK * 2);
+    } else if (!rebuild_from_la) {
         for (int i = 0; i < FRAMES_PER_BLOCK * 2; i++) {
             int32_t v = me_unity[i];
             if (v > 32767) v = 32767;
@@ -3927,7 +3939,8 @@ skip_la_rebuild:
      * gate clears almost immediately on a real session. */
     {
         int eq_on = spk_eq_speaker_stable();  /* always jack-auto (no toggle) */
-        if (rebuild_from_la && speaker_eq_initialized && eq_on) {
+        /* Native mode has no Move enhancer on the way out either. */
+        if ((rebuild_from_la || shim_native) && speaker_eq_initialized && eq_on) {
             speaker_eq_process(mailbox_audio, FRAMES_PER_BLOCK);
         }
     }
@@ -4923,6 +4936,25 @@ static void shadow_check_screenreader_announcements(void) {
 
 
 
+/* The frame shadow_swap_display last put on the panel, overlays included. */
+static const uint8_t *shadow_panel_frame = NULL;
+
+/* NATIVE MODE: the volume screen Move draws while the knob is touched. */
+static void shim_draw_native_volume(uint8_t *buf)
+{
+    const int x = 12, y = 18, w = 104, h = 28, bar = 92;
+    float pos = master_volume_pos_from_amp(shadow_master_volume);
+    int pct = (int)lroundf(pos * 100.0f);
+    char label[16];
+    snprintf(label, sizeof(label), "Volume %d", pct);
+    overlay_fill_rect(buf, x, y, w, h, 1);
+    overlay_fill_rect(buf, x + 1, y + 1, w - 2, h - 2, 0);
+    overlay_draw_string(buf, x + 6, y + 5, label, 1);
+    overlay_fill_rect(buf, x + 6, y + 17, bar, 5, 1);
+    overlay_fill_rect(buf, x + 7, y + 18, bar - 2, 3, 0);
+    overlay_fill_rect(buf, x + 7, y + 18, (int)lroundf(pos * (float)(bar - 2)), 3, 1);
+}
+
 /* Swap display buffer if in shadow mode */
 static void shadow_swap_display(void)
 {
@@ -4953,7 +4985,7 @@ static void shadow_swap_display(void)
         return;  /* Not in shadow mode */
     }
     /* Let Move's PIN screen show through during challenge so PIN scanner can read it */
-    if (shadow_control->pin_challenge_active == 1) {
+    if (!shim_native && shadow_control->pin_challenge_active == 1) {
         display_pull_reset(&display_pull);
         return;
     }
@@ -4963,13 +4995,14 @@ static void shadow_swap_display(void)
      * the OLED right now". During move_native co-run the session is active but
      * the OLED belongs to Move firmware — yield without tearing down the
      * session. */
-    if (shadow_control->shadow_display_owner == DISPLAY_OWNER_MOVE_FIRMWARE) {
+    if (!shim_native && shadow_control->shadow_display_owner == DISPLAY_OWNER_MOVE_FIRMWARE) {
         display_pull_reset(&display_pull);
         return;
     }
     if (!shadow_volume_knob_touched) {
         shadow_block_plain_volume_hide_until_release = 0;
     }
+    int draw_native_volume = 0;
     /* A tool holding vol_block owns the knob, so a volume TOUCH must not hand
      * the OLED to Move firmware. The shim still sees note 8 (the filter only
      * stops it reaching Move, not our own tracking), so without this the shadow
@@ -4982,6 +5015,8 @@ static void shadow_swap_display(void)
                 display_pull_reset(&display_pull);
                 display_hidden_for_volume = 0;
             }
+        } else if (shim_native) {
+            draw_native_volume = 1;   /* no Move to draw it */
         } else {
             /* Let native Move volume overlay show while volume touch is held. */
             display_pull_reset(&display_pull);
@@ -5010,7 +5045,7 @@ static void shadow_swap_display(void)
     extern int midi_indicator_active_notes;
     int draw_midi_ind = shadow_control && shadow_control->midi_indicator_enabled
                         && midi_indicator_active_notes > 0;
-    if (draw_rec_dot || draw_midi_ind) {
+    if (draw_rec_dot || draw_midi_ind || draw_native_volume) {
         memcpy(shadow_composited, shadow_display_shm, DISPLAY_BUFFER_SIZE);
         if (draw_rec_dot) {
             overlay_fill_rect(shadow_composited, 123, 1, 4, 4, 1);
@@ -5018,8 +5053,13 @@ static void shadow_swap_display(void)
         if (draw_midi_ind) {
             overlay_draw_midi_indicator(shadow_composited);
         }
+        if (draw_native_volume) {
+            shim_draw_native_volume(shadow_composited);
+        }
         display_src = shadow_composited;
     }
+
+    shadow_panel_frame = display_src;
 
     /* Write full display to DISPLAY_OFFSET (768) */
     memcpy(global_mmap_addr + DISPLAY_OFFSET, display_src, DISPLAY_BUFFER_SIZE);
@@ -7113,7 +7153,13 @@ static void shim_pre_transfer(void *ctx, uint8_t *shadow, int size)
      * missed open_tool_cmd (another reader consumes it on read) runs with
      * hardware input and the panel still routed to Move firmware while every
      * shared flag reads healthy. */
-    if (shadow_control) {
+    if (shim_native) {
+        /* There is no Move screen to fall back to, so nothing that hands the
+         * panel "back to Move" (shadow_request_exit above all, which shadow_ui
+         * calls from every root menu) may take effect. */
+        shadow_display_mode = 1;
+        if (shadow_control) shadow_control->display_mode = 1;
+    } else if (shadow_control) {
         if (shadow_display_mode && !shadow_control->display_mode) {
             shadow_display_mode = 0;
             shadow_inject_knob_release = 1;  /* Inject note-offs when exiting shadow mode */
@@ -7425,13 +7471,13 @@ static void shim_pre_transfer(void *ctx, uint8_t *shadow, int size)
     int pin_challenge = shadow_control && shadow_control->pin_challenge_active == 1;
     int corun_owns_native_oled = shadow_control &&
         shadow_control->shadow_display_owner == DISPLAY_OWNER_MOVE_FIRMWARE;
-    int native_display_visible = (!shadow_display_mode) ||
-                                 (shadow_display_mode &&
-                                  shadow_volume_knob_touched &&
-                                  !shadow_shift_held &&
-                                  shadow_control) ||
-                                 corun_owns_native_oled ||
-                                 pin_challenge;
+    int native_display_visible = !shim_native &&
+                                 ((!shadow_display_mode) ||
+                                  (shadow_display_mode &&
+                                   shadow_volume_knob_touched && !shadow_shift_held &&
+                                   shadow_control) ||
+                                  corun_owns_native_oled ||
+                                  pin_challenge);
 
     if (global_mmap_addr && native_display_visible) {
         uint8_t *mem = (uint8_t *)global_mmap_addr;
@@ -7508,37 +7554,8 @@ static void shim_pre_transfer(void *ctx, uint8_t *shadow, int size)
                     if (normalized < 0.0f) normalized = 0.0f;
                     if (normalized > 1.0f) normalized = 1.0f;
 
-                    /* Map pixel bar position to amplitude matching Move's volume curve.
-                     * Piecewise-linear in dB through points measured from Move's
-                     * Settings.json globalVolume. The old closed-form sqrt model
-                     * (dB = -70*(1-sqrt(pos))) missed every measured point by 1-2 dB:
-                     *   pos 0.25 → -33.2 dB (sqrt model: -35.0)
-                     *   pos 0.50 → -19.9 dB (sqrt model: -20.5)
-                     *   pos 0.75 → -10.4 dB (sqrt model:  -9.4)
-                     *   pos 1.00 →   0.0 dB (sqrt model:   0.0)
-                     * Under Move>Schwung (rebuild_from_la) Schwung re-applies this
-                     * estimate as master volume, so a 1-2 dB error here is an audible
-                     * level jump on toggle (even on headphones). Interpolating through
-                     * the measured points is exact at the knots and close between. */
-                    float amplitude;
-                    if (normalized <= 0.0f) {
-                        amplitude = 0.0f;
-                    } else if (normalized >= 1.0f) {
-                        amplitude = 1.0f;
-                    } else {
-                        static const float knot_pos[] = { 0.0f, 0.25f, 0.50f, 0.75f, 1.0f };
-                        static const float knot_db[]  = { -70.0f, -33.2f, -19.9f, -10.4f, 0.0f };
-                        float db = knot_db[4];
-                        for (int kk = 1; kk < 5; kk++) {
-                            if (normalized <= knot_pos[kk]) {
-                                float span = knot_pos[kk] - knot_pos[kk - 1];
-                                float t = (normalized - knot_pos[kk - 1]) / span;
-                                db = knot_db[kk - 1] + t * (knot_db[kk] - knot_db[kk - 1]);
-                                break;
-                            }
-                        }
-                        amplitude = powf(10.0f, db / 20.0f);
-                    }
+                    /* Move's own curve (host/master_volume_curve.h). */
+                    float amplitude = master_volume_amp_from_pos(normalized);
 
                     if (amplitude == 0.0f || fabsf(amplitude - shadow_master_volume) > 0.003f) {
                         shadow_master_volume = amplitude;
@@ -7729,6 +7746,8 @@ static void shim_pre_transfer(void *ctx, uint8_t *shadow, int size)
     if (display_live_shm && shadow_control && shadow_control->display_mirror) {
         if (jack_display_composited) {
             memcpy(display_live_shm, composited_jack_display, DISPLAY_BUFFER_SIZE);
+        } else if (shim_native) {
+            if (shadow_panel_frame) memcpy(display_live_shm, shadow_panel_frame, DISPLAY_BUFFER_SIZE);
         } else if (shadow_display_mode && shadow_display_shm &&
                    shadow_control->shadow_display_owner != DISPLAY_OWNER_MOVE_FIRMWARE) {
             memcpy(display_live_shm, shadow_display_shm, DISPLAY_BUFFER_SIZE);
@@ -8136,6 +8155,60 @@ static void shim_power_back_frame(void)
     }
 }
 
+/* NATIVE MODE, POST-IOCTL: what Move did with the power button and the volume
+ * knob. Reads the hardware's own MIDI_IN, so a filter that keeps an event from
+ * "Move" does not keep it from here; the same three things that hold the knob
+ * back from Move (Shift, a tool's vol_block) hold it back here. */
+static void shim_native_input_frame(const uint8_t *hw_midi)
+{
+    static native_power_t power;
+    static float volume_pos = -1.0f;
+    if (!shim_native || !shadow_control) return;
+
+    if (native_power_feed(&power, hw_midi, SHADOW_MIDI_IN_BYTES) & NATIVE_POWER_PRESS) {
+        /* With Move, the press reaches the module as Move's prompt over D-Bus
+         * (shim_power_prompt_claimed). Same flag, same question on screen. */
+        if (shadow_control->overtake_mode == 2 && shadow_control->power_claim)
+            shadow_control->power_prompt = 1;
+        else
+            shadow_log("Native host: power pressed with no module to answer it");
+    }
+
+    int detents = 0;
+    for (int j = 0; j < SHADOW_MIDI_IN_BYTES; j += 8)
+        if (hw_midi[j] == 0x0B && (hw_midi[j + 1] & 0xF0) == 0xB0 && hw_midi[j + 2] == CC_MASTER_KNOB)
+            detents += native_detent(hw_midi[j + 3]);
+    if (!detents || shadow_shift_held || shadow_control->vol_block) return;
+    /* Seeded from the level in force, then kept as a position: going back
+     * through the curve on every detent would let rounding walk it. */
+    if (volume_pos < 0.0f) volume_pos = master_volume_pos_from_amp(shadow_master_volume);
+    volume_pos = native_volume_turn(volume_pos, detents);
+    shadow_master_volume = master_volume_amp_from_pos(volume_pos);
+}
+
+/* ...and keeping the level for the next launch. On the shim worker (~200 ms),
+ * so a spin costs the audio thread no file write. */
+static void shim_native_volume_save(void)
+{
+    static float saved = -1.0f;
+    if (!shim_native) return;
+    float now = shadow_master_volume;
+    if (saved < 0.0f) saved = now;      /* what this session started from */
+    if (now == saved) return;
+    sa_master_volume_store(now);
+    saved = now;
+}
+
+/* A gesture that hands the screen back to Move. Nothing to hand it to in native
+ * mode, where even one frame without it would drop that frame's input. */
+static void shim_dismiss_shadow_ui(const char *why)
+{
+    if (shim_native) return;
+    shadow_display_mode = 0;
+    shadow_control->display_mode = 0;
+    shadow_log(why);
+}
+
 /* PRE-IOCTL: blank Move's LED writes while Schwung owns the surface but no
  * tool has taken it yet. Two windows, same problem and same fix:
  *   - BOOT, while a boot tool is pending (boot_tool_led_blank),
@@ -8203,6 +8276,10 @@ static void shim_select_blank_move_leds(void)
         uint8_t cin = midi_out[i] & 0x0F;
         uint8_t type = midi_out[i + 1] & 0xF0;
         if (cable != 0) continue;
+        /* Not an LED: without it the power button stops reporting
+         * (host/shim_power_gate.h). */
+        int power_span = move_power_sysex_out_span(midi_out, i, HW_MIDI_OUT_SIZE);
+        if (power_span) { i += power_span - 4; continue; }
         if (type == 0x90 || type == 0x80 || type == 0xB0 ||
             (cin >= 0x04 && cin <= 0x07)) {
             midi_out[i] = 0; midi_out[i + 1] = 0;
@@ -9337,6 +9414,7 @@ static void shim_post_transfer(void *ctx, uint8_t *shadow, const uint8_t *hw, in
      * standalone launcher armed the phase. */
     shim_select_gate_frame(hw_midi, sh_midi);
     shim_power_back_frame();
+    shim_native_input_frame(hw_midi);
 
     /* === SHIFT+MENU SHORTCUT DETECTION AND BLOCKING (POST-IOCTL) ===
      * Scan hardware MIDI_IN for Shift+Menu, perform action, and block from reaching Move.
@@ -9671,9 +9749,7 @@ static void shim_post_transfer(void *ctx, uint8_t *shadow, const uint8_t *hw, in
                          * leaves Mute "latched" on the hardware). */
                         if (shadow_display_mode && shadow_shift_held && !shadow_volume_knob_touched &&
                             !shadow_mute_held && shadow_control) {
-                            shadow_display_mode = 0;
-                            shadow_control->display_mode = 0;
-                            shadow_log("Shift+Track: dismissing shadow UI");
+                            shim_dismiss_shadow_ui("Shift+Track: dismissing shadow UI");
                         }
                     }
 
@@ -9688,9 +9764,7 @@ static void shim_post_transfer(void *ctx, uint8_t *shadow, const uint8_t *hw, in
                         shadow_display_mode && shadow_control &&
                         !shadow_volume_knob_touched &&
                         !shadow_mute_held && !shadow_shift_held) {
-                        shadow_display_mode = 0;
-                        shadow_control->display_mode = 0;
-                        shadow_log("Track tap: dismissing shadow UI");
+                        shim_dismiss_shadow_ui("Track tap: dismissing shadow UI");
                     }
                 }
 
@@ -9705,9 +9779,7 @@ static void shim_post_transfer(void *ctx, uint8_t *shadow, const uint8_t *hw, in
                 if (d1 == CC_MENU && shadow_ui_enabled && d2 == 0 &&
                     shadow_display_mode && shadow_control &&
                     !(shadow_shift_held && shadow_volume_knob_touched)) {
-                    shadow_display_mode = 0;
-                    shadow_control->display_mode = 0;
-                    shadow_log("Menu tap: dismissing shadow UI");
+                    shim_dismiss_shadow_ui("Menu tap: dismissing shadow UI");
                 }
 
                 /* Shift + Volume + Back = suspend overtake (JACK keeps running) */
@@ -9930,9 +10002,7 @@ static void shim_post_transfer(void *ctx, uint8_t *shadow, const uint8_t *hw, in
                     type == 0x90 && d2 > 0 && d1 != 28 &&
                     d1 >= CC_STEP_UI_FIRST && d1 <= CC_STEP_UI_LAST &&
                     shadow_control && shadow_control->overtake_mode == 0) {
-                    shadow_display_mode = 0;
-                    shadow_control->display_mode = 0;
-                    shadow_log("Shift+Step: dismissing shadow UI");
+                    shim_dismiss_shadow_ui("Shift+Step: dismissing shadow UI");
                 }
 
                 /* Pad note-on while sampler armed = trigger recording (or preroll) */
@@ -11364,6 +11434,9 @@ static void shim_spi_init(void)
         real_ioctl = dlsym(RTLD_NEXT, "ioctl");
     }
 
+    /* Which program is this: Move, or the stand-in (host/native_host.h). */
+    shim_native = dlsym(RTLD_DEFAULT, NATIVE_HOST_SYMBOL) != NULL;
+
     /* Initialize OTLP span tracing (OFF unless the touch-file is present;
      * see docs/tracing.md). Cheap: just samples the
      * clock offset and polls the gate once. The exporter thread is started
@@ -11399,6 +11472,7 @@ static void shim_spi_init(void)
             .stems_prepare          = stem_take_worker_prepare,
             .stems_finalize         = stem_take_worker_finalize,
             .private_mailbox_service = shim_hook_private_mailboxes,
+            .native_volume_save     = shim_native_volume_save,
         };
         shim_worker_set_hooks(&hooks);
     }

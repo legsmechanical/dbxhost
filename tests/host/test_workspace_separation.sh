@@ -89,7 +89,7 @@ re-examine whether daveboxSA still needs to own modules/chain"
 # ⚠ relaunch_request.txt joined it on 2026-09-21 for the identical reason: it
 # is the SAME record, written to a path that survives a Move restart because
 # the dying shim eats the other one. Same content, same hazard, same list.
-[ "${DBX_PRIVATE_STATE:-}" = "slot_state active_set.txt intended_set.txt relaunch_request.txt shadow_chain_config.json shadow_config.json" ] ||
+[ "${DBX_PRIVATE_STATE:-}" = "slot_state active_set.txt intended_set.txt relaunch_request.txt relaunch_pick.txt shadow_chain_config.json shadow_config.json" ] ||
   fail "DBX_PRIVATE_STATE drifted: '${DBX_PRIVATE_STATE:-}'"
 
 # The consumer moved (2026-09-05): the device-side layout is ONE script,

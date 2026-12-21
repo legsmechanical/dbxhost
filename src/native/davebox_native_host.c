@@ -1,6 +1,5 @@
 /*
- * davebox-native-host — the program a native session runs instead of Move
- *.
+ * davebox-native-host — the program a native session runs instead of Move.
  *
  * dAVEBOx SA is a library (the shim) preloaded into the process that owns the
  * hardware. With Move, that process is MoveOriginal. Without it, it is this:

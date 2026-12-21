@@ -108,6 +108,8 @@ typedef struct {
     void (*stems_finalize)(void);
     /* Every tick (~200 ms): map/unmap the private param mailboxes (testd, manager). */
     void (*private_mailbox_service)(void);
+    /* Every tick: write the master volume when the knob moved it (native mode). */
+    void (*native_volume_save)(void);
 } shim_worker_hooks_t;
 
 void shim_worker_set_hooks(const shim_worker_hooks_t *hooks);

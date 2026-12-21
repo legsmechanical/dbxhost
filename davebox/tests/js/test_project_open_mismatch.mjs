@@ -1228,6 +1228,62 @@ step('...and the save gate never flapped: awaiting_select stayed 1 throughout', 
     const hits = writes.filter((w) => w.indexOf('seq8') >= 0 || w.indexOf('/dAVEBOx') >= 0);
     if (hits.length) throw new Error('project-state saves during a fresh session: ' + hits.join(', '));
 });
+/* 8b. A RESTART THAT A PICK CAUSED LOADS THAT PICK. A project that runs without
+ *     Move can only be opened by restarting, and the module restarts with it: it
+ *     came back knowing a project was open but not that anybody had asked, and
+ *     put the picker up over it. launch.sh now leaves the request for it. */
+const PICK = HOST_DIR + '/relaunch_pick.txt';
+function bootPicked(uuid, name, idx) {
+    const set = files.set.bind(files);
+    files.set = (k, v) => { set(k, v); if (k === HOST_DIR + '/fresh_session') { set(k, ''); set(PICK, uuid + '\n' + idx + '\n' + name + '\n'); } return files; };
+    try { bootFresh(X, 'Project 32'); } finally { delete files.set; }
+}
+step('⭐ a relaunch the pick caused waits for the answer, with no picker', () => {
+    bootPicked(X, 'Project 32', 31);
+    if (!S.awaitingProjectSelect) throw new Error('precondition: the DSP is not awaiting');
+    if (pickerUp()) throw new Error('the picker came up over the project that was picked');
+    if (stateLoads.length) throw new Error('loaded before the host confirmed: ' + stateLoads.join(', '));
+    if (files.get(PICK)) throw new Error('the pick was not spent: a resume would load it again');
+});
+step('...and loads it when the host confirms it', () => {
+    hostPublish(X, 'Project 32', 31, X);
+    ticks(40);
+    if (stateLoads.join() !== X) throw new Error('state_load: ' + JSON.stringify(stateLoads));
+    if (pickerUp()) throw new Error('the picker is up');
+});
+step('...once: init() running again asks, like any fresh session', () => {
+    dsp.uuid = ''; dsp.awaiting = 1; stateLoads.length = 0;
+    S.projectPadPicker = null; S.pendingOpenProjectPicker = false; S.selectHandoffUntil = 0;
+    S.pendingSetLoad = false; S.pendingDspSync = 0; S.stateLoading = false;
+    globalThis.init(); S.ledInitComplete = true; ticks(40);
+    if (stateLoads.length) throw new Error('loaded with no pick: ' + stateLoads.join(', '));
+    if (!pickerUp()) throw new Error('no picker');
+});
+step('a different project open instead: the picker, and nothing loads', () => {
+    bootPicked(P, 'Project 1', 0);
+    hostPublish(X, 'Project 32', 31, X);
+    ticks(60);
+    if (stateLoads.length) throw new Error('loaded what nobody asked for: ' + stateLoads.join(', '));
+    if (!pickerUp()) throw new Error('no picker, and nothing loaded: a dead end');
+});
+step('the host says it did not open: the verdict, with Retry', () => {
+    bootPicked(X, 'Project 32', 31);
+    hostPublish(X, 'Project 32', 31, 'unopened');
+    ticks(40);
+    if (!onScreen()) throw new Error('no verdict: ' + frame());
+    if (stateLoads.length) throw new Error('loaded: ' + stateLoads.join(', '));
+});
+step('no answer at all: the picker, once the wait is over', () => {
+    bootPicked(X, 'Project 32', 31);
+    ticks(40);
+    if (pickerUp()) throw new Error('gave up at once');
+    S.selectHandoffUntil = 1;            /* the deadline has passed */
+    ticks(40);
+    if (!pickerUp()) throw new Error('no picker, and nothing loaded: a dead end');
+    hostPublish(X, 'Project 32', 31, X);
+    ticks(40);
+    if (stateLoads.length) throw new Error('a late answer loaded under the picker: ' + stateLoads.join(', '));
+});
 step('control: the SAME publish sequence on a relaunch boot still raises the verdict', () => {
     boot(P, 'Project 1');
     hostPublish(X, 'Project 32', 31, 'default');

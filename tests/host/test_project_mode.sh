@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# tests/host/test_project_mode.sh — a project runs with Move or without it
-#: the tag, the verbs, and what launch.sh does with the answer.
+# tests/host/test_project_mode.sh — a project runs with Move or without it:
+# the tag, the verbs, and what launch.sh does with the answer.
 #
 # The rule that matters most is the default. A project with no tag, a torn tag
 # or a word nobody defined opens with MOVE: every project older than the tag is

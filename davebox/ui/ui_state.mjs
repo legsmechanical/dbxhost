@@ -1140,6 +1140,10 @@ export const S = {
      * null means "we asked for nothing" — which is a real state, not a gap:
      * at boot Move opens a set of its own accord and nobody requested it. */
     requestedSet: null,
+    /* The request above was made by the session BEFORE this one, and the
+     * restart was how it was carried out: load it as soon as the host confirms
+     * it, instead of asking again. Spent by the answer, or by running out. */
+    relaunchPick: false,
     /* Ticks left of polling active_set.txt for that verdict after init/resume. */
     /* Set one tick after a snapshot Save fires the DSP 'save'; the live state
      * file is on disk by then, so the copy-into-snapshot runs in tick().

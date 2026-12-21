@@ -39,7 +39,7 @@ import { DAVEBOX_HOST_DIR } from './ui_engine.mjs';
 import { clipHasContent, effectiveVelocity } from './ui_pure.mjs';
 import { showActionPopup, hostIdentity, projectDisplayName, resolveSetLoadDecision } from './ui_persistence.mjs';
 import { checkProjectOpened, projectOpenFailedMidi,
-         projectListFailedMidi } from './ui_dialogs.mjs';
+         projectListFailedMidi, takeRelaunchPick } from './ui_dialogs.mjs';
 import { automationParamTouch, automationKnobDispatch, automationKnobReleased, automationClearKey, automationToggleActive,
          automationRegisterSeqApply, automationRegisterMacApply } from './ui_automation.mjs';
 import { snapMorphApply } from './ui_snapmorph.mjs';
@@ -324,7 +324,8 @@ globalThis.init = function () {
          * and no way back (Back is deliberately inert while awaiting). Reopening
          * fresh also re-lists the projects, which is what a resume wants anyway. */
         S.projectPadPicker = null;
-        S.pendingOpenProjectPicker = true;
+        /* ...unless a pick is what restarted us: that project loads. */
+        S.pendingOpenProjectPicker = !takeRelaunchPick();
     }
 
     /* No boot splash: the SESSION already opened with the dAVEBOx-branded

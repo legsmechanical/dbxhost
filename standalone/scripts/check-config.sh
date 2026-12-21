@@ -241,6 +241,8 @@ check "davebox ui.js select marker"    "$DBX/ui/ui.js"           "DAVEBOX_HOST_D
 # project and nobody confirms it. Pin all three literals.
 check "davebox intended-set request"   "$DBX/ui/ui_dialogs.mjs"  "'$DBX_DIR/intended_set.txt'"
 check "davebox relaunch request"       "$DBX/ui/ui_dialogs.mjs"  "'$DBX_DIR/relaunch_request.txt'"
+check "davebox relaunch pick"          "$DBX/ui/ui_dialogs.mjs"  "'$DBX_DIR/relaunch_pick.txt'"
+check "launch.sh leaves the pick"      "$HERE/scripts/launch.sh" '$DBX_DIR/relaunch_pick.txt'
 check "launch.sh carries the request"  "$HERE/scripts/launch.sh" '$DBX_DIR/relaunch_request.txt'
 # The DSP's own files — its log and the quarantine a no-identity save parks in —
 # must hang off THIS install dir. The log lived in the STOCK tree until

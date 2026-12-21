@@ -147,14 +147,6 @@ static void volume(void)
     for (int i = 0; i < 200; i++) pos = native_volume_turn(pos, -1);
     OK(pos == 0.0f, "and at the bottom");
     OK(master_volume_amp_from_pos(native_volume_turn(0.0f, 1)) > 0.0f, "one detent up from silence is not silence");
-
-    native_volume_save_t sv; memset(&sv, 0, sizeof sv);
-    int writes = 0;
-    for (uint64_t t = 10000; t < 11000; t += 3) writes += native_volume_save_due(&sv, 1, t);
-    OK(writes >= 3 && writes <= 5, "a one-second spin is a handful of writes");
-    writes = 0;
-    for (uint64_t t = 11000; t < 12000; t += 3) writes += native_volume_save_due(&sv, 0, t);
-    OK(writes == 1, "and exactly one after it stops");
 }
 
 int main(void)
