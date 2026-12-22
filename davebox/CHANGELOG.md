@@ -10,6 +10,8 @@ the section into a versioned heading at release time.
 
 ### Fixed
 
+- **Save state and Save as Template always include your last edit.** An edit made just before
+  saving could be missing from the saved state or template. Your project itself was never affected.
 - **An install from the module catalog now checks its own files at every launch.** If a Schwung
   update replaces part of dAVEBOx, a notice at the bottom of the screen says so. That check never
   ran on a catalog install: the log instead told you to run a developer script.

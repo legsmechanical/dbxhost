@@ -814,8 +814,8 @@ export function drawXposeConfirm() {
 /* ------------------------------------------------------------------ */
 
 /* Flush live state to disk (deferred 'save') then copy it into snapshot
- * `id` next tick — pendingSnapshotCopy is drained one tick after the save,
- * by which point seq8_save_state has written the file synchronously.
+ * `id` — pendingSnapshotCopy is drained once the engine says that save is
+ * over (ui_tick saveLanded).
  * Reusing an existing id overwrites that snapshot in place. */
 function beginSnapshotSave(id) {
     S.pendingSnapshotCopy = { id: id, label: snapshotLabel() };

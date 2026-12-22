@@ -50,7 +50,7 @@ import { reconcileParallelAll, parallelForgetPushed, parallelSweepTick } from '.
 import { autoBankTick } from './ui_automation_bank.mjs';
 import { clipHasContent, stepEntryVelocity, soundBankOnTrack } from './ui_pure.mjs';
 import { saveState, showActionPopup, showActionPopupFor, showTrackVolCard, uuidToStatePath, hostIdentity, projectDisplayName,
-    commitSnapshot, writeSidecar } from './ui_persistence.mjs';
+    commitSnapshot, writeSidecar, noteWriteFailed } from './ui_persistence.mjs';
 import { copyWaitTick, bakeWaitTick } from './ui_editops.mjs';
 import { showMenuInfo , projectPadPickerModifiers, openProjectPadPicker,
          projectPickerTextEntryTick, requestSetForSlot, prepareSlotFor, slotRefusedUnreadable, reopenPickerRefusingUnreadable,
@@ -367,6 +367,22 @@ function convertTrackToConduct(t) {
     computePadNoteMap();
     invalidateLEDCache();
     forceRedraw();
+}
+
+/* HAS THE `save` SENT LAST TICK REACHED THE FILE? A set_param does not wait for
+ * the engine, which writes and fsyncs the project on its own thread: the tick
+ * after is too soon, and a copy made then can be of the save BEFORE — an edit
+ * made just before Save state was missing from it. A read is answered in order
+ * after the save, so an answer means the save is over, and this one says
+ * whether it was refused. null = not answered yet; after SAVE_LAND_MS, false. */
+const SAVE_LAND_MS = 5000;
+function saveLanded(p) {
+    const r = host_module_get_param('save_refused');
+    if (r === null || r === undefined) {
+        if (p.askedAt === undefined) p.askedAt = nowMs();
+        return nowMs() - p.askedAt > SAVE_LAND_MS ? false : null;
+    }
+    return String(r) !== '1';
 }
 
 /* Rewrite the cable-2 channel remap table for the active track.
@@ -2905,15 +2921,18 @@ export function _tickImpl() {
         for (let _i = 0; _i < 4; _i++) setButtonLED(40 + _i, LED_OFF);
         host_suspend_overtake();
     } else if (S.pendingSnapshotCopy) {
-        /* One tick after the 'save' above flushed live state to disk
-         * synchronously — copy it into the snapshot + update manifest. */
-        const _sc = S.pendingSnapshotCopy;
-        S.pendingSnapshotCopy = null;
-        commitSnapshot(S.currentSetUuid, _sc.id, _sc.label);
+        const _sc = S.pendingSnapshotCopy, _landed = saveLanded(_sc);
+        if (_landed !== null) {
+            S.pendingSnapshotCopy = null;
+            if (_landed) commitSnapshot(S.currentSetUuid, _sc.id, _sc.label);
+            else noteWriteFailed('snapshot: the save before it', _sc.id);
+        }
     } else if (S.pendingTemplateSet) {
-        /* A template save: the same slot as the snapshot copy — the tick
-         * after the 'save' above put the DSP state on disk (ui_template.mjs). */
-        runTemplateSet();
+        /* A template save copies the same file, so it waits for the same save
+         * (ui_template.mjs). */
+        const _landed = saveLanded(S.pendingTemplateSet);
+        if (_landed === false) { S.pendingTemplateSet = null; noteWriteFailed('template: the save before it', ''); }
+        else if (_landed) runTemplateSet();
     }
 
     /* (The orphan-prune branch that lived here is GONE — Phase C of the

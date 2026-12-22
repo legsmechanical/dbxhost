@@ -63,7 +63,8 @@ globalThis.host_ensure_dir = (d) => { DIRS.add(String(d).replace(/\/$/, '')); re
 globalThis.host_remove_dir = () => true;
 globalThis.host_module_set_param = (k, v) => { LOG.push('set ' + k + '=' + v); };
 globalThis.host_module_set_params = () => true;
-globalThis.host_module_get_param = () => '';
+let REFUSED = '';   /* the engine's save_refused: null = the save is not over */
+globalThis.host_module_get_param = (k) => k === 'save_refused' ? REFUSED : '';
 globalThis.host_module_get_params = () => '';
 globalThis.shadow_get_param = () => '';
 globalThis.shadow_set_param = () => 1;
@@ -185,9 +186,35 @@ step('⭐ Save as Template...: the keyboard, on the project\'s name; Confirm →
     assert(popup() === 'TEMPLATE / SAVED', 'popup ' + popup());
 });
 
+step('⭐⭐ the copy waits for the engine to finish the save; a refused save makes no template', () => {
+    const go = () => { ready(); listing.templates = []; S.currentSetName = 'Late'; LOG.length = 0;
+        menu.openGlobalMenuAt(SAVE); click(); ticks(1); keyboardConfirm(); };
+    const copies = () => LOG.filter(l => /template-set/.test(l)).length;
+    REFUSED = null; go(); ticks(20);
+    assert(LOG.indexOf('set save=1') >= 0 && copies() === 0, 'copied before the save was over: ' + J(LOG));
+    REFUSED = '0'; ticks(2);
+    assert(copies() === 1, 'no copy once it was over: ' + J(LOG));
+    REFUSED = '1'; go(); ticks(20);
+    assert(copies() === 0 && !S.pendingTemplateSet && /FAILED/.test(popup()), 'a refused save: ' + J(LOG) + popup());
+    REFUSED = '';
+});
+
+step('⭐⭐ Save state waits for it too; a refused save leaves no state', () => {
+    const snaps = () => Object.keys(FILES).filter(p => /-snap-\d+-state\.json$/.test(p)).length;
+    const go = () => { ready(); LOG.length = 0; dlg.openSaveSnapshot(); };
+    FILES[P.uuidToStatePath(S.currentSetUuid)] = '{"v":37}';
+    REFUSED = null; go(); ticks(20);
+    assert(LOG.indexOf('set save=1') >= 0 && snaps() === 0 && S.pendingSnapshotCopy, 'copied before the save was over: ' + J(LOG));
+    REFUSED = '0'; ticks(2);
+    assert(snaps() === 1 && !S.pendingSnapshotCopy, 'no state once it was over');
+    REFUSED = '1'; go(); ticks(20);
+    assert(snaps() === 1 && !S.pendingSnapshotCopy && /FAILED/.test(popup()), 'a refused save: ' + popup());
+    REFUSED = '';
+});
+
 step('…a second save ADDS (a fresh id, never the first one\'s), and a name in use is refused', () => {
     ready();
-    const first = /template-set (t[0-9a-z]+) /.exec(LOG.find(l => /template-set/.test(l)))[1];
+    const first = 't1abc';
     listing.templates = [TPL(first, "Josh's Kit")];
     S.currentSetName = 'Second';
     LOG.length = 0;
