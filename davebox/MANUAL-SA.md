@@ -2283,8 +2283,8 @@ To flatten a track:
 
 Pressing [Back] while it records cancels the whole flatten.
 
-If a clip with notes records as complete silence, dAVEBOx records it once more. If it's silent again,
-the track is left as it was and the message names the clip.
+If a clip with notes records as complete silence, dAVEBOx waits 5 seconds and records it again, up to
+twice. If it's still silent, the track is left as it was and the message names the clip.
 
 The options:
 

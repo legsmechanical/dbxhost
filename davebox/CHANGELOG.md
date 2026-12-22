@@ -25,8 +25,8 @@ A project can now run without Move at all, which leaves more memory and processo
 - **Save state and Save as Template always include your last edit.** An edit made just before
   saving could be missing from the saved state or template. Your project itself was never affected.
 - **Flatten never hands you a silent clip without saying so.** A Move drum kit that has been quiet for
-  a while can miss its next notes. A clip with notes that records silent is now recorded once more,
-  and if it's still silent the track is left as it was and the clip is named.
+  a while can miss its next notes. A clip with notes that records silent is now recorded again,
+  up to twice, and if it's still silent the track is left as it was and the clip is named.
 - **[Back] between two clips cancels a Flatten.** It was ignored there.
 - **An install from the module catalog now checks its own files at every launch.** If a Schwung
   update replaces part of dAVEBOx, a notice at the bottom of the screen says so. That check never

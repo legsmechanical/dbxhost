@@ -191,6 +191,13 @@ function abort(cv, ...lines) {
  * silent one. 16-bit stereo behind a 44-byte header (the host's sampler).
  * 0 = still reading, 1 = it sounds, 2 = silent. A file that cannot be read
  * counts as sounding: the check never fails a take it did not hear. */
+/* A silent take is recorded again, TAKE_AGAIN times at most, each with a
+ * warm-up pass and WAKE_MS after the last. The kit comes back by itself:
+ * measured on the Move after 16 quiet seconds, 8 first takes of 8 were silent
+ * and 8 second ones whole, but once it was still silent 8 seconds in. The
+ * wait is for that, and so a take does not start as it comes back and miss
+ * its first hits. */
+const TAKE_AGAIN = 2, WAKE_MS = 5000;
 const WAV_HEAD = 44, CHECK_BYTES = 65536, SILENT_LSB = 8;      /* about -72 dBFS */
 function takeCheck(cv, path) {
     if (!cv.check) {
@@ -239,12 +246,12 @@ function checkTick(cv, e) {
     const heard = takeCheck(cv, e.path);
     if (heard === 0) return;
     if (heard === 1) { takeIn(cv); return; }
-    /* Once more, with a pass before it to wake the instrument; silent
-     * again, the track stays as it is. */
-    if (e.again) { abort(cv, 'NOT CONVERTED', (cv.t + 1) + clipLetter(e.c) + ' records silent', 'Track not changed'); return; }
-    e.again = true;
+    /* Again, after a wait; silent every time, the track stays as it is. */
+    if (e.again === TAKE_AGAIN) { abort(cv, 'NOT CONVERTED', (cv.t + 1) + clipLetter(e.c) + ' records silent', 'Track not changed'); return; }
+    e.again = (e.again | 0) + 1;
     os.remove(e.path);
-    cv.phase = 'send';
+    cv.phase = 'send'; cv.at = nowMs();
+    status(cv, 'silent, again');
 }
 
 /* Every tick while a conversion records. */
@@ -259,10 +266,11 @@ export function auConvertTick() {
         if (st !== RS_IDLE || sampling()) return;
         /* Back between two takes: nothing ran for the stop to end */
         if (S.resampleTake && S.resampleTake.cancel) { abort(cv, cv.inPlace ? 'NOT FLATTENED' : 'NOT CONVERTED', 'Cancelled'); return; }
+        if (e.again && nowMs() - cv.at < WAKE_MS) return;
         S.pendingDefaultSetParams.push({ key: 'resample_clip',
             val: cv.t + ' ' + e.c + ' ' + e.bars + ' ' + (cv.warm || e.again ? 1 : 0) + ' 0 ' + cv.src + ' |' + e.path });
         cv.phase = 'run'; cv.at = nowMs(); cv.seen = false; cv.stopSent = false; cv.shown = -1;
-        status(cv, e.again ? 'silent, again' : 'starting');
+        status(cv, e.again ? 'again' : 'starting');
         return;
     }
     if (cv.phase === 'check') { checkTick(cv, e); return; }
