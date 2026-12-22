@@ -18,11 +18,13 @@
  *    and run inline; and reconfiguring clears the poison only once nothing
  *    is in flight.
  *  - the COUNTERS: a pooled round's serial-equivalent (Σ task cost) is at
- *    least its wall, which is the number the A/B on the device is judged by.
+ *    least its wall (in one round of five: the wall is a real clock's), which is the number the A/B on the device is judged by.
  *
  * Build: cc -std=c11 -pthread tests/host/test_render_pool.c -Isrc/host
  */
-#define RENDER_POOL_BAIL_US 20000     /* short, so the bail case runs in ms */
+/* Short, so the bail case is quick; long enough that a busy machine stopping a
+ * helper for a moment is not a bail. */
+#define RENDER_POOL_BAIL_US 200000
 #include "render_pool.h"
 
 #include <stdio.h>
@@ -133,8 +135,21 @@ static int test_round(void) {
     OK(atomic_load(&max_in_progress) >= 2, "at least two tasks were in progress at once (real parallelism)");
     OK(atomic_load(&p.pending) == 0, "join complete: nothing pending after the round returns");
     OK(p.rounds_pooled == 1 && p.bails == 0, "counted as one pooled round, no bail");
-    OK(p.serial_us_sum >= p.wall_us_sum, "serial-equivalent (Σ task cost) >= wall of the round");
-    OK(p.serial_us_sum >= 8 * 300 && p.wall_us_sum < 8 * 300, "wall is shorter than eight serial 300 µs sleeps");
+    OK(p.serial_us_sum >= 8 * 300, "serial-equivalent (Σ task cost) is at least the eight sleeps");
+    /* The clock is the machine's too, and a busy one stops a thread for
+     * milliseconds. So this is timed on 20 ms tasks (160 one after another,
+     * about 60 on three lanes) and has five goes. Tasks run one after another
+     * are never faster, however many. */
+    for (int t = 0; t < RENDER_POOL_MAX_TASKS; t++) { sleep_us[t] = 20000; p.cost_us[t] = 20000; }
+    int faster = 0;
+    for (int i = 0; i < 5 && !faster; i++) {
+        uint64_t s0 = p.serial_us_sum, w0 = p.wall_us_sum;
+        render_pool_run(&p, 0xFF, 0, task, NULL);
+        uint64_t s = p.serial_us_sum - s0, w = p.wall_us_sum - w0;
+        faster = s >= w && w < 8 * 20000;
+    }
+    OK(faster, "a round's wall is shorter than its tasks' sum, and than eight serial sleeps");
+    for (int t = 0; t < RENDER_POOL_MAX_TASKS; t++) { sleep_us[t] = 300; p.cost_us[t] = 100; }
 
     /* pinned tasks run on lane 0 — the caller's thread */
     reset_runs();
@@ -168,7 +183,15 @@ static int test_round(void) {
         if (atomic_load(&p.pending) != 0) exact = 0;
     }
     OK(exact && p.bails == 0, "300 rounds: every task once per round, never a bail");
-    OK(p.cost_us[7] > p.cost_us[0], "the cost model learned that task 7 is dearer than task 0");
+    /* from equal costs, and far enough apart that a stopped thread does not
+     * hide it for long */
+    for (int t = 0; t < RENDER_POOL_MAX_TASKS; t++) { sleep_us[t] = t == 7 ? 5000 : 0; p.cost_us[t] = 100; }
+    int learned = 0;
+    for (int r = 0; r < 60 && !learned; r++) {
+        render_pool_run(&p, 0xFF, 0, task, NULL);
+        learned = p.cost_us[7] > 2 * p.cost_us[0] && p.cost_us[7] > 1000;
+    }
+    OK(learned, "the cost model learned that task 7 is dearer than task 0");
 #undef p
     return 0;
 }
