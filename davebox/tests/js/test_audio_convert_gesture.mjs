@@ -166,6 +166,21 @@ step('⭐⭐ Back while recording cancels everything: takes removed, nothing con
     assert(sent('t4_convert_to_audio').length === 0, 'it converted anyway');
 });
 
+step('⭐ Back BETWEEN two takes cancels too', () => {
+    S.trackPadMode[4] = 0; GET['t4_pad_mode'] = '0'; S.resampleState = 0;
+    reset(); D.requestTrackModeChange(4, 3); click(); ticks(2);
+    S.resampleState = 3; ticks(1);
+    globalThis.__stubStdWritten = { [P0]: 'x' }; globalThis.__stubStat = { [P0]: { mode: 0o100644, size: 9 } };
+    S.resampleState = 4; ticks(2);
+    assert(S.auConvert && S.auConvert.i === 1 && S.auConvert.phase === 'send', 'not between the takes');
+    cc(HC.MoveBack, 127); cc(HC.MoveBack, 0); reset();
+    S.resampleState = 0; ticks(6);
+    assert(!S.auConvert && !S.resampleTake, 'still converting');
+    assert(!sent('resample_clip').length && !sent('t4_convert_to_audio').length, 'it went on: ' + JSON.stringify(sets));
+    assert(!(P0 in globalThis.__stubStdWritten), 'the first take was not removed');
+    globalThis.__stubStat = null; reset();
+});
+
 /* ---- FREEZE TRACK (Josh, 2026-10-30: "freeze track (convert track to
  * resampled audio)" · "freeze track should have pre or post effect option.
  * pre leaves the track insert effects in place after. post mutes the them

@@ -2631,7 +2631,7 @@ export function _tickImpl() {
             else showMenuInfo('Stop playback', 'to change the', 'track type.');
         }
         auConvertTick();
-        projectConvertTick();            /* a project changing mode (ui_project_convert) */
+        projectConvertTick();            /* a native project reopening with Move (ui_project_convert) */
         songBakeTick();                  /* a Merge's Audio regions rendered (ui_song_bake) */
         if (S.pendingAuKit) {
             const _k = S.pendingAuKit;
@@ -2926,9 +2926,8 @@ export function _tickImpl() {
         const _sc = S.pendingSnapshotCopy, _landed = saveLanded(_sc);
         if (_landed !== null) {
             S.pendingSnapshotCopy = null;
-            const _ok = _landed && commitSnapshot(S.currentSetUuid, _sc.id, _sc.label);
-            if (!_landed) noteWriteFailed('snapshot: the save before it', _sc.id);
-            if (_sc.done) _sc.done(_ok);
+            if (_landed) commitSnapshot(S.currentSetUuid, _sc.id, _sc.label);
+            else noteWriteFailed('snapshot: the save before it', _sc.id);
         }
     } else if (S.pendingTemplateSet) {
         /* A template save copies the same file, so it waits for the same save

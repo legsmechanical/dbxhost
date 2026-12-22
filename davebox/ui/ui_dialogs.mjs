@@ -305,13 +305,6 @@ export function drawGlobalMenu() {
     if (S.tapTempoOpen)        { drawTapTempoScreen();       return; }
     if (S.exportDoneDialog)    { drawExportDoneDialog();     return; }
     if (S.confirmClearSession) { drawClearSessionConfirm();  return; }
-    if (S.menuAsk && S.menuAsk.buttons) {
-        clear_screen();
-        dlgHeader(S.menuAsk.title);
-        dlgLines(S.menuAsk.lines);
-        drawDialogButtonRow(46, 13, S.menuAsk.buttons.map((label, i) => ({ label, sel: S.menuAskSel === i })));
-        return;
-    }
     if (S.menuAsk)             { drawAudioAsk(S.menuAsk.title, S.menuAsk.lines, S.menuAskSel); return; }
     if (S.confirmPurge)        { drawPurgeConfirm();         return; }
     if (S.confirmSaveState)    { drawSaveStateConfirm();     return; }

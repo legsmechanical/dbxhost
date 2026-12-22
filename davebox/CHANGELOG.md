@@ -14,8 +14,8 @@ the section into a versioned heading at release time.
 A project can now run without Move at all, which leaves more memory and processor for Schwung sounds.
 - **New projects ask Move or Native.** A native one starts with all eight tracks on Schwung and
   nothing loaded. Your existing projects are Move projects and open as they always have.
-- **Convert either way** from Project Settings. Tracks that Move plays can be frozen to audio, or
-  keep their notes and lose the instrument. dAVEBOx saves a state first, so you can go back.
+- **Convert to Move** from Project Settings adds Move's instruments to a native project. Everything
+  in it stays as it was. A Move project can't be made native.
 - **Templates are Move or native**, like the project they were saved from.
 - Going from one kind of project to the other restarts dAVEBOx, and it asks first.
 - Move's instruments, Clock Follow, Move Settings and Suspend are not there in a native project.

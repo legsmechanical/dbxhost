@@ -573,22 +573,11 @@ Clock Follow, Move Settings and Suspend session.
 
 dAVEBOx restarts to go from one kind of project to the other, and asks first.
 
-### 5.7.1 Converting a Project
+### 5.7.1 Converting to a Move Project
 
-To convert the open project, stop playback and choose Convert to Native... or Convert to Move... in
-Project Settings. dAVEBOx restarts on the same project.
-
-If Move plays any track's notes, Convert to Native asks what to do with those tracks:
-
-- Freeze records each clip and turns the track into an [Audio track](#16-audio-tracks), as
-  [Flatten track](#193-flattening-a-track) does. Its effects come along. Recording takes as long as the clips play, and [Back]
-  cancels it with nothing changed. A song region with clips of its own loses these tracks' part.
-- Drop leaves the tracks with no instrument. Their notes stay, ready for a Schwung sound.
-
-Macros and automation that moved a Move effect are removed, and Clock Follow turns off.
-
-Before it changes anything, dAVEBOx saves a [Save State](#53-save-states) marked Move. To get the
-original back, convert the project to Move again, then choose Load state and pick it.
+To add Move's instruments to a native project, stop playback and choose Convert to Move... in Project
+Settings. dAVEBOx restarts on the same project, now with Move. Your tracks, clips and sounds stay as
+they were. A Move project can't be converted to a native one.
 
 ---
 
@@ -3713,7 +3702,7 @@ To open Project Settings, hold [Shift] and press [Step 2]. Many settings also ha
 | Projects | The project picker. See [Projects](#51-the-project-picker) | Action | — |
 | Save as Template... | Save this project as a starting point for new ones | Action | — |
 | Templates | Rename, replace or delete templates | Action | — |
-| Convert to Native... / Convert to Move... | Run this project without Move, or with it. See [Native Projects](#57-native-projects) | Action | — |
+| Convert to Move... | Native projects only: run this project with Move. See [Native Projects](#57-native-projects) | Action | — |
 | Save state... / Load state | Named snapshots. See [Save States](#53-save-states) | Action | — |
 | Clear Sess... | Clear the whole project back to empty | Action | — |
 | Export to Ableton... | See [Export to Ableton](#281-export-to-ableton) | Action | — |

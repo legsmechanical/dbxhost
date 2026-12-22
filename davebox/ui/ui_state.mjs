@@ -563,7 +563,7 @@ export const S = {
     auConvertBypass: false,       /* Flatten Post: bypass the track's insert FX once it has converted */
     auConvertWarm: false,         /* Flatten's Warm-up: each take plays its clip once first */
     auConvert: null,              /* the conversion's takes in flight */
-    projectConvert: null,         /* the project changing mode: { to, todo, takes, phase, ... } (ui_project_convert) */
+    projectConvert: null,         /* the project to reopen with Move, on the next tick (ui_project_convert) */
     auApply: null,                /* the takes being loaded into the converted clips, one per tick */
     trackVelOverride: new Array(8).fill(0),
     /* Track transpose: semitones (-24..+24) applied to EVERYTHING this track
@@ -835,7 +835,7 @@ export const S = {
     confirmClearSession: false,
     confirmPurge: null,        /* Purge unused samples: { files, bytes } awaiting Yes */
     confirmPurgeSel: 1,
-    menuAsk: null,             /* a Project Settings Yes/No: { title, lines, yes() }, or buttons of its own: { title, lines, buttons, pick(i) } (ui_menu) */
+    menuAsk: null,             /* a Project Settings Yes/No: { title, lines, yes() } (ui_menu) */
     menuAskSel: 1,
     pendingTemplateSet: null,      /* a template save { id, name|null }: runs in ui_tick's save chain a tick after the DSP save (ui_template.mjs) */
     templateManager: null,         /* the TEMPLATES screen { list, sel, menu, confirm } (ui_dialogs.mjs) */

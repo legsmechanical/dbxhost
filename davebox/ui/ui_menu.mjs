@@ -325,7 +325,7 @@ function buildGlobalMenuItems() {
         anyTemplates() ? door(createAction(LIST_ROW, function() {
             openTemplateManager();
         })) : null,
-        createAction(CONVERT_ROW(), requestProjectConvert),
+        S.nativeMode ? createAction(CONVERT_ROW, requestProjectConvert) : null,
         createDivider(),
         createAction('Save state...', function() {
             S.confirmSaveCount = loadSnapshotManifest(S.currentSetUuid).length;
