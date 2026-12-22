@@ -2283,6 +2283,9 @@ To flatten a track:
 
 Pressing [Back] while it records cancels the whole flatten.
 
+If a clip with notes records as complete silence, dAVEBOx records it once more. If it's silent again,
+the track is left as it was and the message names the clip.
+
 The options:
 
 - Effects. Pre, the default, records the instrument before the track's effects, which stay on the Audio track and keep sounding. Post records through the effects, then bypasses them so they don't apply twice.

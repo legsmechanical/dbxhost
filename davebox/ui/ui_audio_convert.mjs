@@ -24,6 +24,7 @@
  * it to auConvertTick). */
 
 import * as os from 'os';
+import * as std from 'std';
 import { S } from './ui_state.mjs';
 import { NUM_CLIPS, SCENE_LETTERS, clipLetter, PAD_MODE_DRUM, PAD_MODE_AUDIO, PAD_MODE_SLICER, padSampled, rtLines } from './ui_constants.mjs';
 import { clipHasContent } from './ui_pure.mjs';
@@ -183,6 +184,69 @@ function abort(cv, ...lines) {
     showActionPopupFor(2500, ...lines);
 }
 
+/* IS A TAKE SILENT? A Move drum kit left quiet for ten seconds or more can
+ * miss its next notes, or play them seconds late, and the take of a clip with
+ * notes is then empty. The file is read back, a chunk a tick, up to the first
+ * sample that sounds: at once for nearly every take, about a second for a long
+ * silent one. 16-bit stereo behind a 44-byte header (the host's sampler).
+ * 0 = still reading, 1 = it sounds, 2 = silent. A file that cannot be read
+ * counts as sounding: the check never fails a take it did not hear. */
+const WAV_HEAD = 44, CHECK_BYTES = 65536, SILENT_LSB = 8;      /* about -72 dBFS */
+function takeCheck(cv, path) {
+    if (!cv.check) {
+        const f = std.open(path, 'rb');
+        if (!f) return 1;
+        f.seek(WAV_HEAD, std.SEEK_SET);
+        cv.check = { f, buf: new ArrayBuffer(CHECK_BYTES), any: false };
+    }
+    const k = cv.check, n = k.f.read(k.buf, 0, CHECK_BYTES) & ~1;
+    const x = new Int16Array(k.buf, 0, n >> 1);
+    for (let i = 0; i < x.length; i++) if (x[i] > SILENT_LSB || x[i] < -SILENT_LSB) { checkClose(cv); return 1; }
+    if (n > 0) k.any = true;
+    if (n === CHECK_BYTES) return 0;
+    checkClose(cv);
+    return k.any ? 2 : 1;
+}
+function checkClose(cv) {
+    if (cv.check) { cv.check.f.close(); cv.check = null; }
+}
+
+/* The take at cv.i is good: the next one, or the conversion. */
+function takeIn(cv) {
+    cv.list[cv.i].ok = true;
+    cv.i++;
+    if (cv.i < cv.list.length) { cv.phase = 'send'; return; }
+    /* Every take is in: convert, then each clip takes its recording. An
+     * Audio track is audio already: each clip takes its recording IN
+     * PLACE, at default settings (Josh, 2026-10-30: "audio tracks ought to
+     * be able to be frozen (essentially resampling every clip in place)"). */
+    S.resampleTake = null;
+    S.auConvert = null;
+    const takes = cv.list.map((x) => ({ c: x.c, path: x.path }));
+    const n = cv.list.length + ' clip' + (cv.list.length === 1 ? '' : 's') + ' resampled';
+    if (cv.inPlace) {
+        S.auApply = { t: cv.t, takes, i: 0, bypassFx: cv.bypass, inPlace: true, reset: -1 };
+        showActionPopupFor(2500, 'FLATTENED', n);
+    } else {
+        S.pendingTrackConvert = { t: cv.t, toAudio: true, bypassFx: cv.bypass, takes };
+        showActionPopupFor(2500, 'TO AUDIO', n);
+    }
+}
+
+/* The take in e, read back: on, or once more, or not at all. */
+function checkTick(cv, e) {
+    if (S.resampleTake && S.resampleTake.cancel) { checkClose(cv); abort(cv, 'NOT CONVERTED', 'Cancelled'); return; }
+    const heard = takeCheck(cv, e.path);
+    if (heard === 0) return;
+    if (heard === 1) { takeIn(cv); return; }
+    /* Once more, with a pass before it to wake the instrument; silent
+     * again, the track stays as it is. */
+    if (e.again) { abort(cv, 'NOT CONVERTED', (cv.t + 1) + clipLetter(e.c) + ' records silent', 'Track not changed'); return; }
+    e.again = true;
+    os.remove(e.path);
+    cv.phase = 'send';
+}
+
 /* Every tick while a conversion records. */
 export function auConvertTick() {
     if (applyTick()) return;
@@ -196,11 +260,12 @@ export function auConvertTick() {
         /* Back between two takes: nothing ran for the stop to end */
         if (S.resampleTake && S.resampleTake.cancel) { abort(cv, cv.inPlace ? 'NOT FLATTENED' : 'NOT CONVERTED', 'Cancelled'); return; }
         S.pendingDefaultSetParams.push({ key: 'resample_clip',
-            val: cv.t + ' ' + e.c + ' ' + e.bars + ' ' + (cv.warm ? 1 : 0) + ' 0 ' + cv.src + ' |' + e.path });
+            val: cv.t + ' ' + e.c + ' ' + e.bars + ' ' + (cv.warm || e.again ? 1 : 0) + ' 0 ' + cv.src + ' |' + e.path });
         cv.phase = 'run'; cv.at = nowMs(); cv.seen = false; cv.stopSent = false; cv.shown = -1;
-        status(cv, 'starting');
+        status(cv, e.again ? 'silent, again' : 'starting');
         return;
     }
+    if (cv.phase === 'check') { checkTick(cv, e); return; }
     if (cv.phase !== 'run') return;
     if (st === RS_IDLE) {
         if (!cv.seen && nowMs() - cv.at > 3000) abort(cv, 'NOT RESAMPLED', 'No response');
@@ -222,25 +287,10 @@ export function auConvertTick() {
         if (sampling()) return;
         const [s] = os.stat(e.path);
         if (!s) { abort(cv, 'NOT RESAMPLED', 'A take was not saved'); return; }
-        e.ok = true;
         S.pendingDefaultSetParams.push({ key: 'resample_clear', val: '1' });
-        cv.i++;
-        if (cv.i < cv.list.length) { cv.phase = 'send'; return; }
-        /* Every take is in: convert, then each clip takes its recording. An
-         * Audio track is audio already: each clip takes its recording IN
-         * PLACE, at default settings (Josh, 2026-10-30: "audio tracks ought to
-         * be able to be frozen (essentially resampling every clip in place)"). */
-        S.resampleTake = null;
-        S.auConvert = null;
-        const takes = cv.list.map((x) => ({ c: x.c, path: x.path }));
-        const n = cv.list.length + ' clip' + (cv.list.length === 1 ? '' : 's') + ' resampled';
-        if (cv.inPlace) {
-            S.auApply = { t: cv.t, takes, i: 0, bypassFx: cv.bypass, inPlace: true, reset: -1 };
-            showActionPopupFor(2500, 'FLATTENED', n);
-        } else {
-            S.pendingTrackConvert = { t: cv.t, toAudio: true, bypassFx: cv.bypass, takes };
-            showActionPopupFor(2500, 'TO AUDIO', n);
-        }
+        /* (a sample may be silent on purpose: Audio and Slicer are not checked) */
+        if (padSampled(S.trackPadMode[cv.t])) takeIn(cv);
+        else { cv.phase = 'check'; checkTick(cv, e); }
         return;
     }
     if (st === RS_CANCELLED) {

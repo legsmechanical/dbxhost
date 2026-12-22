@@ -52,6 +52,7 @@ export function open(path, mode) {
         close() { return 0; },
     };
 }
+export const SEEK_SET = 0;
 export function popen() { return null; }
 export function printf() {}
 export function urlGet() { return null; }

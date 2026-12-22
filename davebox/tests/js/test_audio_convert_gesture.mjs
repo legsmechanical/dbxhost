@@ -181,6 +181,66 @@ step('⭐ Back BETWEEN two takes cancels too', () => {
     globalThis.__stubStat = null; reset();
 });
 
+/* ---- A TAKE THAT RECORDED SILENT ---- */
+/* a 44-byte header that is not silence, then `frames` of nothing, `at` sounding */
+const wav = (frames, at, v) => { const b = new Uint8Array(44 + frames * 4).fill(82, 0, 44);
+    if (at !== undefined) new DataView(b.buffer).setInt16(44 + at * 4, v === undefined ? 900 : v, true); return b; };
+const SILENT = wav(88200);
+const begin = () => {
+    S.trackPadMode[4] = 0; GET['t4_pad_mode'] = '0'; S.resampleState = 0; S.auConvert = null; S.resampleTake = null; S.auApply = null;
+    globalThis.__stubStdWritten = {}; globalThis.__stubStdBinFiles = {}; globalThis.__stubStat = null;
+    reset(); D.requestTrackModeChange(4, 3); click(); ticks(2);
+};
+/* the engine's half of one take: it leaves `bytes` in the file */
+const takeOf = (bytes) => {
+    const p = S.auConvert.list[S.auConvert.i].path;
+    S.resampleState = 3; ticks(1);
+    globalThis.__stubStdWritten[p] = bytes; globalThis.__stubStdBinFiles[p] = bytes;
+    S.resampleState = 4; ticks(1); S.resampleState = 0; ticks(8);
+};
+const ended = () => { S.resampleState = 0; globalThis.__stubStdWritten = null; globalThis.__stubStdBinFiles = null; reset(); };
+
+step('⭐⭐⭐ a silent take is recorded once more, with a warm-up pass, and then the conversion goes on', () => {
+    begin(); takeOf(SILENT);
+    assert(S.auConvert && S.auConvert.i === 0, 'it moved on from a silent take');
+    assert(sent('resample_clip').length === 2 && sent('resample_clip')[1] === '4 0 1 1 0 2 |' + P0, 'takes: ' + sent('resample_clip'));
+    assert(!(P0 in globalThis.__stubStdWritten), 'the silent file is still there for the next take to be mistaken for');
+    assert(/silent, again/.test(S.actionPopupLines.join(' ')), 'said: ' + S.actionPopupLines);
+    takeOf(wav(88200, 88199));                             /* sounds on its very last frame */
+    assert(S.auConvert && S.auConvert.i === 1, 'the second take was not taken');
+    assert(/^4 2 2 0 /.test(sent('resample_clip')[2]), 'the next clip warms up too: ' + sent('resample_clip')[2]);
+    takeOf(wav(200, 0)); ticks(6);
+    assert(!S.auConvert && sent('t4_convert_to_audio').length === 1, 'not converted');
+    ended();
+});
+
+step('⭐⭐⭐ silent twice: the track is left as it was, and the clip is named', () => {
+    begin(); takeOf(wav(200, 0)); takeOf(SILENT); takeOf(SILENT); ticks(6);
+    assert(!S.auConvert && !S.resampleTake, 'still held');
+    assert(!sent('t4_convert_to_audio').length && sent('resample_clip').length === 3, 'it converted, or went on');
+    const said = S.actionPopupLines.join(' ');
+    assert(/NOT CONVERTED/.test(said) && /5C records silent/.test(said), 'said: ' + said);
+    assert(!Object.keys(globalThis.__stubStdWritten).length, 'takes left behind: ' + Object.keys(globalThis.__stubStdWritten));
+    ended();
+});
+
+step('⭐⭐ quiet is not silent; dither is; a file that cannot be read counts as sounding', () => {
+    begin(); takeOf(wav(88200, 50000, -9)); assert(S.auConvert.i === 1, 'a quiet take was refused'); ended();
+    begin(); takeOf(wav(88200, 50000, 8)); assert(S.auConvert.i === 0, 'a take of nothing but dither passed'); ended();
+    begin(); const p = S.auConvert.list[0].path; S.resampleState = 3; ticks(1); globalThis.__stubStdWritten[p] = SILENT;
+    S.resampleState = 4; ticks(1); S.resampleState = 0; ticks(4); assert(S.auConvert.i === 1, 'an unreadable take was refused'); ended();
+});
+
+step('⭐ Back while a take is read back cancels', () => {
+    begin(); const p = S.auConvert.list[0].path; S.resampleState = 3; ticks(1);
+    globalThis.__stubStdWritten[p] = SILENT; globalThis.__stubStdBinFiles[p] = SILENT;
+    S.resampleState = 4; ticks(2);
+    assert(S.auConvert && S.auConvert.phase === 'check', 'not reading: ' + (S.auConvert && S.auConvert.phase));
+    cc(HC.MoveBack, 127); cc(HC.MoveBack, 0); S.resampleState = 0; ticks(3);
+    assert(!S.auConvert && !S.resampleTake && !(p in globalThis.__stubStdWritten), 'not cancelled');
+    assert(!sent('t4_convert_to_audio').length, 'converted'); ended();
+});
+
 /* ---- FREEZE TRACK (Josh, 2026-10-30: "freeze track (convert track to
  * resampled audio)" · "freeze track should have pre or post effect option.
  * pre leaves the track insert effects in place after. post mutes the them
@@ -305,11 +365,13 @@ step('⭐⭐ an Audio track freezes IN PLACE (Josh, 2026-10-30: "audio tracks ou
     assert(sent('resample_clip').join() === '4 0 1 0 0 3 |' + P0, 'Post take (after its FX, at unity): ' + sent('resample_clip'));
     S.resampleState = 3; S.resampleFrames = 88200; S.resampleDone = 100; ticks(2);
     assert(S.actionPopupLines[0] === 'FLATTEN 1/2', 'notice: ' + JSON.stringify(S.actionPopupLines));
+    globalThis.__stubStdBinFiles = { [P0]: SILENT, [P2]: SILENT };       /* a sample may be silent: it is taken */
     globalThis.__stubStat = { [P0]: { mode: 0o100644, size: 9 }, [P2]: { mode: 0o100644, size: 9 } };
     S.resampleState = 4; ticks(2);
     S.resampleState = 0; ticks(1); S.resampleState = 3; ticks(1); S.resampleState = 4; ticks(2);
     S.resampleState = 0;
     assert(!S.auConvert, 'the takes did not end');
+    globalThis.__stubStdBinFiles = null;
     shadowSets.length = 0;
     ticks(16);
     globalThis.__stubStat = null;
