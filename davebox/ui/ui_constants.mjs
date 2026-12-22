@@ -248,9 +248,10 @@ export function fmtInstr(v) {
  * excluded for the same reason: "play my own instrument" is what the Move and
  * Schwung entries say.
  *
- * `routes` is S.trackRoute; `self` is the 0-based track being edited. */
-export function instrOptions(routes, self) {
-    const out = [0, 1, 2, 3, INSTR_SCHWUNG];
+ * `routes` is S.trackRoute; `self` is the 0-based track being edited;
+ * `native` (S.nativeMode) leaves the Move instruments out: there are none. */
+export function instrOptions(routes, self, native) {
+    const out = native ? [INSTR_SCHWUNG] : [0, 1, 2, 3, INSTR_SCHWUNG];
     for (let ch = 0; ch < 16; ch++) out.push(INSTR_MIDI_CH + ch);
     for (let t = 0; t < routes.length; t++) {
         if (t === self) continue;
@@ -296,14 +297,14 @@ export function moveInstrDuplicates(routes, channels) {
     return out;
 }
 
-export function instrPickerRows(routes, self, gens, channels) {
+export function instrPickerRows(routes, self, gens, channels, native) {
     const rows = [];
     /* None first (Josh, 2026-09-05), behind its own divider. */
     rows.push({ v: INSTR_NONE, label: fmtInstr(INSTR_NONE) });
     rows.push({ divider: true });
     /* A Move instrument another track already owns is shown, with its owner,
      * as information the cursor steps over — not offered (see moveInstrOwner). */
-    for (let m = 0; m <= INSTR_MOVE_MAX; m++) {
+    for (let m = 0; !native && m <= INSTR_MOVE_MAX; m++) {
         const owner = channels ? moveInstrOwner(routes, channels, m, self) : -1;
         if (owner >= 0) rows.push({ v: m, label: fmtInstr(m), taken: owner });
         else rows.push({ v: m, label: fmtInstr(m) });
@@ -311,7 +312,7 @@ export function instrPickerRows(routes, self, gens, channels) {
     /* ⭐ CONDUCTOR sits between the Move instruments and the generators — Josh,
      * 2026-09-19: "after move, before schwung modules". Its own group: it is not
      * a destination like the rows above it, nor a module like the ones below. */
-    rows.push({ divider: true });
+    if (!native) rows.push({ divider: true });   /* no Move group: None's own rule is enough */
     rows.push({ v: INSTR_CONDUCT, label: fmtInstr(INSTR_CONDUCT) });
     rows.push({ v: INSTR_AUDIO, label: fmtInstr(INSTR_AUDIO) });
     rows.push({ v: INSTR_SLICER, label: fmtInstr(INSTR_SLICER) });

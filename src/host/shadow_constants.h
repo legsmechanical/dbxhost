@@ -455,6 +455,12 @@ typedef struct shadow_control_t {
      * APPENDED.
      */
     volatile uint32_t testd_param_pid;
+    /*
+     * native_session: 1 = this session runs without Move (host/native_host.h).
+     * Written by the shim at init, every time (the segment outlives us); read
+     * by shadow_ui (host_native_session). APPENDED.
+     */
+    volatile uint8_t native_session;
 } shadow_control_t;
 
 /* select_launch sentinel: no trigger pending. */

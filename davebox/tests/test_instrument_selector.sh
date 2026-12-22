@@ -67,7 +67,7 @@ fi
 grep -q "createEnum('MIDI to'" ui/ui_menu.mjs \
     && bad "MIDI to is a separate row again — it cannot appear when you switch to MIDI" \
     || ok "every destination lives in the one Instr row"
-grep -q "instrOptions(GS.trackRoute, S.track)" ui/ui_sound.mjs \
+grep -q "instrOptions(GS.trackRoute, S.track, GS.nativeMode)" ui/ui_sound.mjs \
     && ok "destinations are recomputed against live routes" \
     || bad "the Track to option list is stale or hardcoded"
 

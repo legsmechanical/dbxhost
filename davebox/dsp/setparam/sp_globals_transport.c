@@ -442,7 +442,7 @@ static int sp_globals_transport(sp_ctx_t *cx) {
     }
 
     if (!strcmp(key, "clock_follow_on")) {
-        uint8_t on = (uint8_t)(my_atoi(val) ? 1 : 0);
+        uint8_t on = (uint8_t)(my_atoi(val) && !inst->native_mode ? 1 : 0);   /* no Move, no clock */
         if (on == inst->clock_follow_on) { inst->state_dirty = 1; return 1; }
         inst->clock_follow_on = on;
         /* Reset follow bookkeeping on every toggle so a stale view of Move's

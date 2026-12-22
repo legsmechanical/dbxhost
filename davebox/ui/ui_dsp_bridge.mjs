@@ -1465,6 +1465,7 @@ export function applyInstrChoice(t, v) {
     /* ONE dAVEBOx TRACK PER MOVE INSTRUMENT (Josh, 2026-09-13). The picker
      * never offers a taken one; this is the guard behind it, for every other
      * way a choice can arrive. Refused, and said so — nothing is written. */
+    if (S.nativeMode) return false;             /* no Move: no Move instruments */
     const owner = moveInstrOwner(S.trackRoute, S.trackChannel, v, t);
     if (owner >= 0) {
         console.log('[instr] track ' + (t + 1) + ': Move ' + (v + 1) + ' is track ' + (owner + 1) + "'s — refused");

@@ -28,6 +28,7 @@
 #include <sys/stat.h>
 #include <pthread.h>
 #include <stddef.h>
+#include <dlfcn.h>
 
 #include "host/plugin_api_v1.h"
 #define MOVE_INFO_NO_READER
@@ -2545,6 +2546,7 @@ typedef struct {
      * included), no log. Its sample threads do not run: each block runs them
      * by hand first (au_offline_pump), so the copy waits for its audio. */
     uint8_t offline;
+    uint8_t native_mode;    /* 1 = no Move in this session (seq8_native_session); set once, at create */
     /* ...and the live project's samples/ (offline_samples): its own state file
      * is the host's snapshot, nowhere near them. */
     char    au_offline_dir[256];
@@ -3373,6 +3375,17 @@ static inline uint64_t groove_park_now(const seq8_instance_t *inst, int t) {
 /* ------------------------------------------------------------------ */
 /* Drum clip lazy allocation helpers                                    */
 /* ------------------------------------------------------------------ */
+
+/* Where a new project's track t plays: tracks 1-4 on Move's instruments, the
+ * rest on their Schwung chains; without Move, every track on its own chain. */
+static uint8_t track_route_default(const seq8_instance_t *inst, int t) {
+    return (t < 4 && !inst->native_mode) ? ROUTE_MOVE : ROUTE_SCHWUNG;
+}
+/* The one door every loaded or chosen route passes: a session without Move has
+ * nothing at ROUTE_MOVE, so the track plays its own (parked) chain instead. */
+static uint8_t track_route_allowed(const seq8_instance_t *inst, uint8_t route) {
+    return (inst->native_mode && route == ROUTE_MOVE) ? ROUTE_SCHWUNG : route;
+}
 
 static void seq8_ilog(seq8_instance_t *inst, const char *msg);
 /* Clock-follow transport edges — defined with the transport set_param handler
@@ -10705,6 +10718,20 @@ fail:
     inst->metro_wav_fd = -1;
 }
 
+/* Is this a session without Move? The stand-in host exports this symbol
+ * (src/host/native_host.h NATIVE_HOST_SYMBOL, pinned by test_native_shim.sh)
+ * and Move cannot. Asked once per instance, never on the audio thread. */
+#define SEQ8_NATIVE_SYMBOL "dbx_native_driver"
+#ifdef SEQ8_TESTING
+static int seq8_test_native = 0;
+#endif
+static int seq8_native_session(void) {
+#ifdef SEQ8_TESTING
+    if (seq8_test_native) return 1;
+#endif
+    return dlsym(RTLD_DEFAULT, SEQ8_NATIVE_SYMBOL) != NULL;
+}
+
 static void *create_instance(const char *module_dir, const char *json_defaults) {
     cb_layout_init();                   /* once, before any thread can reserve a block */
     (void)json_defaults;
@@ -10714,6 +10741,7 @@ static void *create_instance(const char *module_dir, const char *json_defaults) 
     if (!hid_storage_init(inst)) { hid_storage_free(inst); free(inst); return NULL; }
     g_inst = inst;
     inst->offline = json_defaults && strstr(json_defaults, "\"offline\"") != NULL;
+    inst->native_mode = (uint8_t)seq8_native_session();
     au_init(inst);                 /* audio clips' defaults + the sample loader thread */
     if (!drum_empty_init() || !at_empty_init() || !state_buf_init(inst)) { au_shutdown(inst); hid_storage_free(inst); free(inst); g_inst = NULL; return NULL; }
     lane_pool_init(inst);          /* lazy drum lanes: pre-filled pool + its feeder thread */
@@ -10827,11 +10855,8 @@ static void *create_instance(const char *module_dir, const char *json_defaults) 
             inst->tracks[t].pfx.slot = _dsl;
             { int _sl; for (_sl = 0; _sl < DRUM_LANES; _sl++) inst->tracks[t].drum_lane_pfx[_sl].slot = _dsl; }
         }
-        /* Default routing: tracks 1-4 → Move (ch 1-4), tracks 5-8 → Schwung (ch 1-4) */
-        if (t < 4) {
-            inst->tracks[t].pfx.route = ROUTE_MOVE;
-            { int _rl; for (_rl = 0; _rl < DRUM_LANES; _rl++) inst->tracks[t].drum_lane_pfx[_rl].route = ROUTE_MOVE; }
-        }
+        inst->tracks[t].pfx.route = track_route_default(inst, t);
+        { int _rl; for (_rl = 0; _rl < DRUM_LANES; _rl++) inst->tracks[t].drum_lane_pfx[_rl].route = inst->tracks[t].pfx.route; }
     }
 
     inst->tick_threshold = (uint32_t)(inst->sample_rate * 60.0f);

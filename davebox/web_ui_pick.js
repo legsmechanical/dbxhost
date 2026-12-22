@@ -113,10 +113,10 @@ function instrGroups(t) {
   const cond = trks.findIndex((x, i) => i !== t && x.pm === 2);
   return [
     ["", [{ label: "None", cur: loaded === "", go: () => setInstrument(t, INSTR.NONE, "", "no instrument") }]],
-    ["Move instruments", [0, 1, 2, 3].map(m => {
+    ...(DEV.rui_nat === "1" ? [] : [["Move instruments", [0, 1, 2, 3].map(m => {
       const o = moveOwner(trks, t, m + 1);
       return row(m, "Move " + (m + 1), o >= 0 ? "Track " + (o + 1) + " has it" : "", o >= 0);
-    })],
+    })]]),
     ["Track types", [
       row(INSTR.CONDUCTOR, "Conductor", cond >= 0 ? "Track " + (cond + 1) + " is it" : "", cond >= 0),
       row(INSTR.AUDIO, "Audio"), row(INSTR.SLICER, "Slicer")]],

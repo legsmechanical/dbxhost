@@ -1645,8 +1645,8 @@ static void seq8_load_state(seq8_instance_t *inst) {
         /* ⚠ The upper bound is the LAST route, ROUTE_NONE — a clamp to
          * ROUTE_EXTERNAL here turned a saved NONE track into an EXTERNAL one on
          * load, silently (the one data-losing edge of adding a route). */
-        inst->tracks[t].pfx.route = (uint8_t)clamp_i(
-            json_get_int(buf, key, ROUTE_SCHWUNG), ROUTE_SCHWUNG, ROUTE_NONE);
+        inst->tracks[t].pfx.route = track_route_allowed(inst, (uint8_t)clamp_i(
+            json_get_int(buf, key, ROUTE_SCHWUNG), ROUTE_SCHWUNG, ROUTE_NONE));
         /* ⚠ A track's route lives in TWO places, and a drum track is emitted
          * from the SECOND one. Every drum note -- pad press and sequencer
          * playback alike -- goes out through drum_lane_pfx[lane], which carries
@@ -2483,7 +2483,7 @@ static void seq8_load_state(seq8_instance_t *inst) {
     /* Clock-follow persists, but never auto-drives Move on load: ext_transport_*
      * stay zero (cleared at create), so nothing injects until transport runs.
      * Fall back to the legacy "_csl" key for sets saved during early dev. */
-    inst->clock_follow_on = (uint8_t)(
+    inst->clock_follow_on = (uint8_t)(!inst->native_mode &&
         (json_get_int(buf, "_cf", 0) || json_get_int(buf, "_csl", 0)) ? 1 : 0);
     /* Clock OUT toggle persists; emission is suppressed while following and never
      * auto-starts on load (gated on transport actually running in render). */

@@ -280,7 +280,7 @@ static int sp_globals_state(sp_ctx_t *cx) {
                 tr2->pfx.looper_on       = 1;
                 inst->mute_audio[t2]     = 0;
                 tr2->pfx.g_amt = tr2->pfx.g_timing = tr2->pfx.g_velocity = tr2->pfx.g_random = -1;
-                tr2->pfx.route           = (t2 < 4) ? ROUTE_MOVE : ROUTE_SCHWUNG;
+                tr2->pfx.route           = track_route_default(inst, t2);
                 /* The track's OWN instrument, 1:1 — the same default a fresh
                  * instance gets. Neither was reset here before: a cleared
                  * session inherited the previous set's slot and, once

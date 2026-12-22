@@ -4493,6 +4493,8 @@ static void init_shadow_shm(void)
          * the pads, and whoever wants them raises the flag again on its way up.
          */
         shadow_control->pad_block = 0;
+        /* Both ways: the segment may be a session of the other mode's. */
+        shadow_control->native_session = shim_native ? 1 : 0;
         /* Standalone session: raise the open-tool command so this host boots
          * straight into one module instead of its menu.
          *

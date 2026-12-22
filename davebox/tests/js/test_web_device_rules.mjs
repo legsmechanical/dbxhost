@@ -99,7 +99,7 @@ const env = new Function('KEY_NAMES', 'SCALE_NAMES', `
   ${parts.join('\n')}
   return {
     load(m) { M = m; writes.length = 0; confirms.length = 0; notices.length = 0; asks.length = 0; pickers.length = 0; },
-    get M() { return M; }, writes, confirms, notices, asks, pickers, groups: t => instrGroups(t),
+    get M() { return M; }, writes, confirms, notices, asks, pickers, DEV, groups: t => instrGroups(t),
     globals() { renderGlobals(); return document.getElementById('globalpanel'); },
     gear(t) { closeTrackGear(); openTrackGear(t, (${makeEl.toString()})()); return trackGearEl; },
   };`)(
@@ -174,6 +174,11 @@ const pick = (root, sel, value) => { const s = root.querySelector(sel); s.value 
     check(env.asks.join(' | ') === 'inst 2 2 | inst 2 4 dexed | inst 2 40 - | inst 2 18 | inst 2 60 | inst 2 31',
           'picking asks the device, in its own numbers: ' + env.asks.join(' | '));
     check(env.writes.length === 0, 'and writes nothing itself');
+    env.DEV.rui_nat = '1';
+    check(!rows(2).some(x => /^Move [1-4]$/.test(x.label)), 'a project without Move is offered no Move instrument');
+    check(!!row(2, 'Dexed') && !!row(2, 'MIDI Ch 9') && !!row(2, 'Audio'), '...and everything else');
+    env.DEV.rui_nat = '0';
+    check(!!row(2, 'Move 3'), 'and with Move they are there');
 }
 
 /* ---- nothing else in the web UI writes key/scale or a route raw ---- */

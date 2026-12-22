@@ -120,8 +120,9 @@ function buildGlobalMenuItems() {
         createDivider(),
         /* Clock Follow: follow Move's MIDI clock + transport. Default off =
          * unchanged internal free-run. When on, BPM is read-only (EXT) and Play
-         * drives Move (single source of truth). */
-        createToggle('Clock Follow', {
+         * drives Move (single source of truth). Without Move there is no clock
+         * to follow (the engine refuses it too). */
+        S.nativeMode ? null : createToggle('Clock Follow', {
             get: function() { return S.clockFollowOn === true; },
             set: function(v) {
                 S.clockFollowOn = v ? true : false;
@@ -268,7 +269,8 @@ function buildGlobalMenuItems() {
             set: function(v) {
                 S.schwungLink = !!v;
                 setSchwungLinkPublish(S.schwungLink);
-                if (S.schwungLink) {
+                /* Move's own Link switch, in Move's own settings: only with Move. */
+                if (S.schwungLink && !S.nativeMode) {
                     let sysLinkOn = false;
                     try { sysLinkOn = shadow_get_param(0, 'master_fx:system_link_enabled') === '1'; } catch (e) { /* keep default */ }
                     if (!sysLinkOn)
@@ -350,7 +352,8 @@ function buildGlobalMenuItems() {
             S.screenDirty = true;
         }),
         createDivider(),
-        createAction('Suspend session...', function() {
+        /* Without Move there is nothing behind dAVEBOx to go to. */
+        S.nativeMode ? null : createAction('Suspend session...', function() {
             /* Park dAVEBOx in the background — after the exit confirm
              * (Josh, 2026-09-05); Yes runs _suspendModule.
              * ⚠ "same as hold-Back" no longer: holding Back does nothing now,
@@ -390,7 +393,7 @@ function buildGlobalMenuItems() {
         })),
         /* Move's own Settings menu, in co-run (Josh, 2026-09-28) — the
          * session's copy of Move's settings, never the user's own. */
-        door(createAction('Move Settings', function() {
+        S.nativeMode ? null : door(createAction('Move Settings', function() {
             enterMoveSettingsCoRun();
         })),
         /* Bluetooth: the radio itself, for Bluetooth MIDI devices. Off powers

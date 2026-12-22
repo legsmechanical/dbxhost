@@ -21,6 +21,9 @@ globalThis.host_module_get_params = (blob) => enc(dec(blob).map((k) => {
 if (typeof globalThis.host_autosave_hold !== 'function') globalThis.host_autosave_hold = () => {};
 if (typeof globalThis.host_autosave_kick !== 'function') globalThis.host_autosave_kick = () => {};
 
+/* A session with Move, unless a test says otherwise. */
+if (typeof globalThis.host_native_session !== 'function') globalThis.host_native_session = () => false;
+
 /* Writes the host has not applied yet: none, unless a test says otherwise. */
 if (typeof globalThis.shadow_param_lane_used !== 'function') globalThis.shadow_param_lane_used = () => 0;
 

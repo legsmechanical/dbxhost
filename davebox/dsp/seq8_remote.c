@@ -87,6 +87,7 @@ static int remote_snapshot(seq8_instance_t *inst, char *out, int n, int out_len)
     RAPP(",\"rui_ans\":\"%s\"", rtext_get(&inst->rans[0][0], RANS_LEN, &inst->rans_at));
     RAPP(",\"rui_busy\":\"%s\"", rtext_get(&inst->rbusy[0][0], RANS_LEN, &inst->rbusy_at));
     RAPP(",\"rui_cat\":\"%s\"", rtext_get(&inst->rcat[0][0], RCAT_LEN, &inst->rcat_at));
+    RAPP(",\"rui_nat\":\"%d\"", inst->native_mode ? 1 : 0);   /* no Move: the page offers none */
     #undef RAPP
     return song_remote_snapshot(inst, out, n, out_len);
 }

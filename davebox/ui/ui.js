@@ -248,6 +248,7 @@ function captureError(where, e) {
 
 globalThis.init = function () {
     installConsoleOverride('SEQ8');
+    S.nativeMode = !!host_native_session();
     /* Clear any lingering co-run flag from a prior session — shim's SHM
      * may still hold target/id if we were warm-restarted (Shift+Back +
      * relaunch does not reset shadow_control). The host neutralizes the

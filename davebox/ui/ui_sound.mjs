@@ -5600,7 +5600,7 @@ function openInstrPicker() {
             gens = allGens.filter(g => keep[moduleIdOf(g.path || g.id)]);
         }
     }
-    let rows = instrPickerRows(GS.trackRoute, S.track, gens, GS.trackChannel);
+    let rows = instrPickerRows(GS.trackRoute, S.track, gens, GS.trackChannel, GS.nativeMode);
     /*
      * Under a LIST, the picker shows that list and nothing else.
      *
@@ -6297,6 +6297,7 @@ export function requestInstrChange(track, v) {
      * write would be refused, a destructive no-op. The picker never offers a
      * taken Move; this covers every other way a choice arrives. */
     if (newRoute === 1) {
+        if (GS.nativeMode) return false;      /* never offered: there is no Move to play it */
         const owner = moveInstrOwner(GS.trackRoute, GS.trackChannel, v | 0, track);
         if (owner >= 0) { showActionPopup('MOVE ' + ((v | 0) + 1), 'Track ' + (owner + 1) + ' has it'); return false; }
     }
@@ -9967,6 +9968,7 @@ export function remoteInstrPick(track, v, id, yes) {
     if (toSlot && !mod) return { no: 'That module is not installed' };
     const route = routeForInstr(v), was = GS.trackRoute[track] | 0;
     if (route === 1) {
+        if (GS.nativeMode) return { no: 'This project runs without Move' };
         const owner = moveInstrOwner(GS.trackRoute, GS.trackChannel, v | 0, track);
         if (owner >= 0) return { no: 'Track ' + (owner + 1) + ' has Move ' + ((v | 0) + 1) };
     }
@@ -11230,7 +11232,7 @@ export function soundOnCC(d1, d2, decodeDelta) {
         } else if (S.view === VIEW_BLOCKS && S.busLevelEditing) {
             busLevelStep(delta);
         } else if (S.view === VIEW_BLOCKS && S.instrEditing) {
-            const opts = instrOptions(GS.trackRoute, S.track);
+            const opts = instrOptions(GS.trackRoute, S.track, GS.nativeMode);
             const cur = opts.indexOf(S.instrSel);
             /* Clamp, never wrap (Josh, 2026-08-23) — the Instrument list is a
              * settings value like any other. */

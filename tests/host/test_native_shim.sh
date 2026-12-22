@@ -24,6 +24,14 @@ else bad "native is not decided before the callbacks are registered ($ctor/$set_
 grep -q "define NATIVE_HOST_SYMBOL \"$(sed -n 's/.*\(dbx_native_driver\).*/\1/p' src/native/davebox_native_host.c | sort -u | head -1)\"" src/host/native_host.h \
     && ok "the stand-in exports the symbol the shim asks for" || bad "the symbol the stand-in exports is not the one the shim looks up"
 
+want="$(sed -n 's/^#define NATIVE_HOST_SYMBOL "\(.*\)"$/\1/p' src/host/native_host.h)"
+got="$(sed -n 's/^#define SEQ8_NATIVE_SYMBOL "\(.*\)"$/\1/p' davebox/dsp/seq8.c)"
+[ -n "$want" ] && [ "$want" = "$got" ] && ok "dAVEBOx's engine asks for the same symbol" || bad "the engine asks for '$got', the shim for '$want'"
+has "the UI is told, in both directions" 'shadow_control->native_session = shim_native ? 1 : 0;'
+grep -q 'JS_NewBool(ctx, shadow_control && shadow_control->native_session)' src/shadow/shadow_ui.c \
+    && grep -q '"host_native_session", JS_NewCFunction' src/shadow/shadow_ui.c \
+    && ok "...through host_native_session()" || bad "host_native_session() does not answer from the control block"
+
 echo "the panel:"
 has "the display cannot be handed back" 'if (shim_native) { shadow_display_mode = 1; if (shadow_control) shadow_control->display_mode = 1; }'
 # Every OTHER place that drops it must be the one door that refuses in native.

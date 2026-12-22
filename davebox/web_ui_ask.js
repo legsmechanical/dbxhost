@@ -16,7 +16,7 @@
  *
  * Loads after web_ui_seq.js. */
 
-const DEV = {};                    /* rui_ans / rui_busy / rui_cat / rui_song*: last value */
+const DEV = {};                    /* rui_ans / rui_busy / rui_cat / rui_nat / rui_song*: last value */
 const askMe = Math.random().toString(36).slice(2, 5);
 const askQueue = [];               /* {text, cb} waiting their turn */
 let askNow = null;                 /* the one asked: {seq, text, cb, at} */
@@ -118,7 +118,7 @@ if (R && typeof R.onParamChange === "function") {
     for (const k in params) {
       if (k.indexOf(P + "rui_") !== 0) continue;
       const f = k.slice(P.length);
-      if (f !== "rui_ans" && f !== "rui_busy" && f !== "rui_cat" && f.indexOf("rui_song") !== 0) continue;
+      if (f !== "rui_ans" && f !== "rui_busy" && f !== "rui_cat" && f !== "rui_nat" && f.indexOf("rui_song") !== 0) continue;
       const v = String(params[k]);
       if (f === "rui_ans") ans = v;
       if (DEV[f] === v) continue;

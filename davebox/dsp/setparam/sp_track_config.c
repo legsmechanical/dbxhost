@@ -209,6 +209,7 @@ static int sp_track_config(sp_ctx_t *cx) {
         else if (!strcmp(val, "external")) rt = ROUTE_EXTERNAL;
         else if (!strcmp(val, "none"))    rt = ROUTE_NONE;
         else return 1;
+        rt = track_route_allowed(inst, rt);
         if (rt != tr->pfx.route) post_release_all(inst, tr);   /* what its module had, at the old one */
         tr->pfx.route = rt;
         { int _rl; for (_rl = 0; _rl < DRUM_LANES; _rl++) tr->drum_lane_pfx[_rl].route = rt; }

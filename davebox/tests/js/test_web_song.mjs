@@ -108,6 +108,13 @@ const drag = (g, x0, x1, y, o) => { for (const [t, x] of [['pointerdown', x0], [
     g.askDevice('inst 0 60', {}); g.answer(3, 'Its notes will be cleared'); g.confirms[1].yes('alt');
     check(g.asks().pop() === 'inst 0 60 resample', 'the second way to say yes');
 }
+/* ---- whether the project runs Move (the picker's groups read it) ---- */
+{
+    const g = load();
+    check(g.get('DEV.rui_nat') === undefined, 'nothing is assumed before the Move says');
+    g.push({ rui_nat: '1' }); check(g.get('DEV.rui_nat') === '1', 'a project without Move reaches the page');
+    g.push({ rui_nat: '0' }); check(g.get('DEV.rui_nat') === '0', 'and so does one with it');
+}
 /* ---- a job that holds the Move ---- */
 {
     const g = load(), made = [];

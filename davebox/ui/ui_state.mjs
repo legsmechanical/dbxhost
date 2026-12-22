@@ -616,6 +616,10 @@ export const S = {
      * entering Session View, so it must not release a saved LIVE ARP latch. */
     sessionViewFromLoad: false,
     hasInitedOnce: false,
+    /* This session runs WITHOUT MOVE (a project's own mode, fixed for the life
+     * of the session): no Move instruments, effects, settings or clock. Set once
+     * by init() from the host; everything Move-only is declared under it. */
+    nativeMode: false,
     _forceSessionCold: false,   /* set on the first init() of a fresh runtime (cold load) so restoreUiSidecar opens in Session view regardless of the saved sv; a resume (JS kept in memory) leaves it false. See ui.js init + restoreUiSidecar. */
     sceneRow: 0,
     flashEighth: false,
