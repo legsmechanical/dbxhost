@@ -1071,12 +1071,12 @@ step('\u2b50\u2b50 JOSH\'S GESTURE: tap a blank pad, confirm Create, then Load â
     if (!p || !p.confirmNew || p.confirmNew.k !== 7)
         throw new Error('precondition: a plain tap on an empty pad did not ask to create: ' +
                         JSON.stringify(p && p.confirmNew));
-    /* ...and the card SAYS what Yes does. It shipped as a header over No/Yes
+    /* ...and the card ASKS something (with Move, or native). It once shipped as a header over No/Yes
      * with no question (Josh, at the device: "needs text under the header"):
      * the body was gated on the whole sentence fitting ONE line, which it
      * never does, so it was never drawn. Read off the frame, not the code. */
     const card = frame();
-    if (!/create a new project/i.test(card) || !/on this pad\?/i.test(card))
+    if (!/with move instruments/i.test(card) || !/without move\?/i.test(card))
         throw new Error('the NEW PROJECT card asks no question: ' + card);
     cc(JOG_CLICK, 127); cc(JOG_CLICK, 0);         /* Yes, create */
     ticks(2);
@@ -1122,8 +1122,9 @@ step('\u2b50\u2b50 CREATE-THEN-LOAD takes the NORMAL switch â€” no Move restart'
     files.delete(INTENDED); files.delete(RELAUNCH);
 
     S.shiftHeld = true;
-    padTap(7);                                    /* EMPTY pad: create, then load */
+    padTap(7);                                    /* EMPTY pad: the mode, create, then load */
     S.shiftHeld = false;
+    dialogs.projectPadPickerClick();              /* Move */
     ticks(8);
 
     if (!sysCmds.some((c) => /project-cmd\.sh new-at 7$/.test(c)))

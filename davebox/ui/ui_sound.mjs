@@ -6347,6 +6347,14 @@ export function performTypeChange(c) {
     for (const [clip, target] of im.lanes) automationClearKey(c.track, clip, target);
     S.dirty = true;
 }
+/* A project leaving Move (ui_project_convert): what of `track` cannot follow it
+ * to `route` goes, as a type change's Yes clears it. */
+export function dropForRoute(track, route) {
+    const im = typeChangeImpact(track, route);
+    if (dropMacroLegs(im.legs)) writeSidecar();
+    for (const [clip, target] of im.lanes) automationClearKey(track, clip, target);
+    S.dirty = true;
+}
 /* No: nothing changed; the picker comes back where it was. */
 export function cancelTypeChange(c) {
     S.genAfterReflavour = null;

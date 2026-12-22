@@ -225,6 +225,10 @@ export function clipSteps(t, slot) {
 }
 
 export const isUnique = (w) => !!(w && (w.flags & (SR_UNIQUE | SR_BAKED)));
+/* Does any region hold clips of its own on one of these tracks? */
+export function songOwnClipsOn(tracks) {
+    return (S.song.sr || []).some((w) => isUnique(w) && tracks.some((t) => (w.tracks >> t) & 1));
+}
 
 export const holdAssigned = (h) => h.assigned.some((x) => x >= 0);
 

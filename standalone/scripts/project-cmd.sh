@@ -904,8 +904,13 @@ PYEOF
 # Template birth at a SPECIFIC index (the pad the user tapped in the picker).
 # Unlike do_new (next-free index + auto-switch), this only creates — the
 # caller orchestrates the switch itself.
+#
+# DBX_MODE=native: a project that runs without Move (project_mode.py). It is
+# set before the project can be listed, so nothing ever sees it as Move's.
 do_new_at() { # index [name]
     case "${1:-}" in *[!0-9]*|"") die "new-at needs a numeric index" ;; esac
+    _mode="${DBX_MODE:-move}"
+    case "$_mode" in move|native) ;; *) die "DBX_MODE is move or native" ;; esac
     [ -d "$TEMPLATE_DIR" ] || die "no template at $TEMPLATE_DIR"
     _src="$(find "$TEMPLATE_DIR" -name Song.abl | head -n 1)"
     [ -n "$_src" ] || die "template has no Song.abl"
@@ -922,7 +927,7 @@ do_new_at() { # index [name]
     # the project is born blank, never not at all.
     _tsong=""
     if [ -n "${DBX_TEMPLATE:-}" ] && [ -n "${DBX_STATE_PREFIX:-}" ]; then
-        _tsong="$(python3 "$DBX_PY_DIR/project_template.py" song "$TEMPLATES_DIR" "$DBX_TEMPLATE" 2>/dev/null || true)"
+        _tsong="$(python3 "$DBX_PY_DIR/project_template.py" song "$TEMPLATES_DIR" "$DBX_TEMPLATE" "$_mode" 2>/dev/null || true)"
         [ -n "$_tsong" ] || printf 'project-cmd: template "%s" unusable — a blank project instead\n' "$DBX_TEMPLATE" >&2
     fi
     mkdir -p "$_song"
@@ -938,6 +943,15 @@ do_new_at() { # index [name]
         # After the copy (there is a file), before normalize (which re-reads it).
         randomize_instruments "$_song/Song.abl"
         seed_random_key "$PROJECTS_DIR/$_uuid"
+    fi
+    # Before its pad: a project that could not be marked native is unmade, not
+    # left on the pad as a Move project nobody asked for.
+    if [ "$_mode" = native ]; then
+        python3 -c "import os,sys
+sys.path.insert(0, os.environ['DBX_PY_DIR'])
+import project_mode as pm
+pm.set_mode(sys.argv[1], pm.NATIVE)" "$PROJECTS_DIR/$_uuid" \
+            || { rm -rf "${PROJECTS_DIR:?}/$_uuid"; die "could not mark the new project native"; }
     fi
     set_project_name "$PROJECTS_DIR/$_uuid" "$_name"
     clear_full_velocity

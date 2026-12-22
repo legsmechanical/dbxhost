@@ -35,6 +35,7 @@ import { forceRedraw } from './ui_leds.mjs';
 import { exitMoveNativeCoRun, DAVEBOX_PICKER_KEEP_MASK, enterMoveSettingsCoRun } from './ui_corun.mjs';
 import { requestExport } from './ui_export.mjs';
 import { anyTemplates, SAVE_ROW, LIST_ROW } from './ui_template.mjs';
+import { CONVERT_ROW, requestProjectConvert } from './ui_project_convert.mjs';
 import { xposePreviewSet } from './ui_xpose.mjs';
 import { dictationAddon, dictationAddonInstall, dictationAddonRemove } from '/data/UserData/schwung/shared/dictation.mjs';
 import { grooveOptions, grooveCurrentIndex, grooveSelect, grooveLabel,
@@ -324,6 +325,7 @@ function buildGlobalMenuItems() {
         anyTemplates() ? door(createAction(LIST_ROW, function() {
             openTemplateManager();
         })) : null,
+        createAction(CONVERT_ROW(), requestProjectConvert),
         createDivider(),
         createAction('Save state...', function() {
             S.confirmSaveCount = loadSnapshotManifest(S.currentSetUuid).length;

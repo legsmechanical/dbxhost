@@ -217,5 +217,25 @@ res = json.loads(sys.argv[1].strip().splitlines()[-1])
 assert len(res["imported"]) == 2 and not res["skipped"], res
 PY
 
+# A project that runs without Move, and a native template, still are after the
+# trip; one with no tag still has none.
+export PROJECTS_DIR="$T/native/projects" TEMPLATES_DIR="$T/native/templates"; mkdir -p "$PROJECTS_DIR" "$TEMPLATES_DIR"
+mkproj "$U1" "No Move" 36; mkproj "$U2" "With Move" 36
+printf 'native\n' > "$PROJECTS_DIR/$U1/dAVEBOx/mode.txt"
+mkdir -p "$TEMPLATES_DIR/tnat/host"; cp "$PROJECTS_DIR/$U1/Move-Set-11111111/Song.abl" "$TEMPLATES_DIR/tnat/Song.abl"
+echo '{"name":"Bare","mode":"native"}' > "$TEMPLATES_DIR/tnat/meta.json"
+sh "$CMD" export "$T/modes.zip" all >/dev/null
+export PROJECTS_DIR="$T/native2/projects" TEMPLATES_DIR="$T/native2/templates"; mkdir -p "$PROJECTS_DIR" "$TEMPLATES_DIR"
+sh "$CMD" import "$T/modes.zip" >/dev/null
+python3 - "$PROJECTS_DIR" "$TEMPLATES_DIR" <<'PY' && ok "a native project and a native template are native after the trip" || bad "modes after an import"
+import glob, json, os, sys
+sys.path.insert(0, "standalone/scripts")
+import project_mode as pm, project_name as pn
+got = {pn.name_of(p): pm.mode_of(p) for p in glob.glob(sys.argv[1] + "/*")}
+assert got == {"No Move": "native", "With Move": "move"}, got
+metas = [json.load(open(p)) for p in glob.glob(sys.argv[2] + "/*/meta.json")]
+assert [m.get("mode") for m in metas] == ["native"], metas
+PY
+
 if [ "$fails" -ne 0 ]; then echo "FAIL: test_project_archive"; exit 1; fi
 echo "PASS: test_project_archive"

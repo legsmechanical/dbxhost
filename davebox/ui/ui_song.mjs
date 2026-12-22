@@ -66,7 +66,7 @@
  *   ui_song_session   Session edits of clips the song plays
  *   ui_song_sq        recording Session into the song: its prompt, LED, answer
  * (ui_song_bake and ui_song_frame stand on their own.) */
-export { SONG_BAR, SONG_MAX_BARS, SONG_ZOOMS, parseSongRegions, songStepPos, songRegionAt, songRegionName,
+export { SONG_BAR, SONG_MAX_BARS, SONG_ZOOMS, parseSongRegions, songStepPos, songRegionAt, songRegionName, songOwnClipsOn,
          songLenText, SONG_LINKED_GREEN, SONG_COLORS, songColorName, songRegionColor, songDimColor, songTitle,
          songRecording, songLaneRecording } from './ui_song_model.mjs';
 export { songUndoRefused, songPrefetchKeys, songPoll, songPollMs, songSnapClips, songPollPos,

@@ -162,7 +162,7 @@ Schwung. Leaving dAVEBOx always returns you to Schwung.
 
 ## 2.3 Nothing to Set Up
 
-Every new project is ready to play. Tracks 1–4 play Move's four instruments, loaded with a random
+Every new Move project is ready to play (a [native project](#57-native-projects) starts silent). Tracks 1–4 play Move's four instruments, loaded with a random
 stock drum kit, a bass and two polyphonic sounds, like a new Move Set. Track 1 is a drum track.
 Tracks 5–8 stay silent until you [choose a sound](#201-choosing-a-tracks-sound) for them.
 
@@ -461,7 +461,10 @@ hold [Shift] and tap its pad.
 Tap an empty pad and confirm. The new project gets a random two-word name, such as Quiet Harbor. To
 create a project and open it in one press, hold [Shift] and tap the empty pad.
 
-Once you have saved a [template](#54-templates), creating a project asks Empty or Template.
+The first question is Move or Native: with Move's instruments, or without Move at all. See
+[Native Projects](#57-native-projects).
+
+Once you have saved a [template](#54-templates) of that kind, it then asks Empty or Template.
 
 ### 5.1.3 Renaming and Coloring
 
@@ -530,6 +533,10 @@ one, choose Templates in Project Settings.
 
 If a template uses a module this Move doesn't have, that slot starts empty (MODULES MISSING).
 
+A template is a Move template or a native one, like the project it was saved from, and starts projects
+of that kind only. To have it as the other kind, start a project from it,
+[convert the project](#571-converting-a-project), and save that as a template.
+
 ## 5.5 Backing Up and Moving Projects
 
 The Projects page of the web manager (move.local:7700, during a session) can download one project
@@ -554,6 +561,34 @@ back to one of those versions, answer No.
 
 If you used dAVEBOx when it worked in your Move Sets, that work stays in those Sets. dAVEBOx
 projects start fresh.
+
+## 5.7 Native Projects
+
+A native project runs without Move. It uses less memory, and leaves Move's share of the processor to
+your Schwung sounds. Every track starts as a Schwung track with nothing loaded. The project picker
+shows each project's Mode, and every project made before native mode existed is a Move project.
+
+A native project has none of what Move itself provides: Move's four instruments and their effects,
+Clock Follow, Move Settings and Suspend session.
+
+dAVEBOx restarts to go from one kind of project to the other, and asks first.
+
+### 5.7.1 Converting a Project
+
+To convert the open project, stop playback and choose Convert to Native... or Convert to Move... in
+Project Settings. dAVEBOx restarts on the same project.
+
+If Move plays any track's notes, Convert to Native asks what to do with those tracks:
+
+- Freeze records each clip and turns the track into an [Audio track](#16-audio-tracks), as
+  [Flatten track](#193-flattening-a-track) does. Its effects come along. Recording takes as long as the clips play, and [Back]
+  cancels it with nothing changed. A song region with clips of its own loses these tracks' part.
+- Drop leaves the tracks with no instrument. Their notes stay, ready for a Schwung sound.
+
+Macros and automation that moved a Move effect are removed, and Clock Follow turns off.
+
+Before it changes anything, dAVEBOx saves a [Save State](#53-save-states) marked Move. To get the
+original back, convert the project to Move again, then choose Load state and pick it.
 
 ---
 
@@ -3661,7 +3696,7 @@ To open Project Settings, hold [Shift] and press [Step 2]. Many settings also ha
 | BPM | Tempo. Reads Move while Clock Follow is on | 40–250 | — |
 | Metro | When the metronome sounds | Off, Cnt-In, Play, Always | Cnt-In |
 | Metro Vol | Metronome level | 0–150 % | 100 % |
-| Clock Follow | Lock to Move's transport and tempo. See [Clock Follow](#292-clock-follow) | Off, Move | Off |
+| Clock Follow | Lock to Move's transport and tempo. Not in a native project. See [Clock Follow](#292-clock-follow) | Off, Move | Off |
 | Clock Out | Send MIDI clock out USB-A. See [Clock Out](#293-clock-out) | Off, On | Off |
 | Groove | The project's timing feel. See [The Groove](#63-the-groove) | Off, Browse..., Swing 1/16, Swing 1/8, the loaded groove | Swing 1/16 |
 | Groove Amt | How much groove is applied. For a swing, 50 % is straight and 66 % is triplet | 0–100 % (50–75 % for a swing) | 0 % (50 % on a swing) |
@@ -3678,11 +3713,12 @@ To open Project Settings, hold [Shift] and press [Step 2]. Many settings also ha
 | Projects | The project picker. See [Projects](#51-the-project-picker) | Action | — |
 | Save as Template... | Save this project as a starting point for new ones | Action | — |
 | Templates | Rename, replace or delete templates | Action | — |
+| Convert to Native... / Convert to Move... | Run this project without Move, or with it. See [Native Projects](#57-native-projects) | Action | — |
 | Save state... / Load state | Named snapshots. See [Save States](#53-save-states) | Action | — |
 | Clear Sess... | Clear the whole project back to empty | Action | — |
 | Export to Ableton... | See [Export to Ableton](#281-export-to-ableton) | Action | — |
 | Purge samples... | Remove samples no clip or saved state uses. See [The Project's Samples](#194-the-projects-samples) | Action | — |
-| Suspend session... | Park dAVEBOx and go back to Move. See [Saving, Suspending and Leaving](#52-saving-suspending-and-leaving) | Action | — |
+| Suspend session... | Park dAVEBOx and go back to Move. Not in a native project. See [Saving, Suspending and Leaving](#52-saving-suspending-and-leaving) | Action | — |
 | Quit... | Save and hand the device back to official Schwung | Action | — |
 
 The scales are Major, Minor, Dorian, Phrygian, Lydian, Mixolydian, Locrian, Harmonic Minor, Melodic Minor, Pentatonic Major, Pentatonic Minor, Blues, Whole Tone and Diminished.
@@ -3700,7 +3736,7 @@ These rows in Project Settings apply to every project.
 | Input | Both input channels, or one on both sides | Stereo, Mono L, Mono R | Stereo |
 | Input Gain | Input level, for recording and monitoring | −24 to +24 dB | 0 dB |
 | Host Settings | dAVEBOx's copy of Schwung's settings. See [dAVEBOx and Official Schwung](#313-davebox-and-official-schwung) | Action | — |
-| Move Settings | dAVEBOx's copy of Move's settings menu | Action | — |
+| Move Settings | dAVEBOx's copy of Move's settings menu. Not in a native project | Action | — |
 | Bluetooth | The radio, for [Bluetooth MIDI](#291-external-midi-in-and-out). Only on a Move that has one | On, Off | — |
 | Dictation | Download, update or remove the dictation add-on | Action | — |
 

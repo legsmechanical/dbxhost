@@ -97,6 +97,7 @@ import { printTick } from './ui_print.mjs';
 import { resampleTick } from './ui_resample.mjs';
 import { auTick, auReadTrack, auForgetTrack, isSampledTrack, isAudioTrack, auRead, rmxMapPoll, rmxOrdersPoll } from './ui_audio.mjs';
 import { auConvertStart, auConvertTick, auConvertApply } from './ui_audio_convert.mjs';
+import { projectConvertTick } from './ui_project_convert.mjs';
 import { songBakeTick } from './ui_song_bake.mjs';
 import { songFrameOn } from './ui_song_frame.mjs';
 import { auConvertToKit, auKitTick } from './ui_audio_kit.mjs';
@@ -2630,6 +2631,7 @@ export function _tickImpl() {
             else showMenuInfo('Stop playback', 'to change the', 'track type.');
         }
         auConvertTick();
+        projectConvertTick();            /* a project changing mode (ui_project_convert) */
         songBakeTick();                  /* a Merge's Audio regions rendered (ui_song_bake) */
         if (S.pendingAuKit) {
             const _k = S.pendingAuKit;
@@ -2845,7 +2847,7 @@ export function _tickImpl() {
          * actuator switch below. */
         const _prl = S.pendingProjectRelaunch;
         S.pendingProjectRelaunch = null;
-        if (S.switchLoading) S.switchLoading.stage = 'Restarting Move';
+        if (S.switchLoading) S.switchLoading.stage = S.switchLoading.crossing ? 'Restarting dAVEBOx' : 'Restarting Move';
         host_system_cmd('sh /data/UserData/daveboxSA/scripts/project-cmd.sh switch ' + _prl);
         return;
     } else if (S.pendingProjectSwitch !== null) {
@@ -2924,8 +2926,9 @@ export function _tickImpl() {
         const _sc = S.pendingSnapshotCopy, _landed = saveLanded(_sc);
         if (_landed !== null) {
             S.pendingSnapshotCopy = null;
-            if (_landed) commitSnapshot(S.currentSetUuid, _sc.id, _sc.label);
-            else noteWriteFailed('snapshot: the save before it', _sc.id);
+            const _ok = _landed && commitSnapshot(S.currentSetUuid, _sc.id, _sc.label);
+            if (!_landed) noteWriteFailed('snapshot: the save before it', _sc.id);
+            if (_sc.done) _sc.done(_ok);
         }
     } else if (S.pendingTemplateSet) {
         /* A template save copies the same file, so it waits for the same save

@@ -48,7 +48,7 @@ menu.openGlobalMenu();
 const got = (S.globalMenuItems || []).map((it) => it.type === 'divider' ? '---' : it.label);
 const want = ['BPM', '---', 'Metro', 'Metro Vol', '---',
     'Clock Follow', 'Clock Out', '---', 'Groove', 'Groove Amt', '---', 'Key', 'Scale', 'Scale Aware', '---',
-    'Launch', 'Beat Marks', 'Card Hold', '---', 'MIDI In', 'Schwung->Link', '---', 'Monitor', 'Input', 'Input Gain', '---', 'Projects', 'Save as Template...', '---',
+    'Launch', 'Beat Marks', 'Card Hold', '---', 'MIDI In', 'Schwung->Link', '---', 'Monitor', 'Input', 'Input Gain', '---', 'Projects', 'Save as Template...', 'Convert to Native...', '---',
     'Save state...', 'Load state', 'Clear Sess...', '---', 'Export to Ableton...', 'Purge samples...', '---',
     'Suspend session...', 'Quit...', '---', 'Host Settings', 'Move Settings', 'Dictation', '---', 'Daves', 'Open Your Dave Box'];
 if (JSON.stringify(got) !== JSON.stringify(want)) {
@@ -72,7 +72,7 @@ movy.setKitHudSink((k, p) => { if (k === 'KitList') drawn = p.rows; });
 try { dlg.drawGlobalMenu(); } finally { movy.setKitHudSink(null); }
 const valueOf = (l) => { const r = (drawn || []).find((x) => x && x.label === l); return r ? r.value : undefined; };
 const OPENS = ['Projects', 'Load state', 'Host Settings', 'Move Settings', 'Open Your Dave Box'];
-const ASKS = ['Save as Template...', 'Save state...', 'Clear Sess...', 'Export to Ableton...', 'Purge samples...', 'Suspend session...', 'Quit...'];
+const ASKS = ['Save as Template...', 'Convert to Native...', 'Save state...', 'Clear Sess...', 'Export to Ableton...', 'Purge samples...', 'Suspend session...', 'Quit...'];
 const badOpen = OPENS.filter((l) => valueOf(l) !== '>');
 const badAsk = ASKS.filter((l) => valueOf(l) === '>');
 if (!drawn || badOpen.length || badAsk.length) {

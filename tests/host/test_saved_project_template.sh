@@ -154,7 +154,7 @@ check "no snapshots, name or new-project seed in the template" \
 py "projects.json lists the template, named after its source" "$DBX_DIR/projects.json" <<'PY'
 import json, sys
 d = json.load(open(sys.argv[1]))
-assert d["templates"] == [{"id": "default", "name": "Template", "source_name": "Source Project"}], d["templates"]
+assert d["templates"] == [{"id": "default", "name": "Template", "source_name": "Source Project", "mode": "move"}], d["templates"]
 PY
 
 # ---- it outlives its source ------------------------------------------------
@@ -272,6 +272,40 @@ js = open("davebox/ui/ui_persistence.mjs").read()
 m = re.search(r"return \{\s*v: (\d+), at:", js)
 assert m and int(m.group(1)) == pt.SIDECAR_V, (m and m.group(1), pt.SIDECAR_V)
 PY
+
+# ---- a project that runs without Move, and its templates --------------------
+# A template starts projects of its own mode and no other. The tags are read
+# as project_mode.py reads them.
+mode_of() { python3 -c "import sys; sys.path.insert(0, 'standalone/scripts')
+import project_mode as pm; print(pm.mode_of(sys.argv[1]))" "$PROJECTS_DIR/$1"; }
+new() { newest "$T/seen" >/dev/null 2>&1 || true; env "$@" sh "$CMD" new-at "$PAD" >"$T/new.log" 2>&1 || true; N="$(newest "$T/seen" 2>/dev/null)" || N=""; }
+PAD=20; new A=1; check "New makes a Move project, with no tag" test "$(mode_of "$N") $(ls "$PROJECTS_DIR/$N"/dAVEBOx*/mode.txt 2>/dev/null)" = "move "
+PAD=21; new DBX_MODE=native; NAT="$N"
+check "DBX_MODE=native makes one that runs without Move" test "$(mode_of "$N")" = native
+check "...with a song and one state folder, as every project has" test "$(ls "$PROJECTS_DIR/$N" | wc -l | tr -d ' ')" = 2
+check "...listed as native" grep -q "\"uuid\": \"$N\"[^}]*\"mode\": \"native\"" "$DBX_DIR/projects.json"
+PAD=22; new DBX_MODE=both; check "a third mode makes nothing" test -z "$N"
+echo '{"v": 9, "at": 0}' > "$UI"
+sh "$CMD" template-set tnat "$NAT" "$UI" seq8sa "Native one" >/dev/null
+sh "$CMD" template-set tmov "$U1" "$UI" seq8sa "Move one" >/dev/null 2>&1 || sh "$CMD" template-set tmov "$(ls "$PROJECTS_DIR" | grep -v "$NAT" | sed -n 1p)" "$UI" seq8sa "Move one" >/dev/null
+python3 - "$DBX_DIR/templates/tmov/meta.json" <<'PY'
+import json, sys
+m = json.load(open(sys.argv[1])); assert m.pop("mode") == "move"; json.dump(m, open(sys.argv[1], "w"))   # as one saved before modes
+PY
+sh "$CMD" list >/dev/null
+py "each template is listed with its mode; one saved before modes is Move's" "$DBX_DIR/projects.json" <<'PY'
+import json, sys
+got = {t["id"]: t["mode"] for t in json.load(open(sys.argv[1]))["templates"]}
+assert got["tnat"] == "native" and got["tmov"] == "move", got
+PY
+rm -f "$PROJECTS_DIR/$NAT"/dAVEBOx*/seq8sa-ui-state.json
+PAD=23; new DBX_MODE=native DBX_TEMPLATE=tnat DBX_STATE_PREFIX=seq8sa
+check "a native project from a native template" test "$(mode_of "$N") $(ls "$PROJECTS_DIR/$N"/dAVEBOx*/seq8sa-ui-state.json 2>/dev/null | wc -l | tr -d ' ')" = "native 1"
+PAD=24; new DBX_TEMPLATE=tnat DBX_STATE_PREFIX=seq8sa
+check "a template of the other mode is not used: blank, and Move's" test "$(mode_of "$N") $(ls "$PROJECTS_DIR/$N"/dAVEBOx*/seq8sa-ui-state.json 2>/dev/null | wc -l | tr -d ' ')" = "move 0"
+check "...and the log says so" grep -q 'template "tnat" unusable' "$T/new.log"
+sh "$CMD" template-rename tnat "Renamed" >/dev/null
+check "a rename keeps the mode" grep -q '"mode": "native"' "$DBX_DIR/templates/tnat/meta.json"
 
 [ "$fails" -eq 0 ] && echo "PASS: test_saved_project_template" || echo "FAIL: test_saved_project_template"
 exit "$fails"

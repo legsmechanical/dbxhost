@@ -45,14 +45,17 @@ export const LIST_ROW = 'Templates';
 
 /* The saved templates, by name, as the last project listing named them. Every
  * verb below re-lists (project-cmd.sh runs do_list after each), so this is
- * current wherever it is asked. */
-export function templatesKnown() {
+ * current wherever it is asked. `mode` ('move' | 'native'): only those that
+ * start projects of that mode (Josh, 2026-12-05: "templates carry mode"). */
+export function templatesKnown(mode) {
     let d = null;
     try { d = JSON.parse(host_read_file(PROJECTS_JSON) || ''); } catch (e) { d = null; }
     return (d && Array.isArray(d.templates))
-        ? d.templates.filter(t => t && typeof t.id === 'string' && ID_RE.test(t.id)) : [];
+        ? d.templates.filter(t => t && typeof t.id === 'string' && ID_RE.test(t.id) &&
+                                  (!mode || templateMode(t) === mode)) : [];
 }
-export function anyTemplates() { return templatesKnown().length > 0; }
+export function templateMode(t) { return t && t.mode === 'native' ? 'native' : 'move'; }
+export function anyTemplates(mode) { return templatesKnown(mode).length > 0; }
 
 /* One line, spaces folded — what project_template.py stores. */
 export function cleanTemplateName(name) {
@@ -128,16 +131,19 @@ function writeHaveModules() {
 }
 
 /* Create a project on picker pad k — empty (today's New), or from template
- * `templateId`. Returns the host's exit code. From a template, a module the
+ * `templateId` — that runs with Move, or `mode` 'native'. Returns the host's exit code. From a template, a module the
  * device lacks leaves its slot empty and is named on the screen. */
-export function createProject(k, templateId) {
-    if (!templateId || !ID_RE.test(templateId)) return host_system_cmd('sh ' + PROJECT_CMD + ' new-at ' + k);
+export function createProject(k, templateId, mode) {
+    const native = mode === 'native' ? 'DBX_MODE=native ' : '';
+    if (!templateId || !ID_RE.test(templateId))
+        return host_system_cmd(native ? 'sh -c "' + native + 'sh ' + PROJECT_CMD + ' new-at ' + k + '"'
+                                      : 'sh ' + PROJECT_CMD + ' new-at ' + k);
     const have = writeHaveModules();
     host_system_cmd("rm -f '" + MISSING_OUT + "'");
     /* ⚠ host_system_cmd runs only a command whose FIRST WORD is an allowed
      * verb (shadow_ui.c: sh, cp, rm, …) and refuses the rest — so the
      * variables cannot lead; they go inside an `sh -c`. */
-    const rc = host_system_cmd('sh -c "DBX_TEMPLATE=' + templateId + ' DBX_STATE_PREFIX=' + STATE_PREFIX +
+    const rc = host_system_cmd('sh -c "' + native + 'DBX_TEMPLATE=' + templateId + ' DBX_STATE_PREFIX=' + STATE_PREFIX +
                                (have ? " DBX_HAVE_MODULES='" + HAVE_MODULES + "'" : '') +
                                " DBX_MISSING_OUT='" + MISSING_OUT + "'" +
                                ' sh ' + PROJECT_CMD + ' new-at ' + k + '"');

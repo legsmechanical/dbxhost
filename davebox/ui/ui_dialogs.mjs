@@ -1,5 +1,5 @@
 import { nowMs } from './ui_clock.mjs';
-import { createProject, anyTemplates, templatesKnown, templateNameTaken, cleanTemplateName, armTemplateSet,
+import { createProject, anyTemplates, templatesKnown, templateMode, templateNameTaken, cleanTemplateName, armTemplateSet,
          newTemplateId, templateSaveReady, deleteTemplate, renameTemplate, SAVE_ROW, LIST_ROW } from './ui_template.mjs';
 import { S, conductorTrackIdx } from './ui_state.mjs';
 import { keyRootName } from './ui_chord.mjs';
@@ -305,6 +305,13 @@ export function drawGlobalMenu() {
     if (S.tapTempoOpen)        { drawTapTempoScreen();       return; }
     if (S.exportDoneDialog)    { drawExportDoneDialog();     return; }
     if (S.confirmClearSession) { drawClearSessionConfirm();  return; }
+    if (S.menuAsk && S.menuAsk.buttons) {
+        clear_screen();
+        dlgHeader(S.menuAsk.title);
+        dlgLines(S.menuAsk.lines);
+        drawDialogButtonRow(46, 13, S.menuAsk.buttons.map((label, i) => ({ label, sel: S.menuAskSel === i })));
+        return;
+    }
     if (S.menuAsk)             { drawAudioAsk(S.menuAsk.title, S.menuAsk.lines, S.menuAskSel); return; }
     if (S.confirmPurge)        { drawPurgeConfirm();         return; }
     if (S.confirmSaveState)    { drawSaveStateConfirm();     return; }
@@ -751,7 +758,7 @@ export function drawSnapshotPicker() {
         } else if (c.kind === 'load') {
             const s = snapById(p, c.targetId);
             dlgHeader('LOAD STATE');
-            dlgLines(['Load ' + truncLabel(s ? s.label : '', 15), 'Unsaved changes will be lost.']);
+            dlgLines(['Load ' + truncLabel(s ? s.label : '', 19) + '?', 'Unsaved changes will be lost.']);
         } else {
             const s = snapById(p, c.targetId);
             dlgHeader('OVERWRITE');
@@ -1093,7 +1100,10 @@ export function drawTemplateManager() {
             dlgLines(['Delete ' + truncLabel(t.name || '', 17) + '?', 'Projects made from it', 'are not touched.']);
         } else {
             dlgHeader('REPLACE TEMPLATE');
-            dlgLines(['This project replaces', truncLabel(t.name || '', 22) + '.']);
+            /* a template starts projects of the mode it was taken in */
+            const native = !!S.nativeMode, turns = (templateMode(t) === 'native') !== native;
+            dlgLines(['This project replaces', truncLabel(t.name || '', 22) + '.',
+                      turns ? 'It becomes a ' + (native ? 'native' : 'Move') + ' one.' : '']);
         }
         drawYesNoRow(m.confirm.sel);
         return;
@@ -1104,7 +1114,9 @@ export function drawTemplateManager() {
         return;
     }
     drawKitHeader('TEMPLATES', false);
-    drawKitList(m.list.map(x => ({ label: x.name || x.id, chevron: true })), m.sel,
+    /* a native one says so (as an old saved state does): the name gives way */
+    drawKitList(m.list.map(x => ({ label: templateMode(x) === 'native' ? truncLabel(x.name || x.id, 16) + ' (native)' : x.name || x.id,
+                                   chevron: true })), m.sel,
                 { emptyMsg: 'No templates', hostLabels: false });
 }
 
@@ -1395,7 +1407,7 @@ function _openProjectPadPicker_impl() {
     const p = { projects: [], byIndex: {}, current: -1,
                 touchedIdx: -1, copySrcIdx: -1, deleteIdx: -1,
                 /* jog-menu overlays (one open at a time; see the tap impl) */
-                menu: null, colorPick: null, confirmNew: null, renameActive: false,
+                menu: null, colorPick: null, confirmNew: null, confirmMode: null, renameActive: false,
                 restarting: false };
     _pppApplyList(p, data);
     /* ⭑ ONE SCREEN, showing whichever project is SELECTED — and on open the
@@ -1492,7 +1504,7 @@ function _pppCmdWithOpenUuid(rest) {
 }
 
 function _pppCloseOverlays(p) {
-    p.menu = null; p.colorPick = null; p.confirmNew = null;
+    p.menu = null; p.colorPick = null; p.confirmNew = null; p.confirmMode = null;
 }
 
 /* The project jog-menu (spec: Josh, 2026-08-11 — tap never loads).
@@ -1520,6 +1532,7 @@ export function _pppMenuModel(p, k) {
     } else {
         rows.push({ kind: 'load', label: 'Load' });
     }
+    rows.splice(_pppMenuTop(p, k) - 1, 0, { kind: 'mode', label: 'Mode', value: _pppIsNative(p, k) ? 'Native' : 'Move' });
     rows.push({ kind: 'rename', label: 'Rename...' });
     rows.push({ kind: 'color',  label: 'Color' });
     return rows;
@@ -1536,10 +1549,10 @@ function _pppIsLoaded(p, k) {
     return k === p.current && !S.awaitingProjectSelect;
 }
 
-/* The first SELECTABLE row — index 1 when a (Current) status line occupies
- * row 0, so the cursor opens on Resume, which is the likeliest thing you came
- * here to do. */
-function _pppMenuTop(p, k) { return (_pppIsLoaded(p, k) || _pppBroken(p, k)) ? 1 : 0; }
+/* The first SELECTABLE row — past the (Current) status line, when there is one,
+ * and the row that says whether the project runs Move — so the cursor opens on
+ * Resume or Load, which is the likeliest thing you came here to do. */
+function _pppMenuTop(p, k) { return (_pppIsLoaded(p, k) || _pppBroken(p, k)) ? 2 : 1; }
 
 /* Put the picker back on the SELECTED project's screen. Since the 2026-08-15
  * cohesion pass that screen is the picker's only resting state, so every path
@@ -1675,11 +1688,45 @@ function _pppIsNative(p, k) {
     return !!pr && pr.mode === 'native';
 }
 
-function _pppLoad(p, k) {
+/* Would loading pad k start the session again in the OTHER mode? The project
+ * already open is only closed over, whatever its tag says. */
+function _pppCrossesMode(p, k) {
+    return (k !== p.current || !!S.forceRelaunchNextLoad) && _pppIsNative(p, k) !== S.nativeMode;
+}
+
+/* THE OPEN PROJECT, IN THE OTHER MODE (ui_project_convert; tick context): tag
+ * it, read the tag back, and start the session again on it. False, with
+ * nothing restarted, when it could not be tagged. */
+export function reopenInMode(mode) {
+    const p = { projects: [], byIndex: {}, current: -1 };
+    let data = _pppRunList();
+    if (!data) return false;
+    _pppApplyList(p, data);
+    const k = p.current;
+    if (!p.byIndex[k] || _pppBroken(p, k)) return false;
+    host_system_cmd('sh ' + PROJECT_CMD + ' set-mode ' + k + ' ' + mode);
+    data = _pppRunList();
+    if (!data) return false;
+    _pppApplyList(p, data);
+    if (p.current !== k || (_pppIsNative(p, k) ? 'native' : 'move') !== mode) return false;
+    S.forceRelaunchNextLoad = true;      /* it is the open project: the restart is the point */
+    _pppLoad(p, k, true);
+    return true;
+}
+
+/* `asked`: the person has already said yes to the restart (or has just made
+ * the project, in the mode they picked). */
+function _pppLoad(p, k, asked) {
     /* Before anything closes the picker or saves: the refusal leaves you on
      * the pad you pressed, with the reason on screen. */
     const _why = _pppBroken(p, k);
     if (_why) { console.log('project load: refused pad ' + k + ' (song ' + _why + ')'); _pppRefuseUnreadable(_why); return; }
+    if (!asked && _pppCrossesMode(p, k)) {
+        _pppCloseOverlays(p);
+        p.confirmMode = { k: k, sel: 0 };
+        S.screenDirty = true;
+        return;
+    }
     p.fromMenu = false;       /* a load is a destination: land in the project, not the menu */
     const _forceRelaunch = S.forceRelaunchNextLoad;
     if (k === p.current && !_forceRelaunch) {
@@ -1714,7 +1761,8 @@ function _pppLoad(p, k) {
      * host keeps that frame up while Move switches), then STARTING THE
      * SEQUENCER. It replaces an OPENING PROJECT pop-up over the old screen. */
     S.switchLoading = { name: (p.byIndex[k] && p.byIndex[k].name) || '',
-                        stage: 'Saving', at: S.clockMs };
+                        stage: 'Saving', at: S.clockMs,
+                        crossing: _pppIsNative(p, k) || S.nativeMode };
     /* ...and every LED goes dark NOW, not at the handover a few ticks later
      * (Josh, 2026-09-24). The tick paints nothing while switchLoading is up, so
      * they stay dark; the OLED keeps the loading screen. */
@@ -1766,7 +1814,7 @@ function _pppLoad(p, k) {
      * ...and any load INTO or OUT OF a project that runs without Move: which
      * program runs is decided when the session starts it, and with no Move
      * there is nothing to press a set pad on. */
-    if (_forceRelaunch || _pppIsNative(p, k) || _pppIsNative(p, p.current)) {
+    if (_forceRelaunch || _pppIsNative(p, k) || S.nativeMode) {
         /* The relaunch route. It still needs the project ON a slot and a
          * request NAMING that slot: the relaunch is how Move re-reads its set
          * list, not a substitute for identity. */
@@ -1898,29 +1946,37 @@ function _projectPadPickerClick_impl() {
     const p = S.projectPadPicker;
     if (!p) return;
     if (p.restarting) return;      /* delete-of-current: teardown in flight */
+    if (p.confirmMode) {
+        const c = p.confirmMode;
+        p.confirmMode = null;
+        if (c.sel === 0) { _pppLoad(p, c.k, true); return; }
+        _pppOpenMenu(p, c.k);
+        return;
+    }
     if (p.confirmNew) {
         const c = p.confirmNew;
-        /* With a saved template the question is Empty / Template (Josh,
-         * 2026-09-30); without one it is today's Yes/No. Template opens the
-         * list of them, and a row there creates (Josh, 2026-10-21: "looks like
-         * today but. [c]licking template takes you to a template picker"). */
-        if (c.choose && c.sel === 1 && !c.pick) {
-            const list = templatesKnown();
+        /* New asks the mode first (Josh, 2026-12-05: "new projects ask"), then,
+         * when there are templates of that mode, Empty / Template (Josh,
+         * 2026-09-30). Template opens the list of them, and a row there creates
+         * (Josh, 2026-10-21: "looks like today but. [c]licking template takes
+         * you to a template picker"). */
+        if (!c.mode) {
+            c.mode = c.sel === 1 ? 'native' : 'move';
+            if (anyTemplates(c.mode)) { c.sel = 1; S.screenDirty = true; return; }      /* on Template */
+        } else if (c.sel === 1 && !c.pick) {
+            const list = templatesKnown(c.mode);
             if (list.length) { c.pick = { list: list, sel: 0 }; S.screenDirty = true; return; }
-            c.sel = 0;                   /* gone since the picker opened: Empty */
+            c.sel = 0;                   /* gone since the question came up: Empty */
         }
-        if (c.pick || c.choose || c.sel === 0) {   /* create, then open its menu (or load it: Shift+tap) */
-            const tpl = c.pick ? c.pick.list[c.pick.sel] : null;
-            createProject(c.k, tpl ? tpl.id : null);
-            const d = _pppRunList();
-            if (d) _pppApplyList(p, d);
-            if (!p.byIndex[c.k]) { p.confirmNew = null; showActionPopup('CREATE', 'FAILED'); return; }
-            invalidateLEDCache();
-            if (c.load) { p.confirmNew = null; _pppLoad(p, c.k); return; }
-            _pppOpenMenu(p, c.k);
-        } else {
-            p.confirmNew = null;
-        }
+        /* create, then open its menu (or load it: Shift+tap) */
+        const tpl = c.pick ? c.pick.list[c.pick.sel] : null;
+        createProject(c.k, tpl ? tpl.id : null, c.mode);
+        const d = _pppRunList();
+        if (d) _pppApplyList(p, d);
+        if (!p.byIndex[c.k]) { p.confirmNew = null; showActionPopup('CREATE', 'FAILED'); return; }
+        invalidateLEDCache();
+        if (c.load) { p.confirmNew = null; _pppLoad(p, c.k, true); return; }
+        _pppOpenMenu(p, c.k);
         S.screenDirty = true;
         return;
     }
@@ -1931,7 +1987,7 @@ function _projectPadPickerClick_impl() {
     if (p.menu) {
         const m = p.menu;
         const row = _pppMenuModel(p, m.k)[m.sel];
-        if (!row || row.kind === 'status') return;      /* not an action */
+        if (!row || row.kind === 'status' || row.kind === 'mode') return;      /* not an action */
         if (row.kind === 'load')   { _pppLoad(p, m.k); return; }
         /* Resume is simply "put the picker away" — the project is already
          * playing, so there is nothing to load. Same thing Back does; this is
@@ -1955,6 +2011,8 @@ function _projectPadPickerRotate_impl(delta) {
         q.sel = Math.max(0, Math.min(q.list.length - 1, q.sel + (delta > 0 ? 1 : -1)));
     } else if (p.confirmNew) {
         p.confirmNew.sel = p.confirmNew.sel === 0 ? 1 : 0;
+    } else if (p.confirmMode) {
+        p.confirmMode.sel = p.confirmMode.sel === 0 ? 1 : 0;
     } else if (p.colorPick) {
         const n = PROJECT_COLORS.length;
         /* Stops at both ends — no list wraps (Josh, 2026-09-24). */
@@ -1981,7 +2039,13 @@ function _projectPadPickerBack_impl() {
     if (p.restarting) return true; /* swallow — teardown in flight */
     if (p.colorPick) { _pppOpenMenu(p, p.colorPick.k); invalidateLEDCache(); return true; }
     if (p.confirmNew && p.confirmNew.pick) { p.confirmNew.pick = null; return true; }   /* back to Empty / Template */
+    if (p.confirmNew && p.confirmNew.mode) {                                           /* back to the mode */
+        p.confirmNew.sel = p.confirmNew.mode === 'native' ? 1 : 0;
+        p.confirmNew.mode = null;
+        return true;
+    }
     if (p.confirmNew) { _pppCloseOverlays(p); _pppReselect(p); return true; }
+    if (p.confirmMode) { _pppOpenMenu(p, p.confirmMode.k); return true; }
     /* ⭑ The menu IS the picker's screen now, so there is nothing behind it to
      * peel back to and Back closes the picker outright (returning false hands
      * that to the caller).
@@ -2140,27 +2204,15 @@ function _projectPadPickerTap_impl(k) {
      * swap the project out from under you. A held modifier is not a stray
      * finger — it is the same reason Delete+tap is allowed to delete.
      *
-     * ⚠ Create-then-load is deliberately NOT the confirm flow: the confirm
-     * exists so a plain tap on an empty pad cannot create by accident, and Shift
-     * is that intent already stated. Failure is still reported — the create can
-     * fail (a full disk, a name collision), and loading a project that was never
-     * made would be a silent no-op. */
+     * On an empty pad it asks what New asks, the mode and then Empty /
+     * Template (Josh, 2026-09-30: "creating a project would ask"; 2026-12-05:
+     * "new projects ask"), and creates and loads on the last answer. */
     if (S.shiftHeld) {
         _pppCloseOverlays(p);
-        /* With a saved template, Shift+tap asks Empty / Template too — then
-         * creates and loads, as it always has (Josh, 2026-09-30: "creating a
-         * project would ask"). */
-        if (!proj && anyTemplates()) {
-            p.confirmNew = { k: k, sel: 1, choose: true, load: true };
+        if (!proj) {
+            p.confirmNew = { k: k, sel: 0, mode: null, load: true };
             S.screenDirty = true;
             return;
-        }
-        if (!proj) {
-            createProject(k, null);
-            const d = _pppRunList();
-            if (d) _pppApplyList(p, d);
-            if (!p.byIndex[k]) { showActionPopup('CREATE', 'FAILED'); return; }
-            invalidateLEDCache();
         }
         _pppLoad(p, k);
         return;
@@ -2172,8 +2224,7 @@ function _projectPadPickerTap_impl(k) {
      * open simply re-targets. */
     if (!proj) {
         _pppCloseOverlays(p);
-        /* sel: Yes/No opens on Yes (0); Empty/Template opens on Template (1). */
-        p.confirmNew = anyTemplates() ? { k: k, sel: 1, choose: true } : { k: k, sel: 0 };
+        p.confirmNew = { k: k, sel: 0, mode: null };      /* the mode first, on Move */
         S.screenDirty = true;
         return;
     }
@@ -2222,7 +2273,7 @@ function _drawProjectPadPicker_impl() {
      * either, both completions, and the three refusals) would each have to
      * remember to put the picker back on the selected project. One of them
      * forgetting shows SELECT PROJECT while a project is plainly selected. */
-    if (!p.restarting && !p.confirmNew && !p.colorPick && !p.menu &&
+    if (!p.restarting && !p.confirmNew && !p.confirmMode && !p.colorPick && !p.menu &&
         p.deleteIdx < 0 && p.copySrcIdx < 0) _pppReselect(p);
 
     clear_screen();
@@ -2259,13 +2310,21 @@ function _drawProjectPadPicker_impl() {
          * uses. It used to be gated on the WHOLE sentence fitting one line —
          * which it never does — so the card showed a header over No/Yes and
          * never said what Yes does (Josh, at the device, 2026-09-21). */
-        if (p.confirmNew.choose) {
+        if (p.confirmNew.mode) {
             dlgLines(['Start it empty, or from', 'one of your templates?']);
             drawDialogYesNoRow(p.confirmNew.sel === 1, ['Empty', 'Template']);
             return;
         }
-        dlgLines(['Create a new project', 'on this pad?']);
-        drawYesNoRow(p.confirmNew.sel);
+        dlgLines(['With Move instruments,', 'or native, without Move?']);
+        drawDialogYesNoRow(p.confirmNew.sel === 1, ['Move', 'Native']);
+        return;
+    }
+    /* The other mode is another program, so the session starts again. */
+    if (p.confirmMode) {
+        drawKitHeader(_pppIsNative(p, p.confirmMode.k) ? 'Open in native mode' : 'Open with Move');
+        dlgLines([_pppIsNative(p, p.confirmMode.k) ? 'It runs without Move.' : 'It runs with Move.',
+                  'dAVEBOx restarts to open it.']);
+        drawYesNoRow(p.confirmMode.sel);
         return;
     }
 
@@ -2341,7 +2400,7 @@ function _drawProjectPadPicker_impl() {
              * instead; Color opens a list and keeps the chevron) */
             if (r.kind === 'color')
                 return { label: r.label, chevron: true };
-            return { label: r.label };
+            return { label: r.label, value: r.value };      /* only Mode has one */
         }));
         drawKitList(rows, p.menu.sel + 1 - (hasStatus ? 1 : 0), { hostLabels: false });
         /* Full-width rule inside the name row's band (Josh, 2026-08-23 —

@@ -358,15 +358,83 @@ function picker() {
              confirmNew: null, renameActive: false, restarting: false };
 }
 
-step('control: no template → New asks Yes/No and creates an empty project', () => {
+/* Josh, 2026-12-05: "new projects ask" (with Move, or native) · "templates carry
+ * mode". The mode comes first, on Move; then Empty / Template, only when there
+ * is a template of that mode. */
+const TPLN = (id, name) => Object.assign(TPL(id, name), { mode: 'native' });
+const newAt = (k) => LOG.filter(l => new RegExp('new-at ' + k + '\\b').test(l));
+const tapNew = (k, shift) => { S.projectPadPicker = picker(); S.shiftHeld = !!shift; LOG.length = 0; dlg.projectPadPickerTap(k); return S.projectPadPicker.confirmNew; };
+
+step('no template → New asks Move / Native, on Move, and Move creates today\'s empty project', () => {
     ready();
     listing.templates = [];
-    S.projectPadPicker = picker(); S.shiftHeld = false; LOG.length = 0;
-    dlg.projectPadPickerTap(3);
-    assert(S.projectPadPicker.confirmNew && !S.projectPadPicker.confirmNew.choose, J(S.projectPadPicker.confirmNew));
+    assert(tapNew(3), 'no question');
+    const sc = screen();
+    assert(/NEW PROJECT/.test(sc) && /\| MOVE\b/.test(sc) && /NATIVE/.test(sc) && /WITHOUT MOVE\?/.test(sc), 'on screen: ' + sc);
+    assert(!newAt(3).length, 'created on the tap');
     dlg.projectPadPickerClick();
-    const c = LOG.filter(l => /new-at 3/.test(l));
-    assert(c.length === 1 && !/DBX_TEMPLATE/.test(c[0]), J(c));
+    assert(newAt(3).length === 1 && !/DBX_/.test(newAt(3)[0]), J(LOG));
+    assert(S.projectPadPicker.menu && S.projectPadPicker.menu.k === 3, 'not on its menu');
+});
+step('⭐ Native creates one that says so, in a command the host runs', () => {
+    ready();
+    tapNew(10); dlg.projectPadPickerRotate(1); dlg.projectPadPickerClick();
+    assert(newAt(10).length === 1 && /^cmd sh -c "DBX_MODE=native sh \S+ new-at 10"$/.test(newAt(10)[0]), J(LOG));
+});
+step('⭐ a project\'s own screen says its mode, and the cursor never rests on it', () => {
+    ready();
+    S.projectPadPicker = picker();
+    S.projectPadPicker.byIndex[1] = { uuid: 'n', name: 'Nine', index: 1, color: 0, mode: 'native' };
+    for (const [k, want] of [[1, 'NATIVE'], [0, 'MOVE']]) {
+        S.shiftHeld = false; dlg.projectPadPickerTap(k);
+        const sc = screen().split(' | '), at = sc.indexOf('MODE');
+        assert(at >= 0 && sc[at + 1] === want, k + ' on screen: ' + sc.join(' | '));
+        for (let i = 0; i < 6; i++) dlg.projectPadPickerRotate(-1);
+        const row = dlg._pppMenuModel(S.projectPadPicker, k)[S.projectPadPicker.menu.sel];
+        assert(row.kind === (k ? 'load' : 'resume'), 'the cursor stops on ' + row.kind);
+    }
+});
+step('Back on the mode question makes nothing', () => {
+    ready();
+    tapNew(11);
+    assert(dlg.projectPadPickerBack() === true && !S.projectPadPicker.confirmNew && !newAt(11).length, J(LOG));
+});
+step('⭐ each mode offers its own templates only', () => {
+    ready();
+    listing.templates = [TPL('ta', 'Alpha'), TPLN('tn', 'Nadir')];
+    const cn = tapNew(12);
+    dlg.projectPadPickerRotate(1); dlg.projectPadPickerClick();          /* Native → Empty / Template */
+    assert(cn.mode === 'native' && !newAt(12).length, J([cn, LOG]));
+    dlg.projectPadPickerClick();
+    let sc = screen();
+    assert(/NADIR/.test(sc) && !/ALPHA/.test(sc), 'on screen: ' + sc);
+    dlg.projectPadPickerBack(); dlg.projectPadPickerBack();               /* the list → Empty / Template → the mode */
+    assert(S.projectPadPicker.confirmNew === cn && !cn.mode && cn.sel === 1, 'not back on the mode, on Native: ' + J(cn));
+    dlg.projectPadPickerRotate(1); dlg.projectPadPickerClick(); dlg.projectPadPickerClick();
+    sc = screen();
+    assert(/ALPHA/.test(sc) && !/NADIR/.test(sc), 'on screen: ' + sc);
+    dlg.projectPadPickerBack(); dlg.projectPadPickerBack();
+    dlg.projectPadPickerRotate(1); dlg.projectPadPickerClick(); dlg.projectPadPickerClick(); dlg.projectPadPickerClick();
+    assert(newAt(12).length === 1 && /sh -c "DBX_MODE=native DBX_TEMPLATE=tn /.test(newAt(12)[0]), J(LOG));
+});
+step('a mode with no template of its own goes straight to creating', () => {
+    ready();
+    listing.templates = [TPL('ta', 'Alpha')];
+    tapNew(13); dlg.projectPadPickerRotate(1); dlg.projectPadPickerClick();
+    assert(newAt(13).length === 1 && !/DBX_TEMPLATE/.test(newAt(13)[0]), J(LOG));
+});
+step('the TEMPLATES screen marks a native one; replacing one of the other mode says what it becomes', () => {
+    ready();
+    listing.templates = [TPL('ta', 'Alpha'), TPLN('tn', 'Nadir')];
+    const ask = (rows) => { S.templateManager = null; menu.openGlobalMenuAt(LIST); click(); ticks(1); const l = screen();
+                            for (let i = 0; i < rows; i++) jog(1); click(); ticks(1); jog(1); click(); ticks(1); return [l, screen()]; };
+    const [list, other] = ask(1);
+    assert((list.match(/NATIVE/g) || []).length === 1, 'on screen: ' + list);
+    assert(/BECOMES A MOVE ONE/.test(other), 'native → Move not said: ' + other);
+    assert(!/BECOMES/.test(ask(0)[1]), 'said for a template of this mode');
+    S.nativeMode = true;
+    assert(/BECOMES A NATIVE ONE/.test(ask(0)[1]), 'Move → native not said');
+    S.nativeMode = false; S.templateManager = null; S.globalMenuOpen = false;
 });
 
 step('⭐ with templates → New asks Empty / Template, on Template; Template opens the list; a row creates from THAT one', () => {
@@ -374,8 +442,9 @@ step('⭐ with templates → New asks Empty / Template, on Template; Template op
     listing.templates = [TPL('ta', 'Alpha'), TPL('default', 'Template')];
     S.projectPadPicker = picker(); S.shiftHeld = false; LOG.length = 0;
     dlg.projectPadPickerTap(4);
+    dlg.projectPadPickerClick();                       /* Move */
     const cn = S.projectPadPicker.confirmNew;
-    assert(cn && cn.choose && cn.sel === 1, J(cn));
+    assert(cn && cn.mode === 'move' && cn.sel === 1, J(cn));
     let sc = screen();
     assert(/EMPTY/.test(sc) && /TEMPLATE/.test(sc), 'on screen: ' + sc);
     dlg.projectPadPickerClick();
@@ -398,7 +467,7 @@ step('⭐ with templates → New asks Empty / Template, on Template; Template op
 step('…and Empty creates an empty one', () => {
     ready();
     S.projectPadPicker = picker(); S.shiftHeld = false; LOG.length = 0;
-    dlg.projectPadPickerTap(5);
+    dlg.projectPadPickerTap(5); dlg.projectPadPickerClick();
     dlg.projectPadPickerRotate(-1);
     assert(S.projectPadPicker.confirmNew.sel === 0, 'sel ' + S.projectPadPicker.confirmNew.sel);
     dlg.projectPadPickerClick();
@@ -412,7 +481,7 @@ step('Shift+tap on an empty pad asks too, then creates and loads', () => {
     dlg.projectPadPickerTap(6);
     assert(S.projectPadPicker.confirmNew && S.projectPadPicker.confirmNew.load && !LOG.some(l => /new-at/.test(l)),
            'Shift+tap created without asking: ' + J(LOG));
-    dlg.projectPadPickerClick(); dlg.projectPadPickerClick();      /* Template → the first: Alpha */
+    dlg.projectPadPickerClick(); dlg.projectPadPickerClick(); dlg.projectPadPickerClick();      /* Move → Template → the first: Alpha */
     assert(LOG.some(l => /DBX_TEMPLATE=ta .*new-at 6/.test(l)), J(LOG));
     const pad = S.pendingProjectSwitch && typeof S.pendingProjectSwitch === 'object' ? S.pendingProjectSwitch.pad : S.pendingProjectSwitch;
     assert(pad === 6, 'not loaded: ' + J(S.pendingProjectSwitch));
@@ -423,7 +492,7 @@ step('⭐ a module the device lacks: the project is made, and the screen names w
     ready();
     S.projectPadPicker = picker(); S.shiftHeld = false; LOG.length = 0;
     missingAnswer = J({ missing: ['obxd', 'jv880', 'virus'] });
-    dlg.projectPadPickerTap(7);
+    dlg.projectPadPickerTap(7); dlg.projectPadPickerClick();
     dlg.projectPadPickerClick(); dlg.projectPadPickerClick();
     missingAnswer = '';
     assert(S.projectPadPicker.byIndex[7], 'not created');
@@ -437,7 +506,7 @@ step('the installed modules are handed to the script: what the instrument and ef
     FILES[M + '/audio_fx/freeverb/module.json'] = J({ id: 'freeverb', component_type: 'audio_fx' });
     ready();
     S.projectPadPicker = picker(); S.shiftHeld = false; LOG.length = 0;
-    dlg.projectPadPickerTap(8);
+    dlg.projectPadPickerTap(8); dlg.projectPadPickerClick();
     dlg.projectPadPickerClick(); dlg.projectPadPickerClick();
     osStub.__setReaddir(null);
     const have = FILES['/data/UserData/daveboxSA/templates/.have-modules.txt'];

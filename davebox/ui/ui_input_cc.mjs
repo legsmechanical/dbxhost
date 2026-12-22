@@ -684,7 +684,8 @@ function modalDialogUp() {
         if (S.menuAsk) {
             const _a = S.menuAsk;
             S.menuAsk = null;
-            if (S.menuAskSel === 0) _a.yes();
+            if (_a.pick) _a.pick(S.menuAskSel);
+            else if (S.menuAskSel === 0) _a.yes();
             S.screenDirty = true;
             return;
         }
@@ -1243,7 +1244,12 @@ function modalDialogUp() {
                 /* single OK button — jog does nothing */
             } else if (S.menuAsk) {
                 const delta = decodeDelta(d2);
-                if (delta !== 0) { S.menuAskSel = S.menuAskSel === 0 ? 1 : 0; S.screenDirty = true; }
+                if (delta !== 0) {
+                    const _bt = S.menuAsk.buttons;        /* its own row stops at both ends */
+                    S.menuAskSel = _bt ? Math.max(0, Math.min(_bt.length - 1, S.menuAskSel + (delta > 0 ? 1 : -1)))
+                                       : (S.menuAskSel === 0 ? 1 : 0);
+                    S.screenDirty = true;
+                }
             } else if (S.confirmPurge) {
                 const delta = decodeDelta(d2);
                 if (delta !== 0) { S.confirmPurgeSel = S.confirmPurgeSel === 0 ? 1 : 0; S.screenDirty = true; }

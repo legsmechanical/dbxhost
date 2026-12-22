@@ -237,13 +237,13 @@ const mkPPP = (over) => Object.assign({
 
 /* Selected but NOT loaded — every fresh launch, and any other project's pad. */
 GS.awaitingProjectSelect = true;
-GS.projectPadPicker = mkPPP({ menu: { k: 0, sel: 0 } });
+GS.projectPadPicker = mkPPP({ menu: { k: 0, sel: 1 } });
 globalThis.clear_screen(); dlg.drawProjectPadPicker();
 shoot('project', 'Selected, not loaded', 'the ordinary screen — Load first');
 
 /* Selected AND loaded: Load is replaced by the centred status line. */
 GS.awaitingProjectSelect = false;
-GS.projectPadPicker = mkPPP({ menu: { k: 0, sel: 1 } });
+GS.projectPadPicker = mkPPP({ menu: { k: 0, sel: 2 } });
 globalThis.clear_screen(); dlg.drawProjectPadPicker();
 shoot('project', 'Selected and loaded', '(CURRENT) + Resume, cursor opens on Resume');
 
@@ -270,7 +270,39 @@ shoot('project', 'Renaming / restarting', '');
 
 GS.projectPadPicker = mkPPP({ confirmNew: { k: 5, sel: 0 } });
 globalThis.clear_screen(); dlg.drawProjectPadPicker();
-shoot('project', 'New project confirm', 'stays on the shared dialog family');
+shoot('project', 'New project mode', 'the first question: Move or Native');
+GS.projectPadPicker = mkPPP({ confirmNew: { k: 5, sel: 1, mode: 'native' } });
+globalThis.clear_screen(); dlg.drawProjectPadPicker();
+shoot('project', 'New project from', 'Empty or Template, when that mode has one');
+{
+    const by = { 0: { name: 'Sketchbook', color: 1 }, 1: { name: 'Glass Harbor', color: 0, mode: 'native' } };
+    GS.projectPadPicker = mkPPP({ byIndex: by, menu: { k: 1, sel: 1 } });
+    globalThis.clear_screen(); dlg.drawProjectPadPicker();
+    shoot('project', 'Selected native', 'its Mode row');
+    for (const k of [1, 0]) {
+        GS.projectPadPicker = mkPPP({ byIndex: by, confirmMode: { k, sel: 0 } });
+        globalThis.clear_screen(); dlg.drawProjectPadPicker();
+        shoot('project', k ? 'Open native' : 'Open with Move', 'the other mode restarts');
+    }
+}
+
+/* Convert the project (ui_project_convert): what the menu row asks. */
+const conv = await import('../ui/ui_project_convert.mjs');
+{
+    const was = { r: GS.trackRoute.slice(), m: GS.trackMidiTo.slice(), n: GS.nativeMode };
+    const shot = (name, note) => { conv.requestProjectConvert(); globalThis.clear_screen(); dlg.drawGlobalMenu(); shoot('project', name, note); GS.menuAsk = null; };
+    GS.nativeMode = false; GS.trackRoute.fill(0); GS.trackRoute[0] = 1; GS.trackRoute[1] = 1;
+    shot('Convert to native, nothing played by Move', 'opens on No');
+    for (const t of [0, 1, 2, 3, 5]) { GS.trackRoute[t] = t < 2 ? 1 : 2; GS.trackMidiTo[t] = t < 2 ? 0 : 1; GS.clipNonEmpty[t][0] = true; }
+    shot('Convert to native, Move plays five tracks', 'opens on Cancel');
+    GS.song.sr = [{ id: 1, start: 0, len: 16, flags: 1, tracks: 255, slot: new Array(8).fill(-1), color: 0 }];
+    conv.requestProjectConvert(); { const a = GS.menuAsk; GS.menuAsk = null; a.pick(0); }
+    globalThis.clear_screen(); dlg.drawGlobalMenu(); shoot('project', 'Freeze, with regions that hold their own clips', '');
+    GS.menuAsk = null; GS.song.sr = [];
+    GS.nativeMode = true; shot('Convert to Move', 'opens on No');
+    for (const t of [0, 1, 2, 3, 5]) GS.clipNonEmpty[t][0] = false;
+    was.r.forEach((v, t) => { GS.trackRoute[t] = v; GS.trackMidiTo[t] = was.m[t]; }); GS.nativeMode = was.n;
+}
 
 /* ---- D. THE PRE-SA SWEEP ---- */
 GS.snapshotPicker = { mode: 'load', sel: 1, confirm: null, snaps: [

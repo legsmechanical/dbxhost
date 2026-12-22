@@ -73,7 +73,7 @@ export function auConvertSource(t, hasSynth, post) {
 }
 
 /* Does track t play a Move instrument (its own, or the track it follows)? */
-function playsMove(t) {
+export function playsMove(t) {
     let r = S.trackRoute[t] | 0;
     if (r === 2) { const to = S.trackMidiTo[t] | 0; r = to > 0 ? S.trackRoute[to - 1] | 0 : -1; }
     return r === 1;
@@ -134,10 +134,13 @@ function sampling() {
     try { return !!host_sampler_is_recording(); } catch (e) { return false; }
 }
 
-/* Tick context (reads the clips' lengths and the project folder). */
-export function auConvertStart(t) {
+/* Tick context (reads the clips' lengths and the project folder). `hold` (a
+ * project converting, ui_project_convert): only record — it is handed the
+ * takes ([] = nothing sounds), or null and why, and converts the track itself. */
+export function auConvertStart(t, hold) {
+    const no = (title, ...why) => { if (hold) hold(null, ...(why.length ? why : [title])); else showActionPopupFor(2500, title, ...why); return false; };
     const dir = dspAnswer('t' + t + '_au_dir') || '';
-    if (!dir) { showActionPopupFor(2500, 'NOT RESAMPLED', 'No project'); return false; }
+    if (!dir) return no('NOT RESAMPLED', 'No project');
     const list = [];
     const bpm = (S.bpmMirror > 0 && isFinite(S.bpmMirror)) ? Math.round(S.bpmMirror) : 120;
     const proj = sanitizeName(S.currentSetName || 'Project');
@@ -154,15 +157,15 @@ export function auConvertStart(t) {
         }
         if (path) list.push({ c, bars, path, ok: false });
     }
-    if (!list.length) { showActionPopupFor(2500, 'NOTHING TO RESAMPLE'); return false; }
+    if (!list.length) { if (hold) { hold([]); return false; } return no('NOTHING TO RESAMPLE'); }
     /* the source as the question read it (the slot's instrument is not read
      * here); a follower's or a Move track's needs no slot read */
     const src = S.auConvertSrc >= 0 ? S.auConvertSrc : auConvertSource(t, true, false);
     const bypass = !!S.auConvertBypass, warm = !!S.auConvertWarm;
     S.auConvertSrc = -1; S.auConvertBypass = false; S.auConvertWarm = false;
-    if (src < 0) { showActionPopupFor(2500, 'NOT RESAMPLED', 'Nothing to record'); return false; }
+    if (src < 0) return no('NOT RESAMPLED', 'Nothing to record');
     const inPlace = S.trackPadMode[t] === PAD_MODE_AUDIO;
-    S.auConvert = { t, list, i: 0, src, bypass, warm, inPlace, phase: 'send', at: 0, seen: false, stopSent: false };
+    S.auConvert = { t, list, i: 0, src, bypass, warm, inPlace, hold, phase: 'send', at: 0, seen: false, stopSent: false };
     S.resampleTake = { convert: true };
     return true;
 }
@@ -180,6 +183,7 @@ function abort(cv, ...lines) {
     S.pendingDefaultSetParams.push({ key: 'resample_clear', val: '1' });
     S.auConvert = null;
     S.resampleTake = null;
+    if (cv.hold) { cv.hold(null, ...lines.slice(1)); return; }
     showActionPopupFor(2500, ...lines);
 }
 
@@ -193,6 +197,8 @@ export function auConvertTick() {
     if (cv.phase === 'send') {
         /* The previous take's clear must have landed (the engine is idle). */
         if (st !== RS_IDLE || sampling()) return;
+        /* Back between two takes: nothing ran for the stop to end */
+        if (S.resampleTake && S.resampleTake.cancel) { abort(cv, cv.inPlace ? 'NOT FLATTENED' : 'NOT CONVERTED', 'Cancelled'); return; }
         S.pendingDefaultSetParams.push({ key: 'resample_clip',
             val: cv.t + ' ' + e.c + ' ' + e.bars + ' ' + (cv.warm ? 1 : 0) + ' 0 ' + cv.src + ' |' + e.path });
         cv.phase = 'run'; cv.at = nowMs(); cv.seen = false; cv.stopSent = false; cv.shown = -1;
@@ -231,6 +237,7 @@ export function auConvertTick() {
         S.resampleTake = null;
         S.auConvert = null;
         const takes = cv.list.map((x) => ({ c: x.c, path: x.path }));
+        if (cv.hold) { cv.hold(takes); return; }
         const n = cv.list.length + ' clip' + (cv.list.length === 1 ? '' : 's') + ' resampled';
         if (cv.inPlace) {
             S.auApply = { t: cv.t, takes, i: 0, bypassFx: cv.bypass, inPlace: true, reset: -1 };

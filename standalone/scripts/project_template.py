@@ -7,6 +7,8 @@ state dir's host/ files) and its track settings, and none of its sequences:
 no clips, no notes, no automation, every sequencer bank at its default.
 
 Stored as  <templates>/<id>/{Song.abl, state.json, ui.json, host/, meta.json}.
+meta.json carries the source project's MODE (project_mode.py): a template only
+starts projects of its own mode. One saved before modes has none, and is Move's.
 Only one id is used today ("default"), but nothing here assumes one, so named
 templates are a UI change.
 
@@ -24,6 +26,7 @@ import sys
 import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import project_mode as pm  # noqa: E402
 import state_subdir as ss  # noqa: E402
 
 # The formats this was written against. A template whose state or sidecar
@@ -327,6 +330,7 @@ def set_template(templates_dir, tid, project_dir, ui_path, prefix, source_name="
         neutral_host(host_dst)
         _write_json(os.path.join(tmp, "meta.json"),
                     {"id": tid, "name": name, "source_name": source_name,
+                     "mode": pm.mode_of(project_dir),
                      "created": int(time.time()), "state_v": STATE_V, "sidecar_v": SIDECAR_V})
         if os.path.exists(final):
             os.rename(final, old)
@@ -361,8 +365,13 @@ def rename_template(templates_dir, tid, name):
         os.sync()
 
 
+def _mode(meta):
+    """Which projects a template starts: Move's, unless it says native."""
+    return pm.NATIVE if isinstance(meta, dict) and meta.get("mode") == pm.NATIVE else pm.MOVE
+
+
 def list_templates(templates_dir):
-    """[{id, name, source_name}] by name — a folder with a readable meta.json
+    """[{id, name, source_name, mode}] by name — a folder with a readable meta.json
     and a song; dot-names (a swap in flight) are never listed."""
     out = []
     try:
@@ -376,14 +385,19 @@ def list_templates(templates_dir):
         meta = _read_json(os.path.join(d, "meta.json"))
         if isinstance(meta, dict) and os.path.isfile(os.path.join(d, ss.SONG_FILE)):
             out.append({"id": n, "name": meta.get("name") or n,
-                        "source_name": meta.get("source_name") or ""})
+                        "source_name": meta.get("source_name") or "",
+                        "mode": _mode(meta)})
     out.sort(key=lambda t: (t["name"].lower(), t["id"]))
     return out
 
 
-def template_song(templates_dir, tid):
-    """The template's Song.abl path, or None when there is no usable one."""
-    p = os.path.join(_tdir(templates_dir, tid), ss.SONG_FILE)
+def template_song(templates_dir, tid, mode=None):
+    """The template's Song.abl path, or None when there is no usable one, or
+    when `mode` is given and the template starts projects of the other."""
+    d = _tdir(templates_dir, tid)
+    if mode and _mode(_read_json(os.path.join(d, "meta.json"))) != mode:
+        return None
+    p = os.path.join(d, ss.SONG_FILE)
     return p if isinstance(_read_json(p), dict) else None
 
 
@@ -439,8 +453,8 @@ def main(argv):
         clear_template(argv[2], argv[3])
     elif cmd == "list":     # templates
         print(json.dumps(list_templates(argv[2])))
-    elif cmd == "song":     # templates tid
-        p = template_song(argv[2], argv[3])
+    elif cmd == "song":     # templates tid [mode]
+        p = template_song(argv[2], argv[3], argv[4] if len(argv) > 4 else None)
         if p:
             print(p)
     elif cmd == "apply":    # templates tid project_dir prefix have_path missing_out

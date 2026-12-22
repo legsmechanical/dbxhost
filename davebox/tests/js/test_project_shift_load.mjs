@@ -96,7 +96,7 @@ const { S } = await import('../../ui/ui_state.mjs');
  * than comparing the whole value. */
 const _pendPad = () => (S.pendingProjectSwitch && typeof S.pendingProjectSwitch === 'object')
     ? S.pendingProjectSwitch.pad : S.pendingProjectSwitch;
-const { projectPadPickerTap } = await import('../../ui/ui_dialogs.mjs');
+const { projectPadPickerTap, projectPadPickerClick, projectPadPickerRotate, projectPadPickerBack } = await import('../../ui/ui_dialogs.mjs');
 
 function mkPicker(currentIdx) {
     return {
@@ -154,12 +154,14 @@ step('Shift+tap on an OCCUPIED pad loads it immediately', () => {
                         'has it in its set list');
 });
 
-step('Shift+tap on an EMPTY pad CREATES it, then loads it', () => {
+step('Shift+tap on an EMPTY pad asks the mode, then CREATES it and loads it', () => {
     S.projectPadPicker = mkPicker(0);
     S.shiftHeld = true;
     S.pendingProjectSwitch = null;
     cmds.length = 0;
     projectPadPickerTap(2);
+    if (cmds.some((c) => c.indexOf('new-at') >= 0)) throw new Error('created without asking the mode');
+    projectPadPickerClick();                    /* Move */
     if (!cmds.some((c) => c.indexOf('new-at 2') >= 0))
         throw new Error('no create was issued for the empty pad: ' + JSON.stringify(cmds));
     /* ⭐ THE NORMAL SWITCH, not a relaunch — the INVERSE of what this step
@@ -187,7 +189,7 @@ step('a create that FAILS reports it and does not load', () => {
     const realCmd = globalThis.host_system_cmd;
     globalThis.host_system_cmd = (c) => { cmds.push(c); return 1; };   /* creates nothing */
     try {
-        projectPadPickerTap(3);
+        projectPadPickerTap(3); projectPadPickerClick();
         if (_pendPad() === 3)
             throw new Error('loaded a project the create never made');
         if (S.actionPopupEndTick < 0)
@@ -287,7 +289,14 @@ for (const [label, from, to, relaunch] of [
     settle();
     const p = S.projectPadPicker = mkPicker(0); S.shiftHeld = true; S.playing = false;
     p.byIndex[0].mode = from; p.byIndex[1].mode = to;
+    S.nativeMode = from === 'native';
     projectPadPickerTap(1);
+    if ((from || 'move') !== (to || 'move')) {
+        /* the other mode asks first, and nothing has started */
+        if (!p.confirmMode || S.pendingProjectRelaunch !== null || S.pendingProjectSwitch !== null) throw new Error('it did not ask');
+        projectPadPickerClick();
+    } else if (p.confirmMode) throw new Error('it asked within one mode');
+    S.nativeMode = false;
     const got = [S.pendingProjectRelaunch, _pendPad()];
     S.pendingProjectRelaunch = null; S.pendingProjectSwitch = null;
     if (relaunch ? (got[0] !== 1 || got[1] === 1) : (got[0] !== null || got[1] !== 1))
@@ -296,9 +305,32 @@ for (const [label, from, to, relaunch] of [
 step('the native project already open is not relaunched, only closed over', () => {
     settle();
     const p = S.projectPadPicker = mkPicker(0); S.shiftHeld = true; S.playing = false;
-    p.byIndex[0].mode = 'native';
+    p.byIndex[0].mode = 'native'; S.nativeMode = true;
     projectPadPickerTap(0);
+    S.nativeMode = false;
     if (S.pendingProjectRelaunch !== null || S.pendingProjectSwitch !== null) throw new Error('it asked for a load');
+});
+
+step('⭐ opening one of the other mode: No, or Back, leaves everything as it was', () => {
+    for (const no of [() => { projectPadPickerRotate(1); projectPadPickerClick(); }, () => projectPadPickerBack()]) {
+        settle();
+        const p = S.projectPadPicker = mkPicker(0); S.shiftHeld = true; p.byIndex[1].mode = 'native';
+        projectPadPickerTap(1); S.shiftHeld = false;
+        no();
+        if (S.projectPadPicker !== p || p.confirmMode || !p.menu || p.menu.k !== 1) throw new Error('not back on its menu: ' + JSON.stringify([p.confirmMode, p.menu]));
+        if (S.pendingProjectRelaunch !== null || S.pendingProjectSwitch !== null) throw new Error('it loaded');
+    }
+});
+step('⭐ one just made in the mode picked loads without asking again', () => {
+    settle();
+    projectsOnDisk.projects = projectsOnDisk.projects.filter((x) => x.index < 2);
+    const p = S.projectPadPicker = mkPicker(0); S.shiftHeld = true; cmds.length = 0;
+    const was = globalThis.host_system_cmd;
+    globalThis.host_system_cmd = (c) => { const r = was(c); if (/DBX_MODE=native .*new-at/.test(c)) projectsOnDisk.projects[2].mode = 'native'; return r; };
+    projectPadPickerTap(2); projectPadPickerRotate(1); projectPadPickerClick();
+    globalThis.host_system_cmd = was; S.shiftHeld = false;
+    const got = [S.pendingProjectRelaunch, S.pendingProjectSwitch, !!p.confirmMode]; S.pendingProjectRelaunch = null;
+    if (got[0] !== 2 || got[1] !== null || got[2]) throw new Error(JSON.stringify(got) + ' ' + JSON.stringify(cmds));
 });
 
 if (failed) process.exit(1);
