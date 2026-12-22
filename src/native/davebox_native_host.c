@@ -182,6 +182,14 @@ int main(void)
 
     pthread_t audio;
     int rc = pthread_create(&audio, NULL, spi_thread, NULL);
+    if (rc == EAGAIN) {
+        /* Under a small memory-lock limit the lock above fits, and the new
+         * thread's stack, which it covers too, does not. (The Move sets no
+         * limit.) Unlocked audio beats none. */
+        fprintf(stderr, "native host: memory is not locked: the limit is too small\n");
+        munlockall();
+        rc = pthread_create(&audio, NULL, spi_thread, NULL);
+    }
     if (rc != 0) {
         fprintf(stderr, "native host: cannot start the audio thread: %s\n", strerror(rc));
         return 1;

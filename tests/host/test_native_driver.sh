@@ -64,6 +64,17 @@ fresh; ( sleep 1.5; pkill -TERM -x MoveOriginal ) & run FAKE_BUSY=5; rc=$?; wait
 fresh; t0=$(date +%s); run FAKE_BUSY=1000; rc=$?; s=$(( $(date +%s) - t0 ))
 [ "$rc" = 1 ] && [ "$s" -le 5 ] && ok "but not forever" || bad "rc=$rc after $s s"
 
+# A normal account may lock 8 MB: the program fits, its audio thread's stack
+# does not. Root is exempt from the limit, so it gives that right up first.
+echo "a small memory-lock limit:"
+drop=""; [ "$(id -u)" = 0 ] && drop="setpriv --bounding-set -ipc_lock"
+fresh; $drop bash -c 'ulimit -l 8192; LD_PRELOAD="$1/shim.so:$1/dev.so" exec "$1/MoveOriginal"' _ "$T" 2>"$T/err" & pid=$!
+for _ in $(seq 1 100); do has ready && break; kill -0 "$pid" 2>/dev/null || break; sleep 0.1; done
+has ready && ok "it still runs" || bad "it did not start: $(cat "$T/err")"
+grep -q "memory is not locked" "$T/err" && ok "and says its memory is not locked" || bad "the limit was not met: $(cat "$T/err")"
+kill -TERM "$pid" 2>/dev/null; wait "$pid"; rc=$?; pid=""
+[ "$rc" = 0 ] && ok "and stops cleanly" || bad "rc=$rc"
+
 echo "a device that fails every transfer:"
 fresh; t0=$(date +%s%N); run FAKE_DEAD=1; rc=$?; ms=$(( ($(date +%s%N) - t0) / 1000000 ))
 [ "$rc" = 1 ] && [ "$ms" -ge 900 ] && [ "$ms" -le 10000 ] && ok "is given up on, slowly ($ms ms)" || bad "rc=$rc after $ms ms"
